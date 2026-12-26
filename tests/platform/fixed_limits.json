@@ -367,7 +367,6 @@
    "MAX_CHARGES": "rate"
   },
   "src/agent_guest/harness.py": {
-   "MAX_BACKTICK_RUN": "size",
    "MAX_CONTEXT_CHARS": "size",
    "MAX_PERSONAL_RULES_CHARS": "size",
    "memory_max": "resource",
@@ -465,7 +464,9 @@
   },
   "src/agent_guest/skills.py": {
    "MAX_BLOCK_CHARS": "size",
+   "MAX_DESCRIPTION": "size",
    "MAX_FILE_BYTES": "size",
+   "MAX_PATHS_BYTES": "size",
    "MAX_SET_BYTES": "size"
   },
   "src/agent_guest/transcribe.py": {
@@ -753,7 +754,6 @@
   },
   "src/agent_hub/device/rehearsal.py": {
    "LIMIT_SECONDS": "time",
-   "PREPARED_MAX": "rate",
    "limit_reached": "time"
   },
   "src/agent_hub/device/routes.py": {
@@ -838,7 +838,8 @@
   },
   "src/agent_hub/db/pool.py": {
    "DEVICE_POOL_MAX": "rate",
-   "GENERAL_POOL_MAX": "rate"
+   "GENERAL_POOL_MAX": "rate",
+   "PREPARED_MAX": "rate"
   },
   "src/agent_hub/db/arrays.py": {
    "ENTITY_TEXT_MAX": "size"
@@ -1022,9 +1023,11 @@
    "RECONCILE_MAX": "page"
   },
   "src/agent_hub/tasks/links.py": {
-   "LIST_MAX": "open"
+   "LIST_MAX": "open",
+   "PAGE_MAX": "page"
   },
   "src/agent_hub/tasks/queue.py": {
+   "PAGE_MAX": "page",
    "QUEUE_MAX": "open",
    "WITHDRAWALS_MAX": "open"
   },
@@ -1480,6 +1483,7 @@
   "src/agent_runner/inbox/pull.py": {
    "MAX_ROUNDS": "answer",
    "MAX_SEEN": "answer",
+   "MAX_SEQ": "integer",
    "PAGE_LIMIT": "time"
   },
   "src/agent_runner/install/build.py": {
@@ -1676,6 +1680,7 @@
    "CHECKOUT_LIMITS": "size",
    "COMMENT_LIMITS": "size",
    "COMMIT_LIMITS": "size",
+   "DESCRIPTION_MAX": "size",
    "PATH_MAX": "size",
    "PULL_REQUEST_LIMITS": "size",
    "QUESTION_LIMITS": "size",
@@ -2564,6 +2569,7 @@
    "ESTIMATE_MAX": "integer",
    "LIST_MAX": "page",
    "LIVE_MAX": "open",
+   "LOGS_TOTAL_MAX": "page",
    "LOG_MAX": "time"
   },
   "src/agent_hub/glance/read.py": {
@@ -2648,7 +2654,12 @@
    "MAX_APPROVALS": "external",
    "MAX_FILES": "external",
    "SETTLED_MAX": "size",
-   "SETTLED_MAX_BYTES": "size"
+   "SETTLED_MAX_BYTES": "size",
+   "SHAPES_MAX": "size",
+   "max_pages": "external"
+  },
+  "src/agent_hub/pulls/told.py": {
+   "KEYS_MAX": "size"
   },
   "src/agent_hub/automerge/hubdecide.py": {
    "SCAN_LIMIT": "size",
@@ -2687,7 +2698,10 @@
   },
   "src/agent_hub/automerge/rules/migrations.py": {
    "MAX_DECLARATION_BYTES": "size",
-   "MAX_SERIES": "answer"
+   "MAX_LISTED": "external",
+   "MAX_NEW": "rate",
+   "MAX_SERIES": "answer",
+   "REQUIRED_MAX": "size"
   },
   "src/agent_hub/automerge/rules/paths.py": {
    "MAX_CLASS_PATTERNS": "size"
@@ -4813,6 +4827,7 @@
    "/$defs/input_list_operations/properties/limit/maximum": "page",
    "/$defs/input_list_tasks/properties/limit/maximum": "page",
    "/$defs/input_list_workgroup_operations/properties/limit/maximum": "page",
+   "/$defs/input_read_skill/properties/offset/maximum": "integer",
    "/$defs/input_workvm_browse/properties/wait_ms/maximum": "time",
    "/$defs/input_workvm_exec/properties/env/maxItems": "answer",
    "/$defs/input_workvm_exec/properties/timeout_seconds/maximum": "time",
@@ -4840,6 +4855,10 @@
    "/$defs/output_list_workgroup_operations/anyOf/0/properties/operations/maxItems": "page",
    "/$defs/output_list_workgroup_operations/anyOf/1/properties/groups/maxItems": "page",
    "/$defs/output_list_workgroups/properties/workgroups/maxItems": "answer",
+   "/$defs/output_read_skill/oneOf/0/properties/next_offset/anyOf/0/maximum": "integer",
+   "/$defs/output_read_skill/oneOf/0/properties/skills/maxItems": "answer",
+   "/$defs/output_read_skill/oneOf/1/properties/files/maxItems": "answer",
+   "/$defs/output_read_skill/oneOf/1/properties/next_offset/anyOf/0/maximum": "integer",
    "/$defs/output_workvm_browse/properties/status/anyOf/0/maximum": "integer",
    "/$defs/output_workvm_exec/properties/exit_code/anyOf/0/maximum": "integer",
    "/$defs/output_workvm_kill/properties/exit_code/anyOf/0/maximum": "integer",
@@ -5679,6 +5698,7 @@
    "/properties/hours/maximum": "setting"
   },
   "contracts/api/task-worklogs.response.json": {
+   "/properties/total/maximum": "integer",
    "/properties/worklogs/maxItems": "page"
   },
   "contracts/api/org-costs-value-settings-put.request.json": {

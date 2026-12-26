@@ -518,7 +518,6 @@ def test_the_installation_and_the_orchestrator_tool_rules_follow_their_code() ->
     # build, status, ...; `doctor.cli` only for `work_vms_enabled` of the image list
     others = {"agent_runner.vm.cli", "agent_runner.workvm.image", "agent_runner.workvm.service"}
     others.add("agent_runner.doctor.cli")
-    others.add("agent_runner.workvm.unquota")  # `workvm unquota` only (#1855), never `workvm install`
     assert set(comp.WORKVM_HOST_MODULES) == imported - others
     assert "agent_platform" in (ROOT / "images/orchestrator/agent-platform").read_text(encoding="utf-8")
     assert comp.GOLDEN_PROGRAMS == ("agent_platform", "agent_guest")

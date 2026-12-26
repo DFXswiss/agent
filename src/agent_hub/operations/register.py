@@ -230,6 +230,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from contextlib import nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -1543,8 +1544,12 @@ def _review_child(
     known = settings.access()
     if request.type != SUBAGENT_REQUEST or known is None:
         return None
-    held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
-    found = _review_decision(connection, request, task, held, known.features)
+    kept = _REVIEWED.get()
+    if kept is not None and request.operation_id in kept:
+        found = kept[request.operation_id]  # decided already: the task's pin is not read for it again (ADR-1191)
+    else:
+        held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
+        found = _review_decision(connection, request, task, held, known.features)
     return found if isinstance(found, combinations.Combination) else None
 
 
@@ -2089,7 +2094,39 @@ def register(
     of a feature that is off are unknown (H3), and with `work_management` on, the task an accepted
     `person.request` captures gets its watchers
     (`agent_hub.tasks.requests.create`). `origin` is the hub's public address, the host of the page address an accepted
-    pull request write answers (`pullpage.answer`, PR-2279; None answers none)."""
+    pull request write answers (`pullpage.answer`, PR-2279; None answers none).
+
+    The statements of a `subagent.request` go out in pipeline mode, as those of `tasks.completion.report`: a write or
+    a lock whose answer the registration does not read costs no wait of its own (ADR-1191: it runs about a hundred
+    statements). Only this type: the work of others reads `rowcount` right after a write (`readying.record`, the Mac
+    booking), which a pipeline knows only once the answer is fetched."""
+    with connection.pipeline() if request.type == SUBAGENT_REQUEST else nullcontext():
+        return _register(
+            connection,
+            device,
+            request,
+            now=now,
+            root_key=root_key,
+            subagent_limits=subagent_limits,
+            online_seconds=online_seconds,
+            switches=switches,
+            origin=origin,
+        )
+
+
+def _register(
+    connection: Connection,
+    device: UUID,
+    request: RegistrationRequest,
+    *,
+    now: datetime,
+    root_key: bytes,
+    subagent_limits: SubagentLimits,
+    online_seconds: int,
+    switches: Switches,
+    origin: str | None,
+) -> Outcome:
+    """`register`, in the pipeline it opened for the type."""
     request.check_form()
     _fresh_review()  # this registration's review-child decision and its reviewer's device, each decided once
     requested_at = moment(request.requested_at)
@@ -2167,8 +2204,7 @@ def register(
     )
     # H3b names its end of a review comment by a marker (`reviews.ENDED`): written as `params_invalid`, flag beside it
     ended = error_code == reviews.ENDED
-    if ended:
-        error_code = reviews.ENDED_CODE
+    error_code = reviews.ENDED_CODE if ended else error_code
     duplicate_of = None if held is None else held.operation_id
     state, error_code, booking, mac_refused = _mac_decision(
         connection, request, task, device, decision=(state, error_code), switches=switches, now=now
@@ -2281,5 +2317,7 @@ def register(
         origin=origin,
     )
     outcome.effects.org_frame(task.org_id, "operation", operation_row(connection, operation))
-    attention.refresh(connection, task.id, now, outcome.effects)
+    if child is None:
+        # with a child its creation refreshed the task's attention after the decision was written (`refresh_task`)
+        attention.refresh(connection, task.id, now, outcome.effects)
     return outcome
