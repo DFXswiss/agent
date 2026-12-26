@@ -67,7 +67,8 @@ def asked(
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
     if before is None and limit is None and state is None and only is None:
         return None
-    window = paging.window(before, limit or str(paging.LIST_DEFAULT), paging.LIST_DEFAULT, UUID)
+    rows = str(paging.LIST_DEFAULT) if limit is None else limit  # an empty one is malformed
+    window = paging.window(before, rows, paging.LIST_DEFAULT, UUID)
     live = None if state is None else state == states[0]
     return Asked(window, live) if only is None else Asked(window, live, *only)
 
@@ -86,17 +87,23 @@ def _page(kind: Kind, ask: Asked) -> str:
 
 
 def _count(kind: Kind, ask: Asked) -> str:
-    """The statement of the total (module docstring)."""
+    """The statement of the total (module docstring). A count that can meet its bound names the order of the list, so it
+    reads the first entries of the order's index: without the order the planner reads the table from its start until
+    the next vacuum, past every row of others. The live rows and those of one pull request are few and name none, else
+    the planner may walk the order's index past every other row to find them."""
     where = f"{kind.scope} = %(scope)s{ask.only}"
+    order = f" ORDER BY {kind.at} DESC, id DESC"
     if ask.live is False and not ask.only:
         return (
             f"WITH live AS MATERIALIZED (SELECT count(*) AS n FROM {kind.table} WHERE {where} AND {kind.live})"
             " SELECT count(*) - (SELECT n FROM live)"
-            f" FROM (SELECT 1 FROM {kind.table} WHERE {where} LIMIT %(bound)s + (SELECT n FROM live)) counted"
+            f" FROM (SELECT 1 FROM {kind.table} WHERE {where}{order} LIMIT %(bound)s + (SELECT n FROM live)) counted"
         )
     if ask.live is not None:
         where += f" AND {kind.live}" if ask.live else f" AND NOT ({kind.live})"
-    return f"SELECT count(*) FROM (SELECT 1 FROM {kind.table} WHERE {where} LIMIT %(bound)s) counted"
+    if ask.live or ask.only:
+        order = ""
+    return f"SELECT count(*) FROM (SELECT 1 FROM {kind.table} WHERE {where}{order} LIMIT %(bound)s) counted"
 
 
 def read(connection: Connection, kind: Kind, scope: UUID, ask: Asked) -> tuple[list[tuple[Any, ...]], dict[str, Any]]:

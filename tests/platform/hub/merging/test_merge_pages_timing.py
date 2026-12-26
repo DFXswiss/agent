@@ -120,8 +120,12 @@ def _prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypat
             deep = {**only, "limit": "200", "before": body["next_before"]}
             bench.routes[f"{name} {state or 'all'} deep 200"] = read(paths[name], deep)
     one = {"repo": "DFXswiss/api", "number": "77", "limit": "10"}
-    assert read(paths["merge-requests"], one)()["total"] == 20
-    bench.routes["merge-requests of one pull request"] = read(paths["merge-requests"], one)
+    for label, query in (("", one), (", ended", {**one, "state": "ended"})):
+        body = read(paths["merge-requests"], query)()
+        assert (len(body["requests"]), body["total"]) == (10, 20)  # more than the page, so the hub counts them
+        bench.routes[f"merge-requests of one pull request{label}"] = read(paths["merge-requests"], query)
+        after = {**query, "before": body["next_before"]}
+        bench.routes[f"merge-requests of one pull request{label}, second page"] = read(paths["merge-requests"], after)
     live = {"repo": "DFXswiss/front-api", "number": "77", "state": "live"}
     assert read(paths["merge-requests"], live)()["total"] == 1
     bench.routes["merge-requests of one pull request, live"] = read(paths["merge-requests"], live)

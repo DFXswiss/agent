@@ -145,6 +145,29 @@ def test_the_requests_of_one_pull_request_are_found_among_all(checkpoints: Check
     assert ([item["number"] for item in live["requests"]], live["total"]) == ([1], 1)
 
 
+def test_the_pages_of_one_pull_request_hold_its_requests_once(checkpoints: Checkpoints) -> None:
+    """Nine requests of one pull request among others, the live one the oldest, then two at every moment: every page of
+    them, alone, with `state=live` and with `state=ended`, in the order of the whole list."""
+    desk, admin, clock = checkpoints.outbox.desk, checkpoints.scene.admin.id, checkpoints.outbox.hub.clock
+    path = requests_path(checkpoints)
+    for index in range(9):
+        if index % 2 == 1:
+            clock.advance(1)
+        at, live = clock(), index == 0
+        values = ("queued", None, None, at, at, None) if live else ("refused", "not_open", None, at, at, at)
+        for repo, number in (("dfxswiss/agent", 7), ("dfxswiss/agent", 8), ("dfxswiss/api", 7)):
+            key = f"{repo[9:]}-{number}-{index:04d}"
+            desk.execute(REQUEST, uuid7(), desk.org, desk.wg, repo, number, admin, uuid7(), key, *values)
+    clock.advance(1)
+    one = {"repo": "DFXswiss/agent", "number": "7"}
+    rows = _read(checkpoints, path)["requests"]
+    whole = [row for row in rows if (row["repo"], row["number"]) == ("dfxswiss/agent", 7)]
+    assert len(whole) == 9
+    assert _walk(checkpoints, path, "requests", limit="3", **one) == (whole, 9)
+    assert _walk(checkpoints, path, "requests", limit="3", state="ended", **one) == (whole[:8], 8)
+    assert _walk(checkpoints, path, "requests", limit="3", state="live", **one) == (whole[8:], 1)
+
+
 def test_a_new_request_and_a_new_grant_lead_their_pages(checkpoints: Checkpoints) -> None:
     writer = checkpoints.scene.writer
     _seed(checkpoints, 1, 3)
@@ -173,6 +196,7 @@ def test_a_malformed_page_is_refused(checkpoints: Checkpoints, name: str) -> Non
     for params, pointers in (
         ({"state": "all"}, ["/state"]),
         ({"before": "bm90LWEtY3Vyc29y"}, ["/before"]),
+        ({"limit": ""}, None),
         ({"limit": "0"}, None),
         ({"limit": "201"}, None),
     ):
