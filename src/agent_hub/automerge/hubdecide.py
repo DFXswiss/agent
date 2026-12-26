@@ -14,7 +14,8 @@ Now the hub also decides a link whose pull request may be finished by its own re
   or `waiting`), of an open pull request that is no draft and may be finished by the reader's rows
   (`hubfacts.FINISHED`: Review 1 and Review 2 of exactly its head without a defect, no failed check), in a listed,
   coordinated repository, whose kept facts are of that head, without a failure, at most `hubfacts.MAX_AGE_S` old and
-  built after the reader's newest change. This only chooses what to decide: the decision itself is the report's.
+  built after the reader's newest change, and which comes from an admin or lies where an admin's merge order is open
+  (`BY_ADMIN`), so the pull requests a person merges take no place of the others. This only chooses what to decide: the decision itself is the report's.
 - **The same decision** (`_decide_one`): one transaction per link with the report's locks in the report's order - a
   key share of the link's row, then the audit lock (`agent_hub.contexts.watch._lock`), then the link's state `FOR
   UPDATE` (`store.prefetch`) - and the report's `store.decide` with no attempt reported: the same conditions, merge
@@ -28,8 +29,7 @@ Now the hub also decides a link whose pull request may be finished by its own re
   delivers is marked delivered. A draft's Ready is decided in the device's report as well: since WP-29b (#1939) the hub
   writes it itself there (`store._readied`, its `ready` intent of the mode `hub`) and the report tells the task, while
   this pass keeps no Ready (its intent is rolled back with the decision) - but while the switch `hub_self_merge` is on
-  (`agent_hub.automerge.selfmerge`): then the pass also takes the finished drafts nobody works on (`_FINISHED_DRAFTS`)
-  and the pull requests whose Review 2 follows the merge (`_REVIEWED_ONCE`), and keeps the hub's Ready of a draft
+  (`agent_hub.automerge.selfmerge`): then the pass also takes the finished drafts (`_FINISHED_DRAFTS`) and the pull requests whose Review 2 follows the merge (`_REVIEWED_ONCE`), and keeps the hub's Ready of a draft
   (`_readied_only`), so a finished draft needs no device's report, nor does the next attempt after a hub Ready that
   ended without the write (`store._ready_failed`, at most `readying.MAX_ATTEMPTS` per head). A link decided
   without an order is left alone on the same build of its facts for `TRIED_SECONDS` (`TRIED`).
@@ -57,7 +57,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AuditHeld, try_audit_lock
-from agent_hub.automerge import hubfacts, metrics, selfmerge, store
+from agent_hub.automerge import admins, hubfacts, metrics, selfmerge, store
 from agent_hub.merging import policy as merging_policy
 
 LOG = logging.getLogger("agent_hub.automerge")
@@ -93,6 +93,14 @@ under `_TRIED_LOCK`: the job `automerge.hub_decide` and the reader's pass (`hubf
 of the hub (Review 2 of #2083 at aa7aca36)."""
 _TRIED_LOCK = threading.Lock()
 
+BY_ADMIN = (
+    " AND ("
+    + admins.CORE
+    + " OR EXISTS (SELECT 1 FROM hub.auto_merge_order ao WHERE ao.ended_at IS NULL AND ao.repo = r.full_name"
+    " AND ao.base = p.base))"
+)
+"""The hub may merge the pull request by itself: it comes from an admin, or an admin's merge order is open for its
+repository and base (whether that order covers it, the decision says: `orders.COVERING`)."""
 _FINISHED_PULLS = (
     "SELECT p.repo_id, p.number, f.built_at FROM hub.core_pull p"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
@@ -100,16 +108,16 @@ _FINISHED_PULLS = (
     f" WHERE p.state = 'open' AND NOT p.draft AND {hubfacts.FINISHED}"
     " AND r.unlisted_at IS NULL AND r.coordinated"
     " AND f.head_sha = p.head_sha AND f.failure IS NULL AND f.built_at >= %(fresh)s"
-    " AND (p.changed_at IS NULL OR p.changed_at <= f.source_read_at){pulls}"
+    " AND (p.changed_at IS NULL OR p.changed_at <= f.source_read_at)"
+    + BY_ADMIN
+    + "{pulls}"
     " ORDER BY f.built_at DESC, p.repo_id, p.number LIMIT %(limit)s"
 )
 """The pull requests that may be finished by the hub's own records (module docstring, "Which links"): at most
 `SCAN_LIMIT`, the newest build first - a pull request that has just become finished has the newest build."""
-_FINISHED_DRAFTS = _FINISHED_PULLS.replace("NOT p.draft", "p.draft", 1).replace(
-    "{pulls}", " AND NOT " + selfmerge.WORKED_ON.format(repo="p.repo_id", number="p.number") + "{pulls}", 1
-)
-"""The same for the drafts nobody works on (`selfmerge.WORKED_ON`), read only while the switch `hub_self_merge` is on,
-through the partial index `core_pull_finished_draft`."""
+_FINISHED_DRAFTS = _FINISHED_PULLS.replace("NOT p.draft", "p.draft", 1)
+"""The same for the drafts, read only while the switch `hub_self_merge` is on, through the partial index
+`core_pull_finished_draft`."""
 _REVIEWED_ONCE = _FINISHED_PULLS.replace("NOT p.draft AND ", "", 1).replace(
     hubfacts.FINISHED,
     "p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure' AND (lower(r.full_name), p.base) IN ("
