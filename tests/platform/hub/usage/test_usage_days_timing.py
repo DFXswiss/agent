@@ -80,6 +80,8 @@ def _seed(meter: Meter, database: HubDatabase) -> None:
         "count": RECORDS,
     }
     with database.admin() as admin, admin.transaction():
+        # the hub's start entered the marks of the empty tables: the past is summed as at the release's first start
+        admin.execute("DELETE FROM hub.usage_day_fill")
         # as a restore: no lock per hour of the seed (`agent_hub.restoring`)
         admin.execute("SELECT set_config('agent_hub.restoring', 'on', true)")
         for statement in SEED:

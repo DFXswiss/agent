@@ -11,10 +11,10 @@ row, and until then the course says it is not complete (`history_page.prepared`,
 (`agent_hub.subscriptions.usagehours`), one hour per transaction, at the first start of this release before the hub
 serves a request (`at_start`, as `orgs.fill_member_spans`: no request reads the five-minute rows of a whole week) -
 after that a pass reads only its row; `subscriptions.sum_usage_days` sums the token use per hour of the clock into the
-day rows of the two bar charts (`agent_hub.subscriptions.usagedays`, ADR-2880): each hour that ended, the late rows and,
-at the start of its release, the past, `DAY_STEPS` steps per source and pass, each in its own transaction with a pause
-after it. It begins right after the start and is no job `at_start`: the past takes longer to sum than a start may, and
-until it is done a request reads the hours it has not summed from the five-minute rows;
+day rows of the two bar charts (`agent_hub.subscriptions.usagedays`, ADR-2880): each hour that ended and the late rows,
+`DAY_STEPS` steps per source and pass, each in its own transaction with a pause after it, and the past at the first
+start of its release, before the hub serves a request (`at_start`, as `subscriptions.fill_usage_hours`: no request reads
+the five-minute rows of a whole span), for at most `DAY_START_SECONDS` - what is left then follows in the passes;
 `subscriptions.warm_signatures` makes the signature checks of the stored subscription records before the hub serves its
 first request (`at_start`, `agent_hub.jobs.runner.JobRunner.prepare`), again right after the start and every hour after
 (`agent_hub.subscriptions.verdict.warm`, ADR-1191: the access decision and the lists of an organization with both agent
@@ -46,8 +46,11 @@ FILL_PAUSE_SECONDS = 0.05
 """The pause after each step of the backfill (as `agent_hub.tasks.kept.PAUSE_SECONDS`)."""
 
 DAY_SECONDS = 1.0
-"""The time between two passes of `sum_usage_days`: short, as long spans are read from the five-minute rows until the
-past is summed (ADR-2880). A pass without work reads its two marks and the late rows."""
+"""The time between two passes of `sum_usage_days`: short, so a request finds few late rows and hours that are not
+summed (ADR-2880). A pass without work reads its two marks and the late rows."""
+DAY_START_SECONDS = 30.0
+"""How long the first pass of `sum_usage_days`, which holds up the first start of its release, sums the past at most, so
+no volume keeps the hub from serving (measured: 13 s for 1.27 million five-minute rows of each source, ADR-2880)."""
 DAY_STEPS = 100
 """The steps per source of one pass of `sum_usage_days`, so a pass ends before the hub's stop gives up on it
 (`agent_hub.jobs.runner.STOP_GRACE_SECONDS`)."""
@@ -118,18 +121,23 @@ def fill_usage_hours(context: Any) -> int:
 
 def sum_usage_days(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
     """One pass of the sums per day (module docstring): for each source its mark when it is missing, then one step after
-    the other until none is left now or `DAY_STEPS`, each followed by `sleep` of the pause; the number of steps."""
-    done = 0
+    the other until none is left now or `DAY_STEPS`, each followed by `sleep` of the pause; the number of steps. The
+    pass that enters a mark is the one before the hub serves: nothing runs beside it, so it makes no pause and ends with
+    the past or after `DAY_START_SECONDS`."""
+    done, ends = 0, time.monotonic() + DAY_START_SECONDS
     for source in usagedays.SOURCES:
         with transaction(context.pool) as connection:
-            usagedays.enter(connection, source, context.clock())
-        for _ in range(DAY_STEPS):
+            first = usagedays.enter(connection, source, context.clock())
+        steps_done = 0
+        while time.monotonic() < ends if first else steps_done < DAY_STEPS:
             with transaction(context.pool) as connection:
                 left = usagedays.step(connection, source, context.clock())
             if not left:
                 break
-            done += 1
-            sleep(DAY_PAUSE_SECONDS)
+            steps_done += 1
+            if not first:
+                sleep(DAY_PAUSE_SECONDS)
+        done += steps_done
     return done
 
 
@@ -155,7 +163,7 @@ JOBS = (
     Job("subscriptions.prune_steps", float(SAMPLE_SECONDS), StepSweep(), initial_delay_seconds=90.0),
     Job("subscriptions.fill_steps", FILL_SECONDS, fill_steps, initial_delay_seconds=0.0),
     Job("subscriptions.fill_usage_hours", FILL_SECONDS, fill_usage_hours, at_start=True),
-    Job("subscriptions.sum_usage_days", DAY_SECONDS, sum_usage_days, initial_delay_seconds=0.0),
+    Job("subscriptions.sum_usage_days", DAY_SECONDS, sum_usage_days, at_start=True),
     Job("subscriptions.warm_signatures", WARM_SECONDS, warm_signatures, initial_delay_seconds=0.0, at_start=True),
     Job("subscriptions.prune_rotations", float(SAMPLE_SECONDS), prune_rotations, initial_delay_seconds=150.0),
 )

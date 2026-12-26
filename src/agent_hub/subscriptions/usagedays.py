@@ -8,10 +8,11 @@ hour of any viewer's clock is one stored figure. Four tables: per organization a
 kind (of `hub.token_usage`), per subscription and organization, per person, subscription and organization (of
 `hub.subscription_usage`).
 
-**Who writes them.** The job `subscriptions.sum_usage_days` alone (`step`), one finished UTC hour per transaction, so no
-push waits for another one's sum. One row per source (`hub.usage_day_fill`) names the summed hours: every slot from
-`folded_from` to `folded_to`. The job moves `folded_to` forward as hours end and `folded_from` backward to the oldest
-stored slot (`fill_to`).
+**Who writes them.** The job `subscriptions.sum_usage_days` alone (`step`), one finished UTC hour per transaction, of
+the past `BACK_HOURS` at once, so no push waits for another one's sum. One row per source (`hub.usage_day_fill`) names
+the summed hours: every slot from `folded_from` to `folded_to`. The job moves `folded_to` forward as hours end and
+`folded_from` backward to the oldest stored slot (`fill_to`), the latter once, before the hub that enters the row serves
+a request.
 
 **A late row.** A write of a slot that is summed already adds only its difference as a row of `hub.token_usage_late` or
 `hub.subscription_usage_late` (a trigger, for every writer; an insert, so it waits for no other push). The job moves
@@ -40,6 +41,9 @@ HOUR = timedelta(hours=1)
 DAY_HOURS = 24
 LATE_ROWS = 500
 """The late rows one step moves into the day rows."""
+BACK_HOURS = 6
+"""The hours of the past one step sums: a step writes each of its day rows once, not once per hour, and its
+slowest statement took 50 ms at 1.27 million five-minute rows (ADR-2880)."""
 COLUMNS = tuple(f"h{hour}" for hour in range(DAY_HOURS))
 TOKENS = "u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens"
 """The tokens of a five-minute row of either source: the sum of its four token counts."""
@@ -127,10 +131,12 @@ ENTER = (
     " VALUES (%(source)s, %(start)s, %(start)s, %(goal)s) ON CONFLICT (source) DO NOTHING"
 )
 LOCK = (
-    "SELECT pg_try_advisory_xact_lock(hashtext('hub.usage_day.' || %(source)s),"
-    " (extract(epoch FROM %(hour)s::timestamptz) / 3600)::integer)"
+    "SELECT bool_and(pg_try_advisory_xact_lock(hashtext('hub.usage_day.' || %(source)s),"
+    " (extract(epoch FROM h.hour) / 3600)::integer))"
+    " FROM generate_series(%(hour)s::timestamptz, %(next)s::timestamptz - interval '1 hour', interval '1 hour')"
+    " AS h(hour)"
 )
-"""The hour's exclusive lock against its writers, whose trigger holds the shared one."""
+"""The exclusive lock of each hour against its writers, whose trigger holds the shared one."""
 HOLD = "SELECT id FROM hub.credential WHERE id = ANY(%(wanted)s) ORDER BY id FOR KEY SHARE SKIP LOCKED"
 """Keep the subscriptions of a step until it ends; one that a request changes or deletes now is left out."""
 FORWARD = "UPDATE hub.usage_day_fill SET folded_to = %(next)s WHERE source = %(source)s"
@@ -139,20 +145,23 @@ BACKWARD = "UPDATE hub.usage_day_fill SET folded_from = %(hour)s WHERE source = 
 
 def _sum(days: Days, rows: str) -> str:
     """Add the rows of the statement `rows` to the day rows of `days`: each slot to its hour for each of the twelve
-    minutes. In the order of the minute first, so the rows a request reads of a day lie side by side."""
+    minutes. In the order of the minute first, so the rows a request reads of a day lie side by side. The hours are
+    counted from 1970 in whole numbers and summed before they are spread over the 24 columns, so no row's time is
+    computed once per column."""
     keys = ", ".join(days.keys)
+    named = {place: ", ".join(f"{place}.{key}" for key in days.keys) for place in "hr"}
     figures = ", ".join(
-        f"coalesce(sum(r.tokens) FILTER (WHERE extract(hour FROM m.at) = {hour}), 0)::bigint"
-        for hour in range(DAY_HOURS)
-    )
+        f"coalesce(sum(h.tokens) FILTER (WHERE h.hour % 24 = {hour}), 0)::bigint" for hour in range(DAY_HOURS)
+    ).replace("%", "%%")
     added = ", ".join(f"{name} = t.{name} + EXCLUDED.{name}" for name in COLUMNS)
     order = ", ".join(str(place + 3) for place in range(len(days.keys)))
     return (
         f"INSERT INTO {days.table} AS t (minute, day, {keys}, {', '.join(COLUMNS)})"
-        f" SELECT m.minute, m.at::date, {', '.join(f'r.{key}' for key in days.keys)}, {figures}"
-        f" FROM (SELECT {keys}, slot, sum(tokens) AS tokens FROM ({rows}) s WHERE tokens <> 0 GROUP BY {keys}, slot) r"
-        " CROSS JOIN LATERAL (SELECT g.minute, (r.slot - make_interval(mins => g.minute)) AT TIME ZONE 'UTC' AS at"
-        " FROM generate_series(0, 55, 5) AS g(minute)) m"
+        f" SELECT h.minute, date '1970-01-01' + (h.hour / 24)::int, {named['h']},"
+        f" {figures} FROM (SELECT g.minute, (r.at - g.minute) / 60 AS hour, {named['r']},"
+        f" sum(r.tokens) AS tokens FROM (SELECT {keys}, extract(epoch FROM slot)::bigint / 60 AS at,"
+        f" sum(tokens) AS tokens FROM ({rows}) s WHERE tokens <> 0 GROUP BY {keys}, slot) r"
+        f" CROSS JOIN generate_series(0, 55, 5) AS g(minute) GROUP BY 1, 2, {order}) h"
         f" GROUP BY 1, 2, {order} ORDER BY 1, 2, {order}"
         f" ON CONFLICT ({keys}, minute, day) DO UPDATE SET {added}"
     )
@@ -167,16 +176,17 @@ def hour_of(at: datetime) -> datetime:
     return at.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
 
 
-def enter(connection: Connection, source: Source, now: datetime) -> None:
+def enter(connection: Connection, source: Source, now: datetime) -> bool:
     """Write the source's mark when it is missing: no hour is summed, the hour of now is where both directions begin,
-    and the hour of the oldest stored slot is where the past ends."""
+    and the hour of the oldest stored slot is where the past ends. Whether it was missing."""
     if connection.execute(STATE, {"source": source.name}).fetchone() is not None:
-        return
+        return False
     start = hour_of(now)
     row = connection.execute(source.first).fetchone()
     first = None if row is None else row[0]
     goal = start if first is None else min(start, hour_of(first))
     connection.execute(ENTER, {"source": source.name, "start": start, "goal": goal})
+    return True
 
 
 def _held(connection: Connection, statement: str | None, params: Mapping[str, Any]) -> list[UUID] | None:
@@ -202,10 +212,10 @@ def _late(connection: Connection, source: Source) -> bool:
     return True
 
 
-def _hour(connection: Connection, source: Source, hour: datetime, move: str) -> bool:
-    """Sum the hour from its five-minute rows and move the mark over it (`move`); false when a writer holds the hour or
-    a request one of its subscriptions now."""
-    params: dict[str, Any] = {"source": source.name, "hour": hour, "next": hour + HOUR}
+def _hours(connection: Connection, source: Source, hour: datetime, end: datetime, move: str) -> bool:
+    """Sum the hours from `hour` to `end` from their five-minute rows and move the mark over them (`move`); false when a
+    writer holds one of the hours or a request one of their subscriptions now."""
+    params: dict[str, Any] = {"source": source.name, "hour": hour, "next": end}
     locked = connection.execute(LOCK, params).fetchone()
     if locked is None or not locked[0]:
         return False
@@ -219,20 +229,23 @@ def _hour(connection: Connection, source: Source, hour: datetime, move: str) -> 
 
 
 def step(connection: Connection, source: Source, now: datetime) -> bool:
-    """One step of the job, in its own transaction: the late rows, else the next hour that ended, else the next hour of
-    the past. It waits for nobody: false when nothing is left, or when a writer holds the hour, a request one of its
-    subscriptions or another hub process the mark (the job's next pass goes on; meanwhile a request reads what is not
-    summed from the five-minute rows)."""
+    """One step of the job, in its own transaction: the late rows, else the next hour that ended, else the next
+    `BACK_HOURS` of the past. It waits for nobody: false when nothing is left, or when a writer holds an hour, a request
+    one of its subscriptions or another hub process the mark (the job's next pass goes on; meanwhile a request reads
+    what is not summed from the five-minute rows)."""
     connection.execute(NO_DISK_WAIT)
+    connection.execute(NO_JIT)
     row = connection.execute(f"{STATE} FOR UPDATE SKIP LOCKED", {"source": source.name}).fetchone()
     if row is None:
         return False
     folded_from, folded_to, goal = row
     if _late(connection, source):
         return True
-    if folded_to + HOUR <= now and _hour(connection, source, folded_to, FORWARD):
+    if folded_to + HOUR <= now and _hours(connection, source, folded_to, folded_to + HOUR, FORWARD):
         return True
-    return bool(folded_from > goal) and _hour(connection, source, folded_from - HOUR, BACKWARD)
+    if folded_from <= goal:
+        return False
+    return _hours(connection, source, max(goal, folded_from - BACK_HOURS * HOUR), folded_from, BACKWARD)
 
 
 RANGES = (
@@ -257,12 +270,14 @@ DAY = f"ARRAY[{', '.join(f'd.{name}' for name in COLUMNS)}]"
 DAY_SUMS = f"ARRAY[{', '.join(f'sum(d.{name})::bigint' for name in COLUMNS)}]"
 DAY_TEXT = f"concat_ws(',', {', '.join(f'd.{name}' for name in COLUMNS)})"
 """The 24 figures of a day row as an answer's JSON holds them (`Line`)."""
-DAY_TOTAL = f"({' + '.join(f'd.{name}' for name in COLUMNS)})::bigint"
-NO_USE = ",".join(["0"] * DAY_HOURS), 0
-"""The text and the total of a day without use."""
+DAY_TOTAL = f"({' + '.join(f'd.{name}' for name in COLUMNS)})"
+DAYS = f"array_agg(({DAY_AT})::bigint), string_agg({DAY_TEXT}, ';'), sum({DAY_TOTAL})::bigint"
+"""The day rows of one line: the place of each one's `h0`, their figures in the same order, their sum (`Line.put`)."""
+NO_USE = ",".join(["0"] * DAY_HOURS)
+"""The text of a day without use."""
 NO_JIT = "SET LOCAL jit = off"
-"""A chart's statement sums 24 columns, whose compilation would take longer than the read (the planner's estimate of the
-stretches is a guess, so it may ask for one)."""
+"""A chart's statement and a step's sum 24 columns, whose compilation would take longer than the rest (the planner's
+estimate of the rows is a guess, so it may ask for one)."""
 
 
 @dataclass(frozen=True)
@@ -320,43 +335,37 @@ class Line:
 
     def __init__(self, span: Span) -> None:
         self.span, self.shift = span, span.start.hour
-        self.days: dict[int, tuple[str, int]] = {}
+        self.days: dict[int, str] = {}
+        self.total = 0
         self.hours: dict[int, int] = defaultdict(int)
 
-    def put(self, at: int, text: str, total: int) -> None:
-        """The day row whose `h0` is at the place `at`: its figures (`DAY_TEXT`) and their sum (`DAY_TOTAL`)."""
-        self.days[(at + self.shift) // DAY_HOURS] = text, total
+    def put(self, places: Sequence[int], texts: str, total: int) -> None:
+        """The day rows of the line (`DAYS`)."""
+        self.days = {(at + self.shift) // DAY_HOURS: text for at, text in zip(places, texts.split(";"), strict=True)}
+        self.total = total
 
     def add(self, at: int, tokens: int) -> None:
         """Tokens of the hour at the place `at`, of a five-minute or late read."""
         self.hours[at + self.shift] += tokens
 
-    def _numbers(self) -> dict[int, list[int]]:
-        """The figures of the days that are no whole day row, without the hours their day row does not count for."""
-        whole, count = self.span.whole + self.shift, self.span.count + self.shift
-        places = {*range(whole // DAY_HOURS, -(-count // DAY_HOURS)), *(at // DAY_HOURS for at in self.hours)}
-        if self.shift:
-            places.add(0)
-        found = {}
-        for place in places:
-            figures = enumerate(self.days.get(place, NO_USE)[0].split(","), place * DAY_HOURS)
-            found[place] = [int(text) if self.shift <= at < whole else 0 for at, text in figures]
-        for at, tokens in self.hours.items():
-            found[at // DAY_HOURS][at % DAY_HOURS] += tokens
-        return found
-
     def written(self) -> tuple[str, int]:
         """The figure of every hour of the span, separated by commas, and their sum."""
-        numbers, count = self._numbers(), self.span.count + self.shift
-        texts, total = [], 0
-        for place in range(-(-count // DAY_HOURS)):
-            text, tokens = self.days.get(place, NO_USE)
-            if place in numbers:
-                first = place * DAY_HOURS
-                figures = numbers[place][max(self.shift - first, 0) : count - first]
-                text, tokens = ",".join(map(str, figures)), sum(figures)
-            texts.append(text)
-            total += tokens
+        whole, count = self.span.whole + self.shift, self.span.count + self.shift
+        days = -(-count // DAY_HOURS)
+        texts, total = [self.days.get(place, NO_USE) for place in range(days)], self.total
+        # the days that are no whole day row, without the hours their day row does not count for
+        places = {*range(whole // DAY_HOURS, days), *(at // DAY_HOURS for at in self.hours)}
+        if self.shift:
+            places.add(0)
+        for place in places:
+            first = place * DAY_HOURS
+            stored = [int(text) for text in texts[place].split(",")]
+            figures = [
+                (tokens if self.shift <= at < whole else 0) + self.hours.get(at, 0)
+                for at, tokens in enumerate(stored, first)
+            ][max(self.shift - first, 0) : count - first]
+            texts[place] = ",".join(map(str, figures))
+            total += sum(figures) - sum(stored)
         return ",".join(texts), total
 
 

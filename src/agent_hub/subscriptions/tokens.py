@@ -86,8 +86,8 @@ RECORD_SERVED = _RECORD.format(named="u.orgs ?| %(orgs)s::text[]")
 session while the switch is off, keeps `RECORD`."""
 HOURS = (
     f"WITH {usagedays.RANGES.format(source=usagedays.TOKEN_USAGE.name)}"
-    f" SELECT d.user_id, NULL::text, {usagedays.DAY_AT}, NULL::bigint[], {usagedays.DAY_TEXT}, {usagedays.DAY_TOTAL}"
-    f" FROM hub.token_usage_person_day d WHERE d.org_id = %(org)s AND {usagedays.IN_DAYS}"
+    f" SELECT d.user_id, NULL::text, NULL::int, {usagedays.DAYS}"
+    f" FROM hub.token_usage_person_day d WHERE d.org_id = %(org)s AND {usagedays.IN_DAYS} GROUP BY 1"
     f" UNION ALL SELECT NULL::uuid, d.access, {usagedays.DAY_AT}, {usagedays.DAY}, NULL, NULL"
     f" FROM hub.token_usage_access_day d WHERE d.org_id = %(org)s AND {usagedays.IN_DAYS}"
     f" UNION ALL SELECT u.user_id, u.access, {usagedays.SLOT_AT}, ARRAY[sum({usagedays.TOKENS})::bigint], NULL, NULL"
@@ -96,10 +96,11 @@ HOURS = (
     f" FROM hub.token_usage_late u WHERE u.org_id = %(org)s AND {usagedays.LATE_IN} GROUP BY 1, 2, 3"
 )
 """The tokens of the organization's sessions over the span, in one statement and so at one moment
-(`agent_hub.subscriptions.usagedays`): the 24 hours of each day per person (no access kind) and per access kind (no
-person) by their primary keys, and per hour, person and access kind the slots that are not summed, by the index
-`token_usage_org`, and the late rows, by `token_usage_late_org`. Each row: person, access kind, the place of its first
-hour in the span, the tokens of its hours - of a person's day as text and with their sum (`usagedays.Line`)."""
+(`agent_hub.subscriptions.usagedays`): one row per person (no access kind) with all of the person's days and one per
+day and access kind (no person) by their primary keys, and per hour, person and access kind the slots that are not
+summed, by the index `token_usage_org`, and the late rows, by `token_usage_late_org`. Each row: person, access kind, the
+place of its first hour in the span and the tokens of its hours - of a person's days their places, their figures as text
+and their sum (`usagedays.DAYS`)."""
 
 
 Key = tuple[datetime, UUID, UUID, str, str, str]
@@ -214,7 +215,7 @@ def answer(connection: Connection, org: UUID, query: Query) -> bytes:
     rows = connection.execute(HOURS, {"org": org, **span.params}).fetchall()
     for user, access, at, figures, text, total in rows:
         if access is None:
-            people[user].put(at, text, total)
+            people[user].put(figures, text, total)
             continue
         span.put(kinds[access], at, figures)
         if user is not None:

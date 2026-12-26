@@ -26,6 +26,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.subscriptions import hours, jobs, tokens, usagedays
 from agent_hub.subscriptions.hours import HOUR, Query
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.usage.support import Meter
 
@@ -283,11 +284,12 @@ class Use:
 
 
 @pytest.fixture
-def use(meter: Meter, monkeypatch: pytest.MonkeyPatch) -> Use:
+def use(meter: Meter, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) -> Use:
     found = Use(meter)
     monkeypatch.setattr(hours, "listed", lambda *_: found.listed)
-    # the job is none of the start: no hour is summed yet
-    assert meter.rows("SELECT * FROM hub.usage_day_fill") == []
+    # the hub's start entered the marks of the empty tables; every test begins as the first start of the release does
+    with migrated_db.admin() as admin:
+        admin.execute("DELETE FROM hub.usage_day_fill")
     return found
 
 
@@ -308,11 +310,10 @@ def _enter(meter: Meter, now: datetime = NOW) -> None:
 
 def _all(meter: Meter, now: datetime = NOW) -> int:
     """Passes of the job until nothing is left; the number of steps."""
-    pauses: list[float] = []
-    while jobs.sum_usage_days(_context(meter, now), sleep=pauses.append):
-        pass
-    assert set(pauses) <= {jobs.DAY_PAUSE_SECONDS}
-    return len(pauses)
+    steps = 0
+    while found := jobs.sum_usage_days(_context(meter, now), sleep=lambda _seconds: None):
+        steps += found
+    return steps
 
 
 def _total(meter: Meter, table: str) -> int:
@@ -330,7 +331,7 @@ def test_the_answers_equal_the_sums_of_the_five_minute_rows_at_every_moment(mete
     use.equal(MINUTES)  # no mark: everything from the five-minute rows
     _enter(meter)
     use.equal()
-    use.steps(40)
+    use.steps(8)
     use.equal()  # in the middle of the past, whose mark lies within most spans
     use.write(200)
     use.correct()
@@ -391,9 +392,8 @@ def test_a_line_keeps_the_text_of_its_whole_days() -> None:
     span = usagedays.span_of(since, since + timedelta(hours=74, minutes=10), 45)
     line = usagedays.Line(span)
     assert line.written() == (",".join(["0"] * 75), 0)
-    line.put(-22, ",".join(map(str, range(24))), 276)  # of the first day only its last two hours
-    line.put(2, "text of the day", 1000)
-    line.put(50, ",".join(["7"] * 24), 168)
+    # of the first day only its last two hours; the rows of a line come in any order
+    line.put((2, -22, 50), ";".join(("text of the day", ",".join(map(str, range(24))), ",".join(["7"] * 24))), 1444)
     line.add(60, 5)
     line.add(74, 9)  # the hour the end cuts counts no day row
     text, total = line.written()
@@ -404,8 +404,7 @@ def test_a_line_keeps_the_text_of_its_whole_days() -> None:
     assert other.written() == (",".join(["0"] * 74 + ["9"]), 9)
     # full days alone: nothing is read as a number
     whole = usagedays.Line(usagedays.span_of(since - timedelta(hours=22), since + timedelta(hours=26), 45))
-    whole.put(0, "first", 1)
-    whole.put(24, "second", 2)
+    whole.put((0, 24), "first;second", 3)
     assert whole.written() == ("first,second", 3)
 
 
@@ -456,17 +455,17 @@ def test_a_push_waits_for_no_other_push(meter: Meter, use: Use) -> None:
 
 
 def test_an_hour_a_writer_holds_is_left_for_the_next_pass(meter: Meter, use: Use) -> None:
-    """The job waits for nobody: it leaves the held hour, which requests read from the five-minute rows, and counts the
-    held row once when it goes on."""
+    """The job waits for nobody: it leaves the hours of its step when one of them is held, which requests read from the
+    five-minute rows, and counts the held row once when it goes on."""
     for slot in (NOW - 6 * HOUR, NOW - HOUR):
         meter.execute(TOKEN_WRITE, *use.token_row(slot))
         meter.execute(USAGE_WRITE, *use.usage_row(slot))
     with meter.hub.pool.connection() as writer, writer.transaction():
-        writer.execute(TOKEN_WRITE, use.token_row(NOW - HOUR))
-        writer.execute(USAGE_WRITE, use.usage_row(NOW - HOUR))
+        writer.execute(TOKEN_WRITE, use.token_row(NOW - 3 * HOUR))  # neither the first nor the last hour of the step
+        writer.execute(USAGE_WRITE, use.usage_row(NOW - 3 * HOUR))
         assert _all(meter) == 0
         use.equal()
-    assert _all(meter) == 12
+    assert _all(meter) == 2
     assert [_total(meter, table) for table in DAY_TABLES] == [39] * 4
     use.equal()
 
@@ -482,8 +481,6 @@ def test_a_write_of_the_hour_a_step_sums_counts_once(meter: Meter, use: Use, end
     _enter(meter)
     pool = meter.hub.pool
     for place, (source, (statement, _values)) in enumerate(zip(usagedays.SOURCES, writes, strict=True)):
-        for _ in range(2):  # the hours after the slot's
-            assert _step(meter, source) is True
         [before] = meter.rows(MARK, source.name)
         row = use.token_row(slot, 100) if place == 0 else use.usage_row(slot, 100)
         with pool.connection() as job, job.transaction():
@@ -495,7 +492,7 @@ def test_a_write_of_the_hour_a_step_sums_counts_once(meter: Meter, use: Use, end
         writer.join(10)
         assert (writer.is_alive(), failed) == (False, [])
         [after] = meter.rows(MARK, source.name)
-        assert after[0] == (before[0] - HOUR if ends == "commit" else before[0])
+        assert after[0] == (before[0] - 3 * HOUR if ends == "commit" else before[0])
         assert use.late()[place] == (1 if ends == "commit" else 0)
     use.equal()
     _all(meter)
@@ -534,7 +531,7 @@ def test_a_request_beside_the_job_reads_one_moment(meter: Meter, use: Use) -> No
     change for a request at once."""
     use.write(300)
     _enter(meter)
-    use.steps(30)
+    use.steps(3)
     use.write(100)
     use.correct()
     query = Query(hours.hour_of(FIRST, 45), NOW, 45)
@@ -628,16 +625,43 @@ def test_one_hub_process_sums_at_a_time(meter: Meter, use: Use) -> None:
         assert _step(meter, source) is True
 
 
-def test_a_pass_ends_after_its_steps(meter: Meter, use: Use, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_pass_before_the_hub_serves_sums_the_whole_past(
+    meter: Meter, use: Use, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pass that enters the marks makes no pause and knows no number of steps, so no request reads the five-minute
+    rows of a long span; every later pass ends after its steps, each followed by a pause."""
     use.write(50)
     monkeypatch.setattr(jobs, "DAY_STEPS", 3)
     pauses: list[float] = []
-    assert jobs.sum_usage_days(_context(meter), sleep=pauses.append) == 6
+    past = [
+        -(-(usagedays.hour_of(NOW) - usagedays.hour_of(first)) // (usagedays.BACK_HOURS * HOUR))
+        for table in ("token_usage", "subscription_usage")
+        for (first,) in meter.rows(f"SELECT min(slot) FROM hub.{table}")
+    ]
+    assert jobs.sum_usage_days(_context(meter), sleep=pauses.append) == sum(past) > 2 * jobs.DAY_STEPS
+    for source in usagedays.SOURCES:
+        [(folded_from, _folded_to, fill_to)] = meter.rows(MARK, source.name)
+        assert folded_from == fill_to
+    assert pauses == []
+    assert jobs.sum_usage_days(_context(meter, NOW + 5 * HOUR), sleep=pauses.append) == 6
     assert pauses == [jobs.DAY_PAUSE_SECONDS] * 6
     [job] = [job for job in jobs.JOBS if job.name == "subscriptions.sum_usage_days"]
-    # not before the hub serves, but right after it, and again a second after each pass until the past is summed
-    assert (job.at_start, job.initial_delay_seconds, job.interval_seconds) == (False, 0.0, jobs.DAY_SECONDS)
-    assert job.run is jobs.sum_usage_days
+    assert (job.at_start, job.interval_seconds, job.run) == (True, jobs.DAY_SECONDS, jobs.sum_usage_days)
+
+
+def test_the_first_pass_does_not_hold_up_the_start_for_long(
+    meter: Meter, use: Use, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After `DAY_START_SECONDS` the hub serves: the answers are the same, and the later passes sum what is left."""
+    use.write(50)
+    monkeypatch.setattr(jobs, "DAY_START_SECONDS", 0.0)
+    assert jobs.sum_usage_days(_context(meter)) == 0
+    for source in usagedays.SOURCES:
+        [(folded_from, _folded_to, fill_to)] = meter.rows(MARK, source.name)
+        assert folded_from > fill_to
+    use.equal()
+    assert _all(meter) > 0
+    use.equal()
 
 
 def test_a_restore_takes_no_lock_per_hour(meter: Meter, use: Use) -> None:
@@ -684,8 +708,7 @@ def test_a_withdrawn_registration_leaves_the_use_of_another_owner(meter: Meter, 
         # the person's own subscription, which goes with its rows, sums and late rows
         meter.execute(USAGE_WRITE, *use.usage_row(slot, 1000, record=use.records[1]))
     _enter(meter)
-    for _ in range(3):
-        assert _step(meter, usagedays.SUBSCRIPTION_USAGE) is True
+    assert _step(meter, usagedays.SUBSCRIPTION_USAGE) is True  # the last six hours: the first slot is not summed
     with transaction(meter.hub.pool) as connection:
         for statement in USER_ROWS:
             if "subscription_usage" in statement or "FROM hub.credential " in statement:

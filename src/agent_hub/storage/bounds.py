@@ -376,7 +376,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "token_usage_late": (
             "retention",
             "what was added to an hour of token_usage after its day sums took it; the job subscriptions.sum_usage_days"
-            " adds the rows to the day sums and deletes them every 10 s (20261226115432_usage_day)",
+            " adds the rows to the day sums and deletes them every second (20261226115432_usage_day)",
         ),
         "subscription_usage_late": (
             "retention",
