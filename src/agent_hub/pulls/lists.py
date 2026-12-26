@@ -24,7 +24,7 @@ import csv
 import io
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
@@ -64,6 +64,9 @@ MAX_DURATION = 1e12
 MAX_CORES = 100_000
 BATCH = 250
 """The rows one statement writes or marks as gone, so that each stays far below 100 ms: the history keeps every one."""
+BATCH_BYTES = 64 * 1024
+"""The names one statement writes or marks as gone, in bytes: a row's name stands in its row, its key and its history,
+so 250 of the longest names wrote 1 MB of WAL in one statement where 250 of today's write a quarter of it (ADR-1191)."""
 RUN, NEVER, UNREADABLE = "run", "never", "unreadable"
 NO_TIME = frozenset({"", "0"})
 """A time that stands for none: the run or the measurement never was (`images/harness/RULES.md`)."""
@@ -277,14 +280,34 @@ _WRITE = (
     + ")"
 )
 """The rows of one batch; an unchanged row is not written, one that came back loses its `gone_at`."""
+_GONE = (
+    "UPDATE hub.core_list_row r SET gone_at = %s FROM (SELECT %s::uuid AS repo_id, %s::text AS branch, %s::text AS list,"
+    " unnest(%s::text[]) AS entry) n WHERE r.repo_id = n.repo_id AND r.branch = n.branch AND r.list = n.list"
+    " AND r.entry = n.entry"
+)
+"""The rows of one batch, each by its key. With `entry = ANY(...)` the plan PostgreSQL keeps for a repeated statement
+read every row the list ever had, also those long gone, and compared each name with the batch: 20,000 rows for 250."""
+
+
+def _batches(entries: Sequence[str]) -> Iterator[slice]:
+    """The parts of `entries` one statement takes each, in order: at most `BATCH` names and `BATCH_BYTES` of them."""
+    start = size = 0
+    for index, entry in enumerate(entries):
+        length = len(entry.encode())
+        if index > start and (index - start == BATCH or size + length > BATCH_BYTES):
+            yield slice(start, index)
+            start, size = index, 0
+        size += length
+    if start < len(entries):
+        yield slice(start, len(entries))
 
 
 def write(connection: Any, repo: Any, wanted: Wanted, rows: Sequence[Row], now: datetime) -> None:
     """Take over the rows of the file `wanted` (module docstring)."""
     spec = wanted.spec
     key = (repo.id, spec.branch, spec.list)
-    for start in range(0, len(rows), BATCH):
-        part = rows[start : start + BATCH]
+    for batch in _batches([row.entry for row in rows]):
+        part = rows[batch]
         connection.execute(
             _WRITE,
             (
@@ -304,12 +327,8 @@ def write(connection: Any, repo: Any, wanted: Wanted, rows: Sequence[Row], now: 
         "SELECT entry FROM hub.core_list_row WHERE repo_id = %s AND branch = %s AND list = %s AND gone_at IS NULL", key
     ).fetchall()
     gone = sorted({row[0] for row in held} - {row.entry for row in rows})
-    for start in range(0, len(gone), BATCH):
-        connection.execute(
-            "UPDATE hub.core_list_row SET gone_at = %s WHERE repo_id = %s AND branch = %s AND list = %s"
-            " AND entry = ANY(%s)",
-            (now, *key, gone[start : start + BATCH]),
-        )
+    for batch in _batches(gone):
+        connection.execute(_GONE, (now, *key, gone[batch]))
     connection.execute(
         "UPDATE hub.core_list SET blob_sha = %s, written_at = %s, refused_sha = NULL, refused = NULL"
         " WHERE repo_id = %s AND branch = %s AND list = %s",
