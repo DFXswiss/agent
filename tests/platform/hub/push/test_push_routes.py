@@ -239,8 +239,10 @@ def test_a_short_list_names_the_total_and_the_browsers_own_row(hub: HubHarness, 
 @pytest.mark.parametrize(
     ("params", "pointer"),
     [
+        ({"limit": ""}, "/limit"),
         ({"limit": "0"}, "/limit"),
         ({"limit": "21"}, "/limit"),
+        ({"endpoint_sha256": ""}, "/endpoint_sha256"),
         ({"endpoint_sha256": "ab"}, "/endpoint_sha256"),
         ({"endpoint_sha256": "A" * 64}, "/endpoint_sha256"),
     ],

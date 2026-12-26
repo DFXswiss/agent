@@ -69,6 +69,8 @@ def test_an_owner_has_its_own_list(studio: Studio) -> None:
     writer = studio.scene.writer
     mine = _get(writer, owner=writer.id, limit="2")
     assert (_ids(mine), mine["total"], mine["defaults"], mine["enablement"]) == ([own[0], own[2]], 3, [], [])
+    rest = _get(writer, owner=writer.id, limit="2", before=mine["next_before"])
+    assert (_ids(rest), rest["total"], rest["next_before"]) == ([own[1]], 3, None)
     whole = _get(writer)
     theirs = _get(writer, owner=studio.org)
     assert (sorted(_ids(theirs)), theirs["total"], theirs["next_before"]) == (sorted(company), 2, None)
@@ -120,7 +122,14 @@ def test_a_page_goes_on_when_the_default_changed_meanwhile(studio: Studio) -> No
 
 
 @pytest.mark.parametrize(
-    ("params", "pointer"), [({"limit": "0"}, "/limit"), ({"before": "x"}, "/before"), ({"before": UNRANKED}, "/before")]
+    ("params", "pointer"),
+    [
+        ({"limit": ""}, "/limit"),
+        ({"limit": "0"}, "/limit"),
+        ({"before": ""}, "/before"),
+        ({"before": "x"}, "/before"),
+        ({"before": UNRANKED}, "/before"),
+    ],
 )
 def test_other_values_are_refused(studio: Studio, params: dict[str, str], pointer: str) -> None:
     response = studio.scene.writer.browser.get(PATH, params=params, extensions=NO_CONTRACT)

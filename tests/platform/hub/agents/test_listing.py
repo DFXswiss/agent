@@ -85,6 +85,10 @@ def test_the_state_splits_the_list_and_its_total(hub: HubHarness) -> None:
     rest = _get(hub, user, state="ended", limit="1", before=ended["next_before"])
     assert (_ids(rest), rest["total"], rest["next_before"]) == ([made["expired"]], 2, None)
     assert [agent["state"] for agent in ended["agents"] + rest["agents"]] == ["revoked", "expired"]
+    newest = _get(hub, user, state="live", limit="1")
+    older = _get(hub, user, state="live", limit="1", before=newest["next_before"])
+    assert newest["agents"] + older["agents"] == live["agents"]
+    assert (newest["total"], older["total"], older["next_before"]) == (2, 2, None)
 
 
 def test_a_live_agent_with_the_identity_is_named_on_every_page(hub: HubHarness) -> None:
@@ -112,8 +116,11 @@ def test_a_user_without_an_agent_reads_an_empty_page(hub: HubHarness) -> None:
     ("params", "pointer"),
     [
         ({"state": "active"}, "/state"),
+        ({"state": ""}, "/state"),
+        ({"limit": ""}, "/limit"),
         ({"limit": "0"}, "/limit"),
         ({"limit": "201"}, "/limit"),
+        ({"before": ""}, "/before"),
         ({"before": "x"}, "/before"),
     ],
 )
