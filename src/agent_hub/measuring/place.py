@@ -1,0 +1,216 @@
+"""The placement of the VMs of the measuring runs (ADR-2852), the job `measuring.place`.
+
+One pass, outside of any request:
+
+1. `_watch` ends the placements nobody waits for any longer (`rules.silent`): a VM its device never started waits for
+   another device, one whose device went offline or that stayed silent is lost.
+2. `store.give_up` ends the jobs no device had room for, and `store.settle` moves the runs on whose jobs have ended.
+3. `_place` puts the waiting jobs on devices, each in a transaction of its own under the placement lock, which it only
+   tries (`audit.chain.try_audit_lock`), so no statement waits for another transaction. A held lock leaves the rest to
+   the next pass.
+
+A device is chosen as for every VM without a session (`agent_hub.centralbuilds.store.ranked_device`) among the
+platform's runner devices that serve the workgroup of the organization's task (`agent_hub.measuring.settings`), never
+one of the organization's own devices, and `_admits` keeps two more rules:
+
+- **People first:** the share `free_percent` of the device's VM memory stays free. A VM that gets the whole memory
+  of its device (`vm_size.takes_budget`) can leave no share: it goes only to a device that holds no VM at all, and
+  at most one such device is taken at a time.
+- **Undistorted times:** a VM that measures endpoints goes to a device with a low load and without another measuring VM,
+  and no other measuring VM joins it there. People's work may still arrive beside it, so the VM checks itself for a
+  disturbance and reports a disturbed row as not finished.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+from agent_hub import vm_size
+from agent_hub.audit.chain import AuditHeld, try_audit_lock
+from agent_hub.centralbuilds.store import owners, ranked_device, refusal_hold
+from agent_hub.ciplace.store import SAMPLED_SQL, offline_since
+from agent_hub.db.pool import transaction
+from agent_hub.measuring import rules, settings, store
+from agent_hub.scheduler import diskroom
+from agent_hub.stream.publish import hint
+
+FEATURE = "ci.measuring"
+"""Announced by a runner that hosts the VMs of the measuring runs."""
+QUIET_SCORE = 50
+"""The highest load score of a device that gets a VM that measures endpoints; one without a stored load gets none."""
+PER_PASS = 20
+"""The most jobs one pass places: each takes the placement lock and reads the devices."""
+MAX_WAITING = 2000
+RETRY_SECONDS = 0.5
+PAUSE_SECONDS = 0.010
+
+
+@dataclass(frozen=True)
+class Hosted:
+    """The measuring VMs of a device: their kinds and cores, and the cores of those its capacity does not show yet."""
+
+    kinds: tuple[str, ...]
+    cores: tuple[int, ...]
+    fresh: tuple[int, ...]
+
+
+def _hosted(connection: store.Connection) -> dict[str, Hosted]:
+    rows = connection.execute(
+        "SELECT p.device_id::text, array_agg(p.kind), array_agg(p.cores),"
+        " coalesce(array_agg(p.cores) FILTER (WHERE p.fresh), '{}') FROM (SELECT j.device_id, j.kind, j.cores,"
+        f" j.started_at IS NULL OR j.started_at > {SAMPLED_SQL} AS fresh"
+        " FROM hub.measuring_job j JOIN hub.device d ON d.id = j.device_id WHERE j.state = 'placed') p"
+        " GROUP BY p.device_id",
+        {"skew": diskroom.SKEW.total_seconds()},
+    ).fetchall()
+    return {row[0]: Hosted(tuple(row[1]), tuple(row[2]), tuple(row[3])) for row in rows}
+
+
+def _classes(connection: store.Connection, cores: int) -> tuple[dict[str, str], set[str]]:
+    """The class of every device that hosts measuring VMs, and the devices left out: those whose class offers no VM of
+    `cores`, and those without a class."""
+    offered = vm_size.offered_sql("d", "%s::integer")
+    rows = connection.execute(
+        f"SELECT d.id::text, d.vm_class, {offered} IS TRUE FROM hub.device d WHERE %s = ANY(d.features)",
+        (cores, FEATURE),
+    ).fetchall()
+    return {row[0]: row[1] for row in rows if row[1] in vm_size.CLASSES}, {row[0] for row in rows if not row[2]}
+
+
+def _admits(job: store.Job, free_percent: int, hosted: Mapping[str, Hosted], classes: Mapping[str, str]) -> Any:
+    """The rules of the module docstring over the candidates with room."""
+    taken = any(
+        vm_size.takes_budget(cores, classes[device])
+        for device, there in hosted.items()
+        if device in classes
+        for cores in there.cores
+    )
+
+    def admitted(candidate: Any) -> bool:
+        vm_class = classes.get(candidate.device_id)
+        if vm_class is None:  # it hosts no measuring VMs
+            return False
+        there = hosted.get(candidate.device_id, Hosted((), (), ()))
+        if job.kind == rules.TIME:
+            if there.kinds or candidate.load is None or candidate.load.score > QUIET_SCORE:
+                return False
+        elif rules.TIME in there.kinds:
+            return False
+        capacity = candidate.capacity
+        if vm_size.takes_budget(job.cores, vm_class):
+            return not taken and not there.kinds and capacity.vm_memory_used_mib == 0
+        budget = capacity.vm_memory_budget_mib
+        held = sum(vm_size.memory_mib(cores, vm_class, budget) for cores in (*there.fresh, job.cores))
+        return bool((budget - capacity.vm_memory_used_mib - held) * 100 >= budget * free_percent)
+
+    return lambda found, _classes: [candidate for candidate in found if admitted(candidate)]
+
+
+def _held_out(job: store.Job, now: datetime) -> frozenset[str]:
+    """The devices that refused the job a short time ago (`refusal_hold`)."""
+    if job.refused_at is None or now - job.refused_at >= timedelta(seconds=refusal_hold()):
+        return frozenset()
+    return frozenset(str(device) for device in job.refused)
+
+
+def _place(connection: store.Connection, job: store.Job, now: datetime, online_seconds: int) -> store.Placement | None:
+    """Place one waiting job; None while no device takes it. `AuditHeld` while the placement lock is held."""
+    setting = settings.read(connection, job.org_id)
+    owner = None if setting is None else owners(connection, [str(setting.task_id)]).get(str(setting.task_id))
+    if setting is None or owner is None:
+        return None
+    try_audit_lock(connection)
+    hosted = _hosted(connection)
+    classes, left_out = _classes(connection, job.cores)
+    device = ranked_device(
+        connection,
+        owner["wg_id"],
+        job.cores,
+        FEATURE,
+        now=now,
+        online_seconds=online_seconds,
+        placed={ident: (len(there.fresh), sum(there.fresh)) for ident, there in hosted.items()},
+        refused=_held_out(job, now) | left_out,
+        admits=_admits(job, setting.free_percent, hosted, classes),
+    )
+    return None if device is None else store.place(connection, job.id, UUID(device), now, UUID(owner["session_id"]))
+
+
+def _watch(pool: Any, now: datetime, online_seconds: int) -> set[UUID]:
+    """Step 1 of the module docstring, each end in a transaction of its own, so that none holds two jobs; the devices
+    whose orders changed."""
+    with transaction(pool) as connection:
+        placed = store.watched(connection)
+        offline = offline_since(connection, {str(item.placement.device_id) for item in placed}, now, online_seconds)
+    told = set()
+    for item in placed:
+        device = item.placement.device_id
+        reason = rules.silent(
+            now,
+            placed_at=item.placed_at,
+            started_at=item.started_at,
+            offline=offline.get(str(device), item.placed_at),  # a device without a presence never connected
+        )
+        if reason is None:
+            continue
+        with transaction(pool) as connection:
+            if item.started_at is None:  # unless the device started it after `watched` read it
+                ended = store.refused(connection, item.placement, reason, now, unstarted=True)
+            else:
+                ended = store.lost(connection, item.placement, reason, now)
+        if ended:
+            told.add(device)
+    return told
+
+
+def _tell(devices: Iterable[UUID]) -> None:
+    for device in devices:
+        hint(device, "reconcile")
+
+
+def _step(context: Any, job: store.Job, until: float) -> store.Placement | None:
+    """`_place` in a transaction of its own, again while the placement lock is held, until `until`."""
+    while True:
+        try:
+            with transaction(context.pool) as connection:
+                return _place(connection, job, context.clock(), context.config.device_online_seconds)
+        except AuditHeld:
+            if time.monotonic() + PAUSE_SECONDS > until:
+                raise
+            time.sleep(PAUSE_SECONDS)
+
+
+def place_waiting(context: Any) -> int:
+    """One pass of the job `measuring.place` (module docstring); the number of VMs it placed."""
+    now, online_seconds = context.clock(), context.config.device_online_seconds
+    _tell(_watch(context.pool, now, online_seconds))
+    with transaction(context.pool) as connection:
+        store.give_up(connection, now)
+        store.settle(connection, now)
+        jobs = store.waiting(connection, MAX_WAITING)
+    count = 0
+    full: set[tuple[Any, ...]] = set()
+    until = time.monotonic() + RETRY_SECONDS
+    for job in jobs:
+        # what found no device once finds none in this pass for the next job of the same kind and size that the same
+        # devices refused
+        shape = (job.org_id, job.kind, job.cores, _held_out(job, now))
+        if count == PER_PASS:
+            break
+        if shape in full:
+            continue
+        try:
+            placement = _step(context, job, until)
+        except AuditHeld:
+            break
+        if placement is None:
+            full.add(shape)
+            continue
+        count += 1
+        _tell([placement.device_id])
+    return count
