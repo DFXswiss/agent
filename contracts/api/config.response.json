@@ -485,7 +485,7 @@
         },
         "hub_self_merge": {
           "type": "boolean",
-          "description": "docs/pull-request-lifecycle.md, \"The hub merges by itself\" (KONZEPT E-60, supplement of 2026-12-24): the hub merges every finished pull request into an allowed base by itself - no class of ADR-1276 is needed, and a finished draft no session works on is taken out of draft first; off, the hub decides as before; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "docs/pull-request-lifecycle.md, \"The hub merges by itself\" (KONZEPT E-60, supplements of 2026-12-24 and 2026-12-26): the hub merges every finished pull request of an admin of the organization into an allowed base by itself - no class of ADR-1276 is needed, and a finished draft is taken out of draft first; off, the hub decides as before; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "pr_outcomes_book": {
           "type": "boolean",
