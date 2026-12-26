@@ -47,6 +47,7 @@ from agent_runner.crypto.credential import new_header, open_credential, seal_cre
 from agent_runner.crypto.encoding import body_json, format_time
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
+from agent_runner.crypto.log.platform import verify_platform_log
 from agent_runner.crypto.log.state import DEVICE
 from agent_runner.crypto.log.verify import VerifiedLog, verify_log
 from agent_runner.crypto.log.wraps import cred_readers
@@ -64,6 +65,8 @@ SUB = "claude_subscription"
 OTHER_ORG = "01930001-0000-7000-8000-00000000beef"
 BOTH: Json = {"org_kas": True, "org_subscriptions": True}
 """The switches of a hub with the organization's KAS login on: it needs both (`orgkas.org_kas_on`)."""
+PLATFORM = verify_platform_log(v.platform_builder().entries, v.sig_pk("root")).state
+"""The platform log with the identity anchors an `admit` is checked against (ADR-060)."""
 
 
 def _builder() -> v.LogBuilder:
@@ -90,8 +93,12 @@ class Hub:
 
     def __init__(self, builder: v.LogBuilder) -> None:
         self.builder = builder
-        self.log = verify_log(builder.entries, v.sig_pk("alice"))
+        self.log = verify_log(builder.entries, v.sig_pk("alice"), platform=PLATFORM)
         self.org = self.log.state.org
+        self.joined = self.log
+        """The log of every other organization a person names (`Person.org_log`): its members joined it themselves."""
+        self.others: dict[str, VerifiedLog] = {}
+        """Organization -> its log, where it is another one than `joined`."""
         self.features: Json = dict(BOTH)
         """The switches of `GET /v1/config`: the organization's KAS login is on exactly while both are on (`on`)."""
         self.keys: dict[int, tuple[bytes, set[str]]] = {}
@@ -402,8 +409,7 @@ class Person:
         return {"orgs": self.orgs}
 
     def org_log(self, org: str) -> VerifiedLog:
-        assert org == self.hub.org
-        return self.hub.log
+        return self.hub.log if org == self.hub.org else self.hub.others.get(org, self.hub.joined)
 
     def all_user_logs(self) -> list[VerifiedLog]:
         """Every log of the person's organizations (`resign.Resigner`): the one organization's."""
@@ -725,6 +731,76 @@ def test_the_organization_is_the_only_team_organization_or_named(hub: Hub) -> No
         orgkas.resolve_org(cast(Any, alone), None)
     assert missing.value.fields["reason"] == "kas_org_missing"
     assert orgkas.resolve_org(cast(Any, alone), OTHER_ORG) == OTHER_ORG
+
+
+@pytest.fixture
+def admitted(hub: Hub) -> Hub:
+    """The hub whose organization an admin added `dave` to as an admin (`admit`, ADR-060)."""
+    builder = hub.builder.copy()
+    builder.admit("alice", "dave", v.DAVE_CERT_SEQ, v.ALICE_CERT_SEQ, role="admin")
+    hub.builder = builder
+    hub.log = verify_log(builder.entries, v.sig_pk("alice"), platform=PLATFORM)
+    return hub
+
+
+@pytest.mark.parametrize("command", ["store", "move"])
+def test_an_organization_the_user_did_not_join_itself_is_taken_only_by_name(admitted: Hub, command: str) -> None:
+    """The user's only team organization is one an admin added it to: without `--org` the command is refused
+    (`kas_org_unconfirmed`) before it reads or writes any record, and with `--org` it works as before."""
+    dave = person(admitted, "dave")
+    own = _own_record(dave)
+
+    def run(**given: Any) -> Json:
+        if command == "move":
+            return orgkas.move(cast(Any, dave), _args(**given))
+        return orgkas.store(cast(Any, dave), _args(login=KAS_LOGIN, **given), SECRET)
+
+    with pytest.raises(PlatformError) as refusal:
+        run()
+    found = refusal.value.to_json()
+    assert (found["error"], found["reason"]) == ("invalid_argument", "kas_org_unconfirmed")
+    assert "--org <org_id>" in str(found["next"])
+    _no_secret(json.dumps(found))
+    assert {(method, path) for _who, method, path in admitted.calls} == {("GET", "/v1/config")}
+    assert (admitted.org_record, admitted.wraps, admitted.own[dave.user_id]) == (None, [], own)
+    # the list names no organization either: the person fills it in
+    rows: list[Json] = [{"kind": "kas"}]
+    orgkas.mark_own(cast(Any, dave), rows)
+    assert rows[0]["next"] == "agent-platform credentials move-kas --org <org_id>"
+    assert run(org=admitted.org)["org_id"] == admitted.org
+    assert admitted.org_record is not None
+
+
+def test_the_default_is_chosen_among_the_organizations_the_user_joined_itself(admitted: Hub) -> None:
+    """A user who joined one team organization itself and was added to another as an admin: the one it joined is the
+    default, whatever the order; an organization whose log the account does not trust counts as not joined, and a log
+    that cannot be read is the command's failure, never another default."""
+    alice = Person(admitted, "alice", [_team(OTHER_ORG, "admin"), _team(admitted.org, "admin")])
+    dave = Person(admitted, "dave", [_team(admitted.org, "admin"), _team(OTHER_ORG, "admin")])
+    with pytest.raises(PlatformError) as both:
+        orgkas.resolve_org(cast(Any, alice), None)
+    assert both.value.fields["reason"] == "kas_org_ambiguous"
+    joined = v.LogBuilder()
+    joined.genesis()
+    joined.invite_user("alice", "dave", role="admin")
+    joined.accept("dave")
+    admitted.others[OTHER_ORG] = verify_log(joined.entries, v.sig_pk("alice"))
+    assert orgkas.resolve_org(cast(Any, dave), None) == OTHER_ORG
+
+    def failing(error: PlatformError) -> Any:
+        def org_log(org: str) -> VerifiedLog:
+            if org == admitted.org:
+                raise error
+            return Person.org_log(dave, org)
+
+        return SimpleNamespace(user_id=dave.user_id, me=dave.me, org_log=org_log)
+
+    untrusted = LogUnverifiable("hub_refused", reason="founder_untrusted")
+    assert orgkas.resolve_org(failing(untrusted), None) == OTHER_ORG
+    for error in (LogUnverifiable("hub_refused", reason="log_chain"), PlatformError("hub_unreachable")):
+        with pytest.raises(PlatformError) as unread:
+            orgkas.resolve_org(failing(error), None)
+        assert unread.value is error
 
 
 # --- the rotation ---

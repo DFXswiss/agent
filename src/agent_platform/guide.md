@@ -2747,9 +2747,11 @@ agent of your user wrote it.
 With the organization's login `--from-kas` takes the organization's subscriptions only (`--org`, else your only team
 organization); move an own subscription there first (`subscriptions transfer`), else it is `kas_not_org`.
 Without the organization's login it is `org_kas_login_missing`, and `--org` without `--from-kas` is `kas_org_option`.
-Without `--org` the commands take your user's only team organization (whatever its role there), among several the
-only one your user is an admin of, never the private organization; `kas_org_missing` - no team organization,
-`kas_org_ambiguous` - several and an admin of several of them or of none: name the organization with `--org`.
+Without `--org` the commands take only a team organization your user joined itself: the only one (whatever its role
+there), among several the only one your user is an admin of, never the private organization; `kas_org_missing` - no team
+organization, `kas_org_unconfirmed` - an admin added your user to each of them, or an agent replaced since joined it: ask
+the person which organization the login belongs to, `kas_org_ambiguous` - several and an admin of several of them or of
+none: name the organization with `--org`.
 The other answers of the KAS login:
 `org_kas_missing` - no login stored, or your user is no active admin; `org_kas_off` - the hub's switch is off and the
 login is your user's own as before; `org_owned` - a tool from before tried to store an own login; `kas_unverifiable` -

@@ -44,6 +44,7 @@ import { formatTime } from '../encoding/time';
 import { openCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
 import type { Identity } from '../crypto/keys';
+import { anchored, revokedAgents } from '../log/wraps';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, requestErrorCode, type RequestsContext } from '../requests/client';
@@ -106,22 +107,40 @@ export function privateOrgIds(state: StoreState): string[] {
 }
 
 /** Where the user's own KAS login may move (the rule of the agent tool's `orgkas.resolve_org`, ADR-418 as amended on
- *  2026-12-23): the team organizations the user is an active admin of, its only one preselected (none among several:
- *  an explicit choice), and its private organizations only as an explicit choice, never preselected. */
+ *  2026-12-23): the team organizations the user is an active admin of, preselected the only one of them the user joined
+ *  by its own act (`joinedItself`; none among several: an explicit choice), and its private organizations only as an
+ *  explicit choice, never preselected. */
 export interface KasMoveTargets {
   readonly team: readonly string[];
   readonly private: readonly string[];
   readonly preselected: string | null;
 }
 
+/** The organizations among `orgs` the user joined by its own act: not by `admit` (ADR-060), and by itself or an agent
+ *  that no verified log of the user's organizations revokes, or confirmed since (`anchored`) - the tool's
+ *  `trust.agreed`. */
+function joinedItself(state: StoreState, orgs: readonly string[]): string[] {
+  const { userId } = state.me;
+  if (userId === null || orgs.length === 0) return [];
+  const logs = Object.values(state.orgs.byId).flatMap((entry) =>
+    entry.log === null || entry.blocked !== null ? [] : [entry.log.state],
+  );
+  const revoked = revokedAgents(logs);
+  return orgs.filter((org) => {
+    const member = state.orgs.byId[org]?.log?.state.member(userId) ?? null;
+    return member !== null && member.consented && anchored(member, revoked);
+  });
+}
+
 export function kasMoveTargets(state: StoreState): KasMoveTargets {
   const own = new Set(privateOrgIds(state));
   const orgs = kasAdminOrgs(state);
   const team = orgs.filter((org) => !own.has(org));
+  const joined = joinedItself(state, team);
   return {
     team,
     private: orgs.filter((org) => own.has(org)),
-    preselected: team.length === 1 ? team[0]! : null,
+    preselected: joined.length === 1 ? joined[0]! : null,
   };
 }
 
