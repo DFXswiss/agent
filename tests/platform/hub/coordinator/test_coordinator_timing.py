@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
@@ -608,8 +609,8 @@ def test_what_a_hub_that_leads_reads_stays_below_100_ms(
     before each order (`store.leading`), each in every one of `CALLS` calls: beside `LINKS` links and `LINKS` pull
     requests of other tasks, `RED` red check runs of other heads and `RED_OF_HEAD` of the measured one, `RED` orders of
     auto-fix for other pull requests and 200 earlier ones of the measured one, `RED` ended operations of other tasks and
-    `OPERATIONS` of the measured one, and `JOBS` other tasks in the mode; the measured task keeps `KEPT` other
-    pull requests in its driver state, and `JOBS` tasks in the mode name the measured one too."""
+    `OPERATIONS` of the measured one with as many pushes, and `JOBS` other tasks in the mode; the measured task keeps
+    `KEPT` other pull requests in its driver state, and `JOBS` tasks in the mode name the measured one too."""
     _jobs(ops)
     task, session_id = _on(ops)
     repo = _pull(ops, task, mergeable="conflict")
@@ -624,6 +625,12 @@ def test_what_a_hub_that_leads_reads_stays_below_100_ms(
     owner.execute(
         f"{link} SELECT gen_random_uuid(), %s, %s, %s, task_id, 'title', now() FROM hub.task_mode WHERE task_id <> %s",
         (org, repo, NUMBER, task),
+    )
+    owner.execute(  # the heads the task's session wrote (`store._WRITTEN`)
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
+        " at) SELECT v.id, %s, %s, 1000 + v.n, %s, %s, v.id, 'pushed', 'operation', now() - interval '1 day' / v.n"
+        " FROM (SELECT gen_random_uuid() AS id, n FROM generate_series(1, %s) n) v",
+        (org, repo, task, session_id, OPERATIONS),
     )
     # the trigger `core_pull_task_claims` made the task of the newest title link the responsible one
     owner.execute("UPDATE hub.core_pull SET responsible_task = %s WHERE id = %s", (task, pull_id))
@@ -684,9 +691,11 @@ def test_what_a_hub_that_leads_reads_stays_below_100_ms(
         with transaction(pool) as connection:
             assert not autofix.repairing(connection, pull_id, HEAD, conflict=True)
 
-    def operated() -> None:
+    def worked() -> None:
+        """Every operation of the task ended just now, and each one is tied to the pull request pushed last."""
         with transaction(pool) as connection:
-            assert store.operated_at(connection, task_id) is not None
+            work = store.work_of(connection, task_id, store.key_of(REPO, 1000 + OPERATIONS), datetime.now(UTC))
+        assert work.operated_at is not None
 
     def pulls() -> None:
         with transaction(pool) as connection:
@@ -700,7 +709,7 @@ def test_what_a_hub_that_leads_reads_stays_below_100_ms(
             ("leading", leading, unchanged),
             ("time_limited", limited, unchanged),
             ("repairing", repairing, unchanged),
-            ("operated_at", operated, unchanged),
+            ("work_of", worked, unchanged),
             ("the task's pull request (_PULL, one task alone)", pulls, unchanged),
         )
     )
