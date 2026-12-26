@@ -710,6 +710,7 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `subscriptions org --org`, `subscriptions transfer --org (--id [--dry-run | --back] | --domain [--dry-run] | --program [--dry-run] | --job [--back])`, `subscriptions org-rotate --org`, `subscriptions addresses [--org]` (ADR-1892)
   - Effect: `org` lists the organization's subscriptions opened with its credential key from one request (`?records=sealed`, never a read per row), each with its `title`, `rotation_due`, and the organization's subscriptions of the second program (`program_subscriptions`, the primary one first: kind, ID and version, never a secret; ADR-1882 as amended on 2026-12-24);
     each entry of `program_subscriptions` is opened with the organization's key and carries `title` (the address of its login, or why none with `address_missing`), `status` (`logged_in`, `not_logged_in`), its `name` and `note`, and `primary`, `state` and `need` as the hub names them, never its body;
+    `unchecked`, only while there are any, names the IDs of the subscriptions whose signature the hub has not checked yet, so it does not say whether they wait for a login; the hub makes the checks right after the answer (ADR-1882, "Built: a limit per program" point 7);
     `same_account_as` names an earlier entry that is a login of the same account: the same address in the same account of the provider, so both share one quota (ADR-1882, amendment of 2026-12-25);
     `subscriptions add --for-org <org_id>` (its admins) adds a subscription the organization owns, of the first program or with `--program` of the second (`--name` and `--note` optional there; the login continues with `program login --request <id>`);
     `subscriptions login`, `rename`, `note`, `logout` and `remove` with the ID of an organization's second-program subscription do for it what they do for a first-program one, the primary one included; `use` and `mailbox` refuse it (`first_program_only`);
@@ -1316,7 +1317,8 @@ Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`
 `kas_refused`, `kas_incomplete` (`subscriptions mailbox --from-kas`), `github_app_refused` (ADR-681, `github connect
 --app-id`), `telegram_refused`, `telegram_unreachable` (ADR-904 S2b, `vault telegram`), `sign_in_failed` (ADR-904 S2c,
 `mailbox signin`), `vm_size_invalid` (ADR-1085, org create, wg create and wg placement with --session-vm-cpus: a
-size that is not on offer, with the fixed sentence of the package catalogue and the reason).
+size that is not on offer, with the fixed sentence of the package catalogue and the reason), `deploy_refused`,
+`signing_failed` (ADR-849 §7, `deploy sign`).
 Every fixed text that names a step with a person has a row in the table "Without a person" of
 `docs/platform/agent-parity.md` with the way without one (`tests/platform/test_without_person.py`).
 
