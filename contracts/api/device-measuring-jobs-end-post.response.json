@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-measuring-jobs-end-post.response.json",
+  "title": "POST /v1/device/measuring-jobs/{id}/end response",
+  "description": "body of POST /v1/device/measuring-jobs/{id}/end (03-api.md section 6.1, ADR-2852): taken is false when the report does not fit the job any more (it ended, moved on or was reported already); either way the device is done with it",
+  "type": "object",
+  "properties": {
+    "taken": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "taken"
+  ],
+  "additionalProperties": false
+}

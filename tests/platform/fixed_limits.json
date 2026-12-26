@@ -207,7 +207,12 @@
    "WINDOW_LIMIT": "page"
   },
   "src/agent_hub/measuring/rules.py": {
-   "MAX_ATTEMPTS": "retry"
+   "MAX_LINE_BYTES": "size",
+   "MAX_LOSSES": "retry",
+   "MAX_ROWS": "size"
+  },
+  "src/agent_hub/measuring/place.py": {
+   "MAX_WAITING": "page"
   },
   "src/agent_hub/centralbuilds/store.py": {
    "PUBLISHED_LIMIT": "page",
@@ -3602,6 +3607,7 @@
    "/oneOf/1/properties/central_builds/maxItems": "answer",
    "/oneOf/1/properties/ci_placements/items/properties/cpus/maximum": "integer",
    "/oneOf/1/properties/ci_placements/maxItems": "answer",
+   "/oneOf/1/properties/measuring/maxItems": "answer",
    "/oneOf/1/properties/ci_retry/properties/attempts/maximum": "retry",
    "/oneOf/1/properties/ci_retry/properties/backoff_s/items/maximum": "time",
    "/oneOf/1/properties/ci_retry/properties/backoff_s/maxItems": "retry",
@@ -5597,10 +5603,29 @@
   "contracts/api/measuring-runs.response.json": {
    "/properties/repositories/maxItems": "answer",
    "/properties/runs/items/properties/number/anyOf/0/maximum": "integer",
-   "/properties/runs/maxItems": "page"
+   "/properties/runs/maxItems": "page",
+   "/properties/setting/anyOf/0/properties/free_percent/maximum": "setting"
   },
   "contracts/api/measuring-runs-start.response.json": {
    "/properties/runs/maxItems": "answer"
+  },
+  "contracts/api/measuring-setting-put.request.json": {
+   "/properties/free_percent/maximum": "setting"
+  },
+  "contracts/api/measuring-setting-put.response.json": {
+   "/properties/free_percent/maximum": "setting"
+  },
+  "contracts/audit/measuring_setting.set.json": {
+   "/properties/free_percent/maximum": "setting"
+  },
+  "contracts/api/device-measuring-jobs-start-post.response.json": {
+   "/$defs/order/properties/cpus/maximum": "resource",
+   "/$defs/order/properties/results/maxItems": "answer",
+   "/$defs/order/properties/rows/maxItems": "answer",
+   "/$defs/order/properties/timeout_seconds/maximum": "time"
+  },
+  "contracts/api/device-measuring-jobs-end-post.request.json": {
+   "/properties/rows/maxItems": "size"
   },
   "contracts/api/repo-watches-add.request.json": {
    "/properties/epoch/maximum": "integer"

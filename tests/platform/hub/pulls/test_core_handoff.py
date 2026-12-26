@@ -628,8 +628,10 @@ def test_a_push_to_a_listed_branch_marks_the_merge_state_of_its_pull_requests_no
     )
     assert changes(writer)[-1] == ("class", "merge_ready", "waiting", "delivery", 4)
     assert row(writer, 13)["delivery_seq"] == 2  # its merge state was not current: nothing to write
-    branch = writer.execute("SELECT head_sha, ci, read_at FROM hub.core_branch WHERE name = 'develop'").fetchone()
-    assert branch == (DEVELOP_NEXT, "none", FIXED_NOW)
+    branch = writer.execute(
+        "SELECT head_sha, ci, read_at, lists_sha FROM hub.core_branch WHERE name = 'develop'"
+    ).fetchone()
+    assert branch == (DEVELOP_NEXT, "none", FIXED_NOW, None)  # the push names no list of the new head
 
 
 def test_a_push_to_the_base_keeps_the_marks_of_the_last_read_and_no_bound_takes_it_for_fresh(

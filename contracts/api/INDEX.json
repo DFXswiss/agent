@@ -8603,6 +8603,63 @@
       "owner": "ADR-2852"
     },
     {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/measuring-setting",
+      "name": "measuring-setting-put",
+      "section": "4.22",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/measuring-setting-put.request.json",
+      "response": "api/measuring-setting-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2852"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/measuring-jobs/{id}/start",
+      "name": "device-measuring-jobs-start-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-measuring-jobs-start-post.request.json",
+      "response": "api/device-measuring-jobs-start-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2852"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/measuring-jobs/{id}/end",
+      "name": "device-measuring-jobs-end-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-measuring-jobs-end-post.request.json",
+      "response": "api/device-measuring-jobs-end-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2852"
+    },
+    {
       "method": "POST",
       "path": "/v1/orgs/{org}/milestones",
       "name": "milestones-post",

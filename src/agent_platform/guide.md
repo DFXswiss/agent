@@ -1425,8 +1425,10 @@ agent-platform repo ignore list --org <org_id>                       # your igno
 **Measuring runs** (ADR-2852): a run renews every row of a repository's lists of test runs and response times at one commit of develop.
 The hub leads it from start to end; no session and no model takes part.
 An org admin starts and stops it by hand; while one runs for a repository, a second start joins it and says so (`joined`).
+First an org admin names the task its VMs belong to and are billed to, and the share of each device they leave free for other work; without it no run starts (`no_task`).
 
 ```sh
+agent-platform measure setting --org <org_id> --task <task_id> [--free 30]   # org admins; the task needs a main session
 agent-platform measure start --org <org_id> [--repo <owner/name>]     # org admins; without --repo every measured repository
 agent-platform measure list --org <org_id> [--before <run_id>]        # the newest runs with state and counts, and what can be measured
 agent-platform measure stop --org <org_id> <run_id>                   # org admins; the results it has stay

@@ -84,7 +84,12 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   `POST /v1/guest/health`) are kept in `hub.guest_link` (its own record, never deleted, the enrollment and the end
   kept in `hub.row_history`), and every work VM reports every 30 seconds, so
   an audit row each would only repeat that table. Their write log rows wait for their place in the chain while another
-  transaction holds the audit lock (`agent_hub.audit.readwait.GUEST_LINK_ROUTES`), so no request of them waits.
+  transaction holds the audit lock (`agent_hub.audit.readwait.GUEST_LINK_ROUTES`), so no request of them waits;
+* it is the start or the end of a VM of a measuring run on its device (ADR-2852, `agent_hub.measuring`): `POST
+  /v1/device/measuring-jobs/{id}/start` and `.../end` are kept in `hub.measuring_job` and `hub.measuring_row`
+  (their own record, never deleted, every change in `hub.row_history`), and a night has hundreds
+  of such VMs, so an audit row each would only repeat those tables; the start and the stop of a run write their own
+  rows. Their write log rows wait for their place in the chain (`agent_hub.audit.readwait.MEASURING_ROUTES`).
 
 An idempotent repeat of any other route is declared by its handler (`agent_hub.audit.recorder.unchanged`). For every
 other successful write a request without a row of its own is a defect (`agent_hub.http.writelog`); the pipeline's
@@ -137,5 +142,7 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/device/ci-placements/poll"),
         ("POST", "/v1/device/ci-placements/cancel"),
         ("POST", "/v1/device/ci-placements/report"),
+        ("POST", "/v1/device/measuring-jobs/{id}/start"),
+        ("POST", "/v1/device/measuring-jobs/{id}/end"),
     }
 )

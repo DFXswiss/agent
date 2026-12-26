@@ -3,7 +3,9 @@ commit, without a session or a model, and one pull request with the new values.
 
 - `repositories`: the measured repositories, the file `repositories.json`.
 - `rules`: the states of a run and of its VMs, without a database.
-- `store`: the rows of a run (migration `20261226105500_measuring_runs`).
-- `plan`: the start of a run and its VMs, from the lists the hub keeps; `jobs`: the job that plans.
-- `read`: the runs of an organization for its members; `routes`: start, stop and read.
+- `store`: the rows of a run; `settings`: the task and the free share an administrator sets.
+- `plan`: the start of a run and its VMs, from the lists the hub keeps.
+- `place`: the VMs on the runner devices; `orders`, `device_state`: what a device reads of them.
+- `jobs`: the jobs that plan and place; `read`: the runs of an organization for its members.
+- `routes`: start, stop, setting and read for people, start and end of a VM for its device.
 """

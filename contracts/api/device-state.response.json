@@ -2297,6 +2297,28 @@
           "type": "boolean",
           "description": "ML-20 (agent_hub.ciplace): sent with ci_placements and only with it; true only while the feature ci_check_anywhere is on, so the controller's device asks POST /v1/device/ci-placements/room and hands a check to the hub only then; false while the feature is off and ci_placements is sent only for the placements on the device that have not ended"
         },
+        "measuring": {
+          "type": "array",
+          "maxItems": 1000,
+          "description": "ADR-2852 (agent_hub.measuring): the VMs of the measuring runs placed on the device, only for a runner that announced ci.measuring; the device starts each with POST /v1/device/measuring-jobs/{id}/start and gets its order there, and ends the VM of a job that is listed no more or with another placement",
+          "items": {
+            "type": "object",
+            "properties": {
+              "job_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "placement": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "job_id",
+              "placement"
+            ],
+            "additionalProperties": false
+          }
+        },
         "ci_retry": {
           "type": "object",
           "description": "contracts/changes/CI-RETRY.md: the hub's retry schedule of the CI controller's checks (KONZEPT E-76, ADR-820 section 4). A check that ended error with one of reasons is queued again after backoff_s[n-1] seconds (the last value for every later retry) while it ran fewer than attempts times; the controller only carries it out. Absent (an older hub): no check is repeated",

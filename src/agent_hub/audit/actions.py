@@ -91,6 +91,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.measuring_runs",  # ADR-2852
         "measuring_run.start",
         "measuring_run.stop",
+        "measuring_setting.set",
         "read.org.pull_open_counts",  # ADR-1516
         "read.org.pull_open_history",  # the history of the open pull requests (`agent_hub.pulls.history`)
         "read.org.pull_open_list",  # ADR-1516 section 5

@@ -254,7 +254,8 @@ def _ci(checks: Sequence[Check]) -> tuple[str, dict[str, int]]:
 
 def write_branch(connection: Any, repo: Repo, branch: Branch, now: datetime) -> bool:
     """A listed branch's head and CI with its checks; True when its head, CI or a check changed. A branch GitHub
-    does not have keeps its last head."""
+    does not have keeps its last head. `lists_sha` is this head as well: the caller keeps the blob IDs of the lists
+    GitHub named with it (`agent_hub.pulls.lists.see`) in the same transaction."""
     if branch.head_sha is None:
         return False
     before = connection.execute(
@@ -263,9 +264,9 @@ def write_branch(connection: Any, repo: Repo, branch: Branch, now: datetime) -> 
     ).fetchone()
     ci, counts = _ci(branch.checks)
     connection.execute(
-        "UPDATE hub.core_branch SET head_sha = %s, ci = %s, ci_counts = %s, read_at = %s"
+        "UPDATE hub.core_branch SET head_sha = %s, lists_sha = %s, ci = %s, ci_counts = %s, read_at = %s"
         " WHERE repo_id = %s AND name = %s",
-        (branch.head_sha, ci, Jsonb(counts), now, repo.id, branch.name),
+        (branch.head_sha, branch.head_sha, ci, Jsonb(counts), now, repo.id, branch.name),
     )
     checks = _write_checks(connection, repo, branch.head_sha, branch.checks, heavy=frozenset(), now=now)
     return tuple(before or ()) != (branch.head_sha, ci, counts) or checks

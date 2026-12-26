@@ -238,6 +238,8 @@ def test_the_first_pass_reads_every_list_with_one_query(held: Scene) -> None:
         ("b", "never", None, None, None, None, None),
     ]
     assert _rows(held, "staging", TESTS) == [("a", "run", AT, 12.5, 2, "fail", None)]
+    heads = "SELECT count(*) FROM hub.core_branch WHERE head_sha = lists_sha AND name IN ('develop', 'staging')"
+    assert held.one(heads) == (2,)  # the commits these files belong to
 
 
 def test_an_unchanged_list_is_neither_read_nor_written_again(held: Scene) -> None:

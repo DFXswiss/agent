@@ -63,6 +63,18 @@ def test_stop_names_the_run(tool: Tool, hub: HubFake, org: str) -> None:
     assert len(asked) == 1
 
 
+def test_setting_names_the_task_and_the_free_share(tool: Tool, hub: HubFake, org: str) -> None:
+    kept = {"task_id": RUN, "free_percent": 30}
+    asked = answer(hub, "PUT", r"/v1/orgs/(?P<org>[0-9a-f-]+)/measuring-setting", kept)
+    code, shown = tool.run("measure", "setting", "--org", org, "--task", RUN)
+    assert (code, {name: shown[name] for name in kept}) == (0, kept)
+    assert tool.run("measure", "setting", "--org", org, "--task", RUN, "--free", "0")[0] == 0
+    assert [body for body, _query in asked] == [kept, {**kept, "free_percent": 0}]
+    assert tool.run("measure", "setting", "--org", org, "--task", "mine")[1]["argument"] == "task"
+    assert tool.run("measure", "setting", "--org", org, "--task", RUN, "--free", "91")[1]["argument"] == "free"
+    assert len(asked) == 2
+
+
 @pytest.mark.parametrize(
     "body", [{"runs": "none", "repositories": []}, {"runs": [1], "repositories": []}, {"runs": []}]
 )

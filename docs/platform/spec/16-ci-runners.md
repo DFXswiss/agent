@@ -2520,6 +2520,24 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
 The hub stores metadata and ciphertext only (`hub.ci_placement`, at most 16 KiB of order and 32 KiB of result: no code, E-67), counts an open placement in its target's occupancy and keeps every row (E-66).
 The acceptance after the release: `agent_hub.ciplace.store.waited_with_room` over the placements since the release is zero - no check waited more than 60 seconds for a device while one had room (a request not placed 60 seconds after it came counts too); a check that waits on its controller's device waits only while the hub found no device with room.
 
+### 18.1b The VMs of a measuring run (ADR-2852)
+
+A measuring run ([ADR-2852](../adr/2852-the-hub-measures-develop-every-night.md)) is a list of VMs the hub places itself; no session and no model takes part.
+The VMs belong to a fixed task of the organization, as a scheduled run does (D-12): they run on the platform's runner devices that serve its workgroup, as the central builds do, never on an organization's own device, and are billed to its newest main session, which need not run.
+An administrator names the task and the share of every device's VM memory that stays free (`PUT /v1/orgs/{org}/measuring-setting`); without it no run starts.
+
+1. **Placement**: the hub's job `measuring.place` (every 5 s, at most 20 VMs a round, `agent_hub.measuring.place`) places the waiting VMs, the one that enters results first, then the longest.
+   Eligible are those of these devices that are online, announce `ci.measuring`, have a class that offers the cores and have room, in the order of ADR-1452; the free share stays free beside the VM.
+   A VM that gets the whole memory of its device goes only to a device that holds no VM, and at most one such device is taken at a time.
+   A VM that measures endpoints goes only to a device with a load score of at most 50 and without another measuring VM, and no other one joins it there.
+   People's work may still arrive beside it; the VM checks itself for a disturbance and reports a disturbed row as not finished.
+2. **Start**: the device reads the job in `measuring` of its desired state, claims it (`POST /v1/device/measuring-jobs/{id}/start`) and obtains the VM only with the order it gets.
+   The order names the task and session the placement was made for; when the administrator named another task before the start, nothing starts and the job is placed again.
+3. **End**: it reports the end once (`POST /v1/device/measuring-jobs/{id}/end`).
+   A VM it refused costs nothing and waits for another device; one the platform lost keeps its finished rows and is repeated once for the others.
+   A device ends the VM of a job its state lists no more.
+4. **Bounds**, all the hub's: a placed VM not started within 15 minutes is given back; a started one is lost when its device is offline for 15 minutes or gave no end within 2 hours; a VM without a device within 12 hours stays not finished.
+
 ### 18.2 Release `develop` → `main`
 - **The release pull request opens by itself** (stage R4, decided 2026-12-06 by the owner's order, in translation:
   "The release PR has to be created by itself; there is a dedicated workflow for it; that has to be activated again
