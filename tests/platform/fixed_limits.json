@@ -2751,6 +2751,7 @@
    "MAX_LIVE": "open"
   },
   "src/agent_hub/merging/pages.py": {
+   "CURSOR_MAX": "size",
    "TOTAL_MAX": "page"
   },
   "src/agent_hub/mergepolicy/constraints.py": {
