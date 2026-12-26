@@ -17,5 +17,9 @@
   "closed": [
     ["cost_basis", ["provider", "list_price", "subscription_equivalent"]]
   ],
+  "triggers": [
+    ["usage_counter_figure", "A", ["row", "insert", "delete"], "session_figure_usage"],
+    ["usage_counter_figure_change", "A", ["row", "update"], "session_figure_usage"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
 }
