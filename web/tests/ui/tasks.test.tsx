@@ -760,6 +760,7 @@ describe('task list and home', () => {
           decision: 0,
           stuck: 0,
           paused: 0,
+          pull: 0,
           result: 0,
           todo: 3,
           working: 2,
@@ -834,7 +835,18 @@ describe('task list and home', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: rows(t, 12), next_before: null }));
     for (const scope of [t.org, t.wg])
       t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
-    const none = { answer: 0, person: 0, merge: 0, decision: 0, stuck: 0, paused: 0, result: 0, todo: 0, working: 0 };
+    const none = {
+      answer: 0,
+      person: 0,
+      merge: 0,
+      decision: 0,
+      stuck: 0,
+      paused: 0,
+      pull: 0,
+      result: 0,
+      todo: 0,
+      working: 0,
+    };
     let total: number | null = 10;
     t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => {
       if (total === null) throw new HubError('unavailable', 503);
@@ -886,7 +898,18 @@ describe('task list and home', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: rows(t, 12), next_before: null }));
     for (const scope of [t.org, t.wg])
       t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
-    const none = { answer: 0, person: 0, merge: 0, decision: 0, stuck: 0, paused: 0, result: 0, todo: 0, working: 0 };
+    const none = {
+      answer: 0,
+      person: 0,
+      merge: 0,
+      decision: 0,
+      stuck: 0,
+      paused: 0,
+      pull: 0,
+      result: 0,
+      todo: 0,
+      working: 0,
+    };
     let total: number | null = 11;
     t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () =>
       total === null

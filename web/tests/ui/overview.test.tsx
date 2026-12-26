@@ -167,7 +167,18 @@ async function boardWorld() {
   t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => ({
     by_status: { todo: 3, inProgress: 1, completed: 1 },
     by_urgency: { low: 0, normal: 5, high: 0, urgent: 0 },
-    by_situation: { answer: 1, person: 0, merge: 0, decision: 0, stuck: 0, paused: 0, result: 0, todo: 1, working: 1 },
+    by_situation: {
+      answer: 1,
+      person: 0,
+      merge: 0,
+      decision: 0,
+      stuck: 0,
+      paused: 0,
+      pull: 0,
+      result: 0,
+      todo: 1,
+      working: 1,
+    },
     // the hub's tasks per task state of the whole list, more than the rows the board loads (DFX-WORK-STATES)
     by_work_state: { merge: 0, waiting: 4, working: 6, noagent: 12, done: 9 },
     done_today: 2,
@@ -1024,6 +1035,7 @@ describe('"My tasks" of the task overview', () => {
           decision: 0,
           stuck: 0,
           paused: 0,
+          pull: 0,
           result: 0,
           todo: 1,
           working: 1,

@@ -91,7 +91,8 @@ describe('the one page "Pull Requests" (switch on)', () => {
     const t = await taskWorld();
     await scene(t);
     switches(t, true);
-    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls`);
+    // everyone, named in the address: without it the page starts with the reader's own (`pulls-default-filters.test.tsx`)
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
     const page = await screen.findByTestId('open-pulls');
     // the page that shows everything: the marker of a full list, no sub-page and no "Show all"
     expect(page).toHaveAttribute('data-calm-page', 'full-list');
@@ -109,8 +110,8 @@ describe('the one page "Pull Requests" (switch on)', () => {
     expect(screen.getByTestId('pulls.summary.figure.stale')).toHaveTextContent('1');
     expect(explained('open-pulls.section.info')).toContain('counts something else');
     expect(screen.queryByText(/counts something else/)).toBeNull();
-    // the filter at the very top with its choices and the hub's numbers per person (open, older than 24 h with
-    // "should be 0" in the bad tone), and what it filters; no section "By responsible person" further down
+    // the hub's numbers per person (open, older than 24 h with "should be 0" in the bad tone), each a choice of the
+    // filter at the very top, and behind the filter's (i) what it filters
     const chip = await screen.findByTestId('pulls.one.person');
     expect(chip).toHaveAttribute('data-person', t.me.id);
     const choice = chip.closest<HTMLElement>('[data-testid="pulls.one.people.table.row"]')!;
@@ -130,12 +131,13 @@ describe('the one page "Pull Requests" (switch on)', () => {
     expect(screen.getByTestId('pulls.obligations')).toHaveTextContent('No merged pull request');
     expect(screen.getByTestId('pulls.lookup')).toBeInTheDocument();
     expect(screen.getByTestId('pulls.one.link')).toBeInTheDocument();
-    // the order of the parts on the page: heading, filter with its numbers, chart, figures, repositories, list, the rest
+    // the order of the parts on the page: heading, filter, chart, numbers per person, figures, repositories, list, the
+    // rest
     const order = [
       'open-pulls.title',
       'open-pulls.person',
-      'pulls.one.people',
       'open-pulls.history',
+      'pulls.one.people',
       'pulls.summary',
       'open-pulls.section',
       'pulls.all',
@@ -151,20 +153,20 @@ describe('the one page "Pull Requests" (switch on)', () => {
     expect(stale).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByTestId('pulls.summary.link.open')).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(stale);
-    await waitFor(() => expect(router.state.location.search).toBe('?age=stale'));
+    await waitFor(() => expect(router.state.location.search).toBe('?person=all&age=stale'));
     expect(router.state.location.pathname).toBe(`/o/${t.org}/pulls`);
     expect(screen.getByTestId('pulls.summary.link.stale')).toHaveAttribute('aria-pressed', 'true');
     await waitFor(() => expect(within(screen.getByTestId('pulls.all')).getAllByTestId('pulls.item')).toHaveLength(1));
     // "Open" clears the filter again
     fireEvent.click(screen.getByTestId('pulls.summary.link.open'));
-    await waitFor(() => expect(router.state.location.search).toBe(''));
+    await waitFor(() => expect(router.state.location.search).toBe('?person=all'));
   });
 
   it('sends the chosen person with the workgroup lists and keeps that list apart in the store', async () => {
     const t = await taskWorld();
     await scene(t);
     switches(t, true);
-    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls`);
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
     await waitFor(() => expect(screen.getAllByTestId('pulls.one.person')).toHaveLength(1));
     expect(linkReads(t).every((call) => !call.target.includes('person='))).toBe(true);
     // a choice at the top chooses the person for the whole page
@@ -187,10 +189,10 @@ describe('the one page "Pull Requests" (switch on)', () => {
     const other = '0190f000-0000-7000-8000-0000000000e1';
     await act(() => router.navigate(`/o/${t.org}/pulls?person=${other}`));
     await waitFor(() => expect(screen.getByTestId('pulls.summary.figure.open')).toHaveTextContent('0'));
-    // the numbers of every person are gone while one is chosen, and stand again without a choice
+    // the numbers of every person are gone while one is chosen, and stand again with "All"
     expect(screen.queryByTestId('pulls.one.people')).toBeNull();
     expect(screen.getByTestId('open-pulls.person.info')).toBeInTheDocument();
-    await act(() => router.navigate(`/o/${t.org}/pulls`));
+    await act(() => router.navigate(`/o/${t.org}/pulls?person=all`));
     expect(await screen.findByTestId('pulls.one.person')).toHaveAttribute('data-person', t.me.id);
     expect(t.store.getState().pulls.lists[figuresKey(t.wg)]?.openPeople).toEqual([{ person: t.me.id, count: 2 }]);
   });
@@ -209,18 +211,22 @@ describe('the one page "Pull Requests" (switch on)', () => {
     },
   );
 
-  it('leads every former workgroup page to its section of the one page, query kept', async () => {
+  it('leads every former workgroup page to its section of the one page, query kept and a missing person as all', async () => {
     const t = await taskWorld();
     await scene(t);
     switches(t, true);
     const cases: [string, string, string][] = [
       [`/o/${t.org}/w/${t.wg}/pulls`, `?wg=${t.wg}`, ''],
-      [`/o/${t.org}/w/${t.wg}/pulls/all?state=conflict&sort=oldest`, `?state=conflict&sort=oldest&wg=${t.wg}`, '#list'],
+      [
+        `/o/${t.org}/w/${t.wg}/pulls/all?state=conflict&sort=oldest`,
+        `?state=conflict&sort=oldest&person=all&wg=${t.wg}`,
+        '#list',
+      ],
       [`/o/${t.org}/w/${t.wg}/pulls/people?person=mine`, `?person=mine&wg=${t.wg}`, '#people'],
-      [`/o/${t.org}/w/${t.wg}/pulls/obligations#q=app`, `?wg=${t.wg}`, '#obligations&q=app'],
-      [`/o/${t.org}/pulls/all?age=stale`, `?age=stale&wg=${t.wg}`, '#list'],
-      [`/o/${t.org}/pulls/people`, `?wg=${t.wg}`, '#people'],
-      [`/o/${t.org}/pulls/obligations?auto=waiting`, `?auto=waiting&wg=${t.wg}`, '#obligations'],
+      [`/o/${t.org}/w/${t.wg}/pulls/obligations#q=app`, `?person=all&wg=${t.wg}`, '#obligations&q=app'],
+      [`/o/${t.org}/pulls/all?age=stale`, `?age=stale&person=all&wg=${t.wg}`, '#list'],
+      [`/o/${t.org}/pulls/people`, `?person=all&wg=${t.wg}`, '#people'],
+      [`/o/${t.org}/pulls/obligations?auto=waiting`, `?auto=waiting&person=all&wg=${t.wg}`, '#obligations'],
       [`/o/${t.org}/pulls/repos?person=mine`, '?person=mine', '#repos'],
     ];
     for (const [from, search, hash] of cases) {
@@ -255,7 +261,7 @@ describe('the windows of the one page (KOR-35)', () => {
           },
     );
     switches(t, true);
-    mount(t, ROUTES, `/o/${t.org}/pulls`);
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
     // the page stacks heavy lists: each renders two pages of 25, below the 100 of the linked list on a page of its own
     expect(ONE_PAGE_MAX_ROWS).toBe(50);
     expect(ONE_PAGE_MAX_ROWS).toBeLessThan(PULLS_MAX_ROWS);
@@ -297,7 +303,7 @@ describe('the states of the one page', () => {
         ? { items: [{ ...(row as object), tag: 'later-tag', sealed: null }], next_cursor: null }
         : { items: [row], next_cursor: 'c1', counts: { open: 2, conflict: 0, untold: 0, waiting: 0, stale: 0 } };
     });
-    mount(t, ROUTES, `/o/${t.org}/pulls`);
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
     await waitFor(() => expect(within(screen.getByTestId('pulls.all')).getAllByTestId('pulls.item')).toHaveLength(1));
     // without the hub's numbers per person the select of the filter stands alone, and its (i) with it
     expect(screen.queryByTestId('pulls.one.people')).toBeNull();
@@ -433,7 +439,7 @@ describe('the remaining states', () => {
       };
     });
     switches(t, true);
-    mount(t, ROUTES, `/o/${t.org}/pulls`);
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
     expect(await screen.findByTestId('pulls.people.empty')).toHaveTextContent('No open pull request');
     await waitFor(() =>
       expect(within(screen.getByTestId('pulls.obligations')).getAllByTestId('pulls.item')).toHaveLength(1),
@@ -468,6 +474,15 @@ describe('the remaining states', () => {
       // an address the person opens shows its section
       await act(() => router.navigate(`/o/${t.org}/pulls#repos`));
       await waitFor(() => expect(scrolled).toEqual(['list', 'repos']));
+      // the numbers per person below the chart, in place and also before the hub's numbers are read
+      await act(() => router.navigate(`/o/${t.org}/pulls?person=all#people`));
+      await waitFor(() => expect(scrolled).toEqual(['list', 'repos', 'people']));
+      cleanup();
+      t.store.update('pulls', (pulls) => ({ ...pulls, lists: {} }));
+      t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => new Promise(() => undefined));
+      mount(t, ROUTES, `/o/${t.org}/pulls?person=all#people`);
+      await waitFor(() => expect(scrolled).toEqual(['list', 'repos', 'people', 'people']));
+      expect(screen.queryByTestId('pulls.one.people')).toBeNull();
     } finally {
       Element.prototype.scrollIntoView = before;
     }
@@ -524,7 +539,7 @@ describe('the rest of the one page', () => {
           },
     );
     switches(t, true);
-    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?sort=oldest`);
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all&sort=oldest`);
     await waitFor(() => expect(screen.getAllByTestId('pulls.one.person')).toHaveLength(2));
     const row = screen
       .getAllByTestId('pulls.one.person')[1]!
@@ -536,7 +551,7 @@ describe('the rest of the one page', () => {
         .getAllByTestId('pulls.item')
         .map((item) => item.dataset.pull);
     await waitFor(() => expect(order()).toEqual(['Org/App#7', 'Org/Lib#8']));
-    await act(() => router.navigate(`/o/${t.org}/pulls?sort=newest`, { replace: true }));
+    await act(() => router.navigate(`/o/${t.org}/pulls?person=all&sort=newest`, { replace: true }));
     await waitFor(() => expect(order()).toEqual(['Org/Lib#8', 'Org/App#7']));
   });
 
