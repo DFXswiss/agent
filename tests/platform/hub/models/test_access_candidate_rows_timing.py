@@ -35,6 +35,7 @@ from agent_hub.http import pipeline, timing
 from agent_hub.models import candidate_rows
 from agent_hub.orgs import logs
 from agent_hub.scheduler import settings
+from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import review2
 from agent_hub.subscriptions import shared, verdict
 from tests.platform.hub import statement_budget
@@ -197,10 +198,13 @@ def _timed(
     judged: Judged,
 ) -> list[tuple[float, float]]:
     """`(hub, client)` seconds of each of `TRIES` requests: the hub's own measure of the request (module docstring)
-    and the client's; `before` runs ahead of each, outside the measure. Each request decided over every candidate and
-    judged no verdict and no release in the request."""
+    and the client's; `before` runs ahead of each, outside the measure. The placements a request leaves for the
+    scheduler's worker (ADR-2431) are done outside the measure as well: they are no part of its answer, and the worker
+    would hold the audit lock into the next one. Each request decided over every candidate and judged no verdict and no
+    release in the request."""
     found = []
     for _ in range(TRIES):
+        scheduler_signals.wait()
         before()
         decided = _decided(keys)
         caplog.clear()
@@ -208,6 +212,7 @@ def _timed(
         started = time.perf_counter()
         call()
         client = time.perf_counter() - started
+        scheduler_signals.wait()
         lines = [line for record in caplog.records if (line := HUB_LINE.search(record.getMessage())) is not None]
         assert len(lines) == 1, [record.getMessage() for record in caplog.records]
         assert _decided(keys) == decided + 1
