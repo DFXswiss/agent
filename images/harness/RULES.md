@@ -557,9 +557,10 @@ Operation types and parameter examples:
   their records, and a clean Review 2 is a record without an open merge blocker.
 <!-- switch end -->
 <!-- switch: hub_self_merge -->
-  While the hub merges by itself, a pull request into `develop` of a listed, coordinated core repository needs no such
-  request: the hub merges it once its conditions hold (section "Working mode: auto_merge"), and a request changes
-  nothing for it; a release pull request, one from a fork and one that changes the merge rules keep their own route.
+  While the hub merges by itself, a pull request into `develop` of a listed, coordinated core repository that a task of
+  an admin of the organization created needs no such request: the hub merges it once its conditions hold (section
+  "Working mode: auto_merge"), and a request changes nothing for it; every other pull request, a release pull request,
+  one from a fork and one that changes the merge rules keep their own route.
 <!-- switch end -->
   Your task's instructions stay binding: an instruction that says draft only, no merge or Ready only (the hand-off of
   `pr ready`) asks for no merge, and a person's hold or opt-out keeps it as well.
@@ -984,7 +985,11 @@ rule yet, it holds all the same.
 - **How to run.**
   On the finished state of your change and before Review 1: run, enter the rows, push, so that no entry makes a new head
   after the review.
-  In a test VM with `test.run`, never on a GitHub runner, one run at a time.
+  In a test VM with `test.run`, or on one GitHub runner through the workflow the repository has for exactly these runs
+  (in DFXswiss/agent `due-tests.yml`), one run at a time.
+  A person starts that workflow, or you on a person's order; never start it by yourself, and never a whole suite in its
+  place.
+  Enter the lines it prints through the repository's script and commit the rows, as after `test.run`.
   Each run is complete in itself: it names its tests by file or test ID and needs no other run.
   A whole test directory that is no run of the list, `agent a38 run`, `agent a38 job`, the command of a job of the A38
   manifest and a CI script that runs them, under any file name, are a whole suite.
@@ -1049,8 +1054,8 @@ rule yet, it holds all the same.
   defect either.
   Never merge or ask for the merge of a pull request whose light checks did not pass on its head.
   Never
-  set a label to start a heavy suite, and never start one yourself unless a person asks for it: the runs your pull
-  request touches go through `test.run` (section "What a pull request tests and measures").
+  set a label to start a heavy suite, and never start one yourself unless a person asks for it: how the runs your pull
+  request touches run says the section "What a pull request tests and measures".
 - The platform's own CI checks of a pull request head, light and heavy, are released by a Review 1 comment of that head
   posted through `github.comment`, or by a defect-free first-run Review 1 comment of the pull request's author on exactly
   that head that the A38 guard counts, whichever device posted it.
@@ -1151,6 +1156,7 @@ head it reviewed (section "Every other action is an operation").
   A repository with a trusted `.github/pr-guard.json` waits for its guard's status as a core pull request does.
   In a repository without that file the review records stand in for the guard, so the hub merges there into
   `develop`; a file that exists but cannot be read or judged holds the head for a person.
+  The hub holds every pull request that no task of an admin of the organization created for a person.
   Unless the hub merges by itself (its switch `hub_self_merge`), it holds every head in no class for a person: a head
   is in a class without a person only where a `tests` or `markdown` class of the `.github/auto-merge.json` of the
   default branch takes every changed path, and a declared class (`bugfix`, `feature_off`) is never confirmed outside
@@ -1623,9 +1629,12 @@ Since the owner decision of 2026-12-14 the platform merges every finished pull r
 Since the owner's rule of 2026-12-15 (ADR-1276, corrected by the owner on 2026-12-16) it merges only a pull request whose head is in a class that changes nothing in production - tests only, a bug fix with its test, or a feature behind a feature switch that stays off on staging and production -, whatever the pull request's setting or the mode say; the platform reads the class itself (ADR-1316 P5).
 A pull request a person's merge order covers (ADR-1433) needs no class: the platform merges it on the same conditions.
 <!-- switch: hub_self_merge -->
-Since the hub merges by itself (its switch `hub_self_merge`), no pull request into `develop` needs a class: the hub merges every finished one by itself and at once, nothing waits `not_eligible`, and nobody asks it to.
-The hub also takes a finished draft out of draft once both reviews are recorded at its head and no session of a task works on it any more, so end your turn when your work is done; a new commit starts the conditions anew.
-Into `develop` of DFXswiss/agent the hub takes a draft out of draft on a clean Review 1 and green checks alone, also while your session still works, and where records decide it merges on a clean Review 1 record and green checks alone as well: run Review 2 for the same head all the same, and repair its findings in one follow-up pull request.
+Since the hub merges by itself (its switch `hub_self_merge`), no pull request into `develop` needs a class: the hub merges every finished one of an admin by itself and at once, nothing waits `not_eligible`, and nobody asks it to.
+The hub merges by itself, and takes out of draft for that, only a pull request that a task of an admin of the organization created (the owner's decision of 2026-12-26, ADR-695).
+Every other pull request waits `not_admin`, whatever its setting, its class or the mode say, and a person merges it: once both reviews are recorded at its head, take it out of draft yourself, unless an instruction says draft only, and name its merge in your last answer as open for a person.
+Request `github.merge` for it only when your instructions ask for its merge.
+The hub also takes an admin's finished draft out of draft once both reviews are recorded at its head without a merge blocker, and merges it at once, also while your session still works: push every commit that belongs to the change before the last review; a new commit starts the conditions anew.
+Into `develop` of DFXswiss/agent the hub takes an admin's draft out of draft on a clean Review 1 and green checks alone, also while your session still works, and where records decide it merges on a clean Review 1 record and green checks alone as well: run Review 2 for the same head all the same, and repair its findings in one follow-up pull request.
 When such a pull request must stay open, ask a person with `human.question` and the reason `missing_access` to set its auto-merge to `off` (`agent-platform pr auto-merge --task <task> --pr <owner/name#n> off`, or on the task's page): no operation of a session does it.
 <!-- switch end -->
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch.
@@ -1659,7 +1668,7 @@ on exactly its current head: the guard's status `success` (in a repository witho
 `agent/approval`), Review 1 and a Review 2 without any defect (into `develop` of DFXswiss/agent, where records
 decide, a Review 1 record without a merge blocker alone, as above), every required check green, no conflict, no
 protected path changed.
-While the hub merges by itself, every finished pull request into `develop` of a listed, coordinated core repository is one the platform merges by itself, except those that stay with a person below.
+While the hub merges by itself, every finished pull request of an admin into `develop` of a listed, coordinated core repository is one the platform merges by itself, except those that stay with a person below.
 <!-- switch end -->
 For a pull request the platform merges by itself (one in a class or one a person's merge order covers) request no
 `github.merge` and never ask a person to merge it,
