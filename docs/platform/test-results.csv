@@ -181,7 +181,7 @@ hub/platform,2026-12-25T03:28:59Z,76.750,4,pass,
 
 hub/profiles and reports,2026-12-25T14:36:38Z,113.945,2,pass,
 
-hub/pull request flow,2026-12-26T10:45:15Z,162.277,4,pass,
+hub/pull request flow,2026-12-26T17:35:56Z,154.541,2,pass,
 
 hub/pulls,2026-12-26T16:54:25Z,337.938,4,pass,
 
@@ -281,7 +281,7 @@ repository/attacks,2026-12-24T13:34:27Z,22.574,4,pass,
 
 repository/basics,2026-12-26T14:36:05Z,86.910,2,fail,2027-01-09T00:00:00Z
 
-repository/ci rules,2026-12-26T13:30:25Z,311.183,4,pass,
+repository/ci rules,2026-12-26T17:18:08Z,340.669,2,pass,
 
 repository/contracts,2026-12-26T16:18:13Z,60.467,2,pass,
 

@@ -3719,7 +3719,8 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - An organization whose log is not verified yet is verified first; one that stays unverified, is blocked or whose read fails is counted in one line with "Try again", and the other organizations are still shown.
 - Every link of an answer is opened with the key of its epoch and counts only when its sealed body names exactly this repository and number; a link that does not open, has no body or names another pull request is counted as unverified and never shown.
 - While the hub has `merge_requests` on, the card "Merge by the hub" of each workgroup that links the pull request is the first card of the page, above the links.
-  What stands below loads meanwhile and is shown once these cards have their first answers, after 2 seconds at the latest, so it does not jump (`MergeSections`).
+  What stands below loads meanwhile and is shown once these cards have their first answers, after 2 seconds at the latest (`MergeSections`).
+  A card without its first answer by then keeps a fixed height from that moment on and scrolls inside, so what stands below never jumps.
 - The page: the heading `Pull request <owner>/<name>#<n>` with "Open on GitHub", then the verified links newest first, each with its organization and workgroup and its one row of §5.6 (`PullRow`: state, merged or closed as the hub keeps it, conflict, linked task, responsible person, verdict, auto-merge, actions by the user's rights).
 - The overview shows the first ten links and then "Show all {n}" to the sub-page `/github/:owner/:repo/pull/:number/all`.
 - The sub-page lists every link in the shared sub-page shell (list `pulls.deeplink`), newest first or oldest first (`?sort=oldest`), with the same lines of what could not be searched; its way back leads to the overview, which has "Try again".
@@ -3768,7 +3769,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - Each of these lines says a count of one in the singular.
 - The hub serves both pages with status 200 for their routes and for every spelling of them the client accepts (`DEEP_LINK` of `agent_hub.static_routes`); their figures are M40 of the hub call inventory.
 - The view type of the UI health report is `other` for both; the volume gate measures both routes and the list with a linked pull request of the volume workgroup (`e2e/volume/github-pull.spec.ts`).
-- Test IDs of the overview: `deeplink.screen` (`data-pull`, `data-status`), `deeplink.title`, `deeplink.github`, `deeplink.loading`, `deeplink.none`, `deeplink.links`, `deeplink.overview` (`.show-all`), `deeplink.list` (`.item`), `deeplink.hit` (`data-org`, `data-wg`, `data-task`), `deeplink.place`, `deeplink.tasks`, `deeplink.org`.
+- Test IDs of the overview: `deeplink.screen` (`data-pull`, `data-status`), `deeplink.title`, `deeplink.github`, `deeplink.loading`, `deeplink.none`, `deeplink.merge` (`data-held`), `deeplink.rest` (`data-waits`), `deeplink.links`, `deeplink.overview` (`.show-all`), `deeplink.list` (`.item`), `deeplink.hit` (`data-org`, `data-wg`, `data-task`), `deeplink.place`, `deeplink.tasks`, `deeplink.org`.
 - Test IDs of the lines, the malformed address and the sub-page: `deeplink.unverified`, `deeplink.locked`, `deeplink.unchecked`, `deeplink.retry`, `deeplink.invalid` (`.title`, `.body`), `deeplink.home`, `deeplink.all` (`.back`, `.title`, `.intro`, `.count`, `.sort`, `.rows`, `.empty`).
 
 ## 6. Whiteboards and notifications
