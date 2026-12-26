@@ -65,7 +65,7 @@ def test_the_pull_request_and_its_runs_are_read_with_every_field(writer: Connect
             BASE,
             row[2],
         )
-        assert (found.changed_at, found.shared) == (None, False)
+        assert (found.changed_at, found.shared, found.beside) == (None, False, False)
         assert read(writer, name=REPO.upper(), head_sha=HEAD.upper()) == found
 
 
@@ -125,11 +125,16 @@ def test_another_open_pull_request_of_the_same_branch_is_named(writer: Connectio
         found = read(writer)
         assert found is not None
         assert found.shared
+        assert found.beside
+        other = read(writer, head_sha="b" * 40)  # a commit no other open pull request is at
+        assert other is not None
+        assert not other.beside
         closed = gh.pull_request(double(), pull(13, state="closed"), "closed", 2000)
         deliver(writer, [Sent("pull_request", closed)])
         alone = read(writer)
         assert alone is not None
         assert not alone.shared
+        assert not alone.beside
 
 
 @pytest.mark.parametrize(
