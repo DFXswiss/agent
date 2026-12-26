@@ -90,6 +90,8 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker first turn again attempt", "state"),
     ("POST", "/v1/sessions/{id}/control"): ("action task_id", ""),  # task_id: only with purge (ADR-776)
     ("POST", "/v1/sessions/{id}/files/import"): ("dir replace changes", "files bytes"),
+    # the session VM fetches a checkout itself: src/agent_guest/contract_changes/GUEST-FILES-FETCH.json (ML-06)
+    ("POST", "/v1/sessions/{id}/files/fetch"): ("dir url object_format", "files bytes skipped listing"),
     # known and omitted: contracts/changes/FIX-02.md
     # exclude: the hub's rule of what leaves into its storage (contracts/changes/BROWSER-NO-PICTURES.md)
     ("POST", "/v1/sessions/{id}/files/export"): ("dir paths known head exclude", "files skipped omitted excluded"),

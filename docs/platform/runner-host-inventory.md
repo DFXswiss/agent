@@ -320,7 +320,8 @@ No package introduces or keeps a start that is possible only on the caller's own
 State on 2026-12-24 (`develop` 0081b9a; ML-15 and the switches at `develop` 6be630f; #1894, #2160 and #2167 at `develop` f75018a; ML-16, #2234 and #2651 at `develop` 1f1aa14; #2579 at `develop` 003f945), the order unchanged:
 - Merged: ML-01, ML-02, ML-03, ML-04, ML-14, ML-16, ML-17, ML-19, ML-20, ML-21, ML-22, the first part of ML-05 and of ML-06, defect b of ML-15 and the first three parts of ML-18; ML-03, ML-05, ML-06, ML-17, ML-18, ML-19, ML-20 and ML-22 are behind switches, each named in its package.
 - Open in the placement step: the acceptance of ML-17, the rest of ML-18 (the runner's wiring, its end-to-end test and its acceptance on `dev` with three devices) and the rest of ML-19 (its acceptance, its switch and its violations over 100 ms).
-- In work, an open draft of the task of ADR-2020: #2651 with the follow-ups of the reviews of ML-15 and ML-16 (and of the state of this inventory, #2234, `develop` 4106dea).
+- Merged since: #2651 with the follow-ups of the reviews of ML-15 and ML-16 (and of the state of this inventory, #2234, `develop` 4106dea).
+- In work, open drafts of the task of ADR-2020: #2902, the checkout of a session VM fetched by its guest (a part of ML-06).
 - Switches: #2588 (merged, `develop` 80a273b) changed the environments of `vm_launcher`, `central_images`, `guest_hub_link`, `child_anywhere`, `ci_check_anywhere` and `placement_free_figure` in `src/agent_hub/features.json`, not those of `work_vm_anywhere` and `placed_test_runs`.
   - Of the conditions #2588 names as not met, those of `central_images` and `child_anywhere` are open points of ML-05 and ML-17.
 - Not started, no pull request: the second part of ML-05, the rest of ML-06, defect a of ML-15 and ML-07 to ML-13.
@@ -366,7 +367,8 @@ State on 2026-12-24 (`develop` 0081b9a; ML-15 and the switches at `develop` 6be6
 - Package: ML-06
   - Title: The guest speaks to the hub itself: control, jobs, outbox and results of a VM no longer pass the runner (`guestlink/client.py`, `workvm/shell.py` `VmShell`)
   - State: the first part (the work VM's guest links itself to the hub and reports its health) merged, behind the switch `guest_hub_link` (its environments in `src/agent_hub/features.json`): #2235 (`develop` 6a86e41) and its follow-up #2336 (`develop` 53e725a)
-  - Left: the session VMs, the test-run and CI polls and the guests' control, jobs, outbox and results ([contracts/changes/ML-06.md](../../contracts/changes/ML-06.md)); not started
+  - In work: #2902 (open draft), the checkout fetched in the session VM: the runner hands the guest only GitHub's short-lived codeload link of the commit's archive (as ML-20's hand-over), the guest downloads, repacks and imports it and answers the listing, behind the guest change `GUEST-FILES-FETCH` and no switch ([contracts/changes/ML-06.md](../../contracts/changes/ML-06.md))
+  - Left: the rest of the session VMs, the test-run and CI polls and the guests' control, jobs, outbox and results ([contracts/changes/ML-06.md](../../contracts/changes/ML-06.md))
   - Depends on: ML-03; with ADR-538 section 4a, WP-10, WP-11 and the gaps of ADR-1774; may be split by VM kind
   - Release first: yes, golden, runner and hub
   - Owner: no
@@ -415,14 +417,14 @@ State on 2026-12-24 (`develop` 0081b9a; ML-15 and the switches at `develop` 6be6
   - Owner: no
 - Package: ML-15
   - Title: The hub's work start grants: an unused work VM gives its disk promise back to a waiting ticket instead of holding it for its idle time (defect a), and a device gets several grants at once within its free room (defect b)
-  - State: defect b merged (#2232, `develop` 9292064), not behind a switch; the follow-ups of its reviews are in open draft #2651
+  - State: defect b merged (#2232, `develop` 9292064), not behind a switch; the follow-ups of its reviews are in #2651 (merged)
   - Left, defect a: the runner gives the disk of an idle work VM to no start, so it needs a runner package (#2232 names it); not started
   - Depends on: none
   - Release first: no, the hub only; a fix of the admission, not behind a switch
   - Owner: no
 - Package: ML-16
   - Title: The reason of a waiting ticket reaches the device's log and the session: the hub names it (`disk`, `memory`, `cores`, with the figures), the device writes it as `held_back`, the session sees it instead of "Waiting for central VM assignment" (defect c)
-  - State: merged (#2233, `develop` 7584d65), not behind a switch; the follow-ups of its reviews are in open draft #2651
+  - State: merged (#2233, `develop` 7584d65), not behind a switch; the follow-ups of its reviews are in #2651 (merged)
   - Depends on: none
   - Release first: yes, a runner release for the log line and the session's message; the hub sends the reason first as an added field
   - Owner: no

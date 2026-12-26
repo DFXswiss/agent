@@ -3,7 +3,7 @@ doubles/github and mail,2026-12-26T10:56:06Z,46.383,1,pass,
 
 doubles/model and login,2026-12-24T20:42:49Z,70.953,1,pass,
 
-guest/basics,2026-12-26T18:28:53Z,96.872,4,fail,2027-01-10T00:00:00Z
+guest/basics,2026-12-26T19:59:17Z,74.929,2,fail,2027-01-02T00:00:00Z
 
 guest/gateway and capture,2026-12-26T16:54:59Z,56.442,2,pass,
 
@@ -309,7 +309,7 @@ runner/github: a38 and approvals,2026-12-25T00:05:19Z,52.843,4,pass,
 
 runner/github: app and connection,2026-12-26T19:17:34Z,199.045,2,pass,
 
-runner/github: commits and checkouts,2026-12-26T10:29:57Z,161.411,4,pass,
+runner/github: commits and checkouts,2026-12-26T20:03:47Z,108.442,2,pass,
 
 runner/github: merges,2026-12-26T15:56:33Z,134.287,2,pass,
 
@@ -319,7 +319,7 @@ runner/github: quota and budgets,2026-12-26T15:57:59Z,198.380,2,pass,
 
 runner/github: watch,2026-12-25T04:32:20Z,69.892,4,pass,
 
-runner/guest link and inbox,2026-12-26T19:09:37Z,231.931,2,pass,
+runner/guest link and inbox,2026-12-26T20:04:58Z,103.032,2,pass,
 
 runner/install and metrics,2026-12-26T19:25:49Z,86.587,2,pass,
 
@@ -349,7 +349,7 @@ runner/sessions,2026-12-24T13:34:30Z,163.356,4,pass,
 
 runner/store pool,2026-12-25T20:33:09Z,80.890,2,pass,
 
-runner/subagents,2026-12-26T18:35:06Z,299.625,2,pass,
+runner/subagents,2026-12-26T20:06:09Z,108.489,2,pass,
 
 runner/sync,2026-12-26T13:50:32Z,149.820,2,pass,
 

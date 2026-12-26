@@ -99,6 +99,19 @@
     },
     {
       "method": "POST",
+      "path": "/v1/sessions/{id}/files/fetch",
+      "name": "session-files-fetch",
+      "section": "7.1",
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "guest/session-files-fetch.request.json",
+      "response_kind": "json",
+      "response": "guest/session-files-fetch.response.json"
+    },
+    {
+      "method": "POST",
       "path": "/v1/sessions/{id}/files/export",
       "name": "session-files-export",
       "section": "7.1",

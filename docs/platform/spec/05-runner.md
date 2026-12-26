@@ -5294,7 +5294,11 @@ Pipeline for every `request_operation`:
 - Type: `github.checkout`
   - Steps: resolve ref (`GET /repos/{r}/commits/{ref}`) → `GET /repos/{r}/tarball/{sha}` streamed to scratch → safe extraction (regular files/dirs only; reject absolute, `..`, links, devices; strip the top directory;
     size limits) → re-tar (files `0600`, `0700` for `100755`: the execute bit survives, HOT-62) → `files/import?dir=repos/<owner>/<name>&replace=true` (`<owner>/<name>` in lower case: GitHub names, the allow-list and the dedupe are case-insensitive; the result's `dir` names the path, KOR-10); remember base sha per (session, repo).
-    The tree has no `.git` (files `0600`, `0700` for `100755`, HOT-62): for real Git a session uses `github.bundle`
+    The tree has no `.git` (files `0600`, `0700` for `100755`, HOT-62): for real Git a session uses `github.bundle`.
+    The session VM fetches the archive itself (ADR-2020 ML-06, the hand-over of ML-20: 16-ci-runners.md section 18.1a step 2, `ci.github.archive_url`) when the client reads GitHub (`https://github.com`) and the guest of the session's VM has the change `GUEST-FILES-FETCH`:
+    the runner reads the redirect of `GET /repos/{r}/tarball/{sha}` without following it and hands the guest only that short-lived `https://codeload.github.com/...` link (`files/fetch` of 03-api.md §7.1; the token stays on the runner);
+    the guest downloads, repacks with the same rules and imports it within one deadline of 540 s below the call's 600 s and answers the listing (path, git blob, mode), which the runner holds to its contract (fields, counts, at most 100 000 relative paths, modes, blobs) and records as above, parsed in its pool - the repository's bytes no longer pass the runner.
+    A link the guest would refuse, a download the guest could not make, or a listing over the answer bound of 64 MiB (`unavailable` with `fetch_failed`, `fetch_refused` or `answer_too_large`; the guest moved nothing) leaves the checkout to the steps above (logged `runner.github checkout_fetch … state=runner cause=<cause>`); a guest without the change keeps the steps above
 - Type: `github.bundle`
   - Steps: HOT-58.
     Resolve `ref` (default branch when absent) and `base` (`GET /repos/{r}/commits/{ref}`) → one Git fetch over smart HTTP, protocol version 2 (`POST <web>/<r>.git/git-upload-pack`, `command=fetch` with every `want` and `done`, the token as HTTP Basic credential to the configured web host only, no redirect, the only exception to "REST only";

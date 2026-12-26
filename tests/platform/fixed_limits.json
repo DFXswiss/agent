@@ -346,6 +346,11 @@
   "src/agent_guest/delivery.py": {
    "TYPED_MAX": "size"
   },
+  "src/agent_guest/fetch.py": {
+   "ANSWER_MAX_BYTES": "size",
+   "MAX_ARCHIVE_BYTES": "size",
+   "URL_MAX": "size"
+  },
   "src/agent_guest/files.py": {
    "MAX_CHANGES_BYTES": "size",
    "MAX_DEPTH": "structure",
@@ -1318,7 +1323,10 @@
   },
   "src/agent_runner/github/checkout.py": {
    "ARCHIVE_LIMIT": "page",
-   "CONTENT_LIMITS": "size"
+   "CONTENT_LIMITS": "size",
+   "COUNT_MAX": "integer",
+   "LINK_MAX": "size",
+   "PATH_MAX": "size"
   },
   "src/agent_runner/github/client.py": {
    "MAX_BODY_BYTES": "size",
@@ -1468,6 +1476,7 @@
   },
   "src/agent_runner/guestlink/client.py": {
    "DEFAULT_JOURNAL_LIMIT": "page",
+   "FETCH_ANSWER_MAX_BYTES": "size",
    "JOURNAL_WAIT_MAX_S": "time"
   },
   "src/agent_runner/guestlink/errors.py": {
@@ -4785,6 +4794,9 @@
    "/properties/files/maxItems": "answer",
    "/properties/omitted/maxItems": "answer",
    "/properties/skipped/maxItems": "answer"
+  },
+  "contracts/guest/session-files-fetch.response.json": {
+   "/properties/listing/maxItems": "answer"
   },
   "contracts/guest/session-prompts.request.json": {
    "/properties/turn/maximum": "integer"
