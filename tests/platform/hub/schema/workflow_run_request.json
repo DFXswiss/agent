@@ -22,12 +22,17 @@
     ["ended_at", "timestamp with time zone"]
   ],
   "plaintext_allowed": [
-    "repo"
+    "repo",
+    "branch"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
       "hub migration 20261226100904_workflow_run_request: a user's start or re-run of a permitted workflow (ADR-1259)"
+    ],
+    "plaintext_allowed": [
+      "the core repository and the branch a request names, which the hub keeps in the clear (ADR-1137) - names, never a",
+      "file or a text of the repository"
     ],
     "writer": [
       "ended, never deleted (E-66, migration 20261226100904_workflow_run_request)"

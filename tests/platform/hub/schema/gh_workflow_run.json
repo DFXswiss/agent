@@ -24,7 +24,10 @@
     "(repository_id, check_suite_id, owner, id, attempt)",
     "(repository_id, owner, created_at, id, attempt)",
     "(repository_id, owner, head_branch, created_at, id, attempt)",
-    "(repository_id, owner, as_of)"
+    "(repository_id, owner, as_of) WHERE (status <> 'completed'::text)"
+  ],
+  "plaintext_allowed": [
+    "head_branch"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
@@ -37,6 +40,10 @@
     "primary_key": [
       "one row per GitHub run ID, attempt and owner, so the check suite of every attempt stays (ADR-2032 S4, migration",
       "20261223164829_github_mirror_checks; the owner since ADR-2032 S3b, migration 20261223224127_github_mirror_owner)"
+    ],
+    "plaintext_allowed": [
+      "the name of the branch a run stands on, as GitHub's delivery names it - a name, never a file or a text of the",
+      "repository (E-67, migration 20261226100903_github_mirror_run_branch)"
     ],
     "indexes": [
       "a commit's runs of one owner newest first, and the workflow run of a check run's suite of the same owner",

@@ -68,8 +68,11 @@ FREE = (
 SEEDED = ("hub.gh_workflow_run", "hub.workflow_run_request")
 
 
-def prepare(estate: Estate, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> Bench:
-    """Seed the volume, one shown request with its run, and put the timer around the app (module docstring)."""
+def prepare(
+    estate: Estate, owner: psycopg.Connection[Any], database: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> Bench:
+    """Seed the volume, one shown request with its run, and put the timer around the app (module docstring). The volume
+    gets its statistics before the first request reads it, as a served table has them."""
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     now, admin = estate.hub.clock(), estate.scene.admin
@@ -77,6 +80,7 @@ def prepare(estate: Estate, owner: psycopg.Connection[Any], monkeypatch: pytest.
     counts = {"runs": RUNS, "stale": STALE, "others": OTHERS, "requests": REQUESTS, "recent": RECENT}
     for statement in VOLUME.split(";\n"):
         owner.execute(statement, values | counts)
+    quiet(database, *SEEDED)
     shown = estate.start(admin, branch="staging")[1]["id"]
     owner.execute(
         "UPDATE hub.workflow_run_request SET state = 'sent', claimed_at = %s, ended_at = %s WHERE id = %s",
@@ -130,13 +134,23 @@ def prepare(estate: Estate, owner: psycopg.Connection[Any], monkeypatch: pytest.
     return bench
 
 
-def statements(estate: Estate, now: datetime) -> dict[str, tuple[str, Any]]:
+def reopened(owner: psycopg.Connection[Any], now: datetime) -> tuple[Any, Any]:
+    """A request that waits and one whose claim is older than `jobs.STUCK`: the rows the job's statements change."""
+    found = owner.execute("SELECT id FROM hub.workflow_run_request WHERE state = 'sent' LIMIT 2").fetchall()
+    queued, claimed = found[0][0], found[1][0]
+    reopen = "UPDATE hub.workflow_run_request SET state = %s, claimed_at = %s, ended_at = NULL WHERE id = %s"
+    owner.execute(reopen, ("queued", None, queued))
+    owner.execute(reopen, ("claimed", now - 2 * jobs.STUCK, claimed))
+    return queued, claimed
+
+
+def statements(estate: Estate, owner: psycopg.Connection[Any], now: datetime) -> dict[str, tuple[str, Any]]:
     """The statements on the two tables with the parameters the routes and the job give them."""
     of = {"github": GITHUB[AGENT], "owner": "dfxswiss", "branch": "develop"}
     asked = {"org": estate.org, "repo": AGENT, "branch": "develop", "without": slots.NOBODY, "file": SUITE}
     files = [slots.PATH + SUITE, slots.PATH + "test.yml"]
     run = {"run": 1_000_500, "attempt": 0}
-    ident = estate.desk.rows("SELECT id FROM hub.workflow_run_request WHERE state = 'sent' LIMIT 1")[0][0]
+    queued, claimed = reopened(owner, now)
     return {
         "STARTED": (slots.STARTED, {**of, "since": now - timedelta(minutes=5), "file": slots.PATH + SUITE}),
         "RERUN": (slots.RERUN, {**of, **run}),
@@ -149,11 +163,11 @@ def statements(estate: Estate, now: datetime) -> dict[str, tuple[str, Any]]:
         "NEWEST": (store.NEWEST, {**of, "limit": store.SHOWN + 1}),
         "NEWEST_OF_BRANCH": (store.NEWEST_OF_BRANCH, {**of, "limit": store.SHOWN + 1}),
         "REPEATED": (store.REPEATED, (estate.org, estate.scene.admin.id, "volume-77")),
-        "ONE": (store.ONE, (ident, estate.org)),
+        "ONE": (store.ONE, (queued, estate.org)),
         "QUEUED": (jobs.QUEUED, (jobs.LIMIT,)),
-        "HELD": (jobs.HELD, (ident,)),
-        "CLAIM": (jobs.CLAIM, (now, LEAD, ident)),
-        "END": (jobs.END, ("sent", None, now, ident, "claimed")),
+        "HELD": (jobs.HELD, (queued,)),
+        "CLAIM": (jobs.CLAIM, (now, LEAD, queued)),
+        "END": (jobs.END, ("sent", None, now, claimed, "claimed")),
         "SETTLE": (jobs.SETTLE, {"now": now, "before": now - jobs.STUCK, "limit": jobs.LIMIT}),
     }
 
@@ -162,7 +176,7 @@ def statements(estate: Estate, now: datetime) -> dict[str, tuple[str, Any]]:
 def test_every_route_and_statement_stays_below_100_ms(
     estate: Estate, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    bench = prepare(estate, owner, monkeypatch)
+    bench = prepare(estate, owner, migrated_db, monkeypatch)
     quiet(migrated_db, *SEEDED)
     over: dict[str, list[float]] = {}
     for name in bench.routes:
@@ -170,7 +184,7 @@ def test_every_route_and_statement_stays_below_100_ms(
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
         over[name] = [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
     with estate.hub.pool.connection() as connection:
-        for name, (sql, params) in statements(estate, estate.hub.clock()).items():
+        for name, (sql, params) in statements(estate, owner, estate.hub.clock()).items():
             plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + sql, params).fetchall())
             print(f"plan {name}\n{plan}")
             assert "Seq Scan" not in plan, (name, plan)
