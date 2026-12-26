@@ -95,7 +95,7 @@ def test_running_work_and_run_vms_with_who_bears_them(runner_dsn: str) -> None:
         vm(conn, "wvm-0000000c", 2, scope="run", state="running", session=S3, by=S3)
         vm(conn, "wvm-0000000d", 3, scope="session", state="stopped", session=S1, by=S1)
         vm(conn, "wvm-0000000e", 4, scope="browser", state="running", session=S1, by=S1)
-        vm(conn, "wvm-0000000f", 5, scope="session", state="running", session=S1, by=S1)
+        vm(conn, "wvm-0000000f", 5, scope="session", state="running", session=S3, by=S3)
         # ML-18: the hub placed this one on another device, which bills it
         conn.execute(
             "UPDATE runner.workvm SET slot = NULL, remote_placement = %s, remote_target = %s, remote_ticket = 'a'"

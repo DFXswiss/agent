@@ -1817,7 +1817,7 @@ def test_the_browser_is_built_once_with_its_live_picture(monkeypatch: pytest.Mon
         return "process"
 
     monkeypatch.setattr(service, "spawn_process", spawn_process)
-    vm: Any = SimpleNamespace(slot=1, lima_name="agentwvm-0000000a")
+    vm: Any = SimpleNamespace(slot=1, lima_name="agentwvm-0000000a", remote_placement=None)
     assert asyncio.run(browsers.live.link.spawn(vm, ["a"])) == "process"
     [(shell, argv)] = spawned
     assert (shell.slot, shell.lima_name, argv) == (1, "agentwvm-0000000a", ["a"])
