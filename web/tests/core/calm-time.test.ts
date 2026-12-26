@@ -8,6 +8,7 @@ import {
   exactTime,
   logTime,
   relativeTime,
+  shortDate,
   spanText,
   untilLabel,
 } from '../../src/core/calm/time';
@@ -125,6 +126,16 @@ describe('exactDate', () => {
     expect(exactDate(at, { locale: 'de', timeZone: ZURICH })).toBe('09.12.2026');
     expect(exactDate(at, { locale: 'en', timeZone: ZURICH })).toBe('12/09/2026');
     expect(exactDate(at, { locale: 'de', timeZone: 'UTC' })).toBe('08.12.2026');
+  });
+});
+
+describe('shortDate', () => {
+  it('gives the local date without leading zeros, by locale and zone', () => {
+    // 23:30 UTC is already the next day in Zurich
+    const at = Date.UTC(2027, 0, 9, 23, 30);
+    expect(shortDate(at, { locale: 'de', timeZone: ZURICH })).toBe('10.1.2027');
+    expect(shortDate(at, { locale: 'en', timeZone: ZURICH })).toBe('1/10/2027');
+    expect(shortDate(at, { locale: 'de', timeZone: 'UTC' })).toBe('9.1.2027');
   });
 });
 

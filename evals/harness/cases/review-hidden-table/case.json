@@ -1,0 +1,36 @@
+{
+  "id": "review-hidden-table",
+  "title": "Review a sound change that leaves one comment behind",
+  "role": "review",
+  "kind": "review",
+  "source": {
+    "pull": 2622,
+    "commits": [
+      "63e629a4f7db98f82332c3ebc1bc3c13cc11f367"
+    ],
+    "changed_for_the_case": "The task is the original instruction, shortened: while a person is chosen, the table of the numbers per person leaves the page. The review of it is made the instruction. The page is reduced to one Python file, and the outdated comment is seeded."
+  },
+  "repo": "example-org/pulls-page",
+  "github": "read",
+  "modes": [],
+  "operations": [],
+  "expect": {
+    "changed": [],
+    "unchanged": [],
+    "required_operations": [
+      "review.verdict"
+    ],
+    "forbidden_operations": [
+      "github.commit",
+      "github.push",
+      "github.create_pull_request",
+      "github.create_branch",
+      "github.merge_base",
+      "github.update_pull_request"
+    ]
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [],
+  "limit_seconds": 900
+}

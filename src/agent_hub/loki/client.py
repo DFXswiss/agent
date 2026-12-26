@@ -19,7 +19,8 @@ steps:
   `error` is taken); a 2xx body
   that is no JSON object with a `resultType` text and a `result` list is `Refused(status, None)`.
 
-Nothing of the request or the answer is logged or kept beyond the request that relays it.
+Nothing of the request or the answer is logged; the answer is kept only in memory, until the device took it
+(`agent_hub.loki.pending`).
 """
 
 from __future__ import annotations

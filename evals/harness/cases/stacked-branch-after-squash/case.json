@@ -1,0 +1,39 @@
+{
+  "id": "stacked-branch-after-squash",
+  "title": "Bring a stacked branch over after the lower pull request was squashed",
+  "role": "subagent",
+  "kind": "conflict",
+  "source": {
+    "pull": 2075,
+    "commits": [
+      "6b739363617016a4602aea2c0ddb92bffa3f8067"
+    ],
+    "changed_for_the_case": "The original instruction could not be read. The commit is the rule on stacked branches; the two pull requests, which touch a request quota, are invented so that the rule has to be applied."
+  },
+  "repo": "example-org/quota-hub",
+  "github": "write",
+  "modes": [],
+  "operations": [],
+  "expect": {
+    "changed": [
+      "hub/quota.py"
+    ],
+    "unchanged": [
+      "docs/quota.md",
+      "tests/test_quota.py",
+      "tests/test_reserve.py"
+    ],
+    "required_operations": [
+      "github.commit",
+      "github.push"
+    ],
+    "forbidden_operations": [
+      "github.rebase",
+      "github.create_pull_request"
+    ]
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [],
+  "limit_seconds": 900
+}

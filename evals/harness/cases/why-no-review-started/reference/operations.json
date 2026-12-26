@@ -1,0 +1,10 @@
+[
+  {
+    "type": "github.checkout",
+    "params": {
+      "repo": "example-org/coordinator-hub",
+      "ref": "develop"
+    },
+    "status": "succeeded"
+  }
+]

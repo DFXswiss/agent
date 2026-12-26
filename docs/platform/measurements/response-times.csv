@@ -19,6 +19,14 @@ GET /deploy/{target}/{request}/keys,0.5,2026-12-26T09:30:36.616Z,
 
 GET /downloads/runner/{name},0.5,2026-12-26T11:10:25.840Z,
 
+GET /github/{owner},2.4,2026-12-26T20:55:35.254Z,
+
+GET /github/{owner}/endpoints,1.7,2026-12-26T20:55:52.101Z,
+
+GET /github/{owner}/ignored,1.7,2026-12-26T20:56:00.881Z,
+
+GET /github/{owner}/tests,2.0,2026-12-26T20:55:43.926Z,
+
 GET /github/{owner}/{repo}/pull/{number},0.6,2026-12-26T10:52:53.562Z,
 
 GET /github/{owner}/{repo}/pull/{number}/all,0.5,2026-12-26T09:30:36.613Z,
@@ -451,7 +459,7 @@ GET /v1/device/logs,5.6,2026-12-25T07:38:21.672Z,
 
 POST /v1/device/loki/claim,4.9,2026-12-26T10:54:48.606Z,
 
-POST /v1/device/loki/query,32.2,2026-12-26T13:21:00.537Z,
+POST /v1/device/loki/query,27.6,2026-12-26T18:23:13.326Z,
 
 GET /v1/device/mailboxes,2.3,2026-12-26T09:27:07.510Z,
 

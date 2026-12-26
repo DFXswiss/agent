@@ -370,6 +370,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/github/:owner/:repo/pull/:number/ci-starts/:wg`
   - Screen: the full list of the starts of checks of that pull request in one workgroup, newest first, 20 a page from the hub while scrolling, with search and the orders newest and oldest first (§5.6b, ADR-796; docs/platform/pull-request-records.md, "The comments end"); only while the hub has `ci_start_action` on, else it says that the action is off
   - Right: user (the starts: wg:read)
+- Route: `/github/:owner`
+  - Screen: the overview page of a GitHub owner: its maintained repositories with their pull requests, branches, release pull requests, test runs and endpoints (§5.6c, ADR-2895); outside the navigation tree, reached by its address
+  - Right: user (every repository: org:member)
+- Route: `/github/:owner/tests`, `/github/:owner/endpoints` and `/github/:owner/ignored`
+  - Screen: the full lists behind its figures: the test runs, the endpoints and the ignored entries of both, 100 a page from the hub while scrolling, filtered by repository, state and branch (§5.6c, ADR-796)
+  - Right: user (every repository: org:member)
 - Route: `/settings`
   - Screen: account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section)
   - Right: user
@@ -3766,6 +3772,34 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - The view type of the UI health report is `other` for both; the volume gate measures both routes and the list with a linked pull request of the volume workgroup (`e2e/volume/github-pull.spec.ts`).
 - Test IDs of the overview: `deeplink.screen` (`data-pull`, `data-status`), `deeplink.title`, `deeplink.github`, `deeplink.loading`, `deeplink.none`, `deeplink.merge` (`data-held`), `deeplink.rest` (`data-waits`), `deeplink.links`, `deeplink.overview` (`.show-all`), `deeplink.list` (`.item`), `deeplink.hit` (`data-org`, `data-wg`, `data-task`), `deeplink.place`, `deeplink.tasks`, `deeplink.org`.
 - Test IDs of the lines, the malformed address and the sub-page: `deeplink.unverified`, `deeplink.locked`, `deeplink.unchecked`, `deeplink.retry`, `deeplink.invalid` (`.title`, `.body`), `deeplink.home`, `deeplink.all` (`.back`, `.title`, `.intro`, `.count`, `.sort`, `.rows`, `.empty`).
+
+### 5.6c Overview page of a GitHub owner (`/github/:owner`, [ADR-2895](../adr/2895-the-overview-page-of-a-github-owner.md))
+
+- Purpose: the address of an organization on GitHub with the host of the platform (`https://agent.dfx.swiss/github/DFXswiss`) shows the state of its maintained repositories; the owner is matched without case and with or without a trailing slash.
+- Data: only `GET /v1/orgs/{org}/github/{owner}` and `.../entries` of the Agent API, asked in every organization of the user (`core/github/owner.ts`), and again on a live frame `pulls` of one of them.
+  The page computes no figure; a figure the hub has no data for is a dash, never 0; one line below the figures says for how many repositories the pull requests, test runs or endpoints are not up to date.
+- Rights: an owner without a repository the user may see and one of an organization the user is no member of show the same sentence, without a name or a number.
+- Head: the owner with "On GitHub" and seven figures, each a link to the rows it counts: maintained repositories, open pull requests, ignored entries, red and due test runs, due endpoints and endpoints over 100 ms.
+  Seven figures and one card per repository are the owner's approved design, an exception to C14 and C2 (ADR-2895 point 12).
+  The whole tile is the link; where two tiles stand in a row, the third one takes its row alone, so no spot stays empty.
+- Ignored test runs and endpoints: at most eight of the ten the hub sends, so the page keeps the height of C2 (§12.3c), the soonest expiry first, then "Show all {n}" to `/github/:owner/ignored`; each with its repository, result, expiry and the task or pull request that repairs it, or the mark "Assigned to nobody".
+  The expiry is the local date itself (`10.1.2027`, in English `1/10/2027`; `shortDate`) and beside it the time left ("in 2 Wochen", "in 2 wk."), here and in the lists.
+  The time of an ignored endpoint has a neutral mark, because the hub does not judge it.
+- One card per repository: its open pull requests, each counted in one state (conflict, red, ready, in review, in progress), the CI of its branches (`develop`, `staging`, `main`, then the others by name), its open release pull requests, and the test runs and endpoints of `develop` by state with those that expire within 12 hours.
+  Each of these counts is a link, also in its colour, to exactly the rows of this repository and this list it counts, for example its ignored test runs (`/github/:owner/tests?state=ignored&repo=<name>`).
+  What holds a release stands in plain words (`holds.tsx`), each number a link to its rows on the branch the release is judged on; an item of the gate the client does not know is shown with its name and state.
+  From 1181 px two cards stand side by side, below one under the other; a single card takes the whole width.
+- Lists: `/github/:owner/tests`, `/github/:owner/endpoints` and `/github/:owner/ignored` in the shared sub-page shell (list `github-owner.entries`), filtered by the hub by repository (`?repo=`), state (`?state=`) and branch (`?branch=`), 100 a page while scrolling (§12.4).
+  They take the form `byScroll` of the shared list: no control brings rows, and a failed read of a further page keeps the rows and says so at their end with "Try again".
+  A live frame reads as many rows again as are shown.
+  They name the repositories the hub holds no row of in any list asked for, and those with a list that is not up to date.
+  Without a choice the branch is `develop`, and the filter says so instead of "All" (`FilterDef.emptyLabel`).
+  An endpoint without a measurement is "never measured", a test run without a run "never run", in the filter and in the row.
+  While the hub holds none of the lists asked for (`total` null), they show no number and say that no list was read yet.
+- The hub serves the pages with status 200 for their routes and every spelling of them the client accepts (`DEEP_LINK` of `agent_hub.static_routes`).
+- The view type of the UI health report is `other`; the volume gate measures the pages in `e2e/volume/github-owner.spec.ts`.
+- Test IDs of the overview: `github-owner.screen` (`data-status`), `github-owner.summary`, `github-owner.missing`, `github-owner.ignored`, `github-owner.expiry` (also in the lists), `github-owner.repo`, `github-owner.pulls`, `github-owner.ci`, `github-owner.releases`, `github-owner.count` (`data-state`), `github-owner.none`, `github-owner.failed`, `github-owner.retry`.
+- Test IDs of the lists: `github-owner.entries` (`.back`, `.rows.older`, `.rows.newer`, `.rows.retry`, `.total`, `.unread`, `.stale`, `.empty`, `.failed`), `github-owner.entry` (`data-state`).
 
 ## 6. Whiteboards and notifications
 

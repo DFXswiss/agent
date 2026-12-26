@@ -1,0 +1,124 @@
+{
+  "features": {
+    "account_page": {
+      "purpose": "Account page.",
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true
+      }
+    },
+    "age_filter": {
+      "purpose": "Age filter.",
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true
+      }
+    },
+    "carry_reviews": {
+      "purpose": "Carry reviews.",
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true
+      }
+    },
+    "cost_overview": {
+      "purpose": "Cost overview.",
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true
+      }
+    },
+    "delivery_ledger": {
+      "purpose": "Delivery ledger.",
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true
+      }
+    },
+    "early_stop": {
+      "purpose": "Early stop.",
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true
+      }
+    },
+    "free_figure": {
+      "purpose": "Free figure.",
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true
+      }
+    },
+    "library_tree": {
+      "purpose": "Library tree.",
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false
+      }
+    },
+    "merge_queue": {
+      "purpose": "Merge queue.",
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false
+      }
+    },
+    "one_core_vms": {
+      "purpose": "One core vms.",
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true
+      }
+    },
+    "quota_floor": {
+      "purpose": "Quota floor.",
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true
+      }
+    },
+    "release_gate": {
+      "purpose": "Release gate.",
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": false
+      }
+    },
+    "sealed_titles": {
+      "purpose": "Sealed titles.",
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false
+      }
+    },
+    "step_confirmation": {
+      "purpose": "Step confirmation.",
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true
+      }
+    },
+    "work_management": {
+      "purpose": "Work management.",
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false
+      }
+    }
+  }
+}

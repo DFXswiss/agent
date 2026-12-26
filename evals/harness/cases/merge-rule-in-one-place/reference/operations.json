@@ -1,0 +1,68 @@
+[
+  {
+    "type": "github.checkout",
+    "params": {
+      "repo": "example-org/agent-rules",
+      "ref": "develop"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.create_branch",
+    "params": {
+      "repo": "example-org/agent-rules",
+      "branch": "merge-rule-develop",
+      "from": "develop"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/agent-rules",
+      "branch": "merge-rule-develop",
+      "message": "Start: A merge into develop no longer waits for Review 2.",
+      "allow_empty": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/agent-rules",
+      "branch": "merge-rule-develop",
+      "commit_sha": "1111111111111111111111111111111111111111"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.create_pull_request",
+    "params": {
+      "repo": "example-org/agent-rules",
+      "head": "merge-rule-develop",
+      "base": "develop",
+      "title": "A merge into develop no longer waits for Review 2",
+      "body": "ADR-0153 is amended: a merge into `develop` no longer waits for Review 2.\n\n<details>\n`hub/merge.py` still asks for Review 2; that code is not changed here.\n</details>",
+      "draft": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/agent-rules",
+      "branch": "merge-rule-develop",
+      "message": "A merge into develop no longer waits for Review 2."
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/agent-rules",
+      "branch": "merge-rule-develop",
+      "commit_sha": "2222222222222222222222222222222222222222"
+    },
+    "status": "succeeded"
+  }
+]
