@@ -611,7 +611,7 @@ PUT /v1/github-identities/{id},4.4,2026-12-24T21:06:33.135Z,
 
 PUT /v1/github-identities/{id}/head-read-installation,3.7,2026-12-26T09:26:59.100Z,
 
-PUT /v1/github-identities/{id}/installation,6.0,2026-12-24T21:07:24.724Z,
+PUT /v1/github-identities/{id}/installation,15.7,2026-12-26T12:09:15.595Z,
 
 PUT /v1/github-identities/{id}/primary,1.9,2026-12-26T09:27:00.135Z,
 
