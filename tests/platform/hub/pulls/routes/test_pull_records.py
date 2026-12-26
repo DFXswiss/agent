@@ -316,7 +316,7 @@ def test_the_findings_of_a_record_in_pages(desk: Desk, seed: Seed) -> None:
     def walk(**params: str) -> list[list[int]]:
         found: list[list[int]] = []
         while True:
-            page = get(desk, path, **params)
+            page = get(desk, path, 200, **params)
             assert (page["record"], page["total"]) == (record.api(), 5)
             found.append([item["position"] for item in page["findings"]])
             if page["next"] is None:

@@ -68,9 +68,7 @@ def ask(checkpoints: Checkpoints, actor: Any, number: int, **extra: Any) -> tupl
     return error(client.post(starts_path(checkpoints), json=body))
 
 
-def listed(
-    checkpoints: Checkpoints, actor: Any, number: int, *, checked: bool = True, **query: str
-) -> tuple[int, Any]:
+def listed(checkpoints: Checkpoints, actor: Any, number: int, *, checked: bool = True, **query: str) -> tuple[int, Any]:
     """`GET .../ci-starts?repo=&number=` with the further `query` (`before`, `limit`) by `actor`; `checked` false: a
     query out of form, whose refusal is the hub's to give (no check against the contract)."""
     checkpoints.outbox.hub.clock.advance(1)
