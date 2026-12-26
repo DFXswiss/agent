@@ -4,7 +4,8 @@
   user (routes, scopes and rights stay the user's, ADR-056 section 4), but what it signs - log entries `by`, events
   `author`, wraps `wrapped_by`, credential records `author`, device requests `header.user` - carries the agent's ID
   and is checked with the agent's key. Every other user request (a browser session, an agent that still signs with
-  its user's identity) acts as the user, a device as the device.
+  its user's identity) acts as the user, a device as the device. It says whether the request comes from an agent paired
+  to a platform session (`Appender.session`, for `orgs.appoint`).
 - `apply_batches`: the log batches of a confirmation in the new form (`POST /v1/me/agents`) or of a conversion
   (`POST /v1/agent/identity`), in the caller's transaction: one batch per organization in which the user is an active
   member - no more, no fewer (`409 agent_batches_incomplete`, `detail.orgs`: the orgs missing or not expected) -
@@ -31,6 +32,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.agents import store
+from agent_hub.agents.scope import session_paired
 from agent_hub.auth.keys import Principal
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.errors import HubError
@@ -57,9 +59,10 @@ def actor(principal: Principal) -> Appender:
     if principal.kind == "device":
         return Appender(principal_id, "device")
     agent = principal.attributes.get("agent_id") if principal.kind == "agent" else None
+    session = session_paired(principal)
     if isinstance(agent, UUID) and principal.attributes.get("own_identity") is True:
-        return Appender(str(agent), AGENT_APPENDER, principal_id)
-    return Appender(principal_id, "user")
+        return Appender(str(agent), AGENT_APPENDER, principal_id, session=session)
+    return Appender(principal_id, "user", session=session)
 
 
 @dataclass(frozen=True)

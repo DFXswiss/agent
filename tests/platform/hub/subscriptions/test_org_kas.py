@@ -30,7 +30,10 @@ from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.credentials.support import database_dump
 from tests.platform.hub.credentials.test_device import program_device
 from tests.platform.hub.github.support import Studio
+from tests.platform.hub.invites.support import accept, create_invitation
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.orgs.test_admit import Anchors, _admit
+from tests.platform.hub.orgs.test_admit import _wraps as _admit_wraps
 from tests.platform.hub.subscriptions.test_org_owned import _first_key, _key_epoch, _opened
 from tests.platform.hub.subscriptions.test_org_program_subscription import _demotion
 from tests.platform.hub.subscriptions.test_org_program_subscription import _login as _program_login
@@ -413,6 +416,69 @@ def test_an_agent_paired_to_a_session_never_gets_or_changes_the_kas_login(desk: 
     assert agent.browser.get(_url(studio)).json() == stored
 
 
+def test_while_the_kas_login_is_held_no_session_makes_an_admin(desk: Any) -> None:
+    """Every active admin reads the KAS login, so while the organization holds it an agent paired to a session makes
+    nobody an admin: an invitation, a direct admission and a change of the role are `403 forbidden` `human_only`, and so
+    is the acceptance of an admin's invitation it created before; nothing changes. Without the login it makes an admin
+    as before; a member it still invites, and the person and the same agent paired to no session make an admin."""
+    studio = Studio(desk)
+    scene, admin, draft = studio.scene, studio.scene.admin, studio.scene.draft
+    _first_key(studio)
+    agent = admin_agent(desk).actor
+    session = _in_session(studio, agent)
+    draft.add("role", session, subject=scene.reader.id, role="admin")
+    assert draft.post(session).status_code == 200
+    earlier = create_invitation(draft, by=session, role="admin")
+    member = create_invitation(draft, by=session)
+    assert [earlier.response.status_code, member.response.status_code] == [200, 200]
+    _stored(studio)
+    anchors = Anchors(desk.world)
+    admin_seq, stranger_seq = anchors.certify(admin), anchors.certify(scene.stranger)
+    roles = "SELECT principal_id, role FROM hub.org_member WHERE org_id = %s ORDER BY principal_id"
+    before = studio.rows(roles, studio.org)
+
+    def posted(wraps: list[Json]) -> httpx.Response:
+        response = draft.post(session, wraps)
+        draft.drop_pending()
+        return response
+
+    refused = [create_invitation(draft, by=session, role="admin").response]
+    draft.add("role", session, subject=scene.writer.id, role="admin")
+    refused.append(posted([]))
+    _admit(draft, session, admin_seq, scene.stranger, stranger_seq, role="admin")
+    refused.append(posted(_admit_wraps(draft, session, scene.stranger)))
+    refused.append(accept(draft, desk.world.user(), earlier))
+    assert [(response.status_code, response.json()) for response in refused] == [(403, HUMAN_ONLY)] * 4
+    assert studio.rows(roles, studio.org) == before
+    assert create_invitation(draft, by=session).response.status_code == 200
+    assert accept(draft, desk.world.user(), member).status_code == 200
+    # the person's own invitation of an admin, and the same agent paired to no session
+    invited, joined = create_invitation(draft, by=admin, role="admin"), desk.world.user()
+    assert accept(draft, joined, invited).status_code == 200
+    studio.execute(
+        "UPDATE hub.agent SET session_id = NULL, device_id = NULL, device_sig = NULL WHERE id = %s", agent.id
+    )
+    draft.add("role", agent, subject=scene.writer.id, role="admin")
+    assert draft.post(agent).status_code == 200
+    for person in (joined, scene.writer):
+        assert person.browser.get(_url(studio)).status_code == 200
+
+
+def test_a_session_that_waited_for_the_first_kas_login_makes_no_admin(desk: Any) -> None:
+    """The append decides it under the organization's lock: the first store of the KAS login holds that row and commits
+    while the session's change of a role waits behind it."""
+    studio = Studio(desk)
+    scene, admin, draft = studio.scene, studio.scene.admin, studio.scene.draft
+    _first_key(studio)
+    session = _in_session(studio, admin_agent(desk).actor)
+    record = _org_record(studio, uuid7(), 1, admin, body=STORED_BODY)
+    draft.add("role", session, subject=scene.writer.id, role="admin")
+    answer = _while_held(
+        studio, lambda connection: _first_store(studio, connection, record), lambda: draft.post(session)
+    )
+    assert (answer.status_code, answer.json()) == (403, HUMAN_ONLY)
+
+
 def test_a_user_moves_its_own_record_to_the_organization(desk: Any) -> None:
     """The same row and ID: the user's record disappears exactly when the organization's is stored; a repeat is
     answered with the stored version; while the organization holds a record another move changes nothing."""
@@ -688,6 +754,23 @@ def _while_held(studio: Studio, hold: Callable[[Any], None], request: Callable[[
     return answer
 
 
+def _first_store(studio: Studio, connection: Any, record: Json) -> None:
+    """The first store of the KAS login for `_while_held`: the organization's row as `orgkas.put` locks it, then its
+    record as it inserts it."""
+    connection.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (studio.org,))
+    connection.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+        " owner_kind, created_at, is_primary) VALUES (%s, %s, 'kas', 1, 1, %s, %s, %s, now(), 'org', now(), true)",
+        (
+            record["header"]["id"],
+            studio.org,
+            canonical(record["header"]).decode("ascii"),
+            b64u_decode(record["ct"]),
+            b64u_decode(record["sig"]),
+        ),
+    )
+
+
 WRITES = ("put", "delete", "move", "reveal")
 
 
@@ -822,23 +905,11 @@ def test_a_session_rotation_that_waited_for_the_first_kas_login_is_refused_as_hu
     session = _in_session(studio, agent)
     readers = [scene.device, scene.other_device, admin, agent]
     record = _org_record(studio, uuid7(), 1, admin, body=STORED_BODY)
-
-    def first_store(connection: Any) -> None:
-        # the organization's row as `orgkas.put` locks it, then its record as it inserts it
-        connection.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (studio.org,))
-        connection.execute(
-            "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " owner_kind, created_at, is_primary) VALUES (%s, %s, 'kas', 1, 1, %s, %s, %s, now(), 'org', now(), true)",
-            (
-                record["header"]["id"],
-                studio.org,
-                canonical(record["header"]).decode("ascii"),
-                b64u_decode(record["ct"]),
-                b64u_decode(record["sig"]),
-            ),
-        )
-
-    answer = _while_held(studio, first_store, lambda: _rotate_as(studio, session, 2, readers, []))
+    answer = _while_held(
+        studio,
+        lambda connection: _first_store(studio, connection, record),
+        lambda: _rotate_as(studio, session, 2, readers, []),
+    )
     assert (answer.status_code, answer.json()) == (403, HUMAN_ONLY)
     assert studio.org_epoch() == 1
 

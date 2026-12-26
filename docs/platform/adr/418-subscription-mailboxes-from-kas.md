@@ -213,10 +213,14 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 - Every route of `/v1/orgs/{org}/kas` answers an agent paired to a session, after the `404` rule, `403 forbidden` with reason `human_only`.
 - `GET /v1/orgs/{org}/subscriptions` leaves the `kas` item out of `program_records` for such an agent.
 - `POST /v1/orgs/{org}/credentials/rotate` is `403 forbidden` `human_only` for such an agent while the organization holds its `kas` record: the rotation must carry every record, all or nothing, and a session never holds this one; without a `kas` record its rotation is the one of before.
+- While the organization holds its `kas` record, such an agent makes nobody an admin of it, since every active admin reads the record (`agent_hub.orgs.appoint`, asked under the organization's lock by every append to its log).
+  An `invite` or `admit` with the role `admin` and a `role` change to it are `403 forbidden` `human_only`; every other entry, and all of them without a `kas` record, are as before (ADR-1528).
+  An admin's invitation that an agent with its own identity created in a session before the record was stored is not accepted while the record is held (`403 forbidden` `human_only`); an admin invites the person again.
+  Admins who joined before the record was stored read it: whoever stores the login gives it to the admins the organization has.
 - The hub's list of routes refused to an agent paired to a session, `agents.scope.ORCHESTRATOR_EXCEPTIONS`, is not used for this, for three reasons.
   Its gate (`agent_hub.http.pipeline.check_auth`) refuses before the handler runs, so before the `404` rule of `rights.require`, while this order needs the `404` first and `403 human_only` after it.
   While `step_confirmation` is on, the person's step confirmation lifts that gate for the hosted orchestrator (`scope.steps_confirmable`, `pipeline.step_gated`), which would break "never to a session".
-  And the list and the rotation are refused only while the `kas` record is there, which a gate keyed on method and path cannot express.
+  And the list, the rotation and the new admin are refused only while the `kas` record is there, which a gate keyed on method and path cannot express.
 - The tool in a session refuses `credentials show-kas`, `reveal-kas`, `move-kas`, `delete-kas` and `subscriptions mailbox --from-kas` (`not_in_session`), `credentials set-kas` while the organization's KAS login is on, and `subscriptions org-rotate` of an organization that holds its KAS login (the hub's `human_only`, nothing changes); ADR-1750 gap G1 names them.
 - While the organization's KAS login is off nothing new is stored, moved or shown, and `set-kas` stores the user's own record in a session as before.
   A `kas` record of the organization stored while the switch was on stays stored: it is listed in `program_records`, sealed again by every rotation and kept from sessions.

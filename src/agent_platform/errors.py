@@ -629,8 +629,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("hub_refused", "human_only"): (
         "The organization's KAS login stays with the person: the hub never gives it to a session, nor rotates an "
         "organization that holds it for one, and shows its password only to the person's own identity, never to an "
-        "agent. The user runs the command with this tool signed in as the user (for the password `agent-platform "
-        "credentials reveal-kas --org <org_id>`)."
+        "agent. While the organization holds it, a session makes nobody an admin of it either, and an admin's "
+        "invitation from a session is not accepted: the user invites the person again. The user runs the command with "
+        "this tool signed in as the user (for the password `agent-platform credentials reveal-kas --org <org_id>`)."
     ),
     ("hub_refused", "kas_takeover_running"): (
         "Another run of `subscriptions mailbox --from-kas` holds the organization's KAS login until `until` (an admin "
