@@ -1,25 +1,7 @@
 # Notes on the response times
 
 [response-times.csv](response-times.csv) holds one row per endpoint with the duration and the time of its newest measurement, and until when the row is ignored.
-#2716 entered rows from runs that already existed, and for some of them the run's output did not keep everything.
-This page says what such a row means; it holds until the endpoint's next measurement replaces the row.
-
-## The value is the slowest of a series on a GitHub runner
-
-Four rows come from the logs of three GitHub runs that failed.
-Their duration is the slowest request the job printed for the endpoint, not the newest one.
-Their time is the first one the log of the job's database names, minutes before the request.
-They were measured on the code of 2026-12-18 and 2026-12-19, with the seeded data of a timing test.
-
-| Endpoint | Run |
-|---|---|
-| `POST /v1/me/approval-passkeys/register/begin` | 50334678209 |
-| `POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke` | 50408601991 |
-| `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` | 50408601991 |
-| `PUT /v1/subscriptions/{id}` | 50440132617 |
-
-The later run 50440132617 also measured `POST /v1/me/approval-passkeys/register/begin`.
-The part of its log that was read shows no request of it at or over 100 ms and no single value, so the row keeps the last value that is known.
+This page says what a row means where the row alone does not tell it; a note holds until the endpoint's next measurement replaces the row.
 
 ## The call is refused in production
 
