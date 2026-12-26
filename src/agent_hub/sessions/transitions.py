@@ -360,6 +360,12 @@ def record_all(
         effects.org_frame(each.task.org_id, "session", frames[each.session.id])
     for each, ending in zip(steps, ends, strict=True):
         _after(connection, each, ending=ending, effects=effects)
+    # ADR-1106: a session that ends holds no booked Mac any more; the booking goes on without a holder (no statement
+    # while none of the steps ends a session)
+    from agent_hub.macbooking import store as mac_store  # noqa: PLC0415 - the booking modules read session rows
+
+    ended = [each.session.id for each, ending in zip(steps, ends, strict=True) if ending]
+    mac_store.end_holds(connection, sessions=ended, reason=mac_store.SESSION_ENDED, at=steps[-1].received_at)
     if derive:
         last = {each.task.id: each for each in steps}  # each task with its last step, in the order of their first
         closed = [found.task.id for found in last.values() if found.task.state == CLOSED]

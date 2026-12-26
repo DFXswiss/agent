@@ -55,8 +55,12 @@ While the hub switch `mac_booking` is on and the runner announced `mac.booking`,
   Every pass of the hub's expiry job voids each `pending` booking whose creating `mac.request` ended `expired` or `failed`, as the end of that request does.
 - **Hub:** `hub.mac_booking` (one live booking per workgroup, made by a `mac.request` or by a member, `booked_by`; `pending` until its box is assigned, then `active`, `ended` or `void`); migration `20261214091252_mac_booking`.
   `hub.mac_booking_holder` records who holds it: one row per hold with its number `seq`, given by a `mac.request` or by a member (`assigned_by`), ended with `moved`, `released` or `ended`.
+  The hub also ends a hold with `session_ended` (the holding session ended, `agent_hub.sessions.transitions.record_all`) or `task_closed` (its task closed, `agent_hub.sessions.taskstate.close_tasks`).
+  It ends one with `request_failed` when the `mac.request` that took the hold failed or expired (`agent_hub.macbooking.outbox.operation_ended`, the expiry job's `void_bookings`).
+  These three reasons came with the migration `20261225070813_mac_booking_holder_end_reasons`.
 - **Registration:** the runner names the duration in plaintext (`mac_booking: {duration_minutes}`); the hub answers the order `mac_booking: {booking_id, ends_at, minimum_hours, holder_seq}` for `mac.request` and `{booking_id}` for the holder's `mac.release` (`agent_hub.macbooking.registration`).
   A `mac.request` of a session on another device than the box's controller is `rejected` `workvm_unavailable`, and so is one while the booking is `pending` on the `mac.request` that created it (asked again once it ended).
+  The answer names which refusal it is (`mac_booking_refused`: `elsewhere` or `pending`) to a runner that announced `mac.refusal`, and the session reads a sentence of its own for each (`agent_runner.operations.failures.MAC_REFUSALS`, contracts/changes/MAC-BOOKING-REFUSED.md).
 - **Placement:** while the switch is on and a workgroup has a live booking, the scheduler prefers the booking's device for the workgroup's new and resumed sessions (`agent_hub.scheduler.load.inputs`), so each of its agents can take the Mac; an operator's chosen device still wins.
 - **Runner:** the allocation has scope `workgroup` with `booking_id`, `minimum_until`, the holder (`holder_session_id`, `holder_task_id`) and the number of the hold it carried out (`holder_seq`); migration `20261214091253_mac_booking`.
   The device state's `mac_bookings` leaves out a booking still `pending` on the `mac.request` that created it.
@@ -79,10 +83,11 @@ While the hub switch `mac_booking` is on and the runner announced `mac.booking`,
   `GET /v1/workgroups/{wg}/mac-booking` (`wg:read`) shows the live booking with its newest 100 holders and whether older ones exist (`holders_truncated`), whether it can be ended now (`can_end`), the agents that can take it, the bounds of the hours and the prices;
   `POST /v1/workgroups/{wg}/mac-booking` (`wg:write`) books it for an agent for 24 to 168 hours (`409 conflict` `exists` or `no_mac`), audited `mac_booking.book`;
   `PUT /v1/workgroups/{wg}/mac-booking/holder` (`wg:write`) gives it to another agent (`409 conflict` `other_device`, or `booking_pending` while the creating request runs), audited `mac_booking.assign`;
-  `POST /v1/workgroups/{wg}/mac-booking/end` (`wg:write`) ends it once the minimum period passed (`409 conflict` `minimum_not_passed` before), audited `mac_booking.end`.
+  `POST /v1/workgroups/{wg}/mac-booking/end` (`wg:write`) ends it once the minimum period passed (`409 conflict` `minimum_not_passed` before), or cancels a member's booking that still waits for its box at once (`void`, nothing charged; `booking_pending` while the creating request runs), audited `mac_booking.end` (`cancelled`).
 - **Billing:** section 9 with ADR-1106 §4 (`agent_hub.billing.mac`): the minimum period is charged once at the start (`minimum_hours` Mac hours, the Mac hour `mac_packages` × `per_package_hour`, else `per_hour.mac`).
   The meter's items inside it are not charged again, the time after it is charged at the Mac hour; all on the booking's organization, never while no price list is in force or on an organization's own device.
-  A member's booking starts with the first runtime item of its Mac.
+  A member's booking starts with the first runtime item of its Mac: towards a hub of `billing.api` 4 the runner names the booking on each item of the booked Mac (`booking_id`, every Mac item marked `names_booking`), and the hub starts and covers only the named booking (`agent_hub.billing.mac.booking_of`).
+  An unmarked item, from an older runner or metered before the update, is matched by workgroup and device.
 
 ## 3. Working on the Mac (03-api.md §8.1)
 - `workvm_exec`, `workvm_output`, `workvm_kill`, `workvm_status`, `workvm_sync` take the optional `target`
