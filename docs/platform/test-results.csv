@@ -495,7 +495,7 @@ web e2e/work management,2026-12-19T07:28:30Z,216.247,4,pass,2027-01-24T00:00:00Z
 
 web ui/agents and chat,2026-12-24T15:58:45Z,31.184,4,pass,
 
-web ui/basics,2026-12-26T18:47:48Z,88.154,4,pass,
+web ui/basics,2026-12-26T19:21:18Z,92.500,4,pass,
 
 web ui/calm pages and shell,2026-12-24T15:59:20Z,8.600,4,pass,
 
@@ -509,7 +509,7 @@ web ui/pulls and release,2026-12-26T15:31:06Z,11.449,1,pass,
 
 web ui/task page,2026-12-24T22:47:41Z,18.472,1,pass,
 
-web ui/tasks,2026-12-26T14:11:09Z,25.046,1,pass,
+web ui/tasks,2026-12-26T19:20:56Z,33.824,4,pass,
 
 web ui/work management,2026-12-25T13:47:15Z,37.398,2,pass,
 
