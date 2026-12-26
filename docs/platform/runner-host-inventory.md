@@ -30,6 +30,7 @@ It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) 
 | Coordination tasks of P12 | `tests/platform/runner_coordination/P12.json` | `github_budgets`, `github_events`, `github_operator_users`, `telegram` | hub (P12) |
 | Maintenance daemon | `install/daemons.py` `maintenance_plist`, `install/root.py` `maintain` | LaunchDaemon `swiss.dfx.agent-runner.maintenance`, root, every 15 minutes | removed; updates by the release (ADR-2020 section 5) |
 | Updates of an own device | `install/update.py` | root downloads, `installer -pkg`, store clone, way back | removed; owner for own devices (O-2020-4) |
+| Update service | `scripts/release/self_update.py`, installed by `scripts/release/runner_update.py` `update_service` | LaunchDaemon `swiss.dfx.agent-runner.update`, root, once a minute, ends at once without an order | stays: the owner's exception of 2026-12-25 (E-96 point 5, ADR-1821 section 14) |
 | Watcher of the packet filter | `workvm/firewall.py` `watch_script`, `DAEMON_LABEL` | LaunchDaemon `swiss.dfx.agent-runner.pf`, root, every 2 seconds | owner (O-2020-2); target: no process |
 | CI controller | `ci/install.py` `LABEL`, `ci/controller.py` | LaunchDaemon `swiss.dfx.agent-ci` on a pool device | hub (P11a, P11b, ADR-538 P4) |
 | Lima host agents | `vm/lima.py` | one `limactl hostagent` per running VM, as the runner or a slot account | launcher's account, one per VM (L2) |
@@ -101,7 +102,7 @@ It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) 
 | Lima homes | `vm/lima.py`, `workvm/accounts.py` | the runner's `~/.lima` and one per slot below `/var/agent-workvm` | install: one Lima home of the launcher's account |
 | Payload of an own device | `install/layout.py` `Layout.payload` | `/Library/Application Support/DFXAgentRunner` with Python | owner (O-2020-4) |
 | Release layout | `scripts/release/runner_update.py` `RELEASE_BASE` | bare clone, worktrees, `.venv` per release | removed; one signed binary |
-| LaunchDaemon plists | `install/layout.py`, `ci/install.py` `PLIST` | four plists in `/Library/LaunchDaemons` | install: one plist of the launcher |
+| LaunchDaemon plists | `install/layout.py`, `ci/install.py` `PLIST` | five plists in `/Library/LaunchDaemons` | install: one plist of the launcher |
 | launchd limit key of HOT-61 | `service.py` `plist_data`, `install/daemons.py` `runner_plist` | `SoftResourceLimits.NumberOfFiles` of the runner | removed (ML-02, #2031); a removed risk, below |
 | Host prerequisites | runbook runner-installation.md section 1 | Python 3.12, PostgreSQL binaries, Node.js with npm, the repository | removed; Lima stays, pinned |
 | Logs | `service.py`, `install/daemons.py` | `runner.out.log`, `runner.err.log`, `maintenance.log`, unbounded | launcher: one log of fixed size (L9) |

@@ -26,7 +26,7 @@ from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import link as person_link
 from tests.platform.hub.contexts.test_pr_links import post as device_link
 from tests.platform.hub.kept import history
-from tests.platform.hub.scheduler.test_after_answer import held
+from tests.platform.hub.scheduler_hold import held
 from tests.platform.hub.tasks.support import audit_rows
 
 pytestmark = without_auto_fix

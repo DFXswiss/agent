@@ -29,6 +29,7 @@ The daemon tasks of the runner's registry (`<area>/tasks.py:TASKS`); `src/agent_
 | `github_pr_watch` | `github/tasks.py` (watch; the keeper's task `github_branch_keeper` left with P9a, the moved-target check with P9b) | P9 |
 | `github_approval_gate` | `github/approval_gate.py` | P10 |
 | `github_events` | `github/events.py` | P12 |
+| `release_update` | `install/release_order.py` | execution:support |
 | `github_operator_users` | `github/operator_audit.py` | P12 |
 | `telegram` | `telegram/tasks.py` | P12 |
 | `github_budgets` | `github/budgets.py` (the App webhook audit `read_apps`; the budget report is support) | P12 |

@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/v1/tasks/{task}/todos` | browser | plain | partly measured [P-PR2291](../P-PR2291.md) |
+| GET | `/v1/tasks/{task}/todos` | browser | plain | violation [V-PR2848](../V-PR2848.md) |
