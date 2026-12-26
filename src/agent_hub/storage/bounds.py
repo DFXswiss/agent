@@ -229,6 +229,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per device, token file, step length and step, kept as subscription_step"
             " (20261224091001_subscription_step)",
         ),
+        "subscription_newest": (
+            "entity",
+            "one row per record and owner of its samples: the figures of the owner's newest sample; goes with the"
+            " record, a former owner's 90 days after its sample (subscriptions.prune_history,"
+            " 20261224221700_subscription_newest)",
+        ),
+        "operator_newest": (
+            "entity",
+            "at most two rows per device and token file: the figures of its newest sample read and never read; they go"
+            " with those samples (subscriptions.prune_history, 20261224221700_subscription_newest)",
+        ),
         "ceremony": (
             "retention",
             "passkey ceremonies live 300 s, purged after a day; kept in row_history without challenge and hub value",
@@ -289,7 +300,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "subscription_step_fill": (
             "latest",
-            "one row: how far the one-time backfill of the step tables reached (20261224093006_subscription_step_fill)",
+            "one row: how far the one-time backfill of the step tables and the newest figures reached"
+            " (20261224093006_subscription_step_fill, 20261224221700_subscription_newest)",
         ),
         "subscription_usage_hour_fill": (
             "latest",
@@ -920,6 +932,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " of the read log it could not append at once, appended to the chain later; never deleted, chained_seq set"
             " once (ADR-063 section 3 amendments of 2026-12-18 and 2026-12-19, 20261218173012_audit_read_wait,"
             " 20261219160000_audit_read_wait_repeat)",
+        ),
+        "audit_piece_window": (
+            "record",
+            "one per object, actor and window of 300 s in which pieces of an upload were accepted, with every position,"
+            " until and after its one audit row is written; never deleted (ADR-063 section 1, amendment of 2026-12-25,"
+            " 20261225101500_audit_piece_window)",
         ),
         "audit_checkpoint": ("record", "the signed checkpoints of the audit chain"),
         "audit_anchor": ("record", "the signed anchor of the audit chain (ADR-063 addendum 2026-12-15; one row)"),
