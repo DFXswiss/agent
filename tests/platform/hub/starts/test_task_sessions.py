@@ -88,7 +88,7 @@ def test_a_session_names_its_place_its_usage_and_its_children(
     assert items[first]["usage"]["input_tokens"] == 40
     # the row is the one of the task's own answer
     listed = situation.scene.reader.browser.get(f"/v1/tasks/{created}").json()["sessions"]
-    of_the_task = {row["session_id"]: row for row in listed}
+    of_the_task = {item["session"]["session_id"]: item["session"] for item in listed}
     assert {key: item["session"] for key, item in items.items()} == of_the_task
 
 

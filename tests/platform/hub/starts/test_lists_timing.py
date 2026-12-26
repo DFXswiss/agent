@@ -11,6 +11,10 @@ written by the database's superuser with `session_replication_role = replica`, s
 triggers of `hub.task` write the organization's counter once per row, which in one transaction costs more with every
 row. The figures go to the job summary and to the log.
 
+Every single request is timed at the hub, the first one included (`HubTime`, ADR-1191 section 2): from the request
+handed to the application to the last byte of its answer. The time around the call of the test client is not the hub's:
+the client checks each answer against its contract, several hundred milliseconds for the first page of 200 tasks.
+
 Marked `timing`: CI runs it without the coverage tracer (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
@@ -34,6 +38,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.test_task_todos_timing import BOUND_MS, V7, Clock
 from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.scheduler.test_runner_version_timing import HubTime
 from tests.platform.hub.starts.support import session, task
 
 SESSIONS = "GET /v1/tasks/{task}/sessions"
@@ -90,6 +95,22 @@ _LISTED = (
 )
 """The task without a pin that so many tasks of the start tree come after."""
 Get = Callable[..., Callable[[], httpx.Response]]
+
+
+class HubClock(Clock):
+    """`Clock` with the time of each request at the hub."""
+
+    def __init__(self, hub: HubTime) -> None:
+        super().__init__()
+        self.hub = hub
+
+    def time(self, name: str, call: Callable[[], Any]) -> Any:
+        """The answer of `call`, which is one request, its time at the hub kept under `name`."""
+        before = len(self.hub.seconds)
+        found = call()
+        (seconds,) = self.hub.seconds[before:]
+        self.ms[name].append(seconds * 1000)
+        return found
 
 
 @dataclass(frozen=True)
@@ -208,7 +229,11 @@ def test_the_lists_of_sessions_answer_within_100_ms_at_volume(
     pins = tree(limit=str(PINS))().json()["next_before"]
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
-    clock = Clock()
+    stack = situation.hub.app.middleware_stack
+    assert stack is not None
+    hub_time = HubTime(stack)
+    monkeypatch.setattr(situation.hub.app, "middleware_stack", hub_time)
+    clock = HubClock(hub_time)
     for _run in range(RUNS):
         _time_sessions(clock, sessions, busy)
         _time_tree(clock, tree, busy, pins)
