@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints added by the device capacity charts (08-monitoring.md section 6.3, 03-api.md section 4.11): the free device capacity of an organization over time and who used how much runner capacity; only while the feature device_capacity_charts is on.",
+  "description": "Endpoints added by the device capacity charts (08-monitoring.md section 6.3, 03-api.md section 4.11): the free device capacity of an organization over time, with the reason of a missing total (total_missing) and never the central executor's host (a device that announced host.central_executor or that any stored central certificate names, removed and retired ones included), and who used how much runner capacity; only while the feature device_capacity_charts is on.",
   "rights": [
     "org:member"
   ],

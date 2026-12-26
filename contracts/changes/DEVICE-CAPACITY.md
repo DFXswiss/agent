@@ -54,6 +54,19 @@ Every figure is the hub's (`agent_hub.monitoring.capacity`): the free percent of
 - Each device's own `points` and `available` are unchanged.
 - The figure of every stored step changes with the hub's release, since the hub computes it at read time; no stored sample or rollup is rewritten.
 - The web needs no change to read it; its texts name the new rule.
+
+## `GET /v1/monitoring/capacity`: no central executor's host, `total_missing`
+
+- The central executor's host is no device of this answer: a device whose runner announced `host.central_executor` or that any stored central certificate names (`hub.central_certificate`) is not in `devices`, not counted in `available` and not weighed in `points`, in no step, past or present, and it takes no place under the cap of `devices` (`devices_truncated`).
+- The rule is the one of `GET /v1/platform/fleet` (`agent_hub.device.features.central_host_sql`), but it takes no state: a removed or retired host stays out of the past steps too.
+- Before, such a host made every step null: it sends samples but reports no cores.
+- Nothing stored changes: `hub.device_capacity_step`, `hub.metric_rollup` and `hub.metric_rollup_2h` hold one row per device and step or bucket, and the total is computed per request, so the past steps show the figure of the runner devices with the hub's release.
+- New required field `total_missing`, null when every step with an available device has a total.
+  Else an object: `steps`, the number of steps that have an available device but no total; `all`, true when no step of the window has a total; `devices`, at most 10 devices without a figure in those steps (most steps first, then in the order of `devices`), each with `device_id`, `name_hint` (absent while none is known), `reason` and `steps`; and `devices_total`, the number of such devices before the cut.
+  `reason` is `no_cores` when the device's reported capacity names no positive number of cores, and `no_measurement` when it has cores but its samples of the step gave no CPU or memory share.
+- A step in which an available device has no figure stays null, as before.
+- `agent-platform monitoring --capacity` prints the field as it came and reads a missing one as null, so the hub and the clients may be updated in any order.
+
 ## `GET /v1/monitoring/runner-usage`: `pending` (repair of hub-call-inventory V15, then M32, since #1734 the violation V34)
 
 - New required field `pending`, `{from, to}` or null: the span of the window that the rollup pass has not reached and that lies before the newest hour up to the hub's clock (`agent_hub.monitoring.capacity.RAW_SPAN`; a window of `30d` or `90d` ends hours after the clock).

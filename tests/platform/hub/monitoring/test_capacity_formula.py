@@ -1,6 +1,7 @@
 """U-HUB-monitoring (device capacity charts, 08-monitoring.md section 6.3): the owner's formula of the free device
-capacity (`device_free`, `total_free`), the per-person sums of the runner usage (`people_of`), the window of a range
-and the parsing of `org` and `range` - pure functions of `agent_hub.monitoring.capacity`."""
+capacity (`device_free`, `total_free`), the reason of a missing total (`total_missing`), the per-person sums of the
+runner usage (`people_of`), the window of a range and the parsing of `org` and `range` - pure functions of
+`agent_hub.monitoring.capacity`."""
 
 from __future__ import annotations
 
@@ -11,14 +12,17 @@ import pytest
 
 from agent_hub.errors import HubError
 from agent_hub.monitoring.capacity import (
+    MISSING_MAX,
     RANGES,
     Measured,
+    Member,
     Window,
     device_free,
     parse_org,
     parse_window,
     people_of,
     total_free,
+    total_missing,
 )
 from agent_hub.monitoring.rollup import RAW_RETENTION
 
@@ -126,6 +130,49 @@ def test_a_device_without_a_positive_weight_makes_a_gap_never_a_silent_zero(cpus
     # `device_free` gives no figure without positive CPUs; a pair that has one anyway is refused all the same
     assert total_free([(8, 0.5), (cpus, 0.9)]) is None
     assert total_free([(cpus, 0.9)]) is None
+
+
+# --- total_missing ---
+
+
+def _member(index: int, cpus: int | None, name: str | None = None) -> Member:
+    return Member(f"01930014-0000-7000-8000-0000000001{index:02d}", name, cpus, ())
+
+
+def test_total_missing_is_null_while_every_step_with_a_device_has_a_total() -> None:
+    devices = [_member(0, 8)]
+    # a step with a total and a step without an available device
+    assert total_missing(devices, [([(8, 0.5)], []), ([], [])], [50.0, None]) is None
+    assert total_missing([], [([], [])], [None]) is None
+
+
+@pytest.mark.parametrize(
+    ("cpus", "reason"), [(None, "no_cores"), (0, "no_cores"), (-4, "no_cores"), (8, "no_measurement")]
+)
+def test_total_missing_names_the_reason_of_each_device(cpus: int | None, reason: str) -> None:
+    devices = [_member(0, 4, "Mac mini M6"), _member(1, cpus)]
+    steps = [([(4, 0.5), (cpus, None)], [1]), ([(4, 0.5)], [])]
+    assert total_missing(devices, steps, [None, 50.0]) == {
+        "steps": 1,
+        "all": False,
+        "devices": [{"device_id": devices[1].device_id, "reason": reason, "steps": 1}],
+        "devices_total": 1,
+    }
+
+
+def test_total_missing_orders_by_steps_then_by_the_device_list_and_cuts() -> None:
+    devices = [_member(index, None if index % 2 else 4, "M6" if index == 0 else None) for index in range(13)]
+    # device `index` has no figure in the first `index % 4 + 1` of four steps; none of them has a total
+    steps = [([(None, None)] * 13, [index for index in range(13) if index % 4 + 1 > step]) for step in range(4)]
+    found = total_missing(devices, steps, [None] * 4)
+    assert found is not None
+    assert (found["steps"], found["all"], found["devices_total"]) == (4, True, 13)
+    assert len(found["devices"]) == MISSING_MAX
+    ids = [device.device_id for device in devices]
+    assert [ids.index(device["device_id"]) for device in found["devices"]] == [3, 7, 11, 2, 6, 10, 1, 5, 9, 0]
+    assert [device["steps"] for device in found["devices"]] == [4, 4, 4, 3, 3, 3, 2, 2, 2, 1]
+    assert found["devices"][-1] == {"device_id": ids[0], "name_hint": "M6", "reason": "no_measurement", "steps": 1}
+    assert found["devices"][0]["reason"] == "no_cores"
 
 
 # --- people_of ---

@@ -1,0 +1,17 @@
+{
+  "from": "2026-12-14T11:00:00.000Z",
+  "to": "2026-12-14T11:05:00.000Z",
+  "step": 300,
+  "rollup": false,
+  "points": [["2026-12-14T11:00:00.000Z", null]],
+  "available": [["2026-12-14T11:00:00.000Z", 1]],
+  "total_missing": {
+    "steps": 1,
+    "all": true,
+    "devices": [{"device_id": "01930014-0000-7000-8000-000000000071", "reason": "central_host", "steps": 1}],
+    "devices_total": 1
+  },
+  "devices": [],
+  "devices_truncated": false,
+  "device_points": true
+}
