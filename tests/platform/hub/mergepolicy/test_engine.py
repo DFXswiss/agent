@@ -350,7 +350,7 @@ def test_the_switched_statement_appends_the_review_columns_to_the_one_from_befor
     # #2383: the merge blockers are counted at the head the statement reads, never taken from `p.open_blockers`
     counted = (
         "(SELECT sum(b.blockers) FROM hub.pull_record b WHERE b.repo_id = p.repo_id AND b.number = p.number"
-        " AND b.head_sha = p.head_sha AND b.kind = 'review')"
+        " AND b.head_sha = p.head_sha AND b.kind IN ('review', 'carried_review'))"
     )
     assert counted == engine.HEAD_BLOCKERS
     assert engine.row_statement(classes=True, records=False) == columns + ", " + counted + " FROM hub." + rest

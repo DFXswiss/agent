@@ -35,7 +35,7 @@ hub/autofix,2026-12-25T01:25:15Z,109.350,4,pass,
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass,
 
-hub/automerge,2026-12-26T16:09:28Z,377.583,4,fail,2027-01-10T00:00:00Z
+hub/automerge,2026-12-26T18:13:04Z,402.657,4,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
@@ -43,7 +43,7 @@ hub/automerge: decisions of the hub,2026-12-26T16:14:04Z,356.522,4,pass,
 
 hub/automerge: read reasons,2026-12-25T02:25:49Z,247.635,4,pass,
 
-hub/backup,2026-12-26T11:15:43Z,90.073,4,pass,
+hub/backup,2026-12-26T18:17:51Z,151.789,4,pass,
 
 hub/backup: restore,2026-12-25T20:19:32Z,381.512,2,pass,
 
@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-26T14:18:47Z,183.822,2,pass,
+hub/crypto and db,2026-12-26T18:26:14Z,220.018,4,pass,
 
 hub/dates and events,2026-12-25T18:35:10Z,217.419,2,pass,
 
@@ -421,7 +421,7 @@ web core/monitoring and release,2026-12-26T14:18:21Z,2.339,2,pass,
 
 web core/net and store,2026-12-25T09:20:03Z,0.766,2,pass,
 
-web core/pulls and records,2026-12-25T12:11:22Z,4.199,4,pass,
+web core/pulls and records,2026-12-26T18:12:21Z,5.568,4,pass,
 
 web core/tasks,2026-12-25T09:21:09Z,4.485,2,pass,
 
@@ -505,7 +505,7 @@ web ui/monitoring and devices,2026-12-25T12:21:57Z,12.310,4,pass,
 
 web ui/organization and members,2026-12-26T14:00:36Z,29.261,2,pass,
 
-web ui/pulls and release,2026-12-26T15:31:06Z,11.449,1,pass,
+web ui/pulls and release,2026-12-26T18:12:38Z,22.667,4,pass,
 
 web ui/task page,2026-12-24T22:47:41Z,18.472,1,pass,
 
