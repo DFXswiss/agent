@@ -5,8 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 import psycopg
+import pytest
 from psycopg import sql
 
+from agent_hub.community import routes, store
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.community.conftest import Community, frames
 from tests.platform.hub.kept import history
@@ -83,6 +86,42 @@ def test_mute_and_unmute(community: Community, published: MemoryPublisher) -> No
         "SELECT action, actor_id::text, target_id FROM hub.audit WHERE action LIKE 'community.%%mute' ORDER BY seq",
     )
     assert rows == [("community.mute", founder.id, noisy.id), ("community.unmute", founder.id, noisy.id)]
+
+
+def test_the_mutes_are_read_by_pages(community: Community, monkeypatch: pytest.MonkeyPatch) -> None:
+    founder = community.founder()
+    community.moderator(founder)
+    mutes = "/v1/community/mutes"
+    empty = founder.client.get(mutes, params={"limit": "2"}).json()
+    assert empty == {"mutes": [], "total": 0, "next_before": None}
+    members = [community.member() for _ in range(6)]
+    for member in members[:5]:  # five of one time: the order of their IDs decides
+        assert founder.client.put(f"{mutes}/{member.id}", json={}).json() == {"muted": True}
+    with community.hub.pool.connection() as connection:
+        connection.execute(
+            "UPDATE hub.community_member SET muted_at = muted_at - interval '1 day' WHERE user_id = %s",
+            (members[0].id,),
+        )
+    community.moderator(members[1])  # a moderator's stored mute binds nobody: neither listed nor counted
+    whole = founder.client.get(mutes).json()
+    assert (len(whole["mutes"]), sorted(whole)) == (4, ["mutes"])
+    pages = [founder.client.get(mutes, params={"limit": "1"}).json()]
+    while pages[-1]["next_before"] is not None:
+        params = {"limit": "1", "before": pages[-1]["next_before"]}
+        pages.append(founder.client.get(mutes, params=params).json())
+    assert [item for page in pages for item in page["mutes"]] == whole["mutes"]
+    assert whole["mutes"][-1]["user"] == members[0].id
+    assert [page["total"] for page in pages] == [4, 4, 4, 4]
+    monkeypatch.setattr(store, "MUTES_TOTAL_MAX", 2)
+    assert founder.client.get(mutes, params={"limit": "1"}).json()["total"] == 3  # more than 2
+    monkeypatch.setattr(routes, "MUTES_CAP", 3)
+    assert founder.client.get(mutes).json() == {"mutes": whole["mutes"][:3], "truncated": True}
+    assert members[5].client.get(mutes, params={"limit": "1"}).json() == {"error": "forbidden"}
+    # empty, more digits than Python converts, and more brackets than its JSON parser nests
+    huge = ({"limit": "9" * 4_400}, {"before": b64u_encode(b"[" * 48_000)})
+    for params in ({"limit": ""}, {"before": ""}, *huge):
+        refused = founder.client.get(mutes, params=params, extensions={"contract": False})
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
 
 
 def test_moderators_cannot_be_muted_and_only_members(community: Community) -> None:

@@ -163,7 +163,8 @@ Vectors:
   - Request → response: `{seq}` → `{unread, head_seq, last_read_seq, posted}` (the reader's figures after the move); the position never moves back nor beyond the newest message
 - Method and path: `GET /v1/community/mutes`
   - Right: `community:moderator`
-  - Request → response: → `{mutes:[{user, muted_at}]}`: the stored mutes that bind; `user` is the ID the mute is stored on: the ID it was named through, or the person's member row with the lowest ID when that ID did not join; a stored mute of a moderator's person is left out while the role lasts; once the role is revoked it binds and is listed again
+  - Request → response: → `{mutes:[{user, muted_at}]}`: the stored mutes that bind; `user` is the ID the mute is stored on: the ID it was named through, or the person's member row with the lowest ID when that ID did not join; a stored mute of a moderator's person is left out while the role lasts; once the role is revoked it binds and is listed again.
+    Newest first, at most 1,000 (`truncated: true` when more bind); with `?before=&limit=1..200` one page (03-api.md §1, Pagination) with `next_before` and `total`, the number of mutes that bind counted up to 1,001 (1,001: more than 1,000)
 - Method and path: `PUT /v1/community/mutes/{user}`
   - Right: `community:moderator`
   - Request → response: `{}` → `{muted:true}`; the person must be a member (the user or one of its agents joined, else `404 not_found`) and no moderator (for an own-identity agent: its user no moderator); it mutes the person (§1); named through an ID that did not join, it is stored on the person's member row with the lowest ID

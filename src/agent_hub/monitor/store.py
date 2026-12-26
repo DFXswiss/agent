@@ -207,12 +207,8 @@ def wakes_in_window(connection: Connection, monitor: Monitor, now: datetime) -> 
     since = now - rules.CAP_WINDOW
     if monitor.cap_since is not None and monitor.cap_since > since:
         since = monitor.cap_since
-    return _wakes_since(connection, monitor.task_id, since)
-
-
-def _wakes_since(connection: Connection, task_id: UUID, since: datetime) -> int:
     found = connection.execute(
-        "SELECT count(*) FROM hub.monitor_wake WHERE task_id = %s AND ordered_at > %s", (task_id, since)
+        "SELECT count(*) FROM hub.monitor_wake WHERE task_id = %s AND ordered_at > %s", (monitor.task_id, since)
     ).fetchone()
     return int(cast(tuple[int], found)[0])
 
@@ -226,18 +222,80 @@ def open_hits(connection: Connection, task_id: UUID) -> list[rules.Open]:
     return [rules.Open(str(row[0]), row[1], row[2], row[3], row[4], row[5]) for row in rows]
 
 
+def load_all(connection: Connection, task_ids: list[UUID]) -> dict[UUID, Monitor]:
+    """The records of the tasks that have one, by task, in one statement."""
+    rows = connection.execute(
+        f"SELECT {_COLUMNS} FROM hub.monitor WHERE task_id = ANY(%s::uuid[])", (task_ids,)
+    ).fetchall()
+    return {row[0]: Monitor(*row) for row in rows}
+
+
+@dataclass(frozen=True)
+class _Figures:
+    """What the API form of a monitor names besides its record: the open hits, the last run, the wakes of the last
+    hour and the cost of all sessions of the task."""
+
+    hits: list[tuple[Any, ...]]
+    last: tuple[Any, ...] | None
+    wakes: int
+    cost: int
+
+
+def _figures(connection: Connection, monitors: Sequence[Monitor], now: datetime) -> dict[UUID, _Figures]:
+    """The figures of every monitor of `monitors`, each kind in one statement for all of them, so a list costs four
+    statements whatever its length (ADR-1191). The cost is read only for a monitor whose base was taken today: for
+    every other one `cost_today` is 0 whatever the sessions cost."""
+    tasks = [monitor.task_id for monitor in monitors]
+    hits: dict[UUID, list[tuple[Any, ...]]] = {task: [] for task in tasks}
+    for row in connection.execute(
+        "SELECT h.* FROM unnest(%s::uuid[]) AS x(id) CROSS JOIN LATERAL (SELECT task_id, digest, severity, opened_at,"
+        " acked, muted_until, id FROM hub.monitor_hit WHERE task_id = x.id AND state = 'open'"
+        " ORDER BY opened_at DESC, id DESC LIMIT %s) AS h ORDER BY h.opened_at DESC, h.id DESC",
+        (tasks, rules.MAX_HITS),
+    ).fetchall():
+        hits[row[0]].append(row[1:6])
+    runs = connection.execute(
+        "SELECT r.* FROM unnest(%s::uuid[]) AS x(id) CROSS JOIN LATERAL (SELECT task_id, id, state, error_code,"
+        " ordered_at, ended_at, hits FROM hub.monitor_run WHERE task_id = x.id"
+        " ORDER BY ordered_at DESC, id DESC LIMIT 1) AS r",
+        (tasks,),
+    ).fetchall()
+    last = {row[0]: row[1:] for row in runs}
+    wakes = dict(
+        connection.execute(
+            "SELECT task_id, count(*) FROM hub.monitor_wake WHERE task_id = ANY(%s::uuid[]) AND ordered_at > %s"
+            " GROUP BY task_id",
+            (tasks, now - rules.CAP_WINDOW),
+        ).fetchall()
+    )
+    today = now.astimezone(UTC).date()
+    costs = dict(
+        connection.execute(
+            "SELECT s.task_id, sum(u.cost_micro_usd) FROM hub.session s JOIN hub.usage_counter u ON u.session_id = s.id"
+            " WHERE s.task_id = ANY(%s::uuid[]) GROUP BY s.task_id",
+            ([monitor.task_id for monitor in monitors if monitor.cost_day == today],),
+        ).fetchall()
+    )
+    return {
+        task: _Figures(hits[task], last.get(task), int(wakes.get(task, 0)), int(costs.get(task) or 0)) for task in tasks
+    }
+
+
 def as_json(connection: Connection, monitor: Monitor, *, on: bool, now: datetime) -> dict[str, Any]:
     """The API form of a monitor (`common.json#/$defs/monitor`)."""
-    hits = connection.execute(
-        "SELECT digest, severity, opened_at, acked, muted_until FROM hub.monitor_hit WHERE task_id = %s"
-        " AND state = 'open' ORDER BY opened_at DESC, id DESC LIMIT %s",
-        (monitor.task_id, rules.MAX_HITS),
-    ).fetchall()
-    last = connection.execute(
-        "SELECT id, state, error_code, ordered_at, ended_at, hits FROM hub.monitor_run WHERE task_id = %s"
-        " ORDER BY ordered_at DESC, id DESC LIMIT 1",
-        (monitor.task_id,),
-    ).fetchone()
+    return as_jsons(connection, [(monitor, on)], now=now)[0]
+
+
+def as_jsons(
+    connection: Connection, monitors: Sequence[tuple[Monitor, bool]], *, now: datetime
+) -> list[dict[str, Any]]:
+    """The API form of every monitor, each with whether it may run (`active`), in their order."""
+    figures = _figures(connection, [monitor for monitor, _on in monitors], now)
+    return [_json(monitor, figures[monitor.task_id], on=on, now=now) for monitor, on in monitors]
+
+
+def _json(monitor: Monitor, figures: _Figures, *, on: bool, now: datetime) -> dict[str, Any]:
+    last = figures.last
     return {
         "task_id": str(monitor.task_id),
         "org_id": str(monitor.org_id),
@@ -271,10 +329,10 @@ def as_json(connection: Connection, monitor: Monitor, *, on: bool, now: datetime
                 "acked": row[3],
                 "muted_until": _time(row[4]),
             }
-            for row in hits
+            for row in figures.hits
         ],
-        "wakes_last_hour": _wakes_since(connection, monitor.task_id, now - rules.CAP_WINDOW),
-        "cost_today_micro_usd": cost_today(monitor, task_cost(connection, monitor.task_id), now),
+        "wakes_last_hour": figures.wakes,
+        "cost_today_micro_usd": cost_today(monitor, figures.cost, now),
     }
 
 

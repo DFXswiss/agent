@@ -247,6 +247,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("support_person", ALL_ROWS),
     TableRule("support_release", ORG_ROWS),
     TableRule("support_access", WG_ROWS),
+    # the first accesses still to be told (migration 20261226171500_support_access_due): the job tells the restored ones
+    TableRule("support_access_due", ORG_ROWS),
     TableRule("scope_epoch", SCOPE_ROWS),
     TableRule("key_wrap", SCOPE_ROWS),
     TableRule("scope_head", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)"),

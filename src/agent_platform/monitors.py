@@ -1,10 +1,13 @@
 """Monitors of tasks (ADR-940 sections 6 to 8, package P3a): the agent tool's side of the working mode `monitor`.
 
-- `monitor list`: the monitors of the tasks the user reads, newest change first (`GET /v1/monitors`), every record,
-  the hub's figures over all of them - `total` and `by_state` (the count per state, `STATES`) - in a first line
-  (`figures_line`), one line per monitor (`monitor_line`) and the hub's `truncated`, with a last line (`CUT_LINE`)
-  when the list is cut (a `total` or a count that is no non-negative integer, a `by_state` without exactly the keys of
-  `STATES` or a `truncated` that is no boolean is `response_invalid`);
+- `monitor list [--state S] [--before CURSOR] [--limit N]`: the monitors of the tasks the user reads, newest change
+  first (`GET /v1/monitors`), with `--state` only those in that state: every record the hub answers, the hub's figures
+  - `total` (under `--state`) and `by_state` (the count per state, `STATES`, without it) - in a first line
+  (`figures_line`), one line per monitor (`monitor_line`) and the hub's `truncated`, with a last line when more follow:
+  `NEXT_LINE` with the cursor `next_before`, which the hub gives with `--before` or `--limit`, else `CUT_LINE`. The hub
+  counts each figure up to `COUNTED_MAX` + 1, which the line shows as "more than" (`shown`). A `total` or a count that
+  is no non-negative integer, a `by_state` without exactly the keys of `STATES`, a `truncated` that is no boolean or a
+  `next_before` that is neither a text nor null is `response_invalid`;
 - `monitor show --task ID`: one task's monitor (`GET /v1/tasks/{task}/monitor`), the record, its line and one line per
   open hit (`hit_line`); a read, it wakes nothing;
 - `task pause --task ID` / `task resume --task ID`: `PUT /v1/tasks/{task}/monitor` with `{"paused": true|false}` (a
@@ -28,6 +31,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from typing import Any, cast
+from urllib.parse import urlencode
 
 from agent_platform import weblinks
 from agent_platform.account import Account
@@ -44,8 +48,18 @@ _INTERVAL = re.compile(r"([0-9]{1,6})([smh]?)")
 _UNIT = {"": 1, "s": 1, "m": 60, "h": 3600}
 STATES = ("running", "degraded", "stale", "paused", "off")
 """The keys of the hub's `by_state` (`api/monitors-list.response.json`), in the order of the figures' line."""
-CUT_LINE = "the list is cut: these are the most recently changed monitors, more exist"
-"""The last line of `monitor list` when the hub says `truncated` (it answers at most 100 monitors)."""
+PAGE_MAX = 100
+"""The most monitors of one answer (`agent_hub.monitor.routes.LIST_MAX`)."""
+COUNTED_MAX = 1000
+"""The hub counts a figure up to one more than this (`agent_hub.monitor.routes.TOTAL_MAX`): 1001 says "more than
+1000"."""
+CUT_LINE = (
+    "the list is cut: these are the most recently changed monitors, more exist; page through them with --limit"
+    f" {PAGE_MAX}"
+)
+"""The last line of `monitor list` without `--limit` and `--before` when the hub says `truncated`."""
+NEXT_LINE = "more monitors follow: the next page is --before {cursor} with the same --state and --limit"
+"""The last line of a page that is not the last one."""
 
 
 def interval_seconds(text: str) -> int:
@@ -122,17 +136,29 @@ def _count(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
-def figures_line(total: int, by_state: Mapping[str, int]) -> str:
-    """`total <n>: running <a>, degraded <b>, stale <c>, paused <d>, off <e>`, the hub's figures as they are."""
-    return f"total {total}: " + ", ".join(f"{state} {by_state[state]}" for state in STATES)
+def shown(count: int) -> str:
+    """A figure of the hub in words: `more than 1000` once it passes the bound it is counted to (`COUNTED_MAX`)."""
+    return f"more than {COUNTED_MAX}" if count > COUNTED_MAX else str(count)
 
 
-def monitor_list(account: Account) -> dict[str, Any]:
+def figures_line(total: int, by_state: Mapping[str, int], state: str | None = None) -> str:
+    """`total <n>: running <a>, degraded <b>, stale <c>, paused <d>, off <e>`, the hub's figures (`shown`); of a list
+    of one `state`, whose `total` counts that state alone, `total <state> <n>; all: running <a>, ...`."""
+    states = ", ".join(f"{name} {shown(by_state[name])}" for name in STATES)
+    return f"total {shown(total)}: {states}" if state is None else f"total {state} {shown(total)}; all: {states}"
+
+
+def monitor_list(
+    account: Account, *, state: str | None = None, before: str | None = None, limit: int | None = None
+) -> dict[str, Any]:
     """The monitors the user reads, in the hub's order, with the hub's `total`, `by_state` and `truncated` (module
-    docstring): a first line with the figures, one line per monitor and, when the hub cut the list (it answers at most
-    `LIST_MAX` monitors), a last line that says so."""
-    answer = account.call("GET", "/v1/monitors")
+    docstring): a first line with the figures, one line per monitor and, when more follow, a last line that says so.
+    With `before` or `limit` it is one page, with the cursor `next_before` of the next one."""
+    given = (("state", state), ("before", before), ("limit", limit))
+    query = urlencode({name: value for name, value in given if value is not None})
+    answer = account.call("GET", f"/v1/monitors?{query}" if query else "/v1/monitors")
     rows, total, by_state, truncated = (answer.get(name) for name in ("monitors", "total", "by_state", "truncated"))
+    following = answer.get("next_before")
     # the hub's figures and flag, as `githubhooks.hooks` takes a flag: another form is an answer that does not verify
     if (
         not isinstance(rows, list)
@@ -141,6 +167,7 @@ def monitor_list(account: Account) -> dict[str, Any]:
         or set(by_state) != set(STATES)
         or not all(_count(count) for count in by_state.values())
         or not isinstance(truncated, bool)
+        or not (following is None or isinstance(following, str))
     ):
         raise PlatformError("hub_refused", reason="response_invalid")
     monitors = [
@@ -148,10 +175,12 @@ def monitor_list(account: Account) -> dict[str, Any]:
         for row in rows
         if isinstance(row, dict) and isinstance(row.get("task_id"), str)
     ]
-    lines = [figures_line(cast(int, total), by_state), *(monitor_line(row) for row in monitors)]
+    lines = [figures_line(cast(int, total), by_state, state), *(monitor_line(row) for row in monitors)]
     if truncated:
-        lines.append(CUT_LINE)
-    return {"monitors": monitors, "total": total, "by_state": by_state, "truncated": truncated, "lines": lines}
+        lines.append(CUT_LINE if following is None else NEXT_LINE.format(cursor=following))
+    figures = {"total": total, "by_state": by_state, "truncated": truncated}
+    page = {} if before is None and limit is None else {"next_before": following}
+    return {"monitors": monitors, **figures, **page, "lines": lines}
 
 
 def monitor_show(account: Account, task: str) -> dict[str, Any]:
@@ -206,7 +235,7 @@ def set_interval(account: Account, created: dict[str, Any], seconds: int) -> dic
 
 
 def _list(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return monitor_list(account)
+    return monitor_list(account, state=args.state, before=args.before, limit=args.limit)
 
 
 def _show(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -223,15 +252,18 @@ def _resume(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 def register(tree: Tree) -> None:
     group = tree.group("monitor", "monitors: tasks with the working mode monitor (ADR-940)")
-    tree.command(
+    sub = tree.command(
         group,
         "list",
         _list,
         "the monitors of the tasks you read, one line per monitor: state, interval, check, last success, open hits",
-        example="agent-platform monitor list",
+        example="agent-platform monitor list [--state stale] [--limit 100] [--before <next_before>]",
         words="monitore überwachung wächter status liste zustand monitors watcher watch status overview",
         then="agent-platform monitor show --task <task_id>",
     )
+    sub.add_argument("--state", choices=STATES, help="only the monitors in this state")
+    sub.add_argument("--before", help="the next_before of the page before")
+    sub.add_argument("--limit", type=int, help=f"rows of the page (1 to {PAGE_MAX}; with --before default 50)")
     sub = tree.command(
         group,
         "show",

@@ -4424,7 +4424,8 @@ a task handled by an orchestrator session gets them; an older device gets the pr
 
 - Method and path: `GET /v1/support/releases`
   - Auth, right: browser, `user` (an active support person)
-  - Answer: `{releases: [{org_id, wg_id, access, granted_seq, granted_at}]}`, newest first; `404 not_found` for every other user
+  - Answer: `{releases: [{org_id, wg_id, access, granted_seq, granted_at}], truncated}`, newest first, at most 1,000; `404 not_found` for every other user.
+    With `?before=&limit=1..200` one page (§1, Pagination) with `next_before` and `total`, the number of active releases counted up to 10,001 (10,001: more than 10,000)
 - Method and path: `GET /v1/orgs/{org}/support`
   - Auth, right: browser, `org:member`
   - Answer: `{releases: [{wg_id, access, granted_seq, granted_at}], people: [{user_id, name}]}` (the current roster)
@@ -4441,7 +4442,7 @@ Every other route answers as for an outsider (`404`/`403`).
 The browser live channel stays members-only: the support
 view reads by polling, each read recorded in the read log.
 Notifications `support.release`, `support.access`,
-`support.people` (02-data-model.md §2.6).
+`support.people` (02-data-model.md §2.6); `support.access` is written by the job `support.tell_access` within seconds of the first access, not by the request that reads (ADR-096 §5).
 
 ### 4.15 Working modes **(new, ADR-098, KOR-75)**
 
@@ -4469,7 +4470,10 @@ The catalogue, the ways of choosing and the drivers are specified in [18-working
 - Method and path: `GET /v1/monitors` **(ADR-940)**
   - Auth, right: browser, `user`
   - Answer: `{monitors: [monitor], total, by_state: {running, degraded, stale, paused, off}, truncated}`: the monitors of the tasks the user reads (a record, or the mode on without one yet: the defaults, as the task route shows them), the newest change first, at most 100;
-    `total` and `by_state` count every monitor of those tasks (the state as `monitor` names it), `truncated` is true when the list leaves some out - all read from the database at request time with the readability rule of the items (`task:read` on the task's workgroup) (read resource `monitors`)
+    `total` and `by_state` count the monitors of those tasks (the state as `monitor` names it), `truncated` is true when more follow - all read from the database at request time with the readability rule of the items (`task:read` on the task's workgroup) (read resource `monitors`).
+    With `?before=&limit=1..100` one page (§1, Pagination) with `next_before`; `state=running|degraded|stale|paused|off` lists and counts in `total` only the monitors in that state, `by_state` stays without the filter.
+    `total` and each state of `by_state` are counted on their own up to 1,001 (1,001: more than 1,000).
+    A monitor that changes moves to the top, so a reader that pages keeps one entry per `task_id`.
 
 `POST /v1/tasks` takes the optional `modes` (names, at most 16): the creating person chooses them in the same
 transaction (ways as above).

@@ -560,7 +560,8 @@ run:
 - Kind: route
   - Name: `GET /v1/monitors`
   - Who: `user`
-  - What: the monitors of the tasks the user may read, newest first (at most 100), each with the fields of the task page's overview; the hub's `total`, the counts per state (`by_state`) and `truncated` over all of them
+  - What: the monitors of the tasks the user may read, newest change first (at most 100, or page by page with `before` and `limit`), with `state` only those in that state; each with the fields of the task page's overview.
+    The hub's `total` (under `state`) and the counts per state (`by_state`, always over all of them) are each counted up to 1,001: 1,001 means more than 1,000; `truncated` says that more follow
 - Kind: task row
   - Name: `monitor_state`
   - Who: `task:read`

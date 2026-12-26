@@ -1,0 +1,14 @@
+{
+  "releases": [
+    {
+      "org_id": "01930014-0000-7000-8000-000000000001",
+      "wg_id": "01930014-0000-7000-8000-000000000014",
+      "access": "read",
+      "granted_seq": 9,
+      "granted_at": "2026-11-25T12:00:00.000Z"
+    }
+  ],
+  "truncated": true,
+  "total": 12,
+  "next_before": "eyJhdCI6MSwiaWQiOiJhIn0"
+}

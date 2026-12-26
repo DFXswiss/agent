@@ -379,6 +379,36 @@ def test_moderation(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> 
     assert fails(tool, "community", "mutes")["reason"] == "response_invalid"
 
 
+def test_the_mutes_say_when_they_are_cut_and_read_on_by_page(tool: Tool, hub: HubFake, account: User) -> None:
+    rows = [{"user": account.id, "muted_at": "t"}]
+    shown = [{"user": account.id, "mark": community.mark(account.id), "muted_at": "t"}]
+    answer: dict[str, Any] = {"mutes": rows}
+    asked: list[dict[str, str]] = []
+
+    def mutes(body: Any, request: Any) -> tuple[int, Any]:
+        asked.append(dict(request.query))
+        return 200, answer
+
+    hub.hooks[("GET", "/v1/community/mutes")] = mutes
+    # without a page: the whole list, or the hub's cut
+    assert ok(tool, "community", "mutes") == {"ok": True, "mutes": shown, "truncated": False}
+    answer["truncated"] = True
+    cut = ok(tool, "community", "mutes")
+    assert cut == {"ok": True, "mutes": shown, "truncated": True, "note": community.MUTES_CUT}
+    # by page: the hub's total, "more than" above its bound, and the cursor
+    answer = {"mutes": rows, "total": 1001, "next_before": "next"}
+    first = ok(tool, "community", "mutes", "--limit", "1")
+    assert (first["total"], first["total_shown"], first["next_before"]) == (1001, "more than 1000", "next")
+    assert (first["mutes"], first["truncated"], first["note"]) == (shown, True, community.MUTES_NEXT)
+    answer = {"mutes": rows, "total": 1000, "next_before": None}
+    last = ok(tool, "community", "mutes", "--limit", "1", "--before", "next")
+    assert (last["total_shown"], last["next_before"], last["truncated"], "note" in last) == ("1000", None, False, False)
+    assert asked == [{}, {}, {"limit": "1"}, {"before": "next", "limit": "1"}]
+    for wrong in ({"total": None}, {"total": True}, {"total": -1}, {"next_before": 1}):
+        answer = {"mutes": rows, "total": 1, "next_before": None, **wrong}
+        assert fails(tool, "community", "mutes", "--limit", "1")["reason"] == "response_invalid"
+
+
 def test_the_tool_prints_the_hubs_figures_and_actions(tool: Tool, hub: HubFake, account: User) -> None:
     """The shared fixture the hub test produces (`test_messages.py`) and the web renders (`community.test.tsx`)."""
     holder(tool)

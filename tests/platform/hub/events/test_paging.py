@@ -43,6 +43,29 @@ def test_a_key_the_list_cannot_use_is_request_invalid() -> None:
         paging.decode_cursor(paging.encode_cursor(AT, "not-a-uuid"), UUID)
 
 
+def test_a_list_may_have_a_smaller_largest_page() -> None:
+    assert paging.window(None, "100", 7, most=100) == paging.Window(paged=True, limit=100)
+    with pytest.raises(HubError):
+        paging.window(None, "101", 7, most=100)
+
+
+def test_a_huge_limit_and_cursor_are_refused_before_they_are_read() -> None:
+    """More digits than Python converts, and more brackets than its JSON parser nests."""
+    for limit in ("9" * 4_400, "0200"):
+        with pytest.raises(HubError) as caught:
+            paging.bounded_window(None, limit, 7)
+        assert caught.value.code == "request_invalid"
+    for text in (b64u_encode(b"[" * 48_000), "A" * (paging.CURSOR_MAX + 1), b64u_encode(b"[" * 192)):
+        with pytest.raises(HubError) as caught:
+            paging.bounded_window(text, None, 7)
+        assert (caught.value.code, caught.value.detail) == ("request_invalid", {"pointers": ["/before"]})
+    cursor = paging.encode_cursor(AT, "0193000a-0000-7000-8000-00000000000a")
+    given: list[tuple[str | None, str | None]] = [(None, None), (None, "3"), (cursor, None), (cursor, "200")]
+    for before, size in given:
+        assert paging.bounded_window(before, size, 7, UUID) == paging.window(before, size, 7, UUID)
+    assert paging.bounded_window(None, "100", 7, most=100).limit == 100
+
+
 def test_windows_and_their_extra_fields() -> None:
     capped = paging.window(None, None, 7)
     assert capped == paging.Window(paged=False, limit=7)

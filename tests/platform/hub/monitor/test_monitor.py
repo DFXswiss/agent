@@ -12,7 +12,8 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.events import paging
 from agent_hub.monitor import jobs, routes, rules, store
 from agent_hub.monitor.routes import LIST_MAX
 from agent_hub.notifications import view
@@ -301,11 +302,11 @@ def test_the_figures_and_the_items_come_from_one_snapshot(ops: Ops, monkeypatch:
     original = routes.listed
     seen: list[str] = []
 
-    def racing(connection: Any, user: uuid.UUID, now: datetime) -> dict[str, Any]:
+    def racing(connection: Any, *arguments: Any) -> dict[str, Any]:
         seen.append(connection.execute("SHOW transaction_isolation").fetchone()[0])
         connection.execute("SELECT 1 FROM hub.monitor LIMIT 1").fetchall()  # the snapshot is taken here
         _monitor_rows(ops, [late], "stale")  # committed by another connection after the snapshot
-        return original(connection, user, now)
+        return original(connection, *arguments)
 
     monkeypatch.setattr(routes, "listed", racing)
     body = ops.scene.reader.browser.get("/v1/monitors").json()
@@ -361,6 +362,176 @@ def test_the_list_says_when_it_was_cut(ops: Ops) -> None:
     cut = ops.scene.reader.browser.get("/v1/monitors").json()
     assert (len(cut["monitors"]), cut["truncated"]) == (100, True)  # 101 readable: the list says it was cut
     assert cut["monitors"][0]["task_id"] == task  # the newest change first
+
+
+def _mixed_monitors(ops: Ops) -> dict[str, str]:
+    """Monitors of every way to a state, by task, with the state the hub names: with a record and without one, the
+    mode off, the task closed, and records of one time in two workgroups (the order of their IDs decides)."""
+    states: dict[str, str] = {}
+    for state in ("running", "paused", "stale"):
+        task, _session = _on(ops)
+        _checked(ops, task)
+        reason = "person" if state == "paused" else None
+        ops.desk.execute("UPDATE hub.monitor SET state = %s, reason = %s WHERE task_id = %s", state, reason, task)
+        states[task] = state
+    virtual, _virtual = _on(ops)
+    states[virtual] = "running"
+    for record in (True, False):
+        closed, _closed = _on(ops)
+        if record:
+            _checked(ops, closed)
+        ops.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", closed)
+        states[closed] = "off"
+    other = ops.scene.new_task(_second_wg(ops))
+    older = ops.scene.new_task()
+    _monitor_rows(ops, [other, older], "stale")
+    ops.desk.execute("UPDATE hub.monitor SET updated_at = updated_at - interval '1 day' WHERE task_id = %s", older)
+    states |= {other: "off", older: "off"}
+    return states
+
+
+def _pages(ops: Ops, limit: int, **params: str) -> list[dict[str, Any]]:
+    """Every page of the list the writer reads with `params`, in order."""
+    pages: list[dict[str, Any]] = []
+    cursor: dict[str, str] = {}
+    while True:
+        response = ops.scene.writer.browser.get("/v1/monitors", params={**params, "limit": str(limit), **cursor})
+        assert response.status_code == 200, response.text
+        pages.append(response.json())
+        after = pages[-1]["next_before"]
+        assert pages[-1]["truncated"] is (after is not None)
+        if after is None:
+            return pages
+        cursor = {"before": after}
+
+
+def test_the_pages_of_the_list_hold_every_monitor_once(ops: Ops) -> None:
+    states = _mixed_monitors(ops)
+    whole = ops.scene.writer.browser.get("/v1/monitors").json()
+    assert "next_before" not in whole  # without `limit` and `before` the answer is the one of before
+    assert {item["task_id"]: item["state"] for item in whole["monitors"]} == states
+    for limit in (1, 3, len(states)):
+        pages = _pages(ops, limit)
+        assert [item for page in pages for item in page["monitors"]] == whole["monitors"]
+        # the figures are those of the whole list on every page
+        assert {page["total"] for page in pages} == {len(states)}
+        assert all(page["by_state"] == whole["by_state"] for page in pages)
+
+
+def test_the_list_of_one_state_is_the_whole_list_filtered(ops: Ops) -> None:
+    states = _mixed_monitors(ops)
+    whole = ops.scene.writer.browser.get("/v1/monitors").json()
+    for state in ("running", "degraded", "stale", "paused", "off"):
+        expected = [item for item in whole["monitors"] if item["state"] == state]
+        assert len(expected) == list(states.values()).count(state) == whole["by_state"][state]
+        pages = _pages(ops, 1, state=state)
+        assert [item for page in pages for item in page["monitors"]] == expected
+        assert {page["total"] for page in pages} == {len(expected)}
+        assert all(page["by_state"] == whole["by_state"] for page in pages)
+        capped = ops.scene.writer.browser.get("/v1/monitors", params={"state": state}).json()
+        assert (capped["monitors"], capped["total"], capped["truncated"]) == (expected, len(expected), False)
+    # the reader does not read the second workgroup: its monitor is neither listed nor counted
+    read = ops.scene.reader.browser.get("/v1/monitors", params={"state": "off", "limit": "10"}).json()
+    assert (len(read["monitors"]), read["total"]) == (3, 3)
+
+
+EMPTY = [{"state": ""}, {"limit": ""}, {"before": ""}]
+HUGE = [{"limit": "9" * 4_400}, {"before": b64u_encode(b"[" * 48_000)}, {"state": "running" * 700}]
+"""More digits than Python converts, more brackets than its JSON parser nests, and a long state."""
+
+
+@pytest.mark.parametrize(
+    "params", [{"state": "other"}, {"limit": "0"}, {"limit": "101"}, {"before": "x"}, *EMPTY, *HUGE]
+)
+def test_a_malformed_page_of_monitors_is_refused(ops: Ops, params: dict[str, str]) -> None:
+    refused = ops.scene.reader.browser.get("/v1/monitors", params=params, extensions={"contract": False})
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+
+
+def test_the_figures_are_counted_up_to_their_bound(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    _mixed_monitors(ops)
+    monkeypatch.setattr(routes, "TOTAL_MAX", 1)
+    body = ops.scene.writer.browser.get("/v1/monitors", params={"limit": "1"}).json()
+    assert (body["total"], body["truncated"]) == (2, True)  # 2: more than 1
+    # each state on its own: two running and four off are "more than 1", the one paused and the one stale stay exact
+    assert body["by_state"] == {"running": 2, "degraded": 0, "stale": 1, "paused": 1, "off": 2}
+
+
+def test_many_running_monitors_hide_no_other_state(ops: Ops) -> None:
+    """More than `TOTAL_MAX` monitors that may run and a few in another state: the few are counted exactly."""
+    task, _session = _on(ops)
+    _checked(ops, task)
+    _more_monitors(ops, task, routes.TOTAL_MAX + 4)
+    ops.desk.execute(
+        "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at)"
+        " SELECT m.task_id, t.mode, t.version, t.state, t.chosen_by, t.way, t.changed_at"
+        " FROM hub.monitor m CROSS JOIN hub.task_mode t"
+        " WHERE t.task_id = %s AND t.mode = 'monitor' AND m.task_id <> %s",
+        task,
+        task,
+    )
+    ops.desk.execute(
+        "UPDATE hub.monitor SET state = 'stale' WHERE task_id IN"
+        " (SELECT task_id FROM hub.monitor WHERE task_id <> %s ORDER BY task_id DESC LIMIT 3)",
+        task,
+    )
+    more = routes.TOTAL_MAX + 1  # 1,002 are running
+    body = ops.scene.reader.browser.get("/v1/monitors", params={"limit": "10"}).json()
+    assert body["by_state"] == {"running": more, "degraded": 0, "stale": 3, "paused": 0, "off": 0}
+    assert (body["total"], len(body["monitors"]), body["truncated"]) == (more, 10, True)
+    stale = ops.scene.reader.browser.get("/v1/monitors", params={"state": "stale", "limit": "10"}).json()
+    assert (stale["total"], len(stale["monitors"]), stale["truncated"]) == (3, 3, False)
+    assert stale["by_state"] == body["by_state"]
+
+
+class _Counting:
+    """A connection that counts its statements."""
+
+    def __init__(self, connection: Any) -> None:
+        self.connection, self.statements = connection, 0
+
+    def execute(self, *arguments: Any, **options: Any) -> Any:
+        self.statements += 1
+        return self.connection.execute(*arguments, **options)
+
+
+def test_the_statements_of_the_list_do_not_grow_with_it(ops: Ops) -> None:
+    _mixed_monitors(ops)
+    counts = []
+    with ops.hub.pool.connection() as connection:
+        for limit in (1, 8):
+            counting = _Counting(connection)
+            window = paging.Window(paged=True, limit=limit)
+            answer = routes.listed(counting, uuid.UUID(ops.scene.writer.id), _now(ops), window, None)
+            assert len(answer["monitors"]) == limit
+            counts.append(counting.statements)
+    assert counts[0] == counts[1]
+
+
+def test_the_items_of_the_list_are_the_monitors_of_their_tasks(ops: Ops) -> None:
+    """The figures read for the whole page at once (hits, last run, wakes, cost) are those of each monitor alone."""
+    now = _now(ops)
+    first, session = _on(ops)
+    second, _second = _on(ops)
+    for task in (first, second):
+        _checked(ops, task)
+    run = _run(ops, first, now)
+    hits = [_hit("a"), _hit("b", "critical")]
+    assert _report(ops, first, run, hits=hits).json()["wake_id"] is not None
+    ops.desk.execute(
+        "INSERT INTO hub.usage_counter (session_id, cost_micro_usd, cost_basis, updated_at)"
+        " VALUES (%s, 70, 'provider', now()) ON CONFLICT (session_id) DO UPDATE SET cost_micro_usd = 70",
+        session,
+    )
+    ops.desk.execute(
+        "UPDATE hub.monitor SET cost_day = %s, cost_base_micro_usd = 20 WHERE task_id = %s", now.date(), first
+    )
+    body = ops.scene.reader.browser.get("/v1/monitors", params={"limit": "10"}).json()
+    items = {item["task_id"]: item for item in body["monitors"]}
+    assert items == {task: _monitor(ops, task).json()["monitor"] for task in (first, second)}
+    assert (len(items[first]["open_hits"]), items[first]["last_run"]["run_id"]) == (2, run)
+    assert (items[first]["wakes_last_hour"], items[first]["cost_today_micro_usd"]) == (1, 50)
+    assert (items[second]["open_hits"], items[second]["cost_today_micro_usd"]) == ([], 0)
 
 
 def test_no_run_without_a_check_a_live_session_or_the_mode(ops: Ops) -> None:

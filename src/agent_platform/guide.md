@@ -1144,6 +1144,7 @@ agent-platform monitor list                     # every monitor you read: a firs
                                                 # (total <n>: running, degraded, stale, paused, off), then one line
                                                 # each (state, interval, open hits);
                                                 # at most 100, a cut list says so (truncated true, a last line)
+agent-platform monitor list --state stale --limit 100 [--before <next_before>]  # one state, page by page
 agent-platform monitor show --task <task_id>    # one monitor and one line per open hit; a read, it wakes nothing
 agent-platform task pause --task <task_id>      # no run and no wake until resumed; open hits stay open
 agent-platform task resume --task <task_id>     # the next run is ordered at once
@@ -1157,6 +1158,9 @@ The line of a monitor reads
 `<task_id>  <state> (<reason>)  every <n>s  check v<n>  last ok <time>  open hits <n>  wakes <n>/<cap> per hour`; the
 states are `running`, `degraded` (a run failed), `stale` (no successful run for three intervals), `paused` (reason
 `person`, `wake_cap` or `cost_cap`) and `off`.
+The hub counts the total and each state up to 1001: 1001 in `total` or `by_state` means more than 1000, and the first
+line says "more than 1000" - never pass 1001 on as an exact number.
+With `--state` the total counts that state alone, `by_state` still all of them.
 A hit is shown by its digest only: the platform never sees what the check
 found.
 Ask the monitor itself what a hit means, and to acknowledge or mute it, with `task prompt` - only its session
@@ -1693,7 +1697,8 @@ agent-platform community serve                     # hand the key to users who w
 agent-platform community messages [--before <next_before> | --after <seq>] [--limit 50] [--mark-read]
 agent-platform community post --text - [--name "Ada"] < message.txt
 agent-platform community delete --id <message_id>  # your user's own message; moderators: any message
-agent-platform community mutes                     # moderators only, like mute and unmute
+agent-platform community mutes [--limit 50] [--before <next_before>]  # moderators only, like mute and unmute; more
+                                                  # than listed: truncated true; a page has the total (total_shown)
 agent-platform community mute --user <author>
 agent-platform community unmute --user <author>
 ```
