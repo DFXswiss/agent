@@ -20,7 +20,7 @@ from typing import Any, cast
 import pytest
 
 from agent_runner.contexts import obligations, outcomes
-from agent_runner.github import approval_policy, review_records, review_rule, watch
+from agent_runner.github import approval_policy, quota, review_records, review_rule, watch
 
 from .test_records_places import CLEAN_RUN, published, record
 from .test_review_rule import A38 as A38_BASE
@@ -75,6 +75,7 @@ class Counted(PullGitHub):
 
     def __init__(self) -> None:
         super().__init__()
+        self.cache = quota.ResponseCache()
         self.asked: list[str] = []
 
     async def request(self, method: str, path: str, **kwargs: Any) -> Any:
