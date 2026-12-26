@@ -21,7 +21,7 @@ hub volume/calls,2026-12-24T13:32:14Z,2289.544,4,fail,2027-01-24T00:00:00Z
 
 hub volume/tasks and topics,2026-12-24T13:32:14Z,2213.124,4,fail,2027-01-24T00:00:00Z
 
-hub/agents,2026-12-25T19:50:25Z,141.503,2,pass,
+hub/agents,2026-12-26T12:53:38Z,352.159,4,pass,
 
 hub/analysis and attachments,2026-12-26T10:42:25Z,137.665,2,pass,
 
@@ -375,7 +375,7 @@ runner/workvm: test runs and results,2026-12-24T21:44:54Z,66.979,4,pass,
 
 tool/agents and models,2026-12-24T13:38:41Z,344.025,4,pass,
 
-tool/attention and boards,2026-12-24T14:11:06Z,201.127,4,pass,
+tool/attention and boards,2026-12-26T13:05:56Z,79.147,4,pass,
 
 tool/basics,2026-12-25T05:32:58Z,31.068,4,pass,
 
@@ -391,7 +391,7 @@ tool/identity and keys,2026-12-26T11:58:33Z,110.598,2,pass,
 
 tool/pull requests,2026-12-25T12:09:47Z,157.514,4,pass,
 
-tool/sessions,2026-12-25T04:36:35Z,156.246,4,pass,
+tool/sessions,2026-12-26T13:04:04Z,171.815,4,pass,
 
 tool/setup,2026-12-25T00:03:43Z,156.046,4,pass,
 
@@ -409,13 +409,13 @@ web core/account and organization,2026-12-24T15:57:07Z,13.587,4,pass,
 
 web core/agents and chat,2026-12-24T15:57:09Z,8.775,4,pass,
 
-web core/basics,2026-12-25T04:40:00Z,3.962,4,pass,
+web core/basics,2026-12-26T12:47:28Z,5.298,4,pass,
 
 web core/costs and subscriptions,2026-12-26T11:51:25Z,5.649,2,pass,
 
 web core/crypto and log,2026-12-26T11:51:45Z,24.660,2,pass,
 
-web core/monitoring and release,2026-12-25T15:39:58Z,1.015,2,pass,
+web core/monitoring and release,2026-12-26T12:48:22Z,2.186,4,pass,
 
 web core/net and store,2026-12-25T09:20:03Z,0.766,2,pass,
 
