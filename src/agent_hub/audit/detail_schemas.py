@@ -2992,6 +2992,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "not_core",
                         "not_read_yet",
                         "unread",
+                        "not_admin",
                         "not_eligible",
                         "closed",
                         "waits_for",
@@ -3463,6 +3464,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pull_records": {"properties": {}, "required": []},
     "read.org.pull_todos": {"properties": {}, "required": []},
     "read.org.repairs": {"properties": {}, "required": []},
+    "read.org.github": {"properties": {}, "required": []},
+    "read.org.github_entries": {"properties": {}, "required": []},
     "read.org.pulls": {"properties": {}, "required": []},
     "read.org.pulls_auto_fix": {"properties": {}, "required": []},
     "read.org.pulls_summary": {"properties": {}, "required": []},
@@ -3548,6 +3551,20 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["result_count"],
     },
     "read.session.get_notifications": {
+        "properties": {
+            "result_count": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "read_wg_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "triggered_by": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["result_count"],
+    },
+    "read.session.read_skill": {
         "properties": {
             "result_count": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
             "read_wg_id": [
