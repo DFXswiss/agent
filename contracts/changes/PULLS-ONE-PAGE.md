@@ -37,7 +37,7 @@ While the switch is off the hub answers exactly as before and the web client sho
 - The web client reads the switch from `GET /v1/config` (`featureOn(config, 'pulls_one_page')`).
 - On, `/o/:org/pulls` is the one page of every view of the pull requests (`web/src/ui/screens/open-pulls/OnePullsPage.tsx`, `docs/platform/spec/06-web.md` section 5.6).
 - The page's one filter "Responsible person" stands at the very top, directly above the chart (ADR-1516 section 9), and sends `person` with the workgroup's lists, so the figures and the lists show that person's figures and rows as the hub counts them; the list of one person is a list of its own in the store (`personListKey`).
-- Without a person in the address the page starts with the reader's own pull requests; "All" stands in the address as `person=all`, for which the client sends no `person` (ADR-1516 section 9, amendment of 2026-12-26).
+- Without a person in the address the page starts with the reader's own pull requests, and with everyone's when the address leads to the numbers per person (`#people`); "All" stands in the address as `person=all`, for which the client sends no `person` (ADR-1516 section 9, amendment of 2026-12-26).
 - Directly below the chart each person's open and old pull requests stand from `open_people` and `stale_people` of one row of the whole open list (`loadFigures`, `figuresKey`); they are shown and loaded only while no person is chosen (ADR-1516 section 9).
 - The workgroup pages and their sub-pages lead to the one page with their query and a fragment to the section; a sub-page names each filter its query does not carry as `all`.
 - Off, nothing of this is sent or shown.

@@ -1,15 +1,18 @@
 // The effective choice of the two filters of the pull request pages (ADR-1516 sections 6, 9 and 11; what a value of the
 // address means: `core/pulls/filters.ts`). Every part of these pages - the controls, the chart, the figures, the lists,
 // the links - takes the choice from here and none reads the address by itself. The one page `/o/:org/pulls` wraps its
-// parts in `PageDefaults`: there an address that names no person means "Mine" and one that names no age "> 24h". On
-// every other page an absent value is "All".
+// parts in `PageDefaults`: there an address that names no person means "Mine" and one that names no age "> 24h". Only an
+// address that leads to the numbers per person (`#people`) and names no person means "All", because they stand on the
+// page only while no person is chosen. On every other page an absent value is "All".
 import { createContext, useContext } from 'react';
+import { useLocation } from 'react-router-dom';
 import { AGE_KEY, type AgeChoice } from '../../../core/pulls/age';
 import { ALL, DEFAULT_AGE, DEFAULT_PERSON, MINE, namedAge, namedPerson, PERSON_KEY } from '../../../core/pulls/filters';
 import { pullsAgeFilterActive, pullsOnePageOn } from '../../../core/work/features';
 import { useQueryParam } from '../../calm/useQuery';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
+import { sectionOf } from './onePage';
 
 /** Whether the defaults of the one page apply to the parts below (module comment). */
 export const PageDefaults = createContext(false);
@@ -29,9 +32,11 @@ export function usePersonChoice(): PersonChoice {
   const { app } = useAppEnv();
   const defaults = useContext(PageDefaults);
   const [value] = useQueryParam(PERSON_KEY);
+  const { hash } = useLocation();
   const me = useStore((state) => state.me.userId, app.store);
+  const start = sectionOf(hash) === 'people' ? '' : DEFAULT_PERSON;
   // on a page without the defaults any other value stays as it is, for the hub to refuse
-  const choice = namedPerson(value) ?? (defaults ? DEFAULT_PERSON : value);
+  const choice = namedPerson(value) ?? (defaults ? start : value);
   const person = choice === '' ? null : choice === MINE ? me : choice;
   return { choice, person, ready: choice === '' || person !== null };
 }

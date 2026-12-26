@@ -5,7 +5,9 @@
 // - a value names a choice: `all` everyone or every age, `mine` or a user ID, and `24h`, `3d`, `7d` (the former `stale`
 //   reads as `24h`). `all` is a value of the address only: the reads send no `person` and no `age` for it.
 // - an absent, empty or unknown value names none. The one page then takes its default, the person's own pull requests
-//   (`DEFAULT_PERSON`) older than 24 hours (`DEFAULT_AGE`), each filter for itself; every other page shows all.
+//   (`DEFAULT_PERSON`) older than 24 hours (`DEFAULT_AGE`), each filter for itself; every other page shows all. An
+//   address of the one page that leads to the numbers per person (`#people`) starts with everyone instead of the
+//   person's own (`ui/screens/open-pulls/filters.ts`).
 //
 // A link that promises more than the default names both filters (`everythingQuery`, `withEverything`).
 import type { StoreState } from '../store/store';

@@ -2,8 +2,9 @@
 // starts with the reader's own pull requests older than 24 hours, in jsdom against the core task world and a fake hub.
 // An address that names no person means "Mine" and one that names no age "> 24h", each for itself; the controls show it
 // and no read of the page goes out without both. "All" is `all` in the address, so it stays with a reload, back and a
-// link. When nothing matches, one sentence below the chart offers "Show all". Every link of the page names both
-// choices, and an address that promises everything names `all`.
+// link. An address with `#people` that names no person starts with everyone. When nothing matches, one sentence below
+// the chart offers "Show all". Every link of the page names both choices, and an address that promises everything names
+// `all`.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -265,6 +266,69 @@ describe('the page with a choice in the address', () => {
       await waitFor(() => expect(router.state.location.search).toBe('?person=all'));
       expect(person()).toHaveValue('');
     }
+  });
+});
+
+describe('an address that leads to the numbers per person', () => {
+  /** Mounts the page at `address` and answers the IDs of the elements it scrolled to. */
+  async function opened(t: TaskWorld, address: string) {
+    const scrolled: string[] = [];
+    const before = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.id);
+    };
+    try {
+      const { router } = mount(t, ROUTES, address);
+      await allRead(t);
+      return { router, scrolled };
+    } finally {
+      Element.prototype.scrollIntoView = before;
+    }
+  }
+
+  it.each(['#people', '#people&q=app'])('%s: shows them of everyone, with the default age', async (hash) => {
+    const t = await taskWorld();
+    serve(t, { open: () => 2 });
+    switches(t);
+    const { router, scrolled } = await opened(t, `/o/${t.org}/pulls?wg=${t.wg}${hash}`);
+    expect(await screen.findByTestId('pulls.one.person')).toHaveAttribute('data-person', OTHER);
+    expect(scrolled).toEqual(['people']);
+    expect([(person() as HTMLSelectElement).value, age()]).toEqual(['', '24h']);
+    // no read of one person's in between
+    expect(reads(t).filter((query) => query.has('person') || query.get('age') !== '24h')).toEqual([]);
+    expect([router.state.location.search, router.state.location.hash]).toEqual([`?wg=${t.wg}`, hash]);
+  });
+
+  it.each([
+    ['?person=mine', 'mine'],
+    [`?person=${OTHER}`, OTHER],
+  ])('%s: a person it names wins', async (search, chosen) => {
+    const t = await taskWorld();
+    serve(t, { open: () => 2 });
+    switches(t);
+    await opened(t, `/o/${t.org}/pulls${search}#people`);
+    expect(person()).toHaveValue(chosen);
+    expect(screen.queryByTestId('pulls.one.people')).toBeNull();
+    expect(reads(t).every((query) => query.has('person') && query.get('age') === '24h')).toBe(true);
+  });
+
+  it('keeps the person through the age, and takes "Mine" and "All" chosen there', async () => {
+    const t = await taskWorld();
+    serve(t, { open: () => 2 });
+    switches(t);
+    const { router } = await opened(t, `/o/${t.org}/pulls#people`);
+    fireEvent.click(screen.getByTestId('open-pulls.age.choice.7d'));
+    await waitFor(() => expect(router.state.location.search).toBe('?age=7d'));
+    expect(person()).toHaveValue('');
+    fireEvent.change(person(), { target: { value: 'mine' } });
+    await waitFor(() => expect(person()).toHaveValue('mine'));
+    expect(new URLSearchParams(router.state.location.search).get('person')).toBe('mine');
+    fireEvent.click(screen.getByTestId('open-pulls.filter.chip'));
+    await waitFor(() => expect(person()).toHaveValue(''));
+    expect(new URLSearchParams(router.state.location.search).get('person')).toBe('all');
+    // the fragment of another section keeps the default
+    await act(() => router.navigate(`/o/${t.org}/pulls#list`));
+    await waitFor(() => expect(person()).toHaveValue('mine'));
   });
 });
 
