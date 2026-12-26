@@ -337,6 +337,68 @@ def test_a_ref_left_behind_is_deleted_once_it_is_stale(start_github: Any) -> Non
     in_double(start_github, body)
 
 
+def test_a_cancelled_push_leaves_no_ref_behind(start_github: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The daemon stops while the push is out: GitHub took it, its answer is not awaited any more."""
+
+    async def body(github: GitHubClient, found: Any) -> None:
+        tree = gitobj.tree_content([])
+        real, calls = GitHubClient.receive_pack, 0
+
+        async def cancelled(self: Any, *args: Any) -> int:
+            nonlocal calls
+            calls += 1
+            done = await real(self, *args)
+            if calls == 1:
+                assert [ref for ref in found.refs if ref.startswith(gitsend.TRANSFER)]
+                raise asyncio.CancelledError
+            return done
+
+        monkeypatch.setattr(GitHubClient, "receive_pack", cancelled)
+        with pytest.raises(asyncio.CancelledError):
+            async with gitsend.held(github, REPO, gitobj.object_sha("tree", tree), [("tree", tree)], []):
+                raise AssertionError("the push did not end")
+        assert not [ref for ref in found.refs if ref.startswith(gitsend.TRANSFER)]
+
+    in_double(start_github, body)
+
+
+def test_a_removal_that_hangs_holds_up_nothing(start_github: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(github: GitHubClient, found: Any) -> None:
+        tree = gitobj.tree_content([])
+        async with gitsend.held(github, REPO, gitobj.object_sha("tree", tree), [("tree", tree)], []) as failed:
+            assert failed is None
+
+            async def hangs(*_args: Any) -> int:
+                await asyncio.sleep(60)
+                return 0
+
+            monkeypatch.setattr(gitsend, "DROP_S", 0.01)
+            monkeypatch.setattr(GitHubClient, "receive_pack", hangs)
+
+    in_double(start_github, body)
+
+
+def test_more_content_than_one_push_takes_is_not_sent(start_github: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(github: GitHubClient, found: Any) -> None:
+        before = dict(found.refs)
+        monkeypatch.setattr(gitsend, "CONTENT_LIMIT", 3)
+        async with gitsend.held(github, REPO, A, [("blob", b"ab"), ("blob", b"cd")], []) as failed:
+            assert failed == "too large"
+            assert found.refs == before
+
+    in_double(start_github, body)
+
+
+def test_a_large_body_is_sent_in_pieces(start_github: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(github: GitHubClient, found: Any) -> None:
+        monkeypatch.setattr(github_client, "GIT_PIECE_BYTES", 16)
+        tree = gitobj.tree_content([])
+        async with gitsend.held(github, REPO, gitobj.object_sha("tree", tree), [("tree", tree)], []) as failed:
+            assert failed is None
+
+    in_double(start_github, body)
+
+
 def test_a_refused_push_and_a_failed_removal_raise_nothing(start_github: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     async def body(github: GitHubClient, found: Any) -> None:
         tree = gitobj.tree_content([])

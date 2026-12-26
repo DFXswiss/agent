@@ -193,7 +193,7 @@ def test_the_branch_moves_only_from_the_head_the_check_saw(
 ) -> None:
     asked: list[tuple[Any, ...]] = []
 
-    async def move(_github: GitHubClient, *args: Any) -> bool | None:
+    async def move(_github: GitHubClient, *args: Any, **_kw: Any) -> bool | None:
         asked.append(args)
         return moved
 
@@ -205,7 +205,7 @@ def test_the_branch_moves_only_from_the_head_the_check_saw(
     served = Served(rest=lambda _path: httpx.Response(200, json={}))
 
     async def main(github: GitHubClient) -> None:
-        await rebase._set(github, "o/fork", "work", A, B)
+        await rebase._set(github, "o/fork", "work", A, B, log=print)
 
     if refused:
         with pytest.raises(OperationFailed) as raised:
@@ -372,11 +372,11 @@ def test_what_the_upstream_does_not_give_the_fork_is_asked_for() -> None:
     real = GitHubClient.upload_pack
 
     async def main(github: GitHubClient) -> str | None:
-        async def upload_pack(repo: str, body: bytes, write: Any) -> int:
+        async def upload_pack(repo: str, body: bytes, write: Any, **options: Any) -> int:
             seen.append(repo)
             if repo == "o/up":
                 raise GitHubError("not_found", status=404)
-            return await real(github, repo, body, write)
+            return await real(github, repo, body, write, **options)
 
         github.upload_pack = upload_pack  # type: ignore[method-assign]
         return await gitdata.merge_base(github, "o/fork", tip, head, source="o/up")

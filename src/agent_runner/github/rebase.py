@@ -70,7 +70,7 @@ be readable in the fork (forks share their network's objects at GitHub); histori
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -458,20 +458,26 @@ async def _move(ctx: OperationContext, github: GitHubClient, *, branch: str, hea
     try:
         if await push.app_widens(github, repo, head, current):
             async with ops.widened_client(ctx.context, ctx.operation, ctx.data, "workflows") as wide:
-                await _set(wide, repo, branch, head, current)
+                await _set(wide, repo, branch, head, current, log=ctx.env.log)
         else:
-            await _set(github, repo, branch, head, current)
+            await _set(github, repo, branch, head, current, log=ctx.env.log)
     except GitHubError as error:
         if refused_here(error) or error.kind not in ("unprocessable", "conflict"):
             raise
-        if await push.head(github, repo, branch) != current:
+        found = await push.head(github, repo, branch)
+        if found == head:  # nothing moved: GitHub refuses for another reason, a rule of the branch
+            raise
+        if found != current:
             raise OperationFailed("non_fast_forward", message=LEASE) from None
 
 
-async def _set(github: GitHubClient, repo: str, branch: str, head: str, current: str) -> None:
+async def _set(
+    github: GitHubClient, repo: str, branch: str, head: str, current: str, *, log: Callable[[str], None]
+) -> None:
     """Move `branch` from exactly `head` to `current` (`gitsend.move`: GitHub holds the lease itself); where the push
-    did not do it, over REST, whose forced update names the refusal, only while the branch is still at `head`."""
-    if await gitsend.move(github, repo, branch, head, current):
+    did not do it, over REST, whose forced update names the refusal, only when the branch was still at `head` just
+    before: that request has no lease of its own."""
+    if await gitsend.move(github, repo, branch, head, current, log=log):
         return
     found = await push.head(github, repo, branch)
     if found == current:  # the push arrived although its answer did not
@@ -560,7 +566,7 @@ async def _write(
     paths = [str(entry["path"]) for step in steps for entry in step.entries]
     async with (
         _writer(ctx, github, paths) as writer,
-        gitsend.held(writer, repo, root, [*brought, *more], []) as failed,
+        gitsend.held(writer, repo, root, [*brought, *more], [tip] if len(steps) == 1 else []) as failed,
     ):
         seen = failed is None
         for step in steps:

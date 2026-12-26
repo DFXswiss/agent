@@ -263,10 +263,14 @@ async def head(github: GitHubClient, repo: str, branch: str) -> str | None:
     return await gitdata.tip(github, repo, branch)
 
 
-async def _settled(github: GitHubClient, repo: str, branch: str, sha: str) -> None:
-    """After a refused write: success when the branch is at the commit now, `non_fast_forward` otherwise."""
-    if await head(github, repo, branch) != sha:
+async def _settled(github: GitHubClient, repo: str, branch: str, current: str | None, sha: str) -> bool:
+    """After a refused write: whether the branch is at the commit now all the same; `non_fast_forward` when it moved
+    from `current`, where it was before. False when it did not move: GitHub refused for another reason, a rule of the
+    branch, and its refusal is the answer."""
+    now = await head(github, repo, branch)
+    if now not in (sha, current):
         raise OperationFailed("non_fast_forward", message=NOT_FAST_FORWARD)
+    return now == sha
 
 
 async def _made(github: GitHubClient, repo: str, old: str, sha: str) -> dict[str, Any] | None:
@@ -362,12 +366,13 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         ahead = current is None
         if current is not None and current != sha:
             ahead, compared = await _fast_forward(github, repo, current, sha)
-        if ahead and not await gitsend.move(github, repo, branch, current, sha):
+        if ahead and not await gitsend.move(github, repo, branch, current, sha, log=ctx.env.log):
             await _set(github, repo, branch, current, sha)
     except GitHubError as error:
         if refused_here(error) or error.kind not in ("unprocessable", "conflict"):
             raise
-        await _settled(github, repo, branch, sha)
+        if not await _settled(github, repo, branch, current, sha):
+            raise
     async with store_session(ctx.context.pool) as conn:
         await merge_prep.pushed(conn, ctx.session.id, branch, sha)
         await gittree.record_push(conn, ctx.session.id, branch, sha)  # a base for checkpoints now (HOT-37)

@@ -123,6 +123,9 @@ def test_a_creation_whose_answer_was_lost_has_created_the_branch(
 # -- the move --------------------------------------------------------------------------------------------------------
 
 
+LINES: list[str] = []
+
+
 def moved(ref: str, sha: str, old: str | None, answer: Callable[[httpx.Request], httpx.Response]) -> bool | None:
     """`gitsend.move` of `work` to `B` in a repository that offers `ref` at `sha`."""
 
@@ -133,7 +136,7 @@ def moved(ref: str, sha: str, old: str | None, answer: Callable[[httpx.Request],
 
     async def main() -> bool | None:
         async with client(handle) as github:
-            return await gitsend.move(github, "o/r", "work", old, B)
+            return await gitsend.move(github, "o/r", "work", old, B, log=LINES.append)
 
     return asyncio.run(main())
 

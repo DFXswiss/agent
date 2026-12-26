@@ -1127,7 +1127,8 @@ async def _content(
     github: GitHubClient, repo: str, data: Mapping[str, Any], read: Callable[[str], Awaitable[bytes]]
 ) -> list[tuple[str, bytes]] | None:
     """The objects of a commit GitHub does not hold yet (module docstring, "Executor"): its new blobs and the trees that
-    change against the parent's listing; None when that listing cannot be had whole."""
+    change against the parent's listing; None when that listing cannot be had whole or they are more than one push takes
+    (`gitsend.CONTENT_LIMIT`)."""
     parent, tree_sha = str(data["parent_sha"]), str(data["tree_sha"])
     try:
         _named, listing = await merge_base.commit_listing(github, repo, parent, gitobj.object_format(parent))
@@ -1138,7 +1139,12 @@ async def _content(
     trees = None if items is None else await bulkio.run(_new_trees, items, entries, tree_sha)
     if trees is None:
         return None
-    blobs = [("blob", await read(sha)) for sha in sorted(_new(data))]
+    blobs, size = [], 0
+    for sha in sorted(_new(data)):
+        blobs.append(("blob", await read(sha)))
+        size += len(blobs[-1][1])
+        if size > gitsend.CONTENT_LIMIT:  # the way over REST holds one file at a time
+            return None
     return [*blobs, *(("tree", content) for content in trees)]
 
 

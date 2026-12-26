@@ -128,7 +128,7 @@ def test_without_the_fetch_a_merge_reads_each_blob_over_rest(
     github = start_github(world=world())
     advance(github, "main", {APP: "x = 3\n"})
 
-    async def refused(*args: Any) -> int:
+    async def refused(*args: Any, **_kw: Any) -> int:
         raise gitwire.FetchRefused("not our ref")
 
     monkeypatch.setattr(GitHubClient, "upload_pack", refused)

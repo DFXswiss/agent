@@ -18,7 +18,7 @@ import pytest
 from agent_doubles.github import gitpack
 from agent_doubles.github.objects import TreeEntry
 from agent_runner.github import archives, gitdata, gitobj, gitsend, objects, tarsafe
-from agent_runner.github.client import GitHubClient
+from agent_runner.github.client import GitHubClient, GitHubError
 
 from .test_gitdata import Served
 
@@ -132,21 +132,20 @@ def test_what_the_protocol_does_not_give_comes_as_github_s_tarball(
     assert (kept, served.rest) == (False, [f"/repos/o/r/tarball/{sha}"])
 
 
-def test_a_commit_with_too_much_content_or_an_unsafe_path_is_refused(
+def test_too_much_content_or_an_unsafe_path_is_left_to_github_s_archive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """GitHub leaves the files with `export-ignore` out of its archive, so that one may pass where the commit does not;
+    `tarsafe.repack` judges it by the same limits."""
     served = Served()
-    sha = files(served)
-    monkeypatch.setattr(archives, "CONTENT_LIMITS", tarsafe.Limits(max_bytes=7, max_entries=100))
-    with pytest.raises(tarsafe.UnsafeArchive) as raised:
-        plain(served, sha, tmp_path)
-    assert raised.value.code == "size_exceeded"
-    monkeypatch.undo()
     odd = served.store.put_tree([TreeEntry("a\\b", gitobj.FILE_MODE, served.store.put_blob(b"x"))])
-    with pytest.raises(tarsafe.UnsafeArchive) as raised:
-        plain(served, served.commit(tree=odd), tmp_path)
-    assert raised.value.code == "path_invalid"
-    assert served.rest == []
+    large, unsafe = files(served), served.commit(tree=odd)
+    with pytest.raises(GitHubError):
+        plain(served, unsafe, tmp_path)
+    monkeypatch.setattr(archives, "CONTENT_LIMITS", tarsafe.Limits(max_bytes=7, max_entries=100))
+    with pytest.raises(GitHubError):
+        plain(served, large, tmp_path)
+    assert served.rest == [f"/repos/o/r/tarball/{unsafe}", f"/repos/o/r/tarball/{large}"]
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")

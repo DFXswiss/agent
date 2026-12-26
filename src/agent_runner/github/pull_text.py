@@ -11,16 +11,18 @@ marks a pull request whose text changed outside the platform).
   `CONTRIBUTING.md` (`.github/`, the root, `docs/`: GitHub's own order) at the base branch (`text_rules.repo_rule`); a
   file without the summary line, or no file, is the team rule, which requires no title prefix and no section.
   `.github/CONTRIBUTING.md` is asked only when the listing of `.github` at the same ref names it (`_named`, as the
-  hub's `text_read._named`): the listing is a `200` kept by its ETag, so its repeat is a `304` GitHub does not count,
-  while the `404` of a missing path is never kept and counted on every read. The rule is the same file in GitHub's
+  hub's `text_read._named`). Both come over the Git protocol, which GitHub does not count (`absent.contents`). Over
+  REST, the way back, the listing is a `200` kept by its ETag, so its repeat is a `304` GitHub does not count, while the
+  `404` of a missing path is never kept and counted on every read. The rule is the same file in GitHub's
   order; a repository without `.github` answers the one counted `404` of the listing instead of that of the file (a
   branch name moves, so its absence is not kept), and a listing that fails, is no list, may be cut or has a malformed
   entry asks the path as before.
 - **Markdown-only** (`markdown_only`, `compared`): the guard's own definition (`agent_cli.readme_only`): every changed
   path - and the old path of a rename or copy - ends with `.md`, and at least one path changed; a pull request without
   a changed file (a draft opened before any code) is not Markdown-only. An existing pull request: its changed files
-  (`GET /pulls/{n}/files`, every page, compared with its `changed_files`); a new one: GitHub's compare of the base with
-  the head branch (`GET /compare/{base}...{head}`, at most 300 files). A list GitHub may have cut is not Markdown-only,
+  (`GET /pulls/{n}/files`, every page, compared with its `changed_files`); a new one: the trees of the head branch
+  and of its merge base with the base (`gitfiles.changed`), else GitHub's compare (`GET /compare/{base}...{head}`, at
+  most 300 files). A list GitHub may have cut is not Markdown-only,
   and neither is a pull request with 500 or more changed files (`readme_only.MAX_FILES`, the guard's ceiling;
   CONTRIBUTING.md says so too): it shows both sections, and its file list is not read (`markdown_only`, `CEILING`).
 - **Existing pull requests** (`judged`, `broken_of`): judged only in a repository whose `CONTRIBUTING.md` states its
@@ -39,11 +41,12 @@ import base64
 import binascii
 import hashlib
 from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any
 
 from agent_cli import readme_only
-from agent_runner.github import ops, pull_page, text_rules
+from agent_runner.github import absent, gitdata, gitfiles, ops, pull_page, text_rules
 from agent_runner.github.client import GitHubClient, GitHubError, note_kept
 
 CONTRIBUTING = (".github/CONTRIBUTING.md", "CONTRIBUTING.md", "docs/CONTRIBUTING.md")
@@ -78,7 +81,7 @@ LISTING_MAX = 1000
 """GitHub's contents API lists at most this many entries of a directory: a listing this long may be cut."""
 
 
-async def _named(client: GitHubClient, repo: str, query: dict[str, str]) -> bool:
+async def _named(client: GitHubClient, repo: str, ref: str | None) -> bool:
     """Whether `.github/CONTRIBUTING.md` is to be asked at all: the listing of `.github` at the same ref names an entry
     `CONTRIBUTING.md`, compared exactly as GitHub's contents API compares a path. Without a `.github` directory (`404`)
     the path cannot exist. Any other answer - another failure, an answer that is no listing (`.github` a file), a
@@ -88,9 +91,11 @@ async def _named(client: GitHubClient, repo: str, query: dict[str, str]) -> bool
     pre-check into the quota's message."""
     try:
         with note_kept():
-            answer = await client.request("GET", f"/repos/{repo}/contents/{GITHUB_DIR}", params=query)
-    except GitHubError as error:
-        return error.kind != "not_found"
+            answer = await absent.contents(client, repo, GITHUB_DIR, ref)
+    except GitHubError:
+        return True
+    if answer is None:
+        return False
     listing = answer.data
     if not isinstance(listing, list) or len(listing) >= LISTING_MAX:
         return True
@@ -103,16 +108,12 @@ async def _named(client: GitHubClient, repo: str, query: dict[str, str]) -> bool
 async def contributing(client: GitHubClient, repo: str, ref: str | None) -> tuple[str, str] | None:
     """The text and path of the repository's `CONTRIBUTING.md` at `ref`, None when it has none; `.github/` only when
     its listing names the file (`_named`, module docstring)."""
-    query = {} if ref is None else {"ref": ref}
     for path in CONTRIBUTING:
-        if path.startswith(f"{GITHUB_DIR}/") and not await _named(client, repo, query):
+        if path.startswith(f"{GITHUB_DIR}/") and not await _named(client, repo, ref):
             continue
-        try:
-            answer = await client.request("GET", f"/repos/{repo}/contents/{path}", params=query)
-        except GitHubError as error:
-            if error.kind == "not_found":
-                continue
-            raise
+        answer = await absent.contents(client, repo, path, ref)
+        if answer is None:
+            continue
         content = answer.data.get("content") if isinstance(answer.data, dict) else None
         if not isinstance(content, str):
             return None
@@ -183,9 +184,16 @@ async def markdown_only(client: GitHubClient, repo: str, number: int, changed: o
     return readme_only.github_is_markdown_only(entries, truncated=cut or len(entries) >= readme_only.MAX_FILES)
 
 
-async def compared(client: GitHubClient, repo: str, base: str, head: str) -> bool:
-    """Whether a new pull request of `head` onto `base` changes only Markdown files: GitHub's compare of the branches
-    (`head` may name a fork, `owner:branch`)."""
+async def compared(client: GitHubClient, repo: str, base: str, head: str, *, fork: str | None = None) -> bool:
+    """Whether a new pull request of `head` onto `base` changes only Markdown files: the paths the two branches differ
+    in (`gitfiles.changed`), else GitHub's compare of the branches. `head` may name a fork, `owner:branch`, whose
+    repository is `fork`. From `COMPARE_FILES` paths on GitHub's list decides, which counts a renamed file once."""
+    if fork is not None or ":" not in head:
+        with suppress(gitdata.Unavailable):
+            branch = head.rsplit(":", 1)[-1]
+            paths = await gitfiles.changed(client, repo, base, branch, limit=COMPARE_FILES, source=fork)
+            if len(paths) < COMPARE_FILES:
+                return readme_only.paths_are_markdown_only(paths)
     answer = await client.request("GET", f"/repos/{repo}/compare/{base}...{head}")
     found = ops.obj(answer.data).get("files")
     if not isinstance(found, list):

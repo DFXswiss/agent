@@ -86,7 +86,8 @@ A rename without a duplicate on the base stays `changed`, as before.
 `GET /repos/{r}/pulls/{n}/files` and, for the new files of an ID series, `GET /repos/{r}/git/blobs/{sha}`
 (`merge_base.blob`, which checks the content against its SHA) with the caller's client; they go through its response
 cache, so an unchanged answer is a `304` that GitHub does not count (HOT-52), and a blob, whose content never changes,
-is read once per content (ADR-370). A missing declaration or directory is empty, a missing `released.txt` is
+is read once per content (ADR-370). A missing file or directory is asked again without a counted request
+(`github.absent`). A missing declaration or directory is empty, a missing `released.txt` is
 `Released()`, never an error.
 """
 
@@ -100,7 +101,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
-from agent_runner.github import merge_base, objects
+from agent_runner.github import absent, merge_base, objects
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.store.migration_files import FIRST_ID, STEM_RE, requirements, version_text
 
@@ -725,13 +726,8 @@ def _contents(data: object) -> bytes:
 
 
 async def _file(client: GitHubClient, repo: str, ref: str, path: str) -> bytes | None:
-    try:
-        answer = await client.request("GET", f"/repos/{repo}/contents/{path}", params={"ref": ref})
-    except GitHubError as error:
-        if error.kind == "not_found":
-            return None
-        raise
-    return _contents(answer.data)
+    answer = await absent.contents(client, repo, path, ref)
+    return None if answer is None else _contents(answer.data)
 
 
 async def read_series(client: GitHubClient, repo: str, ref: str) -> tuple[Series, ...]:
@@ -747,12 +743,9 @@ async def read_series(client: GitHubClient, repo: str, ref: str) -> tuple[Series
 
 async def read_listing(client: GitHubClient, repo: str, ref: str, directory: str) -> tuple[str, ...]:
     """The file names in `directory` on `ref`; () when it does not exist."""
-    try:
-        answer = await client.request("GET", f"/repos/{repo}/contents/{directory}", params={"ref": ref})
-    except GitHubError as error:
-        if error.kind == "not_found":
-            return ()
-        raise
+    answer = await absent.contents(client, repo, directory, ref)
+    if answer is None:
+        return ()
     if not isinstance(answer.data, list):
         raise GitHubError("invalid_response", status=answer.status)
     names: list[str] = []
