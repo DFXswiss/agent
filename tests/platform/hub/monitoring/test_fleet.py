@@ -988,7 +988,8 @@ def test_a_reader_who_polls_every_15_seconds_gets_a_current_answer_and_no_warnin
     counted.install(monkeypatch)
     kept_for(monkeypatch, SERVED_KEEP / SCALE, SERVED_REFRESH / SCALE, SERVED_TICK / SCALE)
     clock = watch.hub.clock
-    base, begun = clock(), time.monotonic()
+    base: datetime = clock()
+    begun = time.monotonic()
 
     def running(_clock: Any) -> datetime:
         return base + timedelta(seconds=(time.monotonic() - begun) * SCALE)
@@ -1007,7 +1008,11 @@ def test_a_reader_who_polls_every_15_seconds_gets_a_current_answer_and_no_warnin
             bound = SERVED_REFRESH + max(counted.durations, default=0.0) * SCALE + BUILD_MARGIN
             assert answer["outdated"] is False, (poll, age)
             assert age <= bound, (poll, age, bound)
-            print(f"fleet poll {poll}: answer {age:.2f} s old in the hub's time (bound {bound:.2f} s)")
+            slowest = max(counted.durations, default=0.0)
+            print(
+                f"fleet poll {poll}: answer {age:.2f} s old in the hub's time (bound {bound:.2f} s),"
+                f" {len(counted.durations)} builds so far, the slowest {slowest * 1000:.1f} ms"
+            )
     assert "the stored answer is outdated" not in caplog.text
     builder = settled(reader, timeout=fleet_store.KEEP_SECONDS + 5, end=False)  # the span ends by itself
     builds_then, row = len(counted.starts), stored_row(watch)

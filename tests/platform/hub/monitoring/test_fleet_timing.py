@@ -323,6 +323,8 @@ class Mutation:
             self.entities.setdefault(str(device), []).append((str(kind), str(entity)))
         self.pause = STEP / len(self.entities) / LOAD_FACTOR
         self.written: dict[str, datetime] = {}
+        self.slowest = 0.0
+        """The slowest transaction of one item, in seconds: the device writes beside the builds and renewals."""
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self.write, name="fleet-writer")
 
@@ -341,6 +343,7 @@ class Mutation:
                 with connection.transaction():
                     connection.execute(_MUTATE, values)
                     connection.execute(_MUTATE_LATEST, values)
+                self.slowest = max(self.slowest, time.perf_counter() - began)
                 self.written[device] = ts
                 self.items += 1
                 time.sleep(max(self.pause - (time.perf_counter() - began), 0))
@@ -583,7 +586,8 @@ def test_the_fleet_answers_every_request_within_100_ms_at_a_large_fleet(
     lines.extend(_client_lines("mutation", loaded_wall, loaded_reports))
     lines.append(
         f"fleet mutation: {len(mutation.written)} devices' items written, {mutation.samples()} newest samples,"
-        f" one item every {mutation.pause * 1000:.1f} ms"
+        f" one item every {mutation.pause * 1000:.1f} ms,"
+        f" the slowest item's transaction {mutation.slowest * 1000:.1f} ms"
     )
     lines.append(f"fleet statements of a warm request: {per_warm}")
     lines.extend(phases.lines())
