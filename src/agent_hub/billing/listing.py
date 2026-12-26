@@ -10,7 +10,8 @@ contracts/changes/LISTS-BILLING.md), and the rows the billing answers share.
 - **With `part`** (`page`): one page of that list alone (`limit`, default `paging.LIST_DEFAULT`) with its `total` and
   `next_before`, in the order of the preview. The cursor names the last row by what orders the list: the number of the
   credit entry, the day, the amount and the ID, or the version and place in the price list. A price list never changes,
-  so its pages stay in the version the first page showed.
+  so its pages stay in the version the first page showed; a cursor of a version that has not begun is refused like one
+  of an unknown version.
 
 The total and the rows of a list come from one statement and are counted under the same condition. The credit entries
 are counted up to `TOTAL_MAX` + 1, which says "more than `TOTAL_MAX`"; the other lists are grouped rows the statement
@@ -301,7 +302,7 @@ def page(
     elif part == TOKEN_PRICES and after is None:
         _customer, found = _token_prices(prices.in_force(connection, now), limit)
     elif part == TOKEN_PRICES and after is not None:
-        version = prices.stored(connection, int(after[0]))
+        version = prices.stored(connection, int(after[0]), now)
         if version is None:
             raise _malformed()
         _customer, found = _token_prices(version, limit, int(after[1]))

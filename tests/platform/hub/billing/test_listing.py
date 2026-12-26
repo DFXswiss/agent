@@ -164,6 +164,26 @@ def test_the_pages_of_the_prices_stay_in_their_price_list(spent: Bill) -> None:
     assert _get(spent, part="token_prices")["total"] == 1
 
 
+def test_a_price_list_that_has_not_begun_is_as_unknown(spent: Bill) -> None:
+    """A cursor written by hand names a version scheduled for later: it answers as an unknown one until the version
+    begins. The version before it stays readable."""
+    models = price_list()["tokens"]["models"]
+    later = price_list(tokens={**price_list()["tokens"], "models": dict(list(models.items())[:1])})
+    spent.add_prices(later, spent.hub.clock() + timedelta(seconds=60), version=2)
+
+    def refusal(before: str) -> tuple[int, Any]:
+        params = {"part": "token_prices", "before": before}
+        response = spent.scene.reader.browser.get(f"/v1/orgs/{spent.org}/billing", params=params)
+        return response.status_code, response.json()
+
+    unknown = (400, {"error": "request_invalid", "detail": {"pointers": ["/before"]}})
+    assert [refusal(before) for before in ("9_0", "2_0", "2_1")] == [unknown] * 3
+    assert _get(spent, part="token_prices", before="1_0")["total"] == len(models)
+    spent.hub.clock.advance(60)
+    assert _get(spent, part="token_prices", before="2_0")["total"] == 1
+    assert _get(spent, part="token_prices", before="1_0")["total"] == len(models)
+
+
 def test_the_totals_stop_at_the_bound(spent: Bill, monkeypatch: pytest.MonkeyPatch) -> None:
     """The bound itself is exact, every count above it is the bound + 1."""
     _credits(spent, 4)
@@ -249,9 +269,7 @@ def many(bill: Bill, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -
             " FROM generate_series(1, %(entries)s::int) AS n",
             values,
         )
-    quiet(
-        migrated_db, "hub.charge_daily", "hub.charge_person_daily", "hub.credit_entry", "hub.referral_earning"
-    )
+    quiet(migrated_db, "hub.charge_daily", "hub.charge_person_daily", "hub.credit_entry", "hub.referral_earning")
     return bill
 
 
@@ -270,7 +288,7 @@ def test_every_kind_of_answer_at_volume_stays_within_100_ms(many: Bill) -> None:
     """The short answer, and of each list the first page of 10 rows, the page after it and the first page of 200 rows;
     of the credits also the last rows, which lie behind all others. Each single request is held to the bound, and with
     it each of its statements."""
-    worst = {}
+    worst: dict[str, float] = {}
     worst["short"], answer = _slowest(many, limit="10")
     totals = answer["totals"]
     assert (totals["credits"], totals["workgroups"], totals["people"]) == (listing.TOTAL_MAX + 1, WGS, PEOPLE)

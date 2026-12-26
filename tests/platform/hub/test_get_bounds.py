@@ -363,9 +363,11 @@ BOUNDS: dict[str, str] = {
     "/v1/tasks/{task}/offers": "paged",
     # ADR-906 section 5 (WM-09), agent_hub.dates.timeline: `cursor` and `limit` (PAGE_MAX 100), at most 1000 links
     "/v1/orgs/{org}/topics/{topic}/timeline": "paged",
-    # ADR-477 section 7: the operator adds entries one by one with their source; paged by `before` and `limit`
-    # (contracts/changes/LISTS-BILLING.md)
-    "/v1/orgs/{org}/market-prices": "paged",
+    # ADR-477 section 7: the operator adds entries one by one with their source
+    "/v1/orgs/{org}/market-prices": (
+        "structural: the platform's market price list (administrative set); with `before` or `limit` one page of it"
+        " (contracts/changes/LISTS-BILLING.md)"
+    ),
     # ADR-1010: every person with people=all (agent_hub.costs.read.PEOPLE_MAX), 1000 tasks and models
     "/v1/orgs/{org}/costs": "capped:10000",
     # ADR-1010: 50 tasks a page (PAGE_MAX, after `before`), at most 1000 models (MODELS_MAX)

@@ -129,7 +129,7 @@ def test_every_page_of_many_prices_stays_within_100_ms(many: Bill) -> None:
         ({"limit": "200"}, 200),
         ({"limit": "200", "before": last}, 59),
     ]
-    worst = {}
+    worst: dict[str, float] = {}
     for params, rows in pages:
         spent = []
         for _ in range(10):

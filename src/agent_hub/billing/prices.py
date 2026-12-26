@@ -366,10 +366,12 @@ def in_force(connection: Connection, at: datetime) -> Version | None:
     return None if row is None else _version(row)
 
 
-def stored(connection: Connection, version: int) -> Version | None:
-    """The version of that number, also when a newer one is in force; None for an unknown one."""
+def stored(connection: Connection, version: int, at: datetime) -> Version | None:
+    """The version of that number that has begun at `at`, also when a newer one is in force; None for an unknown one and
+    alike for one whose `valid_from` is still to come: it is the operator's until then."""
     row = connection.execute(
-        "SELECT version, valid_from, document FROM hub.price_list WHERE version = %s", (version,)
+        "SELECT version, valid_from, document FROM hub.price_list WHERE version = %s AND valid_from <= %s",
+        (version, at),
     ).fetchone()
     return None if row is None else _version(row)
 
