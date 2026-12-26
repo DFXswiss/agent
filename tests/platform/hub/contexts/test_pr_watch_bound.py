@@ -424,7 +424,8 @@ def _untold_task(checkpoints: Checkpoints, context: Any, scene_: tuple[str, str]
 def test_a_link_nobody_read_claims_no_conflict_on_the_task(checkpoints: Checkpoints) -> None:
     """Review 1, defect 3: `blocked/conflict_untold` names a merge conflict, so only a link in a stored `conflict` past
     the bound makes it. A link no report read past the bound - never reported, or a `clean` read that is old - shows
-    `untold` with its own reason on the link and is audited, but leaves the task's record "waiting for the merge"."""
+    `untold` with its own reason on the link and is audited, but leaves the task's record: the hub knows nothing of the
+    pull request (`done/pull_unread`)."""
     desk = checkpoints.outbox.desk
     context = SimpleNamespace(pool=checkpoints.outbox.hub.pool, clock=checkpoints.outbox.hub.clock)
     context.config = SimpleNamespace(device_online_seconds=120)
@@ -440,12 +441,12 @@ def test_a_link_nobody_read_claims_no_conflict_on_the_task(checkpoints: Checkpoi
     later(checkpoints, hub_watch.BOUND_S)
     assert untold(checkpoints)["reason"] == "unreported"
     assert jobs.pr_watch_untold(context) == 1
-    assert record() == ("needs_decision", "merge")
+    assert record() == ("done", "pull_unread")
     assert report(checkpoints, item("clean"))[0] == 200
     later(checkpoints, hub_watch.BOUND_S)
     assert untold(checkpoints)["reason"] == "unread"
     assert jobs.pr_watch_untold(context) == 1
-    assert record() == ("needs_decision", "merge")
+    assert record() == ("done", "pull_unread")
     # a conflict past the bound does claim one
     assert report(checkpoints, item(reason="keeper"))[0] == 200
     later(checkpoints, hub_watch.BOUND_S)

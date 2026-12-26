@@ -45,3 +45,5 @@ derives them).
 
 > Changed by [E-78-A.md](E-78-A.md) (rule E-78, pull request #960): `blocked/device_failed` offers no `automatic`
 > any more, and nothing of the record depends on the task's chosen device.
+
+> Extended by [PULL-LACKS.md](PULL-LACKS.md): `agent_state`, `since_kind` and `situation` add the word `pull`.

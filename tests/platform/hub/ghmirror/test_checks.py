@@ -167,7 +167,8 @@ MIRROR = {
     "gh_status": "SELECT id, repository_id, sha, context, state, creator_login, as_of, source FROM hub.gh_status"
     " ORDER BY id",
     "gh_workflow_run": "SELECT id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status, conclusion,"
-    " linked_numbers, created_at, fact_digest, as_of, source FROM hub.gh_workflow_run ORDER BY id, attempt",
+    " linked_numbers, created_at, event, head_branch, head_repository_id, linked_head_sha, linked_base_sha,"
+    " fact_digest, as_of, source FROM hub.gh_workflow_run ORDER BY id, attempt",
     "open_reasons": "SELECT kind, object_id, repository_id, cause, detail FROM hub.gh_sync_reason"
     " WHERE closed_at IS NULL ORDER BY kind, object_id, cause",
 }
