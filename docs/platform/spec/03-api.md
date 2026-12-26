@@ -1180,7 +1180,9 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     a repository that is not a listed and coordinated core repository of the organization `404 not_found` (`repo`)
 - Endpoint: `GET /v1/orgs/{org}/github/{owner}` **(new, [ADR-2895](../adr/2895-the-overview-page-of-a-github-owner.md))**
   - Right: org:member
-  - Request → Response: → `{owner,now,totals,missing,ignored,repos}`: the listed and coordinated core repositories of the GitHub owner (compared without case) in the organization: the figures of all of them (`totals`, `null` without data, never `0`), how many have no current data (`missing`), the ignored entries that expire first (at most 10, with `target` as in the result of `task.capture`, §9) and per repository its open pull requests by state, the CI of its branches, its open release pull requests with what holds them (`holds`) and the counts of its two lists on `develop` and `staging`;
+  - Request → Response: → `{owner,now,totals,missing,ignored,repos}`: the listed and coordinated core repositories of the GitHub owner (compared without case) in the organization;
+    the figures of all of them (`totals`, `null` without data, never `0`), how many have no current data (`missing`), the ignored entries that expire first (at most 10, with `target` as in the result of `task.capture`, §9);
+    per repository its open pull requests by state, the CI of its branches, its open release pull requests with what holds them (`holds`) and the counts of its two lists on `develop` and `staging`;
     everything is read from the hub's tables and judged at the time of the read; read log `read.org.github`;
     an owner without such a repository `404 not_found`, the same answer as for a caller who is no member
 - Endpoint: `GET /v1/orgs/{org}/github/{owner}/entries?list&repo&branch&state&after` **(new, [ADR-2895](../adr/2895-the-overview-page-of-a-github-owner.md))**

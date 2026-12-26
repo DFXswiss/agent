@@ -517,9 +517,7 @@ async def get_github_owner(context: Context, principal: CurrentPrincipal, org: s
         principal,
         org,
         "github",
-        lambda connection, org_id, user: owner_page.overview(
-            connection, org_id, user, found, now=now, records=decides
-        ),
+        lambda connection, org_id, user: owner_page.overview(connection, org_id, user, found, now=now, records=decides),
     )
 
 
