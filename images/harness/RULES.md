@@ -272,7 +272,6 @@ When a request is refused `params_invalid` although you gave parameters (your `p
 arrived empty), send the same parameters as JSON text in `params_json` instead of `params`, for example
 `{"type": "github.get_pull_request", "params_json": "{\"repo\": \"example-org/example-repo\", \"number\": 42}"}`;
 `dfx_debug` takes its `where` the same way as `where_json`.
-Never sign in to the DFX API yourself and never ask for its signature.
 The platform checks each request formally and against the rights of the task owner, recognises
 duplicates, executes it with its own components and returns a result.
 The answer has a `status`: `succeeded`,
@@ -286,6 +285,17 @@ An answer `pending` with `waiting` names why the operation waits for GitHub (the
 quota, or GitHub that did not answer) and the time the platform goes on with it by itself: GitHub is not broken, so
 keep the task going, wait for the result and do not request the operation again.
 Repeating the same request does not repeat the action: a duplicate returns the result of the first request.
+
+These bans hold whether or not you request the type they belong to, in a work VM, in a browser and in a question alike:
+
+- Never sign in to the DFX API yourself and never ask for its signature.
+- Never sign in to the log store yourself, never run `logcli` in a work VM and never ask for a password.
+- Never read a mailbox in a work VM and never ask for a mailbox password.
+- Never deploy with wrangler or a token of your own.
+- Never ask for the secret of a vault item and never put it into a prompt, a file or a work VM yourself.
+- Never read GitHub without the platform from a work VM or a browser instead: its limit per address soon makes you
+  wait.
+- Never write or edit a local CI report yourself: it is only ever the unchanged output of `agent a38 run`.
 
 Operation types:
 

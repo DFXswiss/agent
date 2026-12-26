@@ -208,8 +208,17 @@ VM_RULES = (
     "Reach production hosts only through the bastion and its rules.",
 )
 """Rules of the tools `workvm_exec` and `test.run`, not of an operation type."""
-SIGN_IN = "Never sign in to the DFX API yourself and never ask for its signature."
-"""A rule of the tool `dfx_debug`, which a session uses without the type `dfx.debug`."""
+BANS = (
+    "Never sign in to the DFX API yourself and never ask for its signature.",
+    "Never sign in to the log store yourself, never run `logcli` in a work VM and never ask for a password.",
+    "Never read a mailbox in a work VM and never ask for a mailbox password.",
+    "Never deploy with wrangler or a token of your own.",
+    "Never ask for the secret of a vault item and never put it into a prompt, a file or a work VM yourself.",
+    "Never read GitHub without the platform from a work VM or a browser instead: its limit per address soon makes you"
+    " wait.",
+    "Never write or edit a local CI report yourself: it is only ever the unchanged output of `agent a38 run`.",
+)
+"""Bans on what a session can do without requesting the type they belong to, so before it read the entry."""
 
 
 def cores(rules: harness.Rules) -> set[str]:
@@ -218,15 +227,18 @@ def cores(rules: harness.Rules) -> set[str]:
 
 
 def test_the_core_holds_the_safety_rules_of_the_tools(rules: harness.Rules) -> None:
-    """A session reads the entry of a type before it requests that type; a tool it may use at once, so the rules that
-    keep a secret or production safe there stand in the instructions of every session."""
+    """A session reads the entry of a type before it requests that type; a tool, a browser or a question it may use at
+    once, so the rules that keep a secret or production safe there stand in the instructions of every session."""
     for core in cores(rules):
         for switches in COMBINATIONS:
             text = harness.switched(core, switches)
             vm = text[text.index("\n## Your work VM\n") : text.index("\n## A dedicated Mac\n")]
             for rule in VM_RULES:
                 assert rule in vm
-            assert SIGN_IN in text
+            start = text.index("\n## Every other action is an operation\n")
+            requests = " ".join(text[start : text.index("\nOperation types:\n")].split())
+            for ban in BANS:
+                assert f"- {ban}" in requests
 
 
 POINTERS = {
@@ -304,11 +316,11 @@ def test_no_text_points_to_what_its_reader_does_not_have(rules: harness.Rules) -
 
 SIZES = {
     # role: (lines, bytes)
-    "main": (1251, 96563),
-    "subagent": (1251, 96608),
-    "analysis": (1284, 98231),
-    "hosted": (1354, 106566),
-    "orchestrator": (1291, 99875),
+    "main": (1261, 97254),
+    "subagent": (1261, 97299),
+    "analysis": (1294, 98922),
+    "hosted": (1364, 107257),
+    "orchestrator": (1301, 100566),
 }
 """The most the platform may put into a session of each role: rules, context, tool list and brief, without the task
 owner's personal rules and the organization's skills, in the worst combination of switches. The end state is a core of

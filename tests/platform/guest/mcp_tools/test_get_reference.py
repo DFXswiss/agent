@@ -435,10 +435,18 @@ def test_without_the_files_the_refusal_still_says_what_to_do(
 
 @pytest.mark.timing
 @pytest.mark.usefixtures("many_reads", "start")
-def test_every_answer_comes_within_100_ms(mcp: McpClient, image: harness.Rules) -> None:
-    """The largest entry through the real server and the real control socket, each single call within the bound."""
+def test_every_answer_comes_within_100_ms(
+    mcp: McpClient, image: harness.Rules, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The largest entry through the real server and the real control socket, each single call within the bound, also
+    the first one of the process, which reads the files."""
     largest = max(image.operations.values(), key=lambda entry: len(entry.text)).name
-    assert tool_json(mcp.tool("get_reference", {"operation": largest}))["found"] is True
+    monkeypatch.setattr(reference, "_rules", {})
+    started = time.perf_counter()
+    result = mcp.tool("get_reference", {"operation": largest})
+    first = time.perf_counter() - started
+    assert tool_json(result)["found"] is True
+    assert list(reference._rules) == [harness.RULES_FILE], "the first call read the files"
     taken: list[float] = []
     for _ in range(500):
         started = time.perf_counter()
@@ -447,6 +455,9 @@ def test_every_answer_comes_within_100_ms(mcp: McpClient, image: harness.Rules) 
         assert result["isError"] is False
     taken.sort()
     median, high, most = (f"{taken[place] * 1000:.2f} ms" for place in (250, 495, -1))
-    figures = f"{largest}: median {median}, 99th percentile {high}, most {most} of {len(taken)} calls"
+    figures = (
+        f"{largest}: first {first * 1000:.2f} ms, then median {median}, 99th percentile {high}, most {most}"
+        f" of {len(taken)} calls"
+    )
     print(figures)
-    assert taken[-1] < 0.1, figures
+    assert max(first, taken[-1]) < 0.1, figures

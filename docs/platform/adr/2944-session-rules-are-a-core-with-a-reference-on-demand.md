@@ -28,9 +28,15 @@ Status: Accepted (2026-12-26).
    The entries moved without a change of meaning; entries that described several types together were split, and each part keeps the text they shared or names the entry that holds it.
    A word that pointed to a place in the one file ("below", "above", "the same rules") now names the entry or the section it means.
    A test holds every such reference to a text its reader has.
-   Two passages of the entries stay in the core, because they are rules of a tool a session uses without requesting the type:
+   A rule of an entry stays in the core when a session can break it without requesting the type - with a tool, in its work VM, in a browser, in a file or with a question -, because it would not have read the entry by then.
+   By this criterion two passages stay:
    - in the section "Your work VM", how a command gets a vault item or an SSH key, with the ban on printing, copying or transforming the value and the rule that production hosts are reached only through the bastion; it stood in the entry of `web.request`, but holds for `workvm_exec` and `test.run`;
-   - the ban on signing in to the DFX API and on asking for its signature, which stands in the entry of `dfx.debug` as well, because the tool `dfx_debug` needs no such request.
+   - in the section "Every other action is an operation", seven bans, which stand in their entries as well:
+     on signing in to the DFX API (`dfx.debug`) or to the log store (`loki.query`) and on reading a mailbox in a work VM (`mail.find`), each with the ban on asking for the signature or the password;
+     on deploying with wrangler or a token of one's own (`cloudflare.pages_deploy`);
+     on asking for the secret of a vault item and on putting it anywhere oneself (`web.request`);
+     on reading GitHub without the platform (`github.get_pull_request`);
+     and on writing or editing a local CI report (`github.bundle`).
 3. **Marks for some sessions only.**
    The lines between `<!-- for: <terms> -->` and `<!-- for end -->` reach the sessions for which every term holds, and `!` negates a term.
    That is a conjunction like the switch blocks beside it; an alternative is a second block.
@@ -66,11 +72,11 @@ The sizes of this step, the most of any combination of the switches, in lines / 
 
 | Role | Before | After |
 | --- | --- | --- |
-| `main` | 1896 / 155805 | 1251 / 96563 |
-| `subagent` | 1896 / 155850 | 1251 / 96608 |
-| `analysis` | 1900 / 156018 | 1284 / 98231 |
-| `hosted` | 1900 / 157196 | 1354 / 106566 |
-| `orchestrator` | 1900 / 156408 | 1291 / 99875 |
+| `main` | 1896 / 155805 | 1261 / 97254 |
+| `subagent` | 1896 / 155850 | 1261 / 97299 |
+| `analysis` | 1900 / 156018 | 1294 / 98922 |
+| `hosted` | 1900 / 157196 | 1364 / 107257 |
+| `orchestrator` | 1900 / 156408 | 1301 / 100566 |
 
 ## Consequences
 
