@@ -15,8 +15,9 @@
 - `candidates(wg)`: the platform devices the browser may assign to the workgroup (03-api.md section 4.6.1 step 1):
   certified (`certified_seq` = `platform_seq` of the `device_certify` entry the browser verifies), `active`, not yet
   assigned to it, and only when the org has platform access (ADR-026; otherwise none). Order: online devices first,
-  then the highest free VM slots, the highest free VM memory, the smallest ID - the browser picks the first one, and
-  an offline device would leave the first task waiting.
+  then the highest stored free figure (the scarcest of CPU, RAM and disk, ADR-2020 D-2020-15) while every online device
+  has one, the most free RAM (`Capacity.free_ram_mib`), the smallest ID - the browser picks the first one, and an
+  offline device would leave the first task waiting.
 - `org_devices(org, user)`: every active device member of the org (org devices and assigned platform devices) with
   state, presence (`last_seen_at` = the last heartbeat, kept after the device went offline; NULL for a device
   without a stored contact, `agent_hub.stream.presence`), agent version, capacity, `capacity_low`
@@ -246,18 +247,22 @@ def candidates(
     counted = connection.execute(sql, params).fetchall()
     # the one row of the total stands without a device when the page is empty
     found, more = paging.cut([row[1:] for row in counted if row[1] is not None], window.limit)
+    loads = [stored_load(*row[-LOAD_WIDTH:]) for row in found]
+    # the free figure orders only while every online device has one, as in every placement (`core.free_ordered`)
+    figures = [None if load is None or load.free is None else load.free.milli for load in loads]
+    by_free = all(figure is not None for row, figure in zip(found, figures, strict=True) if row[4])
     items = []
-    for row in found:
+    for row, load, figure in zip(found, loads, figures, strict=True):
         capacity = Capacity.of(row[5])
         items.append(
             (
-                (not row[4], -capacity.vm_slots_free, -capacity.free_memory_mib, str(row[0])),
+                (not row[4], -(figure or 0) if by_free else 0, -capacity.free_ram_mib, str(row[0])),
                 {
                     "device_id": str(row[0]),
                     "platform_seq": int(row[1]),
                     "pub": {"kem": b64u_encode(bytes(row[2])), "sig": b64u_encode(bytes(row[3]))},
                     "online": bool(row[4]),
-                    **capacity.fields(load_json(stored_load(*row[-LOAD_WIDTH:]), now)),
+                    **capacity.fields(load_json(load, now)),
                 },
             )
         )

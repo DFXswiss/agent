@@ -452,7 +452,9 @@ While the switch `github_mirror` is on as well, it also shows the mirror's figur
 Both read the running totals of `hub.gh_total`, moved with their rows; `agent-hub ghmirror totals` (hub environment) counts the rows again in one read-only snapshot, page by page by their keys, prints one JSON line with each drift and exits 1 when there is one.
 A drift is a defect of the statement that moved the total: report it with the line the command printed.
 A hook's first walk, after the switch is turned on, starts at the hub's newest stored delivery less 10 minutes: deliveries GitHub lists from before that are not compared, also by later walks; if an incident before the switch lost deliveries, they come back through the reader's reconciliation (§2.1), not through the ledger.
-The job yields to the App's other uses: below 1 000 remaining points of the App's JWT limit it sends nothing (`error.code` `throttled`), and for "DFX Agent" also while the provider's rate guard admits no request (a low window of the provider's own answers); a rate limit answer to its own request holds only the job, and without GitHub's rate headers it reads one page a pass (`budget_unknown`).
+The job yields to the App's other uses: below 1 000 remaining points of the App's JWT limit it sends nothing (`error.code` `throttled`), and for "DFX Agent" also while the provider's rate guard admits no request (a low window of the provider's own answers); a rate limit answer to its own request holds only the job.
+Amended on 2026-12-26 (#2887): while GitHub's answers name no remaining budget of the App, the job keeps its pace and sends at most 2 040 requests of its own (list pages, reads of the address, redeliveries) in any 60 minutes per App, counted in the hub process.
+At that bound it stops like below the floor (`throttled`) and goes on by itself as the hour rolls.
 
 - `agent-hub-github-hook-unhealthy` with the reason `signature`: GitHub signs the webhook's deliveries with a secret no active hook of the hub holds.
   Set the App's webhook secret at GitHub to the secret of the hook the hub issued for it (§ "Hooks" of `03-api.md` section 4.17), then redeliver the refused deliveries from GitHub's "Recent Deliveries" (the route names them); each gap closes when its delivery arrives.
@@ -473,11 +475,12 @@ The job yields to the App's other uses: below 1 000 remaining points of the App'
 - The reason `unstored`: GitHub lists an answer `2XX` for a delivery the hub does not hold (the route answers `2XX` only after the delivery is stored); it counts as missing like a failed delivery, also toward an import.
   Check that the App's webhook URL at GitHub is this hub's route and no other receiver's, then redeliver the deliveries the route names; each gap closes when its delivery arrives.
 - The reasons `not_compared` and `list_failed`: the list was not read within 90 seconds; `error.code` of the route names why.
-  `hook_missing`: the App has no webhook at GitHub; `rate_limited`: the App's own limit; `throttled`: the job yields to the App's other uses; `unauthorized`: its key; `cursor_refused`: GitHub refused the walk's cursor twice in one pass.
+  `hook_missing`: the App has no webhook at GitHub; `rate_limited`: the App's own limit; `throttled`: the job yields to the App's other uses or reached its own bound; `unauthorized`: its key; `cursor_refused`: GitHub refused the walk's cursor twice in one pass.
   `timeout`: GitHub did not answer in time; `unreachable`: GitHub could not be reached; `invalid_answer`: the answer was not GitHub's list, or too large; `unverified`: "DFX Agent"'s provider is not verified.
   `not_compared` on a hook the route does not show means an App the hub is configured for is not compared at all: its provider is refused or unverified, or its installation's setting is incomplete.
 - The reason `import`: a walk asked for an import within the last 10 minutes; it clears by itself.
-- The reason `budget_unknown`: GitHub's answers named no remaining budget of the App; the job reads one page a pass until they do, so a hook listing more than about 4 000 attempts an hour falls behind and shows `not_compared` as well.
+- The reason `budget_unknown` comes only from a hub older than 2026-12-26 (#2887): GitHub's answers named no remaining budget of the App.
+  Since then a missing reading makes no hook unhealthy; whether the last pass had one is the column `budget_unknown` of `hub.gh_hook_health`.
 - `agent-hub-github-deliveries-lost`: a delivery is gone for good (`expired`: it did not arrive within GitHub's three days) or an import was asked for (`import`: more than 2 000 missing (failed or unstored) in one walk, more than 2 000 refused for a wrong secret once the secret works again, or no complete walk for three days).
   Until the import of package S3 exists, the reader's reconciliation of the core repositories (§2.1) brings their state back; name the hook and the time in the incident.
 
