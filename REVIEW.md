@@ -252,7 +252,8 @@ For a change of the web client each of these is a defect:
 - A text the change adds or rewrites explains how a page, a figure, a filter or a control works and is visible on the page instead of behind an i symbol beside the thing it explains (C15).
   It is a `merge_blocker` with the harm `rule`.
   So is an i symbol that does not work with mouse, touch and keyboard, has no name for screen readers or does not close with Escape, and a second symbol at one heading or control.
-  So is a text hidden behind the symbol that has to stay visible: a state, an error and what to do about it, a warning before an action that cannot be undone or costs money, a consent, or the one sentence of an empty list.
+  So is a text hidden behind the symbol that has to stay visible: a heading, a label, a value, a state, an error and what to do about it, a warning before an action that cannot be undone or costs money, a consent, or the one sentence of an empty list.
+  A state includes the reason why a control is off and what a shown figure or list leaves out; a consent includes who can read what a person is about to enter or send.
   A text behind the symbol that is longer than it needs to be is a `hint`.
 - A command or an internal code is the only way to do something or the only explanation (C11).
 - The document scrolls sideways at either size, or a box inside `main` scrolls sideways that is not a code, terminal
@@ -263,6 +264,7 @@ For a change of the web client each of these is a defect:
   The pull request that converts a page lists
   every piece of information and every control the page had and the place each has afterwards; a missing list is a
   defect, and so is a conversion that changes function or content.
+  The deletion of an explanation nobody needs (C15) is no defect when that list names it as deleted.
 - An entry is added to the allow-list `web/e2e/volume/calm-allow.ts`, an entry names no work package, or a change
   makes a listed route pass and leaves its entry (the guard fails on that as well).
   The list only shrinks.
