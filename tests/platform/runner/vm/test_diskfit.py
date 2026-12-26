@@ -1,10 +1,25 @@
 """The measured disk figures of a device (`agent_runner.vm.diskfit`, #1855 and its review of 2026-12-19): raw free space
-per volume and the growth of the disks on each, exact bytes rounded conservatively, never a reserve or a room of the
-device's own."""
+per volume and the growth of the disks on each, exact bytes rounded conservatively; and the room of the device's last
+check, by the hub's formula with the hub's constants (ADR-2928)."""
 
 from __future__ import annotations
 
-from agent_runner.vm.diskfit import MIB, Disk, figures, session_disks
+import pytest
+
+from agent_hub.scheduler import diskroom
+from agent_runner.vm import capacity
+from agent_runner.vm.diskfit import (
+    MIB,
+    RESERVE_DIVISOR,
+    RESERVE_MIN_MIB,
+    START_GIB,
+    Disk,
+    figures,
+    reserve_mib,
+    session_disks,
+    start_gib,
+)
+from tests.platform.contracts.harness import ID_BASE, Contracts, StrictValidator
 
 GIB = 1024 * MIB
 
@@ -61,6 +76,7 @@ def test_free_space_is_reported_raw_per_volume_without_a_reserve() -> None:
         "disk_work_free_mib": 85 * 1024,
         "disk_work_growth_mib": 100 * 1024,
     }
+    assert found.room_mib() == (85 - 20) * 1024  # the work volume binds: 85 less its reserve, whatever may still grow
 
 
 def test_a_migrated_device_reports_the_container_alone_and_rounding_never_promises_a_byte() -> None:
@@ -89,3 +105,50 @@ def test_the_container_size_is_reported_as_measured_rounded_down() -> None:
     assert unread is not None
     assert unread.container_size_mib is None
     assert "disk_container_size_mib" not in unread.heartbeat()
+
+
+def test_the_runner_and_the_hub_reckon_with_the_same_constants() -> None:
+    """ADR-2928: the runner's last check before a VM uses the hub's formula and constants, so it neither refuses what
+    the hub granted on the same measurement nor starts what the hub would not."""
+    assert START_GIB * 1024 == diskroom.START_MIB
+    assert (RESERVE_DIVISOR, RESERVE_MIN_MIB) == (diskroom.RESERVE_DIVISOR, diskroom.RESERVE_MIN_MIB)
+    for size in (0, 199, 200, 228, 926, 7400):
+        assert reserve_mib(size * 1024) == diskroom.reserve_mib(size * 1024)
+    assert reserve_mib(None) == diskroom.reserve_mib()
+
+
+@pytest.mark.parametrize(("disk_gib", "charged"), [(15, 15), (16, 16), (60, 16), (180, 16)])
+def test_a_start_is_charged_what_it_takes_not_what_it_could_reach(disk_gib: int, charged: int) -> None:
+    assert start_gib(disk_gib) == charged
+
+
+def test_the_room_is_the_free_space_less_the_reserve_and_the_vms_being_started() -> None:
+    """ADR-2928 (2026-12-26: devices with hundreds of GiB free took nothing): what the disks may still grow to decides
+    nothing; the reserve is a tenth of the container, at least 20 GiB, and a start in flight counts where it lies."""
+    grown = [Disk(60 * GIB, None, work_volume=False)] * 60
+    found = figures(512 * GIB, None, grown, 926 * GIB)
+    assert found is not None
+    assert found.room_mib() == 512 * 1024 - 926 * 1024 // 10
+    starting = figures(512 * GIB, None, grown, 926 * GIB, [(16, False), (16, True)])
+    assert starting is not None
+    assert starting.room_mib() == found.room_mib() - 32 * 1024
+    limited = figures(512 * GIB, 60 * GIB, [], 926 * GIB, [(16, False), (15, True)])
+    assert limited is not None
+    assert limited.room_mib() == (60 - 20 - 15) * 1024  # the session VM does not lie on the work volume
+    touched = figures(19 * GIB, None, [])
+    assert touched is not None
+    assert touched.room_mib() == -1024
+
+
+@pytest.mark.parametrize("work_free", [None, 80 * GIB])
+def test_the_contract_takes_every_figure_the_device_reports(work_free: int | None) -> None:
+    """The hub refuses a heartbeat whose `capacity` names a counter the contract does not know, so a device must report
+    none (ADR-2928: what the disks are expected to take is no figure of the contract)."""
+    disks = [Disk(60 * GIB, 30 * GIB, work_volume=False), Disk(60 * GIB, 30 * GIB, work_volume=True)]
+    found = figures(300 * GIB, work_free, disks, 926 * GIB, [(16, False), (16, True)])
+    assert found is not None
+    slots = capacity.compute(physical_mib=65536, reserve_mib=8192, vm_memory_mib=8192, vms=[]).heartbeat()
+    schema = {"$ref": f"{ID_BASE}common.json#/$defs/capacity"}
+    contract = StrictValidator(schema, registry=Contracts.load().registry)
+    contract.validate({**slots, **found.heartbeat()})
+    assert not contract.is_valid({**slots, **found.heartbeat(), "disk_container_expected_mib": 0})
