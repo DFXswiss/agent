@@ -274,9 +274,12 @@ def test_the_target_of_a_placed_work_vm_reports_it(outbox: Outbox) -> None:
     )
     going = sample("workvm", "wvm-0000000b", outbox.now(5), session_id=source, state="stopping")
     assert outbox.statuses(item(3, "metrics", {"samples": [going]})) == [(3, "ok", None)]
-    assert outbox.desk.rows(
-        "SELECT device_id::text, session_id::text FROM hub.metric_sample WHERE entity_id = 'wvm-0000000b'"
-    ) == [(outbox.device.id, source)] * 2
+    assert (
+        outbox.desk.rows(
+            "SELECT device_id::text, session_id::text FROM hub.metric_sample WHERE entity_id = 'wvm-0000000b'"
+        )
+        == [(outbox.device.id, source)] * 2
+    )
 
 
 def test_vm_and_work_vm_samples_carry_their_vcpus(outbox: Outbox) -> None:
