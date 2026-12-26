@@ -1541,8 +1541,12 @@ def _review_child(
     known = settings.access()
     if request.type != SUBAGENT_REQUEST or known is None:
         return None
-    held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
-    found = _review_decision(connection, request, task, held, known.features)
+    kept = _REVIEWED.get()
+    if kept is not None and request.operation_id in kept:
+        found = kept[request.operation_id]  # decided already: the task's pin is not read for it again (ADR-1191)
+    else:
+        held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
+        found = _review_decision(connection, request, task, held, known.features)
     return found if isinstance(found, combinations.Combination) else None
 
 
