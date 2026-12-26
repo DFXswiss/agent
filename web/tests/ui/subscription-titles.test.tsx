@@ -145,7 +145,7 @@ describe('the one name of every subscription', () => {
     mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/');
     await waitFor(() =>
       expect(titleOf(ORG_OWNED)).toBe(
-        `Address not stored yet (subscription ${ORG_OWNED}) – an admin of the organization opens “My ` +
+        `Address not stored yet (subscription ${ORG_OWNED}) – an admin of the organization opens “All ` +
           `subscriptions”, which stores it for every member.`,
       ),
     );
