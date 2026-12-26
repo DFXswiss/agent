@@ -96,7 +96,8 @@ def words(writer: psycopg.Connection[Any], scene: Scene) -> tuple[str, str]:
 def test_a_draft_with_carried_reviews_takes_no_checks_from_the_mirror(
     writer: psycopg.Connection[Any], scene: Scene
 ) -> None:
-    """`heldchecks.ROW`: the hub may take such a draft out of draft, so its checks are read at GitHub."""
+    """`heldchecks.ROW`: the hub may take a draft with a clean Review 1 out of draft, so its checks are read at
+    GitHub."""
     writer.execute("UPDATE hub.core_pull SET draft = true WHERE repo_id = %s", (scene.repo,))
     writer.execute(
         "UPDATE hub.core_repo SET github_id = 7, reader = 'ok', read_error = NULL, reconcile_seconds = 60,"

@@ -96,9 +96,8 @@ record that decided it, that record is still the newest of the head and the revi
 the reviewed head and run has a review row without defects."""
 _CARRIED1 = "(" + _CARRIED + " AND x.run = 1))"
 _CARRIED2 = "(" + _CARRIED + " AND x.run = 2))"
-CARRIED = (_CARRIED1, _CARRIED2)
-"""Whether the carry keeps Review 1 and Review 2 without defects for the head of `p`
-(`agent_hub.automerge.heldchecks`)."""
+CARRIED = _CARRIED1
+"""Whether the carry keeps Review 1 without defects for the head of `p` (`agent_hub.automerge.heldchecks`)."""
 _RESULT1 = "CASE WHEN " + _ON_HEAD1 + " THEN p.review1_result WHEN " + _CARRIED1 + " THEN 'no_defect'"
 _RESULT1 = _RESULT1 + " ELSE p.review1_result END"
 _RESULT2 = "CASE WHEN " + _ON_HEAD2 + " THEN p.review2_result WHEN " + _CARRIED2 + " THEN 'no_defect'"

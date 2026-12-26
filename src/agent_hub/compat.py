@@ -123,6 +123,8 @@ FACTS: dict[str, Fact] = {
     "ready_target": Fact(GATED, "ADR-1939", "ready.hub"),
     # PR-2279: without it the hub answers no page address and the device writes the text as before
     "pull_page": Fact(OPTIONAL, "PR-2279"),
+    # ADR-2032 S9: without it the hub's mirror answers the operation nothing and the device reads GitHub as before
+    "mirror_target": Fact(OPTIONAL, "ADR-2032"),
     # ADR-538 section 4b point 1: without a hand-over the session's device executes the operation, as before
     "handover": Fact(OPTIONAL, "ADR-538"),
     "boot_key": Fact(OPTIONAL, "ADR-538"),

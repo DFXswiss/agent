@@ -63,9 +63,16 @@ class Checks(Scene):
         state, counts = (found.state, found.counts) if found.state != ci.UNKNOWN else derive.rollup([])
         self.reader(ci=state, ci_counts=Jsonb(counts))
 
+    def asks_for(self, change: dict[str, Any]) -> tuple[str, object]:
+        return ("ref", change["ref"]) if "ref" in change else super().asks_for(change)
+
+    def operation_of(self, kind: str) -> str:
+        return self.asking["checks" if kind == "pull" else kind]
+
     def path(self, kind: str = "pull", **change: Any) -> str:
         kind = "checks" if kind == "pull" else kind  # the default of `Scene.read` and `Scene.reason`
         values = {"session": self.session, "operation": self.asking.get(kind), "number": NUMBER, **change}
+        values.setdefault("right_age", 0)
         if "ref" in change and "number" not in change:
             del values["number"]
         query = "&".join(f"{key}={value}" for key, value in values.items() if value is not None and key != "name")
@@ -189,9 +196,63 @@ def test_workflow_runs_that_may_be_missing(scene: Checks) -> None:
     assert scene.reason("runs") is None
     scene.write(lost, "after", began[0])
     assert scene.reason("runs") == "incomplete"
-    assert scene.reason() is None  # the reader compares the check runs itself
+    scene.write("DELETE FROM hub.gh_delivery_gap")
+    assert scene.reason("runs") is None
     scene.write("UPDATE hub.gh_workflow_run SET created_at = NULL")
     assert scene.reason("runs") == "incomplete"
+
+
+@pytest.mark.parametrize("event", ["check_run", "status", "workflow_run"])
+def test_a_lost_delivery_of_the_checks(scene: Checks, event: str) -> None:
+    """A check that runs again and whose delivery was lost: both witnesses still hold the old green result."""
+    scene.send(flow(900, 501), job(11, 501, "success"))
+    scene.agree()
+    assert scene.reason() is None
+    scene.write(
+        "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at)"
+        " VALUES ('app:1', 'lost', %s, 0, 'failed', %s, now())",
+        event,
+        scene.now,
+    )
+    for kind in KINDS:
+        assert scene.reason(kind) == "incomplete"
+    scene.write("DELETE FROM hub.gh_check_run")
+    scene.agree()
+    assert scene.reason() == "incomplete"  # nor is the head answered as one without any check
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_check_that_runs_again_is_not_answered_with_its_old_green_result(scene: Checks, kind: str) -> None:
+    scene.send(flow(900, 501), job(11, 501, "success"), job(12, 501, "success", name="lint"))
+    scene.agree()
+    assert scene.reason(kind) is None
+    scene.send(flow(900, 501, conclusion=None, attempt=2))  # the workflow runs again, its check runs come later
+    scene.agree()
+    assert scene.reason(kind) == "incomplete"
+    scene.send(job(13, 501, None))
+    scene.agree()
+    assert scene.reason(kind) == "incomplete"  # one of its two check runs is still the one of the first attempt
+    scene.send(job(13, 501, "success"), job(14, 501, "success", name="lint"), flow(900, 501, attempt=2))
+    scene.agree()
+    assert scene.reason(kind) is None
+    scene.send(flow(901, 502, conclusion=None))  # another workflow began and none of its check runs is held
+    scene.agree()
+    assert scene.reason(kind) == "incomplete"
+    scene.send(job(15, 502, None, name="build"))
+    scene.agree()
+    assert scene.reason(kind) is None
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_only_with_the_right_and_for_the_registered_commit(scene: Checks, kind: str) -> None:
+    scene.send(flow(900, 501), job(11, 501, "success"))
+    scene.agree()
+    assert scene.reason(kind, right_age=None) == "access"
+    assert scene.reason(kind, right_age=sessionread.RIGHT_S + 1) == "access"
+    scene.bind(scene.asking[kind], "ref", "feature")
+    assert scene.reason(kind, bound=False, ref="feature") is None
+    assert scene.reason(kind, bound=False, ref=HEAD) == "access"
+    assert scene.reason(kind, bound=False) == "access"
 
 
 def test_the_two_witnesses_must_agree(scene: Checks) -> None:

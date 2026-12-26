@@ -17,6 +17,12 @@ they differ the answer is `projecting`, the device asks again shortly, and a dif
 head without any check is answered as such when the reader found none either and the mirror holds the delivery that
 opened the pull request, so nothing came before the hook.
 
+**A check that runs again** is one neither witness may show, since both follow the same deliveries: the old green
+result would stand. So a commit is `incomplete` while a workflow run of it is under way whose check runs may not be held
+yet (`ci.rerunning`), and where GitHub lists a delivery of checks the hub never stored since its first fact, or for a
+head without any check since its pull request was opened
+(`agent_hub.ghmirror.losses`).
+
 The reader takes the head of a pull request or a branch from the same deliveries (`agent_hub.webhooks.relay`): while one
 of them that moves a head (`HEAD_EVENTS`) of the repository waits for it, a commit asked for by a number or a name is
 `projecting`, since the head may be the one before.
@@ -27,8 +33,7 @@ one check suite the newer - and each status context at its newest status. **The 
 (`hub.gh_workflow_run.seq`), and `failed`: whether a finished check run of the run's suite did not succeed. A job is a
 check run of its run's suite, so the device asks GitHub for the jobs of those runs alone. No reader compares workflow
 runs, so they are `incomplete` for a head without any check - a run held for an approval or broken before its first job
-has none - and where GitHub lists a `workflow_run` the hub never stored since the oldest shown run began
-(`sessionread.LOST`).
+has none - and for a run without a known beginning.
 """
 
 from __future__ import annotations
@@ -36,12 +41,13 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from datetime import datetime
+from typing import Any, cast
 
 import psycopg
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.ghmirror import ci, sessionread
+from agent_hub.ghmirror import ci, losses, sessionread
 from agent_hub.pulls import derive
 
 Connection = psycopg.Connection[Any]
@@ -75,8 +81,9 @@ BY_NUMBER = sessionread.gate_of(_COLUMNS, _PULL)
 BY_SHA = sessionread.gate_of(_COLUMNS, _HEAD + "q.head_sha = %(ref)s" + _BRANCH.format(by="head_sha", order="ASC"))
 BY_NAME = sessionread.gate_of(_COLUMNS, _HEAD + _OWN + _BRANCH.format(by="name", order="DESC"))
 OPENED = (
-    "SELECT EXISTS (SELECT 1 FROM hub.gh_pull g JOIN hub.gh_pull_event e ON e.pull_id = g.id AND e.owner = g.owner"
-    " AND e.action = 'opened' WHERE g.repository_id = %s AND g.number = %s AND g.owner = %s AND g.head_sha = %s)"
+    "SELECT g.created_at FROM hub.gh_pull g WHERE g.repository_id = %s AND g.number = %s AND g.owner = %s"
+    " AND g.head_sha = %s AND EXISTS (SELECT 1 FROM hub.gh_pull_event e WHERE e.pull_id = g.id AND e.owner = g.owner"
+    " AND e.action = 'opened')"
 )
 RUNS = (
     "SELECT w.id, w.attempt, w.status, w.conclusion, d.body FROM unnest(%s::bigint[], %s::integer[]) n (id, attempt)"
@@ -91,7 +98,7 @@ UNREAD = (
 )
 """Whether a stored delivery that may move a head of the repository waits for the reader, among the first
 `sessionread.AHEAD` it has not read; while that many wait, one may."""
-STATEMENTS = (BY_NUMBER, BY_SHA, BY_NAME, OPENED, RUNS, UNREAD, sessionread.LOST)
+STATEMENTS = (BY_NUMBER, BY_SHA, BY_NAME, OPENED, RUNS, UNREAD, losses.LOST)
 """`tests/platform/hub/contexts/test_mirror_session_checks_timing.py` times each, beside `ci.STATEMENTS`."""
 
 
@@ -157,17 +164,27 @@ def head(
     repository, position = int(row[2]), int(row[sessionread.FACTS - 1])
     sha, state, counts, number = row[sessionread.FACTS :]
     found = ci.head_checks(connection, repository, asked.owner, sha, asking.now, enabled=enabled)
-    if found.state != ci.UNKNOWN:
-        agreed = (found.state, found.counts) == (state, counts)
-        return Head(sha, repository, found) if agreed else sessionread.Waiting(position)
-    if found.reasons == ("moved",):
+    if found.state == ci.UNKNOWN and found.reasons != ("not_held",):
+        return sessionread.Waiting(position) if found.reasons == ("moved",) else "not_current"
+    if found.state == ci.UNKNOWN:  # a head without any check
+        since = _opened(connection, asked, repository, number, sha) if state == derive.rollup([])[0] else None
+    elif (found.state, found.counts) != (state, counts):
         return sessionread.Waiting(position)
-    if found.reasons != ("not_held",):
-        return "not_current"
-    if state != derive.rollup([])[0] or number is None:
+    else:
+        since = None if ci.rerunning(found) else found.since
+    if since is None or losses.lost(connection, losses.CHECK_EVENTS, since):
         return "incomplete"
-    opened = connection.execute(OPENED, (repository, number, asked.owner, sha)).fetchone()
-    return Head(sha, repository, found) if opened is not None and opened[0] else "incomplete"
+    return Head(sha, repository, found)
+
+
+def _opened(
+    connection: Connection, asked: sessionread.Asked, repository: int, number: int | None, sha: str
+) -> datetime | None:
+    """When the pull request of the head `sha` was created, None without one whose opening the mirror holds."""
+    if number is None:
+        return None
+    row = connection.execute(OPENED, (repository, number, asked.owner, sha)).fetchone()
+    return None if row is None else cast(datetime, row[0])
 
 
 def latest_runs(found: Sequence[ci.Run]) -> list[ci.Run]:
@@ -207,11 +224,7 @@ def runs(connection: Connection, asked: sessionread.Asked, found: Head) -> dict[
     """The workflow runs of the commit (module docstring); `total` counts all of them."""
     flows = found.checks.workflow_runs
     shown = flows[:RUNS_SHOWN]
-    began = [flow.created_at for flow in shown if flow.created_at is not None]
-    if not shown or len(began) < len(shown):
-        return sessionread.refused("incomplete")
-    lost = connection.execute(sessionread.LOST, {"event": "workflow_run", "since": min(began)}).fetchone()
-    if lost != (False,):
+    if not shown or any(flow.created_at is None for flow in shown):
         return sessionread.refused("incomplete")
     failed = {run.suite_id for run in found.checks.runs if run.status == "completed" and run.conclusion not in GOOD}
     rows = connection.execute(
