@@ -24,7 +24,9 @@
 - `src/agent_runner/github/events.py` | GA-38
 - `src/agent_runner/github/executors.py` | none - registry table only (it fixes which `github.*` types this device executes; the routing is ADR-538 P1/P4)
 - `src/agent_runner/github/fork.py` | GA-29
+- `src/agent_runner/github/gitdata.py` | GA-13
 - `src/agent_runner/github/gitobj.py` | none - hashing and parsing
+- `src/agent_runner/github/gitsend.py` | GA-21
 - `src/agent_runner/github/gitwire.py` | none - wire parsing only
 - `src/agent_runner/github/heavy.py` | none - docstring only, removed
 - `src/agent_runner/github/identity.py` | GA-30, GA-31, GA-32, GA-33, GA-34, GA-35, GA-36
@@ -36,6 +38,7 @@
 - `src/agent_runner/github/merge3.py` | GA-51
 - `src/agent_runner/github/merge_base.py` | GA-52, GA-53, GA-54
 - `src/agent_runner/github/migration_note.py` | DY-01
+- `src/agent_runner/github/objects.py` | GA-13
 
 ## Items
 
@@ -208,6 +211,10 @@
 - names: `agent_runner.github.client:GitHubClient.request`, `agent_runner.github.client:GitHubSettings.cache`, `agent_runner.github.client:GitHubSettings.flights`, `agent_runner.github.client:GitHubSettings.fresh`
 - kind: local-state, threshold
 - decides: when a kept answer is given again as fresh (`quota.fresh_for` windows), when it is revalidated with `If-None-Match`, and when concurrent reads are joined.
+  Since 2026-12-26 (#3032) an object named by its full SHA has its own bounded shelf in memory (`quota.OBJECT_BYTES`), and a SHA GitHub named as a commit is not resolved again (`objects.commit_sha`).
+  Neither has a freshness to judge, because such an object never changes.
+  Since the same day (#3055) the commit graph of a repository, its trees and its refs are read over the Git protocol, and what is known answers merge bases and ancestry (`gitdata`).
+  REST is the way back when the Git protocol does not answer.
 - inputs: per-daemon response cache, per-repository write generation (only writes of this device end freshness), the device clock.
 - hub knows today: nothing.
 - two devices differ: a write on device A does not end the freshness on device B: B's merge gate or checks read can decide on a stale repository or checks answer.
@@ -312,6 +319,7 @@
 - names: `agent_runner.github.commit:_upload`, `agent_runner.github.commit:inline_text`, `agent_runner.github.commit:INLINE_BYTES`
 - kind: choose, fallback, threshold
 - decides: which files go inline into the tree request (up to 2 MiB) and the fallback to blobs when GitHub refuses or builds another tree.
+  Since 2026-12-26 (#3055) the content goes with one Git push of a temporary ref first (`gitsend.held`), and over REST when that fails or GitHub does not see the tree.
 - inputs: file contents, GitHub's answer.
 - hub knows today: nothing.
 - two devices differ: only request count against the quota; the commit is the same.

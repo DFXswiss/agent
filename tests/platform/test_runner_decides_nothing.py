@@ -172,7 +172,7 @@ ALLOWED: dict[str, str] = {
     "github/events.py::fallback_s": "how long a wait for GitHub checks waits for an event before it reads again",
     "github/quota.py::Meter.fallback": "counts the reads of the GitHub API that an event did not spare, per endpoint",
     "github/quota.py::ResponseCache.fallback": "whether only its age keeps a cached answer of GitHub from being fresh",
-    "github/gitobj.py::tree_sha": "the entries of a Git tree in Git's order",
+    "github/gitobj.py::tree_content": "the entries of a Git tree in Git's order",
     "github/migration_note.py::_renumbered": "the new migration files of a branch in their order",
     "loki/reads.py::task_outside": "the sessions of a task outside the permitted access, in a stable query (ADR-775)",
     "queries/refetch.py::_pull": "the scopes of a read pulled again from the hub, in a stable order",
