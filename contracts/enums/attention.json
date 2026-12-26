@@ -54,7 +54,19 @@
       "reasons": [
         "idle",
         "closed",
-        "unstarted"
+        "unstarted",
+        "pull_draft",
+        "pull_conflict",
+        "pull_checks_red",
+        "pull_review_defects",
+        "pull_review_missing",
+        "pull_checks_missing",
+        "pull_checks_running",
+        "pull_person",
+        "pull_held",
+        "pull_undecided",
+        "pull_unread",
+        "pull_hub_merge"
       ]
     }
   ]

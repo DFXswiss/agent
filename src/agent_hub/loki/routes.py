@@ -10,12 +10,13 @@
   (the hub's request log names no body). A device that announced `loki.pending` gets `{outcome: "pending"}` as soon as
   the attempt is admitted and asks again with the same body: the query runs after the request (`pending`, ADR-1191
   section 4), so no request waits for the log store. An older runner does not know that answer: its request waits for
-  the store as before. Before an answer of the store is relayed, the task's sessions are
-  checked again (`_still_permitted`): a session whose resume or move outside the permitted model access the hub
-  knows by then - reported by another device, which learns `logs_read` only with its next desired state - withholds
-  the result (`rights_denied`); the attempt stays recorded `ok`, so `logs_read` stays set. A start whose report has not
-  reached the hub yet is held by its claim (`claims`, ADR-775 section 3). For an accepted query that check runs in the
-  request that hands the answer out.
+  the store as before. Before an answer of the store is relayed, the conditions of the admission that may have ended
+  since are checked again (`service.withheld`): the operation is still open, its session runs, its task is not closed,
+  the workgroup is still released, and the hub knows of no session of the task that resumes or moved outside the
+  permitted model access - reported by another device, which learns `logs_read` only with its next desired state.
+  Otherwise the result is withheld with the refusal of the admission (`rights_denied`); the attempt stays recorded
+  `ok`, so `logs_read` stays set. A start whose report has not reached the hub yet is held by its claim (`claims`,
+  ADR-775 section 3). For an accepted query that check runs in the request that hands the answer out.
 - `POST /v1/device/loki/claim` (`device:session`): the device claims a start or resume of its session outside the
   permitted model access before it makes it (`claims`, LOKI-02); `{granted}`.
 - `GET /v1/workgroups/{wg}/logs` (`wg:read`) and `PUT /v1/workgroups/{wg}/logs` (`org:admin`): the release and the
@@ -162,24 +163,30 @@ async def run(login: LokiLogin, admission: Admission) -> tuple[str, int, dict[st
     return outcome, 0, found
 
 
-def _admit(context: HubContext, device: UUID, request: service.Request) -> tuple[Admission | dict[str, Any], bool]:
-    """The admission or its refusal, and whether the device asks again for the answer (`features.LOKI_PENDING`)."""
+def _admit(
+    context: HubContext, device: UUID, request: service.Request, *, place: bool
+) -> tuple[Admission | dict[str, Any], bool]:
+    """The admission or its refusal, and whether the device asks again for the answer (`features.LOKI_PENDING`): then
+    the process needs a free `place` to keep it."""
     with context.pool.connection() as connection, connection.transaction():
         asks_again = features.announced(connection, device, features.LOKI_PENDING)
         try:
             admission = service.admit(
-                connection, device, request, context.clock(), configured=context.config.loki is not None
+                connection,
+                device,
+                request,
+                context.clock(),
+                configured=context.config.loki is not None,
+                place=place or not asks_again,
             )
         except Refused as refused:
             return failed(refused.code, refused.message, retryable=refused.retryable), asks_again
         return admission, asks_again
 
 
-def _still_permitted(context: HubContext, task_id: UUID) -> bool:
-    """The hub knows of no session of the task that is resuming, outside the permitted access, on no known access or
-    with an open claim (`service.outside_permitted`, ADR-775 section 3 as amended on 2026-12-23)."""
+def _withheld(context: HubContext, device: UUID, request: service.Request) -> Refused | None:
     with context.pool.connection() as connection:
-        return not service.outside_permitted(connection, task_id)
+        return service.withheld(connection, device, request, context.clock())
 
 
 def _finish(context: HubContext, admission: Admission, outcome: str, entries: int) -> None:
@@ -189,20 +196,29 @@ def _finish(context: HubContext, admission: Admission, outcome: str, entries: in
 
 async def _attempt(context: HubContext, admission: Admission) -> dict[str, Any]:
     """The answer of an admitted query, its outcome recorded. An admitted attempt is always finished: also a failure in
-    `run` closes its row and writes the second audit row."""
+    `run` or the stop of the hub (`pending.stop`) closes its row and writes the second audit row."""
     outcome, entries = "upstream_error", 0
     try:
         outcome, entries, found = await run(cast(LokiLogin, context.config.loki), admission)
     finally:
-        await asyncio.to_thread(_finish, context, admission, outcome, entries)
+        record = asyncio.ensure_future(asyncio.to_thread(_finish, context, admission, outcome, entries))
+        try:
+            await asyncio.shield(record)
+        except asyncio.CancelledError:
+            await record  # the hub stops while the outcome is written: it is written to its end
+            raise
     return found
 
 
-async def _relayed(context: HubContext, task_id: UUID, found: dict[str, Any]) -> dict[str, Any]:
-    """The answer for the device; a result only while the task's sessions are still permitted (module docstring). The
-    attempt stays recorded `ok`: the store answered the hub."""
-    if found["outcome"] == "ok" and not await asyncio.to_thread(_still_permitted, context, task_id):
-        return failed("rights_denied", service.NOT_PERMITTED)
+async def _relayed(
+    context: HubContext, device: UUID, request: service.Request, found: dict[str, Any]
+) -> dict[str, Any]:
+    """The answer for the device; a result only while the query would still be allowed (module docstring). The attempt
+    stays recorded `ok`: the store answered the hub."""
+    if found["outcome"] == "ok":
+        refused = await asyncio.to_thread(_withheld, context, device, request)
+        if refused is not None:
+            return failed(refused.code, refused.message, retryable=refused.retryable)
     return found
 
 
@@ -213,18 +229,20 @@ async def post_query(context: Context, principal: ActiveDevice, body: QueryReque
     key = pending.Key(device, request.operation_id, request.session_id, request.attempt)
     accepted = pending.find(key)
     if accepted is not None:
-        # it changes nothing: the admission audited the attempt, the running query audits its outcome (`service.finish`)
-        recorder.deferred()
-        if not accepted.query.done():
+        # it changes nothing: the windowed `request.write` is its audit (ADR-063 section 1); the admission audited the
+        # attempt, the running query audits its outcome (`service.finish`)
+        recorder.unchanged()
+        if not accepted.done():
             return PENDING
-        return await _relayed(context, accepted.task_id, pending.take(key))
-    admitted, asks_again = await asyncio.to_thread(_admit, context, device, request)
-    if isinstance(admitted, dict):
-        return admitted
-    if asks_again:
-        pending.accept(key, admitted.operation.task_id, _attempt(context, admitted))
-        return PENDING
-    return await _relayed(context, admitted.operation.task_id, await _attempt(context, admitted))
+        return await _relayed(context, device, request, pending.take(key))
+    with pending.place() as place:
+        admitted, asks_again = await asyncio.to_thread(_admit, context, device, request, place=place)
+        if isinstance(admitted, dict):
+            return admitted
+        if asks_again:
+            pending.accept(key, _attempt(context, admitted))
+            return PENDING
+    return await _relayed(context, device, request, await _attempt(context, admitted))
 
 
 def _claim(context: HubContext, device: UUID, session_id: UUID, position: int) -> dict[str, Any]:

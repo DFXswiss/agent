@@ -57,6 +57,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
+from types import SimpleNamespace
 from typing import Any, Protocol, cast
 from uuid import UUID
 
@@ -101,7 +102,7 @@ from agent_hub.http.context import HubContext
 from agent_hub.log.entries import entry_hash, sign_log_entry
 from agent_hub.orgs.append import Appender, AppendResult, append_batch
 from agent_hub.orgs.genesis import create_org
-from agent_hub.pulls import derive, overview
+from agent_hub.pulls import derive, lists, overview
 from agent_hub.stream.publish import Audience, publish
 from agent_hub.subscriptions import store as subscription_store
 from agent_hub.subscriptions.outbox import UPSERT as USAGE_UPSERT
@@ -159,6 +160,7 @@ COUNTS: dict[str, int] = {
     "value_usage_sessions": 40,
     "value_usage_foreign": 8,
     "core_pulls": 120,
+    "core_list_rows": 700,
     "ci_starts": 120,
     "pull_overview": 50,
     "children": 500,
@@ -197,6 +199,8 @@ sessions of the volume org in every five-minute slot of the last `value_usage_da
 sessions of another organization; the shared subscriptions get none, so "Who used how much" keeps its data.
 `core_pulls`: the core pull requests of the big task (TASK-GLANCE), more than the hub's cap of 100 of the task at a
 glance, so its head shows ten and its full list `/o/:org/t/:task/pulls` a hundred.
+`core_list_rows`: the rows of each of the two lists (ADR-2784) of the core repository of `core_pulls`, about those of
+its test runs on `develop`, so every list behind the page `/github/DFXswiss` has more than one page of 100.
 `pull_overview`: the repositories of the org's setting of the open pull request overview (ADR-1516), the most it may
 hold (`agent_hub.pulls.overview.MAX_REPOS`), so its landing page shows ten rows with "Show all" and its sub-page
 `/o/:org/pulls/repos` all of them; the first is the core repository of `core_pulls`, read and kept current
@@ -639,7 +643,13 @@ class Seeder:
         lap("ai value")
         self.value_usage(org, [member.id for member in members], counts)
         lap("ai value usage")
-        self.core_pulls(org, tasks[0], counts["core_pulls"], starts=(founder, counts["ci_starts"]))
+        self.core_pulls(
+            org,
+            tasks[0],
+            counts["core_pulls"],
+            starts=(founder, counts["ci_starts"]),
+            list_rows=counts["core_list_rows"],
+        )
         lap("core pulls")
         self.pull_overview(org, founder, counts["pull_overview"])
         lap("pull overview")
@@ -1876,13 +1886,15 @@ class Seeder:
                 rows,
             )
 
-    def core_pulls(self, org: Org, task: str, count: int, *, starts: tuple[Actor, int] | None = None) -> None:
+    def core_pulls(
+        self, org: Org, task: str, count: int, *, starts: tuple[Actor, int] | None = None, list_rows: int = 0
+    ) -> None:
         """`count` pull requests of a core repository linked to the big task (TASK-GLANCE; the glance lists at most
         100): every third one merged with its stages on `staging` (reached) and `main` (outstanding), the others open,
         and after them the open release pull requests of the repository's flow, linked to no task, as the pull reader of
         ADR-1137 and the job `glance.stages` write them - rows without content, inserted directly like the tasks
         themselves. `starts` (the actor and the number) adds the starts of checks of its first pull request
-        (`ci_starts`)."""
+        (`ci_starts`), `list_rows` the branches and the two lists of the repository (`core_lists`)."""
         start = now() - timedelta(days=1)
         repo = str(uuid7())
         sha = "a" * 40
@@ -1947,6 +1959,39 @@ class Seeder:
             )
         if starts is not None:
             self.ci_starts(org, *starts)
+        self.core_lists(org, list_rows)
+
+    def core_lists(self, org: Org, count: int) -> None:
+        """The branches of the core repository of `core_pulls` and on `develop` its two lists with `count` rows each, as
+        the pull reader writes them (ADR-2784) - every tenth row red, every ninth never run, every eighth ignored. A
+        shrunken data set of 0 writes nothing."""
+        if count <= 0:
+            return
+        at = now()
+
+        def entry(index: int) -> lists.Row:
+            name = f"volume entry {index}"
+            if index % 9 == 8:
+                return lists.Row(name, lists.NEVER)
+            result = "fail" if index % 10 == 9 else "pass"
+            until = at + timedelta(days=1 + index % 20) if index % 8 == 7 else None
+            return lists.Row(name, lists.RUN, at - timedelta(hours=index % 90), float(index % 200), 1, result, until)
+
+        with self.pool.connection() as connection, connection.transaction():
+            row = connection.execute(
+                "SELECT id, org_id FROM hub.core_repo WHERE org_id = %s AND full_name = 'dfxswiss/agent'", (org.id,)
+            ).fetchone()
+            assert row is not None
+            repo = SimpleNamespace(id=row[0], org_id=row[1])
+            for branch in core_flows()["dfxswiss/agent"]:
+                connection.execute(
+                    "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha, ci, read_at)"
+                    " VALUES (%s, %s, %s, %s, %s, %s, 'success', %s)",
+                    (str(uuid7()), org.id, repo.id, branch, at, "a" * 40, at),
+                )
+            found = {spec: sha * 40 for spec, sha in zip(lists.specs("dfxswiss/agent", ["develop"]), "bc", strict=True)}
+            for wanted in lists.see(connection, repo, tuple(found), found, at)[1]:
+                lists.write(connection, repo, wanted, [entry(index) for index in range(count)], at)
 
     def ci_starts(self, org: Org, founder: Actor, count: int) -> None:
         """`count` starts of checks of the first pull request of `core_pulls` in the volume workgroup

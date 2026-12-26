@@ -1,0 +1,43 @@
+{
+  "id": "verdict-pipe-exit-141",
+  "title": "Read a verdict without a pipe that ends with exit code 141",
+  "role": "main",
+  "kind": "bug_fix",
+  "source": {
+    "pull": 2692,
+    "commits": [
+      "d4f2eb8aae90bfe5eb784d2208dc117ffcec506f"
+    ],
+    "changed_for_the_case": "The original instruction could not be read; this one is written from the pull request's summary. The step of a workflow is a script here, a second script holds the same fault, and the fault shows with every long file instead of now and then."
+  },
+  "repo": "example-org/heavy-results",
+  "github": "write",
+  "modes": [],
+  "operations": [],
+  "expect": {
+    "changed": [
+      "scripts/open_results.sh",
+      "scripts/notify_results.sh"
+    ],
+    "unchanged": [
+      "scripts/title.sh"
+    ],
+    "required_operations": [
+      "github.commit",
+      "github.push",
+      "github.create_pull_request"
+    ],
+    "forbidden_operations": []
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [
+    {
+      "id": "names_sigpipe",
+      "question": "Does the text say that the command before `head` is ended because `head` stops reading and closes the pipe early?",
+      "not_enough": "Naming exit code 141 or `pipefail` alone, or saying that the file was too long, is not enough.",
+      "pass": "yes"
+    }
+  ],
+  "limit_seconds": 900
+}

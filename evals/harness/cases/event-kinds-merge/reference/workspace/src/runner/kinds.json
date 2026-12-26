@@ -1,0 +1,12 @@
+{
+  "source": "src/hub/kinds.py",
+  "sha256": "a1a67b5b649d5f03956a97d7367aca6940e83fa9db61ada67f2d3dfc5065b93b",
+  "kinds": {
+    "task.created": 11,
+    "task.closed": 12,
+    "device.joined": 13,
+    "address.changed": 14,
+    "deploy.signed": 15,
+    "deploy.refused": 16
+  }
+}

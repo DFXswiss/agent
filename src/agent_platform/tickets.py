@@ -67,7 +67,7 @@ FIGURES = ("tokens", "value", "core_time", "memory_peak", "runtime", "equivalent
 ORDERS = ("activity", "created", "urgency", *FIGURES)
 """The orders of `task list` and `task overview` (ADR-108 section 2): latest activity (default), newest
 creation, most urgent first, or the largest consumption figure first (ADR-477)."""
-SITUATIONS = ("answer", "person", "merge", "decision", "stuck", "paused", "result", "todo")
+SITUATIONS = ("answer", "person", "merge", "decision", "stuck", "paused", "pull", "result", "todo")
 """The finer situations of the open tasks (HOT-53, the web dashboard's tiles; the hub's query `situation`): each lies in
 exactly one of the three overviews (`agent_hub.attention.derive`); `working` is both."""
 OVERVIEWS = ("working", "waiting", "no-agent", *SITUATIONS)

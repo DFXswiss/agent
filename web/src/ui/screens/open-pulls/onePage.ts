@@ -3,7 +3,7 @@
 // as they are (the responsible person, the filters and the order of the list) and the section to show in the
 // fragment (`#list`, `#people`, `#obligations`, `#repos`, `#open`: every open pull request), before the search text
 // the fragment may hold (`q`, D-796-4). The former pages of a workgroup and their sub-pages lead here with their query
-// (`onePageAddress`).
+// (`onePageAddress`). What an address without a person or an age means is said in `core/pulls/filters.ts`.
 
 /** The key of the chosen workgroup in the address of the one page. */
 export const WG_KEY = 'wg';

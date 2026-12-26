@@ -5687,7 +5687,8 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - **Execution** (`loki.executors`): `POST /v1/device/loki/query` `{operation_id, session_id, attempt, params}`; the
   hub's `{outcome: "ok", result}` is the result, its `{outcome: "failed", code, message, retryable}` the failure; at
   `{outcome: "pending"}` (the runner announces `loki.pending`, ADR-1191) the query runs at the hub and the executor asks
-  again with the same body every 0.25 s, also after an ask the hub did not answer, at most 40 s (`timeout`, retryable); an
+  again with the same body every 0.25 s, also after an ask the hub did not answer; all of it ends after 40 s, also inside an ask under way
+  (`timeout`, retryable; `hub_unreachable`, retryable, when the hub answered no further ask); an
   answer outside the contract is `upstream_error`; a hub that cannot be reached or answers `429`/`5xx` is
   `hub_unreachable`, retryable; any other refusal of the hub (`404` for an operation it does not know of this
   device's session, `400`, `403`) is `upstream_error` naming the hub's code, not retried.

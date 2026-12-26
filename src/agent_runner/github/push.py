@@ -166,11 +166,12 @@ async def _changed(github: GitHubClient, repo: str, base: str, target: str, defa
         return True
     tip = None if default is None else tips.get(default, default)
     await gitdata.listings(github, repo, [sha for sha in (common, target, tip) if sha is not None])
-    before, after = await _kept_workflows(github, repo, common), await _kept_workflows(github, repo, target)
+    before, after = await _kept_entries(github, repo, common), await _kept_entries(github, repo, target)
     theirs = frozenset[tuple[str, str]]() if tip is None else await _kept_workflows(github, repo, tip)
     if before is None or after is None or theirs is None:
         return None
-    return before != after or not after <= theirs
+    # The move compares with the mode: a file made executable is a change as well. The default branch by content alone.
+    return before != after or not {(name, sha) for name, sha, _ in after} <= theirs
 
 
 async def _beyond_default(github: GitHubClient, repo: str, default: str | None, target: str) -> bool:
@@ -209,14 +210,22 @@ async def _workflow_files(github: GitHubClient, repo: str, ref: str) -> frozense
 async def _kept_workflows(github: GitHubClient, repo: str, ref: str) -> frozenset[tuple[str, str]] | None:
     """`_workflow_files` of the commit `ref` from its kept listing, without a request; None when none is kept or `ref`
     is no full SHA."""
+    entries = await _kept_entries(github, repo, ref)
+    return None if entries is None else frozenset((name, sha) for name, sha, _ in entries)
+
+
+async def _kept_entries(github: GitHubClient, repo: str, ref: str) -> frozenset[tuple[str, str, str]] | None:
+    """Name, object ID and mode of every entry of `.github/workflows` of the commit `ref` from its kept listing,
+    without a request; None when none is kept or `ref` is no full SHA. Two commits compare by all three: GitHub's
+    comparison lists a file whose mode alone changed, so the kept listings have to tell it too."""
     if ops.SHA_RE.fullmatch(ref) is None:
         return None
     kept = await gitdata.kept(github, repo, ref)
     return None if kept is None else await bulkio.run(_listed_workflows, kept)
 
 
-def _listed_workflows(raw: bytes) -> frozenset[tuple[str, str]] | None:
-    """The entries of `.github/workflows` in the recursive listing `raw`, as `_workflow_files` names them; None for a
+def _listed_workflows(raw: bytes) -> frozenset[tuple[str, str, str]] | None:
+    """The entries of `.github/workflows` in the recursive listing `raw`, by name, object ID and mode; None for a
     listing GitHub cut or one in another form: the directory is read then. In the `bulkio` pool: a whole repository."""
     try:
         listing = json.loads(raw)
@@ -225,9 +234,10 @@ def _listed_workflows(raw: bytes) -> frozenset[tuple[str, str]] | None:
     items = member(listing, "tree")
     if member(listing, "truncated") is not False or not isinstance(items, list):
         return None
-    found = [(str(member(item, "path")), str(member(item, "sha"))) for item in items]
-    below = [(path.removeprefix(app.WORKFLOWS), sha) for path, sha in found if path.startswith(app.WORKFLOWS)]
-    return frozenset((name, sha) for name, sha in below if "/" not in name)
+    found = [(str(member(item, "path")), str(member(item, "sha")), str(member(item, "mode"))) for item in items]
+    found = [entry for entry in found if entry[0].startswith(app.WORKFLOWS)]
+    below = [(path.removeprefix(app.WORKFLOWS), sha, mode) for path, sha, mode in found]
+    return frozenset(entry for entry in below if "/" not in entry[0])
 
 
 async def app_widens(github: GitHubClient, repo: str, base: str | None, target: str) -> bool:

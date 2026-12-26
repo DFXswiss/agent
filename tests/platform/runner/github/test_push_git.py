@@ -187,9 +187,16 @@ def test_the_real_git_moves_a_branch_to_a_commit_it_holds(tmp_path: Path) -> Non
 
 
 def workflows(served: Served, *parents: str, **files: str) -> str:
-    """A commit with `files` below `.github/workflows/` (name without `.yml`: content)."""
+    """A commit with `files` below `.github/workflows/` (name without `.yml`: content; `+x` makes it executable)."""
     store = served.store
-    found = [TreeEntry(f"{name}.yml", gitobj.FILE_MODE, store.put_blob(text.encode())) for name, text in files.items()]
+    found = [
+        TreeEntry(
+            f"{name}.yml",
+            "100755" if text.endswith("+x") else gitobj.FILE_MODE,
+            store.put_blob(text.removesuffix("+x").encode()),
+        )
+        for name, text in files.items()
+    ]
     inner = store.put_tree([TreeEntry("workflows", gitobj.TREE_MODE, store.put_tree(found))])
     root = [TreeEntry(".github", gitobj.TREE_MODE, inner)] if found else []
     return served.commit(*parents, tree=store.put_tree(root))
@@ -201,10 +208,11 @@ def workflows(served: Served, *parents: str, **files: str) -> str:
         ({"ci": "1"}, {"ci": "1"}, {"ci": "1", "new": "1"}, False),
         ({"ci": "1"}, {"ci": "2"}, {"ci": "2"}, True),
         ({"ci": "1"}, {}, {"ci": "1"}, True),
+        ({"ci": "1"}, {"ci": "1+x"}, {"ci": "1"}, True),  # GitHub's comparison lists a change of the mode alone
         ({"old": "1"}, {"old": "1"}, {"ci": "1"}, True),  # the default branch holds another file
         ({}, {}, {"ci": "1"}, False),
     ],
-    ids=["unchanged", "changed", "removed", "beyond-default", "none"],
+    ids=["unchanged", "changed", "removed", "mode", "beyond-default", "none"],
 )
 def test_the_trees_tell_a_workflow_change(
     before: dict[str, str], after: dict[str, str], default: dict[str, str], widens: bool
