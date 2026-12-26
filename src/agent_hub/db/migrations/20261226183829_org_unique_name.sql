@@ -1,5 +1,5 @@
--- 20261226101626_org_unique_name: the unique name of an organization for its links, and every name ever used (ADR-2813)
--- requires: 20261225105448_release_update
+-- 20261226183829_org_unique_name: the unique name of an organization for its links, and every name ever used (ADR-2813)
+-- requires: 20261226103900_audit_wait_work_start
 --
 -- ADR-2813: links to the pages of an organization can carry a name an admin chose (`/o/<name>`) in place of its ID.
 --
@@ -17,7 +17,7 @@
 --   and no organization is ever deleted.
 -- - The check of the waiting audit rows (ADR-1191 V51) also admits the row of the change, `org.unique_name`, and the
 --   write log's rows of its route `PUT /v1/orgs/{org}/unique-name`. The rest is the check of
---   20261225105448_release_update; it stays `NOT VALID` as before, so no stored row is read.
+--   20261226103900_audit_wait_work_start; it stays `NOT VALID` as before, so no stored row is read.
 --
 -- An older hub reads and writes neither table. The hub deletes no row of them.
 
@@ -118,6 +118,14 @@ ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check
           )
         )
         OR (detail->>'method' = 'POST' AND detail->>'route' = '/v1/device/release-update/report')
+        OR (
+          detail->>'method' = 'POST'
+          AND detail->>'route' IN (
+            '/v1/device/work-start',
+            '/v1/device/run-placements/report',
+            '/v1/device/run-placements/cancel'
+          )
+        )
       )
     ) IS TRUE
   ) NOT VALID;

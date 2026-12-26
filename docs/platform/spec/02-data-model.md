@@ -153,7 +153,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
     migration 0023), `default_wg` uuid, `created_by`, `created_at`, `log_head_seq` int, `log_head_hash` text, `rotation_pending` jsonb (list of `{scope,scope_id}`)
 - Table: `org_current_name` **(new, ADR-2813)**
   - Columns: `org_id` uuid PK (no FK), `unique_name` text NULL UNIQUE CHECK (`^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$`, not the form of a UUID), `set_by` uuid, `set_at`; FK (`unique_name`,`org_id`) → `org_unique_name` (`name`,`org_id`); writer grants SELECT, INSERT, UPDATE; history trigger `org_current_name_history`
-  - Notes: the unique name links carry in place of the organization's ID (`/o/<name>`), at most one row per organization, none by default and null after a removal, written by `PUT /v1/orgs/{org}/unique-name` (hub migration `20261226101626_org_unique_name`); an admin's change overwrites the row and `hub.keep_row()` keeps the old one.
+  - Notes: the unique name links carry in place of the organization's ID (`/o/<name>`), at most one row per organization, none by default and null after a removal, written by `PUT /v1/orgs/{org}/unique-name` (hub migration `20261226183829_org_unique_name`); an admin's change overwrites the row and `hub.keep_row()` keeps the old one.
     It is part of addresses and readable by the hub, unlike the display name, which stays sealed in the event `org.profile`.
     It is no column of `org` and does not refer to it: an append to the log holds the row of `org` `FOR UPDATE` and may wait for the global audit lock meanwhile, and a change of the name must not wait for it (ADR-1191).
 - Table: `org_unique_name` [AO] **(new, ADR-2813)**
@@ -425,6 +425,7 @@ Size limits from `04-crypto.md` E8.
   - Columns `created_at`, `expires_at` (the attempt's lease), `accepted_at`, `started_at`, `ended_at` NULL; CHECK (`state` live) = (`ended_at` NULL), CHECK `state` <> `running` or `started_at` NOT NULL, CHECK `start_nonce` NULL or `started_at` NOT NULL.
   - Unique partial indexes `run_placement_live` (`work_start`) and `run_placement_operation_live` (`operation_id`) WHERE `state` IN (`placed`,`accepted`,`running`), and `run_placement_operation_started` (`operation_id`) WHERE `started_at` IS NOT NULL: one live attempt per ticket and per operation, and at most one attempt of an operation that ever started.
   - Indexes `run_placement_target` (`target`,`expires_at`) and `run_placement_source` (`source`) WHERE the state is live, `run_placement_ticket` (`work_start`,`target`) and `run_placement_session` (`session_id`,`created_at`).
+    Index `run_placement_session_target` (`session_id`,`target`) (hub migration `20261226000102_run_placement_session_target`, built concurrently): whether the hub placed a test run of a session on the device that pushes its samples (`agent_hub.outbox.handlers_metrics`).
   - Only metadata: the order, the workspace and the result pass between the two devices as ciphertext frames on their device sockets and are never stored by the hub ([E-67](../KONZEPT.md#e-67)).
   - Writer gets `SELECT, INSERT, UPDATE`, no DELETE ([E-66](../KONZEPT.md#e-66)): an ended attempt stays as a row.
   - History trigger `run_placement_history`: a change of `state` or `target` keeps their old values in `row_history`, selected by the session; a renewed lease calls no trigger function.
@@ -434,6 +435,7 @@ Size limits from `04-crypto.md` E8.
   - Columns: `id` uuid PK, `work_start` bigint FK `work_start`, `session_id` FK `session`, `task_id` FK `task`, `source` and `target` FK `device` (the caller and the device that holds the VM), `cpus` 1-64, `memory_mib` and `disk_mib` > 0 (the size in the target's class).
   - Columns `state` CHECK in (`placed`,`accepted`,`running`,`ended`,`refused`,`lost`,`cancelled`), `reason` text NULL (lower-case word of at most 64 characters), `created_at`, `expires_at` (the target's lease), `accepted_at`, `started_at` (set before `running`) and `ended_at` (set exactly when the state is not live).
   - Partial UNIQUE index `work_placement_live` (`work_start`) WHERE the state is live (one live placement per ticket), index `work_placement_ticket` (`work_start`,`created_at`) and partial index `work_placement_target` (`target`,`created_at`) WHERE the state is live (`work_placements` of the desired state).
+    Index `work_placement_session` (`session_id`,`target`) (hub migration `20261226000100_work_placement_session`, built concurrently): whether the hub placed a work VM of a session on the device that pushes its samples (`agent_hub.outbox.handlers_metrics`).
   - Writer gets `SELECT, INSERT, UPDATE`, no DELETE ([E-66](../KONZEPT.md#e-66)): an ended placement stays as a row.
   - History trigger `work_placement_history`: every change of `state` keeps the old one in `row_history`, selected by the session; a report that only renews the lease calls no trigger function.
   - Export: the rows go with the session's org (`agent_hub.backup.tables`, `SESSION_ROWS`).
@@ -2694,7 +2696,7 @@ may only read and insert; 08-monitoring.md section 4.1).
     The read's own transaction stores the prepared row (acting agent and placement filled in) and commits before the answer leaves, so the read never waits for a writer of the chain; when the lock is free the read is appended to `audit` at once as before and no row is stored here.
     The write routes of `readwait.ROUTES` take the same way for their rows; the first one was proposed for the owner's decision (ADR-1191 V51, migration `20261221090500_audit_wait_writes`, index `audit_read_wait_open_action` of `20261221094500_audit_wait_open_action`, built concurrently).
     `PUT /v1/orgs/{org}/pull-overview` stores its `org.pull_overview` in the save's transaction, behind any row of its organization that still waits, and the write log's first row of a key of that route.
-    `PUT /v1/orgs/{org}/unique-name` does the same with its row `org.unique_name` (ADR-2813, `readwait.UNIQUE_NAME_ROUTE`, migration `20261226101626_org_unique_name`).
+    `PUT /v1/orgs/{org}/unique-name` does the same with its row `org.unique_name` (ADR-2813, `readwait.UNIQUE_NAME_ROUTE`, migration `20261226183829_org_unique_name`).
     The minimal VM launcher takes the same way (ADR-2020, ML-03, migrations `20261222201830_launcher_orders` and `20261222201831_audit_wait_open_target`, index `audit_read_wait_open_target` (`action`,`target_id`) WHERE `chained_seq` IS NULL, built concurrently).
     Every row `device.launcher_order` is stored in its writer's transaction behind any waiting row of the same order (`readwait.record_targeted`), and so is the write log's first row of a key of `POST /v1/device/launcher/orders/{id}/result` and `POST /v1/device/launcher/report`.
     The five routes of a placed CI check (`POST /v1/device/ci-placements`, `/room`, `/poll`, `/cancel`, `/report`, ML-20, migration `20261222210500_audit_wait_ci_placement`, whose check is the union of develop's launcher check and these routes) store the write log's first row of a key here the same way; they write no row of their own.
@@ -2703,6 +2705,7 @@ may only read and insert; 08-monitoring.md section 4.1).
     So does that of `POST /v1/device/image-builds/{id}/report` and `POST /v1/platform/image-builds` (ML-05, `readwait.IMAGE_ROUTES`, migration `20261223114500_vm_images`).
     So does that of `POST /v1/device/release-update/report`, and every row `pr.release_approval` of a device's update is stored behind any waiting row of the same request (ADR-1821 section 14, `readwait.RELEASE_ROUTE`, migration `20261225105448_release_update`).
     So does that of a refusal of the two routes of one sealed piece, and the row of accepted pieces of `audit_piece_window` below when a sweep finds the lock held: `PUT /v1/device/contexts/{object}/chunks/{index}` and `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` (`readwait.PIECE_ROUTES`, migration `20261225094600_audit_wait_pieces`).
+    So does that of `POST /v1/device/work-start`, `POST /v1/device/run-placements/report` and `POST /v1/device/run-placements/cancel` (ADR-1191 V23 and V66, `readwait.WORK_START_ROUTES`, migration `20261226103900_audit_wait_work_start`).
     A waiting repeat row's detail names `first_seq`, or `first_wait`, the `id` of its first row when that row waits here too; a pass appends the repeat row after that row, with its `seq` as `first_seq`.
     The read log's sweeper of every hub process appends the waiting rows in `id` order under the audit lock, taken only with `pg_try_advisory_xact_lock` (no wait, no timeout, no retry loop), reads them after the lock is held (no row is appended twice) and sets `chained_seq` once.
     The chained row is the same row (`at` the time of the read; a repeat row with `first_seq` for `first_wait`), only its `seq` is later.
@@ -2873,7 +2876,7 @@ overwritten by their next change, `20261211180655_workflows`), `task` again (tri
 w `status_id`, `resolution_id`: also overwritten by the row's trigger and by a change of configuration),
 `org_task_handling` (ADR-1012 §4: overwritten by an admin's next change, `20261212092241_task_handling`),
 `core_pull_overview` (ADR-1516 §1: overwritten by an admin's next change, `20261217195912_pull_overview`),
-`org_current_name` (ADR-2813: overwritten by an admin's next change, `20261226101626_org_unique_name`),
+`org_current_name` (ADR-2813: overwritten by an admin's next change, `20261226183829_org_unique_name`),
 `issue_type`, `topic_type`, `task_key` (ADR-906 §2: an own type archived, a type of a topic hidden, a key ended,
 `20261212172315_issue_types`), `task` again (trigger `task_history_tree`, w `issue_type`, `type_id`, `parent_id`,
 `color`, `topic_id`: also changed by the row's triggers - a sub-task follows its parent's topic, a colour stays only on
@@ -3248,6 +3251,8 @@ wipe never changes the identity (legacy rule).
   - Notes: one open row per session (unique partial index); a row stays open across a lost VM or a restart (13-work-vm.md §13.2); `runner.workvm` scope `browser` holds its VM
 
 `runner.workvm` also has the scope `login` (KOR-73, migration 0039, ADR-100 §3): the browser sandbox of one Claude login, `session_id` = the login request, task, organization and workgroup the nil UUID, teardown reason `login_ended`; it counts for no limit and is not billed.
+
+`runner.workvm` also has the scope `placed` (ML-18, migration `20261226000101_placed_workvm`, `13-work-vm.md` §12.2d): the work VM the hub placed on this device for a session of any device, `session_id`, task, organization and workgroup as the hub's order names them (the session need not have a row here), teardown reason `placement_ended`; it is billed to that session like its other work VMs.
 | `ping` | `id` uuid PK, `session_id`, `kind` CHECK in (`whiteboard.entry`,`subagent.finished`,`operation.finished`), `level` NULL CHECK in (`org`,`workgroup`,`task`) (set exactly for `whiteboard.entry`), `ref`, `created_at`, `sent_at` NULL, `delivered_at` NULL, `wake` boolean NOT NULL DEFAULT true (`20261210102738_wait_wake`) | pings this device hands to a guest:
 the durable `pings` of `GET /v1/device/state` and the runner's own `subagent.finished`/`operation.finished` (05 §9); `sent_at` once the guest kept it (unsent rows are resent by reconcile), `delivered_at` once the guest journaled `ping.delivered`; `wake` false for the end of a child whose VM moved - only a ping with `wake` true may wake an idle main session (05 §9 "Wake");
 rows of sessions ended an hour ago are deleted (RUN-14) |

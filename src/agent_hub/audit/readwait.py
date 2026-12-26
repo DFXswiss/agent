@@ -38,7 +38,7 @@ and detail); a chained repeat row is the row the sweeper would have appended, wi
 `first_wait`; only their place in the chain is later, after rows of writers that committed meanwhile.
 
 Three write routes take the same way for their own audit row (migrations `20261221090500_audit_wait_writes`, ADR-1191
-V51, `20261221113000_audit_wait_head_read`, ADR-1778 section 9, and `20261226101626_org_unique_name`, ADR-2813):
+V51, `20261221113000_audit_wait_head_read`, ADR-1778 section 9, and `20261226183829_org_unique_name`, ADR-2813):
 `org.pull_overview` of `PUT /v1/orgs/{org}/pull-overview`, `github.head_read_installation` of
 `PUT /v1/github-identities/{id}/head-read-installation` and `org.unique_name` of `PUT /v1/orgs/{org}/unique-name`, whose
 lock is the row of the organization's current name, so its changes are in the order of their commits: the actions of
@@ -98,6 +98,12 @@ a session and a file attached to a prompt, the check widened in migration `20261
 same way: the row of a refused piece, and the row that names every accepted piece of an object in a window when the
 sweep that writes it finds the lock held (`agent_hub.audit.pieces.write_ended`). The commit of the object writes its own
 row in its transaction as before.
+
+So do the write log's first rows of the central admission of a VM start and of a placed test run's report and cancel
+(ADR-1191 V23 and V66; `WORK_START_ROUTES`: `POST /v1/device/work-start`, `POST /v1/device/run-placements/report` and
+`.../cancel`, the check widened in migration `20261226103900_audit_wait_work_start`); the routes write no audit row of
+their own (their records are `hub.work_start` and `hub.run_placement` with their history). Only the row waits here: a
+work start the hub judges still takes the lock for its judgement (`agent_hub.capacity.starts`, "Lock order").
 
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
 and since when.
@@ -180,6 +186,13 @@ PIECE_ROUTES = (
 )
 """The routes that take one sealed piece of an object, whose write log rows wait here (ADR-1191; `agent_hub.contexts`,
 `agent_hub.attachments`, migration `20261225094600_audit_wait_pieces`)."""
+WORK_START_ROUTES = (
+    ("POST", "/v1/device/work-start"),
+    ("POST", "/v1/device/run-placements/report"),
+    ("POST", "/v1/device/run-placements/cancel"),
+)
+"""The central admission of a VM start and the report and cancel of a placed test run, whose write log rows wait here
+(ADR-1191 V23 and V66; migration `20261226103900_audit_wait_work_start`)."""
 ROUTES = (
     ROUTE,
     HEAD_READ_ROUTE,
@@ -191,6 +204,7 @@ ROUTES = (
     *IMAGE_ROUTES,
     RELEASE_ROUTE,
     *PIECE_ROUTES,
+    *WORK_START_ROUTES,
 )
 """Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`
 and `TARGETED`; the routes of a placed CI check write none)."""

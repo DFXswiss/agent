@@ -22,7 +22,7 @@
   },
   "notes": {
     "columns": [
-      "every unique name an organization ever had (ADR-2813, migration 20261226101626_org_unique_name)"
+      "every unique name an organization ever had (ADR-2813, migration 20261226183829_org_unique_name)"
     ],
     "primary_key": [
       "a name belongs to one organization for ever"

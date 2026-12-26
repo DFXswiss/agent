@@ -53,7 +53,7 @@ FRAME = "org"
 MAX_NAMES = 20
 """How many different names one organization takes over time: names are never given back, so nobody hoards them."""
 FORM = re.compile(r"[a-z0-9][a-z0-9-]{0,38}[a-z0-9]")
-"""2 to 40 characters (the check of both columns, migration `20261226101626_org_unique_name`)."""
+"""2 to 40 characters (the check of both columns, migration `20261226183829_org_unique_name`)."""
 UUID_FORM = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 """A to Z only: `str.lower` would turn other characters into the form as well (the Kelvin sign into `k`)."""

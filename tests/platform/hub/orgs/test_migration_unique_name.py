@@ -1,4 +1,4 @@
-"""MIG-01 for migration 20261226101626_org_unique_name (ADR-2813): on a filled database it gives no organization a name
+"""MIG-01 for migration 20261226183829_org_unique_name (ADR-2813): on a filled database it gives no organization a name
 and changes no stored row, and the waiting audit rows of before stay; the previous hub code, which names neither
 table, still creates an organization."""
 
@@ -16,7 +16,7 @@ from agent_hub.db import migrate
 from agent_hub.db.migrate import load_migrations, run_migrate
 from tests.platform.hub.conftest import HubDatabase
 
-STEM = "20261226101626_org_unique_name"
+STEM = "20261226183829_org_unique_name"
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
 AT = datetime(2026, 12, 26, 10, 0, tzinfo=UTC)
 COLUMNS = (
