@@ -89,7 +89,7 @@ hub/coordinator,2026-12-25T19:56:04Z,324.162,2,fail,2027-01-01T20:00:00Z
 
 hub/core,2026-12-25T17:13:51Z,219.701,2,pass,
 
-hub/credentials,2026-12-25T08:26:19Z,84.409,2,pass,
+hub/credentials,2026-12-26T11:23:08Z,111.786,4,pass,
 
 hub/credentials: device login occupancy,2026-12-24T20:47:36Z,180.399,4,pass,
 
@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-25T17:40:23Z,101.158,2,pass,
+hub/crypto and db,2026-12-26T11:24:22Z,172.516,4,pass,
 
 hub/dates and events,2026-12-25T18:35:10Z,217.419,2,pass,
 
