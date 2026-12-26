@@ -87,7 +87,7 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 - No repository list of the hub narrows or widens the scope: `core_repos.json` and `hub.core_repo` are an inventory of what the hub reads and shows, never a grant.
 - The rights of a workgroup and of a person - who may order a merge (ADR-1433), which task acts on which pull request (ADR-1661) - are checked in the hub by the calling component before it asks; the provider is the last gate, for the organization, the installation, the repository and the operation.
 - A permission the installation does not grant at the operation's level is refused (`permission_missing`), never silently narrowed.
-- The ten operations are:
+- The operations are:
   - `pulls.read` (reader): metadata, contents, pull requests, checks, statuses, actions and issues at read, GraphQL queries without mutations.
     Issues at read serves the reconciliation's count of open issues (ADR-1137 section 3); GitHub refuses that count of a private repository without it, and the refusal nulls the whole repository of the answer.
     The reader App of ADR-1137 held it; the first catalogue of this operation left it out, so every private core repository read `forbidden` until #1820 restored it.

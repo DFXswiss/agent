@@ -236,6 +236,34 @@ def test_one_failure_never_stops_the_other_result(page: Page) -> None:
     assert posted(page) == [False, True]
 
 
+@pytest.mark.parametrize("change", ["head", "newer"])
+def test_a_result_that_is_no_longer_due_when_its_turn_comes_is_not_sent(page: Page, change: str) -> None:
+    """While the first status of a pass is written, the head moves, or a newer review of the second type passes and
+    another process of the hub writes it: the older failure is not sent after it."""
+
+    class Slow(Writer):
+        def status(self, result: Result, body: dict[str, str]) -> str:
+            if result.type == RELEASE and change == "head":
+                page.head(NEXT)
+            elif result.type == RELEASE:
+                page.desk.hub.clock.advance(MINUTE)
+                _task, newer = page.start(SECURITY)
+                page.result(newer, SECURITY)
+                page.desk.execute(
+                    "UPDATE hub.release_review_run SET posted_at = now() WHERE type = %s AND state = 'passed'", SECURITY
+                )
+            return super().status(result, body)
+
+    _task, release = page.start(RELEASE)
+    _task, security = page.start(SECURITY)
+    page.result(release)
+    page.result(security, SECURITY, findings=1)
+    writer = Slow(page)
+    assert run(page, writer) == {machine.DONE_WRITE: 1, record_status.SUPERSEDED: 1}
+    assert writer.sent == [(HEAD, CONTEXTS[RELEASE], PASS)]
+    assert record_status._WAITING == {}
+
+
 def test_a_repository_outside_the_scope_is_never_written(page: Page) -> None:
     writer = Writer(page)
     writer.reaches = False

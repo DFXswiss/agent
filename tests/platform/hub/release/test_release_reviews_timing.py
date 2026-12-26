@@ -131,7 +131,12 @@ def test_every_request_of_the_review_buttons_stays_below_100_ms(
             measured["POST tasks (replacing)" if replacing else "POST tasks"].append(timer.seen[-1])
 
     # the statement of the job `release.records`, which finds the results to write among the same reviews
-    params = {"types": list(record_status.CONTEXTS), "orgs": [str(page.desk.org)], "limit": record_status.LIMIT}
+    params = {
+        "types": list(record_status.CONTEXTS),
+        "orgs": [str(page.desk.org)],
+        "limit": record_status.LIMIT,
+        "task": None,
+    }
     passes: list[float] = []
     for _ in range(WARM + CALLS):
         begun = time.perf_counter()

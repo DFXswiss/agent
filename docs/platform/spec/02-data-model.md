@@ -1710,7 +1710,7 @@ The backup exports none of them: a restored hub projects its audit again.
     unique (`repo_id`, `number`, `head_sha`, `type`) WHERE `state` = `running` (`release_review_running`), index (`repo_id`, `number`, `type`, `created_at` DESC, `task_id` DESC)
   - Notes: a release or security review of a release pull request `staging` -> `main` a person started (hub migration `20261226105959_release_review_run`, `agent_hub.release.review_runs`, [pull request records](../pull-request-records.md), "How a release is recorded"); not `release_review`, the GitHub approval of a release approval.
     At most one of a type runs per head; its result is the release record of its main session, stored in the same transaction.
-    `posted_at` is when GitHub took the status with its result; the job `release.records` writes it (`agent_hub.release.record_status`).
+    `posted_at` is the time of the pass in which GitHub took the status with its result; the job `release.records` writes it (`agent_hub.release.record_status`).
     That a running review is unfinished is read from its task and never stored; `ended` when a person started another in its place.
     Never deleted (rule E-66), every update kept in `row_history`
 - Table: `release_update`

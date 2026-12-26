@@ -58,10 +58,13 @@ _DUE = (
     " WHERE f.repo_id = p.repo_id AND f.number = p.number AND f.type = k.type AND f.head_sha = p.head_sha"
     " AND f.state IN ('passed', 'failed') ORDER BY f.created_at DESC, f.task_id DESC LIMIT 1) v"
     " WHERE r.org_id = ANY(%(orgs)s::uuid[]) AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
-    " AND v.posted_at IS NULL ORDER BY r.full_name, p.number, k.type LIMIT %(limit)s"
+    " AND v.posted_at IS NULL AND (%(task)s::uuid IS NULL OR v.task_id = %(task)s)"
+    " ORDER BY r.full_name, p.number, k.type LIMIT %(limit)s"
 )
-"""The results to write (module docstring): the few open release pull requests (`core_pull_open_release`), and of each
-the reviews of a type, newest first (`release_review_run_pull`)."""
+"""The results to write (module docstring), all or the one of `task`: the few open release pull requests
+(`core_pull_open_release`), and of each the reviews of a type, newest first (`release_review_run_newest`)."""
+SUPERSEDED = "superseded"
+"""The outcome of a result that was due when the pass began and is not when its turn comes: nothing is sent."""
 _POSTED = "UPDATE hub.release_review_run SET posted_at = %s WHERE task_id = %s AND posted_at IS NULL"
 
 _WAITING: dict[UUID, tuple[int, datetime]] = {}
@@ -109,10 +112,20 @@ WRITER: list[Any] = [StatusWriter()]
 """The job's writer (tests set a double)."""
 
 
+def _due(pool: Any, writer: Any, task: UUID | None = None) -> list[Result]:
+    """The results to write now (`_DUE`), or the one of `task` while it still is one."""
+    params = {"types": list(CONTEXTS), "orgs": sorted(writer.organizations()), "limit": LIMIT, "task": task}
+    with transaction(pool) as connection:
+        return [Result(*row) for row in connection.execute(_DUE, params).fetchall()]
+
+
 def _sent(pool: Any, result: Result, writer: Any, origin: str, now: datetime) -> str:
-    """Write one status and keep that it is written; the outcome."""
+    """Write one status and keep that it is written; the outcome. The calls before it in the pass took their time, so
+    it is read again whether the result is still the newest of the present head."""
     if not writer.permits(result.org, result.repo):
         return writes.OUT_OF_SCOPE
+    if _due(pool, writer, result.task) != [result]:
+        return SUPERSEDED
     outcome = str(writer.status(result, result.body(origin)))
     if outcome == machine.DONE_WRITE:
         with transaction(pool) as connection:
@@ -124,9 +137,7 @@ def run_pass(pool: Any, now: datetime, writer: Any, origin: str) -> dict[str, in
     """One pass (module docstring); the count of each outcome."""
     if not (writer.available() and writer.known()):
         return {}
-    params = {"types": list(CONTEXTS), "orgs": sorted(writer.organizations()), "limit": LIMIT}
-    with transaction(pool) as connection:
-        due = [Result(*row) for row in connection.execute(_DUE, params).fetchall()]
+    due = _due(pool, writer)
     for gone in _WAITING.keys() - {result.task for result in due}:
         del _WAITING[gone]
     counted: dict[str, int] = {}
@@ -139,7 +150,7 @@ def run_pass(pool: Any, now: datetime, writer: Any, origin: str) -> dict[str, in
         except Exception:  # one result's failure is logged and never stops the others
             LOG.exception("release.records task=%s failed", result.task)
             outcome = "failed"
-        if outcome == machine.DONE_WRITE:
+        if outcome in (machine.DONE_WRITE, SUPERSEDED):
             _WAITING.pop(result.task, None)
         else:
             wait = min(RETRY_SECONDS * 2 ** min(tries, 10), RETRY_MAX_SECONDS)

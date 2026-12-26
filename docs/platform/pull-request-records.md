@@ -341,7 +341,9 @@ A release gate on GitHub cannot read the hub, so the hub writes the result of ea
 - The job writes the newest finished review of each type at the present head of every open release pull request of a coordinated repository.
   A result of an older head is written when the pull request returns to that head.
 - A status GitHub did not take is sent again, first after 30 seconds and then after growing waits of at most 15 minutes.
-  `posted_at` of the review says when GitHub took it, so a restart of the hub loses none.
+  `posted_at` of the review is the time of the pass in which GitHub took it, so a restart of the hub loses none.
+- Right before each status is sent the job reads again whether its review is still the newest of the present head; an older result is not sent.
+- A status belongs to the commit: another release pull request into the same base with exactly the same head finds the result there already.
 - DFX Agent's App writes it with the operation `status.release`, which writes these two statuses and nothing else ([ADR-1759](adr/1759-one-github-app-for-dfx-agent.md) section 3).
 
 What a gate that reads them has to do:
@@ -666,7 +668,7 @@ The details this concept left open, decided in its sense when the list was built
   Every request raises a counter of the row, and the mark compares that counter, not the request time, so a second request with the same time during a count stays open as well.
   A release pull request that is no longer open keeps its last count; the count holds nothing, and nothing reads it for a merge or a release.
   While the switch is off, nothing writes or reads the queue and no statement of any path changes.
-- A repository's own release gate keeps reading the release records people write by hand (section "What stays on GitHub").
+- A repository's own release gate keeps reading what it reads today: the release records people write by hand, or the statuses the hub writes (section "What stays on GitHub").
 
 ### After the merge
 
@@ -1470,7 +1472,7 @@ A document or test is named by its file and the count of its lines that match `r
   Replaced by: the hub's dispatch on the Review 1 record.
 - A review bot workflow writes, updates and deletes a marked sticky comment, and nothing reads it.
   Replaced by: the step summary of the run, as in DFXswiss/app; it can switch at any time, independent of this order.
-- A release gate reads release records people write by hand; it has no comment trigger, and a person starts it again.
+- A release gate reads the statuses the hub writes (section "How a release gate learns the result"); it has no comment trigger, and a person starts it again.
   It stays (section "What stays on GitHub").
 - The comment command `/agent-ci run` starts its heavy checks of `.agent/ci.json` through the CI controller.
   Replaced by: the start of checks as a platform action (section "Order of the work").
