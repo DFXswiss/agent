@@ -12,7 +12,16 @@ from uuid import UUID
 import pytest
 
 from agent_hub.monitoring import capacity
-from agent_hub.monitoring.rollup import NEVER, backfill_coarse, backfill_steps, bucket_start, coarse_start, roll_up
+from agent_hub.monitoring.rollup import (
+    NEVER,
+    NO_JIT,
+    OWN_PLANS,
+    backfill_coarse,
+    backfill_steps,
+    bucket_start,
+    coarse_start,
+    roll_up,
+)
 from agent_hub.workgroups import read as workgroups_read
 from tests.platform.hub.conftest import HubDatabase, switched_off
 from tests.platform.hub.monitoring.support import Watch, insert_sample
@@ -741,12 +750,20 @@ def rolled_to(watch: Watch, moment: datetime) -> None:
     watch.desk.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", moment)
 
 
+def _as_the_pass(connection: Any) -> None:
+    """The settings `roll_up` makes for its transaction before it runs a back-fill step: without JIT, whose compilation
+    takes longer than the statement, and with a plan for each statement's own values."""
+    connection.execute(NO_JIT)
+    connection.execute(OWN_PLANS)
+
+
 def back_fill(watch: Watch) -> int:
     """Run the back-fill until it is done; its steps."""
     steps = 0
     with watch.hub.pool.connection() as connection:
         while capacity.progress(connection)[1] != NEVER:
             with connection.transaction():
+                _as_the_pass(connection)
                 backfill_coarse(connection, watch.now())
             steps += 1
     return steps
@@ -758,6 +775,7 @@ def back_fill_steps(watch: Watch, limit: int | None = None) -> int:
     with watch.hub.pool.connection() as connection:
         while capacity.steps_progress(connection) != NEVER and (limit is None or steps < limit):
             with connection.transaction():
+                _as_the_pass(connection)
                 backfill_steps(connection, watch.now())
             steps += 1
     return steps

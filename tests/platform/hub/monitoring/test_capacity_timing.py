@@ -59,7 +59,8 @@ def test_the_free_capacity_of_50_devices_stays_below_100_ms_in_every_range(
     back_fill_steps(watch)
     rolled_to(watch, watch.now() - timedelta(minutes=10))
     with watch.hub.pool.connection() as connection, connection.transaction():
-        connection.execute(RAW, {"now": watch.now(), "ids": [device.id for device in devices]})
+        for device in devices:  # one device per statement, far below the statement budget, as `fill_history` writes
+            connection.execute(RAW, {"now": watch.now(), "ids": [device.id]})
     quiet(migrated_db, "hub.metric_sample", "hub.metric_rollup", "hub.metric_rollup_2h", "hub.device_capacity_step")
     for range_id in capacity.RANGES:
         # a warm request per range, which also builds the app's stack before the timer wraps it
