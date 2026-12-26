@@ -2908,10 +2908,9 @@ spread or not, and no list answers it (§4.11); so the number of the audit chain
 stand, depend on the moved tasks alone.
 A move is refused (`409`, `rank`) when the 1600 neighbours on each side of its gap stand packed, readable or not: a
 bound the hub accepts (ADR-906 §3).
-A gap
-without room, and a deadlock with a writer of a neighbour's row (also of a request of the fields route that names
-`rank` and no field of the hierarchy or the keys), are `409 conflict` with `detail.reason` `rank`; nothing
-moves.
+A gap without room, a moved task or a neighbour whose row another transaction holds when the move locks it, and a deadlock with a writer of a neighbour's row (also of a request of the fields route that names `rank` and no field of the hierarchy or the keys), are `409 conflict` with `detail.reason` `rank`; nothing moves.
+The hub locks those rows under the global audit lock without waiting (`FOR UPDATE NOWAIT`), because the holder it meets there is an insert that names the task and waits for the audit lock next, so a wait would be a deadlock.
+The web client sends such a move again by itself, at most twice with a growing pause (150 ms, then 300 ms), and then says the refusal in its own words (`work.dnd.refused.rank`); another client may send the same request again, since nothing was written.
 A change of the rank tells no watcher (ADR-906 §9: the field is not `notifies`).
 The task list orders by it with
 `order=rank` (ascending; its cursor `next_before` names the page's last task, never a rank, and the next page starts
@@ -7669,7 +7668,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Formal checks (runner): `repo` as `github.get_pull_request`, `list` `test-results`/`response-times`, `entry` 1–200 printable ASCII without a space at either end, title 1–120 chars single line, text 1–4000 chars, one target; class `ask`, also a subagent; the registration carries
     `task_capture` `{repo,list,entry}` in the clear with `task_id`, `number` or `new` `{task_id,meta_event}`: a new task ID and the task's `task.meta` sealed by the device, whose description ends with a line that names the entry;
     the hub refuses `params_invalid` without it or without exactly one target, `not_found` for a repository that is no listed and coordinated core repository of the organization and for a named target that is not open or not of the asking task's workgroup (a pull request by its responsible task),
-    and `denied` `limit_exceeded` a new assignment while 50 the asking task made have an open target; an entry with an open target is answered in every one of these cases but the first two
+    and `denied` `limit_exceeded` a new assignment while 50 of the newest 200 the asking task made have an open target; an entry with an open target is answered in every one of these cases but the first two
   - Dedupe fields: –
   - Window: –
   - Result: `{target, existing?}` – the hub's answer when it accepted (`capture`): while the entry's target is open that one (`existing` true, nothing written), else the one assigned; `target` `{kind: "task", task_id}` (`task_id` null for a task of a workgroup the task owner does not read) or `{kind: "pull", repo, number}`;
