@@ -517,8 +517,11 @@ def test_a_command_that_hangs_ends_with_every_process_it_started(
     assert done.returncode == 124
     pid = int(child.read_text())
     for _ in range(100):  # init takes the killed child over and ends it
-        stat_file = Path(f"/proc/{pid}/stat")
-        if not stat_file.exists() or stat_file.read_text().rsplit(")", 1)[1].split()[0] == "Z":
+        try:
+            state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        except (FileNotFoundError, ProcessLookupError):  # also when it goes while the file is read
+            return
+        if state == "Z":
             return
         time.sleep(0.05)
     pytest.fail("the child lives on")
