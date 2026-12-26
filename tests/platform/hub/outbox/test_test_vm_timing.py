@@ -143,7 +143,7 @@ def attempts(outbox: Outbox, migrated_db: HubDatabase) -> str:
     """`ATTEMPTS` ended attempts of one session and as many ended placements of its work VMs, all on the other device,
     quieted; the bulk inserts are the test's own SQL, reported with the test
     (`tests/platform/hub/statement_budget.py`). Answers that session: the probe of a sample this device pushes for it
-    finds none on this device in either table, its worst case."""
+    finds none in either table, the probe of one the other device pushes finds all of them."""
     other = outbox.scene.other_device
     task, crowd = outbox.session(other)
     with statement_budget.fixture_setup("attempts"):
@@ -160,29 +160,31 @@ def test_the_session_of_a_work_vm_sample_holds_the_bound_with_placed_runs(outbox
     device (`handlers_metrics.session_of_workvm`). Its common path keeps the statement from before, unchanged; only a
     sample that statement would refuse reads `hub.run_placement` and `hub.work_placement` as well (`PLACED_ON`; for a
     whole item `PLACED_MANY`, here with the 1000 sessions a metrics item may name at most). All are measured in turn,
-    `CALLS` x 20 times each, for a session with `ATTEMPTS` ended rows of each table on another device, the slowest of
-    each printed."""
+    `CALLS` x 20 times each, for a session with `ATTEMPTS` ended rows of each table on the other device: a miss as this
+    device asks, a hit as the other one asks. Each answers right, a hit its session once, and the slowest of each is
+    printed."""
     measured = attempts
-    # the common path keeps develop's one statement; a sample it would refuse also reads the placements (PLACED_ON),
-    # here for a session with 200,000 rows of each table on another device, the probe's worst case
+    here, there = outbox.device.id, outbox.scene.other_device.id
+    # the common path keeps develop's one statement; a sample it would refuse also reads the placements (PLACED_ON)
     assert handlers_metrics.SESSION_OF_WORKVM == SESSION_BEFORE
     many = [measured, *(str(uuid4()) for _ in range(999))]
-    slowest = {
-        "before (the common path, unchanged)": 0.0,
-        "the probe of placed runs, after a refusal": 0.0,
-        "the probe of an item's 1000 sessions, after a refusal": 0.0,
-    }
-    names = tuple(slowest)
+    one, item_wide = handlers_metrics.PLACED_ON, handlers_metrics.PLACED_MANY
+    calls: tuple[tuple[str, str, Any, list[tuple[Any, ...]] | None], ...] = (
+        ("before (the common path, unchanged)", SESSION_BEFORE, (measured,), None),
+        ("the probe of placements, a miss", one, {"session": measured, "device": here}, []),
+        ("the probe of placements, a hit", one, {"session": measured, "device": there}, [(1,)]),
+        ("the probe of an item's 1000 sessions, a miss", item_wide, {"sessions": many, "device": here}, []),
+        ("the probe of an item's 1000 sessions, a hit", item_wide, {"sessions": many, "device": there}, [(measured,)]),
+    )
+    slowest = {name: 0.0 for name, *_ in calls}
     with outbox.hub.pool.connection() as connection:
         for _ in range(CALLS * 20):
-            for name, query, params in (
-                (names[0], SESSION_BEFORE, (measured,)),
-                (names[1], handlers_metrics.PLACED_ON, {"session": measured, "device": outbox.device.id}),
-                (names[2], handlers_metrics.PLACED_MANY, {"sessions": many, "device": outbox.device.id}),
-            ):
+            for name, query, params, expected in calls:
                 begun = time.perf_counter()
-                connection.execute(query, params).fetchone()
+                rows = connection.execute(query, params).fetchall()
                 slowest[name] = max(slowest[name], time.perf_counter() - begun)
+                if expected is not None:
+                    assert [(str(row[0]) if query == item_wide else row[0],) for row in rows] == expected, name
             connection.rollback()
     shown = "; ".join(f"{name} slowest {seconds * 1000:.2f} ms" for name, seconds in slowest.items())
     print(f"ADR-1776 session_of_workvm (run_placement {ATTEMPTS}): {shown}")

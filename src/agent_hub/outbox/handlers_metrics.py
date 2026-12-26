@@ -270,12 +270,19 @@ SESSION_OF_WORKVM = (
     " FROM hub.session s WHERE s.id = %s"
 )
 """The session of a work VM sample with its workgroup, device and pull-request link (`session_of_workvm`)."""
-PLACED_ON = (
-    "SELECT 1 WHERE EXISTS (SELECT 1 FROM hub.run_placement WHERE session_id = %(session)s AND target = %(device)s)"
-    " OR EXISTS (SELECT 1 FROM hub.work_placement WHERE session_id = %(session)s AND target = %(device)s)"
+_PLACED = " OR ".join(
+    f"(SELECT p.session_id = {{0}} AND p.target = %(device)s FROM hub.{table} p"
+    " WHERE (p.session_id, p.target) >= ({0}, %(device)s) ORDER BY p.session_id, p.target LIMIT 1)"
+    for table in ("run_placement", "work_placement")
 )
+"""Whether a row of the session `{0}` on the device exists in either table: the first entry of the index over (session,
+target) from that pair on (`run_placement_session_target`, `work_placement_session`) is that pair or there is none, so
+each probe reads one entry, however many rows the session or the device has. `EXISTS` would not hold that: where the
+statistics call the pair common, the planner reads the table row by row for every session it asks for (measured with
+200,000 rows of one session in each table: 20 s for 1000 sessions)."""
+PLACED_ON = "SELECT 1 WHERE " + _PLACED.format("%(session)s::uuid")
 """Whether the hub placed a test run (ADR-1776) or a work VM (ML-18) of the session on the device, read only for a
-sample the first statement would refuse: the indexes `run_placement_session` and `work_placement_session` serve it."""
+sample the first statement would refuse (`_PLACED`)."""
 
 
 def session_of_workvm(item: ItemContext, session_id: str) -> None:
@@ -329,14 +336,10 @@ NEWEST_WORKVM = (
 """Per work VM the item samples (`Owners`): device and session of its newest stored sample (per ID a backward primary
 key probe with `LIMIT 1`), and the version (`xmin`) of its `metric_latest` row (by its primary key), which the claim of
 a work VM without a stored sample compares against (`LATEST`); one statement for at most 256 IDs (WORKVM-CAP)."""
-PLACED_MANY = (
-    "SELECT session_id FROM hub.run_placement WHERE session_id = ANY(%(sessions)s::uuid[]) AND target = %(device)s"
-    " UNION"
-    " SELECT session_id FROM hub.work_placement WHERE session_id = ANY(%(sessions)s::uuid[]) AND target = %(device)s"
-)
+PLACED_MANY = "SELECT e.id FROM unnest(%(sessions)s::uuid[]) AS e(id) WHERE " + _PLACED.format("e.id")
 """`PLACED_ON` for every session of the item's work VM samples the rule of `session_of_workvm` would refuse (`Owners`,
-ADR-1776, ML-18), each once: one read over the indexes `run_placement_session` and `work_placement_session` for at most
-1000 IDs, none when no session is refused."""
+ADR-1776, ML-18), each once: at most two index probes per session (`_PLACED`) for at most 1000 IDs, none when no session
+is refused."""
 
 
 @dataclass(frozen=True)
