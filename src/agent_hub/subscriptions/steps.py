@@ -94,19 +94,19 @@ the sample (for a read one, of the file's newest sample), as the write path does
 it did not see is the newest before. The backfill needs no lock either: it writes no sample, only rows from committed
 samples, which the not-older rule merges with the live ones. A deletion of samples does: a step that read them writes
 their steps after the deletion looked, so the deletion of an orphaned registration (`agent_hub.auth.jobs.USER_ROWS`)
-deletes the gap rows of the user's samples and locks the cursor row first. The pruning of old samples
-(`history.PRUNE_OWN`, `history.PRUNE_OPERATOR`, the job `subscriptions.prune_history`) instead keeps every sample of a
-record (of a device's token file) while it has a gap row: a sample more than the retention after the one before it
-leaves a gap whose steps the job writes from that older sample, which the pruning would otherwise delete first, and the
-job would then delete the gap row without those steps. A gap row the pruning does not see yet is of a sample not yet
-committed, which the pruning does not see either, so for it the sample before is still the newest (of a token file
-its device lists) and stays. The gap rows live seconds, so the pruning takes those samples with its next pass. A step of the job `subscriptions.fill_gaps`
+deletes the gap rows of the user's samples and locks the cursor row first. A step of the job `subscriptions.fill_gaps`
 holds its gap row from `GAP_NEXT_RECORD` to its commit and reads only the samples of that row's owner, so the deletion
 waits for a step on one of the user's samples and then sees its rows, and a later step skips the deleted rows. A step
 of the backfill holds the cursor row from `FILL_STATE` to its commit (the migration seeds the row, so it is always
 there): the deletion waits for at most the one step in progress and then sees its rows, and a later step skips the
 locked row and then finds none of the deleted samples. A finished backfill locks nothing (`FILL_STATE` reads only a row
-not `done`).
+not `done`). The pruning of old samples (`history.PRUNE_OWN`, `history.PRUNE_OPERATOR`, the job
+`subscriptions.prune_history`) keeps every sample of a record (of a device's token file) while it has a gap row: a
+sample more than the retention after the one before it leaves a gap whose steps the job writes from that older sample,
+which the pruning would otherwise delete first, and the job would then delete the gap row without those steps. A gap
+row the pruning does not see yet is of a sample not yet committed, which the pruning does not see either, so for it the
+sample before is still the newest (of a token file its device lists) and stays. The gap rows live seconds, so the
+pruning takes those samples with its next pass.
 """
 
 from __future__ import annotations

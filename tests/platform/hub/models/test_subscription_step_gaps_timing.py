@@ -67,6 +67,21 @@ def captured(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[tuple[str, float
     return found
 
 
+def _timed_pruning(keys: Keys, captured: dict[str, list[tuple[str, float]]]) -> str:
+    """One pass of the job subscriptions.prune_history a day after the clock, whose statements probe the gap tables
+    for every old sample (`history.PRUNE_OWN`, `history.PRUNE_OPERATOR`): the samples before the gaps of 90 days go.
+    Its line, starting with `OVER ` when a statement took 100 ms or more."""
+    captured["statements"].clear()
+    with transaction(keys.hub.pool) as connection:
+        removed = history.prune(connection, keys.hub.clock() + timedelta(days=1))
+    assert removed >= FILES * ROUNDS
+    ranked = sorted(captured["statements"], key=lambda item: -item[1])
+    text = f"STEP-GAP PRUNE: {removed} samples, statements {len(ranked)}, slowest" + "".join(
+        f" | {item[1] * 1000:.1f} ms {item[0][:70]}" for item in ranked[:2]
+    )
+    return f"OVER {text}" if ranked and ranked[0][1] >= BOUND else text
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
 def test_a_snapshot_of_ten_token_files_after_a_gap_and_each_job_step_answer_within_100_ms(
@@ -138,20 +153,8 @@ def test_a_snapshot_of_ten_token_files_after_a_gap_and_each_job_step_answer_with
                 lines.append(text)
                 if took >= BOUND or (ranked and ranked[0][1] >= BOUND):
                     over.append(text)
-    # the pruning of the job subscriptions.prune_history, whose statements probe the gap tables for every old sample
-    # (`history.PRUNE_OWN`, `history.PRUNE_OPERATOR`): a day later the samples before the gaps of 90 days go
-    captured["statements"].clear()
-    with transaction(keys.hub.pool) as connection:
-        removed = history.prune(connection, keys.hub.clock() + timedelta(days=1))
-    assert removed >= FILES * ROUNDS
-    ranked = sorted(captured["statements"], key=lambda item: -item[1])
-    text = (
-        f"STEP-GAP PRUNE: {removed} samples, statements {len(ranked)}, slowest"
-        + "".join(f" | {item[1] * 1000:.1f} ms {item[0][:70]}" for item in ranked[:2])
-    )
-    lines.append(text)
-    if ranked and ranked[0][1] >= BOUND:
-        over.append(text)
+    lines.append(_timed_pruning(keys, captured))
+    over += [text for text in lines[-1:] if text.startswith("OVER ")]
     print("".join(f"\n{text}" for text in lines))
     if not UNBOUNDED:
         assert over == [], over
