@@ -642,8 +642,7 @@ class Seeder:
         lap("ai value")
         self.value_usage(org, [member.id for member in members], counts)
         lap("ai value usage")
-        self.core_pulls(org, tasks[0], counts["core_pulls"], starts=(founder, counts["ci_starts"]))
-        self.pull_notes(org, tasks[0], counts["pull_notes"])
+        self.core_pulls(org, tasks[0], counts, founder)
         lap("core pulls")
         self.pull_overview(org, founder, counts["pull_overview"])
         lap("pull overview")
@@ -1880,13 +1879,14 @@ class Seeder:
                 rows,
             )
 
-    def core_pulls(self, org: Org, task: str, count: int, *, starts: tuple[Actor, int] | None = None) -> None:
-        """`count` pull requests of a core repository linked to the big task (TASK-GLANCE; the glance lists at most
-        100): every third one merged with its stages on `staging` (reached) and `main` (outstanding), the others open,
-        and after them the open release pull requests of the repository's flow, linked to no task, as the pull reader of
-        ADR-1137 and the job `glance.stages` write them - rows without content, inserted directly like the tasks
-        themselves. `starts` (the actor and the number) adds the starts of checks of its first pull request
-        (`ci_starts`)."""
+    def core_pulls(self, org: Org, task: str, counts: dict[str, int], founder: Actor) -> None:
+        """The pull requests of a core repository linked to the big task (`core_pulls` of `counts`; TASK-GLANCE, the
+        glance lists at most 100): every third one merged with its stages on `staging` (reached) and `main`
+        (outstanding), the others open, and after them the open release pull requests of the repository's flow, linked
+        to no task, as the pull reader of ADR-1137 and the job `glance.stages` write them - rows without content,
+        inserted directly like the tasks themselves. The first one has the starts of checks of the founder (`ci_starts`)
+        and the notes of the big task (`pull_notes`)."""
+        count = counts["core_pulls"]
         start = now() - timedelta(days=1)
         repo = str(uuid7())
         sha = "a" * 40
@@ -1949,8 +1949,8 @@ class Seeder:
                 " carrier_sha, checked_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 stages,
             )
-        if starts is not None:
-            self.ci_starts(org, *starts)
+        self.ci_starts(org, founder, counts["ci_starts"])
+        self.pull_notes(org, task, counts["pull_notes"])
 
     def ci_starts(self, org: Org, founder: Actor, count: int) -> None:
         """`count` starts of checks of the first pull request of `core_pulls` in the volume workgroup

@@ -505,12 +505,13 @@ class RegistrationRequest(Strict):
         misplaced = review_records.misplaced(self.type, self.local_check, self.records())
         if misplaced is not None:
             raise HubError("request_invalid", detail={"pointers": [misplaced]})
-        if self.task_capture is not None and (self.local_check != "passed" or self.type != TASK_CAPTURE):
-            raise HubError("request_invalid", detail={"pointers": ["/task_capture"]})
-        if self.pull_note is not None and (self.local_check != "passed" or self.type not in notes.TYPES):
-            raise HubError("request_invalid", detail={"pointers": ["/pull_note"]})
-        if self.pull_page is not None and (self.local_check != "passed" or self.type not in pullpage.TYPES):
-            raise HubError("request_invalid", detail={"pointers": ["/pull_page"]})
+        for name, given, types in (
+            ("task_capture", self.task_capture, {TASK_CAPTURE}),
+            ("pull_note", self.pull_note, notes.TYPES),
+            ("pull_page", self.pull_page, pullpage.TYPES),
+        ):
+            if given is not None and (self.local_check != "passed" or self.type not in types):
+                raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
         handed = (self.handover, self.boot_key, self.boot_sig)
         if any(part is not None for part in handed) and (None in handed or self.local_check != "passed"):
             raise HubError("request_invalid", detail={"pointers": ["/handover"]})
