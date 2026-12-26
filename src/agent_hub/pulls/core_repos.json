@@ -37,7 +37,7 @@
     },
     {
       "repo": "DFXswiss/packages",
-      "branches": ["develop", "main"],
+      "branches": ["develop", "staging", "main"],
       "heavy_suites": []
     },
     {
@@ -49,6 +49,18 @@
       "alias": "internal",
       "branches": ["main"],
       "heavy_suites": []
+    },
+    {
+      "repo": "21gifts/app",
+      "branches": ["develop", "main"],
+      "heavy_suites": [],
+      "when": "reached"
+    },
+    {
+      "repo": "21gifts/api",
+      "branches": ["develop", "main"],
+      "heavy_suites": [],
+      "when": "reached"
     }
   ]
 }

@@ -2,12 +2,13 @@
 
 Status: Accepted (2026-12-14; rule E-84 of the owner, the details decided by the coordinator of the task on the owner's order „eigenständig arbeiten und selber entscheiden“).
 Amends ADR-390, ADR-364, ADR-080, ADR-062, ADR-085, ADR-817, ADR-1010, ADR-059, ADR-538 and ADR-820 where they state a VM size as a rule (section "Amended decisions").
+Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) (2026-12-26, the owner's decision of intern#800, V1 and V2): D3 and D15: no class forbids overbooking the disk by the nominal size; what is really free decides on every class alike.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): D6 and D7: the cores of the session-VM pool and the golden, and the largest work VM, are the hub's `vm_size` and `workvm.max_size`; the device translates no former size setting any more - the device state's `decisions`, which the hub stores per device; the device holds no default of its own.
 
 - [KONZEPT](../KONZEPT.md): [E-84](../KONZEPT.md#e-84), [E-79](../KONZEPT.md#e-79), [E-78](../KONZEPT.md#e-78), [E-15](../KONZEPT.md#e-15), [Idee 46](../KONZEPT.md#k-idee-46), [A25](../KONZEPT.md#a-25)
 - Deviates from DESIGN.md: no
 - Summary: Every Lima VM the hub hands out has N packages of 1 CPU core and 2 GiB RAM, taken from the size table of its device class (sold class M6: N = 1, 2, 4, 8 or 12; operator's class M5: 1, 2, 4, 8 or 16); every request states the integer `cpus` (API, guest tools, CLI `--cpus`, web, `.agent/ci.json`, `agent-resources` declarations),
-  memory follows as 2048·N MiB (in class M6 the 12-core size gets all the RAM of the device's VM budget) and disk as 15·N GiB, given free with every core and never overbooked on a device of class M6.
+  memory follows as 2048·N MiB (in class M6 the 12-core size gets all the RAM of the device's VM budget) and disk as 15·N GiB, given free with every core.
   Any other input is refused with `vm_size_invalid` and one fixed sentence; the size names `standard`, `large`, `xlarge` and `session` remain only in stored history and in the translation of old device settings.
   The session VM takes the cores of its workgroup (`session_vm_cpus`, 4 for every existing workgroup); a price list of 0.072 USD per package and hour (with 10 % referral included) is added but not put in force.
   The one catalogue of the offered sizes is `contracts/vm/packages.json`, read by hub, runner, CLI, web and the public page; this pull request adds the public hub route `GET /v1/public/vm-offers` with the offers, their prices and the cost calculation, and a separate pull request builds the page, which sells autonomous agents in high numbers.
@@ -85,7 +86,9 @@ The one exception, in class M6 only: the 12-core size gets all the RAM of the de
 The owner's words: „wir sollten die regel ändern, wer 12 Kerne kauft bekommt allen RAM“.
 Reason: a customer who buys all the cores of a device gets the device, and RAM no other VM can use is not left idle; the sizes 1, 2, 4 and 8 keep 2 GiB per core, so the price of 0.072 USD per core and hour and the rest of the offer do not change.
 The disk follows from the cores, is never chosen on its own and has no price of its own.
-Disk is not overbooked on a device of class M6: the sum of the disks of the VMs such a device hands out must fit on the device (class M5: D15).
+What is really free decides on every class alike: the measured free disk less a fixed reserve holds what a new VM takes at its start.
+The sum of the nominal disks may exceed the device (the owner's decision of 2026-12-26, intern#800, V1 and V2, [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md)).
+Until then this decision forbade overbooking the disk on a device of class M6.
 A clone never has less disk than the base it is cloned from, because Lima can grow the disk of a clone but cannot shrink it (13-work-vm.md §2).
 The owner ordered on 2026-12-15: „eine bestehende Platte nie verkleinern (Grösse = max(vorhandene, verlangte))“.
 So the clone base of a work VM has the smallest disk of the device class's table, and each clone grows it to exactly the disk of its cores.
@@ -105,8 +108,7 @@ Why 15 GiB per package (measurements on the platform's Mac mini M6 on 2026-12-14
 - 20 GiB per package (240 GiB) would not fit.
 
 Consequence: a session VM, which had 20 GiB, now gets 15 GiB per core (4 cores = 60 GiB), and a work VM of 4 cores gets 60 GiB instead of 50, one of 8 cores 120 instead of 100, and the largest 180 instead of the 200 of the former `xlarge`.
-So the sum of the disks on a device grows, and fewer VMs may fit on a device than before.
-That is the owner's rule, not overbooking.
+So the sum of the nominal disks on a device grows; since 2026-12-26 it decides nothing (ADR-2928).
 
 Addendum of 2026-12-15 (task 01a27a11): the booking follows the real disk of the VM volume.
 The defect: after the runner update to 248559d9 every VM of guest 0.69.0 counted as unsupported, so every new session needed a new VM.
@@ -278,7 +280,7 @@ The input stays the same in every class: the number of cores N, a size of the cl
 
 - **Class M6** is everything D1 to D14 say: sizes 1, 2, 4, 8 and 12, 2 GiB RAM per core (the 12-core size gets all the RAM of the device's VM budget, D3), 15 GiB disk per core (15, 30, 60, 120, 180 GiB), 0.072 USD per package and hour.
   It is the only class sold to other teams and the only one on the public route and page, in the offers, the calculator and the price list.
-  It is to be sold without handing out more cores than a device has; that is decided, not built: the device admission counts RAM and disk, not cores, and this change leaves it as it is ("What stays open").
+  It is to be sold without handing out more cores than a device has; that is decided, not built: the device admission judges the free CPU, RAM and disk, not the sum of the cores handed out, and this change leaves it as it is ("What stays open").
 - **Class M5** is the operator's own devices: a MacBook Pro M5 Max with 18 cores and about 124 GiB for VMs, and two Mac Studio M5 Ultra with 36 cores each and about 232 and 488 GiB.
   Class M5 is never charged, never offered to another organization, has no customer price and is not on the public route or page.
 
@@ -320,7 +322,8 @@ Measurements on the live platform, 2026-12-14 about 09:10 UTC:
 - with 6 GiB per vCPU the Mac Studio with 512 GB would have held only about 81 vCPU, the one with 256 GB about 38.
 
 Rule: the change must not reduce how many VMs the operator's own devices hold at once.
-Therefore the disk-sum check of D3 (no disk overbooking) applies only to class M6; class M5 keeps today's runtime check of free disk.
+Therefore the disk-sum check of the first version of D3 applied only to class M6.
+Since 2026-12-26 no class has it: every device is judged by its really free CPU, RAM and disk (the owner's decision of intern#800, V1 and V2, ADR-2928).
 
 Consequences, stated plainly:
 
@@ -429,7 +432,8 @@ Not built, each a follow-up:
 - The table of class M5 was decided by the local session on the owner's behalf; the 48 GiB of its 16-core size is being verified (its disks follow the 15 GiB per core of the addendum of 2026-12-19), and the owner can change the table (D15).
 - A price by chip generation ([E-79](../KONZEPT.md#e-79) point 5): the package price is the same on every generation for now.
 - The check of a device's minimum hardware ([E-79](../KONZEPT.md#e-79) point 3).
-- Overbooking: not ordered (for the disk it is excluded by D3).
+- Overbooking of cores and RAM: not ordered.
+  The nominal disks may exceed the device since 2026-12-26 (D3).
 - The 15 GiB per package rest on the measurements of one device on 2026-12-14 (D3); the runner's implementation verifies them.
 - The pool sizes and the device cap are still device settings (D6, D7); they move to the hub with the work packages of [ADR-820](820-a-device-decides-nothing.md) (runner-logic-inventory WV-01, WV-02, MI-01, MI-06, VM-14).
 
@@ -504,6 +508,7 @@ The owner's order of 2026-12-19: no aggregate disk quota of the work VMs, the ru
 hub as measured, and the hub alone allocates (rule E-76).
 Production showed why: on the six M6 devices (APFS container 228.225 GiB) only 110.2 to 133.4 GiB were really free, while
 the booking of D3 (the volume less `HOST_DISK_RESERVE_GIB` less the nominal disks) promised 188 GiB.
+Points 2 and 3 are amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md): the free space with a reserve decides, and what the disks may still take decides nothing.
 
 1. D3 and its addendum of 2026-12-15 are replaced on every class: no `HOST_DISK_RESERVE_GIB`, no class exception of M5,
    no `WORKVM_DISK_QUOTA_GIB` and no APFS quota of the work volume.

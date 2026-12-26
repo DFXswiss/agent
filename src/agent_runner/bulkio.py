@@ -36,6 +36,17 @@ step to one waiting thread of its own choice instead, under one lock: never a th
 thread that waited the shortest gets the step (last in, first out), so after a burst a trickle of single steps keeps
 one thread busy and the others reach `IDLE_S` and end (review 1 of this change: with one shared queue a trickle kept
 a burst's threads alive). The threads of the process are measured and alarmed (`agent_runner.threads`).
+
+**Transfers never lengthen a pass of the loop** (`turn`, 2026-12-26). The loop runs everything that is ready in one
+pass, so with 30 transfers at once each pass did the work of 30, and a step of a session - a journal record takes
+about ten passes, the records of a VM one after the other - waited that long each time. In a load test with 128
+sessions and 30 tasks of 1 ms of work per pass a pass took 75 ms, and the journals took 7 records a second of the 27
+that came. So the pieces of all transfers share `PASS_BYTES` in every pass, first come, first served: a
+transfer waits for its own turn, everything else waits for that much bulk data at most, however many transfers run.
+Pieces that go out are cut to `TURN_BYTES`, the size in which streams come in: with pieces of 1 MiB out and 64 KiB in,
+one turn each, the files going into the guests left those coming out of them nearly nothing. What comes in arrives in
+pieces as small as the sender's socket buffer (8 KiB on macOS), so a `FileSink` takes a turn for `TURN_BYTES` at once
+and uses it up piece by piece.
 """
 
 from __future__ import annotations
@@ -47,11 +58,13 @@ import itertools
 import shutil
 import tempfile
 import threading
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from collections import deque
+from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Callable
 from concurrent.futures import Executor, Future
 from pathlib import Path
 from types import TracebackType
 from typing import Any, BinaryIO
+from weakref import WeakKeyDictionary
 
 from agent_runner import sealfile
 
@@ -60,6 +73,13 @@ PIECE_BYTES = 1024 * 1024
 IDLE_S = 30.0
 """A thread of the pool that had no step for this long ends; the next step that finds no idle thread starts one."""
 PREFIX = "bulk-io"
+TURN_BYTES = 64 * 1024
+"""Largest piece one turn hands on (`in_turn`): what one read of a stream brings (`httpcore`)."""
+PASS_BYTES = 8 * TURN_BYTES
+"""Bulk data of all transfers together the event loop takes in one pass at most (`turn`); a single piece larger than
+that goes in a pass of its own."""
+PIECE_COST = 8 * 1024
+"""What a piece counts at least: a small one costs the loop its steps as well."""
 
 _Item = tuple[Future[Any], Callable[..., Any], tuple[Any, ...], dict[str, Any]]
 
@@ -200,6 +220,65 @@ async def run[T](work: Callable[..., T], *args: Any, **keywords: Any) -> T:
     return await asyncio.get_running_loop().run_in_executor(pool(), functools.partial(work, *args, **keywords))
 
 
+class _Turns:
+    """The places of one event loop (`turn`)."""
+
+    def __init__(self) -> None:
+        self.waiting: deque[tuple[asyncio.Future[None], int]] = deque()
+        self.taken = 0
+        self.scheduled = False
+
+    def schedule(self, loop: asyncio.AbstractEventLoop) -> None:
+        if not self.scheduled:
+            self.scheduled = True
+            loop.call_soon(self.next_pass, loop)
+
+    def fits(self, cost: int) -> bool:
+        return self.taken == 0 or self.taken + cost <= PASS_BYTES
+
+    def next_pass(self, loop: asyncio.AbstractEventLoop) -> None:
+        self.scheduled, self.taken = False, 0
+        while self.waiting:
+            waiter, cost = self.waiting[0]
+            if not waiter.done():  # else cancelled while it waited
+                if not self.fits(cost):
+                    break
+                waiter.set_result(None)
+                self.taken += cost
+            self.waiting.popleft()
+        if self.taken:
+            self.schedule(loop)
+
+
+_turns: WeakKeyDictionary[asyncio.AbstractEventLoop, _Turns] = WeakKeyDictionary()
+
+
+async def turn(size: int) -> None:
+    """Wait until the event loop takes one more piece of a transfer, of `size` bytes, in this pass (module
+    docstring)."""
+    cost = max(size, PIECE_COST)
+    loop = asyncio.get_running_loop()
+    turns = _turns.get(loop)
+    if turns is None:
+        turns = _turns[loop] = _Turns()
+    if turns.waiting or not turns.fits(cost):
+        waiter: asyncio.Future[None] = loop.create_future()
+        turns.waiting.append((waiter, cost))
+        await waiter
+        return
+    turns.taken += cost
+    turns.schedule(loop)
+
+
+async def in_turn(data: AsyncIterable[bytes]) -> AsyncGenerator[bytes]:
+    """The content of `data` in pieces of at most `TURN_BYTES`, each handed on in its `turn`."""
+    async for piece in data:
+        for start in range(0, len(piece), TURN_BYTES):
+            part = piece[start : start + TURN_BYTES]
+            await turn(len(part))
+            yield part
+
+
 def _open_write(path: Path) -> BinaryIO:
     return sealfile.open_write(path)  # sealed below a task's scratch directory (`sealfile`, ADR-776 section 2b)
 
@@ -216,6 +295,7 @@ class FileSink:
         self.path = path
         self.file: BinaryIO | None = None
         self.buffer = bytearray()
+        self.allowed = 0  # bytes of its last turn not used up yet
 
     async def __aenter__(self) -> FileSink:
         self.file = await run(_open_write, self.path) if isinstance(self.path, Path) else self.path
@@ -234,7 +314,13 @@ class FileSink:
                 await run(file.close)
 
     async def write(self, data: bytes) -> None:
-        """Take a chunk; a full piece is written in the pool before the next chunk is taken."""
+        """Take a chunk within a `turn`; a full piece is written in the pool before the next chunk is taken."""
+        cost = max(len(data), PIECE_COST)
+        if self.allowed < cost:
+            size = max(cost, TURN_BYTES)
+            await turn(size)
+            self.allowed += size
+        self.allowed -= cost
         self.buffer += data
         if len(self.buffer) >= PIECE_BYTES:
             assert self.file is not None

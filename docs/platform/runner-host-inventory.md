@@ -107,6 +107,17 @@ It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) 
 | Host prerequisites | runbook runner-installation.md section 1 | Python 3.12, PostgreSQL binaries, Node.js with npm, the repository | removed; Lima stays, pinned |
 | Logs | `service.py`, `install/daemons.py` | `runner.out.log`, `runner.err.log`, `maintenance.log`, unbounded | launcher: one log of fixed size (L9) |
 
+The base state of the VMs (rule [E-96](KONZEPT.md#e-96), amendment of 2026-12-26) is what a device holds before a VM starts and keeps after it ended:
+
+| Boot image | Kept | Size on the device |
+|---|---|---|
+| Golden, for session VMs | one, a stopped instance in the runner's Lima home; an older one only while a VM still names it | at most 15 GiB (`images/golden.yaml` `disk`); the written size is not measured on its own yet |
+| Work image, for every other VM | one, the exported disk `/private/var/agent-workvm/images/<image>.img` | at most 15 GiB (`images/workvm.yaml` `disk`); 6 GiB written, measured on 2026-12-26 |
+
+So the boot images take at most 30 GiB, however many VMs ran.
+An image built before 2026-12-19 may be larger until the device builds the next one.
+macOS, Lima, today's runner and its update service are the rest of the base state; the measured run of [device-state.md](runbooks/device-state.md) states their size.
+
 The launchd limit key is a removed risk, not only a removed file entry.
 launchd.plist(5) documents that `NumberOfFiles` and `NumberOfProcesses` of `SoftResourceLimits` or `HardResourceLimits` in a system daemon also set `kern.maxfiles`, `kern.maxfilesperproc`, `kern.maxproc` and `kern.maxprocperuid` for the whole machine.
 The runner's plist carried `SoftResourceLimits.NumberOfFiles` since HOT-61, so by that reading every device installed since then may run with a machine-wide cap of open files for every process, root included.
@@ -239,6 +250,13 @@ Seen on the device of the stall, not installed by this repository; ADR-2020 O-20
 - Scripts of the operator.
 - Remote login (SSH) and the operating system itself (A25 point 4).
 
+Rule E-96, amendment of 2026-12-26, point 4 leaves none of these installed for good except the operating system; what each needs before it can go:
+
+- The metrics exporter and the log and metrics agent: 31 alert rules of `deploy/monitoring/alerting/agent-platform.yaml` read the runner's textfile through them, so the hub serves those figures first, from what each device already reports to it.
+- The Cloudflare client: the packet filter lets a work VM out through its tunnel alone (`workvm/firewall.py`), so it waits for O-2020-2.
+- Remote login and its tunnel: the release command reaches a device over SSH (`scripts/release/runner_update.py`), and it also sets up the update service that installs later releases without it, so they wait for the launcher and its updates (ML-08, ML-12) and for O-2020-3.
+- Screen sharing, printing, `cron`, a second PostgreSQL, a console session: nothing of this repository uses them.
+
 ## Placement of work on any device (E-78 point 6)
 
 Rule [E-78](KONZEPT.md#e-78) point 6 (2026-12-11, „Keine Arbeit hängt an einem Gerät“) says that sessions, work VMs, tests, CI checks and image builds run on any device.
@@ -340,7 +358,8 @@ State on 2026-12-24 (`develop` 0081b9a; ML-15 and the switches at `develop` 6be6
   - Title: Images are built in a build VM the hub orders and fetched by their digest (`vm/golden.py`, `workvm/image.py` leave the device)
   - State: the first part, the hub's side, merged (#2231, `develop` 7e9a1ad), behind the switch `central_images` (its environments in `src/agent_hub/features.json`); #2579 (merged, `develop` f0ca32c) shortens the audit-lock span of its place pass (ADR-1191, [F-PR2579](hub-call-inventory/F-PR2579.md))
   - Left, second part: the runner that carries out `vm.image_build`, the central executor that keeps the images (`central.images`) and the release step ([contracts/changes/ML-05.md](../../contracts/changes/ML-05.md)); not started
-  - Open: #2588 changed the environments of `central_images` and names as not met that the timing scenes of the twelve request paths that count the occupancy have not run, so the 100 ms bound of ADR-1191 is not measured with the switch on
+  - Open: the timing scenes of the twelve request paths that count the occupancy run in the heavy test runs of their directories (`docs/platform/test-results.csv` holds the last result of each run)
+  - Of these scenes, the hub call inventory names figures with `central_images` on only for `POST /v1/device/work-start` ([V23](hub-call-inventory/V23.md)); #2588, which changed the environments of the switch, named the scenes as not run
   - Depends on: ML-03; with ADR-538 section 4c and WP-02
   - Release first: yes
   - Owner: no

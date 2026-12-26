@@ -68,7 +68,7 @@ Release order of part 1, the hub alone:
 2. With the switch on, `agent_hub.scheduler.occupancy.counts` runs one statement more (`IMAGE_BUILDS`); with it off, none.
    All twelve request paths that count the occupancy have their own timing scenes with the switch off and on, listed in `contracts/changes/ML-05.md` and `tests/platform/hub/images/occupancy_switch.py`.
    The entries V2, V7, V17, V23, V25, V33, V42, V48, M54, M71 and M-PR2142 of `docs/platform/hub-call-inventory` name their scenes; `PUT /v1/tasks/{task}/placement` has no entry, and its scene asserts every call within 100 ms, as the other four new scenes do.
-   None of these scenes has run: the tests marked `timing` run only in the heavy suite platform-runner, which the owner decided is not started, so their values are not measured.
+   The scenes run in the heavy test runs of their directories (`tests/platform/heavy-suites.json`); `docs/platform/test-results.csv` holds the last result of each run, and figures of some scenes stand in V23 (switch off and on), V48 and M54 (switch off).
    The jobs that count it are no calls, as ADR-1191 section 3 says.
 3. Switch `central_images` on in one environment (one line of `features.json`).
    Check: the hub's log names no `images.loop` line while nothing is ordered.
@@ -197,7 +197,7 @@ it again; the state ends by itself when the VM is deleted or replaced.
 
 Activating a new golden marks the previous one `retired` at once.
 The daemon removes every retired golden that no VM
-references any more, except the previous one, at most every 10 minutes and never while an image build runs
+references any more, 10 to 20 minutes after it became unused and never while an image build runs
 (`vm.golden_removed` in the log; `doctor` warns `golden_disk unused` while some wait).
 `agent-runner image retire
 <version>` deletes one at once (refused while a VM references it, and `golden_current` for the ready one).
