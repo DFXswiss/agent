@@ -2866,6 +2866,7 @@
    "MAX_AGE": "time"
   },
   "src/agent_hub/release/parts.py": {
+   "CURSOR_MAX": "size",
    "limit": "page"
   },
   "src/agent_hub/release/review.py": {

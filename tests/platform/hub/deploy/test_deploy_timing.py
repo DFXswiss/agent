@@ -49,8 +49,9 @@ SELECT t.id, s, gen_random_uuid(), t.org_id, t.wg_id, 'proposal', repeat('a', 64
 FROM hub.deploy_target t, generate_series(1, %(own)s) s WHERE t.id = %(target)s;
 INSERT INTO hub.deploy_target (id, org_id, wg_id, device_sig, device_kem, reader_kem, ask, version, epoch, header_text,
   ct, sig, created_by, created_at, updated_by, updated_at, retired_by, retired_at)
-SELECT gen_random_uuid(), t.org_id, t.wg_id, t.device_sig, t.device_kem, t.reader_kem, '{}', 1, t.epoch, t.header_text,
-  t.ct, t.sig, t.created_by, %(now)s, t.updated_by, %(now)s, t.created_by, %(now)s
+SELECT overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid, t.org_id, t.wg_id, t.device_sig, t.device_kem,
+  t.reader_kem, '{}', 1, t.epoch, t.header_text, t.ct, t.sig, t.created_by, %(now)s, t.updated_by, %(now)s,
+  t.created_by, %(now)s
 FROM hub.deploy_target t, generate_series(1, %(listed)s) WHERE t.id = %(target)s;
 ANALYZE hub.deploy_target, hub.deploy_entry
 """
