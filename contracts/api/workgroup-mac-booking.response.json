@@ -125,7 +125,10 @@
                         "enum": [
                           "moved",
                           "released",
-                          "ended"
+                          "ended",
+                          "session_ended",
+                          "task_closed",
+                          "request_failed"
                         ]
                       },
                       {
@@ -177,7 +180,7 @@
     },
     "can_end": {
       "type": "boolean",
-      "description": "the live booking is active and its minimum period passed, so a member may end it now (false without one)"
+      "description": "the live booking is active and its minimum period passed, or it is a member's booking still waiting for its box (cancelled by the end), so a member may end it now (false without one)"
     },
     "agents": {
       "type": "array",

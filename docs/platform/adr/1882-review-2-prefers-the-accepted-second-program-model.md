@@ -679,7 +679,9 @@ The owner decision of 2026-12-24 in point 1 of "Design"; it had to be built befo
      A job that polls would only be later than the thread right after the answer, and the worker of the notifications would hold those up behind up to 401 checks.
 
 The condition for the switch is point 2 of "Built: the records are managed by ID" above, and a second one: the list must check no signature in the request any more in the two cases that "The checks are made before the first request, not stored" below names.
-Point 7 does that; the switch goes on in no staging or production environment before point 7 is in `develop`.
+Point 7 does that.
+The switch is on in staging and production since #2800 of 2026-12-26, before point 7: the owner lifted the second condition that day for this activation alone.
+The limit of 100 ms stays in force; until point 7 runs in such an environment, the list can still make the missing checks in its request there.
 Test run tr-08a29fa158fa (2026-12-24, commit dac6882a) measured points 5 and 6 with 422 records, three times: the end of a rotation at most 20.1 ms, the list at most 56.1 ms, its first call right after a restart included ([M73](../hub-call-inventory/M73.md)).
 Test run tr-097b6594947e (2026-12-25, commit 05893774) measured them three times also at the largest size, 4 MiB of ciphertext: a part at most 33.2 ms, the end 43.7 ms with its longest statement at 32.9 ms, and the list at most 59.5 ms.
 Test run tr-b34fbc2ef0f8 (2026-12-26, commit fdd9c6c7) measured point 7 with 422 records and no kept check, 60 requests per case: no signature check in any request, where develop made 401, and the list at most 70.7 ms, on develop 98.1 ms on the same machine ([M73](../hub-call-inventory/M73.md)).
