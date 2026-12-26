@@ -1474,6 +1474,14 @@
           "minimum": 1,
           "maximum": 1048576,
           "description": "the disk the VM reserved in GiB (ADR-477 section 7)"
+        },
+        "booking_id": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the workgroup's booking whose dedicated Mac the item measures (ADR-1106, contracts/changes/MAC-BOOKING-RUNTIME.md): only with vm_kind mac and names_booking, on an item metered towards a hub of billing api 4 or later; absent for a Mac of no booking and from an older runner. The hub starts a member's booking and covers an item by a booking's minimum period only for the item that names that booking"
+        },
+        "names_booking": {
+          "const": true,
+          "description": "true on every item of a dedicated Mac the runner metered towards a hub of billing api 4 or later (ADR-1106, contracts/changes/MAC-BOOKING-RUNTIME.md): the item names its booking in booking_id, and one without it belongs to no booking. Absent on an item metered before (an older runner, or one that read billing api 3), also when it is pushed later: the hub matches such an item by workgroup and device as before"
         }
       },
       "required": [

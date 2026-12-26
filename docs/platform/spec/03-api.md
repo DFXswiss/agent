@@ -90,6 +90,8 @@ places and their reasons are listed there.
     How many rows wait and since when, `GET /v1/orgs/{org}/audit/verify` answers in `reads_waiting`.
 - Topic: Write audit
   - Rule: Every `POST`/`PUT`/`PATCH`/`DELETE` that reached its route leaves a committed audit row: the route's own, else `request.write` (generic routes, unchanged repeats); a refusal without an own refusal row gets `request.refused` in a transaction of its own, after the rollback; refusals before a principal is known and `429` are not audited per request (ADR-063 §1).
+    The accepted pieces of an object (`.../chunks/{index}`) are one `request.write` per window that names the object, how many pieces, which positions and which came again; the commit writes it, else a sweep after 300 s, and until then the positions are committed in `audit_piece_window`.
+    A refused piece is a row of its own with the object and its position (`piece`; ADR-063 §1, amendment of 2026-12-25).
 - Topic: Rate limits
   - Rule: Anonymous endpoints: 30/min per source (an IPv4 address or an IPv6 /64 network; also the key of the failed-signature limit and of the recovery limit); recovery as in `04-crypto.md` §5.5;
     password login, passphrase unlock and a proof ceremony with `ke1` (ADR-563 §3.6) like the recovery: 5 per hour per source and 20 per day per handle or credential, every `begin` counting and a successful `finish` returning its count (an OPAQUE registration `begin` evaluates a fresh record's OPRF key, never an existing one's, and is no guessing oracle, `04-crypto.md` §4.17);
@@ -771,12 +773,14 @@ The platform never writes an allowed-signers list: a retired key's line is remov
 - Endpoint: `GET /v1/workgroups/{wg}/mac-booking` / `POST …/mac-booking` / `PUT …/mac-booking/holder` / `POST …/mac-booking/end` **(ADR-1106, only while the switch `mac_booking` is on)**
   - Right: wg:read / wg:write / wg:write / wg:write
   - Request → Response: → `{booking, can_end, agents, hours, mac_hour_micro_usd, minimum_charge_micro_usd}` / `{session_id, hours}` → the same / `{booking_id, session_id}` → the same / `{booking_id}` → `{booking}`.
-    `can_end` is true while the booking is active and its minimum period passed (the client computes nothing).
+    `can_end` is true while the booking is active and its minimum period passed, or while a member's booking still waits for its box (the client computes nothing).
     `booking` is the workgroup's live booking of a dedicated Mac (`hub.mac_booking`: `state`, `device_id`, `booked_by`, `minimum_hours`, `created_at`, `started_at`, `minimum_until`, `ends_at`, `ended_at`, `ended_by`, `minimum_charged`, and `holders` with `assigned_by`: the newest 100, oldest first, and `holders_truncated` true when older ones exist), `null` without one.
     `agents` are the live sessions of the workgroup with `takes_mac` (newest first, at most 200), `hours` the hours a member books (24 to 168), and the prices those of the list in force (null without one); read audit `read.workgroup.mac_booking`.
     A member books the Mac for a live session of the workgroup (`400 request_invalid` at `/session_id` otherwise; `409 conflict` with `exists` while a booking lives, `no_mac` when the session's device carries no booking); audit `mac_booking.book {booking_id, session_id, hours}`.
     A member gives the live booking's Mac to another session of the workgroup (`404` for another booking ID; `409 conflict` with `other_device` for a session on another device, `booking_pending` while the booking waits for the `mac.request` that created it); audit `mac_booking.assign {booking_id, session_id}`, also when the session already holds it.
-    The end is a member's, only for the live booking of the workgroup (`404` for any other ID), never on an archived workgroup (`403`), and only once the minimum period passed (`409 conflict`, `detail.reason` `minimum_not_passed`); audit `mac_booking.end {booking_id, minimum_until}`
+    The end is a member's, only for the live booking of the workgroup (`404` for any other ID), never on an archived workgroup (`403`), and only once the minimum period passed (`409 conflict`, `detail.reason` `minimum_not_passed`).
+    A member's booking that still waits for its box is cancelled at once (`state` `void`, `ended_by`, nothing charged); one pending on the `mac.request` that created it is `409 conflict` with `booking_pending`.
+    Audit `mac_booking.end {booking_id, minimum_until, cancelled}`.
 - Endpoint: `POST /v1/workgroups/{wg}/vms/{vm}/switch`
   - Right: wg:read + org:admin
   - Request → Response: `{}` → `{vm_id,device_id,golden_version,requested,requested_at|null,upgrade|null}`: a member with administration rights asks the device to switch the workgroup VM to the newest golden now (`404 not_found`: no live VM of the workgroup; `403 forbidden` without `org:admin`);
@@ -927,7 +931,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
 
 - Endpoint: `POST /v1/tasks`
   - Right: wg:write
-  - Request → Response: `{task_id,wg_id,events:[task.meta,prompt],placement?:{device_id,vm_id?}|"automatic",github_identity?,model_id?}` → `{task,session:{session_id,state,device_id,estimate_ms},events:[…]}`;
+  - Request → Response: `{task_id,wg_id,events:[task.meta,prompt],placement?:{device_id,vm_id?}|"automatic",github_identity?,model_id?}` → `{task,session:{session_id,state,device_id,estimate_ms},events:[…]}`, the session waiting (`requested`, `device_id` and `estimate_ms` null) until the scheduler's worker places it right after the answer (§4.6.1, ADR-2431 decision 9 as amended);
     `model_id` (KONZEPT E-65, ADR-641 §1): the task's model, stored as `task.model_id` (also for a captured task, for its first start), a model the catalog allows for some access kind (`400 params_invalid` at `/model_id`; null is no model ID: `400 request_invalid`;
     a device without the feature `task.model` refuses nothing: the task's sessions go only to a device that announced it, else it waits `device_outdated`, §4.6.2, ADR-641 §2 as amended 2026-12-12), and a repetition names the same (`409 id_conflict`);
     without it the owner's default applies - else, while the feature `task_handling` is on, the organization's role model of the task's handling (§4.15a, ADR-1012 §4), and a repetition without `model_id` matches that stored role model; the task is always created – without a device it waits `scheduling` with a reason of §4.6.2 (ADR-075 §7; `409 no_device` is no longer answered).
@@ -1050,7 +1054,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Request → Response: `{ct}` (one sealed chunk of a file attached to a prompt, 29 B – 1 MiB + 28 B, `04-crypto.md` §4.14; index 0–31; the body may use the 4 MiB batch limit) → `{replayed}` (ADR-109 §3): the first chunk creates the object (`uploading`) for the workgroup and the caller, another workgroup or user under the same ID is `409 id_conflict`;
     identical bytes again `replayed: true`, other bytes at a stored index or a new chunk after the commit `409 id_conflict`.
     Quota (`413 quota_exceeded`, `detail.quota {scope:"org",limit,used}`): `AGENT_HUB_ATTACHMENT_ORG_BYTES` for every attachment of the organisation (serialised per organisation); the index bound and the chunk size keep one object within the sealed size of a 32 MiB file.
-    Audit: the generic `request.write` (ADR-063 §1)
+    Audit: one `request.write` that names every accepted position of the upload, a `request.refused` with its position per refused chunk (ADR-063 §1, amendment of 2026-12-25)
 - Endpoint: `POST /v1/workgroups/{wg}/attachments/{object}/commit` **(new, ATT-01)**
   - Right: task:write
   - Request → Response: `{chunks,size,digest}` → `{completed_at,replayed}`: the caller's upload of the workgroup (`404 not_found` for another workgroup or none, `403 forbidden` for another uploader) becomes `complete` when `chunks` is the number of stored chunks with the indexes `0..chunks-1`,
@@ -1520,9 +1524,13 @@ records carry a ref (`operation` or `session`; none for `needs_decision/merge`, 
    own `CK` for the device in one `POST /v1/orgs/{org}/log` batch (admins only – in a private org the single member is the admin – and only if the org has platform access, ADR-026).
    If no candidate exists or the user is no admin, the task is created anyway and waits (`no_device` / `platform_access_required`, §4.6.2) with the follow-up in the task view.
 2. Browser: `POST /v1/tasks` with `task.meta` (title derived per `06-web.md` §4.2) and `prompt` events.
-3. Hub (one transaction): checks, stores events, creates `task(scheduling)` and `session(requested)`, runs the
-   scheduler, sets `session.device_id`, `estimate_ms`, task `starting`, writes audit; after commit: NOTIFY,
-   WebSocket hint `session.start` to the device, SSE frames to browsers.
+3. Hub, request (one transaction): checks, stores events, creates `task(scheduling)` and `session(requested)`
+   waiting without a device (`scheduler.core.AFTER_ANSWER`), records `sessions.waiting {wg_id}`, writes audit and
+   answers the session as waiting (`device_id` and `estimate_ms` null); after commit: NOTIFY, SSE frames to browsers.
+   Hub, scheduler worker right after the answer (ADR-2431 decision 9 as amended): places the waiting session in a
+   transaction of its own, sets `session.device_id`, `estimate_ms`, task `starting` (or the reason it waits, §4.6.2),
+   writes audit; after commit: WebSocket hint `session.start` to the device, SSE frames to browsers.
+   When the hub process ends before the worker ran, the job `scheduler.reschedule` places it within 15 s.
 4. Runner: reconciles (`GET /v1/device/state`), starts the session (`05-runner.md` §6), pushes transitions.
 5. Acceptance metric: `first_working_at − task.created_at` (both hub clock; `first_working_at` = hub receive
    time of the `working` transition) **< 10 s** (`07-testing.md` §5.3).
@@ -1906,7 +1914,9 @@ The prompt is routed to the main session.
 Main session `idle` → device delivers it; `suspended` → device
 resumes (`claude --resume`) then delivers (when the session's VM is gone, the runner restores it from its newest
 checkpoint on another VM first); `stopping`/`stopped`/`failed`, or a closed task (reopened) → the hub creates a new
-main session (depth 0, same task) on the scheduler's device, **on any device of the workgroup** - except while a move
+main session (depth 0, same task) waiting, and the scheduler's worker places it right after the answer (ADR-2431
+decision 9 as amended; only a follow-up within `MOVE_COOLDOWN` after the end of a session a move released keeps its
+placement on the move's target in the request, ADR-631 §4), **on any device of the workgroup** - except while a move
 releases the session: its mark is open, or it is `stopping` with
 `device_short` and no person asked to stop it (`session.control` `stop`).
 Then the prompt is
@@ -3937,7 +3947,7 @@ row a reader does not see.
   - Also in the response since ADR-063 §6: `proof` and `anchor` (see the notes below).
   - Also in the response since the ADR-063 §3 amendment of 2026-12-18: `reads_waiting {waiting, more, oldest_at}`, the first rows of reads that are committed in `hub.audit_read_wait` but not yet in the chain (`agent_hub.audit.readwait.status`); they are no part of `head`, `unverified` or `state` until appended.
     Since the amendment of 2026-12-19 the count includes the read log's `audit.repeat` rows that wait there.
-    Since ADR-1191 V51 it also includes the waiting audit rows of `PUT /v1/orgs/{org}/pull-overview` (its `org.pull_overview` and its write log's `request.write` and `request.refused`), the one write route whose rows wait there.
+    Since ADR-1191 V51 it also includes the waiting audit rows of `PUT /v1/orgs/{org}/pull-overview` (its `org.pull_overview` and its write log's `request.write` and `request.refused`), and since the ADR-063 amendment of 2026-12-25 those of the write log for the pieces of a checkpoint and of an attachment (`readwait.PIECE_ROUTES`); no other write route's rows wait there.
     `waiting` is counted up to 10,000 (`readwait.STATUS_LIMIT`) and `more` is true when more wait, so the statement reads at most 10,001 waiting rows however many wait; `oldest_at` is the `at` of the oldest of them: a read's time, or for a repeat row the end of its window.
     Like `head`, `reads_waiting` covers the whole chain of the hub, the reads of every organization: a count and a time, no row and no organization of another.
   - Notes: the answer reads what the hub job `audit.verify` verified and stored (`hub.audit_verify`, ADR-1191 §4, `agent_hub.audit.verification`) and recomputes no hash, so it holds 100 ms at any length of the chain.
@@ -5588,7 +5598,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     a log stored before is read with `GET /v1/tasks/{task}/logs/{object}`); the body may use the 4 MiB batch limit) → `{replayed}`.
     A context's session must be a main session (`400 request_invalid` at `/session_id`) that runs or ran on the calling device in a workgroup it is assigned to (`403 forbidden`); the first chunk creates the object (`uploading`) for that session and device, another session or device under the same ID is `409 id_conflict`;
     identical bytes again `replayed: true`, other bytes at a stored index or a new chunk after the commit `409 id_conflict`.
-    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused`
+    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused` with the chunk's position (`piece`).
+    Every other refusal is audited as `request.refused` with that position, and the accepted chunks as one `request.write` that names their positions (ADR-063 §1, amendment of 2026-12-25)
 - Endpoint: `POST /v1/device/contexts/{object}/commit`
   - Right: device:session
   - Request → Response: `{manifest,sig}` → `{completed_at,replayed}`: only the author device of an assigned workgroup (`403`); the manifest (`04-crypto.md` §4.11) names exactly the object's IDs and an epoch of the workgroup (`400 request_invalid` at the field), its signature verifies with the device key (`401 signature_invalid`),
@@ -5601,7 +5612,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     a chunk of such an upload begun before is `409 id_conflict` and its commit `400 request_invalid` at `/kind`; ADR-080 and ADR-631, addenda of 2026-12-12; a log stored before is read with `GET /v1/tasks/{task}/logs/{object}`); the body may use the 4 MiB batch limit) → `{replayed}`.
     A context's session must be a main session (`400 request_invalid` at `/session_id`) that runs or ran on the calling device in a workgroup it is assigned to (`403 forbidden`); the first chunk creates the object (`uploading`) for that session and device, another session or device under the same ID is `409 id_conflict`;
     identical bytes again `replayed: true`, other bytes at a stored index or a new chunk after the commit `409 id_conflict`.
-    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused`
+    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused` with the chunk's position (`piece`).
+    Every other refusal is audited as `request.refused` with that position, and the accepted chunks as one `request.write` that names their positions (ADR-063 §1, amendment of 2026-12-25)
 - Endpoint: `POST /v1/device/contexts/{object}/commit`
   - Right: device:session
   - Request → Response: `{manifest,sig}` → `{completed_at,replayed}`: only the author device of an assigned workgroup (`403`); the manifest (`04-crypto.md` §4.11) names exactly the object's IDs and an epoch of the workgroup (`400 request_invalid` at the field), its signature verifies with the device key (`401 signature_invalid`),
@@ -6307,7 +6319,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - Body: `{wrap}`
   - Effect: as `POST /v1/device/wraps`
 - `item_kind`: `runtime`
-  - Body: `{session_id,vm_id,vm_kind:"session"|"work"|"ci"|"mac",size,from,to,runtime_ms,triggered_by?,cpus?,memory_mib?,disk_gib?}`
+  - Body: `{session_id,vm_id,vm_kind:"session"|"work"|"ci"|"mac",size,from,to,runtime_ms,triggered_by?,cpus?,memory_mib?,disk_gib?,booking_id?}` (`booking_id`: only on an item of a dedicated Mac held for a workgroup's booking, from `billing.api` 4, ADR-1106)
   - Effect: runtime charge of a platform device (`12-billing.md` §4); `triggered_by` (KOR-46): the person of the consumption, null when unknown; from `billing.api` 2 every device sends it and `reservation_counter` records the reserved capacity (`cpus`, `memory_mib`, `disk_gib` of the VM) for the USD equivalent at the market price of its time (ADR-477 §7);
     at most one hour per item: `to - from` ≤ 1 h (the runner sends a longer gap in pieces), a longer interval is refused `request_invalid` (ADR-1010 §4: it bounds the hour rows of `hub.cost_hour` one item writes)
 - `item_kind`: `operator_quota`
@@ -6889,6 +6901,7 @@ expired → `duplicate`; H6 accept: take the slot with `expires_at = now + windo
 stored as `rejected` without H2–H6 (still audited).
 Every outcome writes `operation` + transition + audit.
 Mac booking (ADR-1106, only while the switch `mac_booking` is on and the device announced `mac.booking`): a `mac.request` that passed names `mac_booking:{duration_minutes?}` in plaintext; an accepted one of a workgroup whose booked box is in another device's stock, or whose booking is `pending` on the `mac.request` that created it, is `rejected` with `workvm_unavailable` (asked again).
+Such a refusal names its reason `mac_booking_refused` (`elsewhere` or `pending`) to a device that announced `mac.refusal`, not on a repetition (contracts/changes/MAC-BOOKING-REFUSED.md).
 Otherwise the accepted `mac.request` books the workgroup's Mac or takes it for the session and the answer names `mac_booking:{booking_id,ends_at,minimum_hours,holder_seq}` (`holder_seq`: the number of this hold); an accepted `mac.release` of the holder names `mac_booking:{booking_id}`; a repetition answers the same order.
 H4c, the pull request and the workflow file of a workflow dispatch (ADR-1259 section 3, rule E-76): a `github.workflow_dispatch` that passed names `dispatch_pull:{epoch,tags,workflow?}`, sent only to a hub with `limits.api` 4.
 It holds the workgroup's current epoch, the link tags (`crypto.pr_link_tag`, as `POST /v1/device/pr-links` registers them) of the open pull requests whose head is its branch in the repository itself, at most 20, and the fact `workflow` (whether the workflow file on the head is one the default branch held as its own state: `same`, `changed`, `new`; absent without a pull request).
