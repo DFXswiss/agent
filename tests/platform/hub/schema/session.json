@@ -82,6 +82,8 @@
   ],
   "indexes": [
     "(vm_id) WHERE ((state = 'suspended'::text) AND (vm_id IS NOT NULL))",
+    "(wg_id, device_id) WHERE ((vm_id IS NULL) AND (device_id IS NOT NULL) AND (state = ANY (ARRAY['requested'::text, 'vm_assigning'::text])))",
+    "(join_vm_id, ended_at) WHERE ((state = 'failed'::text) AND (join_vm_id IS NOT NULL))",
     "(wg_id, created_at DESC, id DESC)",
     "(wg_id, active_at DESC, id DESC) WHERE (ended_at IS NULL)",
     "(wg_id, ended_at) WHERE (ended_at IS NOT NULL)",

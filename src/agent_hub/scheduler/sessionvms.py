@@ -86,9 +86,9 @@ STATEMENT = (
     # the programs of the suspended ones, which come back to it (`session_vm_suspended`)
     " 'suspended', (SELECT jsonb_agg(DISTINCT " + program_sql("s") + ") FROM hub.session s"
     " WHERE s.vm_id = v.id AND s.vm_id IS NOT NULL AND s.state = 'suspended'),"
-    # a refusal of a session named for the VM (`session_capacity_refused`)
-    " 'refused', EXISTS (SELECT 1 FROM hub.session r WHERE r.device_id = v.device_id AND r.state = 'failed'"
-    " AND r.state_reason = 'capacity_exhausted' AND r.ended_at > %(refused)s AND r.join_vm_id = v.id))"
+    # a refusal of a session named for the VM (`session_join_failed`; `OFFSET 0` keeps it one probe per VM)
+    " 'refused', EXISTS (SELECT 1 FROM hub.session r WHERE r.join_vm_id = v.id AND r.join_vm_id IS NOT NULL"
+    " AND r.state = 'failed' AND r.ended_at > %(refused)s AND r.state_reason = 'capacity_exhausted' OFFSET 0))"
     " FROM hub.vm v JOIN hub.wg w ON w.id = v.wg_id LEFT JOIN hub.wg_vm_policy p ON p.wg_id = v.wg_id"
     " LEFT JOIN hub.metric_latest l ON l.entity_kind = 'vm' AND l.entity_id = v.id AND l.ts > %(fresh)s"
     " WHERE v.wg_id = %(wg)s AND v.state <> 'deleted' AND (%(device)s::uuid IS NULL OR v.device_id = %(device)s::uuid)"
@@ -96,14 +96,14 @@ STATEMENT = (
     " UNION ALL SELECT s.device_id::text, NULL, jsonb_build_object('join', s.join_vm_id, 'program', "
     + program_sql("s")
     + ") FROM hub.session s WHERE s.device_id IS NOT NULL AND s.wg_id = %(wg)s AND s.vm_id IS NULL"
-    f" AND s.state IN ({_OCCUPYING}) AND (%(device)s::uuid IS NULL OR s.device_id = %(device)s::uuid)"
-    " AND (s.join_vm_id IS NOT NULL OR s.state IN ('requested', 'vm_assigning')"
-    " AND coalesce(s.placed_at, s.created_at) > %(await)s)"
+    " AND s.state IN ('requested', 'vm_assigning') AND (%(device)s::uuid IS NULL OR s.device_id = %(device)s::uuid)"
+    " AND (s.join_vm_id IS NOT NULL OR coalesce(s.placed_at, s.created_at) > %(await)s)"
 )
 """The session VMs of a workgroup with what is known of each, and its sessions that have a device and no VM yet, in one
 statement - of every device, or of one (`device`): the VMs by `vm_wg`, their sessions by `session_vm_occupying` and
-`session_vm_suspended`, the samples by the primary key of `metric_latest`, the pending sessions by
-`session_device_pending`, which holds only sessions of that kind."""
+`session_vm_suspended`, the samples by the primary key of `metric_latest`, the refusals by `session_join_failed`, the
+pending sessions by `session_vm_pending`. The runner names a session's VM with its transition to `vm_ready`, so only a
+session before that state has none."""
 
 
 @dataclass(frozen=True)
