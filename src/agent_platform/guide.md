@@ -1595,9 +1595,9 @@ the first browser tool; ADR-085).
 `browser list` gives the browser sessions (`browser_id` `br-…`, `state`
 `starting|open|restarted|closed`, `implicit`, `url`, `actions`, `opened_at`, `closed_at`, `reason`, `workvm_id`).
 `browser show` gives the record of every action (`seq`, `at`, `tool`, `action`, `target`, `text` – `"••••"` for
-a password –, `url`, `title`, `ok`, `error`, `notice`) as text: the record holds no pictures, the hub stores none
-(ADR-085 amendment of 2026-12-12; an older entry is shown without its picture fields); `--limit N` keeps
-the newest N. `browser frames --output DIR` watches the session's open browser live (the newest open one, or
+a password and for a typing that did not succeed –, `url`, `title`, `ok`, `error`, `notice`) as text: the record
+holds no pictures, the hub stores none (ADR-085 amendment of 2026-12-12; an older entry is shown without
+its picture fields); `--limit N` keeps the newest N. `browser frames --output DIR` watches the session's open browser live (the newest open one, or
 `--browser`) for `--seconds` (default 60, at most 3600) or until Ctrl-C at `--kbps` (100-10000, default 1000), and
 writes each new picture as `live-<seq>.jpg`; pictures come only while someone watches and only when the page changes.
 `ended` says why it stopped (`deadline`, `interrupted`, `stream_closed`); `no_open_browser` means there is nothing to
