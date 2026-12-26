@@ -15,6 +15,7 @@ names its former size (`standard`, `large`, `xlarge`). Who bears the interval:
 
 Each VM names its capacity (cpus, memory, disk of its row) for the USD equivalent (ADR-477 section 7).
 
+A VM the hub placed on another device (ML-18, `workvm.placed_source`) is metered there, where it runs, never here.
 A stopped VM (paused session) is not running and costs nothing. A login VM (KOR-73, ADR-100 section 3) is the device's
 own work for a Claude login: no session bears it, so it is borne by the device (`bearer_kind` `device`) and recorded
 only towards a hub that takes such items (`billing.state.bearers`; owner rule of 2026-12-14: every consumed capacity
@@ -61,7 +62,7 @@ async def work_vms(context: Any, conn: AsyncConnection[Any]) -> list[MeteredVm]:
         " array_remove(array_agg(s.id::text ORDER BY s.id), NULL), w.cpus, w.memory_mib, w.disk_gib"
         " FROM runner.workvm w"
         " LEFT JOIN runner.session s ON w.scope = 'task' AND s.task_id = w.task_id AND s.state = ANY(%s)"
-        " WHERE w.state = 'running' GROUP BY w.id ORDER BY w.id",
+        " WHERE w.state = 'running' AND w.remote_placement IS NULL GROUP BY w.id ORDER BY w.id",
         (sorted(HOLDING),),
     )
     found: list[MeteredVm] = []

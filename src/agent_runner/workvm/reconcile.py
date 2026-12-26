@@ -54,7 +54,7 @@ async def credit_pass(workvms: WorkVms) -> list[str]:
     if await workvms.volume_away():
         return []
     stopped: list[str] = []
-    for vm in await records.live(workvms.deps.db, "running"):
+    for vm in await records.every(workvms.deps.db, "running"):
         if (
             vm.scope not in OWNED_SCOPES
             and workvms.deps.exhausted(vm.org_id)

@@ -637,10 +637,10 @@
 - risk: low
 
 ### WV-45  Cadence and order of the housekeeping passes
-- where: `src/agent_runner/workvm/tasks.py` `run_workvm` (62), `run_workvm_health` (99), `INTERVAL` (31), `HEALTH_INTERVAL` (96), `run_workvm_disk` (116), `DISK_INTERVAL` (112)
-- names: `agent_runner.workvm.tasks:run_workvm`, `agent_runner.workvm.tasks:run_workvm_health`, `agent_runner.workvm.tasks:INTERVAL`, `agent_runner.workvm.tasks:HEALTH_INTERVAL`, `agent_runner.workvm.tasks:run_workvm_disk`, `agent_runner.workvm.tasks:DISK_INTERVAL`
+- where: `src/agent_runner/workvm/tasks.py` `run_workvm` (63), `run_workvm_health` (101), `INTERVAL` (32), `HEALTH_INTERVAL` (98), `run_workvm_disk` (118), `DISK_INTERVAL` (114), `run_workvm_placed` (131)
+- names: `agent_runner.workvm.tasks:run_workvm`, `agent_runner.workvm.tasks:run_workvm_health`, `agent_runner.workvm.tasks:INTERVAL`, `agent_runner.workvm.tasks:HEALTH_INTERVAL`, `agent_runner.workvm.tasks:run_workvm_disk`, `agent_runner.workvm.tasks:DISK_INTERVAL`, `agent_runner.workvm.tasks:run_workvm_placed`
 - kind: schedule
-- decides: that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, health every 30 s, and the slots' disk answers (`workvm_disk`, #1855) every 15 s.
+- decides: that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the pass of the placed work VMs (`workvm_placed`, ML-18) every 60 s beside them, health every 30 s, and the slots' disk answers (`workvm_disk`, #1855) every 15 s.
 - inputs: constants.
 - hub knows today: nothing.
 - two devices differ: none that matters.

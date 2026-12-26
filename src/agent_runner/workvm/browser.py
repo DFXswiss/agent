@@ -785,7 +785,7 @@ class Browsers:
             return []
         referenced = {row.workvm_id for row in await rows.open_rows(self.db)}
         removed: list[str] = []
-        for vm in await vm_records.live(self.db, "starting", "running", "stopping", "stopped"):
+        for vm in await vm_records.every(self.db, "starting", "running", "stopping", "stopped"):
             if vm.scope != BROWSER_SCOPE or vm.id in referenced:
                 continue
             lock = self.locks.get(vm.session_id or vm.requested_by)

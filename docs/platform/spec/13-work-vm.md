@@ -1266,6 +1266,16 @@ machine-id at first boot (cloud-init new instance-id).
   `runner.workvm_mirror`; `runner.workvm_image`.
   Runtime = `ended_at − started_at` (seconds, to the millisecond).
   No destination log.
+- A work VM the hub placed on another device (ML-18, runner migration `20261226101500_workvm_placed`, `agent_runner.workvm.placed_source`) has its row on the session's device all the same.
+  Its `slot` is NULL, `lima_name` is `placed-<id>`, and `remote_placement`, `remote_target` and `remote_ticket` name the hub's placement, the device that holds the VM and the ticket whose polls answer the placement.
+  `remote_key` holds the placement's call key, sealed with the storage key (purpose `work_call_key`), and goes when the row becomes `deleted`.
+  The session uses the VM like one of its own device: `workvm_exec` and the other tools, the workspace mirror, the jobs and the events of this section are the same; only the calls go to the target, as the sealed records of `agent_runner.workvm.remote`.
+  The start waits for the hub's word that the target started the VM, within the time a queued start has; a placement refused or lost before that is the hub's to place again, and its next answer names the new one.
+  A placed VM uses no slot, RAM or disk of the session's device and is not in its health, metrics or billing, which are the target's.
+  It has no stopped state: its disk is on the target and goes with the placement, so a stop (a paused session, no credit) deletes it.
+  Every end of the VM ends its placement at the hub (`POST /v1/device/work-placements/cancel`); while the hub does not take that, the row stays `deleting` and the daemon task `workvm_placed` tells it again.
+  That task also asks the hub every 60 s how each placement stands, takes up the placed VMs again after a restart of the runner, and ends a VM whose placement ended with the reason `failed`, its running jobs `lost`.
+  No long-lived process reaches a placed VM yet: the live picture of a browser and an SSH agent connection answer `workvm_unavailable` there.
 - Event `workvm.run` (scope `wg`, author the device, right `device_assigned_wg_session`, header `session` and `task`
   set): `{workvm_id, job_id, kind: "exec"|"browse", command, state: "running"|"exited"|"killed"|
   "timed_out"|"lost", exit_code, started_at, ended_at (null while running), duration_ms, output_bytes}`; `command`

@@ -4675,8 +4675,8 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: schedule
-  - Where: `src/agent_runner/workvm/tasks.py` `run_workvm` (62), `run_workvm_health` (99), `INTERVAL` (31), `HEALTH_INTERVAL` (96), `run_workvm_disk` (116), `DISK_INTERVAL` (112)
-  - Decides: that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, and health every 30 s.
+  - Where: `src/agent_runner/workvm/tasks.py` `run_workvm` (63), `run_workvm_health` (101), `INTERVAL` (32), `HEALTH_INTERVAL` (98), `run_workvm_disk` (118), `DISK_INTERVAL` (114), `run_workvm_placed` (131)
+  - Decides: that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the pass of the placed work VMs every 60 s beside them, and health every 30 s.
   - Package: -
 - ID: WV-47
   - Risk: low
@@ -6755,6 +6755,8 @@ covers that.
   - Items: RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-39, WV-42, WV-43, WV-44, WV-47
 - Module: `src/agent_runner/workvm/op_prechecks.py`
   - Items: WV-39
+- Module: `src/agent_runner/workvm/placed_source.py`
+  - Items: none - carries out the hub's placement of a work VM on another device (ML-18) for the session on this one: it records the placement the hub names, sends the calls to its target, ends the placement with the VM and ends the VM when the hub says that the placement ended; the idle time is the hub's figure (WV-15)
 - Module: `src/agent_runner/workvm/reconcile.py`
   - Items: WV-17, WV-24
 - Module: `src/agent_runner/workvm/records.py`

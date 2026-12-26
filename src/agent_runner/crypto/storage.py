@@ -12,7 +12,8 @@ Decrypted credential material is never stored (05-runner.md section 2.6).
   random nonce and `AAD = P || "runner-storage\\0" || purpose || "\\0" || context` (decisions/CRY-03.md). The AAD
   binds a ciphertext to its row, so a ciphertext copied into another row or another table does not open.
 - `purpose` is one of `PURPOSES`; `context` names the row (printable ASCII without `\\0`, at most 1024
-  characters), built by `outbox_context`, `scope_key_context`, `credential_context` or `operation_context`.
+  characters), built by `outbox_context`, `scope_key_context`, `credential_context`, `operation_context` or
+  `work_call_context`.
 - Purpose `task` seals with a key of one task instead of the storage key (`agent_runner.taskkeys`), which the
   task's wipe destroys.
 - One key seals every row for the device's lifetime with random 96-bit nonces; the AES-GCM bound of 2^32 seals per
@@ -28,10 +29,11 @@ from agent_runner.crypto import aead, kdf
 from agent_runner.crypto.encoding import P, is_printable_ascii
 
 LABEL_STORAGE = kdf.RUNNER_STORAGE + b"\0"
-PURPOSES = frozenset({"outbox", "scope_key", "credential", "task", "telegram_question"})
+PURPOSES = frozenset({"outbox", "scope_key", "credential", "task", "telegram_question", "work_call_key"})
 """`task`: a task's operation results, sealed with the task's own key (`agent_runner.taskkeys`, ADR-776);
 `telegram_question`: the question and options of a question the Telegram bridge sent (`runner.telegram_question`,
-ADR-993), so a later vote becomes the answer's text."""
+ADR-993), so a later vote becomes the answer's text; `work_call_key`: the call key of a work VM the hub placed on
+another device (`runner.workvm.remote_key`, ML-18), so a restarted runner reaches the VM again."""
 SCOPES = frozenset({"org", "wg", "cred", "platform"})
 """`platform`: the platform key of a platform device (ADR-470)."""
 MAX_CONTEXT = 1024
@@ -99,6 +101,11 @@ def operation_context(operation_id: str, column: str) -> str:
 def question_context(owner_id: str, chat_id: int, message_id: int) -> str:
     """Context of `telegram_question.texts_ct`: `question:<owner_id>:<chat_id>:<message_id>` (the row's key)."""
     return f"question:{_part(owner_id, 'owner_id')}:{_count(chat_id, 'chat_id')}:{_count(message_id, 'message_id')}"
+
+
+def work_call_context(workvm_id: str, placement_id: str) -> str:
+    """Context of `workvm.remote_key`: `workvm:<workvm_id>:<placement_id>` (the row and the placement of the key)."""
+    return f"workvm:{_part(workvm_id, 'workvm_id')}:{_part(placement_id, 'placement_id')}"
 
 
 def credential_context(owner_id: str, kind: str, version: int) -> str:

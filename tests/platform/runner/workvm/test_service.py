@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import hashlib
 import io
 import math
@@ -29,6 +30,7 @@ import pytest
 
 import agent_runner.sessions.service as sessions_service
 from agent_runner import admission, vm_size
+from agent_runner.runplace import wiring
 from agent_runner.sessions import moving
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
@@ -38,6 +40,7 @@ from agent_runner.vm.lima import Lima, LimactlRun
 from agent_runner.workvm import accounts, firewall, records, service
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import VOLUME_POLL, Identity, Settings, WorkVms
+from agent_runner.workvm.placed_source import PlacedShell
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.service import Bases, Boundary
 from agent_runner.workvm.shell import SlotCommand, VmShell
@@ -761,7 +764,8 @@ def fake_service(monkeypatch: pytest.MonkeyPatch, db: Any = None, found: bool = 
 
     def service_for(ctx: Any) -> Any:
         seen.append(ctx)
-        return SimpleNamespace(env=SimpleNamespace(db=db, wall=lambda: WALL)) if found else None
+        env = SimpleNamespace(db=db, wall=lambda: WALL, storage_key=b"k" * 32)
+        return SimpleNamespace(env=env) if found else None
 
     monkeypatch.setattr(sessions_service, "service_for", service_for)
     return seen
@@ -934,6 +938,46 @@ def test_wiring_with_slot_accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     assert deps.volume_ok.self_mode is False
     assert deps.volume_look == deps.volume_ok.fresh  # the same check: a fresh look updates the cached answer
     assert deps.volume_away_at == deps.volume_ok.last_away  # and records when it found the volume away
+
+
+def test_a_vm_on_another_device_gets_the_shell_of_its_placement(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """ML-18: the calls of a placed VM go to its target with this device's own identity and storage key."""
+    fake_service(monkeypatch)
+    ctx = context(tmp_path)
+    workvms = service.workvms_for(ctx)
+    assert workvms is not None
+    placed = workvms.deps.placed
+    assert placed is not None
+    vm = dataclasses.replace(
+        workvm_row("wvm-0000000a", slot=1, state="running", memory_mib=8192),
+        slot=records.NO_SLOT,
+        remote_placement="0193002d-0000-7000-8000-0000000000d1",
+    )
+    shell = workvms.deps.shell_for(vm)
+    assert isinstance(shell, PlacedShell)
+    assert workvms.deps.shell_for(vm) is shell
+    assert placed.storage_key() == b"k" * 32
+    asked: list[Any] = []
+    monkeypatch.setattr(wiring, "party_for", asked.append)
+    assert placed.party() is None
+    assert asked == [ctx]
+
+
+def test_the_link_hands_a_placed_start_on_with_its_placement() -> None:
+    class Link(service.HubLink):
+        async def post(self, target: str, body: Any) -> Any:
+            return {"state": "placed", "placement_id": "p", "device_id": "d", "placement_state": "accepted", "x": 1}
+
+    answered = asyncio.run(Link(SimpleNamespace()).start_request({}))
+    assert answered == {
+        "state": "placed",
+        "placement_id": "p",
+        "device_id": "d",
+        "placement_state": "accepted",
+        "reason": None,
+    }
 
 
 def test_wiring_in_self_mode_with_a_template(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

@@ -1,0 +1,823 @@
+"""The work VMs of this device's sessions on other devices (ML-18, `agent_runner.workvm.placed_source`) on a real runner
+store: the start the hub answers `placed`, the record and its call key, the end of the placement with the VM, the pass
+that finds the VMs again after a restart and ends a lost one, and the calls over the device sockets.
+
+`HubSide` stands for the hub's two routes (`work-start` and `work-placements/cancel`). The calls run through the hub's
+own stream (`test_remote_calls_stream.Hub`) and the target's own server; the rest uses the manager with the kit's
+fake guest, whose Lima calls (`world.calls`) show that nothing starts on this device.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import io
+from collections.abc import Callable, Coroutine, Mapping
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import psycopg
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from agent_runner import sealfile
+from agent_runner.crypto import storage
+from agent_runner.errors import RunnerError
+from agent_runner.github import snapshot
+from agent_runner.operations.extensions import OperationFailed
+from agent_runner.runplace import stream
+from agent_runner.runplace.source import Keys
+from agent_runner.store.migrate import migrate
+from agent_runner.sync.http import HubRefusal
+from agent_runner.vm.lima import EXIT_TIMEOUT
+from agent_runner.workvm import calls, jobs, placed_source, records, reconcile, remote
+from agent_runner.workvm import manager as manager_module
+from agent_runner.workvm.jobs import WorkVmError
+from agent_runner.workvm.manager import WorkVms
+from agent_runner.workvm.placed_source import Party, PlacedShell, PlacedSource
+from agent_runner.workvm.records import WorkVm
+
+from .kit import ORG, SESSION, START, TASK, WG, World, session
+from .test_remote_calls_stream import PLACEMENT, A, B
+from .test_remote_calls_stream import Hub as Sockets
+from .test_remote_shell import PUSHED, SimVm, tar_of
+from .test_remote_shell import placed as linked
+
+OTHER = "0193002d-0000-7000-8000-0000000000d2"
+KEY = b"k" * 32
+ID = "wvm-0000000a"
+
+
+@pytest.fixture
+def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    assert migrate(runner_dsn).status == "applied"
+    created = World(dsn=runner_dsn, tmp=tmp_path)
+
+    async def guest_for(env: Any, local: Any) -> Any:
+        return created.guest()
+
+    monkeypatch.setattr(snapshot, "guest_for", guest_for)
+    return created
+
+
+def answer(state: str | None, placement: Any = PLACEMENT, reason: str | None = None) -> dict[str, Any]:
+    """The hub's answer `placed` as `HubLink.start_request` hands it on."""
+    return {
+        "state": "placed",
+        "placement_id": placement,
+        "device_id": B,
+        "placement_state": state,
+        "reason": reason,
+    }
+
+
+class HubSide:
+    """The hub's routes for one source: `answers` to the polls in turn, then `standing`; the placements it was told to
+    end (`cancelled`), refused with `refusal` while that is set. `on_poll` runs before the poll of that number."""
+
+    def __init__(self, *answers: Any, standing: Any = None) -> None:
+        self.answers = list(answers)
+        self.standing = standing if standing is not None else answer("running")
+        self.asked: list[dict[str, Any]] = []
+        self.cancelled: list[tuple[str, str]] = []
+        self.refusal: Exception | None = None
+        self.on_poll: dict[int, Callable[[], Coroutine[Any, Any, None]]] = {}
+
+    @property
+    def actions(self) -> list[str]:
+        return [body["action"] for body in self.asked]
+
+    async def start(self, body: Mapping[str, Any]) -> Any:
+        self.asked.append(dict(body))
+        if body["action"] == "close":
+            return "closed"
+        if len(self.asked) in self.on_poll:
+            await self.on_poll[len(self.asked)]()
+        found = self.answers.pop(0) if self.answers else self.standing
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    async def post(self, path: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        assert path == "/v1/device/work-placements/cancel"
+        if self.refusal is not None:
+            raise self.refusal
+        self.cancelled.append((body["placement_id"], body["reason"]))
+        return {"state": "cancelled", "target": B}
+
+
+def wire(world: World, vms: WorkVms, hub: HubSide, party: Party | None = None) -> PlacedSource:
+    placed = PlacedSource(vms.deps.db, lambda: KEY, hub.post, lambda: party, world.logs.append)
+    vms.deps.start_request = hub.start
+    vms.deps.placed = placed
+    return placed
+
+
+def placed_vm(**changes: Any) -> WorkVm:
+    row = WorkVm(
+        id=ID,
+        lima_name=f"placed-{changes.get('id', ID)}",
+        slot=records.NO_SLOT,
+        scope="task",
+        task_id=TASK,
+        session_id=None,
+        requested_by=SESSION,
+        implicit=False,
+        org_id=ORG,
+        wg_id=WG,
+        owner_id=None,
+        size=None,
+        cpus=4,
+        memory_mib=8192,
+        disk_gib=50,
+        image="",
+        state="running",
+        created_at=START,
+        last_used_at=START,
+        stopped_at=None,
+        remote_placement=PLACEMENT,
+        remote_target=B,
+        remote_ticket="a" * 16,
+    )
+    return dataclasses.replace(row, **changes)
+
+
+async def recorded(vms: WorkVms, **changes: Any) -> WorkVm:
+    """A placed VM of an earlier daemon in the store, with its sealed key."""
+    row = placed_vm(**changes)
+    context = storage.work_call_context(row.id, str(row.remote_placement))
+    sealed = storage.seal_local(KEY, placed_source.PURPOSE, context, remote.new_key())
+    return await records.insert(vms.deps.db, row, remote_key=sealed)
+
+
+def live_session(world: World, state: str = "working") -> None:
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO runner.session (id, task_id, org_id, wg_id, state, depth, created_at)"
+            " VALUES (%s, %s, %s, %s, %s, 0, %s) ON CONFLICT (id) DO UPDATE SET state = excluded.state",
+            (SESSION, TASK, ORG, WG, state, START),
+        )
+
+
+def rows(world: World) -> list[tuple[Any, ...]]:
+    """State, reason, placement and whether the key is still there, of every VM."""
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        return conn.execute(
+            "SELECT state, delete_reason, remote_placement::text, remote_key IS NOT NULL FROM runner.workvm ORDER BY id"
+        ).fetchall()
+
+
+def events(world: World) -> list[tuple[str, str | None]]:
+    return [(body["state"], body["reason"]) for _, kind, body in world.events if kind == "workvm.state"]
+
+
+def opened(sealed: bytes | None, workvm_id: str, placement: str) -> bytes:
+    assert sealed is not None
+    return storage.open_local(KEY, "work_call_key", storage.work_call_context(workvm_id, placement), sealed)
+
+
+# -- the start -------------------------------------------------------------------------------------------------------
+
+
+def test_a_placed_start_waits_for_its_target_and_starts_nothing_here(world: World) -> None:
+    async def body(vms: WorkVms) -> tuple[dict[str, Any], WorkVm, bytes | None, list[Any]]:
+        hub = HubSide("waiting", answer("placed"), answer("accepted"), answer("running"))
+        states: list[str] = []
+
+        async def look() -> None:
+            states.append((await records.placed(vms.deps.db))[0].state)
+
+        hub.on_poll = {3: look, 4: look}
+        placed = wire(world, vms, hub)
+        made = await vms.request(session(), {"cpus": 4})
+        assert states == ["starting", "starting"]  # recorded before its target has it, running only on the hub's word
+        vm = await records.for_session(vms.deps.db, task_id=TASK, session_id=SESSION)
+        assert vm is not None
+        assert placed.known == {vm.id}
+        assert hub.actions == ["poll"] * 4 + ["close"]
+        assert {body["ticket"] for body in hub.asked} == {vm.remote_ticket}
+        assert hub.cancelled == []
+        assert not vms.hub_calls
+        here = [
+            await records.live(vms.deps.db),
+            await records.used_slots(vms.deps.db),
+            await records.vm_slots(vms.deps.db),
+            await records.memory_in_use(vms.deps.db),
+            await records.disk_in_use(vms.deps.db, 0),
+            await records.disks(vms.deps.db),
+        ]
+        return made, vm, await records.remote_key(vms.deps.db, vm.id), here
+
+    made, vm, sealed, here = world.run(body)
+    assert (made["created"], made["workvm_id"]) == (True, vm.id)
+    assert (vm.state, vm.slot, vm.image, vm.cpus) == ("running", records.NO_SLOT, "", 4)
+    assert (vm.remote_placement, vm.remote_target) == (PLACEMENT, B)
+    assert len(opened(sealed, vm.id, PLACEMENT)) == 32
+    assert here == [[], set(), set(), 0, 0, []]
+    assert world.calls == []  # no clone, start or deletion of Lima on this device
+    assert [state for state, _ in events(world)].count("created") == 1
+    [phases] = [line for line in world.logs if line.startswith("runner.workvm start_phases")]
+    assert " pooled=0 " in phases
+
+
+def test_another_placement_of_the_hub_replaces_the_first_under_a_fresh_key(world: World) -> None:
+    """The first target refused the VM before it started: the hub placed it again, and the one record follows."""
+
+    async def body(vms: WorkVms) -> tuple[list[bytes], HubSide]:
+        hub = HubSide(answer("placed"), answer("placed", OTHER), answer("running", OTHER))
+        keys: list[bytes] = []
+
+        async def keep() -> None:
+            [row] = await records.placed(vms.deps.db)
+            keys.append(opened(await records.remote_key(vms.deps.db, row.id), row.id, str(row.remote_placement)))
+
+        hub.on_poll = {2: keep, 3: keep}
+        wire(world, vms, hub)
+        await vms.request(session(), {"cpus": 4})
+        return keys, hub
+
+    keys, hub = world.run(body)
+    assert len(set(keys)) == 2
+    assert hub.cancelled == []  # the hub gave the first one up itself
+    assert rows(world) == [("running", None, OTHER, True)]
+
+
+def test_a_grant_to_this_device_after_a_placement_starts_the_vm_here(world: World) -> None:
+    async def body(vms: WorkVms) -> tuple[WorkVm, PlacedSource, HubSide]:
+        hub = HubSide(answer("placed"), "waiting", "grant")
+        placed = wire(world, vms, hub)
+        await vms.request(session(), {"cpus": 4})
+        [vm] = await records.live(vms.deps.db)
+        return vm, placed, hub
+
+    vm, placed, hub = world.run(body)
+    assert (vm.state, vm.remote_placement, vm.remote_ticket) == ("running", None, None)
+    assert vm.slot >= 0
+    assert "clone" in {name for name, _ in world.calls}
+    assert (placed.known, hub.cancelled) == (set(), [])
+    assert rows(world) == [("running", None, None, False)]
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["switch-off", "standalone"])
+def test_without_an_answer_placed_a_start_goes_as_before(world: World, known: bool) -> None:
+    """A hub whose switch is off, or an older one, never answers `placed`: the grant starts the VM here, no route of
+    the placements is asked and no record names one - as in a runner that knows no placements at all."""
+
+    async def body(vms: WorkVms) -> tuple[list[str], HubSide]:
+        hub = HubSide("waiting", "grant")
+        wire(world, vms, hub)
+        if not known:
+            vms.deps.placed = None
+        made = await vms.request(session(), {"cpus": 4})
+        assert (await vms.release(session(), {}))["workvm_id"] == made["workvm_id"]
+        return hub.actions, hub
+
+    actions, hub = world.run(body)
+    assert actions == ["poll", "poll", "close"]
+    assert hub.cancelled == []
+    assert rows(world) == [("deleted", "released", None, False)]
+    assert {"clone", "start", "delete"} <= {name for name, _ in world.calls}
+
+
+def test_a_runner_without_placements_ends_a_start_answered_placed(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        wire(world, vms, HubSide(answer("placed")))
+        vms.deps.placed = None
+        await vms.request(session(), {"cpus": 4})
+
+    with pytest.raises(OperationFailed) as caught:
+        world.run(body)
+    assert (caught.value.code, caught.value.retryable) == ("workvm_unavailable", True)
+    assert (rows(world), world.calls) == ([], [])
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [answer("lost"), answer("cancelled", None), answer(None), answer("placed", "no-uuid"), answer("placed", None)],
+    ids=["lost", "cancelled", "no-state", "no-uuid", "no-placement"],
+)
+def test_an_ended_or_malformed_placement_ends_the_start(world: World, bad: dict[str, Any]) -> None:
+    async def body(vms: WorkVms, first: tuple[Any, ...]) -> HubSide:
+        hub = HubSide(*first, bad)
+        wire(world, vms, hub)
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(session(), {"cpus": 4})
+        assert (caught.value.code, caught.value.retryable) == ("workvm_unavailable", True)
+        assert caught.value.retry_after == manager_module.ASK_AGAIN_S
+        assert not vms.requested
+        return hub
+
+    hub = world.run(lambda vms: body(vms, ()))  # before any record: nothing to end
+    assert (hub.cancelled, rows(world)) == ([], [])
+    hub = world.run(lambda vms: body(vms, (answer("placed"),)))  # its record ends with its placement
+    assert hub.cancelled == [(PLACEMENT, "stopped")]
+    assert rows(world) == [("deleted", "failed", PLACEMENT, False)]
+    assert not {"created", "deleted"} & {state for state, _ in events(world)}
+
+
+def test_a_start_whose_target_never_reports_ends_with_the_time_of_the_queue(world: World) -> None:
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide(standing=answer("accepted"))
+        wire(world, vms, hub)
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(session(), {"cpus": 4})
+        assert (caught.value.code, caught.value.retryable) == ("timeout", True)
+        return hub
+
+    hub = world.run(body)
+    assert hub.cancelled == [(PLACEMENT, "stopped")]
+    assert hub.actions[-1] == "close"
+    assert rows(world) == [("deleted", "failed", PLACEMENT, False)]
+
+
+def test_a_cancelled_start_ends_its_placement(world: World) -> None:
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide(answer("placed"))
+        entered = asyncio.Event()
+
+        async def hang() -> None:
+            entered.set()
+            await asyncio.Event().wait()
+
+        hub.on_poll = {2: hang}
+        wire(world, vms, hub)
+        pending = asyncio.create_task(vms.request(session(), {"cpus": 4}))
+        await entered.wait()
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        return hub
+
+    assert world.run(body).cancelled == [(PLACEMENT, "stopped")]
+    assert rows(world) == [("deleted", "failed", PLACEMENT, False)]
+
+
+@pytest.mark.parametrize(
+    ("second", "ended"),
+    [
+        (answer("accepted"), [(PLACEMENT, "session_ended")]),
+        (answer("running"), [(PLACEMENT, "session_ended")]),
+        (answer("placed", OTHER), [(PLACEMENT, "session_ended"), (OTHER, "stopped")]),
+    ],
+    ids=["accepted", "running", "placed-again"],
+)
+def test_a_vm_given_up_while_it_starts_never_runs(
+    world: World, second: dict[str, Any], ended: list[tuple[str, str]]
+) -> None:
+    """The session ends between two polls: its record is gone, so no answer brings the VM back, and a placement the
+    hub made meanwhile ends as well."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide(answer("placed"), second)
+
+        async def give_up() -> None:
+            [row] = await records.placed(vms.deps.db)
+            assert await vms.delete(row, reason="session_ended")
+
+        hub.on_poll = {2: give_up}
+        wire(world, vms, hub)
+        with pytest.raises(OperationFailed):
+            await vms.request(session(), {"cpus": 4})
+        return hub
+
+    assert world.run(body).cancelled == ended
+    assert rows(world) == [("deleted", "session_ended", PLACEMENT, False)]
+
+
+def test_a_second_vm_of_the_scope_ends_the_placement(world: World) -> None:
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide(answer("placed"))
+
+        async def another() -> None:
+            await recorded(vms, remote_placement=OTHER)
+
+        hub.on_poll = {1: another}
+        wire(world, vms, hub)
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(session(), {"cpus": 4})
+        assert (caught.value.code, caught.value.retryable) == ("timeout", True)
+        assert not vms.requested
+        return hub
+
+    assert world.run(body).cancelled == [(PLACEMENT, "stopped")]
+    assert rows(world) == [("running", None, OTHER, True)]
+
+
+def test_an_abandoned_start_that_fails_is_ended_by_the_pass(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(vms: WorkVms) -> tuple[list[str], HubSide]:
+        hub = HubSide(answer("placed"), "closed")
+        placed = wire(world, vms, hub)
+
+        async def broken(_vms: WorkVms, _waiter: Any) -> None:
+            raise RunnerError("store_unavailable")
+
+        monkeypatch.setattr(placed, "abandon", broken)
+        with pytest.raises(OperationFailed):
+            await vms.request(session(), {"cpus": 4})
+        assert [vm.state for vm in await records.placed(vms.deps.db)] == ["starting"]
+        return await placed.settle(vms), hub
+
+    ended, hub = world.run(body)
+    assert len(ended) == 1
+    assert hub.cancelled == [(PLACEMENT, "stopped")]
+    assert any(line.startswith("runner.workvm placed_abandon_failed") for line in world.logs)
+    assert rows(world) == [("deleted", "failed", PLACEMENT, False)]
+
+
+# -- the end ---------------------------------------------------------------------------------------------------------
+
+
+def test_a_release_ends_the_placement_and_its_job(world: World) -> None:
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide()
+        placed = wire(world, vms, hub)
+        made = await vms.request(session(), {"cpus": 4})
+        arguments = {"cpus": 4, "command": "sleep 600", "sync": "none", "wait_seconds": 0}
+        await vms.call(None, session(), "workvm_exec", arguments)
+        assert len(vms.runs) == 1
+        assert await vms.release(session(), {}) == {"released": True, "workvm_id": made["workvm_id"]}
+        assert (vms.runs, placed.known) == ({}, set())
+        return hub
+
+    assert world.run(body).cancelled == [(PLACEMENT, "released")]
+    assert rows(world) == [("deleted", "released", PLACEMENT, False)]
+    assert events(world)[-1] == ("deleted", "released")
+    assert any(" job_lost " in line and " reason=released" in line for line in world.logs)
+    assert world.calls == []
+
+
+@pytest.mark.parametrize(
+    ("end", "told"),
+    [
+        (lambda vms: vms.close_task(TASK), "task_closed"),
+        (lambda vms: vms.session_ended(session()), "session_ended"),
+        (lambda vms: vms.pause(session(), reason="session_paused"), "stopped"),
+    ],
+    ids=["task", "session", "pause"],
+)
+def test_every_end_of_the_vm_ends_its_placement(
+    world: World, end: Callable[[WorkVms], Coroutine[Any, Any, Any]], told: str
+) -> None:
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide()
+        wire(world, vms, hub)
+        await recorded(vms)
+        await end(vms)
+        assert await vms.task_vms(TASK) == []
+        return hub
+
+    assert world.run(body).cancelled == [(PLACEMENT, told)]
+    assert rows(world)[0][0] == "deleted"
+
+
+def test_an_organization_without_credit_loses_its_placed_vm(world: World) -> None:
+    async def body(vms: WorkVms) -> tuple[list[str], HubSide]:
+        hub = HubSide()
+        wire(world, vms, hub)
+        await recorded(vms)
+        assert await reconcile.credit_pass(vms) == []
+        world.exhausted.add(ORG)
+        return await reconcile.credit_pass(vms), hub
+
+    ended, hub = world.run(body)
+    assert (ended, hub.cancelled) == ([ID], [(PLACEMENT, "stopped")])
+    assert rows(world) == [("deleted", "credit_exhausted", PLACEMENT, False)]
+
+
+@pytest.mark.parametrize("refusal", [HubRefusal(503, "unavailable"), ConnectionError("no hub")])
+def test_an_end_the_hub_did_not_take_is_told_again(world: World, refusal: Exception) -> None:
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide()
+        placed = wire(world, vms, hub)
+        vm = await recorded(vms)
+        hub.refusal = refusal
+        assert not await vms.delete(vm, reason="released")
+        assert rows(world) == [("deleting", "released", PLACEMENT, True)]
+        assert await placed.settle(vms) == []
+        hub.refusal = None
+        assert await placed.settle(vms) == [ID]
+        assert await placed.settle(vms) == []
+        return hub
+
+    assert world.run(body).cancelled == [(PLACEMENT, "released")]
+    assert rows(world) == [("deleted", "released", PLACEMENT, False)]
+    assert events(world) == [("deleted", "released")]
+    assert len([line for line in world.logs if " placed_end_failed " in line]) == 2
+
+
+def test_a_placement_the_hub_does_not_know_has_no_vm_to_end(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        hub = HubSide()
+        wire(world, vms, hub)
+        hub.refusal = HubRefusal(404, "not_found")
+        assert await vms.delete(await recorded(vms), reason="released")
+
+    world.run(body)
+    assert rows(world) == [("deleted", "released", PLACEMENT, False)]
+
+
+def test_a_runner_without_placements_keeps_the_record_of_a_placed_vm(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        assert not await vms.delete(await recorded(vms), reason="released")
+
+    world.run(body)
+    assert rows(world) == [("deleting", "released", PLACEMENT, True)]
+
+
+def test_a_stop_ends_only_a_running_vm_nobody_uses(world: World) -> None:
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide()
+        wire(world, vms, hub)
+        vm = await recorded(vms)
+        vms.calls[vm.id] = 1
+        assert not await vms.stop(vm, reason="idle")
+        vms.calls[vm.id] = 0
+        assert (await vms.ensure_running(vm)).state == "running"
+        assert hub.cancelled == []
+        assert await vms.stop(vm, reason="credit_exhausted")
+        assert not await vms.stop(vm, reason="credit_exhausted")
+        return hub
+
+    assert world.run(body).cancelled == [(PLACEMENT, "stopped")]
+
+
+# -- the pass of the daemon ------------------------------------------------------------------------------------------
+
+
+def test_a_restarted_runner_finds_its_vm_again_and_ends_it_when_its_target_is_lost(world: World) -> None:
+    live_session(world)
+
+    async def body(vms: WorkVms) -> tuple[HubSide, str | None]:
+        hub = HubSide(standing=answer("running"))
+        placed = wire(world, vms, hub)
+        vm = await recorded(vms)
+        assert await placed.settle(vms) == []
+        assert await placed.settle(vms) == []
+        assert placed.known == {ID}
+        arguments = {"cpus": 4, "command": "sleep 600", "sync": "none", "wait_seconds": 0}
+        await vms.call(None, session(), "workvm_exec", arguments)  # the session works in it as before
+        asked = len([kind for _, kind in world.shell_calls if kind == "wait"])
+        hub.standing = answer("lost", reason="lease")
+        assert await placed.settle(vms) == [ID]
+        assert len([kind for _, kind in world.shell_calls if kind == "wait"]) == asked  # nobody answers there
+        assert vms.alerted == set()
+        assert vms.runs == {}
+        return hub, vm.remote_ticket
+
+    hub, ticket = world.run(body)
+    assert {(body["action"], body["ticket"], body["session_id"]) for body in hub.asked} == {("poll", ticket, SESSION)}
+    assert hub.cancelled == [(PLACEMENT, "stopped")]
+    assert rows(world) == [("deleted", "failed", PLACEMENT, False)]
+    assert events(world)[-1] == ("deleted", "failed")
+    assert len([line for line in world.logs if " placed_adopted " in line]) == 1
+    assert f"runner.workvm placed_lost workvm_id={ID} placement={PLACEMENT} state=lost reason=lease" in world.logs
+    assert any(" job_lost " in line and " reason=failed" in line for line in world.logs)
+
+
+@pytest.mark.parametrize(
+    "word",
+    ["closed", answer("ended", OTHER), answer("running"), OperationFailed("workvm_unavailable"), None],
+    ids=["no-placement", "another-placement", "running", "refused", "no-hub"],
+)
+def test_without_the_hubs_word_a_placed_vm_goes_on(world: World, word: Any) -> None:
+    live_session(world)
+
+    async def body(vms: WorkVms) -> tuple[list[str], HubSide]:
+        hub = HubSide(standing=word)
+        placed = wire(world, vms, hub)
+        if word is None:
+            vms.deps.start_request = None
+        await recorded(vms)
+        return await placed.settle(vms), hub
+
+    ended, hub = world.run(body)
+    assert (ended, hub.cancelled) == ([], [])
+    assert rows(world) == [("running", None, PLACEMENT, True)]
+
+
+def test_a_vm_whose_session_ended_ends_with_it(world: World) -> None:
+    live_session(world, "stopped")
+
+    async def body(vms: WorkVms) -> tuple[list[str], HubSide]:
+        hub = HubSide()
+        placed = wire(world, vms, hub)
+        await recorded(vms)
+        return await placed.settle(vms), hub
+
+    ended, hub = world.run(body)
+    assert (ended, hub.asked, hub.cancelled) == ([ID], [], [(PLACEMENT, "session_ended")])
+
+
+def test_after_a_restart_a_start_and_a_run_vm_of_the_old_daemon_end(world: World) -> None:
+    """The start was never finished; a run's VM ends once the old daemon's runs were closed (their log goes first)."""
+    live_session(world)
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide()
+        placed = wire(world, vms, hub)
+        await recorded(vms, state="starting")
+        await recorded(vms, id="wvm-0000000b", scope="run", session_id=SESSION, remote_placement=OTHER)
+        assert await placed.settle(vms) == [ID]
+        vms.runs_reconciled = True
+        assert await placed.settle(vms) == ["wvm-0000000b"]
+        return hub
+
+    assert world.run(body).cancelled == [(PLACEMENT, "restart"), (OTHER, "restart")]
+    assert [(state, reason) for state, reason, _, _ in rows(world)] == [("deleted", "restart")] * 2
+
+
+def test_the_pass_leaves_a_start_in_flight_and_a_vm_worked_on_alone(world: World) -> None:
+    live_session(world)
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide(answer("placed"), answer("running"))
+        placed = wire(world, vms, hub)
+        found: list[list[str]] = []
+
+        async def look() -> None:
+            found.append(await placed.settle(vms))
+
+        hub.on_poll = {2: look}
+        await vms.request(session(), {"cpus": 4})
+        assert found == [[]]
+        hub.standing = answer("lost")
+        [vm] = await records.placed(vms.deps.db)
+        async with vms.vm_lock(vm.id):
+            assert await placed.settle(vms) == []
+        assert hub.cancelled == []
+        return hub
+
+    world.run(body)
+    assert rows(world) == [("running", None, PLACEMENT, True)]
+
+
+def test_an_idle_placed_vm_ends_and_one_with_a_job_does_not(world: World) -> None:
+    live_session(world)
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide()
+        placed = wire(world, vms, hub)
+        made = await vms.request(session(), {"cpus": 4})
+        arguments = {"cpus": 4, "command": "make", "sync": "none", "wait_seconds": 0}
+        await vms.call(None, session(), "workvm_exec", arguments)
+        assert await placed.settle(vms) == []  # used just now
+        world.now += timedelta(seconds=vms.deps.settings.idle_seconds + 1)
+        assert await placed.settle(vms) == []  # its job runs
+        [job] = world.helper.jobs.values()
+        job.state, job.exit_code = "exited", 0
+        vms.calls[made["workvm_id"]] = 1
+        assert await placed.settle(vms) == []  # a call is open
+        vms.calls[made["workvm_id"]] = 0
+        assert await placed.settle(vms) == [made["workvm_id"]]
+        assert vms.runs == {}
+        return hub
+
+    assert world.run(body).cancelled == [(PLACEMENT, "stopped")]
+    assert rows(world) == [("deleted", "idle", PLACEMENT, False)]
+    ended = [body for _, kind, body in world.events if kind == "workvm.run" and body["state"] == "exited"]
+    assert len(ended) == 1  # recorded before its VM went
+
+
+def test_a_vm_gone_between_the_list_and_its_turn_is_skipped(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        placed = wire(world, vms, HubSide())
+        ended: list[str] = []
+        await placed._settle_one(vms, ID, ended)
+        await recorded(vms, state="deleted", remote_placement=OTHER)
+        await placed._settle_one(vms, ID, ended)
+        assert not await placed._again(vms, ID)
+        assert ended == []
+
+    world.run(body)
+
+
+# -- the calls -------------------------------------------------------------------------------------------------------
+
+
+def test_the_calls_reach_the_vm_over_the_device_sockets_with_sealed_scratch_files(world: World, tmp_path: Path) -> None:
+    """A restarted runner opens the recorded key and reaches the VM: the input and the output of a sync are sealed on
+    this device's disk (ADR-776) and plain in the VM, and the end of the VM closes the stream."""
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    there = SimVm(tmp_path / "there")
+
+    async def body(vms: WorkVms) -> None:
+        sockets = Sockets()
+
+        def source_keys(device: str, org: str) -> Keys | None:
+            return sockets.source.keys if (device, org) == (A, ORG) else None
+
+        def target_keys(device: str, org: str) -> Keys | None:
+            return sockets.target.keys if (device, org) == (B, ORG) else None
+
+        serving = calls.Calls(sockets.target.channel, kem=sockets.target.kem, peer_keys=source_keys)
+        fields = calls.call_fields(placement_id=PLACEMENT, session_id=SESSION, source=A, target=B)
+        serving.add(fields, org=ORG, shell=there, scratch=tmp_path / "kept")
+        sockets.target.calls = serving
+        hub = HubSide()
+        party = Party(A, sockets.source.channel, target_keys, sockets.source.signing)
+        placed = wire(world, vms, hub, party)
+        vm = await recorded(vms)
+        shell = placed.shell(vm)
+        assert placed.shell(vm) is shell
+        pushed, packed, opened_file = scratch / "in.tar", scratch / "out.tar", io.BytesIO()
+        sealfile.write_bytes(pushed, tar_of(PUSHED))
+        helper = ["sudo", "-n", jobs.HELPER]
+        applied = await shell([*helper, "apply", "."], stdin=pushed, timeout=60.0, limit=4096)
+        assert applied.returncode == 0
+        found = await shell([*helper, "pack", "."], stdin=None, timeout=60.0, limit=1 << 20, out=packed)
+        assert (found.returncode, found.truncated) == (0, False)
+        await shell([*helper, "pack", "."], stdin=None, timeout=60.0, limit=1 << 20, out=opened_file)
+        assert sealfile.read_bytes(packed) == opened_file.getvalue() == tar_of(PUSHED)
+        assert packed.read_bytes().startswith(sealfile.MAGIC)
+        version = await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)
+        assert jobs.helper_version(version) == jobs.HELPER_VERSION
+        assert sockets.hints == 1  # one stream for all of them
+        assert await vms.delete(vm, reason="released")
+        await asyncio.sleep(0.05)
+        assert (placed.shells, sockets.channels.transfers) == ({}, {})
+
+    sealfile.bind(scratch, sealfile.Seal(TASK, b"s" * 32))
+    try:
+        world.run(body)
+    finally:
+        sealfile.unbind(scratch)
+    assert [call[3] for call in there.calls] == ["apply", "pack", "pack", "version"]
+
+
+def test_an_output_repeated_after_a_broken_stream_is_written_once(tmp_path: Path) -> None:
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    vm = SimVm(tmp_path / "vm")
+    (vm.root / "big.bin").write_bytes(bytes(range(256)) * 1024)
+    remote_shell, hub = linked(vm, tmp_path, break_at=3)  # two pieces of the output arrived before
+
+    async def connect() -> remote.RemoteShell:
+        return remote_shell
+
+    async def body() -> None:
+        shell = PlacedShell(connect, lambda _line: None)
+        argv = ["sudo", "-n", jobs.HELPER, "pack", "."]
+        found = await shell(argv, stdin=None, timeout=60.0, limit=1 << 20, out=scratch / "out.tar")
+        assert found.returncode == 0
+        await shell.close()
+
+    sealfile.bind(scratch, sealfile.Seal(TASK, b"s" * 32))
+    try:
+        asyncio.run(body())
+        assert sealfile.read_bytes(scratch / "out.tar") == vm._pack(vm.root)
+    finally:
+        sealfile.unbind(scratch)
+    assert hub.streams == 2
+    assert len(vm.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("case", "error"),
+    [
+        ("not-enrolled", "WorkVmError"),
+        ("target-unknown", "WorkVmError"),
+        ("key-gone", "WorkVmError"),
+        ("key-of-another-vm", "CryptoError"),
+        ("no-socket", "LinkBroken"),
+    ],
+)
+def test_a_call_that_reaches_no_vm_answers_like_a_silent_one(world: World, case: str, error: str) -> None:
+    def keys(_device: str, _org: str) -> Keys | None:
+        return None if case == "target-unknown" else Sockets().target.keys
+
+    async def body(vms: WorkVms) -> None:
+        party = Party(A, stream.Channel(), keys, Ed25519PrivateKey.generate())
+        placed = wire(world, vms, HubSide(), None if case == "not-enrolled" else party)
+        vm = await recorded(vms)
+        if case == "key-gone":
+            await records.update(vms.deps.db, vm.id, remote_key=None)
+        if case == "key-of-another-vm":
+            foreign = storage.seal_local(KEY, "work_call_key", storage.work_call_context("wvm-1", OTHER), KEY)
+            await records.update(vms.deps.db, vm.id, remote_key=foreign)
+        found = await placed.shell(vm)(jobs.version_argv(), stdin=None, timeout=5.0, limit=64)
+        assert (found.returncode, found.stdout, found.truncated) == (EXIT_TIMEOUT, b"", False)
+
+    world.run(body)
+    assert f"runner.workvm placed_call_failed workvm_id={ID} error={error}" in world.logs
+
+
+def test_a_call_is_bounded_and_a_long_lived_process_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(remote, "MARGIN", 0.0)
+    logs: list[str] = []
+
+    async def connect() -> remote.RemoteShell:
+        await asyncio.sleep(10)
+        raise AssertionError
+
+    async def body() -> int:
+        shell = PlacedShell(connect, logs.append)
+        with pytest.raises(WorkVmError, match="workvm_unavailable"):
+            shell.argv(["sudo"])
+        found = await shell(jobs.version_argv(), stdin=None, timeout=0.01, limit=64)
+        await shell.close()  # it never connected
+        return found.returncode
+
+    assert asyncio.run(body()) == EXIT_TIMEOUT
+    assert logs == ["error=TimeoutError"]

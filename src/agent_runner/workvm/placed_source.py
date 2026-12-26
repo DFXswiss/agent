@@ -1,0 +1,433 @@
+"""The session's device of a work VM the hub placed on another device (ML-18, ADR-1774 V1 and V4, ADR-2020 D-2020-13).
+
+The hub answers a work start `placed` (`POST /v1/device/work-start`, state `placed` with its placement): the VM runs on
+the target the hub chose, and the session uses it exactly like one of its own device (rule E-92). The record of the VM,
+its jobs, its events and the workspace stay here; only the calls go to the target, as the sealed records of
+`agent_runner.workvm.remote` over the stream of `agent_runner.workvm.calls`. The device decides nothing (rule E-76): it
+records what the hub answers, ends a placement when its own session gives the VM up, and ends its VM when the hub says
+that the placement ended.
+
+- **Start** (`take`): the first answer records the VM `starting` with its placement, its target, its ticket and a fresh
+  call key, sealed with the storage key (`crypto.storage` purpose `work_call_key`). The ticket is polled on until the
+  hub says the placement runs; only then the VM is `running` and a call reaches it, so no command runs before the start
+  or twice. A placement refused or lost before its start is the hub's to place again: its next answer names another
+  one, which replaces the first in the record under a key of its own.
+- **Calls** (`shell`): one `PlacedShell` per VM, with the target's keys from this runner's own verified logs.
+- **End** (`end`): every end of the VM - release, stop, idle, session, task - tells the hub (`CANCEL`), which has the
+  target delete the VM. A hub that does not answer leaves the record `deleting`, and `settle` tells it again. A placed
+  VM has no stopped state: its disk is on the target and goes with the placement, so a stop ends it.
+- **Pass** (`settle`, the daemon task `workvm_placed`): finds the placed VMs of the record again after a restart, asks
+  the hub how each placement stands (the poll of its closed ticket) and ends a VM whose placement ended.
+
+A hub without the switch `work_vm_anywhere`, or before it, never answers `placed`, and nothing here runs."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import dataclasses
+import time
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import timedelta
+from pathlib import Path
+from typing import Any, BinaryIO, cast
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from agent_runner import sealfile
+from agent_runner.crypto import storage
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.errors import RunnerError
+from agent_runner.operations.extensions import OperationFailed
+from agent_runner.runplace.source import Keys
+from agent_runner.sync.http import HubRefusal
+from agent_runner.vm.lima import EXIT_TIMEOUT
+from agent_runner.workvm import calls, records, remote
+from agent_runner.workvm.jobs import ShellResult, WorkVmError
+from agent_runner.workvm.manager import ASK_AGAIN_S, OWNED_SCOPES, Waiter, WorkVms
+from agent_runner.workvm.records import WorkVm
+from agent_runner.workvm.shell import EXIT_REFUSED
+
+CANCEL = "/v1/device/work-placements/cancel"
+"""The hub's route that ends a placement of this device (`contracts/api/device-work-placements-cancel.request.json`)."""
+PURPOSE = "work_call_key"
+UNSTARTED = frozenset({"placed", "accepted"})
+RUNNING = "running"
+ENDED = frozenset({"ended", "cancelled", "lost", "refused"})
+"""The hub's states of a placement that holds no VM any more."""
+CANCEL_REASONS = {name: name for name in ("released", "session_ended", "task_closed", "restart")}
+"""The teardown reasons the hub's route knows by the same name; every other one is its `stopped`."""
+START_ENDED = "The central VM request ended."
+
+
+@dataclass(frozen=True)
+class Party:
+    """This device as the source of a placement's calls (`agent_runner.runplace.wiring.party_for`): its ID, its
+    channel on the device socket, the verified keys of its peers and its signing key."""
+
+    device: str
+    client: Any
+    peer_keys: Callable[[str, str], Keys | None]
+    signing: Ed25519PrivateKey
+
+
+class _Input:
+    """A scratch file as the input of a call: read as its content, not as the sealed bytes on this device's disk
+    (`sealfile`, ADR-776); `RemoteShell` opens its input once per attempt."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def open(self, _mode: str = "rb") -> BinaryIO:
+        return sealfile.open_read(self.path)
+
+
+class _Output:
+    """A scratch file as the output of a call, sealed like every file of its directory. A sealed file is written from
+    its start only, so the rewind of a repeated attempt (`RemoteShell`: `seek`, `truncate`) begins the file anew."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.file = sealfile.open_write(path)
+
+    def write(self, data: bytes) -> int:
+        return self.file.write(data)
+
+    def flush(self) -> None:
+        self.file.flush()
+
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return 0
+
+    def seek(self, _offset: int) -> int:
+        self.file.close()
+        self.file = sealfile.open_write(self.path)
+        return 0
+
+    def truncate(self) -> int:
+        return 0
+
+    def close(self) -> None:
+        self.file.close()
+
+
+class PlacedShell:
+    """The `jobs.Shell` of a placed VM: `remote.RemoteShell`, opened with the first call, with the answers of
+    `shell.VmShell` where no VM answers - `EXIT_TIMEOUT` after the call's time or while the target cannot be reached -,
+    so every caller of `Deps.shell_for` reads both alike. A long-lived process (`argv`) is no call of the stream."""
+
+    def __init__(self, connect: Callable[[], Awaitable[remote.RemoteShell]], log: Callable[[str], None]) -> None:
+        self.connect = connect
+        self.log = log
+        self.remote: remote.RemoteShell | None = None
+        self.lock = asyncio.Lock()
+
+    async def __call__(
+        self,
+        argv: Sequence[str],
+        *,
+        stdin: bytes | Path | None,
+        timeout: float,
+        limit: int,
+        out: Path | BinaryIO | None = None,
+    ) -> ShellResult:
+        source = cast(Path, _Input(stdin)) if isinstance(stdin, Path) else stdin
+        sink = _Output(out) if isinstance(out, Path) else None
+        target = out if sink is None else cast(BinaryIO, sink)
+        try:
+            # the call's own time and the stream's margin once for all attempts, as one call of the VM's shell
+            async with asyncio.timeout(timeout + remote.MARGIN):
+                async with self.lock:
+                    if self.remote is None:
+                        self.remote = await self.connect()
+                    shell = self.remote
+                return await shell(argv, stdin=source, timeout=timeout, limit=limit, out=target)
+        except (remote.LinkBroken, remote.CallFailed, TimeoutError, CryptoError, WorkVmError) as error:
+            self.log(f"error={type(error).__name__}")
+            return ShellResult(EXIT_TIMEOUT, b"", False)
+        finally:
+            if sink is not None:
+                sink.close()
+
+    def argv(self, _argv: Sequence[str]) -> list[str]:
+        """The command line of a long-lived process in the VM (`browser_live.spawn_process`): there is none here."""
+        raise WorkVmError("workvm_unavailable")
+
+    async def close(self) -> None:
+        if self.remote is not None:
+            await self.remote.close()
+
+
+def _ended() -> OperationFailed:
+    return OperationFailed("workvm_unavailable", retryable=True, retry_after=ASK_AGAIN_S, message=START_ENDED)
+
+
+@dataclass
+class PlacedSource:
+    """The placed work VMs of this device's sessions (module docstring); `Deps.placed` of the manager."""
+
+    db: Any
+    storage_key: Callable[[], bytes]
+    post: Callable[[str, Mapping[str, Any]], Awaitable[Mapping[str, Any]]]
+    party: Callable[[], Party | None]
+    log: Callable[[str], None]
+    shells: dict[str, PlacedShell] = field(default_factory=dict)
+    known: set[str] = field(default_factory=set)
+    """The placed VMs this daemon started or took up again: any other one is left over from before its restart."""
+
+    # -- calls -------------------------------------------------------------------------------------------------
+
+    def shell(self, vm: WorkVm) -> PlacedShell:
+        """The shell of the placed VM (one per VM, so its calls share the placement's stream)."""
+        found = self.shells.get(vm.id)
+        if found is None:
+
+            def log(text: str) -> None:
+                self.log(f"runner.workvm placed_call_failed workvm_id={vm.id} {text}")
+
+            async def connect() -> remote.RemoteShell:
+                return await self._connect(vm)
+
+            found = self.shells[vm.id] = PlacedShell(connect, log)
+        return found
+
+    async def _connect(self, vm: WorkVm) -> remote.RemoteShell:
+        """The placement's `RemoteShell` with the recorded key; `WorkVmError` while this device or its target cannot
+        take part (not enrolled, no verified key of the target, the VM's record gone)."""
+        party = self.party()
+        sealed = await records.remote_key(self.db, vm.id)
+        target, placement = str(vm.remote_target), str(vm.remote_placement)
+        keys = None if party is None else party.peer_keys(target, vm.org_id)
+        if party is None or sealed is None or keys is None:
+            raise WorkVmError("workvm_unavailable")
+        key = storage.open_local(self.storage_key(), PURPOSE, storage.work_call_context(vm.id, placement), sealed)
+        fields = calls.call_fields(
+            placement_id=placement, session_id=vm.requested_by, source=party.device, target=target
+        )
+        opener = calls.source_opener(party.client, fields, key, target_kem=keys.kem, signing=party.signing)
+        return remote.RemoteShell(opener, remote.RecordSeal(key, placement), refused=EXIT_REFUSED)
+
+    # -- the start ---------------------------------------------------------------------------------------------
+
+    async def take(self, vms: WorkVms, waiter: Waiter, answer: Mapping[str, Any]) -> WorkVm | None:
+        """The hub's answer `placed` to a poll of the start (module docstring, "Start"): the VM once it runs, None
+        while its target starts it. A placement that ended, an answer in another form and a start whose VM was given up
+        meanwhile end the start, retryable."""
+        placement, target, state = (answer.get(name) for name in ("placement_id", "device_id", "placement_state"))
+        if state not in UNSTARTED and state != RUNNING:
+            raise _ended()
+        try:
+            # the form of the IDs, as every call of the placement checks it
+            calls.call_fields(
+                placement_id=cast(str, placement),
+                session_id=str(waiter.session_id),
+                source=cast(str, target),
+                target=cast(str, target),
+            )
+        except CryptoError:
+            raise _ended() from None
+        if waiter.placement != placement:
+            await self._record(vms, waiter, str(placement), str(target))
+        if state in UNSTARTED:
+            current = await records.get(self.db, str(waiter.workvm_id))
+            if current is None or current.state != "starting":
+                raise _ended()  # its session or task ended meanwhile
+            return None
+        running = await records.update(
+            self.db, str(waiter.workvm_id), expect=("starting",), state=RUNNING, last_used_at=vms.deps.now()
+        )
+        if running is None:
+            raise _ended()
+        waiter.boot_seconds = time.monotonic() - waiter.placed_since
+        self.log(
+            f"runner.workvm created workvm_id={running.id} slot=none cpus={running.cpus} scope={running.scope} pooled=0"
+        )
+        if running.scope not in OWNED_SCOPES:
+            await vms._emit_state(running, "created")
+        return running
+
+    async def _record(self, vms: WorkVms, waiter: Waiter, placement: str, target: str) -> None:
+        """Record the placement of the start under a fresh call key: the row of its VM, or the placement in place of
+        the one the hub gave up."""
+        assert waiter.build is not None
+        first = waiter.placement is None
+        row = waiter.build() if first else None
+        workvm_id = str(waiter.workvm_id) if row is None else row.id
+        context = storage.work_call_context(workvm_id, placement)
+        sealed = storage.seal_local(self.storage_key(), PURPOSE, context, remote.new_key())
+        waiter.placement, waiter.workvm_id = placement, workvm_id
+        if row is None:
+            replaced = await records.update(
+                self.db,
+                workvm_id,
+                expect=("starting",),
+                remote_placement=placement,
+                remote_target=target,
+                remote_key=sealed,
+            )
+            if replaced is None:
+                raise _ended()
+        else:
+            waiter.placed_since = time.monotonic()
+            placed = dataclasses.replace(
+                row,
+                lima_name=f"placed-{row.id}",
+                slot=records.NO_SLOT,
+                remote_placement=placement,
+                remote_target=target,
+                remote_ticket=waiter.ticket,
+            )
+            try:
+                await records.insert(self.db, placed, remote_key=sealed)
+            except RunnerError:
+                vms.requested.pop(workvm_id, None)
+                raise OperationFailed(
+                    "timeout", retryable=True, message="Another work VM of the scope started; try again."
+                ) from None
+            vms._allocate(placed.id, placed.scope)
+        self.known.add(workvm_id)
+        self.log(f"runner.workvm placed workvm_id={workvm_id} placement={placement} target={target}")
+
+    async def moved_here(self, waiter: Waiter) -> None:
+        """The hub granted the start to this device after it gave its placement up: the record of the VM that never
+        started goes, and the grant makes its own."""
+        await records.forget_placed(self.db, str(waiter.workvm_id))
+        self.known.discard(str(waiter.workvm_id))
+        waiter.placement = waiter.workvm_id = None
+
+    async def abandon(self, vms: WorkVms, waiter: Waiter) -> None:
+        """The start ended without its VM (time-out, refusal, cancellation, a move): the placement ends, also one that
+        started in this moment. A VM that runs already is its session's and stays."""
+        workvm_id = str(waiter.workvm_id)
+        async with vms.vm_lock(workvm_id):
+            row = await records.get(self.db, workvm_id)
+            if row is None or row.remote_placement != waiter.placement:
+                await self._cancel(str(waiter.placement), "stopped")  # its record was never written
+            elif row.state == "starting":
+                await vms._remove(row, reason="failed")
+                vms.requested.pop(row.id, None)  # it never was `created`: no `deleted` follows
+                vms.allocated.pop(row.id, None)
+
+    # -- the end -----------------------------------------------------------------------------------------------
+
+    async def end(self, vm: WorkVm, reason: str) -> bool:
+        """The VM ends with the teardown `reason`: the hub ends its placement and the target deletes the VM. False
+        while the hub did not take it (the record stays, `settle` tells it again)."""
+        if not await self._cancel(str(vm.remote_placement), CANCEL_REASONS.get(reason, "stopped")):
+            return False
+        self.known.discard(vm.id)
+        shell = self.shells.pop(vm.id, None)
+        if shell is not None:
+            with contextlib.suppress(Exception):  # the stream of a placement that ended may be gone already
+                await shell.close()
+        return True
+
+    async def _cancel(self, placement: str, reason: str) -> bool:
+        try:
+            await self.post(CANCEL, {"placement_id": placement, "reason": reason})
+        except HubRefusal as error:
+            if error.status != 404:  # 404: the hub holds no such placement of this device, so there is no VM to end
+                self.log(f"runner.workvm placed_end_failed placement={placement} status={error.status}")
+                return False
+        except Exception as error:  # the hub did not answer: told again by the next pass
+            self.log(f"runner.workvm placed_end_failed placement={placement} error={type(error).__name__}")
+            return False
+        return True
+
+    # -- the pass of the daemon ----------------------------------------------------------------------------------
+
+    async def settle(self, vms: WorkVms) -> list[str]:
+        """One round over the placed VMs (module docstring, "Pass"); returns the IDs of the VMs it ended. A VM whose
+        lock is held is being worked on and waits for the next round."""
+        ended: list[str] = []
+        for vm in await records.placed(self.db):
+            if not vms.vm_lock(vm.id).locked():
+                await vms._step("placed_pass", f"workvm_id={vm.id}", self._settle_one(vms, vm.id, ended))
+        return ended
+
+    async def _settle_one(self, vms: WorkVms, workvm_id: str, ended: list[str]) -> None:
+        vm = await records.get(self.db, workvm_id)  # as it is now: an earlier VM of the round may have taken long
+        if vm is None or vm.state == "deleted":
+            return
+        if vm.state == "deleting":
+            if await self._again(vms, vm.id):
+                ended.append(vm.id)
+            return
+        if vm.state == "starting":
+            if any(waiter.workvm_id == vm.id for waiter in vms.hub_calls.values()):
+                return  # its start polls the hub now
+            reason: str | None = "failed" if vm.id in self.known else "restart"
+        else:
+            reason = await self._over(vms, vm)
+        if reason is not None:
+            if await vms.delete(vm, reason=reason):
+                ended.append(vm.id)
+        elif await self._idle(vms, vm):
+            ended.append(vm.id)
+
+    async def _over(self, vms: WorkVms, vm: WorkVm) -> str | None:
+        """Why a running placed VM ends now, None while it goes on."""
+        if vm.id not in self.known:
+            if vm.scope in OWNED_SCOPES:
+                # its test run or browser ended with the old daemon, whose run keeps its log first
+                return "restart" if vms.runs_reconciled else None
+            self.known.add(vm.id)
+            self.log(f"runner.workvm placed_adopted workvm_id={vm.id} placement={vm.remote_placement}")
+        if not await records.session_live(self.db, vm.requested_by):
+            return "session_ended"  # the hub ends a placement with the session it was made for
+        state = await self._state(vms, vm)
+        if state is None:
+            return None
+        self.log(f"runner.workvm placed_lost workvm_id={vm.id} placement={vm.remote_placement} {state}")
+        vms.alerted.add(vm.id)  # nobody answers there: its jobs end `lost` without being asked
+        return "failed"
+
+    async def _state(self, vms: WorkVms, vm: WorkVm) -> str | None:
+        """How the hub says the VM's placement ended; None while it runs, and while the hub gives no word."""
+        send = vms.deps.start_request
+        if send is None:
+            return None
+        poll = {
+            "session_id": vm.requested_by,
+            "ticket": vm.remote_ticket,
+            "cpus": vm.cpus,
+            "kind": "work",
+            "action": "poll",
+        }
+        try:
+            answer = await send(poll)
+        except OperationFailed:
+            return None  # a refusal of the poll is no word on the placement
+        if isinstance(answer, str) or answer.get("placement_id") != vm.remote_placement:
+            return None
+        state = answer.get("placement_state")
+        return f"state={state} reason={answer.get('reason')}" if state in ENDED else None
+
+    async def _again(self, vms: WorkVms, workvm_id: str) -> bool:
+        """End a VM again whose end the hub did not take, with the reason it was given up for."""
+        async with vms.vm_lock(workvm_id):
+            current = await records.get(self.db, workvm_id)
+            if current is None or current.state != "deleting":
+                return False
+            reason = await records.delete_reason(self.db, workvm_id) or "failed"
+            if not await vms._remove(current, reason=reason):
+                return False
+            if current.scope not in OWNED_SCOPES:
+                await vms._emit_state(current, "deleted", reason=reason)
+        return True
+
+    async def _idle(self, vms: WorkVms, vm: WorkVm) -> bool:
+        """The idle end of a session's or task's VM, by the rule of this device's own (`WorkVms.idle_pass`): no call
+        and no running job for `decisions.idle.workvm_s`. Its finished jobs are recorded in the same round. A job list
+        that cannot be read counts as busy: the hub says whether the VM is lost, not a silent call."""
+        if vm.scope in OWNED_SCOPES or vms.calls[vm.id]:
+            return False
+        if any(run.workvm_id == vm.id for run in vms.runs.values()):
+            await vms._settle_runs(vm, ended=None)
+        if vms.deps.now() - vms._last_use(vm) < timedelta(seconds=vms.deps.settings.idle_seconds):
+            return False
+        return await vms.stop(vm, reason="idle", unless_busy=True)
