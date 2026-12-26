@@ -101,7 +101,9 @@ How it is built (`agent_hub.stepconfirm`, migration `20261219174500_step_confirm
   It also keeps each field the handler fills in with its default when the body leaves it out (`gate.DEFAULTS`, held equal to the optional fields of each step's request contract).
   For several steps the body is the decision itself: `allow` of a held message, `confirm` and `business` of a release, `task_id` and `minutes` of a VM release.
 - The person sees the open confirmations in the web client with the step, its target and these fields, and confirms one with the passkey assertion of a `recovery_rotate` ceremony, checked as before a further passkey is added; `POST /v1/me/step-confirmations/{confirmation_id}/confirm` is an entry of `agents.scope.EXCEPTIONS`, so no agent confirms.
-- The trust entry of an organization (`org catch-up --trust`) is decided by the same confirmation in `agent_hub.orgs.routes.post_log`, the one step whose route is decided by the content of its body.
+- The trust entry of an organization (`org catch-up --trust`) is decided by the same confirmation in `agent_hub.orgs.routes.post_log`, a step decided by the content of its body.
+- An entry that makes an admin of an organization is decided by the content of its body as well (`orgs.routes.admin_gate`, ADR-1528 section 3): the hosted orchestrator takes it with the same confirmation.
+  A local agent appends it without one, as before (since 2026-12-26; a difference between the two sides that this step keeps on purpose, the review's decision for the organization's KAS login, ADR-418).
 - An agent paired to a session that is not the hosted orchestrator (E-72) keeps the refusal.
 - An account without a passkey keeps the behaviour without the switch: it has no person's authenticator, and the hosted orchestrator exists only for an account with a passkey, because its pairing is confirmed by the person's browser session and an account's last passkey cannot be removed.
 - Every stored, confirmed, declined and consumed confirmation is audited as `auth.step_confirmation` with the agent; the hub never deletes a row (E-66).
