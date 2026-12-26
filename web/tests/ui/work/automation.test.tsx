@@ -1012,15 +1012,15 @@ describe('the full lists of the rules', () => {
       expect(screen.getByTestId('automation.org.all.page.read')).toHaveAttribute('data-read', 'true'),
     );
     expect(screen.getAllByTestId('automation.org.all.item')).toHaveLength(3);
-    await screen.findByTestId('automation.org.all.rows.older');
-    readOn('automation.org.all.rows');
+    await screen.findByTestId('automation.org.all.page.rows.older');
+    readOn('automation.org.all.page.rows');
     await waitFor(() => expect(screen.getAllByTestId('automation.org.all.item')).toHaveLength(5));
     const list = t.client.of(`GET /v1/orgs/${t.org}/rules`);
     expect(list.at(-1)!.target).toContain(`before=${id(101)}`);
     t.client.on(`GET /v1/orgs/${t.org}/rules`, () => {
       throw new HubError('unavailable', 503);
     });
-    readOn('automation.org.all.rows');
+    readOn('automation.org.all.page.rows');
     // the failed next page is said by the shared read state above the rows read before, with "Reload"
     const failed = await screen.findByTestId('automation.org.all.more.failed');
     expect(failed).toHaveTextContent('could not be read');
@@ -2651,11 +2651,11 @@ describe('the prefixes, the read state and "New rule" after a write, a re-read o
     hub(t, { live: [rule(t, id(1))], archived, page: 2 });
     mount(t, `${org(t)}/all`);
     await waitFor(() => expect(screen.getAllByTestId('automation.org.all.item')).toHaveLength(3));
-    expect(screen.getByTestId('automation.org.all.rows.older')).toBeInTheDocument();
+    expect(screen.getByTestId('automation.org.all.page.rows.older')).toBeInTheDocument();
     act(() => stranger(t));
     expect(await screen.findByTestId('automation.org.all.not-open')).toBeInTheDocument();
     expect(screen.queryAllByTestId('automation.org.all.item')).toHaveLength(0);
-    expect(screen.queryByTestId('automation.org.all.rows.older')).toBeNull();
+    expect(screen.queryByTestId('automation.org.all.page.rows.older')).toBeNull();
   });
 
   it('keeps no sealed name of a rule in the heading of its page or of its runs once the reader lost the scope', async () => {
