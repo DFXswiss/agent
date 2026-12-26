@@ -196,9 +196,10 @@ describe('the page of the offers and prices', () => {
       const macOffer = within(section).getByTestId('offers.mac');
       expect(within(macOffer).getByTestId('offers.mac.price')).toHaveTextContent(money(MAC.hour, locale));
       expect(within(macOffer).getByTestId('offers.mac.price')).toHaveTextContent(mac);
-      expect(infoText('offers.mac.info')).toContain(booking);
+      expect(within(macOffer).getByTestId('offers.mac.booking')).toHaveTextContent(booking);
       expect(within(macOffer).getByTestId('offers.mac.minimum')).toHaveTextContent(minimum);
       expect(within(macOffer).getByTestId('offers.mac.minimum')).toHaveTextContent(money(MAC.charge, locale));
+      expect(within(macOffer).queryByTestId('offers.mac.task')).toBeNull();
       expect(macOffer.textContent).not.toMatch(/second|sekunden/i);
       // one anonymous request with the calculator's start values: 8 GiB, 10 agents
       expect(offerRequests(made)).toEqual([['8', '10']]);
@@ -223,7 +224,8 @@ describe('the page of the offers and prices', () => {
     // (12-billing.md section 2), so the page shows it, and the hour stays
     await openOffers(row.languages, { mac_booking: false });
     const macOffer = await screen.findByTestId('offers.mac');
-    expect(infoText('offers.mac.info')).toContain(row.task);
+    expect(within(macOffer).getByTestId('offers.mac.task')).toHaveTextContent(row.task);
+    expect(within(macOffer).queryByTestId('offers.mac.booking')).toBeNull();
     expect(within(macOffer).getByTestId('offers.mac.minimum')).toHaveTextContent(row.minimum);
     expect(within(macOffer).getByTestId('offers.mac.minimum')).toHaveTextContent(money(MAC.charge, row.locale));
     expect(macOffer.textContent).not.toMatch(/without a minimum|ohne Mindestdauer/);
@@ -236,7 +238,7 @@ describe('the page of the offers and prices', () => {
     await openOffers(['en-US'], { mac_booking: false, mac_minimum_hours: 0, mac_minimum_charge_usd: 0 });
     const macOffer = await screen.findByTestId('offers.mac');
     expect(within(macOffer).queryByTestId('offers.mac.minimum')).toBeNull();
-    expect(infoText('offers.mac.info')).toContain('A Mac mini is held for one task or session');
+    expect(within(macOffer).getByTestId('offers.mac.task')).toBeInTheDocument();
   });
 
   it.each([

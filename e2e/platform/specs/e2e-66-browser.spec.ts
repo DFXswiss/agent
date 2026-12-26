@@ -96,7 +96,7 @@ test('@E2E-66 @needs-vm @needs-workvm the platform browser signs in, downloads, 
   await expect.poll(async () => Number(await live.getAttribute('data-seq')), { timeout: 60_000 }).toBeGreaterThan(0);
   const seen = Number(await live.getAttribute('data-seq'));
   expect(await leases()).toBeGreaterThan(0);
-  await expect(page.getByTestId('browser.info')).toBeVisible();
+  await expect(page.getByTestId('browser.note.workvm')).toBeVisible();
   // Leaving the view ends the watch at once; the latest frame goes with the last lease.
   await page.goBack();
   await expect.poll(leases, { timeout: 30_000 }).toBe(0);

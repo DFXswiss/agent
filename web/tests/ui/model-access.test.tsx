@@ -177,7 +177,7 @@ describe('the model of the subagents (ADR-1032)', () => {
     setProfile(t.store, { settings: { model_access: 'api_key', model_id: 'claude-opus-4-1', locale: 'en' } });
     mount(t, [{ path: '/settings', element: <ModelSection /> }], '/settings');
     const models = screen.getByTestId('model.models');
-    // one group "Model" with the two rows in this order, each a labelled select, then the one helper line
+    // one group "Model" with the two rows in this order, each a labelled select; the explanation is behind the (i)
     expect(within(models).getByText('Model')).toBeVisible();
     expect(Array.from(models.querySelectorAll('label, select, p')).map((item) => item.tagName)).toEqual([
       'LABEL',

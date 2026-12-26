@@ -90,7 +90,6 @@ export function ModelSection() {
           <span id="model-access-label">{t('model.access.label')}</span>
           <Info topic={t('model.access.label')} testId="model.access.info">
             {ACCESS_KINDS.map((access) => `${t(`model.access.${access}`)}: ${t(ACCESS_HINT[access])}`)}
-            {t('model.platform-note')}
           </Info>
         </legend>
         {ACCESS_KINDS.map((access) => (
@@ -106,6 +105,9 @@ export function ModelSection() {
           </label>
         ))}
       </fieldset>
+      <p className="text-sm text-gray-600" data-testid="model.platform-note">
+        {t('model.platform-note')}
+      </p>
       <fieldset className="flex flex-col gap-2" data-testid="model.models">
         <legend className="mb-1">{t('model.model.label')}</legend>
         <label htmlFor="model-id">{t('model.model.main')}</label>

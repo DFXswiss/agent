@@ -893,7 +893,9 @@ describe('model access', () => {
     expect(screen.getByTestId('model.access.auto')).toBeChecked();
     expect(screen.getByTestId('model.model.none')).toBeVisible();
     // what each access means stands behind the (i) of the question, one paragraph each
-    expect(infoText('model.access.info')).toMatch(/^Automatic: Your subscription, .*only on DFX execution devices/);
+    expect(infoText('model.access.info')).toMatch(/^Automatic: Your subscription, /);
+    // when the platform's access is not there is a state and stays on the page
+    expect(screen.getByTestId('model.platform-note')).toHaveTextContent('only on DFX execution devices');
     fireEvent.click(screen.getByTestId('model.access.api_key'));
     const model = screen.getByTestId('model.model');
     expect(

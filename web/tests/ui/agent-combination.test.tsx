@@ -29,7 +29,6 @@ import { MODELS } from '../core/tasks/models-fixtures';
 import { sessionRow, taskRow, taskWorld, type TaskWorld, type WorldOptions } from '../core/tasks/world';
 import { WEB_DIR } from '../helpers';
 import { MAIN, mount, TASK } from './chat-world';
-import { infoText } from './calm/info-text';
 
 const EN = createI18n('en');
 const CLAUDE = { agent_program: 'claude-code', provider_family: 'claude', access_kind: 'subscription' };
@@ -200,7 +199,7 @@ describe('the field "Agent" of a new task', () => {
       'Codex – OpenAI, API key',
       'Antigravity CLI (Gemini 4 Neon) – Google, API key',
     ]);
-    expect(screen.queryByTestId('composer.agent.info')).toBeNull();
+    expect(screen.queryByTestId('composer.agent.held')).toBeNull();
     expect(screen.getAllByTestId('composer.agent.option').map((item) => item.dataset.default)).toEqual([
       'true',
       'false',
@@ -331,10 +330,10 @@ describe('the field "Agent" of a new task', () => {
       ['Codex – OpenAI, API key', false, ''],
       ['Antigravity CLI (Gemini 4 Neon) – Google, Subscription – awaiting owner decision', true, OWNER],
     ]);
-    // one note per reason the hub names, behind the (i) of the label
-    const notes = infoText('composer.agent.info');
-    expect(notes.match(/cannot be chosen until the owner decides/g)).toHaveLength(1);
-    expect(notes).not.toContain('cannot be chosen at the moment');
+    // one note per reason the hub names
+    const notes = screen.getAllByTestId('composer.agent.held');
+    expect(notes.map((note) => note.dataset.held)).toEqual([OWNER]);
+    expect(notes[0]).toHaveTextContent('cannot be chosen until the owner decides');
     // a disabled row cannot be chosen
     fireEvent.change(select, { target: { value: 'antigravity-cli/google/subscription' } });
     expect(await send(t)).toMatchObject(CODEX);
@@ -350,7 +349,7 @@ describe('the field "Agent" of a new task', () => {
     const next = await screen.findByTestId('composer.agent');
     expect(next).toHaveValue('codex-app-server/openai/subscription');
     expect(texts(next)[0]).toBe('Antigravity CLI (Gemini 4 Neon) – Google, Subscription – not offered now');
-    expect(infoText('composer.agent.info')).toContain('cannot be chosen at the moment');
+    expect(screen.getByTestId('composer.agent.held')).toHaveTextContent('cannot be chosen at the moment');
     cleanup();
     // only rows the hub holds back: nothing to start on
     await composer({
@@ -750,7 +749,7 @@ describe('the section "Default agent" of the workgroup settings', () => {
     );
     expect(agent).toHaveValue('claude-code/claude/subscription');
     expect(options(agent).map((item) => item.disabled)).toEqual([false, true, false]);
-    expect(infoText('wg-settings.agent-default.agent.info')).toContain('cannot be chosen until the owner decides');
+    expect(screen.getByTestId('wg-settings.agent-default.agent.held')).toHaveAttribute('data-held', OWNER);
   });
 
   it("names the migrated default as the creator's access, and offers no such option in the editor", async () => {

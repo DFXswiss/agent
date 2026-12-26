@@ -31,7 +31,6 @@ import {
 } from '../core/browser/world';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
-import { infoText } from './calm/info-text';
 
 const START = Date.parse('2026-11-25T12:00:00.000Z');
 
@@ -235,7 +234,7 @@ describe('browser tab', () => {
       read(7, { body: action(7, { ok: false, error: null }) }),
     ]);
     expect(screen.getByTestId('browser.watch-only')).toHaveTextContent('Watch only – no input reaches the page.');
-    expect(infoText('browser.info')).toContain(
+    expect(screen.getByTestId('browser.note.workvm')).toHaveTextContent(
       'The browser of the work VM (workvm_browse and scripts there) is neither recorded nor live.',
     );
     expect(screen.queryByTestId('browser.none')).toBeNull();

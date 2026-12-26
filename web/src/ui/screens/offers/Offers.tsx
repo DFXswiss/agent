@@ -264,22 +264,23 @@ function MacOfferLine({ mac, largest }: { readonly mac: MacOffer; readonly large
   const price = formatMoney(mac.perHourUsd, locale);
   return (
     <section className={PANEL} aria-labelledby="offers-mac" data-testid="offers.mac">
-      <InfoRow
-        info={
-          <Info topic={t('offers.mac.title')} testId="offers.mac.info">
-            {t(mac.booking ? 'offers.mac.booking' : 'offers.mac.task')}
-          </Info>
-        }
-      >
-        <h3 id="offers-mac" className="text-lg font-semibold">
-          {t('offers.mac.title')}
-        </h3>
-      </InfoRow>
+      <h3 id="offers-mac" className="text-lg font-semibold">
+        {t('offers.mac.title')}
+      </h3>
       <p data-testid="offers.mac.price">
         {mac.perHourUsd === largest.pricePerHourUsd
           ? t('offers.mac.price', { price, cores: formatNumber(largest.cores, locale) })
           : t('offers.mac.price.only', { price })}
       </p>
+      {mac.booking ? (
+        <p className="text-gray-700" data-testid="offers.mac.booking">
+          {t('offers.mac.booking')}
+        </p>
+      ) : (
+        <p className="text-gray-700" data-testid="offers.mac.task">
+          {t('offers.mac.task')}
+        </p>
+      )}
       {mac.minimumHours > 0 && (
         <p className="text-gray-700" data-testid="offers.mac.minimum">
           {t(mac.booking ? 'offers.mac.minimum' : 'offers.mac.task.minimum', {

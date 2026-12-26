@@ -24,7 +24,6 @@ import {
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { taskAction } from '../../../core/tasks/details';
 import { sendErrorCode } from '../../../core/tasks/send';
-import { Info } from '../../calm/Info';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/analysis';
@@ -61,12 +60,6 @@ export function TaskProfile({ row, writer }: { readonly row: TaskRow; readonly w
         <h3 id={heading} className={PART_TITLE}>
           {t('profiles.task.current')}
         </h3>
-        {/* why an analysis task's profile stays, on demand */}
-        {analysis && (
-          <Info topic={t('profiles.task.current')} testId="task.profile.info">
-            {t('analysis.profile.locked')}
-          </Info>
-        )}
         {writer && taskAction(row, 'set_profile') && choices === null && (
           <div className={TOOLS}>
             <button type="button" className={QUIET} onClick={edit} data-testid="task.profile.change">
@@ -95,6 +88,12 @@ export function TaskProfile({ row, writer }: { readonly row: TaskRow; readonly w
       >
         {profileLabel(current, t('profiles.task.none'))}
       </p>
+      {/* why the profile cannot be changed is a state and stays on the page (C15) */}
+      {analysis && (
+        <p className="text-sm text-gray-600" data-testid="task.profile.locked">
+          {t('analysis.profile.locked')}
+        </p>
+      )}
       {choices !== null && (
         <div className="flex flex-wrap items-center gap-2">
           <select

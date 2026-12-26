@@ -3,7 +3,6 @@
 // a named button that opens the explanation in a sheet and closes it again; inside a dialog, Escape closes only the
 // explanation. Every restored text is wired to the (i) of its place and opens there, in English and German.
 import '../../../src/core/i18n/lazy/analysis';
-import '../../../src/core/i18n/lazy/browser';
 import '../../../src/core/i18n/lazy/ci';
 import '../../../src/core/i18n/lazy/combination';
 import '../../../src/core/i18n/lazy/confirmations';
@@ -97,13 +96,10 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/merges/MergeRequestSection.tsx', 'merge.info', 'merge.github_note'],
   ['src/ui/records/PullRecords.tsx', 'records.decision.info', 'records.decision.info.text'],
   ['src/ui/records/TodoList.tsx', 'todos.done.info', 'records.todo.done.note'],
-  ['src/ui/task-tabs/ci/CiTab.tsx', 'ci.check.tail.info', 'ci.tail.note'],
   ['src/ui/cistart/CiStartSection.tsx', 'ci.start.info', 'ci.start.intro'],
   ['src/ui/cistart/CiStartSection.tsx', 'ci.start.names.info', 'ci.start.names.explain'],
   ['src/ui/screens/tasks/QueryBar.tsx', 'query.info', 'query.help'],
   ['src/ui/analysis/AnalysisButton.tsx', 'analysis.info', 'analysis.intro'],
-  ['src/ui/screens/task/TaskProfile.tsx', 'task.profile.info', 'analysis.profile.locked'],
-  ['src/ui/browser/BrowserTab.tsx', 'browser.info', 'browser.note.workvm'],
   ['src/ui/screens/session/WorkvmPanel.tsx', 'workvm.panel.info', 'workvm.panel.release'],
   ['src/ui/composer/ModeChoice.tsx', 'composer.modes.info', 'modes.field.hint'],
   [
@@ -112,7 +108,7 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
     'handling.settings.where.defaultHandling',
   ],
   ['src/ui/settings/sections/confirmations/index.tsx', 'confirmations.info', 'confirmations.explain'],
-  ['src/ui/settings/sections/model/index.tsx', 'model.access.info', 'model.platform-note'],
+  ['src/ui/settings/sections/model/index.tsx', 'model.access.info', 'model.access.auto.hint'],
   ['src/ui/settings/sections/model/index.tsx', 'model.subagents.info', 'model.model.subagents.hint'],
   ['src/ui/settings/sections/model/index.tsx', 'model.fallback.info', 'model.fallback.own.off'],
   ['src/ui/settings/sections/model/index.tsx', 'model.fallback.info', 'model.fallback.platform.off'],

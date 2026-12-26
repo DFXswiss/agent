@@ -6,7 +6,7 @@
 // The client computes no availability: whether a device can run the program, a credential exists or the relay is
 // there, the hub answers when the task is sent (its refusal is the composer's error, with the missing part). A row the
 // hub holds back (`held` of the row, e.g. `owner_decision_open` for the subscription logins awaiting the owner's
-// decision) stays listed, disabled and marked with the hub's reason, with a note behind the (i) of the label, and the field never
+// decision) stays listed, disabled and marked with the hub's reason, with a note below the select, and the field never
 // starts on one. The migrated default of a workgroup (Claude Code with the creator's current access) is the composer's
 // first option "your current access": left on it, the task names no combination and the hub resolves it.
 //
@@ -24,7 +24,6 @@ import {
   sameTriple,
 } from '../../core/tasks/combination';
 import { requestErrorCode } from '../../core/requests/client';
-import { Info, InfoRow } from '../calm/Info';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
 import '../../core/i18n/lazy/combination';
@@ -125,33 +124,12 @@ export function AgentChoice({
   const text = useCombinationText();
   const heldText = useHeldText();
   const fallback: Combination | null = setup.default;
-  // one paragraph per reason the hub names, behind the (i) of the label; each entry says its own reason in short
-  const held = [
-    ...new Set(
-      setup.combinations
-        .filter((row) => !offered(row))
-        .map((row) =>
-          row.held === 'owner_decision_open'
-            ? 'combination.held.note.owner_decision_open'
-            : 'combination.held.note.other',
-        ),
-    ),
-  ];
+  const held = [...new Set(setup.combinations.filter((row) => !offered(row)).map((row) => row.held!))];
   return (
     <div className="flex flex-col gap-1">
-      <InfoRow
-        info={
-          held.length > 0 && (
-            <Info topic={label ?? t('combination.composer.label')} testId={`${testId}.info`}>
-              {held.map((key) => t(key))}
-            </Info>
-          )
-        }
-      >
-        <label htmlFor={id} className="text-sm">
-          {label ?? t('combination.composer.label')}
-        </label>
-      </InfoRow>
+      <label htmlFor={id} className="text-sm">
+        {label ?? t('combination.composer.label')}
+      </label>
       <select
         id={id}
         className="min-h-11 rounded border border-gray-400 px-4"
@@ -187,6 +165,15 @@ export function AgentChoice({
           );
         })}
       </select>
+      {held.map((code) => (
+        <p key={code} className="text-xs text-gray-600" data-testid={`${testId}.held`} data-held={code}>
+          {t(
+            code === 'owner_decision_open'
+              ? 'combination.held.note.owner_decision_open'
+              : 'combination.held.note.other',
+          )}
+        </p>
+      ))}
     </div>
   );
 }

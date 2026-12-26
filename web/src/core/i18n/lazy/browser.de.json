@@ -27,7 +27,7 @@
   "tab.none": "Diese Session hat noch keinen Browser geöffnet.",
   "tab.refused": "Der Browser dieser Session kann nicht angesehen werden.",
   "tab.watch-only": "Nur ansehen – keine Eingabe erreicht die Seite.",
-  "note.workvm": "Nur der Plattform-Browser wird aufgezeichnet und live gezeigt. Der Browser der Arbeits-VM (workvm_browse und Skripte dort) wird weder aufgezeichnet noch live gezeigt.",
+  "note.workvm": "Der Browser der Arbeits-VM (workvm_browse und Skripte dort) wird weder aufgezeichnet noch live gezeigt.",
   "live.badge": "Live",
   "live.age": "{age} alt",
   "live.alt": "Live-Bild des Browsers der Session",

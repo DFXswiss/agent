@@ -39,8 +39,9 @@ test('saves the model access from the hub catalog @R-4.2', async ({ page, baseUR
   await settings(page);
   await expect(page.getByTestId('model.access.auto')).toBeChecked();
   await page.getByTestId('model.access.info').click();
-  await expect(page.getByTestId('model.access.info.text')).toContainText('only on DFX execution devices');
+  await expect(page.getByTestId('model.access.info.text')).toContainText('else the DFX platform');
   await page.getByTestId('model.access.info.close').click();
+  await expect(page.getByTestId('model.platform-note')).toContainText('only on DFX execution devices');
   // automatic: no model is allowed for every access kind of the example catalog
   await expect(page.getByTestId('model.model.none')).toBeVisible();
   await page.getByTestId('model.access.platform').check();

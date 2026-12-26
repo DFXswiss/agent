@@ -28,7 +28,6 @@ import { useSummaryText } from '../../chat-items/test.run';
 import { useSeconds } from '../../countdown/parts';
 import { useStore } from '../../hooks/useStore';
 import { Disclosure } from '../../calm/Disclosure';
-import { Info } from '../../calm/Info';
 import { NameWithId } from '../../calm/NameWithId';
 import { useI18n } from '../../i18n';
 import { type RowProps, WindowedList } from '../../lists/WindowedList';
@@ -170,15 +169,8 @@ const CHECKS_MAX = 20;
 function FailureTail({ tail, checkId }: { readonly tail: string; readonly checkId: string | null }) {
   const { t } = useI18n();
   return (
-    <Disclosure
-      summary={t('ci.tail.open')}
-      aside={
-        <Info topic={t('ci.tail.open')} testId="ci.check.tail.info">
-          {t('ci.tail.note')}
-        </Info>
-      }
-      testId="ci.check.tail"
-    >
+    <Disclosure summary={t('ci.tail.open')} testId="ci.check.tail">
+      <p className="text-xs text-gray-600">{t('ci.tail.note')}</p>
       {checkId !== null && <NameWithId name={t('ci.tail.check')} id={checkId} testId="ci.check.tail.id" />}
       <pre
         className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-gray-100 bg-gray-50 p-4 font-mono text-xs text-gray-600"

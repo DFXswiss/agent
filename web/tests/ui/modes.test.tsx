@@ -96,9 +96,9 @@ describe('the working modes of a new task', () => {
       'test',
     ]);
     expect(screen.getByRole('group', { name: 'Arbeitsweisen' })).toBe(field);
-    // what a mode does stands behind the (i) beside it, not on the page
+    // what each mode does stands behind the one (i) of the field, not on the page
     expect(screen.getAllByTestId('composer.mode')[1]).not.toHaveTextContent('Über Merge-Spur');
-    expect(infoText('composer.mode.info', 1)).toContain('Über Merge-Spur');
+    expect(infoText('composer.modes.info')).toContain('Merge-Spur: Über Merge-Spur');
     // the needs of a mode are named, nothing is added without the click
     expect(screen.getByTestId('composer.mode.needs')).toHaveTextContent('Braucht: A38');
     fireEvent.click(checks[1]!);
