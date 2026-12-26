@@ -85,9 +85,9 @@
    starts (the daemon stopped during the executor) is taken up again when its type is one of `drain.RESUMABLE`
    (`_resume`: a test run and a subagent's start or instruction outlive the daemon, so an update of the runner, a
    restart by itself and a crash throw none of them away); every other one ends `failed` `timeout`, `retryable:true`:
-   it is never executed twice. A type of `INTERRUPTED_ACTIONS` (its request may have changed an outside service, ADR-524 section 6) or of
-   `INTERRUPTED_TEXTS` (`mail.send` and `mail.draft`, ADR-904 stage S2a; `telegram.send`, stage S2b) ends `timeout`
-   without a retry and says to check that service first. A planned restart avoids that with a drain
+   it is never executed twice. A type of `INTERRUPTED_ACTIONS` (its request may have changed an outside service,
+   ADR-524 section 6) or of `INTERRUPTED_TEXTS` (`mail.send` and `mail.draft`, ADR-904 stage S2a; `telegram.send`, stage
+   S2b) ends `timeout` without a retry and says to check that service first. A planned restart avoids that with a drain
    (`drain.py`): while its marker holds, no executor starts - checked in the transaction that would set `executing` -,
    an accepted operation stays `accepted` until the release ends the drain (`drain_held` in the log, once per
    operation).

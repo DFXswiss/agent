@@ -1,5 +1,5 @@
-"""A restart of the runner throws no test run away (PR 3021; docs/platform/spec/13-work-vm.md section 12): the run goes on
-in its VM, or the platform starts it again with the true reason and the log of the lost run."""
+"""A restart of the runner throws no test run away (PR 3021; docs/platform/spec/13-work-vm.md section 12): the run goes
+on in its VM, or the platform starts it again with the true reason and the log of the lost run."""
 
 from __future__ import annotations
 
@@ -163,7 +163,7 @@ def test_a_run_whose_job_had_not_started_ends_with_the_restart(world: World) -> 
             await gate.wait()
             return await push(*args)
 
-        old.workvms.push_export = slow  # type: ignore[method-assign]
+        old.workvms.push_export = slow  # type: ignore[method-assign, assignment]
         await stopped(old, lambda: run_rows(world))
 
     world.run(body)

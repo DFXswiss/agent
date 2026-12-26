@@ -1,5 +1,5 @@
-"""What the device keeps of a test run while its operation is open, so a restart of the runner loses none of it (PR 3021;
-docs/platform/spec/13-work-vm.md section 12, `testrun`).
+"""What the device keeps of a test run while its operation is open, so a restart of the runner loses none of it
+(PR 3021; docs/platform/spec/13-work-vm.md section 12, `testrun`).
 
 A daemon start empties `<runner home>/tmp`, where a run has its scratch directory, so these files lie next to the result
 files in `<runner home>/run-files` (`resultfiles.directory`), one of each kind per operation:
@@ -16,8 +16,8 @@ files in `<runner home>/run-files` (`resultfiles.directory`), one of each kind p
 
 Every file is sealed with the task's key and named by the task, so the task's wipe removes it and no copy opens
 afterwards (`taskwipe`, `sealfile`); the hub gets none. A file goes once its operation is not `executing` any more
-(`Folder.sweep`). Keeping is help, never a condition: a file that cannot be written or read is logged and the run goes on
-without it."""
+(`Folder.sweep`). Keeping is help, never a condition: a file that cannot be written or read is logged and the run goes
+on without it."""
 
 from __future__ import annotations
 

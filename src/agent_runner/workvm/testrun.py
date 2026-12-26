@@ -59,8 +59,8 @@ runs detached in its VM, and the VM is no child of the runner, so neither needs 
 - Right before the job starts, the runner keeps what the next one needs (`_begin`, `runkeep`, sealed with the task's
   key). A runner that stops leaves the VM, the job and the row `running` (`_attend`); a run whose job did not start yet
   ends `error` (`restart`).
-- `reconcile` (before the work VM reconciliation deletes the VMs left over, `tasks.py`) judges every row still `running`.
-  A run whose operation still executes, whose record was kept and whose VM still runs is a **survivor**: its VM is spared
+- `reconcile` (before the work VM reconciliation deletes the VMs left over, `tasks.py`) judges every `running` row.
+  A run whose operation still executes, whose record was kept and whose VM runs is a **survivor**: its VM is spared
   (`WorkVms.kept_runs`), and the pipeline, which calls the executor of an operation it finds `executing` again
   (`OperationContext.resumed`), follows its job from the first byte of its output (`_continue`). Time limit and lifetime
   stay those fixed when the run began.
@@ -610,6 +610,7 @@ class TestRuns:
         outcome: Outcome,
         active: Active,
         life: lifetime.Lifetime | None,
+        *,
         work: Awaitable[None],
     ) -> None:
         """Follow the run's `work` to its end and finish the run: the VM goes on every path but one - this runner stops
@@ -672,7 +673,7 @@ class TestRuns:
                 outcome.reason = RESTART
 
         try:
-            await self._attend(vm, run, outcome, active, life, work())
+            await self._attend(vm, run, outcome, active, life, work=work())
         except BaseException as error:
             active.result.set_exception(error)
             active.result.exception()  # retrieved: a run nobody joined must not warn
@@ -884,7 +885,8 @@ class TestRuns:
             )
 
         self.store.log(f"runner.testrun ready run_id={active.run_id} ready_ms={ready_ms} workvm_id={vm.id}")
-        await self._attend(vm, run, outcome, active, life, work())  # from here on the VM goes on every path but one
+        # from here on the VM goes on every path but one
+        await self._attend(vm, run, outcome, active, life, work=work())
         return await self._for_guest(session, run.result)
 
     async def _for_guest(self, session: LocalSession, result: dict[str, Any]) -> dict[str, Any]:
@@ -1786,9 +1788,7 @@ def _key(*parts: str) -> tuple[str, ...]:
     return (hashlib.sha256(json.dumps(parts).encode()).hexdigest(),)
 
 
-def _draft(
-    key: tuple[str, ...], ready_ms: int, life: lifetime.Lifetime | None, files: Files
-) -> dict[str, Any]:
+def _draft(key: tuple[str, ...], ready_ms: int, life: lifetime.Lifetime | None, files: Files) -> dict[str, Any]:
     """The part of a run's record (`runkeep.BEGUN`) that is known when its VM is ready."""
     ask, policy = files.ask, files.policy
     return {

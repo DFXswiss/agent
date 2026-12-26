@@ -204,7 +204,7 @@ ORPHAN_REASON = "agent_start_failed"
 NO_LOCAL = frozenset({"requested", "stopped", "failed"})
 """Desired states for which a missing local child is expected (`sessions.service.NO_LOCAL`, compared by a test)."""
 NOT_CHILD = "Only child sessions of this session can be read."
-CUT_OFF = "A restart of the platform's runner cut off the start of the subagent; the platform starts it again by itself."
+CUT_OFF = "A restart of the runner cut off the start of the subagent; the platform starts it again by itself."
 """The sentence of an attempt that could not take the start up again yet (`Subagents._take_up`)."""
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
@@ -405,11 +405,7 @@ class Subagents:
         if placed is not None:
             return await self.remote.start(ctx, placed)  # ADR-631 section 7: the hub placed it on another device
         if known is not None:
-            if known.parent_id == parent.id and known.task_id == parent.task_id:
-                if ctx.resumed and known.state in INTERRUPTED and child not in self.service.tasks:
-                    await self._take_up(ctx, known)
-                return {"session_id": child}
-            raise OperationFailed("upstream_error", message="The hub named another session as the child.")
+            return await self._known(ctx, known)
         # the child's order says what it gets (`child_access` of the registration answer): no probe of this device
         order = orders.remembered(self.env.context, child)
         decided = orders.remembered_model(self.env.context, child)
@@ -449,6 +445,15 @@ class Subagents:
             self.line(f"setting_model_unserved child_session_id={child} operation_id={op.id}")
             raise OperationFailed("upstream_error", message=unserved)
         return {"session_id": child}
+
+    async def _known(self, ctx: OperationContext, known: LocalSession) -> dict[str, Any]:
+        """The answer for a child this device has already: its own ID, after its start went on when a restart cut it
+        off (`_take_up`)."""
+        if known.parent_id != ctx.session.id or known.task_id != ctx.session.task_id:
+            raise OperationFailed("upstream_error", message="The hub named another session as the child.")
+        if ctx.resumed and known.state in INTERRUPTED and known.id not in self.service.tasks:
+            await self._take_up(ctx, known)
+        return {"session_id": known.id}
 
     def _named_again(self, child: str, desired: Desired) -> Desired:
         """The child's start as the device state names it, for a start whose registration answer went with the memory

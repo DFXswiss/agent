@@ -14,7 +14,8 @@ Status: Accepted (2026-12-26); amends [ADR-041](041-runner-operation-pipeline.md
 
 A release drained the operations of a device for five minutes, then restarted the runner whatever still executed.
 The new process failed every operation it found `executing` with `timeout`, ended the test runs and deleted their VMs.
-On 2026-12-26 two rollouts ended the test runs of many tasks in the same seconds on each device, 311 to 325 seconds after its drain began.
+On 2026-12-26 the rollouts of the runner ended the test runs of many tasks in the same seconds on each device, in the first two 311 to 325 seconds after its drain began.
+The same day a runner restarted itself without a release, because its own process had held more than 4 GiB for a minute (`selfcheck/check.py`, reason `memory`); no drain precedes such a restart, and it ended ten test runs and two instructions in one moment.
 The answer named no true reason, and each task had to ask again.
 Meanwhile starts that waited for disk ended after 300 seconds, although the closed devices could take no session that would have made room.
 
@@ -26,7 +27,8 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
    So the drain neither waits for nor counts the types of `drain.RESUMABLE`; it waits for every other operation as before.
 2. **The next process takes them up.**
    The pipeline calls the executor again with `resumed`, on the attempt it was in.
-   This serves every restart alike: a release, a change of the hub's decisions that restarts the runner, a crash.
+   This serves every restart alike: a release, every restart the runner asks for itself (`Supervisor.restart`: its self-check, new decisions of the hub), a crash.
+   It reads only the state of the operation in the store, so it needs neither a drain nor an orderly stop.
    Every other type still ends as ADR-041 says, because its effect may have left the device.
 3. **A test run goes on where it was.**
    Its VM is not deleted; the runner finds its job by the ID it noted when the job began, reads the output on and returns the result as if nothing had happened.
