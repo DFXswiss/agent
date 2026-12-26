@@ -35,13 +35,13 @@ hub/autofix,2026-12-25T01:25:15Z,109.350,4,pass,
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass,
 
-hub/automerge,2026-12-26T16:56:13Z,349.105,4,pass,
+hub/automerge,2026-12-26T18:09:04Z,314.140,2,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
-hub/automerge: decisions of the hub,2026-12-26T17:00:29Z,407.598,4,pass,
+hub/automerge: decisions of the hub,2026-12-26T18:18:00Z,290.861,2,pass,
 
-hub/automerge: read reasons,2026-12-25T02:25:49Z,247.635,4,pass,
+hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
 hub/backup,2026-12-26T16:39:19Z,118.541,2,pass,
 
@@ -119,13 +119,13 @@ hub/guest link and host bridge,2026-12-26T14:03:05Z,177.726,2,fail,2027-01-09T00
 
 hub/launcher and mac booking,2026-12-26T10:46:07Z,112.732,2,pass,
 
-hub/logs,2026-12-26T16:13:38Z,425.355,2,pass,
+hub/logs,2026-12-26T16:19:04Z,187.054,2,pass,
 
 hub/main agents and me,2026-12-25T04:29:32Z,77.656,4,pass,
 
 hub/measuring runs,2026-12-26T14:27:25Z,31.632,2,pass,
 
-hub/merging,2026-12-26T10:26:28Z,420.046,4,pass,
+hub/merging,2026-12-26T15:41:23Z,334.472,2,pass,
 
 hub/merging: merge managers,2026-12-25T02:47:11Z,113.112,4,pass,
 
@@ -169,7 +169,7 @@ hub/operations: child sessions,2026-12-26T17:00:28Z,438.743,2,fail,2026-12-28T00
 
 hub/operations: records,2026-12-26T12:09:14Z,452.319,4,fail,2027-01-24T00:00:00Z
 
-hub/operations: register and dispatch,2026-12-26T15:09:37Z,383.141,4,fail,2027-01-10T00:00:00Z
+hub/operations: register and dispatch,2026-12-26T18:05:38Z,252.426,2,fail,2027-01-05T00:00:00Z
 
 hub/organizations,2026-12-26T15:51:40Z,457.686,2,pass,
 
@@ -281,7 +281,7 @@ repository/attacks,2026-12-24T13:34:27Z,22.574,4,pass,
 
 repository/basics,2026-12-26T14:36:05Z,86.910,2,fail,2027-01-09T00:00:00Z
 
-repository/ci rules,2026-12-26T17:18:08Z,340.669,2,pass,
+repository/ci rules,2026-12-26T17:39:27Z,313.073,4,pass,
 
 repository/contracts,2026-12-26T15:59:27Z,109.838,2,pass,
 
@@ -357,7 +357,7 @@ runner/task wipe and vault,2026-12-26T12:29:04Z,127.253,4,pass,
 
 runner/telegram,2026-12-26T12:30:36Z,331.078,4,pass,
 
-runner/terminal and vnc,2026-12-24T13:38:41Z,6.416,4,pass,
+runner/terminal and vnc,2026-12-26T13:14:29Z,6.236,2,pass,
 
 runner/vm,2026-12-26T15:56:17Z,185.113,2,pass,
 
@@ -503,7 +503,7 @@ web ui/costs and subscriptions,2026-12-26T15:31:46Z,41.923,1,pass,
 
 web ui/monitoring and devices,2026-12-25T12:21:57Z,12.310,4,pass,
 
-web ui/organization and members,2026-12-26T14:00:36Z,29.261,2,pass,
+web ui/organization and members,2026-12-26T15:27:02Z,32.244,2,pass,
 
 web ui/pulls and release,2026-12-26T15:31:06Z,11.449,1,pass,
 
