@@ -16,6 +16,7 @@
     ["reason", "text"],
     ["findings", "smallint"],
     ["record_id", "uuid"],
+    ["closing", "boolean"],
     ["created_at", "timestamp with time zone"],
     ["updated_at", "timestamp with time zone"],
     ["posted_at", "timestamp with time zone"]
@@ -32,7 +33,7 @@
       "a task is at most one review (migration 20261226105959_release_review_run)"
     ],
     "writer": [
-      "gets its result or its end once, never deleted (E-66, migration 20261226105959_release_review_run)"
+      "gets its result or its end once and then the closing of its replaced task, never deleted (E-66, migration 20261226105959_release_review_run)"
     ]
   }
 }

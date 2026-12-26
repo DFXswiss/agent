@@ -6,13 +6,15 @@ A review is one ordinary task, bound to exactly one repository, pull request, he
 result is the release record its main session gives (`agent_hub.operations.release_records`): `of_task` answers what a
 task was started for, `finish` writes the result in the transaction that stores the record.
 
-**No words from outside.** While a review runs, nobody may put words into its session, so that nobody talks it into a
-result: `require_none` refuses with `409 conflict` and the reason `release_review_running`. Asked by the one way every
-event takes into the hub (`agent_hub.events.store.append_events`) for the kinds of `WORDS` that name the task - a
-prompt, an entry of its whiteboard or the edit of one, the text of a to-do -, and by the switching on of a working
-mode, whose driver writes prompts; a person's terminal of such a session only shows it (`running`,
-`agent_hub.terminal.routes.client_side`). The platform's own continuations of the task take none of these ways, and
-neither does a to-do its own sessions add: its text is the sealed `operation.params` of their `task.todo_add`.
+**No words from outside.** While a review runs, and while the task of a replaced one is still to be closed (`closing`,
+`agent_hub.release.review_close`, moments after the answer), nobody may put words into its session, so that nobody
+talks it into a result and no words are lost in a task that closes: `require_none` refuses with `409 conflict` and the
+reason `release_review_running`. Asked by the one way every event takes into the hub
+(`agent_hub.events.store.append_events`) for the kinds of `WORDS` that name the task - a prompt, an entry of its
+whiteboard or the edit of one, the text of a to-do -, and by the switching on of a working mode, whose driver writes
+prompts; a person's terminal of such a session only shows it (`running`, `agent_hub.terminal.routes.client_side`). The
+platform's own continuations of the task take none of these ways, and neither does a to-do its own sessions add: its
+text is the sealed `operation.params` of their `task.todo_add`.
 
 This module imports no other area of the hub, because the event store asks it. Lock order: the global audit lock before
 a review's row, which every writer here holds already (`agent_hub.sessions.taskstate`, module docstring).
@@ -42,7 +44,9 @@ IS_RUNNING = "release_review_running"
 WORDS = frozenset({"prompt", "whiteboard.entry", "whiteboard.edit", "task.todo"})
 """The kinds of events by which a person puts words before the sessions of a task."""
 
-_ANY_RUNNING = "SELECT 1 FROM hub.release_review_run WHERE task_id = ANY(%s::uuid[]) AND state = 'running' LIMIT 1"
+_ANY_RUNNING = (
+    "SELECT 1 FROM hub.release_review_run WHERE task_id = ANY(%s::uuid[]) AND (state = 'running' OR closing) LIMIT 1"
+)
 _OF_TASK = (
     "SELECT v.task_id, v.org_id, v.wg_id, v.repo_id, r.full_name, v.number, v.type, v.base, v.head_sha, v.state"
     " FROM hub.release_review_run v JOIN hub.core_repo r ON r.id = v.repo_id WHERE v.task_id = %s FOR UPDATE OF v"
@@ -71,7 +75,7 @@ class Run:
 
 
 def running(connection: Connection, tasks: Collection[UUID | str]) -> bool:
-    """Whether one of the tasks is a review that still runs (primary key)."""
+    """Whether one of the tasks is a review that still runs, or a replaced one about to be closed (primary key)."""
     if not tasks:
         return False
     return connection.execute(_ANY_RUNNING, ([str(task) for task in tasks],)).fetchone() is not None
@@ -97,11 +101,10 @@ def finish(
     params = {"state": state, "findings": findings, "record": record, "now": now, "task": run.task}
     if connection.execute(_FINISH, params).rowcount != 1:  # `of_task` held the row and answered `running`
         raise HubError("conflict", detail={"reason": "release_recorded"})
-    audit(connection, run, state, now, findings=findings, session=session)
+    append_audit(connection, audit_row(run, state, now, findings=findings, session=session))
 
 
-def audit(
-    connection: Connection,
+def audit_row(
     run: Run,
     event: str,
     now: datetime,
@@ -110,22 +113,19 @@ def audit(
     session: UUID | None = None,
     reason: str | None = None,
     findings: int | None = None,
-) -> None:
+) -> AuditRow:
     """One `pr.release_review_run` row: the event, the pull request, the type, why it ended and its findings."""
-    append_audit(
-        connection,
-        AuditRow(
-            at=now,
-            actor_kind="hub" if user is None else "user",
-            actor_id=user,
-            action=AUDIT,
-            result="ok",
-            org_id=run.org,
-            wg_id=run.wg,
-            task_id=run.task,
-            session_id=session,
-            target_kind="task",
-            target_id=str(run.task),
-            detail={"event": event, "pull": run.number, "type": run.type, "reason": reason, "findings": findings},
-        ),
+    return AuditRow(
+        at=now,
+        actor_kind="hub" if user is None else "user",
+        actor_id=user,
+        action=AUDIT,
+        result="ok",
+        org_id=run.org,
+        wg_id=run.wg,
+        task_id=run.task,
+        session_id=session,
+        target_kind="task",
+        target_id=str(run.task),
+        detail={"event": event, "pull": run.number, "type": run.type, "reason": reason, "findings": findings},
     )

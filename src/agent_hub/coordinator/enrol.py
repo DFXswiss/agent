@@ -52,7 +52,8 @@ _WANTED = (
     + store.UNCHANGED
     + " AND NOT EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = t.id AND ((m.mode = %(mode)s"
     " AND NOT (m.state = 'off' AND m.reason = %(left)s)) OR (m.mode = %(monitor)s AND m.state = 'on')))"
-    " AND NOT EXISTS (SELECT 1 FROM hub.release_review_run v WHERE v.task_id = t.id AND v.state = 'running')"
+    " AND NOT EXISTS (SELECT 1 FROM hub.release_review_run v WHERE v.task_id = t.id"
+    " AND (v.state = 'running' OR v.closing))"
     " ORDER BY t.id LIMIT %(limit)s"
 )
 """The tasks to switch the mode on for (module docstring), from the open pull requests (`core_pull_open_number`)."""

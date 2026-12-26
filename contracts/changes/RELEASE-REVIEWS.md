@@ -12,6 +12,7 @@ pull-request-records.md ("How a release is recorded"), 02-data-model.md section 
   Its refusals: `403 forbidden` `no_grant`; `409 conflict` `not_open`, `stale_head` (the head moved), `stale_base` (only `base_sha`, `from_sha` or `builds_on` moved), `exists`, `records_off`.
 - A pull request of a fork is no release, whatever its branch is called: the read is `404 not_found`, the start `409 conflict` (`not_open`).
 - `409 conflict` with the reason `release_review_running` for a prompt into the task of a running review (`POST /v1/tasks/{task}/prompts`, `POST /v1/events`), for a `whiteboard.entry`, `whiteboard.edit` or `task.todo` event that names it, and for switching a working mode on; a terminal of its sessions only reads.
+  The same holds for a review another start replaced until its task is closed, right after the answer to that start.
 - `api/device-operations.response.json` and `audit/operation.rejected.json`: the refusal of `release_record` takes `not_started` and `record_required`.
   A release record is stored only as the result of a review a person started; before, every task with a link of the pull request could give one, and also for a release into another branch.
   Every `github.comment` of the task of a started review is stored as its result or refused, so `{accepted: true, post: false}` also while `records_decide` is off, and a refusal also where the registration names no `release_record`.
