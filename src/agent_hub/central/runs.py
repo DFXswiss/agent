@@ -29,9 +29,10 @@ from agent_hub.outbox.base import ItemContext, SessionFacts
 
 Connection = relay.Connection
 GRANTED = "granted"
-LIMIT = 500
-"""The runs one device state lists (`contracts/api/device-state.response.json`), the oldest first: a later one follows
-when one of them ended."""
+LIMIT = 100
+"""The runs one device state lists (`contracts/api/device-state.response.json`): those with a grant first, because the
+executor ends the grant of a run it no longer finds, then the oldest; a later one follows when one of them ended. 500
+of them took the device state over the 100 ms of ADR-1191."""
 
 LIVE_RUNS = (
     "SELECT p.id, p.session_id, s.org_id, s.owner_id, k.run_key, a.models, a.max_tokens, s.bound_family,"
@@ -42,7 +43,7 @@ LIVE_RUNS = (
     " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"
     " LEFT JOIN hub.run_relay_grant g ON g.placement_id = p.id"
     " WHERE p.state IN ('placed', 'accepted', 'running') AND p.state <> 'placed'"
-    " AND (g.executor_id IS NULL OR g.executor_id = %s) ORDER BY p.created_at, p.id LIMIT %s"
+    " AND (g.executor_id IS NULL OR g.executor_id = %s) ORDER BY g.grant_id IS NULL, p.created_at, p.id LIMIT %s"
 )
 """The live attempts with a key, from the partial index of the live attempts (`run_placement_live`: its predicate is
 written out so the planner takes it)."""

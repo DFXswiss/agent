@@ -25,7 +25,7 @@ Measured, `TRIES` calls each, at the hub (`HubTime`):
 - the model access of a placed run (ADR-2970, `_model_access`), with an ask, a key and a grant for every attempt of the
   estate: `run admission with model access` (the ask judged and bound), `run report alive, new key`, `run report alive,
   granted` (the ciphertext read), `run grant stored`, `100 run grants stored` (the most one call takes), `20 run usage
-  items pushed` and `device state, executor` (the list of runs at its bound of 500);
+  items pushed` and `device state, executor` (the list of runs at its bound of 100);
 - `run admission, ineligible`: no device announced `run.placed`; the ticket waits `ineligible`;
 - `device state, caller` and `device state, target`: `GET /v1/device/state` with the section `run_placements`;
 - `occupancy counted, before` and `occupancy counted, after`: the work units of every device of the workgroup
@@ -136,6 +136,8 @@ ORDER BY x.device_id, x.id
 """
 """The sessions `test_work_start_timing._BOOKED_FULL` marks, one per device but the caller, read in the fixture."""
 BOOKED: list[tuple[str, str]] = []
+RELAY: list[Any] = []
+"""The central executor of the scene, which issued the grants of the estate, and the running attempts without one."""
 
 
 def _uuid7() -> str:
@@ -167,7 +169,39 @@ def estate(world: World, fleet: Fleet, migrated_db: HubDatabase) -> tuple[Desk, 
         with hub.pool.connection() as connection:
             booked = connection.execute(_BOOKED_SESSIONS, values).fetchall()
     BOOKED[:] = [(str(row[0]), str(row[1])) for row in booked]
+    RELAY[:] = _relay_history(desk, fleet, mains[6 * TRIES : 7 * TRIES])
+    quiet(migrated_db, "hub.run_relay_ask", "hub.run_relay_key", "hub.run_relay_grant")
     return desk, mains, operations
+
+
+def _relay_history(desk: Desk, fleet: Fleet, mains: list[str]) -> list[Any]:
+    """The model access of the estate's attempts and of the sessions `mains` (`_RELAY_HISTORY`), as `RELAY` holds it."""
+    hub = desk.hub
+    central, _seq = fleet.platform_device()
+    certificate = central_crypto.make_certificate(
+        root_private_key(), device=central.id, seq=len(fleet.platform.entries) - 1
+    )
+    assert hub.root.post("/v1/platform/central", json={"certificate": certificate}).status_code == 200
+    with statement_budget.fixture_setup("model access"), hub.pool.connection() as connection, connection.transaction():
+        record_features(connection, central.id, ["central.relay"])
+        waiting = [
+            str(row[0])
+            for row in connection.execute(
+                "SELECT id FROM hub.run_placement WHERE state = 'running' ORDER BY created_at, id LIMIT %s", (OPEN,)
+            ).fetchall()
+        ]
+        values = {
+            "models": [MODEL],
+            "key": bytes(32),
+            "executor": central.id,
+            "open": waiting,
+            "mains": mains,
+            "now": hub.clock(),
+            "cause": '{"trigger": "start", "reason": null}',
+        }
+        for statement in _RELAY_HISTORY:
+            connection.execute(statement, values)
+    return [central, waiting]
 
 
 @pytest.mark.timing
@@ -715,7 +749,8 @@ _RELAY_HISTORY = (
     "INSERT INTO hub.run_relay_key (placement_id, session_id, run_key, reported_at)"
     " SELECT id, session_id, %(key)s, created_at FROM hub.run_placement",
     "INSERT INTO hub.run_relay_grant (placement_id, grant_id, session_id, executor_id, sealed, created_at)"
-    " SELECT id, gen_random_uuid(), session_id, %(executor)s, decode(repeat('ab', 400), 'hex'), created_at"
+    " SELECT id, overlay(gen_random_uuid()::text PLACING '7' FROM 15 FOR 1)::uuid, session_id, %(executor)s,"
+    " decode(repeat('ab', 400), 'hex'), created_at"
     " FROM hub.run_placement WHERE id <> ALL(%(open)s::uuid[])",
     "INSERT INTO hub.session_access (session_id, seq, kind, source, cause, applied, decided_at)"
     " SELECT DISTINCT session_id, 1, 'subscription', 'own', %(cause)s::jsonb, true, %(now)s FROM hub.run_placement"
@@ -749,33 +784,10 @@ def _model_access(
 ) -> None:
     """The calls of a run's model access (module docstring), each measured whole at the hub."""
     hub = desk.hub
-    central, _seq = fleet.platform_device()
-    certificate = central_crypto.make_certificate(
-        root_private_key(), device=central.id, seq=len(fleet.platform.entries) - 1
-    )
-    assert hub.root.post("/v1/platform/central", json={"certificate": certificate}).status_code == 200
+    central, waiting = RELAY
     key = base64.urlsafe_b64encode(bytes(32)).rstrip(b"=").decode()
     sealed = base64.urlsafe_b64encode(b"\xab" * 400).rstrip(b"=").decode()
     own = mains[6 * TRIES : 7 * TRIES]
-    with statement_budget.fixture_setup("model access"), hub.pool.connection() as connection, connection.transaction():
-        record_features(connection, central.id, ["central.relay"])
-        waiting = [
-            str(row[0])
-            for row in connection.execute(
-                "SELECT id FROM hub.run_placement WHERE state = 'running' ORDER BY created_at, id LIMIT %s", (OPEN,)
-            ).fetchall()
-        ]
-        values = {
-            "models": [MODEL],
-            "key": bytes(32),
-            "executor": central.id,
-            "open": waiting,
-            "mains": own,
-            "now": hub.clock(),
-            "cause": '{"trigger": "start", "reason": null}',
-        }
-        for statement in _RELAY_HISTORY:
-            connection.execute(statement, values)
     executor = fleet.client(central)
 
     def measured(name: str, send: Callable[[], Any], say: Callable[[Any], object]) -> Any:
@@ -863,7 +875,7 @@ def _model_access(
     assert set(answers["run grant stored"]) == {"1"}, answers
     assert answers["100 run grants stored"] == ["100", "100"], answers
     assert set(answers["20 run usage items pushed"]) == {"{'ok'}"}, answers
-    assert set(answers["device state, executor"]) == {"500"}, answers
+    assert set(answers["device state, executor"]) == {"100"}, answers
     # the devices of the later phases are those of the earlier ones: the executor takes no part in them
     desk.offline(central)
 

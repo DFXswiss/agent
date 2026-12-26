@@ -2432,8 +2432,8 @@
                 },
                 "runs": {
                   "type": "array",
-                  "maxItems": 500,
-                  "description": "ADR-2970: the live placed test runs that asked for model access and whose VM named its key; the executor issues at most one grant for each and ends it once the run is listed no more. A run whose grant another executor issued is not listed. Absent from an older hub",
+                  "maxItems": 100,
+                  "description": "ADR-2970: the live placed test runs that asked for model access and whose VM named its key; the executor issues at most one grant for each and ends it once the run is listed no more, so the runs with a grant come first, then the oldest. A run whose grant another executor issued is not listed. Absent from an older hub",
                   "items": {
                     "type": "object",
                     "properties": {

@@ -181,6 +181,21 @@ def test_the_target_gets_the_grant_an_executor_issued_for_its_key(scene: Moves, 
     assert post(scene, central, grant(answer))["refused"][0]["reason"] == "not_listed"
 
 
+def test_a_full_list_keeps_the_runs_that_have_a_grant(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The executor ends the grant of a run it finds no longer, so an older run without one never takes its place."""
+    central = executor(scene)
+    _, older = accepted(scene)
+    scene.desk.hub.clock.advance(1)
+    _, newer = accepted(scene)
+    for answer in (newer, older):
+        assert report(scene, answer, "alive", run_key=KEY).status_code == 200
+    monkeypatch.setattr(runs, "LIMIT", 1)
+    assert [entry["placement_id"] for entry in listed(scene, central)] == [older["placement_id"]]
+    issued = grant(newer)
+    assert post(scene, central, issued)["stored"] == [issued["grant_id"]]
+    assert [entry["placement_id"] for entry in listed(scene, central)] == [newer["placement_id"]]
+
+
 def test_only_the_target_of_the_attempt_names_the_key_and_reads_the_grant(scene: Moves) -> None:
     central = executor(scene)
     _, answer = accepted(scene)
@@ -443,7 +458,7 @@ def test_what_a_run_used_is_booked_to_its_session_once(scene: Moves) -> None:
     body = used(answer, scene)
     assert push(scene, central, 2, body) == ("ok", None)
     once = booked(scene, session)
-    context = before[0] if before else (None, None)
+    context = before[0] if before else (0, None)
     assert once == (
         [(2, 1200, 340, 3900, *context)],
         [(MODEL, 2, 3900)],
