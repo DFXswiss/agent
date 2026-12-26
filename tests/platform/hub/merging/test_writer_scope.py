@@ -110,6 +110,7 @@ def test_the_shared_provider_writes_in_the_scope_of_its_own_installation(
     scope = jobs._Wired.scope
     assert scope is not None
     assert scope.known
+    assert scope._pending == context.github_tokens.pending  # ADR-2842
     assert scope.repos == frozenset({"dfxswiss/agent", "dfxswiss/app"})
     (listing,) = [call for call in github.mints() if call.body == {"permissions": {"metadata": "read"}}]
     assert "repositories" not in listing.body
