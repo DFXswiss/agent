@@ -33,6 +33,11 @@ The reason `model_quota_exhausted` alone holds nothing: it stays on a `suspended
 (an urgency hold released, quota back), and the session is then resumed by its next prompt. Taken as a hold, it made
 diagnose answer `task_running` for prompts that waited for minutes (2026-12-19, tasks #1718 and #2216). While the wait
 holds, the hub's attention record names it (`quota_wait`, `quota_choice`, `urgency_hold`, `credit_empty`).
+
+A running task with a session, the main one or a subagent, that is `resuming` since more than `STUCK_SECONDS` (its
+newest transition into it) is `session_resume_stuck` instead of `task_running`, also when no prompt waits: a session its
+device resumes for a notice of the platform has no prompt in the queue, so `prompt_undelivered` never names it
+(2026-12-26: three such sessions, and diagnose said `task_running`).
 """
 
 from __future__ import annotations
@@ -133,6 +138,12 @@ REASONS |= {
         " resuming). The platform hands it to a next attempt by itself after five minutes; check again then. Do not"
         " send it again: it would run twice."
     ),
+    "session_resume_stuck": (
+        "A paused session of the task has been resuming for more than ten minutes and has not come back. The hub ends"
+        " such a session after twenty minutes while its device is online: a new session then takes a prompt or an"
+        " instruction that is still open, and without one the task rests until its next prompt; not to wait for that,"
+        " end the session (`agent-platform session stop --session <session_id>`) and write to the task again."
+    ),
 }
 TAKING = frozenset({"idle", "suspended", "resuming"})
 """The states of a session that runs no turn and could take a waiting prompt now
@@ -158,10 +169,12 @@ delivery takes seconds (hint, pull, hand-over, typing), and the hub's watchdog a
 _RUNNING = {"starting", "working", "idle", "running"}
 STARTING = frozenset({"agent_starting", "prompt_delivering"})
 """Session states before the agent has its prompt (`contracts/enums/session-states.json`)."""
+RESUMING = "resuming"
 STUCK_SECONDS = 600
-"""How long a session may stay in a state of `STARTING` before diagnose names it: above a slow but working start
-(5 to 8 minutes for fourteen starts at once, the docstring of `agent_hub.failover.watchdog`) and below the watchdog's
-`MAX_SECONDS` of these states (900 and 1200 s), after which the hub ends the session as `stalled` and starts it again.
+"""How long a session may stay in a state of `STARTING`, or `resuming`, before diagnose names it: above a slow but
+working start (5 to 8 minutes for fourteen starts at once, the docstring of `agent_hub.failover.watchdog`) and below
+the watchdog's `MAX_SECONDS` of these states (900 s, and 1200 s also for `resuming`), after which the hub ends the
+session as `stalled` and starts it again (a resumed one only when a prompt or an instruction of it is open).
 That window has another job - ending the session - and this package may not import the hub
 (tests/platform/test_import_boundaries.py); diagnose tells the user in between, while the session may still go on."""
 CLAUDE_REASONS = frozenset({"claude_missing", "claude_expired", "claude_unreadable"})
@@ -225,9 +238,9 @@ def _time(value: object) -> datetime | None:
         return None
 
 
-def start_stuck(answer: dict[str, Any], now: datetime) -> bool:
-    """The newest session of the task answer sits in a state of `STARTING` longer than `STUCK_SECONDS` (module
-    docstring); rows that do not have the contract's form are left out."""
+def _listed(answer: dict[str, Any]) -> list[tuple[datetime, dict[str, Any], list[Any]]]:
+    """`(created, session, transitions)` of each session of the task answer; rows that do not have the contract's form
+    are left out."""
     listed = answer.get("sessions")
     found: list[tuple[datetime, dict[str, Any], list[Any]]] = []
     for item in listed if isinstance(listed, list) else []:
@@ -236,15 +249,37 @@ def start_stuck(answer: dict[str, Any], now: datetime) -> bool:
         if created is not None:
             transitions = item.get("transitions")
             found.append((created, cast(dict[str, Any], session), transitions if isinstance(transitions, list) else []))
+    return found
+
+
+def _entered(transitions: list[Any], state: object) -> datetime | None:
+    """The time of the newest transition into `state`, None without one."""
+    times = [_time(row.get("at")) for row in transitions if isinstance(row, dict) and row.get("state") == state]
+    return max((at for at in times if at is not None), default=None)
+
+
+def start_stuck(answer: dict[str, Any], now: datetime) -> bool:
+    """The newest session of the task answer sits in a state of `STARTING` longer than `STUCK_SECONDS` (module
+    docstring)."""
+    found = _listed(answer)
     if not found:
         return False
     created, session, transitions = max(found, key=lambda entry: entry[0])
     state = session.get("state")
     if state not in STARTING:
         return False
-    entered = [_time(row.get("at")) for row in transitions if isinstance(row, dict) and row.get("state") == state]
-    since = max((at for at in entered if at is not None), default=created)
+    since = _entered(transitions, state) or created
     return (now - since).total_seconds() > STUCK_SECONDS
+
+
+def resume_stuck(answer: dict[str, Any], now: datetime) -> bool:
+    """A session of the task answer, the main one or a subagent, is `resuming` since more than `STUCK_SECONDS` (module
+    docstring). One whose answer names no transition into it is left out: its creation says nothing about its resume."""
+    for _created, session, transitions in _listed(answer):
+        since = _entered(transitions, RESUMING) if session.get("state") == RESUMING else None
+        if since is not None and (now - since).total_seconds() > STUCK_SECONDS:
+            return True
+    return False
 
 
 def session_states(answer: dict[str, Any]) -> dict[str, tuple[str, bool]]:
@@ -296,13 +331,16 @@ def prompt_undelivered(queue: dict[str, Any], states: dict[str, tuple[str, bool]
 
 
 def _running(account: Account, task: str, answer: dict[str, Any]) -> dict[str, str]:
-    """The finding of a running task: a start that does not finish, a prompt that does not arrive, else running."""
+    """The finding of a running task: a start that does not finish, a prompt that does not arrive, a resume that does
+    not finish, else running."""
     now = datetime.now(UTC)
     if start_stuck(answer, now):
         return finding("task", "session_start_stuck")
     queue = account.call("GET", f"/v1/tasks/{segment(task)}/queue")
     if prompt_undelivered(queue, session_states(answer), now):
         return finding("task", "prompt_undelivered")
+    if resume_stuck(answer, now):
+        return finding("task", "session_resume_stuck")
     return finding("task", "task_running")
 
 
