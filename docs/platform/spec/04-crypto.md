@@ -2313,6 +2313,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: duplicate protection, audit, limits, traceability
 - Data: Of an ignored entry of a core repository's list of test results or response times (ADR-2778, `hub.entry_repair`): the repository, the list, the entry's name (a test run or an endpoint) and who repairs it, a task ID or a pull request number; never the title or text of the task
   - Purpose: at most one open target per entry, the page that shows who repairs what
+- Data: Of a measuring run of a core repository's develop (ADR-2852, `hub.measuring_run`, `hub.measuring_job`, `hub.measuring_row`): the commit, the names of its test runs and endpoints, their results and times as the repository's own script printed them, and the pull request it opened; never a file or an output of a test
+  - Purpose: keeping finished results across a restart, entering them in the repository's lists, the page of the runs
 - Data: The routing metadata of handed-over operations (ADR-538 §4b): the routes and the record of the transfer relay (no item, seal or size), and the URL of each central executor's archive channel, an operator's address the executor reports (`hub.central_channel`)
   - Purpose: naming the executor and its channel to the session's device
 - Data: Resource metrics, token counters, cost, context-window percentage, subscription quota percentages; anonymous UI health counters per day, web client version and view type (`ui_health_daily`, `ui_health_slot`, ADR-081: no user, org, device or object ID)
@@ -2475,7 +2477,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   These tables and audit rows hold no label, repository, gate target, commit, request or status text or signature: they stay sealed in the record and the boxes.
   The one-step release of ADR-1821 is the exception: for its approval the browser gives the hub the release text, the device's proposal signature and the approval signature in the clear (`POST /v1/workgroups/{wg}/release-approvals`, 03-api.md).
   The hub keeps them with the pull request's number and its base and head commits and the tree of GitHub's computed merge (`hub.release_request`, `hub.release_approval`); that text names the repository and the gate target.
-  For the canary task of a release request (ADR-1821 section 13) the hub keeps which task it is, who created it, its device, the release commit, the head commit of the canary branch before and after it with its parents and GitHub's state of its signature, the code of a failed read, its state with a reason code and the times (`hub.release_canary`); its instruction stays sealed like every prompt
+  For the canary task of a release request (ADR-1821 section 13) the hub keeps which task it is, who created it, its device, the release commit, the head commit of the canary branch before and after it with its parents and GitHub's state of its signature, the code of a failed read, its state with a reason code and the times (`hub.release_canary`); its instruction stays sealed like every prompt.
+  For the update of a runner device in that rollout (ADR-1821 section 14) the hub keeps the device, the release commit, the state with its reason code and exit code, the release the runner runs then and the times (`hub.release_update`), and hands the device the release text and the approvals it already keeps
   - Purpose: the approval passkeys of a person, the device API, the rate limits and the order of the entries, audit; for the release of ADR-1821 the hub's own check of the approvals before its merge
 
 Not visible: everything listed as confidential in `00-overview.md` §3, invitation and recovery codes, PRF

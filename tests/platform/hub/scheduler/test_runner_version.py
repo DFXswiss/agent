@@ -124,7 +124,7 @@ WAITING: list[tuple[str, list[Candidate], str]] = [
     ("the compliant device is offline", [old(A), dev(B, online=False)], DEVICE_OUTDATED),
     ("the old device is offline too", [old(A, online=False), dev(B, online=False)], "device_offline"),
     # a compliant online device decides the reason; an old one counts for no other reason
-    ("the compliant device is full", [old(A), dev(B, free=0)], "capacity_exhausted"),
+    ("the compliant device is full", [old(A), dev(B, host_free=0)], "capacity_exhausted"),
     ("the compliant device has no fresh score", [old(A), dev(B, load=None)], "load_unknown"),
 ]
 

@@ -1867,6 +1867,25 @@ def _open_device(path: str, key: bytes) -> None:
         crypt_fail("open")
 
 
+def _loop_of(path: str) -> str:
+    """The loop device `cryptsetup` put under the file `path`; empty when there is not exactly one."""
+    found = subprocess.run(
+        ("losetup", "--noheadings", "--output", "NAME", "--associated", path),
+        capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    names = found.stdout.split()
+    return names[0] if found.returncode == 0 and len(names) == 1 else ""
+
+
+def _write_directly() -> None:
+    """Direct I/O for the loop device under the volume (`cryptsetup` sets none). Without it the volume's writes collect
+    in the page cache of the VM's disk and share its write-back, so a commit (`fsync`) of a database on the volume waits
+    for what every other process wrote: more than 100 ms under load, measured on 2026-12-26."""
+    loop = _loop_of(VOLUME)
+    if not loop or not _run_quiet("losetup", "--direct-io=on", loop):
+        crypt_fail("direct_io")
+
+
 def _make_volume(size_gib: int, key: bytes) -> None:
     """The first opening: the volume made under `VOLUME_NEW` - a device left open by an interrupted one is closed
     first -, its file system made, then renamed to `VOLUME`. An opening cut off before the rename starts again from
@@ -1942,8 +1961,10 @@ def _open_volume(size_gib: int, key: bytes) -> str:
             _run_quiet("cryptsetup", "close", MAPPER)
             crypt_fail("key_mismatch")
     os.makedirs(MOUNT, mode=0o700, exist_ok=True)
-    if not _mounted(MOUNT) and not _run_quiet("mount", DEVICE, MOUNT):
-        crypt_fail("mount")
+    if not _mounted(MOUNT):
+        _write_directly()  # here, so a device an interrupted opening left open gets it as well
+        if not _run_quiet("mount", DEVICE, MOUNT):
+            crypt_fail("mount")
     _bind_all()
     _overlay_all()
     return "created" if fresh else "reopened"
@@ -1952,7 +1973,8 @@ def _open_volume(size_gib: int, key: bytes) -> str:
 def cmd_crypt(size_gib: str) -> None:
     """Open the task's volume (ADR-776 section 4): a file `VOLUME` of at most `SIZE_GIB` (`volume_bytes`), its blocks
     reserved, as a plain dm-crypt device (aes-xts-plain64, a 512-bit key from stdin, no header: no key material on any
-    disk), ext4 made on its first opening (`_make_volume`), mounted at `MOUNT`, and every directory of `BOUND`
+    disk), ext4 made on its first opening (`_make_volume`), its loop device set to direct I/O (`_write_directly`),
+    mounted at `MOUNT`, and every directory of `BOUND`
     bind-mounted onto it - with the content the image had there, copied once (`_move_in`) -, and every tree of `SYSTEM`
     overlaid with its upper layer on it (`_overlay_all`). The key is only in the
     kernel's memory; the runner derives it from the task's key, which the task's wipe destroys, so the volume's blocks

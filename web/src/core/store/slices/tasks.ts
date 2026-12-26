@@ -154,7 +154,10 @@ const PROGRESS = ['requested', 'vm_assigning', 'vm_ready', 'sandbox_ready', 'age
 /**
  * A session row older than the stored one (a `GET` answer overtaken by frames, a replayed frame). Rows carry no
  * version, so: a row whose own transitions end below the newest known one; a running row after an ended one (the hub's
- * `running`); a row without `first_working_at` after one with it; a start-up state before the stored start-up state.
+ * `running`); a row without `first_working_at` after one with it; a row without a device after one with a device (the
+ * hub never takes a session's device away: the answer of `POST /v1/tasks` or of a follow-up names its new session
+ * waiting, and the scheduler places it right after the answer, so its `session` frame may arrive first, ADR-2431
+ * decision 9); a start-up state before the stored start-up state.
  */
 export function staleSession(
   known: SessionEntry | undefined,
@@ -167,6 +170,7 @@ export function staleSession(
   if (transitions.length > 0 && own < newest) return true;
   if (known.row.running === false && row.running === true) return true;
   if (known.row.first_working_at !== null && row.first_working_at === null) return true;
+  if (known.row.device_id !== null && row.device_id === null) return true;
   const before = PROGRESS.indexOf(known.row.state);
   const after = PROGRESS.indexOf(row.state);
   return after >= 0 && after < before;

@@ -7,7 +7,8 @@ and `COMPANY` company GitHub records - 422 records, every one a rotation of the 
 Every record is sealed and signed as a client stores it; every subscription has a reading, a need of a login, a sealed
 address and `ENDED` ended limits, the primary one under both of its access keys. Behind them lie the records and limits
 of other owners of `test_org_program_subscription_timing`. Every call is measured at the hub (`AtHub`), the first
-one of the list right after a restart (`_restart`) included, and so is every statement
+one of the list right after a restart (`_restart`) and the ones without any kept signature check included, of which the
+request makes none (`_lists`), and so is every statement
 (`agent_hub.http.timing`), the slowest one named per route (`Routes`). Marked `timing`: CI runs it without coverage
 tracing."""
 
@@ -15,8 +16,11 @@ from __future__ import annotations
 
 import json
 import secrets
+import threading
+import time
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 from psycopg.types.json import Jsonb
@@ -28,7 +32,7 @@ from agent_hub.crypto.subaddress import SEALED_BYTES
 from agent_hub.http import timing
 from agent_hub.http.routing import EVENT_BATCH_BYTES, REQUEST_BODY_BYTES
 from agent_hub.models import limits
-from agent_hub.subscriptions import jobs
+from agent_hub.subscriptions import checks, jobs, verdict
 from agent_hub.subscriptions.orgowned import MAX_PART, MAX_ROTATED, MAX_UPLOAD_BYTES
 from tests.platform.hub import statement_budget
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, status
@@ -108,6 +112,7 @@ class Routes:
         self.hub, self.patch = AtHub(desk, monkeypatch), monkeypatch
         self.limiter = desk.hub.app.state.hub.limiter
         self.requests: dict[str, float] = {}
+        self.jobs: dict[str, float] = {}
         self.statements: dict[str, tuple[float, str]] = {}
 
     def once(self, name: str, call: Any) -> None:
@@ -123,8 +128,19 @@ class Routes:
         for _ in range(TRIES):
             self.once(name, call)
 
+    def job(self, name: str, work: Any) -> None:
+        """Work of the hub outside every request: its whole time is printed, its statements are held to the bound."""
+        at_hub = timing.Timings()
+        self.patch.setattr(timing, "TIMINGS", at_hub)
+        started = time.perf_counter()
+        work()
+        self.jobs[name] = max(self.jobs.get(name, 0.0), time.perf_counter() - started)
+        longest = max(at_hub.snapshot().statements, key=lambda item: item.largest)
+        if longest.largest > self.statements.get(name, (0.0, ""))[0]:
+            self.statements[name] = (longest.largest, longest.shape.text)
+
     def check(self) -> None:
-        for name, seconds in self.requests.items():
+        for name, seconds in {**self.requests, **self.jobs}.items():
             longest, text = self.statements[name]
             print(f"\nE-87 {name}: {seconds * 1000:.1f} ms, statement {longest * 1000:.1f} ms {text[:60]}")
         assert all(seconds < BOUND for seconds in self.requests.values()), self.requests
@@ -220,16 +236,64 @@ def _restart(studio: Studio) -> None:
     job.run(studio.desk.hub.app.state.hub)
 
 
-def _reads(studio: Studio, routes: Routes, ids: dict[str, str]) -> None:
-    """The list right after a restart and after it, what an admin and a device read of one record, and the admin's own
-    views."""
-    admin, client = studio.scene.admin, studio.desk.client(studio.scene.other_device)
+def _lists(studio: Studio, routes: Routes) -> None:
+    """The organization's list, plain and with every sealed record, in the two cases of ADR-1882 ("Built: a limit per
+    program" point 7), every call on its own: without any kept signature check, as after a changed signing key or
+    beyond the kept number - and once more while the background thread makes the checks -, and right after a restart.
+    The request makes none of the checks in any of them; the thread makes each one, outside every request."""
+    admin, held = studio.scene.admin, 2 * FURTHER + 1
     base = f"/v1/orgs/{studio.org}/subscriptions"
-    for query in ("", "?records=sealed"):
-        _restart(studio)
-        routes.tries(
-            f"GET /v1/orgs/{{org}}/subscriptions{query}", lambda q=query: status(admin.browser.get(base + q), 200)
-        )
+    context = studio.desk.hub.app.state.hub
+    checking: list[str] = []
+    real = verdict.verify_stored
+
+    def named(*parts: Any) -> Any:
+        checking.append(threading.current_thread().name)
+        return real(*parts)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(verdict, "verify_stored", named)
+        for query in ("", "?records=sealed"):
+            name = f"GET /v1/orgs/{{org}}/subscriptions{query}"
+
+            def call(q: str = query) -> None:
+                status(admin.browser.get(base + q), 200)
+
+            for _ in range(TRIES):
+                _restart_without_warmed_signatures()
+                routes.once(f"{name} (no kept check)", call)
+                routes.once(f"{name} (while the checks are made)", call)
+                checks.wait()
+            assert _list(studio, query=query)["unchecked"]["count"] == 0
+            assert len(checking) == TRIES * held
+            assert all(thread.startswith("subscriptions-check") for thread in checking), set(checking)
+            _restart(studio)
+            checking.clear()
+            routes.once(f"{name} (first call after a restart)", call)
+            routes.tries(name, call)
+            assert checking == []
+    records = [UUID(row["id"]) for row in _subscriptions(studio)]
+    assert len(records) == held
+
+    def make() -> None:
+        checks.later(context, UUID(studio.org), records)
+        checks.wait()
+
+    for _ in range(3):
+        _restart_without_warmed_signatures()
+        routes.job("subscriptions.check_signatures (401 checks, outside every request)", make)
+
+
+def _subscriptions(studio: Studio) -> list[dict[str, Any]]:
+    """The rows of both programs' subscriptions in the organization's list."""
+    found = _list(studio)
+    return [*found["subscriptions"], *(row for row in found["program_records"] if row["kind"] == KIND)]
+
+
+def _reads(studio: Studio, routes: Routes, ids: dict[str, str]) -> None:
+    """The list (`_lists`), what an admin and a device read of one record, and the admin's own views."""
+    admin, client = studio.scene.admin, studio.desk.client(studio.scene.other_device)
+    _lists(studio, routes)
     found = _list(studio, query="?records=sealed")
     rows = found["program_records"]
     assert [row["kind"] for row in rows] == [*[KIND] * (FURTHER + 1), kas.KAS]
