@@ -123,14 +123,12 @@ span; `DAYS`: those of the span's edges and the differences of its whole days, b
 _WHOLE = "c.org_id = %(org)s AND c.day >= %(day_from)s AND c.day < %(day_to)s"
 """The kept rows `c` of the span's whole days."""
 _PIECES = (
-    "unnest(%(p_day)s::date[], %(p_since)s::int[], %(p_until)s::int[], %(p_bucket)s::int[])"
-    " AS p(day, since, until, b)"
+    "unnest(%(p_day)s::date[], %(p_since)s::int[], %(p_until)s::int[], %(p_bucket)s::int[]) AS p(day, since, until, b)"
 )
 """The whole days of the span cut at the starts of its buckets (`pieces`)."""
 TASKS = {
     HOURS: (
-        "SELECT c.task_id FROM hub.cost_hour c"
-        " WHERE c.org_id = %(org)s AND c.hour >= %(start)s AND c.hour < %(end)s"
+        "SELECT c.task_id FROM hub.cost_hour c WHERE c.org_id = %(org)s AND c.hour >= %(start)s AND c.hour < %(end)s"
     ),
     DAYS: (
         f"SELECT c.task_id FROM hub.cost_day_task c WHERE {_WHOLE} UNION ALL SELECT r.task_id FROM"
@@ -402,11 +400,7 @@ _SUMS: dict[str, tuple[tuple[str, ...], dict[str, str], str]] = {
     ),
     "cost_day_task_hours": (
         ("org_id", "day", "task_id"),
-        {
-            "amount": _array(
-                [one for source in COMPUTED for one in _running("r.amount", f"r.source = '{source}' AND ")]
-            )
-        },
+        {"amount": _array([one for source in COMPUTED for one in _running("r.amount", f"r.source = '{source}' AND ")])},
         "",
     ),
     **{
@@ -464,8 +458,7 @@ def _added(table: str) -> str:
 _ADDED = ", ".join(f"to_{table} AS ({_added(table)})" for table in _SUMS)
 _UTC = "(c.hour AT TIME ZONE 'UTC')"
 _PLACE = (
-    f"c.org_id, {_UTC}::date AS day, extract(hour FROM {_UTC})::int AS h, c.session_id, c.task_id, c.source,"
-    " c.model_id"
+    f"c.org_id, {_UTC}::date AS day, extract(hour FROM {_UTC})::int AS h, c.session_id, c.task_id, c.source, c.model_id"
 )
 _FOLD = (
     "WITH moved AS (DELETE FROM hub.cost_day_delta WHERE id IN (SELECT d.id FROM hub.cost_day_delta d ORDER BY d.id"
