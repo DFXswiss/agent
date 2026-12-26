@@ -21,6 +21,10 @@ The mapping:
 - `light_timed_out`: a failed light state that only the time limit of its jobs ended (`time_limited`).
 - `holds`: a person's hold (`draft_hold` `held`) only; a timeline the reader could not read yet (`unavailable`,
   `pending`) keeps the merge and Ready from being allowed but never sends a pull request back to draft.
+- `waits`: the label `waits-for:<login>` or an earlier pull request of the line `Merge order` that is still open
+  (`agent_hub.automerge.holds`, `conditions.waits`), read with the facts as they are now; it keeps Ready and the merge
+  from being allowed and never sends a pull request back to draft either. One exception for both: a Ready of the hub
+  that raced with a new head is taken back while the new head may not be ready (`prflow.ready._reviewed`).
 - `ready_allowed`, `merge_allowed`: `conditions.ready_wanted` and `conditions.first_missing` with the link's default
   conditions (no extra approvals, checks or quiet time; no class while the switch `hub_self_merge` is on,
   `agent_hub.automerge.selfmerge`), the switch and the merge account taken as given. A person's
@@ -51,14 +55,16 @@ from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
-from agent_hub.automerge import conditions, hubfacts, review_columns, selfmerge
+from agent_hub.automerge import conditions, holds, hubfacts, review_columns, selfmerge
 from agent_hub.automerge.rules import checks, policy
 
 from .plan import Assessment, LightState, ReviewState
 from .store import Pull
 
 _FACTS = (
-    "SELECT p.head_sha, f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
+    "SELECT p.head_sha, f.head_sha, "
+    + holds.FACTS
+    + ", f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
     " r.read_error, r.read_failure, f.checks_read, now(), f.base_ref"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
@@ -66,7 +72,9 @@ _FACTS = (
 )
 """The statement while the switch `records_decide` is off: the one from before the switch."""
 _FACTS_RECORDED = (
-    "SELECT p.head_sha, f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
+    "SELECT p.head_sha, f.head_sha, "
+    + holds.FACTS
+    + ", f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
     " r.read_error, r.read_failure, f.checks_read, now(), f.base_ref, "
     + review_columns.COLUMNS
     + ", (r.unlisted_at IS NULL AND r.coordinated)"
@@ -154,7 +162,7 @@ def assessment_of(
     follows the merge of this pull request (`selfmerge.review2_after`)."""
     defaults = conditions.Conditions(self_merge=selfmerge.on(), review2_after=review2_after)
     missing = conditions.first_missing(facts, defaults, now, enabled=True, account=True)
-    holds = ("draft_hold:held",) if facts.draft_hold == "held" else ()
+    held = ("draft_hold:held",) if facts.draft_hold == "held" else ()
     model_read = (kept or {}).get(hubfacts.REVIEW2_MODEL_READ)
     ready_hold = (kept or {}).get(hubfacts.READY_HOLD)
     return Assessment(
@@ -166,7 +174,8 @@ def assessment_of(
         light_read=(kept or {}).get(hubfacts.LIGHT_UNREAD) is not True,
         ready_allowed=conditions.ready_wanted(facts, defaults, now, missing),
         merge_allowed=missing is None,
-        holds=holds,
+        holds=held,
+        waits=conditions.waits(facts),
         explanation=missing or "",
         fork_approval_allowed=fork_approval_allowed(facts, kept or {}),
         review2_model_read=model_read if isinstance(model_read, bool) else None,
