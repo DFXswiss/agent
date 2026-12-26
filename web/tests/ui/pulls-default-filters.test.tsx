@@ -112,9 +112,9 @@ const reads = (t: TaskWorld): URLSearchParams[] =>
     .map((call) => new URL(call.target, 'https://hub.example').searchParams);
 
 /** Each part of the page read once at least: the counts, the chart, both lists of every open one, the workgroup's. */
-async function allRead(t: TaskWorld, from = 0) {
+async function allRead(t: TaskWorld) {
   await waitFor(() => {
-    const targets = t.client.calls.slice(from).map((call) => call.target);
+    const targets = t.client.calls.map((call) => call.target);
     for (const part of ['/open-counts', '/open-history', '/open-all', 'kind=release', 'state=open', 'state=obligation'])
       expect(targets.some((target) => target.includes(part)), part).toBe(true);
   });
@@ -230,15 +230,16 @@ describe('the page with a choice in the address', () => {
     expect(person()).toHaveValue('');
     await act(() => router.navigate(1));
     await waitFor(() => expect(age()).toBe(''));
-    // the same address in a new page
-    const address = `${router.state.location.pathname}${router.state.location.search}`;
+    // the same address in a new page, which knows nothing of the one before
+    const { search } = router.state.location;
     cleanup();
-    const from = t.client.calls.length;
-    mount(t, ROUTES, address);
-    await allRead(t, from);
+    const fresh = await taskWorld();
+    serve(fresh);
+    switches(fresh);
+    mount(fresh, ROUTES, `/o/${fresh.org}/pulls${search}`);
+    await allRead(fresh);
     expect([(person() as HTMLSelectElement).value, age()]).toEqual(['', '']);
-    const again = t.client.calls.slice(from).filter((call) => /\/pulls\/open-|\/pr-links\?/.test(call.target));
-    expect(again.every((call) => !/[?&](person|age)=/.test(call.target))).toBe(true);
+    expect(reads(fresh).every((query) => !query.has('person') && !query.has('age'))).toBe(true);
   });
 
   it('names the default when it is chosen again, and takes the person off with the chip and with "Reset"', async () => {
