@@ -51,7 +51,7 @@ hub/backup: split and memory,2026-12-26T10:23:28Z,275.665,4,pass,
 
 hub/basics,2026-12-26T18:24:46Z,256.010,2,pass,
 
-hub/billing and costs,2026-12-26T20:46:01Z,119.378,2,fail,
+hub/billing and costs,2026-12-26T20:46:01Z,119.378,2,fail,2027-01-05T00:00:00Z
 
 hub/boards,2026-12-25T00:43:00Z,93.559,4,pass,
 
@@ -227,7 +227,7 @@ hub/telegram and telemetry,2026-12-25T19:35:36Z,79.670,2,pass,
 
 hub/urgency,2026-12-25T04:06:39Z,176.324,4,pass,
 
-hub/usage,2026-12-26T20:45:03Z,86.895,2,fail,
+hub/usage,2026-12-26T20:45:03Z,86.895,2,fail,2027-01-05T00:00:00Z
 
 hub/watchers and whiteboards,2026-12-25T14:37:54Z,66.177,2,pass,
 
@@ -285,7 +285,7 @@ repository/ci rules,2026-12-26T17:39:27Z,313.073,4,pass,
 
 repository/contracts,2026-12-26T15:59:27Z,109.838,2,pass,
 
-repository/images and migrations,2026-12-26T18:31:19Z,88.320,2,pass,
+repository/images and migrations,2026-12-26T21:33:48Z,78.252,2,pass,
 
 runner/assignments and catch-up,2026-12-25T12:08:37Z,67.764,4,pass,
 
@@ -371,7 +371,7 @@ runner/workvm: browser,2026-12-26T18:50:49Z,56.358,4,pass,
 
 runner/workvm: manager and remote shell,2026-12-26T20:01:31Z,92.689,2,pass,
 
-"runner/workvm: slots, sizing and start",2026-12-26T13:38:19Z,129.839,4,pass,
+"runner/workvm: slots, sizing and start",2026-12-26T21:34:44Z,97.293,2,pass,
 
 runner/workvm: test runs and results,2026-12-26T19:57:46Z,45.777,2,pass,
 
