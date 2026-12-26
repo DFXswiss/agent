@@ -18,6 +18,7 @@
     "prompts": "execution:session",
     "quota": "credential",
     "reconcile": "execution:support",
+    "release_update": "execution:support",
     "requests": "execution:support",
     "retention": "execution:support",
     "revocation": "execution:support",
@@ -207,6 +208,10 @@
     },
     "agent_runner.inbox.pull": {
       "/v1/device/pull": "execution:support"
+    },
+    "agent_runner.install.release_order": {
+      "/v1/device/release-update": "execution:support",
+      "/v1/device/release-update/report": "execution:support"
     },
     "agent_runner.loki.claims": {
       "/v1/device/loki/claim": "execution:session"
