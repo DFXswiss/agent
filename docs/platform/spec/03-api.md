@@ -1568,14 +1568,14 @@ that carries one, so one per device and 15 seconds; the two figures are never pa
 `agent_hub.stream.presence.record_load`, `02-data-model.md` §2.1 and §2.8).
 In the same transaction it computes and stores the device's **free capacity** of that measurement (ADR-2020
 D-2020-15, `core.free_share`): the smallest of the free shares of CPU, memory and disk, each clamped to 0..1 in
-thousandths, the disk share being the container's room for a new session VM (measured free space less the growth of
-every disk less the hub's reservations on the device) over the container's size `disk_container_size_mib`; null without
+thousandths, the disk share being the container's room for a new session VM (measured free space less the reserve and
+the hub's reservations on the device, ADR-2928) over the container's size `disk_container_size_mib`; null without
 those figures.
 The device lists serve it in `load` (below, with the capacity fields of every device row).
-While the feature `placement_free_figure` is on (package ML-22), every placement reads the stored figure of each candidate (`device.free_milli`, `agent_hub.scheduler.load._with_free`).
+While the feature `placement_free_figure` is on (package ML-22), every placement reads the stored figure of each candidate (`device.free_milli`, `agent_hub.scheduler.load.candidates`).
 Among devices of equal occupancy the **higher free figure** then comes first in the place of the lower score, while every eligible device of the decision has one: a device without one keeps the score's order for the whole decision, nothing is guessed (`core.free_ordered`).
 The placement log names the figures (`free=`).
-For a new session the room test of a device with a figure also asks for the work VM of 1 core (KONZEPT E-84 point 2) that it and every session placed there without its session VM yet lets expect: their disk beside the session VMs' and their RAM within the free RAM less the queue (`core.Candidate.expected_work_vms`); the targets of a move or a child keep their own room test.
+The figure orders and decides no room: the room of a session is the same with and without it (ADR-2928).
 A new session goes to the **eligible device with the smallest occupancy once it takes the work** - its active and reserved work units across every organization (occupying sessions, children included, running central builds, handed runs; `agent_hub.scheduler.occupancy.counts`) plus one, per its CPU cores when every eligible device reports them, else per device;
 **among equal occupancies the lowest stored score; among equal scores the devices take turns** (`occupancy.turn`: the rank of the device ID moved back by the decision's round, the next value of the sequence `hub.placement_turn`).
 That is the whole order (ADR-1452 amending ADR-819 §4; `core.judge`, `core.order`, `core.choose`): no level, no CPU bound, no free RAM or free slots as a rank, no inbox catch-up.
@@ -1632,12 +1632,12 @@ every candidate (`load.with_reach`); (3) **paid** - not a platform device of an 
 credit is used up; (4) **a fresh score** - its stored score was measured at most 30 seconds, two heartbeat intervals,
 before the hub's clock (`LOAD_FRESH_SECONDS`); the hub never falls back to an older score, another figure or a
 default, so a device that never reported a measurement, a device of a runner release before E-71 and a device whose
-measurement fails take no new session; (5) **room for the session** (`Candidate.fit`, below): a VM of the workgroup
-on the device with room, or a new VM is possible; (6) **not refused since its last report** (below); (7) for a new session only
+measurement fails take no new session; (5) **room for the session** (`Candidate.fit`, below):
+its free CPU, RAM and disk hold one new session VM; (6) **not refused since its last report** (below); (7) for a new session only
 (`core.choose`; ADR-819 §5 point 8, ADR-910) **room for the session's work while another device has it**: a
-*strained* device (`Capacity.strain`: `queue` - VMs wait in its queue, `vms_queued` above 0 or the warning's reason
-`queued`; `slots` - no free VM slot after its pending sessions' new VMs and no ready pool VM, or an older runner's
-reason `slots`; `memory` - the reasons `memory` or `promised`) is no candidate while a device that passed points (1)-(6)
+*strained* device (`Capacity.strain`: `queue` - work VMs wait in its queue for their RAM, `memory_queued_mib` above 0;
+`memory` - its really free RAM is short, alone or once the queue has its RAM; `disk` - its disk holds not even the
+smallest work VM now) is no candidate while a device that passed points (1)-(6)
 is not strained; when every such device is strained, all stay eligible; (8) **its starts do not keep failing while
 another device's do not** (rule E-78 point 6, `agent_hub.scheduler.health`): a device with at least three start
 failures in the last 30 minutes - main or child sessions that ended `failed` with `vm_start_failed`, `sandbox_failed`,
@@ -1679,7 +1679,7 @@ avoid=...)`, the log names `preferred=<device>:avoided`).
 A session that already worked and whose resume failed is not avoided either, except one whose resume the hub's watchdog ended (`stalled` with `resuming` before it, §4.6.6, task 01a29cae of 2026-12-22): its attempt avoids the device like a failed start, without being counted (`health.STALLED_RESUME`).
 The targets of ADR-631 (a move, a child) are judged without point (7): their own room test decides.
 The fit also
-gives the countdown estimate and nothing else: a running VM of the workgroup with room 2500 ms, a stopped one
+gives the countdown estimate and nothing else: a running VM of the workgroup 2500 ms, a stopped one
 6500 ms, a new VM with `pool_ready > 0` 3000 ms else 8000 ms.
 
 Every placement writes the hub's log line `scheduler.placed session= device= score= new_vm=yes|no pinned=yes|no
@@ -1688,7 +1688,8 @@ hub's log configuration writes to stderr): `candidates` names every eligible dev
 in the order of the decision (the first one is the chosen device); `not_eligible` every other device of the workgroup
 with the first point it failed on - `offline`, `keys`, `subscriptions` (point 2a; for a new main session and a
 rescheduled one only when the first choice opened none, so the choice was made again), `unpaid`, `none` (it never
-reported a score), `stale(<seconds>)`, `full`, `refused`, `strained(<strains joined by +>)`, `failing(<start
+reported a score), `stale(<seconds>)`, `full(<what is short, the need and what is free>)` with `cpu`, `memory` or
+`disk`, `refused`, `strained(<strains joined by +>)`, `failing(<start
 failures>)` - or `-`.
 In the same transaction the hub decides the model access of the session it places, and of every child session it
 creates (ADR-818 §1, §8; `agent_hub.models.access`): the access order in `hub.session_access`, the decision with every
@@ -1723,21 +1724,22 @@ scheduler when a device of the workgroup connects, reports capacity or is opened
 the browser shows the real reason.
 **Room, and several VMs per workgroup (ADR-075 §3):** candidates include devices assigned through the organization
 (`device_assign_org`).
-A device has room for the session while a running VM of the workgroup has room, or a stopped
-one, or a VM of it in another state, or a new VM is possible: a ready pool VM (`pool_ready > 0`) or
-`vm_slots_free > 0`; else it is not eligible (`full`).
-No fixed number bounds the sessions of a VM or the VMs of a workgroup
-(ADR-075 addendum 2): a current runner reports no `sessions_per_vm`, so every running VM has room for the hub and
-the runner measures it itself (`05-runner.md` §3.3); only for an older runner that still reports `sessions_per_vm`
-the room is that number minus its occupying sessions (states `requested` … `stopping` without `suspended`, after the
-workgroup's sessions placed there without a VM yet).
+Every device is asked the same question, whatever runs there (KONZEPT E-84 point 1, ADR-2928; `Candidate.fit`): do its really free CPU, its really free RAM and its really free disk hold one new session VM of the workgroup's size?
+
+- **CPU:** `cpus * (100 - cpu_use_pct) >= cores of the VM * 100`, from the fresh load measurement.
+- **RAM:** the measured free RAM beyond the host's reserve (`memory_measured_free_mib`, of an older runner `memory_free_mib`) less `memory_queued_mib` and less the RAM the hub promised there since the measurement holds the VM's RAM.
+- **Disk:** the measured free space of the container (`disk_container_free_mib`) less the reserve, a tenth of `disk_container_size_mib` and at least 20 GiB, and less the disk the hub promised there since the measurement holds what a VM takes at its start, its nominal disk but at most 16 GiB (`agent_hub.scheduler.diskroom`).
+
+Promised is what the hub granted, placed or saw created since the measurement; a placed session without a VM and a stopped VM it restarts count for at most 120 seconds after the placement (`diskroom.PENDING_SECONDS`).
+A figure the device does not report is not judged and never guessed.
+No number of slots, pool VMs, sessions or VMs decides (`vm_slots_free`, `pool_ready`, `sessions_per_vm` and the like are shown only), and no worst case: what the disks could still grow to decides nothing.
+A VM of the workgroup on the device, running or stopped, neither helps nor hinders.
+No fixed number bounds the sessions of a VM or the VMs of a workgroup (ADR-075 addendum 2); the runner measures the room of a running VM itself (`05-runner.md` §3.3).
 The former `AGENT_HUB_VMS_PER_WG` is ignored.
-Each placement of
-a re-scheduling round is booked on its device (a pending session and, when it needs a new VM, a slot): that is room,
-not order - no start in flight is counted for the order (ADR-819 §7).
+Each session of a re-scheduling round is judged with the occupancy and the promises read after the placement lock, so the sessions placed before it count (ADR-819 §7).
 A task with a chosen
 device (`placement`, a platform operator's preference, rule E-78 point 6) takes that device while it is eligible
-among all candidates (with a VM, only that VM's room counts there) - its score is logged and decides nothing; strain
+among all candidates - its score is logged and decides nothing; strain
 counts against it while another device is not strained, so a task placed by hand does not come back to a device the
 moves of §4.6.3 take it off; otherwise the decision is made among all candidates as without a choice, the chosen device judged
 without its VM, and the log names it (`preferred=<device>:<reason>`).
@@ -1762,8 +1764,7 @@ no fresh load score, ADR-819 §6) and `device_outdated` (the task's model is cho
 announced `task.model`: a device must be updated or the model cleared) → `waiting_for_device`; `credit_exhausted` (KOR-31: the org's credit is used up and
 only platform devices could take it) → `waiting_for_credit`.
 For the session of an active monitor, `keys_pending` also covers devices without a wrap of a workgroup key epoch its sealed check or newest state names, while an online device holds them all (`agent_hub.monitor.keys`, ADR-940 §5).
-A new VM also needs, when the device reports
-`disk_free_mib`, at least 20480 MiB free.
+A runner that reports only `disk_free_mib` is judged by it, less a reserve of 20 GiB and the promises.
 The device state no longer sends `vm_new_allowed` (absent = a new VM is
 allowed; the runner reads an older hub's value past).
 The hub re-runs the scheduler also after a placement change.
@@ -1781,10 +1782,8 @@ open task with `capacity_exhausted` and prompts are pending there, the hub creat
 *attempt*: its first transition `requested` carries the reason `capacity_exhausted`) in the same transaction, without
 showing the task `failed` in between; the attempt takes over the undelivered prompts (§4.6.3) and is placed by this
 scheduler.
-A device that refused is not eligible for the refused workgroup (`refused`), and counts with
-`vm_slots_free = 0` and no pool VM for every workgroup, **until its next heartbeat** after the refusal; then it is
-judged from its report like every other device (ADR-819 §5, point 7: one rule of one interval for both, in place of
-the former stay behind "until another session of the workgroup is placed there").
+A device that refused is not eligible for any workgroup (`refused`) **until its next heartbeat** after the refusal; then it is
+judged from its report like every other device (ADR-819 §5, point 7 as changed by ADR-2928: one rule of one interval for every workgroup).
 There is no last resort: the
 attempt goes to the first eligible device in the order above (the smallest occupancy, then the lowest score), and when no device is eligible it waits
 `scheduling` (`capacity_exhausted`) and is placed with the next report that makes one eligible.
@@ -1810,8 +1809,7 @@ Capacity warning: the device carries `capacity_low:true` in all device lists (UI
 for a new VM (`contracts/changes/CAPACITY-STATE.md`): less than 10 % of the RAM above the reserve free for a new VM
 once the work VMs waiting in its queue have their RAM (`(memory_free_mib - memory_queued_mib) * 10 <
 vm_memory_budget_mib`; a device without that RAM is short).
-The warning shows room, not load, and orders nothing
-(its reasons do make a device strained for a new session, point (7) of the eligibility above, ADR-910); the
+The warning shows room, not load, and decides no placement: only the short RAM behind `memory` and `queued` makes a device strained (point (7) of the eligibility above, ADR-910), never `promised` or `slots`; the
 CPU is no reason of it any more (`contracts/changes/E-71.md`: the reason `cpu` ended).
 Next to it every device list
 carries `capacity_reasons`, what the hub found short (`scheduler.core.Capacity.reasons`; each figure short below a
@@ -3345,7 +3343,7 @@ Each row of `shared` also carries `address` (ADR-1892 §6c, `subscription_addres
 Of the owner only `owner_id` of an organization share; no name, no address, nothing of other people but the measured percentage |
 | `GET /v1/me/subscriptions/summary` | user | `?names[&since&until&step[&ahead][&cursor]][&variant=general\|fable]` → `{at,general,fable,history_page?}`,
 with `variant` the other one null (SUB-VARIANT),
-with a course `history_page:{next,counted,total,restarted,prepared}`: the course comes in pages of subscriptions summed by the hub, `history` the course of the `counted` subscriptions of the pages so far, `next` the `cursor` of the next page (null: complete; SUB-COURSE-PAGED, ADR-2469),
+with a course `history_page:{next,counted,total,restarted,prepared}`: the course comes in pages of subscriptions summed by the hub, `history` the course of the `counted` subscriptions of the pages so far, `next` the `cursor` of the next page (null: complete; SUB-COURSE-PAGED, ADR-2469); without `until` every page keeps the end of the first one,
 `prepared` false while the hub still prepares the course of older measurements (SUB-COURSE-PREPARED, ADR-2721: the hub reads prepared rows only, in steps of 300, 1800, 7200 and 21600 seconds; a span they do not hold as asked is answered on the nearest one they hold, which `history` names),
 each
 `{subscriptions:[{key,source,category,provider,verdict,measured_at,by_file,unreadable,state,release,figure:{free_percent,usable,at}\|null,factors:[{window,used_percent,resets_at,free,reset,binds}],uncounted:[{window,used_percent,resets_at}],entry?,program?:{need}}],orders:{least_free:[{key,rank}],usable_again:[{key,rank}]},sections:[{category,…totals,groups:[{provider,…totals}]}],preview:{from,to,x,lines:[{category,provider,values,milestones:[{mark,at}]\|null,held:[{reason,count}]}]},ahead:{…as
@@ -5213,6 +5211,24 @@ A record whose person no longer reads the workgroup is neither listed nor counte
 
 The link of a record and of its notification opens the web client's approval page `/deploy/<target>/<request ID>` (ADR-849 step 6).
 The agent tool's `deploy pending` and `deploy sign` (ADR-849 step 7) read the open requests from the entries of the targets the person reads and store a signature through `POST /v1/deploy-targets/{id}/signatures`.
+
+### 4.22 Measuring runs of develop **(new, ADR-2852)**
+
+A measuring run renews every row of the two lists of a core repository at one commit of develop (`agent_hub.measuring`).
+No feature switch: the repositories of `measuring/repositories.json` that the organization lists can be measured.
+A start writes only the run; the job `measuring.plan` plans its VMs outside of the request.
+
+- Method and path: `GET /v1/orgs/{org}/measuring-runs?before`
+  - Auth, right: browser, `org:member` (read resource `org.measuring_runs`)
+  - Answer: `{runs:[{id, repo, alias, head, night, started_by, state, reason, stopped_by, number, created_at, ended_at, vms:{waiting, placed, done, unfinished}, rows:{total, passed, failed}}], next_before, repositories:[{repo, alias}]}`, ten runs per page, the newest first;
+    `before` is the `next_before` of the page before (null on the last), `repositories` are the ones a run can be started for, `number` is the pull request a finished run ended with
+- Method and path: `POST /v1/orgs/{org}/measuring-runs`
+  - Auth, right: browser, `org:admin`
+  - Answer: `{repo}` (`owner/name` in any case, the alias, or null for every measured repository) → `{runs:[{repo, alias, id, joined, reason}]}`; `joined` true: a run of the repository was under way and no second one began;
+    `id` null with the reason `not_read`: the hub does not know the head of develop yet; a repository that is not measured `404 not_found`; audit `measuring_run.start` per run that began
+- Method and path: `POST /v1/orgs/{org}/measuring-runs/{id}/stop`
+  - Auth, right: browser, `org:admin`
+  - Answer: `{}` → `{id, stopped:true}` (the results it has stay, E-66); an unknown or ended run `404 not_found`; audit `measuring_run.stop`
 
 ## 5. Browser live channel
 
@@ -7531,7 +7547,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     a head in the repository itself needs an identity that writes the repository: one that may only read it is replaced by an identity that signs and writes it, or refused `repo_read_only` when it was chosen or a default, or when there is no other (ADR-078, addendum of 2026-12-24);
     the base **tip** from its ref, the merge base from compare; `up_to_date` when the merge base is the tip (nothing else happens); the workspace directory must equal the head's tree or what the runner last put into or read from it (build artefacts the compared tree does not track left out, tracked ones count;
     HOT-43), else `workspace_dirty` (`discard: true` replaces it on purpose; where the directory holds git's modes a file whose mode alone differs from the head's is a change as well, HOT-62).
-    Executor: the three-way merge of the trees (merge base, head, base tip; Trees API; contents first from the pre-check's export of the workspace, then - while more than a few are missing - from the base's and the head's archives, downloaded once per commit and kept, HOT-52, checked against their blob SHAs,
+    Executor: the three-way merge of the trees (merge base, head, base tip; Trees API; contents first from the pre-check's export of the workspace, then - while more than a few are missing - from the base's and the head's archives, one download each, checked against their blob SHAs,
     single blobs otherwise) imported into `repos/<owner>/<name>` like `github.checkout` (a merged `100755` file keeps its execute bit); everything before the import within 10 minutes, else `timeout` (the workspace unchanged, the session calls it again; a started import is never cut off, HOT-43);
     text conflicts in the diff3 style with the common ancestor (`content`), conflicts without markers `binary`, `modify_delete`, `type`, `mode`, `protected`; the preparation is stored on the device for the merge commit (ADR-084 §4); conflicts listed up to 1000
 - Type: `github.list_reviews`

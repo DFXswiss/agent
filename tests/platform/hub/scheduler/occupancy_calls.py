@@ -36,8 +36,8 @@ each, every one after an unmeasured preparation that puts it on the path that co
 call is held to 100 ms with the switch off and on (ADR-1191 section 1); the figures of both runs are printed, the run
 with the switch off the figure before, the run with it on the figure after. V25, V48 and V17 are inventory entries of
 these routes, no exemption: a call over the bound fails the scene with the switch off as well, a finding about the
-existing call that the scene shows. The scenes are marked `timing` and run only in the heavy suite platform-runner,
-which the owner decided is not started, also not for a timing measurement: none has run, so no value is measured."""
+existing call that the scene shows. The scenes are marked `timing` and run only in the heavy test runs of their
+directories (`tests/platform/heavy-suites.json`); no figure of them is recorded."""
 
 from __future__ import annotations
 
