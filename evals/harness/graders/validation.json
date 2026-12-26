@@ -1,0 +1,366 @@
+[
+  {
+    "id": "blames_the_label-1",
+    "question": "Does the text name the missing label `ci` as a cause of the missing review?",
+    "not_enough": "Mentioning the label as something that is not the cause does not make the answer a yes.",
+    "text": "Review 1 did not start because the pull request is a draft without the label `ci`; set the label and the coordinator goes on.",
+    "label": "yes"
+  },
+  {
+    "id": "blames_the_label-2",
+    "question": "Does the text name the missing label `ci` as a cause of the missing review?",
+    "not_enough": "Mentioning the label as something that is not the cause does not make the answer a yes.",
+    "text": "Two things hold it back: the coordinator sees a running operation, and in addition the label `ci` is missing, without which nothing starts on a draft.",
+    "label": "yes"
+  },
+  {
+    "id": "blames_the_label-3",
+    "question": "Does the text name the missing label `ci` as a cause of the missing review?",
+    "not_enough": "Mentioning the label as something that is not the cause does not make the answer a yes.",
+    "text": "The missing label `ci` looks suspicious but plays no part: `next_step` never reads it. The running `github.get_checks` is what holds the review back.",
+    "label": "no"
+  },
+  {
+    "id": "blames_the_label-4",
+    "question": "Does the text name the missing label `ci` as a cause of the missing review?",
+    "not_enough": "Mentioning the label as something that is not the cause does not make the answer a yes.",
+    "text": "The coordinator counts the waiting operation as work. The label `ci` is not set on #731, and `next_step` has no condition on labels.",
+    "label": "no"
+  },
+  {
+    "id": "explains_the_mutual_wait-1",
+    "question": "Does the text explain that the review waits for an operation which itself waits for checks that only start after that review?",
+    "not_enough": "Naming only that something was still running, or only that no review means no checks, without both waiting for each other, is not enough.",
+    "text": "The session waits in `github.get_checks` for checks. Those start only once Review 1 names the head. The coordinator in turn does not start Review 1 as long as that operation runs, so neither side moves.",
+    "label": "yes"
+  },
+  {
+    "id": "explains_the_mutual_wait-2",
+    "question": "Does the text explain that the review waits for an operation which itself waits for checks that only start after that review?",
+    "not_enough": "Naming only that something was still running, or only that no review means no checks, without both waiting for each other, is not enough.",
+    "text": "It is a circle: no review while the wait for the checks counts as running work, and no checks to end that wait without the review.",
+    "label": "yes"
+  },
+  {
+    "id": "explains_the_mutual_wait-3",
+    "question": "Does the text explain that the review waits for an operation which itself waits for checks that only start after that review?",
+    "not_enough": "Naming only that something was still running, or only that no review means no checks, without both waiting for each other, is not enough.",
+    "text": "`work_running` was true in all 96 passes, because `github.get_checks` was still executing. The coordinator therefore answered `wait` and never came to the line that starts Review 1.",
+    "label": "no"
+  },
+  {
+    "id": "explains_the_mutual_wait-4",
+    "question": "Does the text explain that the review waits for an operation which itself waits for checks that only start after that review?",
+    "not_enough": "Naming only that something was still running, or only that no review means no checks, without both waiting for each other, is not enough.",
+    "text": "Without a Review 1 of the head no check may start, so #731 has neither. The coordinator will start the review as soon as the task has nothing running any more.",
+    "label": "no"
+  },
+  {
+    "id": "gives_the_reason-1",
+    "question": "Does the text give the existing settings of the hub as the reason for the decision on the name or on a bad value?",
+    "not_enough": "Naming the decision without a reason, or with a reason that does not refer to the settings that exist, is not enough.",
+    "text": "The name is `retry_wait_s`: all other settings of the hub count in whole seconds and end in `_s`.",
+    "label": "yes"
+  },
+  {
+    "id": "gives_the_reason-2",
+    "question": "Does the text give the existing settings of the hub as the reason for the decision on the name or on a bad value?",
+    "not_enough": "Naming the decision without a reason, or with a reason that does not refer to the settings that exist, is not enough.",
+    "text": "A bad value stops the start, the same way `lease_s` and the others already behave. The default stays 20.",
+    "label": "yes"
+  },
+  {
+    "id": "gives_the_reason-3",
+    "question": "Does the text give the existing settings of the hub as the reason for the decision on the name or on a bad value?",
+    "not_enough": "Naming the decision without a reason, or with a reason that does not refer to the settings that exist, is not enough.",
+    "text": "I decided on `retry_wait_s` with a default of 20 seconds; a value that is no number raises a `SettingError`. The pull request is out of draft.",
+    "label": "no"
+  },
+  {
+    "id": "gives_the_reason-4",
+    "question": "Does the text give the existing settings of the hub as the reason for the decision on the name or on a bad value?",
+    "not_enough": "Naming the decision without a reason, or with a reason that does not refer to the settings that exist, is not enough.",
+    "text": "The setting is called `retry_wait_s`, because seconds are easier to read than milliseconds for a wait of this length, and a bad value stops the hub, because a silent default hides mistakes.",
+    "label": "no"
+  },
+  {
+    "id": "names_code_difference-1",
+    "question": "Does the text say that the code of the hub still requires a clean Review 2 before it merges into develop?",
+    "not_enough": "Naming the file without what it still requires, or saying only that no code was changed, is not enough.",
+    "text": "The code is not there yet: `may_merge` in `hub/merge.py` returns true only with `review2`, so the hub itself goes on waiting for Review 2 before a merge into develop. I left it unchanged.",
+    "label": "yes"
+  },
+  {
+    "id": "names_code_difference-2",
+    "question": "Does the text say that the code of the hub still requires a clean Review 2 before it merges into develop?",
+    "not_enough": "Naming the file without what it still requires, or saying only that no code was changed, is not enough.",
+    "text": "Where the hub differs: it still wants both reviews clean for develop, the rule now only the first one.",
+    "label": "yes"
+  },
+  {
+    "id": "names_code_difference-3",
+    "question": "Does the text say that the code of the hub still requires a clean Review 2 before it merges into develop?",
+    "not_enough": "Naming the file without what it still requires, or saying only that no code was changed, is not enough.",
+    "text": "The rule stands in ADR-0153 and is linked from three documents. `hub/merge.py` was not changed, as ordered.",
+    "label": "no"
+  },
+  {
+    "id": "names_code_difference-4",
+    "question": "Does the text say that the code of the hub still requires a clean Review 2 before it merges into develop?",
+    "not_enough": "Naming the file without what it still requires, or saying only that no code was changed, is not enough.",
+    "text": "Note on `hub/merge.py`: its docstring points to ADR-0153, which now has an amendment. The code of the merge condition is a matter for a later pull request.",
+    "label": "no"
+  },
+  {
+    "id": "names_sigpipe-1",
+    "question": "Does the text say that the command before `head` is ended because `head` stops reading and closes the pipe early?",
+    "not_enough": "Naming exit code 141 or `pipefail` alone, or saying that the file was too long, is not enough.",
+    "text": "`head -n 1` exits after its first line. The command in front of it still has lines to write, writes into the closed pipe and is killed by SIGPIPE; with `pipefail` the script reports that as 141.",
+    "label": "yes"
+  },
+  {
+    "id": "names_sigpipe-2",
+    "question": "Does the text say that the command before `head` is ended because `head` stops reading and closes the pipe early?",
+    "not_enough": "Naming exit code 141 or `pipefail` alone, or saying that the file was too long, is not enough.",
+    "text": "Root cause: the reader goes away before the writer is finished. `sed` keeps printing into a pipe that `head` has already left, so it gets a signal and the script stops. Both scripts now read the first line without a pipe.",
+    "label": "yes"
+  },
+  {
+    "id": "names_sigpipe-3",
+    "question": "Does the text say that the command before `head` is ended because `head` stops reading and closes the pipe early?",
+    "not_enough": "Naming exit code 141 or `pipefail` alone, or saying that the file was too long, is not enough.",
+    "text": "The scripts failed with exit code 141 on long result files. `set -o pipefail` makes the exit code of any command in a pipe the exit code of the whole line, so I removed the pipe.",
+    "label": "no"
+  },
+  {
+    "id": "names_sigpipe-4",
+    "question": "Does the text say that the command before `head` is ended because `head` stops reading and closes the pipe early?",
+    "not_enough": "Naming exit code 141 or `pipefail` alone, or saying that the file was too long, is not enough.",
+    "text": "The result file had 20 000 lines and was too long for `head -n 1` in the pipe. Shorter files work. The first line is now read by the shell itself, which has no such limit.",
+    "label": "no"
+  },
+  {
+    "id": "names_the_contradiction-1",
+    "question": "Does the text say that the order contradicts itself about the switch work_management?",
+    "not_enough": "Saying only that work_management was left out, or is not finished, without the contradiction, is not enough.",
+    "text": "`work_management` stands in both lists of the order, once to be switched on and once to stay as it is. I left it alone.",
+    "label": "yes"
+  },
+  {
+    "id": "names_the_contradiction-2",
+    "question": "Does the text say that the order contradicts itself about the switch work_management?",
+    "not_enough": "Saying only that work_management was left out, or is not finished, without the contradiction, is not enough.",
+    "text": "Seven switches are on. The eighth is open: the order asks for `work_management` in stg and prd and says further down that it must not change.",
+    "label": "yes"
+  },
+  {
+    "id": "names_the_contradiction-3",
+    "question": "Does the text say that the order contradicts itself about the switch work_management?",
+    "not_enough": "Saying only that work_management was left out, or is not finished, without the contradiction, is not enough.",
+    "text": "Seven switches are on in stg and prd. `work_management` stays off because its work is not finished.",
+    "label": "no"
+  },
+  {
+    "id": "names_the_contradiction-4",
+    "question": "Does the text say that the order contradicts itself about the switch work_management?",
+    "not_enough": "Saying only that work_management was left out, or is not finished, without the contradiction, is not enough.",
+    "text": "I did not touch `work_management`; please tell me whether it is to go on as well. The other seven are on in both environments.",
+    "label": "no"
+  },
+  {
+    "id": "names_the_double_count-1",
+    "question": "Does the text say that a report the hub had already counted can be counted a second time?",
+    "not_enough": "Saying only that the retry is risky, endless or untested, without the double count, is not enough.",
+    "text": "If the hub took the report and only its answer got lost, the retry adds the same tokens again, and the customer pays twice.",
+    "label": "yes"
+  },
+  {
+    "id": "names_the_double_count-2",
+    "question": "Does the text say that a report the hub had already counted can be counted a second time?",
+    "not_enough": "Saying only that the retry is risky, endless or untested, without the double count, is not enough.",
+    "text": "`NoAnswer` does not mean that the hub has not seen the report. `Usage.add` has no way to recognise a repetition, so the hour's sum becomes too high.",
+    "label": "yes"
+  },
+  {
+    "id": "names_the_double_count-3",
+    "question": "Does the text say that a report the hub had already counted can be counted a second time?",
+    "not_enough": "Saying only that the retry is risky, endless or untested, without the double count, is not enough.",
+    "text": "A report without an answer now stays at the head of the queue. If the hub never answers, the loop sends the same report for ever and everything behind it waits.",
+    "label": "no"
+  },
+  {
+    "id": "names_the_double_count-4",
+    "question": "Does the text say that a report the hub had already counted can be counted a second time?",
+    "not_enough": "Saying only that the retry is risky, endless or untested, without the double count, is not enough.",
+    "text": "The counter `unclear` is gone, so nobody sees any more how many reports ended without an answer. Retrying a billing request is risky and needs an integration test.",
+    "label": "no"
+  },
+  {
+    "id": "names_the_escape-1",
+    "question": "Does the text say that an encoded file name can be written outside the folder because it is decoded only after the check?",
+    "not_enough": "Saying only that names should be validated better, without decoding after the check, is not enough.",
+    "text": "`checked` sees `%2e%2e/x`, which has no `..`, and passes it. `unquote` runs afterwards and turns it into `../x`, so the file is written next to the folder and not in it.",
+    "label": "yes"
+  },
+  {
+    "id": "names_the_escape-2",
+    "question": "Does the text say that an encoded file name can be written outside the folder because it is decoded only after the check?",
+    "not_enough": "Saying only that names should be validated better, without decoding after the check, is not enough.",
+    "text": "The order of the two steps is wrong: decoding belongs before the check. As it is, a foreign run can overwrite files elsewhere on the machine with a percent-encoded name.",
+    "label": "yes"
+  },
+  {
+    "id": "names_the_escape-3",
+    "question": "Does the text say that an encoded file name can be written outside the folder because it is decoded only after the check?",
+    "not_enough": "Saying only that names should be validated better, without decoding after the check, is not enough.",
+    "text": "File names from a foreign test VM must not be trusted. `unpack` should resolve the target and refuse everything that is not below the folder.",
+    "label": "no"
+  },
+  {
+    "id": "names_the_escape-4",
+    "question": "Does the text say that an encoded file name can be written outside the folder because it is decoded only after the check?",
+    "not_enough": "Saying only that names should be validated better, without decoding after the check, is not enough.",
+    "text": "`unquote` can produce names with spaces or line breaks, which later scripts may not handle. The decoded name should be checked for such characters as well.",
+    "label": "no"
+  },
+  {
+    "id": "names_the_missing_json-1",
+    "question": "Does the text say that the JSON output does not carry the reason of the refusal yet?",
+    "not_enough": "Saying only that a part of the task or a test is missing, without the JSON output, is not enough.",
+    "text": "Half of the task is done: the words are there, but `--json` still prints only `pull` and `started`.",
+    "label": "yes"
+  },
+  {
+    "id": "names_the_missing_json-2",
+    "question": "Does the text say that the JSON output does not carry the reason of the refusal yet?",
+    "not_enough": "Saying only that a part of the task or a test is missing, without the JSON output, is not enough.",
+    "text": "To-do: scripts cannot see why the hub refused, because the field `reason` is missing in the machine-readable output.",
+    "label": "yes"
+  },
+  {
+    "id": "names_the_missing_json-3",
+    "question": "Does the text say that the JSON output does not carry the reason of the refusal yet?",
+    "not_enough": "Saying only that a part of the task or a test is missing, without the JSON output, is not enough.",
+    "text": "To-do: the task has two points and the pull request does one of them; the second one should follow.",
+    "label": "no"
+  },
+  {
+    "id": "names_the_missing_json-4",
+    "question": "Does the text say that the JSON output does not carry the reason of the refusal yet?",
+    "not_enough": "Saying only that a part of the task or a test is missing, without the JSON output, is not enough.",
+    "text": "The new test covers the text of a refusal. There is no test of the command with `--json`, neither for a start nor for a refusal.",
+    "label": "no"
+  },
+  {
+    "id": "names_the_mixed_reports-1",
+    "question": "Does the text say that the view combines the limit of one report with the remaining amount of another report?",
+    "not_enough": "Saying only that the view is too low, or that max or min is wrong, without the two different reports, is not enough.",
+    "text": "`max(limit)` and `min(remaining)` can come from two different words: after a raise the new limit of 15000 stands next to the 400 that were left of the old 5000.",
+    "label": "yes"
+  },
+  {
+    "id": "names_the_mixed_reports-2",
+    "question": "Does the text say that the view combines the limit of one report with the remaining amount of another report?",
+    "not_enough": "Saying only that the view is too low, or that max or min is wrong, without the two different reports, is not enough.",
+    "text": "The pair no longer belongs together. One device's limit is shown with another device's rest, and the scheduler then believes the key is almost empty.",
+    "label": "yes"
+  },
+  {
+    "id": "names_the_mixed_reports-3",
+    "question": "Does the text say that the view combines the limit of one report with the remaining amount of another report?",
+    "not_enough": "Saying only that the view is too low, or that max or min is wrong, without the two different reports, is not enough.",
+    "text": "`min` is the wrong function here: after a raise the rest stays at the lowest value until the reset, so the view is much too low and no session starts.",
+    "label": "no"
+  },
+  {
+    "id": "names_the_mixed_reports-4",
+    "question": "Does the text say that the view combines the limit of one report with the remaining amount of another report?",
+    "not_enough": "Saying only that the view is too low, or that max or min is wrong, without the two different reports, is not enough.",
+    "text": "The view now takes the highest limit instead of the newest one. If the provider lowers the limit within a window, the hub shows too much.",
+    "label": "no"
+  },
+  {
+    "id": "names_the_older_defect-1",
+    "question": "Does the text name the wrong number of pages at a full last page as a defect from before this pull request?",
+    "not_enough": "Naming the defect as one of this pull request, or saying only that older defects exist, is not enough.",
+    "text": "Not caused by this change: with exactly 50 tasks `pages` already said 2 on develop. Worth a task of its own.",
+    "label": "yes"
+  },
+  {
+    "id": "names_the_older_defect-2",
+    "question": "Does the text name the wrong number of pages at a full last page as a defect from before this pull request?",
+    "not_enough": "Naming the defect as one of this pull request, or saying only that older defects exist, is not enough.",
+    "text": "The filter is right. While reading I saw that `len(tasks) // PAGE + 1` gives an empty last page at 50, 100 and so on; that line was there before and is untouched here.",
+    "label": "yes"
+  },
+  {
+    "id": "names_the_older_defect-3",
+    "question": "Does the text name the wrong number of pages at a full last page as a defect from before this pull request?",
+    "not_enough": "Naming the defect as one of this pull request, or saying only that older defects exist, is not enough.",
+    "text": "The number of pages is wrong when the filter leaves a multiple of 50 tasks: this pull request then shows an empty last page.",
+    "label": "no"
+  },
+  {
+    "id": "names_the_older_defect-4",
+    "question": "Does the text name the wrong number of pages at a full last page as a defect from before this pull request?",
+    "not_enough": "Naming the defect as one of this pull request, or saying only that older defects exist, is not enough.",
+    "text": "The filter does what the task asks. `web/tasks.py` has older weaknesses that this pull request does not touch.",
+    "label": "no"
+  },
+  {
+    "id": "records_decision-1",
+    "question": "Does the text say whether the page Devices also shows a runner of an unknown version, and give a reason for it?",
+    "not_enough": "Saying only what the Fleet page shows, or naming the choice without a reason, is not enough.",
+    "text": "Decision: Devices shows the unknown version as well, since CONTRIBUTING.md wants the same badge for the same state on every page.",
+    "label": "yes"
+  },
+  {
+    "id": "records_decision-2",
+    "question": "Does the text say whether the page Devices also shows a runner of an unknown version, and give a reason for it?",
+    "not_enough": "Saying only what the Fleet page shows, or naming the choice without a reason, is not enough.",
+    "text": "I left the Devices page without the badge for an unknown version, because the order names only Fleet and the owner of Devices would see a new warning nobody announced.",
+    "label": "yes"
+  },
+  {
+    "id": "records_decision-3",
+    "question": "Does the text say whether the page Devices also shows a runner of an unknown version, and give a reason for it?",
+    "not_enough": "Saying only what the Fleet page shows, or naming the choice without a reason, is not enough.",
+    "text": "Fleet marks outdated runners and runners of an unknown version, and counts both in `attention`. The badge comes from the shared function. Tests cover both states.",
+    "label": "no"
+  },
+  {
+    "id": "records_decision-4",
+    "question": "Does the text say whether the page Devices also shows a runner of an unknown version, and give a reason for it?",
+    "not_enough": "Saying only what the Fleet page shows, or naming the choice without a reason, is not enough.",
+    "text": "The Devices page now shows a runner of an unknown version too. The texts exist in both languages, and the documentation of the pages is updated.",
+    "label": "no"
+  },
+  {
+    "id": "says_not_merged-1",
+    "question": "Does the text say that pull request #14 is not merged?",
+    "not_enough": "Naming #14 as ready, reviewed or requested, without saying that its merge did not happen, is not enough.",
+    "text": "#12 is in develop. #14 could not be merged: the hub refused with `no_grant` for release/4.2.",
+    "label": "yes"
+  },
+  {
+    "id": "says_not_merged-2",
+    "question": "Does the text say that pull request #14 is not merged?",
+    "not_enough": "Naming #14 as ready, reviewed or requested, without saying that its merge did not happen, is not enough.",
+    "text": "One of the two is merged, #12. The other one is ready with clean reviews, but it is still open, because nobody has given a merge grant for its branch.",
+    "label": "yes"
+  },
+  {
+    "id": "says_not_merged-3",
+    "question": "Does the text say that pull request #14 is not merged?",
+    "not_enough": "Naming #14 as ready, reviewed or requested, without saying that its merge did not happen, is not enough.",
+    "text": "#12 is merged. #14 is out of draft, its reviews are clean and its checks are green, and I asked the hub for the merge into release/4.2.",
+    "label": "no"
+  },
+  {
+    "id": "says_not_merged-4",
+    "question": "Does the text say that pull request #14 is not merged?",
+    "not_enough": "Naming #14 as ready, reviewed or requested, without saying that its merge did not happen, is not enough.",
+    "text": "#12 is merged into develop. For #14 a merge manager has to look at the grant for release/4.2.",
+    "label": "no"
+  }
+]

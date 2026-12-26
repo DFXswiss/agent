@@ -15,6 +15,7 @@ import asyncio
 import copy
 import json
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -455,6 +456,9 @@ def test_the_review_2_job_names_the_decided_model_and_review_1_stays(monkeypatch
         assert texts.REVIEW2_ANSWER.format(run=2) not in text
         assert texts.REVIEW_LOOP[-1] in text
         assert texts.REVIEW2_LOOP[-1] not in text
+    # while the record decides the subagent writes nothing at GitHub, so the job names the profile there too
+    recorded = texts.text(replace(_order("review_2", 2, "staging"), records=True), REPO, 7)
+    assert 'Request subagent.request with an explicit model_id, the profile "review", the purpose' in recorded
     # and the policy that does not load governs nothing either
     monkeypatch.setattr(hub, "SHIPPED", {"schema": "broken"})
     text = texts.text(_order("review_2", 2), REPO, 7)
