@@ -1494,6 +1494,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["operation_id"],
     },
+    "measuring_run.start": {"properties": {}, "required": []},
+    "measuring_run.stop": {"properties": {}, "required": []},
     "milestone.cancel": {
         "properties": {"state_before": [{"type": "string", "enum": ["open", "at_risk", "overdue"]}]},
         "required": ["state_before"],
@@ -3443,6 +3445,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.log": {"properties": {}, "required": []},
     "read.org.main_agents": {"properties": {}, "required": []},
     "read.org.market_prices": {"properties": {}, "required": []},
+    "read.org.measuring_runs": {"properties": {}, "required": []},
     "read.org.merge_freeze": {"properties": {}, "required": []},
     "read.org.merge_managers": {"properties": {}, "required": []},
     "read.org.models": {"properties": {}, "required": []},
