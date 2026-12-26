@@ -20,8 +20,10 @@ same reason. It also re-derives, once, the `done/idle` records of tasks that nev
 HOT-53 stage 2 derived `done/idle` for them, now `done/unstarted` (the select finds none once they are re-derived).
 Then it follows the pull requests of the idle tasks: a review, a check, a conflict or the hub's decision changes what
 they lack (`agent_hub.attention.pulls`) without a write to the task. It reads that for every idle task with an open link
-whose record rule 6 made, `BATCH` tasks per statement, and re-derives only the tasks whose record names something else,
-so a pass without a change takes no lock and writes nothing, and a record is at most one pass behind the hub's state.
+whose record rule 6 made, `PULLED` tasks per statement and every link of each of them, page by page, and re-derives only
+the tasks whose record names something else, so a pass without a change takes no lock and writes nothing, and a record
+is at most one pass behind the hub's state. A refresh reads a bounded number of links, so the job hands it what it
+found.
 Last it books the tasks whose agent reported them done while something was still open, once nothing is
 (`agent_hub.tasks.completion.recheck_reports`, HOT-53): a late pull-request link, a captured task a person completed.
 """
@@ -40,6 +42,9 @@ from agent_hub.tasks import completion
 
 INTERVAL_SECONDS = 60.0
 BATCH = 20
+PULLED = 5
+"""The idle tasks whose pull requests one statement reads (`_moved`): with `pulls.LINKS` links of each, a statement
+stays within the bound of ADR-1191."""
 
 
 def _batch(context: Any) -> int:
@@ -82,16 +87,17 @@ _PULLED = (
 """The records of rule 6 that name a pull request or could: those of an idle task with an open link."""
 
 
-def _moved(connection: Any, now: datetime) -> list[UUID]:
-    """The idle tasks whose open pull requests lack something else than their record names (module docstring)."""
+def _moved(connection: Any, now: datetime) -> dict[UUID, str]:
+    """The idle tasks whose open pull requests lack something else than their record names, and what (module
+    docstring)."""
     with connection.transaction():
         stored = connection.execute(_PULLED, ([MERGE[1], IDLE, *PULL_LACKS],)).fetchall()
-    found: list[UUID] = []
-    for start in range(0, len(stored), BATCH):
-        part = stored[start : start + BATCH]
+    found: dict[UUID, str] = {}
+    for start in range(0, len(stored), PULLED):
+        part = stored[start : start + PULLED]
         with connection.transaction():
-            lacks = pulls.lacks_sent(connection, [task_id for task_id, _reason in part], now)()
-        found += [task_id for task_id, reason in part if lacks.get(task_id, IDLE) != reason]
+            lacks = pulls.lacks_sent(connection, [task_id for task_id, _reason in part], now, every=True)()
+        found |= {task_id: lacks.get(task_id, IDLE) for task_id, reason in part if lacks.get(task_id, IDLE) != reason}
     return found
 
 
@@ -102,11 +108,12 @@ def recheck(context: Any) -> int:
         with connection.transaction():
             params = {"timed": [GITHUB_WAIT[1], MODEL_RETRY[1]], "now": context.clock()}
             found = [task_id for (task_id,) in connection.execute(_RECHECK, params).fetchall()]
-        found += _moved(connection, context.clock())
+        moved = _moved(connection, context.clock())
+        found += moved
         for task_id in found:
             effects = Effects()
             with connection.transaction():
-                store.refresh(connection, task_id, context.clock(), effects)
+                store.refresh(connection, task_id, context.clock(), effects, pull_known=moved)
             effects.flush()
     reports = 0
     with context.pool.connection() as connection:

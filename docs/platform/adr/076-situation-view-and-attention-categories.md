@@ -118,22 +118,28 @@ A turn the platform starts itself (`platform_prompt`) is no input of a person.
    Rule 6a: an idle task with an open pull request of its own (amendment of 2026-12-26, `agent_hub.attention.pulls`): the hub looks at each of them with what it keeps already, its row (`hub.core_pull`) and the stored merge decision for exactly its current head and state (`hub.core_pull_decision`), and asks nobody.
       A pull request the hub knows as merged or closed does not count.
       For each the first of these holds, and with several the record names the one furthest from its merge:
-      - `done/pull_unread`: the hub keeps no row of it (its repository is not listed, or the link is not named yet);
+      - `done/pull_unread`: the hub keeps no row of it (the link is not named yet, or its repository is not listed and no review of it is recorded), or it does not know GitHub's state of it;
       - `done/pull_draft`: it is a draft;
       - `done/pull_conflict`: it has a conflict with its base;
-      - `done/pull_checks_red`: a check of its head failed;
-      - `done/pull_hub_merge`: nothing is missing and the hub merges it by itself (the workgroup has a merge account and nothing is set off);
-      - `needs_decision/merge`: nothing is missing but a person's merge;
+      - `done/pull_checks_red`: a check of its head or of GitHub's merge commit failed, also the judgement of its migrations;
+      - `done/pull_hub_merge`: nothing is missing and the hub merges it by itself (the workgroup has a merge account and nothing is set off), also under a person's merge order;
+      - `needs_decision/merge`: nothing is missing but a person's merge.
+        That holds as well when all that is open keeps only the hub from merging (a protected path, a branch of a fork, a base the hub does not merge into), and when the hub's own merge of this head was refused, stopped or could not be handed over;
       - `done/pull_review_defects`: a review of its head found defects, or a reviewer requests changes;
       - `done/pull_review_missing`: a review that is asked for is missing at its head;
       - `done/pull_checks_running`, `done/pull_checks_missing`: the checks of its head run, or did not run;
       - `done/pull_person`: a label says that it waits for a named person;
-      - `done/pull_held`: another condition of the decision is open, for example a frozen organization or a protected path;
+      - `done/pull_held`: another condition of the decision is open, for example a frozen organization or a quiet time of the link;
       - `done/pull_undecided`: the hub has no decision for its head yet.
       The distance from the merge is the order `PULL_LACKS` of `agent_hub.attention.derive`: draft, conflict, checks red, review with defects, review missing, checks missing, checks running, person, held, undecided, unread, merge by the hub, merge by a person.
-      The hub reads at most 500 open links of a task, the newest first; a task with more is at best `done/pull_unread`.
+      A refresh of a record reads at most 500 open links of its task, the newest first; the job `attention.recheck` reads every link, page by page.
+      Until its first read a task with more is at best `done/pull_unread`; after it a refresh keeps what the job found.
+      A pull request of a repository the hub does not list is read from its review records (`hub.pull_record_pull`) while the hub keeps those, and from GitHub's state where the hub reads it.
       The task waits for its user only with `needs_decision/merge`; every `done/pull_*` record lies in the overview `no_agent`, asks nobody and sends no `task.attention`.
-      A push to the base makes the hub decide again although the pull request did not change: for at most ten minutes after the newest change of its row, a record keeps the reason its last decision gave (`merge`, `pull_hub_merge`, `pull_person`, `pull_held`) instead of `done/pull_undecided`; what the row itself says is missing is named at once.
+      A push to the base makes the hub decide again although the pull request did not change: for at most ten minutes after the newest change of its row, a record keeps `merge` instead of `done/pull_undecided` when the hub decided on this head before and the pull request was linked before the record was written, so a later pull request never takes it.
+      `pull_hub_merge` stays likewise for a task with one open link.
+      What the row itself says is missing, a label that names a person as well, is named at once.
+      A check of GitHub's merge commit that is newer than the facts of the decision and did not pass ends the decision.
       The row and the decision change without an event of the task, so the job `attention.recheck` compares them with the stored records every minute.
 
 A follow-up prompt is a new human input: everything before it no longer counts, so answering a question moves the

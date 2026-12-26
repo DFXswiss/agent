@@ -3,7 +3,7 @@
 // the user can read (from the verified membership logs; the others are never requested) – captured tasks without an
 // agent and agent tasks in the List | Table | Board view; the board's four columns are the attention overview groups
 // waiting, working, no agent and closed. Filters: organization, workgroup (only those lists are loaded), state, the
-// hub's nine situations (HOT-53), status, urgency (the priority), person and topic and "My tasks" (hub side), the title
+// hub's ten situations (HOT-53), status, urgency (the priority), person and topic and "My tasks" (hub side), the title
 // search and the GitHub organisation and repository (in the browser: sealed; bounded per request, `scan.ts`). Order:
 // latest activity, newest, or most urgent first. The page is the Tasks page of the DFX Work design (the prototype's
 // `pages/tasks.js`; `/o/:org/tasks` and `/o/:org/tasks/all` show it alike): the head "Tasks" with "Capture task" and
