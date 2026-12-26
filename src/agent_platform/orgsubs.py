@@ -13,7 +13,8 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   one first, each with its name, note, status, state and need, `same_account_as` for a second login of one account;
   managed by their ID as the others, a new one is `subscriptions add --for-org <org> --program`), `rotation_due`,
   `unchecked` (only while the hub has not checked the signature of some of them yet: their IDs; it makes the checks
-  right after the answer, ADR-1882 "Built: a limit per program" point 7), and - only while the organization holds a KAS login (ADR-418 as amended on 2026-12-23) - that login apart (`kas`: ID and version only,
+  right after the answer, ADR-1882 "Built: a limit per program" point 7), and - only while the
+  organization holds a KAS login (ADR-418 as amended on 2026-12-23) - that login apart (`kas`: ID and version only,
   also while `org_kas` or `org_subscriptions` is off, when no command shows it); without one the answer is that of
   before.
 - `subscriptions addresses [--org <org>]` (ADR-1892 section 6c as amended): stores the addresses that are due for the

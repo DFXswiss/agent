@@ -2651,8 +2651,9 @@ A subscription may belong to an organization: it is sealed under the organizatio
 active admin of the organization and the admin's agents read, so every admin has exactly the owner's access - the
 login, its renewal, the check for humans and the subscription's own mailbox - and no admin more than another.
 `subscriptions org --org` lists them, and names in `unchecked` those whose signature the hub has not checked yet: it
-makes the checks right after the answer, so list again to see whether one of them waits for a login. `login`, `check --org`, `logout`, `rename`, `note`, `use`, `mailbox` and
-`remove` take such a subscription by its `--id` like an own one.
+makes the checks right after the answer, so list again to see whether one of them waits for a login.
+`login`, `check --org`, `logout`, `rename`, `note`, `use`, `mailbox` and `remove` take such a subscription by its
+`--id` like an own one.
 `subscriptions transfer --org <org> --domain <domain>` moves your own further subscriptions whose address ends in
 `@<domain>` to the organization without a new login: the tool seals each one again under the organization's key, one
 request per subscription, and the hub shows the job to every admin (`--dry-run` first; `--job` goes on after an

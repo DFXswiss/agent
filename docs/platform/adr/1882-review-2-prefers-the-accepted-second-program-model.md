@@ -672,8 +672,9 @@ The owner decision of 2026-12-24 in point 1 of "Design"; it had to be built befo
    - Only the list asks without a check.
      The tile "Needs a decision", the figures of "My subscriptions", the choice of a session's subscription and the health count make a missing check themselves, as before, and never meet `unchecked`; a renewal, a transfer and a rotation check the signature of every record they write.
    - The admin's web page says how many checks are open and offers to read again; `subscriptions org` names the subscriptions in `unchecked` while there are any.
-     Both open every record themselves with the organization's key and check its signature, whatever the hub says.
+     Both check the signature of a record themselves before they open it, whatever the hub says.
    - Not chosen: more kept checks (a changed key still leaves none), stored results (a new statement of trust in the database, see "Decisions of the orchestrator"), and a part of the checks in the request (the request would still make some).
+     The stored verdicts of the access decision ([ADR-1963](1963-the-access-decision-reads-a-prepared-candidate-list.md)) hold only released further records of the first program, and a changed key voids them as well.
      A job that polls would only be later than the thread right after the answer, and the worker of the notifications would hold those up behind up to 401 checks.
 
 The condition for the switch is point 2 of "Built: the records are managed by ID" above, and a second one: the list must check no signature in the request any more in the two cases that "The checks are made before the first request, not stored" below names.

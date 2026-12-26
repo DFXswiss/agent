@@ -7,8 +7,8 @@
 // the provider's check for humans is shown here and the admin's click goes to the device, `SubscriptionLogin` with
 // `org`) and "Own mailbox" (set, replace, remove and check it, `SubscriptionMailbox` with `org`). A key that waits for
 // its rotation says so with the command that rotates it; the logins go on meanwhile. While the hub has not checked the
-// signature of some records yet (`unchecked`), the section says how many and offers to read again. Nobody but an active admin sees
-// anything of it. The admin's writes of the members' addresses (`syncOrgAddresses`) are counted per kind with the step
+// signature of some records yet (`unchecked`), the section says how many and offers to read again. Nobody but an active
+// admin sees anything of it. The admin's writes of the members' addresses (`syncOrgAddresses`) are counted per kind with the step
 // above the rows (`AddressOutcomes`), and each record whose address was not stored says why on its own row
 // (`AddressNote`): a waiting one on its row, any other one on a row of its own after the waiting ones, titled by the
 // address its opened record names, without actions. On the landing page at most `limit` rows, then "Show all" to the

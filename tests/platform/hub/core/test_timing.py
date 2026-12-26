@@ -1525,7 +1525,7 @@ def test_the_work_of_each_signal_worker_has_its_owner(
             invite_signals.wait()
         elif area == "subscriptions":
             monkeypatch.setattr(subscription_checks, "make", work)
-            subscription_checks.later(context, ids["org_id"], [uuid.uuid4()])
+            subscription_checks.later(context, uuid.uuid4(), [uuid.uuid4()])
             subscription_checks.wait()
         else:
             monkeypatch.setitem(push_sender._context, "hub", context)

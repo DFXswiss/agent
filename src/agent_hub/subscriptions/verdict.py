@@ -221,16 +221,22 @@ def verdict(
     """`verified` or `unverifiable` for one stored record of the owner (module docstring); `epochs`: `_epochs`;
     `writers`: the writers looked up in this read so far (a new lookup with `platform` without). With `check` off a
     signature without a kept check is not checked, and the answer is `unchecked`."""
+    found = writers or Writers(connection, identity.owner.id, platform, org=identity.owner.kind == ORG)
+    return judged(identity, epochs, found, check=check)[0]
+
+
+def judged(identity: Identity, epochs: set[int], writers: Writers, *, check: bool = True) -> tuple[str, bytes]:
+    """`verdict` with the signing key of the author it checked the signature under (empty when the header names no
+    writer of the owner's records): the stored verdict of the access decision binds it
+    (`agent_hub.models.candidate_rows`, ADR-1963 section 3), which never asks with `check` off."""
     author = _author(identity)
-    if author is None:
-        return UNVERIFIABLE
-    key = (writers or Writers(connection, identity.owner.id, platform, org=identity.owner.kind == ORG)).key(author)
+    key = None if author is None else writers.key(author)
     if key is None:
-        return UNVERIFIABLE
+        return UNVERIFIABLE, b""
     epoch = _signed_epoch(identity.header_text, identity.ct, identity.sig, key, check=check)
     if epoch is _NOT_MADE:
-        return UNCHECKED
-    return VERIFIED if epoch is not None and epoch in epochs else UNVERIFIABLE
+        return UNCHECKED, key
+    return (VERIFIED if epoch is not None and epoch in epochs else UNVERIFIABLE), key
 
 
 def _signed_digest(header_text: str, ct: bytes, sig: bytes, key: bytes) -> bytes:
@@ -342,7 +348,7 @@ def check(
             with connect() as connection:
                 platform = _platform(connection, root_key, CHECK_NAME)
                 if platform is not _UNREADABLE:
-                    judged += _owner(connection, owner, pairs, platform, sorted(KINDS), CHECK_NAME)
+                    judged += _owner(connection, owner, pairs, platform, CHECK_NAME)
     except Exception as error:  # the records stay `unchecked`, never verified
         LOG.warning("%s page_failed error=%s", CHECK_NAME, type(error).__name__)
     return judged
@@ -362,7 +368,7 @@ def _stored(connect: Callable[[], AbstractContextManager[Connection]], root_key:
                 for record, owner in page:
                     owners.setdefault(owner, []).append((record, owner))
                 for owner, pairs in owners.items():
-                    judged += _owner(connection, owner, pairs, platform, kinds, WARM_NAME)
+                    judged += _owner(connection, owner, pairs, platform, WARM_NAME)
         after = page[-1][0]
     return judged
 
@@ -401,14 +407,13 @@ def _owner(
     owner: UUID,
     pairs: list[tuple[UUID, UUID]],
     platform: PlatformState | None,
-    kinds: list[str],
     name: str,
 ) -> int:
-    """`of_records` for the records of one owner in a savepoint of its own; the number judged, 0 when it failed
+    """`of_records` for the records of one owner, of both `KINDS`, in a savepoint of its own; the number judged, 0 when it failed
     (logged under `name` with the owner and the kind of the failure, never its text)."""
     try:
         with connection.transaction():
-            of_records(connection, pairs, platform, kinds=kinds)
+            of_records(connection, pairs, platform, kinds=KINDS)
     except Exception as error:  # it only fills a cache; no record counts as verified without its check
         LOG.warning("%s owner_failed owner=%s error=%s", name, owner, type(error).__name__)
         return 0

@@ -92,7 +92,7 @@ from agent_hub.features import (
 )
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.models import pending
+from agent_hub.models import candidate_rows, pending
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
@@ -442,6 +442,11 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
         return change, account, owner.id
 
     change, account, owner_id = await _in_transaction(context, work)
+    # committed: the prepared candidate lists that hold the record are built right after the answer, and a new epoch of
+    # an organization's key moves the lists with its other records as well (ADR-1963 section 2, option (b))
+    candidate_rows.moved(record=record_id)
+    if owner_id != user:
+        candidate_rows.moved(owner=owner_id)
     await _after(context, change, owner_id, account)
     effects.flush()
     return {"version": change.version}
@@ -468,6 +473,8 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
         return change, account, identity
 
     change, account, identity = await _in_transaction(context, work)
+    # committed: the record's rows go with the release that ended, right after the answer (ADR-1963 sections 2 and 6)
+    candidate_rows.moved(record=record_id)
     await _after(context, change, identity.owner.id, account)
     effects.flush()
     return {"kind": identity.kind}
@@ -649,6 +656,8 @@ async def put_device_subscription(
         return change
 
     change = await _in_transaction(context, work)
+    # committed: the prepared candidate lists that hold the record are built right after the answer (ADR-1963)
+    candidate_rows.moved(record=record_id)
     await _after(context, change, owner_id, [])
     effects.flush()
     return {"version": change.version}
@@ -676,12 +685,12 @@ async def get_org_subscriptions(
     tile "Needs a decision", `summary.org_asking`, so the page lists exactly the cases the tile counts): every
     active admin reads the same; anybody else `404 not_found`. The request checks no signature: a record whose check is
     not made yet is named in `unchecked` instead, never in `owner_requests`, and the hub makes the check right after the
-    answer (`agent_hub.subscriptions.checks`, ADR-1882 "Built: a limit per program" point 7). With `records=sealed` also every subscription record
-    sealed as stored (`records`, `orgowned.org_sealed`, ADR-1892 amendment of 2026-12-23), so an admin's client opens
-    them in one request, and their addresses sealed for the members with the ones that are due (`addresses`,
-    `addresses.org_addresses`, ADR-1892 section 6c), which that client then writes. An admin's agent paired to a
-    platform session never gets the KAS login (`agent_hub.credentials.orgkas`, "Never to a session"): its `kas` item is
-    left out."""
+    answer (`agent_hub.subscriptions.checks`, ADR-1882 "Built: a limit per program" point 7). With `records=sealed` also
+    every subscription record sealed as stored (`records`, `orgowned.org_sealed`, ADR-1892 amendment of 2026-12-23), so
+    an admin's client opens them in one request, and their addresses sealed for the members with the ones that are due
+    (`addresses`, `addresses.org_addresses`, ADR-1892 section 6c), which that client then writes. An admin's agent
+    paired to a platform session never gets the KAS login (`agent_hub.credentials.orgkas`, "Never to a session"): its
+    `kas` item is left out."""
     user, found, now = user_id(principal), path_id(org), context.clock()
     root, session = context.config.platform_root_key, session_paired(principal)
     if records not in (None, "sealed"):
@@ -937,6 +946,8 @@ async def post_org_rotate(context: Context, principal: CurrentPrincipal, org: st
         )
 
     rotation = await _in_transaction(context, work)
+    # committed: the prepared candidate lists with a record of the organization are built right after the answer
+    candidate_rows.moved(owner=found)
     notices.hint_devices(rotation.devices, found)
     return {"epoch": body.epoch, "records": len(body.records)}
 

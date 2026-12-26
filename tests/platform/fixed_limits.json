@@ -1023,6 +1023,9 @@
    "SESSIONS_MAX": "open",
    "RANK_CURSOR_MAX": "size"
   },
+  "src/agent_hub/tasks/repairs.py": {
+   "MAX_OPEN": "open"
+  },
   "src/agent_hub/tasks/routes.py": {
    "EXCLUDED_MAX": "answer",
    "WG_MAX": "answer"
@@ -3278,7 +3281,9 @@
    "/properties/owner_requests/properties/subscriptions/maxItems": "open",
    "/properties/program_records/maxItems": "open",
    "/properties/records/maxItems": "open",
-   "/properties/subscriptions/maxItems": "open"
+   "/properties/subscriptions/maxItems": "open",
+   "/properties/unchecked/properties/count/maximum": "open",
+   "/properties/unchecked/properties/subscriptions/maxItems": "open"
   },
   "contracts/audit/subscription.transfer_item.json": {
    "/properties/version/maximum": "integer"
@@ -6006,6 +6011,9 @@
   },
   "contracts/api/org-pull-todos.response.json": {
    "/properties/todos/maxItems": "page"
+  },
+  "contracts/api/org-repairs.response.json": {
+   "/properties/repairs/maxItems": "page"
   },
   "contracts/api/task-todo-done.response.json": {
    "/properties/open_todos/maximum": "open"

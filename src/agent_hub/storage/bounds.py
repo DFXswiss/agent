@@ -781,6 +781,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per occasion, subject and trigger: an owner, a task, a session, an access key or a credential record,"
             " made open again by the next change (models.pending, 20261218193348_access_pending)",
         ),
+        "access_candidate": (
+            "entity",
+            "one per organization, mode and released further subscription, removed when the release ends (ADR-1963,"
+            " 20261222133005_access_candidate)",
+        ),
+        "access_candidate_list": (
+            "entity",
+            "one per organization and mode whose access decision was prepared (ADR-1963)",
+        ),
         "wg_merge_constraints": (
             "latest",
             "one per workgroup: the merge constraints of its newest settings event (ADR-1316 D-7)",
@@ -804,6 +813,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per approval given again after its merge was refused, append-only (ADR-1821 section 7)",
         ),
         "release_fact": ("latest", "one per open release pull request: GitHub's merge and main's head (ADR-1821)"),
+        "entry_repair": (
+            "entity",
+            "one per ignored entry of a core repository's lists, at most 50 open ones per asking task (ADR-2778)",
+        ),
         "release_canary": ("entity", "at most one per release request: its canary task (ADR-1821 section 13)"),
         "release_overview": ("latest", "one per release pull request: what it brings, what GitHub requires (ADR-1821)"),
         "release_exception": (

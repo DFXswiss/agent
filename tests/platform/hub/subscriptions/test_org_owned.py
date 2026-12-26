@@ -24,6 +24,7 @@ from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.health import jobs as health_jobs
 from agent_hub.health import subscriptions as health_subscriptions
+from agent_hub.models import candidate_rows
 from agent_hub.orgs.logs import platform_state
 from agent_hub.requests import purposes
 from agent_hub.requests import store as requests_store
@@ -1099,3 +1100,23 @@ def test_a_transfer_never_takes_the_new_owner_beyond_its_bound(desk: Any) -> Non
     over = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=second)
     assert over.json() == {"error": "size_exceeded", "detail": {"reason": "first_program_full"}}
     assert studio.rows("SELECT owner_kind FROM hub.credential WHERE id = %s", record_id) == [("user",)]
+
+
+def test_a_committed_rotation_or_record_write_announces_its_moved_candidate_lists(desk: Any, monkeypatch: Any) -> None:
+    """ADR-1963 section 2 (the coordinator's decision (b) of 2026-12-22): a committed rotation of the organization's key
+    and a committed write of its record announce the prepared lists they moved (`candidate_rows.moved`, owner the
+    organization) after their commit; a refused rotation announces nothing."""
+    moved: list[dict[str, Any]] = []
+    monkeypatch.setattr(candidate_rows, "moved", lambda **ids: moved.append(ids))
+    studio = _studio(desk)
+    scene = studio.scene
+    _first_key(studio)
+    assert moved == [{"owner": UUID(studio.org)}]
+    record_id = UUID(_created(studio))
+    # the record's own lists, and those of the organization's other records (a new epoch of its key may come with it)
+    after_write = [{"owner": UUID(studio.org)}, {"record": record_id}, {"owner": UUID(studio.org)}]
+    assert moved == after_write
+    # the stored record is missing from the rotation: refused, rolled back, nothing announced
+    refused = _key_epoch(studio, 2, [scene.device, scene.other_device, scene.admin])
+    assert refused.status_code == 409
+    assert moved == after_write

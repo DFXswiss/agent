@@ -288,8 +288,8 @@ the list right after a restart up to 125.7 ms (test run tr-935344490aab), until 
 the signature checks before the first request (ADR-1882, "Built: a limit per program" points 5 and 6). So it goes on in
 no staging or production environment before #2714 is in develop and both requests are proven within 100 ms with both
 programs full, nor before the list checks no signature in the request any more, which point 7 of that section builds
-(`agent_hub.subscriptions.checks`). Where it was never on, an organization holds at
-most 222 records, so that volume cannot occur. No route is behind it."""
+(`agent_hub.subscriptions.checks`). Where it was never on, an organization holds at most 222 records, so that volume
+cannot occur. No route is behind it."""
 FLEET_DEVICE_HARDWARE = "fleet_device_hardware"
 """The real hardware of every device in the table of the platform overview (contracts/changes/FLEET-HARDWARE.md): the
 column RAM with the physical RAM of the host and the RAM in use measured there, the column disk with the used share and

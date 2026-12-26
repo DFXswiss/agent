@@ -1414,32 +1414,38 @@ def shared_rows(
     if readings is None:
         # every reading in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
         readings = readings_of(connection, [shared.id for shared in usable])
-    rows = []
-    for shared in usable:
-        reading = readings.get(shared.id)
-        windows, limit = None if reading is None else reading["windows"], held.get(str(shared.id))
-        verdict = verdicts[shared.id]
-        known = verdict == VERIFIED
-        state, fable_state = (further_state(windows, now, limit, fable=fable) for fable in (False, True))
-        if not shared.opened:
-            state, fable_state = unopened(state), unopened(fable_state)
-        rows.append(
-            Row(
-                key=str(shared.id),
-                source="shared",
-                category=WORKSPACE,
-                verdict=verdict,
-                reading=reading_of(reading),
-                usage=usage_of(state) if known else None,
-                fable_usage=usage_of(fable_state, fable=True) if known else None,
-                fable_windows=None,
-                name=None,
-                entry=None,
-                blocked=_blocked(limit),
-                provider=shared.family or PROVIDER,
-            )
-        )
-    return rows
+    return [
+        shared_row(shared, verdicts[shared.id], readings.get(shared.id), held.get(str(shared.id)), now)
+        for shared in usable
+    ]
+
+
+def shared_row(
+    shared: Shared, verdict: str, reading: dict[str, Any] | None, limit: limits.Limit | None, now: datetime
+) -> Row:
+    """The row of one subscription of another owner (`shared_rows`): its verdict, newest reading (`readings_of`) and
+    the limit the hub keeps for it (`limits.states`); a further record no device of the organization runs sessions on
+    is not usable (`Shared.opened`, `quotas.unopened`). The access decision makes it only for the log of a candidate it
+    excludes (`agent_hub.models.access._figure`)."""
+    windows = None if reading is None else reading["windows"]
+    known = verdict == VERIFIED
+    state, fable_state = (further_state(windows, now, limit, fable=fable) for fable in (False, True))
+    if not shared.opened:
+        state, fable_state = unopened(state), unopened(fable_state)
+    return Row(
+        key=str(shared.id),
+        source="shared",
+        category=WORKSPACE,
+        verdict=verdict,
+        reading=reading_of(reading),
+        usage=usage_of(state) if known else None,
+        fable_usage=usage_of(fable_state, fable=True) if known else None,
+        fable_windows=None,
+        name=None,
+        entry=None,
+        blocked=_blocked(limit),
+        provider=shared.family or PROVIDER,
+    )
 
 
 def _files(connection: Connection, orgs: Sequence[UUID], now: datetime) -> list[dict[str, Any]]:
