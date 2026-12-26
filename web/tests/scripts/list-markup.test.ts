@@ -918,10 +918,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "types of the hub's course, at most six), no list of records",
   },
   'src/ui/composer/AgentChoice.tsx': {
-    count: 2,
-    reason:
-      "native <option>s of the allowed combinations (the hub's one table, at most 64, ADR-1027) and one note per " +
-      'distinct reason a combination is held (a closed list of the hub)',
+    count: 1,
+    reason: "native <option>s of the allowed combinations (the hub's one table, at most 64, ADR-1027)",
   },
   'src/ui/screens/wg-settings/AgentDefaultSection.tsx': {
     count: 1,

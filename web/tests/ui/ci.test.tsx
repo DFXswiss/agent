@@ -14,6 +14,7 @@ import { CiTab } from '../../src/ui/task-tabs/ci/CiTab';
 import { buildLog, logWorld, OBJECT } from '../core/logs/world';
 import { taskRow, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { infoText } from './calm/info-text';
 
 afterEach(() => vi.useRealTimers());
 
@@ -315,7 +316,7 @@ describe('task tab CI', () => {
     const text = within(shown).getByTestId('ci.check.tail.text');
     expect(text.textContent).toBe(tail);
     expect(text.querySelector('script')).toBeNull();
-    expect(shown).toHaveTextContent('Secrets masked.');
+    expect(infoText('ci.check.tail.info')).toContain('Secrets masked.');
     // the check ID only behind the copy control (C9), never as text on the page
     expect(within(shown).getByTestId('ci.check.tail.id')).toHaveTextContent('Log reference of the check');
     expect(within(shown).getByTestId('calm.copy-id')).toBeInTheDocument();

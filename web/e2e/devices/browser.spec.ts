@@ -81,7 +81,9 @@ test('shows the browser card and the record newest first without pictures', asyn
   await expect(page.getByTestId('browser.tab').locator('img')).toHaveCount(0);
   await expect(page.getByTestId('browser.live')).toHaveCount(0);
   await expect(page.getByTestId('browser.picture.none')).toContainText('No live picture.');
-  await expect(page.getByTestId('browser.note.workvm')).toBeVisible();
+  await page.getByTestId('browser.info').click();
+  await expect(page.getByTestId('browser.info.text')).toContainText('neither recorded nor live');
+  await page.getByTestId('browser.info.close').click();
   // the older entries are read when the window reaches them
   await page.getByTestId('browser.record.older').click();
   await expect(rows).toHaveCount(3);

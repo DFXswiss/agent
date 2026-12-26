@@ -29,6 +29,7 @@ import { answer, SUMMARY, variant } from '../core/subscriptions/answer';
 import { sessionRow, taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { MEASURED, servedHold, servedHolds } from '../core/urgency/served';
 import { mount } from './chat-world';
+import { infoText } from './calm/info-text';
 
 // the hub's name of the switch (`src/agent_hub/features.json`), written out: the client must ask for exactly it
 const switched = (t: Pick<TaskWorld, 'store'>, on: boolean) =>
@@ -54,8 +55,11 @@ describe('the line of the task page', () => {
     const line = screen.getByTestId('task.urgency-hold');
     expect(line).toHaveTextContent(
       `Paused by its urgency “Normal”: the organization's free subscription quota is 4.5% (as of ${clock(MEASURED)}); ` +
-        'the threshold of this urgency is 6%. It continues by itself once the figure is at 6% or above and the pause ' +
-        'has lasted at least 15 minutes; a higher urgency lifts the pause at once when the figure reaches its threshold, and “Urgent” always does.',
+        'the threshold of this urgency is 6%. It continues by itself.',
+    );
+    expect(infoText('task.urgency-hold.info')).toBe(
+      'The task continues once the figure is at 6% or above and the pause has lasted at least 15 minutes. A higher ' +
+        'urgency lifts the pause at once when the figure reaches its threshold; “Urgent” always does.',
     );
     expect(line).toHaveAttribute('data-urgency', 'normal');
     expect(line).toHaveAttribute('data-variant', 'general');
@@ -64,12 +68,13 @@ describe('the line of the task page', () => {
     // states the threshold and never calls the figure "below" it (a hold stands for its minimum time also above it)
     act(() => putUrgencyHold(t.store, row.task_id, servedHold({ urgency: 'low', threshold: 10 })));
     expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
-      /“Low”: the organization's free subscription quota is 4\.5% \(as of [^)]+\); the threshold of this urgency is 10%\. It continues by itself once the figure is at 10% or above and the pause has lasted at least 15 minutes;/,
+      /“Low”: the organization's free subscription quota is 4\.5% \(as of [^)]+\); the threshold of this urgency is 10%\. It continues by itself\./,
     );
+    expect(infoText('task.urgency-hold.info')).toContain('once the figure is at 10% or above');
     // without a measured figure it says so; a session on Fable is held by the Fable quota
     act(() => putUrgencyHold(t.store, row.task_id, servedHold({ figure: null, urgency: 'low', threshold: 10 })));
     expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
-      /^Paused by its urgency “Low”: the organization's free subscription quota is not measured right now; the threshold of this urgency is 10%\. It continues by itself once the figure is at 10% or above/,
+      /^Paused by its urgency “Low”: the organization's free subscription quota is not measured right now; the threshold of this urgency is 10%\. It continues by itself\./,
     );
     expect(screen.getByTestId('task.urgency-hold')).toHaveAttribute('data-measured', 'false');
     act(() => putUrgencyHold(t.store, row.task_id, servedHold({ variant: 'fable', urgency: 'high', threshold: 3 })));
@@ -90,7 +95,12 @@ describe('the line of the task page', () => {
     putUrgencyHold(t.store, row.task_id, servedHold({ figure: null }));
     mount(t, [{ path: '/t', element: <UrgencyHoldLine row={row} /> }], '/t', 'de');
     expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
-      /^Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation ist gerade nicht gemessen; die Schwelle dieser Dringlichkeit ist 6 %\. Die Aufgabe geht von selbst weiter, sobald der Wert bei 6 % oder darüber liegt und die Pause mindestens 15 Minuten gedauert hat; eine höhere Dringlichkeit hebt die Pause sofort auf, wenn der Wert ihre Schwelle erreicht, „Dringend“ immer\.$/,
+      /^Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation ist gerade nicht gemessen; die Schwelle dieser Dringlichkeit ist 6 %\. Die Aufgabe geht von selbst weiter\.$/,
+    );
+    expect(infoText('task.urgency-hold.info')).toBe(
+      'Die Aufgabe geht weiter, sobald der Wert bei 6 % oder darüber liegt und die Pause mindestens 15 Minuten ' +
+        'gedauert hat. Eine höhere Dringlichkeit hebt die Pause sofort auf, wenn der Wert ihre Schwelle erreicht; ' +
+        '„Dringend“ immer.',
     );
   });
 

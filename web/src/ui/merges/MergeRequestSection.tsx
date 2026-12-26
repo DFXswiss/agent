@@ -643,6 +643,7 @@ export function MergeRequestSection({
         info={
           <Info topic={t('merge.title')} testId="merge.info">
             {t('merge.intro')}
+            {t('merge.github_note')}
           </Info>
         }
       >
@@ -705,10 +706,6 @@ export function MergeRequestSection({
           <Target target={ready} />
         </>
       )}
-      {/* the quiet note: GitHub's merge button is never used */}
-      <p className="m-0 text-xs text-gray-500" data-testid="merge.github_note">
-        {t('merge.github_note')}
-      </p>
       {elsewhere && (
         <p className="m-0 text-sm text-gray-600" data-testid="merge.approve.elsewhere">
           {t('merge.approve.elsewhere')}

@@ -29,6 +29,7 @@ import { metPoints, mixedChecks, pointsWith, treeAnswer } from '../core/merges/t
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 import { emptyBrowser, mount } from './chat-world';
+import { infoText } from './calm/info-text';
 
 let profileSeq = 1;
 
@@ -225,7 +226,7 @@ describe('merge by the hub', () => {
     expect(screen.queryByTestId('merge.request')).toBeNull();
     expect(section).not.toHaveTextContent(/\bask(ed|s)? (the hub|for (a|the|this) merge)|merge request/i);
     // the view never offers GitHub's merge
-    expect(screen.getByTestId('merge.github_note')).toHaveTextContent('GitHub');
+    expect(infoText('merge.info')).toContain('Nobody merges on GitHub, whatever your role there.');
     expect(section.querySelector('a[href$="/pull/42"]')).toBeNull();
     expect(onlyHub(t)).toBe(true);
   });

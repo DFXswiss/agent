@@ -120,7 +120,6 @@ function Editor({
           </option>
         ))}
       </select>
-      <p className="text-xs text-gray-600">{t('combination.wg.model.hint')}</p>
       {status.kind === 'failed' && (
         <p
           role="alert"

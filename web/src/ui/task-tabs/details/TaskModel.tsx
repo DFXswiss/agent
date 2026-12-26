@@ -1,6 +1,6 @@
 // The model of a task on the tab "Details" (ADR-641 sections 1, 3 and 7; 06-web.md section 5.2b): the model chosen for
 // the task (when none is chosen the default entry of `ModelChoice`, `useDefaultModel`: "Default (settings)" while the hub
-// has `task_handling` off, else "Default"; what that default runs on is named in the picker below its default entry,
+// has `task_handling` off, else "Default"; what that default runs on is said behind the (i) beside the select,
 // never as a sentence under the card's value) with its reason when no access offers it now. The model the
 // task's main session runs on is shown once, in the head of its conversation (`claude-items`, rule E-61 of ADR-642),
 // not here. Labels come from the hub's list of the organization (`GET /v1/orgs/{org}/models`); a model the list does
@@ -93,6 +93,7 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
           info={
             <Info topic={t('model.task.heading')} testId="task.model.info">
               {t('model.task.next-turn')}
+              {order}
             </Info>
           }
         >
@@ -101,7 +102,6 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
             value={chosen ?? DEFAULT_MODEL}
             onChange={(value) => void save(value)}
             disabled={busy}
-            defaultOrder={order}
             testId="task.model.select"
           />
         </InfoField>

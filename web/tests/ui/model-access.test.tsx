@@ -18,6 +18,7 @@ import { servedSwitch } from '../core/credentials/switch-rows';
 import { answer as summaryAnswer, assertServedPair, SUMMARY, variant } from '../core/subscriptions/answer';
 import { sessionRow, taskRow, taskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { infoText } from './calm/info-text';
 
 const AT = '2026-11-24T13:05:00.000Z';
 const LATER = '2026-11-24T14:05:00.000Z';
@@ -126,6 +127,10 @@ describe('fallback settings', () => {
     expect(screen.getByTestId('model.fallback')).toHaveTextContent(
       'Use DFX access when my own subscription is used up',
     );
+    // what each costs stays on the page; what happens without it stands behind the (i)
+    expect(screen.getByTestId('model.fallback')).toHaveTextContent("Charged by use to the organization's credit.");
+    expect(screen.getByTestId('model.fallback')).not.toHaveTextContent('the task waits');
+    expect(infoText('model.fallback.info')).toContain('the task waits for the next free one.');
     expect(own).not.toBeChecked();
     expect(platform).toBeChecked();
     fireEvent.click(own);
@@ -179,7 +184,6 @@ describe('the model of the subagents (ADR-1032)', () => {
       'SELECT',
       'LABEL',
       'SELECT',
-      'P',
     ]);
     const main = screen.getByLabelText('Main agent');
     const subagents = screen.getByLabelText('Subagents');
@@ -189,10 +193,7 @@ describe('the model of the subagents (ADR-1032)', () => {
     expect(subagents).toHaveValue('');
     expect(options(subagents)).toEqual(['Like the main agent', ...options(main).slice(1)]);
     expect(options(subagents)).toEqual(['Like the main agent', 'claude-sonnet-4-5', 'claude-opus-4-1']);
-    expect(screen.getByTestId('model.subagents.hint')).toHaveTextContent(
-      'Applies to every subagent for which the main agent names no model of its own at the start.',
-    );
-    expect(subagents).toHaveAccessibleDescription(
+    expect(infoText('model.subagents.info')).toBe(
       'Applies to every subagent for which the main agent names no model of its own at the start.',
     );
     // untouched: the request of before
@@ -237,7 +238,7 @@ describe('the model of the subagents (ADR-1032)', () => {
     const subagents = screen.getByLabelText('Subagenten');
     expect(subagents).toHaveValue('claude-opus-4-1');
     expect(options(subagents)[0]).toBe('Wie Hauptagent');
-    expect(screen.getByTestId('model.subagents.hint')).toHaveTextContent(
+    expect(infoText('model.subagents.info')).toBe(
       'Gilt für jeden Subagenten, für den der Hauptagent beim Start kein eigenes Modell nennt.',
     );
     // the subscription allows it too: kept; the platform does not: like the main agent

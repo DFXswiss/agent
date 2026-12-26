@@ -20,6 +20,7 @@ import {
   saveModelSettings,
 } from '../../../../core/credentials/model';
 import { requestErrorCode } from '../../../../core/requests/client';
+import { Info, InfoRow } from '../../../calm/Info';
 import type { SettingsSection } from '../../../registries/settings-sections';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
@@ -76,28 +77,27 @@ export function ModelSection() {
   };
   return (
     <form className="flex flex-col gap-4" onSubmit={(event) => void save(event)} data-testid="model.form">
-      <fieldset className="flex flex-col gap-1">
-        <legend className="mb-1">{t('model.access.label')}</legend>
+      <fieldset className="flex flex-col gap-1" aria-labelledby="model-access-label">
+        <legend className="mb-1 flex items-center gap-x-1">
+          <span id="model-access-label">{t('model.access.label')}</span>
+          <Info topic={t('model.access.label')} testId="model.access.info">
+            {ACCESS_KINDS.map((access) => `${t(`model.access.${access}`)}: ${t(`model.access.${access}.hint`)}`)}
+            {t('model.platform-note')}
+          </Info>
+        </legend>
         {ACCESS_KINDS.map((access) => (
-          <label key={access} className="flex min-h-11 items-start gap-2">
+          <label key={access} className="flex min-h-11 items-center gap-2">
             <input
               type="radio"
               name="model-access"
-              className="mt-1"
               checked={settings.access === access}
               onChange={() => changeAccess(access)}
               data-testid={`model.access.${access}`}
             />
-            <span className="flex flex-col">
-              <span>{t(`model.access.${access}`)}</span>
-              <span className="text-sm text-gray-600">{t(`model.access.${access}.hint`)}</span>
-            </span>
+            <span>{t(`model.access.${access}`)}</span>
           </label>
         ))}
       </fieldset>
-      <p className="text-sm text-gray-600" data-testid="model.platform-note">
-        {t('model.platform-note')}
-      </p>
       <fieldset className="flex flex-col gap-2" data-testid="model.models">
         <legend className="mb-1">{t('model.model.label')}</legend>
         <label htmlFor="model-id">{t('model.model.main')}</label>
@@ -122,7 +122,15 @@ export function ModelSection() {
             {t('model.model.none')}
           </p>
         )}
-        <label htmlFor="model-subagents">{t('model.model.subagents')}</label>
+        <InfoRow
+          info={
+            <Info topic={t('model.model.subagents')} testId="model.subagents.info">
+              {t('model.model.subagents.hint')}
+            </Info>
+          }
+        >
+          <label htmlFor="model-subagents">{t('model.model.subagents')}</label>
+        </InfoRow>
         <select
           id="model-subagents"
           className="min-h-11 self-start rounded border border-gray-400 px-4"
@@ -130,7 +138,6 @@ export function ModelSection() {
           onChange={(event) =>
             setSettings(withSubagents(others, event.target.value === DEFAULT ? null : event.target.value))
           }
-          aria-describedby="model-subagents-hint"
           data-testid="model.subagents"
         >
           <option value={DEFAULT}>{t('model.model.subagents.like-main')}</option>
@@ -138,13 +145,16 @@ export function ModelSection() {
           {subagents !== null && !choices.includes(subagents) && <option value={subagents}>{subagents}</option>}
           <ModelOptions choices={choices} />
         </select>
-        <p id="model-subagents-hint" className="text-sm text-gray-600" data-testid="model.subagents.hint">
-          {t('model.model.subagents.hint')}
-        </p>
       </fieldset>
       {settings.fallback !== undefined && (
-        <fieldset className="flex flex-col gap-1" data-testid="model.fallback">
-          <legend className="mb-1">{t('model.fallback.label')}</legend>
+        <fieldset className="flex flex-col gap-1" aria-labelledby="model-fallback-label" data-testid="model.fallback">
+          <legend className="mb-1 flex items-center gap-x-1">
+            <span id="model-fallback-label">{t('model.fallback.label')}</span>
+            <Info topic={t('model.fallback.label')} testId="model.fallback.info">
+              {t('model.fallback.own.off')}
+              {t('model.fallback.platform.off')}
+            </Info>
+          </legend>
           {(
             [
               ['own', 'ownToDfx'],

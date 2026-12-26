@@ -19,6 +19,7 @@ import {
 import { I18nProvider } from '../../src/ui/i18n';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { appStandIn } from './app-stand-in';
+import { infoText } from './calm/info-text';
 
 const TEXTS: ComposerTexts = {
   label: 'direct.composer.label',
@@ -58,6 +59,7 @@ describe('the text composer', () => {
     const { onSend } = mount();
     expect(screen.getByTestId('t.own')).toHaveTextContent('above the field');
     expect(screen.getByLabelText('Message to Bob')).toBe(field());
+    expect(infoText('t.info')).toBe('Enter sends, Shift+Enter starts a new line.');
     expect(send()).toBeDisabled();
     fireEvent.submit(screen.getByTestId('t'));
     fireEvent.change(field(), { target: { value: '  Hallo  ' } });

@@ -8,6 +8,7 @@
 import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from 'react';
 import { cleanText } from '../../core/crypto/community';
 import { HubError } from '../../core/net/signedFetch';
+import { Info } from '../calm/Info';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAboveKeyboard } from '../responsive/keyboard';
@@ -99,7 +100,7 @@ export function TextComposer(props: TextComposerProps) {
       <label htmlFor={fieldId} className="sr-only">
         {t(texts.label, labelParams)}
       </label>
-      {/* the design's composer: the field and its bar in one box with radius 10, the hint at the left of the bar and
+      {/* the design's composer: the field and its bar in one box with radius 10, the keys behind the (i) at the left of the bar and
           "Send" at its right */}
       <div className="flex min-w-0 flex-col rounded-[10px] border border-gray-200 bg-white focus-within:border-blue-700">
         <textarea
@@ -110,13 +111,12 @@ export function TextComposer(props: TextComposerProps) {
           rows={3}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={onKeyDown}
-          aria-describedby={`${fieldId}-hint`}
           data-testid={`${testId}.text`}
         />
         <div className="flex min-w-0 flex-wrap items-center gap-2 border-t border-gray-100 py-2 pl-4 pr-2">
-          <span id={`${fieldId}-hint`} className="min-w-0 text-xs text-gray-500 max-md:sr-only">
+          <Info topic={t('chat.hint.topic')} testId={`${testId}.info`}>
             {t('chat.hint')}
-          </span>
+          </Info>
           {left <= limit * NEAR_LIMIT && (
             <span
               className={`font-mono text-xs ${left < 0 ? 'font-semibold text-red-800' : 'text-gray-500'}`}

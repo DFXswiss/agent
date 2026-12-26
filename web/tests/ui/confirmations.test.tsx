@@ -12,6 +12,7 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { ConfirmationsSection, section } from '../../src/ui/settings/sections/confirmations';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { appStandIn } from './app-stand-in';
+import { infoText } from './calm/info-text';
 
 const fresh = vi.hoisted(() => ({ assertion: vi.fn() }));
 vi.mock('../../src/core/account/proof', () => ({ freshAssertion: fresh.assertion }));
@@ -81,7 +82,12 @@ afterEach(() => {
 
 describe('the confirmations section', () => {
   it('is a section of the account page behind the switch step_confirmation', () => {
-    expect(section).toMatchObject({ id: 'confirmations', page: 'account', feature: 'step_confirmation' });
+    expect(section).toMatchObject({
+      id: 'confirmations',
+      page: 'account',
+      feature: 'step_confirmation',
+      ownHead: true,
+    });
     expect(section.Component).toBe(ConfirmationsSection);
   });
 
@@ -89,6 +95,9 @@ describe('the confirmations section', () => {
     const calls = mountSection({ 'GET /v1/me/step-confirmations': { confirmations: [], cut: false } });
     expect(await screen.findByTestId('confirmations.none')).toHaveTextContent(EN.t('confirmations.none'));
     expect(screen.queryByTestId('confirmations.item')).toBeNull();
+    // the section draws its own head: the title with the explanation behind its (i)
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(EN.t('confirmations.title'));
+    expect(infoText('confirmations.info')).toBe(EN.t('confirmations.explain'));
     expect(calls.every(([, target]) => target.startsWith('/v1/'))).toBe(true);
   });
 

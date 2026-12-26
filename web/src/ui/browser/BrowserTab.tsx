@@ -9,7 +9,7 @@
 //   time, tool and action, target, typed text (as stored: passwords are masked by the runner), page, title, result or
 //   error and notice – without a picture, since the hub stores no images; opening reads the newest page only, an
 //   older page is read when the window reaches beyond the held entries;
-// - the note that the work VM's own browser is neither recorded nor live (E-09).
+// - behind the (i) of "Watch only": the work VM's own browser is neither recorded nor live (E-09).
 //
 // The live picture is shown as a `data:` URL of the decrypted JPEG bytes (the hub's CSP allows `img-src 'self'
 // data:`, not `blob:`). The record's position text is announced (`aria-live`) only after the user moved the window.
@@ -23,6 +23,7 @@ import { newestOpen, selectBrowserStates } from '../../core/browser/sessions';
 import { BrowserWatch } from '../../core/browser/watch';
 import { formatRuntime } from '../../core/chat/workvm';
 import { localTimeZone } from '../../core/i18n';
+import { Info, InfoRow } from '../calm/Info';
 import { useSeconds } from '../countdown/parts';
 import { useNow } from '../countdown/useNow';
 import { useStore } from '../hooks/useStore';
@@ -325,9 +326,17 @@ export default function BrowserTab({ org, wg, task, session }: BrowserTabProps) 
         {t('browser.tab.title')}
       </h2>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-gray-700" data-testid="browser.watch-only">
-          {t('browser.tab.watch-only')}
-        </p>
+        <InfoRow
+          info={
+            <Info topic={t('browser.tab.title')} testId="browser.info">
+              {t('browser.note.workvm')}
+            </Info>
+          }
+        >
+          <p className="text-sm text-gray-700" data-testid="browser.watch-only">
+            {t('browser.tab.watch-only')}
+          </p>
+        </InfoRow>
         <label className="flex items-center gap-2 text-sm">
           {t('browser.kbps.label')}
           <select
@@ -356,9 +365,6 @@ export default function BrowserTab({ org, wg, task, session }: BrowserTabProps) 
       )}
       {watch !== null && <Picture watch={watch} current={current} />}
       {watch !== null && <Record watch={watch} />}
-      <p className="text-xs text-gray-600" data-testid="browser.note.workvm">
-        {t('browser.note.workvm')}
-      </p>
     </section>
   );
 }

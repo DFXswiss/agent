@@ -344,7 +344,15 @@ function DecisionView({ decision }: { readonly decision: Decision }) {
   const rest = decision.blockers.slice(first.length);
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="records.decision" data-verdict={decision.verdict}>
-      <h3 className="m-0 text-sm font-semibold text-gray-900">{t('records.decision.title')}</h3>
+      <InfoRow
+        info={
+          <Info topic={t('records.decision.title')} testId="records.decision.info">
+            {t('records.decision.note')}
+          </Info>
+        }
+      >
+        <h3 className="m-0 text-sm font-semibold text-gray-900">{t('records.decision.title')}</h3>
+      </InfoRow>
       <StateLabel
         label={t(`records.decision.${decision.verdict}`)}
         tone={decision.verdict === 'merge' ? 'good' : decision.verdict === 'blocked' ? 'bad' : 'neutral'}
@@ -370,9 +378,6 @@ function DecisionView({ decision }: { readonly decision: Decision }) {
           <Blockers codes={rest} testId="records.decision.blockers.more" />
         </Disclosure>
       )}
-      <p className="m-0 text-xs text-gray-500" data-testid="records.decision.note">
-        {t('records.decision.note')}
-      </p>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 {
   "title": "Bestätigungen",
-  "explain": "Deine Agenten - auf deinen Computern und dein gehosteter Orchestrator - machen einen Schritt der Sicherheit des Kontos oder deiner Freigaben erst, wenn du genau diese Anfrage hier mit deinem Passkey bestätigst.",
+  "explain": "Deine Agenten, auf deinen Computern und dein gehosteter Orchestrator, machen einen Schritt der Sicherheit des Kontos oder deiner Freigaben erst, wenn du genau diese Anfrage hier mit deinem Passkey bestätigst.",
   "none": "Kein Agent wartet auf eine Bestätigung.",
   "agent": "Angefragt von {agent}",
   "expires": "Läuft ab um {time}",

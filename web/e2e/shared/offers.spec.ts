@@ -40,11 +40,11 @@ test(
     // the Mac follows the hub's switch `mac_booking` (`GET /v1/config`): on, the workgroup booking; off, the Mac of a task
     // or session
     const config = (await (await page.request.get('/v1/config')).json()) as { features?: Record<string, boolean> };
-    if (config.features?.mac_booking === true) {
-      await expect(page.getByTestId('offers.mac.booking')).toBeVisible();
-    } else {
-      await expect(page.getByTestId('offers.mac.task')).toBeVisible();
-    }
+    await page.getByTestId('offers.mac.info').click();
+    await expect(page.getByTestId('offers.mac.info.text')).toContainText(
+      config.features?.mac_booking === true ? 'Your workgroup books it' : 'A Mac mini is held for one task or session',
+    );
+    await page.getByTestId('offers.mac.info.close').click();
     // the calculator's heading stands open, its fields and figures are closed until they are asked for (calm pages C2)
     const calcToggle = page.getByTestId('offers.calc.disclosure.toggle');
     await expect(calcToggle).toHaveAttribute('aria-expanded', 'false');

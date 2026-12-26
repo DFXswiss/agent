@@ -23,6 +23,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
 import { appStandIn } from './app-stand-in';
+import { infoText } from './calm/info-text';
 
 const OTHER = '0190f000-0000-7000-8000-00000000000a';
 const READ_ONLY = '0190f000-0000-7000-8000-00000000000b';
@@ -131,6 +132,7 @@ describe('the button', () => {
     expect(within(analysis).getByTestId('tasks.analysis.panel')).toHaveTextContent(/^Eine Analyse-Aufgabe liest/);
     fireEvent.click(within(analysis).getByTestId('analysis.open'));
     expect(screen.getByTestId('analysis.open')).toHaveTextContent('Prozesse optimieren');
+    expect(infoText('analysis.info')).toContain('Sie ändert nichts.');
     expect(screen.getByTestId('analysis.wg')).toHaveValue(OTHER);
     expect(screen.getByTestId('analysis.visibility')).toHaveAttribute('data-scope', 'wg');
     expect(screen.getByTestId('analysis.visibility')).toHaveTextContent(
@@ -231,8 +233,7 @@ describe('analysis tasks', () => {
     expect(screen.getByTestId('task.profile.name')).toHaveAttribute('data-profile', 'analysis');
     expect(screen.queryByTestId('task.profile.change')).toBeNull();
     expect(screen.getByTestId('task.profile.name')).toHaveAttribute('data-locked', 'true');
-    expect(screen.getByTestId('task.profile.name')).toHaveAttribute(
-      'title',
+    expect(infoText('task.profile.info')).toBe(
       'An analysis task always reads only; start an ordinary task to change something.',
     );
     fireEvent.click(screen.getByTestId('task.profile.new'));
@@ -254,7 +255,7 @@ describe('analysis tasks', () => {
     mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/plain?tab=details`);
     expect(await screen.findByTestId('task.profile.change')).toBeInTheDocument();
     expect(screen.getByTestId('task.profile.name')).toHaveAttribute('data-locked', 'false');
-    expect(screen.getByTestId('task.profile.name')).not.toHaveAttribute('title');
+    expect(screen.queryByTestId('task.profile.info')).toBeNull();
     expect(screen.queryByTestId('task.analysis')).toBeNull();
   });
 

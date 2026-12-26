@@ -2,6 +2,7 @@
   "send": "Senden",
   "offline": "Offline",
   "hint": "Enter sendet, Shift+Enter beginnt eine neue Zeile.",
+  "hint.topic": "Tasten",
   "left": "Noch {count} Zeichen",
   "over": "{count} Zeichen zu viel",
   "rate": "Du schreibst gerade sehr schnell. Bitte warte {seconds} Sekunden und sende dann noch einmal.",

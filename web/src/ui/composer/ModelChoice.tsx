@@ -106,7 +106,6 @@ export function ModelChoice({
   value,
   onChange,
   disabled = false,
-  defaultOrder,
   testId,
 }: {
   readonly list: OrgModels;
@@ -114,9 +113,6 @@ export function ModelChoice({
   readonly value: string;
   readonly onChange: (value: string) => void;
   readonly disabled?: boolean;
-  /** The line below the default entry: that of a new task (`Composer`, which names what the hub applies to the chosen
-   *  agent) or of a task that exists (`TaskModel`); null: none. */
-  readonly defaultOrder: string | null;
   readonly testId: string;
 }) {
   const { t, locale } = useI18n();
@@ -167,11 +163,6 @@ export function ModelChoice({
           </optgroup>
         )}
       </select>
-      {value === DEFAULT_MODEL && defaultOrder !== null && (
-        <p className="text-xs text-gray-600" data-testid={`${testId}.default-order`}>
-          {defaultOrder}
-        </p>
-      )}
       {state?.kind === 'quota_used_up' && (
         <p className="text-xs text-gray-600" data-testid={`${testId}.wait`}>
           {state.until === null

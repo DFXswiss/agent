@@ -28,6 +28,7 @@ import {
   MAX_KEYS,
 } from '../../core/release/approvalKeys';
 import { Disclosure } from '../calm/Disclosure';
+import { Info, InfoRow } from '../calm/Info';
 import { OverviewList } from '../calm/Overview';
 import type { RowProps } from '../lists/WindowedList';
 import { useStore } from '../hooks/useStore';
@@ -198,18 +199,28 @@ export function ApprovalKeys({
       )}
       {load.kind === 'ready' && step !== null && (
         <>
-          <p className="text-sm text-gray-700" data-testid="release.keys.step">
-            {t(`release.keys.${step}.explain`)}
-          </p>
-          <button
-            type="button"
-            className={`${PRIMARY} self-start`}
-            onClick={() => void create('this-device', count!)}
-            disabled={busy}
-            data-testid="release.keys.create"
+          {(step === 'first' || step === 'second') && (
+            <p className="text-sm text-gray-700" data-testid="release.keys.step">
+              {t(`release.keys.${step}.step`)}
+            </p>
+          )}
+          <InfoRow
+            info={
+              <Info topic={t(`release.keys.${step}.create`)} testId="release.keys.info">
+                {t(`release.keys.${step}.explain`)}
+              </Info>
+            }
           >
-            {t(`release.keys.${step}.create`)}
-          </button>
+            <button
+              type="button"
+              className={PRIMARY}
+              onClick={() => void create('this-device', count!)}
+              disabled={busy}
+              data-testid="release.keys.create"
+            >
+              {t(`release.keys.${step}.create`)}
+            </button>
+          </InfoRow>
           <button
             type="button"
             className={QUIET}

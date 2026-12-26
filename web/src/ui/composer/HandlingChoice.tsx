@@ -1,5 +1,5 @@
 // How a new task is handled (ADR-1012, 06-web.md section 8.6): one group of three options – "To-do only", "One
-// session", "Orchestrator session" – each with its one sentence, for the form "New task" (the composer) and the capture
+// session", "Orchestrator session" – with what each does behind the (i) of the group, for the form "New task" (the composer) and the capture
 // form of the task overview, and for the change on the task page. Only while the hub has the feature `task_handling`
 // on (`useHandling`: off, the forms show nothing of it and send no `handling`). Preselected with the organization's
 // `default_handling` (`GET /v1/orgs/{org}/task-handling`, read with every form, never kept). Before it is read, and
@@ -7,9 +7,10 @@
 // preselection to a task with its prompt that names none, and the capture form captures a plain to-do. A read that
 // failed is said with "Try again", which reads it again, in the words of the form (`capture`). A choice
 // of the person wins over the preselection and is always sent.
-import { useCallback, useEffect, useId, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useState } from 'react';
 import { requestErrorCode } from '../../core/requests/client';
 import { type Handling, HANDLINGS, loadOrgHandling, taskHandlingOn } from '../../core/tasks/handling';
+import { Info, InfoRow } from '../calm/Info';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
@@ -77,6 +78,7 @@ export function HandlingChoice({
   capture = false,
   unavailable,
   select = false,
+  info,
 }: {
   /** An option that cannot be chosen, with the sentence why (the task page: `orchestrator` for a task on another agent
    *  program, ADR-1012 section 7). */
@@ -97,15 +99,19 @@ export function HandlingChoice({
   /** The design's select of one value (the settings page "Task handling" of the DFX Work design): the label above a
    *  select of the three options in their words, the field `testId` with its `data-value`. */
   readonly select?: boolean;
+  /** With `select`: the (i) of the label (`calm/Info.tsx`). */
+  readonly info?: ReactNode;
 }) {
   const { t, error } = useI18n();
   const name = useId();
   if (select) {
     return (
       <div className="flex min-w-0 flex-col gap-1">
-        <label htmlFor={name} className="text-xs text-gray-500">
-          {label ?? t('handling.choice.label')}
-        </label>
+        <InfoRow info={info}>
+          <label htmlFor={name} className="text-xs text-gray-500">
+            {label ?? t('handling.choice.label')}
+          </label>
+        </InfoRow>
         <select
           id={name}
           className="min-h-11 w-full min-w-0 max-w-[560px] rounded-[10px] border border-gray-300 bg-white px-4 text-sm text-gray-900 disabled:opacity-60"
@@ -125,8 +131,18 @@ export function HandlingChoice({
     );
   }
   return (
-    <fieldset className="flex min-w-0 flex-col gap-2" data-testid={testId} data-value={value ?? undefined}>
-      <legend className="mb-1 text-sm font-medium">{label ?? t('handling.choice.label')}</legend>
+    <fieldset
+      className="flex min-w-0 flex-col gap-2"
+      aria-labelledby={`${name}-label`}
+      data-testid={testId}
+      data-value={value ?? undefined}
+    >
+      <legend className="mb-1 flex items-center gap-x-1 text-sm font-medium">
+        <span id={`${name}-label`}>{label ?? t('handling.choice.label')}</span>
+        <Info topic={label ?? t('handling.choice.label')} testId={`${testId}.info`}>
+          {HANDLINGS.map((option) => `${t(`handling.value.${option}`)}: ${t(`handling.hint.${option}`)}`)}
+        </Info>
+      </legend>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         {HANDLINGS.map((option) => (
           <label
@@ -145,16 +161,17 @@ export function HandlingChoice({
               checked={option === value}
               disabled={disabled || unavailable?.option === option}
               onChange={() => onChange(option)}
-              aria-describedby={`${name}-${option}`}
+              aria-describedby={unavailable?.option === option ? `${name}-${option}` : undefined}
               data-testid={`${testId}.${option}`}
             />
             <span className="flex min-w-0 flex-col">
               <span className="text-sm font-medium">{t(`handling.value.${option}`)}</span>
-              <span id={`${name}-${option}`} className="text-xs text-gray-600">
-                {t(`handling.hint.${option}`)}
-              </span>
               {unavailable?.option === option && (
-                <span className="text-xs text-gray-700" data-testid={`${testId}.${option}.unavailable`}>
+                <span
+                  id={`${name}-${option}`}
+                  className="text-xs text-gray-700"
+                  data-testid={`${testId}.${option}.unavailable`}
+                >
                   {unavailable.why}
                 </span>
               )}

@@ -1,7 +1,7 @@
 // The first-use entry of the one-step production release on a workgroup's pull request page, also while no release
 // pull request is open. Only within the release flow of DFXswiss/agent: it shows only to a person who holds a live
 // release grant of that repository into `main` in this workgroup (ADR-1660, `opensReleaseFlow`), and only while the hub
-// serves merge requests. Calm (ADR-796): one sentence and one control; the approval keys open in a dialog and are read
+// serves merge requests. Calm (ADR-796): one control, its purpose behind the (i) of the title; the approval keys open in a dialog and are read
 // only then. Every read goes through the Agent API.
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -9,6 +9,7 @@ import { listGrants } from '../../core/merges/api';
 import { opensReleaseFlow, REQUIRED_KEYS } from '../../core/release/approvalKeys';
 import { mergeRequestsOn } from '../../core/work/features';
 import { Card } from '../calm/Card';
+import { Info } from '../calm/Info';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { Sheet } from '../responsive/Sheet';
@@ -47,9 +48,16 @@ export function ReleaseCard({ wg }: { readonly wg: string }) {
   const [open, setOpen] = useState(false);
   if (!held) return null;
   return (
-    <Card title={t('release.title')} testId="release.card">
+    <Card
+      title={t('release.title')}
+      info={
+        <Info topic={t('release.title')} testId="release.info">
+          {t('release.intro')}
+        </Info>
+      }
+      testId="release.card"
+    >
       <div className="flex min-w-0 flex-col gap-4 px-4 pb-4">
-        <p className="text-sm text-gray-700">{t('release.intro')}</p>
         <button
           type="button"
           className={`${BUTTON} self-start`}

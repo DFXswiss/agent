@@ -1,7 +1,7 @@
 {
   "label": "Abfrage",
   "placeholder": "Zum Beispiel: status = todo AND assignee = currentUser()",
-  "help": "Felder, Operatoren, Werte und Funktionen der Abfragesprache; der Hub wertet aus, was er hält, dein Browser die versiegelten Felder.",
+  "help": "Schreibe den Filter mit den Feldern, Operatoren, Werten und Funktionen der Abfragesprache. Der Hub wertet aus, was er hält, dein Browser die versiegelten Felder.",
   "apply": "Abfrage anwenden",
   "clear": "Abfrage entfernen",
   "suggestions": "Vorschläge",

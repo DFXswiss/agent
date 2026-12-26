@@ -22,7 +22,7 @@
   "status.failed": "deploy failed",
   "sign": "Signatures",
   "count": "{count} of {required} signatures on the platform",
-  "count.note": "The platform counts distinct keys whose signatures verify over exactly this text. The device counts only the keys of its own allowlist; its status shows what it counted.",
+  "count.note": "The platform counts the distinct keys whose signatures fit exactly this text. The device counts only the keys on its own list; its status shows what it counted.",
   "refused": "Signing is not offered:",
   "refusal.retired": "The deploy target is retired and accepts no signature.",
   "refusal.not_found": "The target's mailbox holds no proposal of this request.",

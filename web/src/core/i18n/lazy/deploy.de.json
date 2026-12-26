@@ -22,7 +22,7 @@
   "status.failed": "Deploy fehlgeschlagen",
   "sign": "Signaturen",
   "count": "{count} von {required} Signaturen auf der Plattform",
-  "count.note": "Die Plattform zählt verschiedene Schlüssel, deren Signaturen genau diesen Text bestätigen. Das Gerät zählt nur die Schlüssel seiner eigenen Liste; sein Status zeigt, was es gezählt hat.",
+  "count.note": "Die Plattform zählt die verschiedenen Schlüssel, deren Signaturen zu genau diesem Text passen. Das Gerät zählt nur die Schlüssel auf seiner eigenen Liste; sein Status zeigt, was es gezählt hat.",
   "refused": "Signieren wird nicht angeboten:",
   "refusal.retired": "Das Deploy-Ziel ist stillgelegt und nimmt keine Signatur an.",
   "refusal.not_found": "Das Postfach des Ziels enthält keinen Vorschlag dieses Antrags.",
