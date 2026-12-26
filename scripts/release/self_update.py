@@ -25,6 +25,9 @@ own ID and where the runner keeps its order and its active release.
 | `commit_mismatch` | the commit is not the merge of exactly the approved base and head |
 | `tree_mismatch` | its files are not the approved ones |
 | `installed_unknown`, `older_than_installed` | the installed release is unreadable, or the commit does not contain it |
+| `check_unanswered` | a command of the checks hung, was ended or could not answer |
+| `start_failed` | the process of the update could not start |
+| `busy` | another release run held the device |
 
 Then `runner_update.py` of exactly that commit runs as `all --commit <commit> --exact`, without any other argument: the
 runner ends on this commit, also when the release changes nothing it loads (the hub asks for exactly it). It waits for
@@ -33,19 +36,25 @@ not come up. The commit is the floor of every later order from that moment on (`
 so is the last release a release command started to install (`Place.floor`, written by `runner_update.py`).
 
 Something that passes ends no order before its update began: a fetch that failed, a command that hung, a clock before
-the approval or a fault of a file (`Passing`). The next run looks again, for `RETRY` in all; only then the order ends
-with the reason. While another release run works on the device, the update waits for it (`install`), and an update that
-goes on without the service that started it is not called interrupted (`interrupted`). Right before the update the
-service reads its own configuration again; one that changed since the checks starts nothing.
+the approval, a fault of a file or an update whose process could not start (`Passing`). The next run looks again, for
+`RETRY` in all; only then the order ends with the reason. An update that goes on without the service that started it is
+not called interrupted (`interrupted`).
 
-An order counts only while the runner confirms it with the hub (`FRESH`), looked at before the checks and again before
-the installation, so one the hub gave up changes nothing. **The result** (`result.json`, root-owned, readable) names
-the order by its digest and, once it started, by its request, so the runner reports only what belongs to its own order:
-`started`, `done` or `failed` with the reason and the exit code, and the release the runner runs after a done update. An
-order that ended is never tried again; one the service did not survive ends `interrupted`. An order it cannot read is
-said again at every run, so the time of the result shows that it is about the order that lies there now. A service that
-cannot trust or read its own files does nothing and leaves `not-ready` beside them until it can; the runner reports it
-as `service_not_ready` once it lay there for some minutes.
+**What was checked may have changed since** (`ready`): right before every start of the update the order, the approval's
+time and the service's own configuration are looked at again, and one that changed starts nothing. While another release
+run works on the device, the update waits for it (`install`) and goes through every check anew before each further try.
+
+An order counts only while the runner confirms it with the hub (`FRESH`), so one the hub gave up changes nothing. The
+runner takes the order away before it reports a failure, and the service looks at the order once more after it wrote
+`started`: so either the runner sees the start or the service sees that the order is gone.
+
+**The result** (`result.json`, root-owned, readable) names the order by its digest and, once it started, by its
+request, so the runner reports only what belongs to its own order: `started`, `done` or `failed` with the reason and
+the exit code, and the release the runner runs after a done update. An order that ended is never tried again; one the
+service did not survive ends `interrupted`. An order it cannot read is said again at every run, so the time of the
+result shows that it is about the order that lies there now. A service that cannot trust or read its own files does
+nothing, and once that lasted for `READY` it leaves `not-ready` beside them, which the runner reports as
+`service_not_ready`; the first run that can read them takes it away before anything else.
 """
 
 from __future__ import annotations
@@ -53,6 +62,7 @@ from __future__ import annotations
 import base64
 import binascii
 import contextlib
+import errno
 import fcntl
 import hashlib
 import json
@@ -80,11 +90,15 @@ MAX_ORDER = 256 * 1024
 MAX_SIGNATURES = 20
 MAX_SIGNATURE = 16384
 COMMAND_S = 180
-"""The longest one git or ssh-keygen command may take; one that hung ends the run (`answered`)."""
-RETRY = timedelta(minutes=6)
+"""The longest all git and ssh-keygen commands of one round of checks may take together (`within`); one that hung ends
+the run (`answered`)."""
+RETRY = 6 * 60
 """How long an order is looked at again after something that passes stopped it before the update (`postponed`). The last
 try ends before the hub gives the order up (`agent_hub.release.update.SERVE_MAX`), also when the order lay there two
-minutes before the service looked, so the hub learns the reason."""
+minutes before the service looked, so the hub learns the reason. Seconds of a clock nobody sets (`Place.clock`)."""
+READY = 3 * 60
+"""How long the service must fail to read or trust its own files before it says so (`not-ready`): a report of that ends
+the hub's update, so a fault that passes is not said."""
 BUSY_TRIES = 20
 BUSY_PAUSE_S = 60
 """How often and in which steps an update is started again while another release run works on the device."""
@@ -116,7 +130,9 @@ LOOK_S = 2
 """How often a running command's processes are noted (`descendants`), so one whose parent ended is still known."""
 FRESH = timedelta(minutes=1)
 """How long ago the runner may have confirmed the order (its file's time); it does so every 15 seconds while the hub
-names the update."""
+names the update. A time that far ahead confirms nothing either: the clock was set back since."""
+SHORT = (errno.EIO, errno.EINTR, errno.ENFILE, errno.EMFILE, errno.ENOMEM)
+"""Faults of the device, which say nothing of the order's file."""
 KEPT = "refs/release/approved"
 """The last fetched commit, so the next fetch loads only what is new."""
 SKEW = timedelta(minutes=5)
@@ -187,6 +203,13 @@ class Passing(Refused):
     """A refusal that says nothing of the order: a network, a command or a clock that may be right again in a minute."""
 
 
+class NotStarted(Passing):
+    """The process of the update never ran (`start_failed`)."""
+
+    def __init__(self) -> None:
+        super().__init__("start_failed")
+
+
 @dataclass
 class Place:
     """Where the service lives and what it reaches; tests replace the members."""
@@ -200,7 +223,11 @@ class Place:
     owner: int = 0
     """The account every trusted file belongs to."""
     now: Callable[[], datetime] = lambda: datetime.now(UTC)
+    clock: Callable[[], float] = time.monotonic
+    """Seconds since the device started, the same for every process and untouched by a corrected time."""
     sleep: Callable[[float], None] = time.sleep
+    limit: float | None = None
+    """When the commands of this round of checks end (`within`)."""
     env: Mapping[str, str] = field(default_factory=lambda: dict(os.environ))
 
     @property
@@ -218,6 +245,11 @@ class Place:
     @property
     def not_ready(self) -> Path:
         return self.base / "not-ready"
+
+    @property
+    def failing(self) -> Path:
+        """Since when the service cannot read or trust its own files (`unready`)."""
+        return self.base / "failing.json"
 
     @property
     def floor(self) -> Path:
@@ -547,8 +579,10 @@ def descendants(root: int, seen: Mapping[int, str]) -> dict[int, str]:
 def end(root: int, seen: Mapping[int, str]) -> None:
     """Kill the process group `root` leads and every process it started (`descendants`); stopped first, so it starts no
     other one and none ends by itself: only one that is still the same after its stop is killed, and a process that got
-    the number of an ended one in between goes on. macOS may refuse the signal (`PermissionError`) for a group whose
-    processes all ended. When the processes cannot be listed, only the group is killed."""
+    the number of an ended one in between goes on. Each gets one deadly signal: first those outside the group, while
+    everything is stopped, then the group as a whole, because a number is free for another process once its own was
+    killed. macOS may refuse the signal (`PermissionError`) for a group whose processes all ended. When the processes
+    cannot be listed, only the group is killed."""
     with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(root, signal.SIGSTOP)
     living = descendants(root, seen) or descendants(root, seen)  # a list that failed once is read again
@@ -559,30 +593,37 @@ def end(root: int, seen: Mapping[int, str]) -> None:
                 os.kill(pid, signal.SIGSTOP)
         stopped |= new
         living = descendants(root, stopped) or descendants(root, stopped)
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(root, signal.SIGKILL)
     for pid, start in stopped.items():
         with contextlib.suppress(ProcessLookupError):
-            os.kill(pid, signal.SIGKILL if living.get(pid) == start else signal.SIGCONT)
+            if living.get(pid) != start:
+                os.kill(pid, signal.SIGCONT)
+            elif os.getpgid(pid) != root:
+                os.kill(pid, signal.SIGKILL)
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(root, signal.SIGKILL)
 
 
 def bounded(
     argv: Sequence[str], env: Mapping[str, str], cwd: Path, seconds: float, stdin: bytes = b""
 ) -> subprocess.CompletedProcess[bytes] | None:
     """A command that ends within `seconds`; one that does not is killed with every process it started (`end`):
-    None. It reads `stdin` from a file: `communicate` does not go on with what a pipe did not take before a look."""
-    with tempfile.TemporaryFile() as given:
-        given.write(stdin)
-        given.seek(0)
-        process = subprocess.Popen(
-            list(argv),
-            env=env,
-            cwd=cwd,
-            stdin=given,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-        )
+    None. It reads `stdin` from a file: `communicate` does not go on with what a pipe did not take before a look.
+    `NotStarted` when there never was a process."""
+    try:
+        with tempfile.TemporaryFile() as given:
+            given.write(stdin)
+            given.seek(0)
+            process = subprocess.Popen(
+                list(argv),
+                env=env,
+                cwd=cwd,
+                stdin=given,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+            )
+    except OSError:
+        raise NotStarted from None
     with process:
         limit = time.monotonic() + seconds
         seen: dict[int, str] = {}
@@ -599,6 +640,16 @@ def bounded(
     return None
 
 
+@contextlib.contextmanager
+def within(place: Place, seconds: float) -> Iterator[None]:
+    """Every `command` inside ends within these seconds, all of them together."""
+    place.limit = time.monotonic() + seconds
+    try:
+        yield
+    finally:
+        place.limit = None
+
+
 def command(place: Place, argv: Sequence[str], stdin: bytes = b"") -> subprocess.CompletedProcess[bytes]:
     """A command in the service's own directory with an environment of its own; one that hangs counts as failed."""
     env = {
@@ -609,9 +660,10 @@ def command(place: Place, argv: Sequence[str], stdin: bytes = b"") -> subprocess
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_NO_REPLACE_OBJECTS": "1",
     }
+    left = COMMAND_S if place.limit is None else min(COMMAND_S, max(0.0, place.limit - time.monotonic()))
     try:
-        done = bounded(argv, env, place.base, COMMAND_S, stdin)
-    except OSError:
+        done = bounded(argv, env, place.base, left, stdin)
+    except (OSError, NotStarted):
         done = None
     return done or subprocess.CompletedProcess(list(argv), TIMED_OUT, b"", b"")
 
@@ -660,11 +712,12 @@ def fetch(place: Place, commit: str) -> None:
 
 
 def installed(config: Config) -> str:
-    """The commit the runner's `current` names; `installed_unknown` when it cannot be read."""
+    """The commit the runner's `current` names; `installed_unknown` when it names none, or cannot be read (that may
+    pass)."""
     try:
         name = Path(os.readlink(config.current)).name
     except OSError:
-        name = ""
+        raise Passing("installed_unknown") from None
     if not SHA.fullmatch(name):
         raise Refused("installed_unknown")
     return name
@@ -692,10 +745,12 @@ def check_commit(place: Place, config: Config, order: Order, release: Release, f
     if tree != release.tree:
         raise Refused("tree_mismatch")
     for known in {installed(config), floor or order.commit, config.floor or order.commit}:
-        # a commit the approved history does not hold is a newer or a foreign one
-        if answered(git(place, "merge-base", "--is-ancestor", known, order.commit)).returncode != 0:
+        contained = answered(git(place, "merge-base", "--is-ancestor", known, order.commit)).returncode
+        if contained == 1:  # the approved history does not hold it: it is a newer or a foreign one
             raise Refused("older_than_installed")
-    script = git(place, "show", f"{order.commit}:{UPDATE_SCRIPT}")  # git loads the file only now
+        if contained != 0:  # Git could not tell
+            raise Passing("check_unanswered")
+    script = answered(git(place, "show", f"{order.commit}:{UPDATE_SCRIPT}"))  # git loads the file only now
     if script.returncode != 0 or not script.stdout:
         raise Passing("fetch_failed")
     return script.stdout
@@ -705,7 +760,7 @@ def check_commit(place: Place, config: Config, order: Order, release: Release, f
 
 
 def in_time(place: Place, release: Release) -> None:
-    """That the approval counts now; `run` asks again right before the installation, after the download."""
+    """That the approval counts now; `ready` asks again right before the installation, after the download."""
     now = place.now()
     if release.issued > now + SKEW:  # a Mac that just started may set its clock only now
         raise Passing("approval_future")
@@ -785,29 +840,77 @@ def red(done: subprocess.CompletedProcess[bytes]) -> str:
     return reasons[-1] if reasons else "update_failed"
 
 
-def install(place: Place, config: Config, commit: str) -> None:
-    """Run the release's `runner_update.py` (`Place.script`) for exactly the approved commit, with no argument of the
-    order, for at most `INSTALL_S` (`update_timeout`, `start_runner`). One that met another release run changed nothing
-    (`busy`) and is started again; it compares the floor once more under the lock, so it never undoes that run.
-    `Place.owed` lies there from before the update, so a look at the runner is also not lost when the service itself
-    ends."""
+def ready(place: Place, content: bytes, last: Mapping[str, Any]) -> tuple[Order, bytes] | None:
+    """What `check` answers for the order, with everything that may have changed during the checks looked at again;
+    None when the hub gave the order up or changed it, or a release command changed the keys or the floor: the next look
+    checks anew. Nothing starts without it, neither the first try nor a later one."""
+    config = load_config(place)
+    with within(place, COMMAND_S):
+        order, script = check(place, config, content, last)
+    if confirmed(place, config.order) != content or load_config(place) != config:
+        return None
+    in_time(place, parse_release(order.text))
+    return order, script
+
+
+def again(place: Place, path: Path, order: Order, last: Mapping[str, Any]) -> bool:
+    """Whether an update that met another release run may be tried again now: `ready` for what the runner confirms at
+    `path` now, which may name other approvals. False when that cannot be told at the moment or the hub does not name
+    the order; a `Refused` when it does not count any more, `busy` when the hub names another one."""
+    try:
+        content = confirmed(place, path)
+        found = ready(place, content, last) if content else None
+    except (Passing, OSError, ValueError, KeyError, TypeError):
+        return False
+    if found is None:
+        return False
+    if (found[0].request, found[0].commit) != (order.request, order.commit):
+        raise Refused("busy", UNCHANGED)
+    return True
+
+
+def attempts(
+    place: Place, path: Path, order: Order, last: Mapping[str, Any]
+) -> subprocess.CompletedProcess[bytes] | None:
+    """Run `Place.script` for the commit of the order, and as long as another release run holds the device (`busy`)
+    again, `BUSY_TRIES` times at most and each time only after `again`; None when it was ended after `INSTALL_S`."""
     env = {name: place.env[name] for name in ("PATH", "SUDO_USER") if name in place.env}
-    argv = [sys.executable, "-I", str(place.script), "all", "--commit", commit, "--exact"]
-    before = place.owed.exists()
-    write_file(place.owed, b"", 0o600)
+    argv = [sys.executable, "-I", str(place.script), "all", "--commit", order.commit, "--exact"]
     done = bounded(argv, env, Path("/"), INSTALL_S)
     for _ in range(BUSY_TRIES):
         if done is None or done.returncode != UNCHANGED or red(done) != "busy":
             break
         place.sleep(BUSY_PAUSE_S)
-        done = bounded(argv, env, Path("/"), INSTALL_S)
+        if again(place, path, order, last):
+            with contextlib.suppress(NotStarted):  # the last answer stays `busy`
+                done = bounded(argv, env, Path("/"), INSTALL_S)
+    return done
+
+
+def settle(place: Place, before: bool) -> None:
+    """No process of this update stopped the runner: nothing is owed for it, only what was owed `before`."""
+    if not before:
+        place.owed.unlink(missing_ok=True)
+
+
+def install(place: Place, config: Config, order: Order, last: Mapping[str, Any], before: bool) -> None:
+    """Run the release's `runner_update.py` (`Place.script`) for exactly the approved commit, with no argument of the
+    order, for at most `INSTALL_S` (`update_timeout`, `start_runner`). One that met another release run changed nothing
+    (`busy`) and is started again (`attempts`); it compares the floor once more under the lock, so it never undoes that
+    run. `Place.owed` lies there from before the update (`before`: also from an older one), so a look at the runner is
+    also not lost when the service itself ends."""
+    try:
+        done = attempts(place, config.order, order, last)
+    except Refused:  # it never started, or not again
+        settle(place, before)
+        raise
     if done is None:
         start_runner(place, config)
         raise Refused("update_timeout")
     if done.returncode == BROKEN or done.returncode < 0:  # a signal ended it, so it may not have started the old one
         start_runner(place, config)
-    elif done.returncode == 0 or not before:  # a refused update stopped nothing, but settles nothing older either
-        place.owed.unlink(missing_ok=True)
+    else:  # a refused update stopped nothing, but settles nothing older either
+        settle(place, before and done.returncode != 0)
     if done.returncode != 0:
         raise Refused(red(done), done.returncode & 0xFF)
 
@@ -821,7 +924,7 @@ def confirmed(place: Place, path: Path) -> bytes | None:
         try:
             handle = os.open(path.name, OPEN, dir_fd=folder)
             # the time of the very file that is read: another may have its name by now
-            if place.now() - datetime.fromtimestamp(os.fstat(handle).st_mtime, UTC) > FRESH:
+            if abs(place.now() - datetime.fromtimestamp(os.fstat(handle).st_mtime, UTC)) > FRESH:
                 os.close(handle)
                 return None
             return read_open(handle, os.fstat(folder).st_uid, 0)
@@ -829,29 +932,44 @@ def confirmed(place: Place, path: Path) -> bytes | None:
             os.close(folder)
     except FileNotFoundError:
         return None
-    except OSError:
-        return b""
+    except OSError as error:
+        return None if error.errno in SHORT else b""
 
 
-def postponed(place: Place, digest: str, began: datetime, reason: str) -> bool:
+def noted(place: Place, path: Path, name: str, now: float) -> tuple[float, bool]:
+    """Since when `name` lasts, by the note at `path` (`Place.clock`), and whether it was noted just now: there was no
+    note of it, or one from before the last start of the device. An `OSError` when it cannot be written."""
+    try:
+        found = json.loads(read_trusted(place, path))
+        since = float(found["since"]) if found["of"] == name else None
+    except (OSError, ValueError, KeyError, TypeError):
+        since = None
+    if since is not None and since <= now:
+        return since, False
+    write_file(path, json.dumps({"of": name, "since": now}, sort_keys=True).encode("utf-8"), 0o600)
+    return now, True
+
+
+def postponed(place: Place, digest: str, began: float, reason: str) -> bool:
     """Whether the next run looks again at an order that something passing stopped before its update: within `RETRY`
     after the run that was stopped first began. The hub names the order until then or gives it up itself. A second
     failed fetch starts a new clone. An `OSError` when the time cannot be noted: the service then is not ready."""
-    try:
-        found = json.loads(read_trusted(place, place.waiting))
-        first = datetime.fromisoformat(found["since"]) if found["order"] == digest else None
-    except (OSError, ValueError, KeyError, TypeError):
-        first = None
-    if first is None:
-        first = began
-        note = {"order": digest, "since": began.isoformat()}
-        write_file(place.waiting, json.dumps(note, sort_keys=True).encode("utf-8"), 0o600)
-    elif reason == "fetch_failed":
+    since, fresh = noted(place, place.waiting, digest, began)
+    if not fresh and reason == "fetch_failed":
         drop_repo(place)
-    if place.now() - first >= RETRY:
+    if place.clock() - since >= RETRY:
         return False
     print(f"release.self_update state=waiting reason={reason}", file=sys.stderr)
     return True
+
+
+def unready(place: Place) -> None:
+    """Note a run that could not read, trust or write the service's own files, and say so (`Place.not_ready`) once that
+    lasted for `READY`."""
+    now = place.clock()
+    since, _ = noted(place, place.failing, "service", now)
+    if now - since >= READY:
+        write_file(place.not_ready, b"", 0o644)
 
 
 def why(error: Exception) -> tuple[str, int | None]:
@@ -874,37 +992,69 @@ def interrupted(place: Place, last: Mapping[str, Any]) -> dict[str, Any] | None:
     return ended
 
 
+def take_back(place: Place, last: Mapping[str, Any], before: bool) -> None:
+    """The start that was written down never happened: the result and what is owed are as before, so a later run starts
+    the same order."""
+    if last:
+        store_result(place, last)
+    else:
+        place.result.unlink(missing_ok=True)
+    settle(place, before)
+
+
+def begin(place: Place, config: Config, order: Order, last: Mapping[str, Any], started: Mapping[str, Any]) -> bool:
+    """Write the start down and install; False when the order went away until then (`release_order.withdraw`): nothing
+    ran and the start is taken back, as after a process that could not start (`NotStarted`)."""
+    before = place.owed.exists()
+    write_file(place.owed, b"", 0o600)  # first: a start that is written down is never without it
+    try:
+        store_result(place, started)
+    except OSError:
+        settle(place, before)
+        raise
+    try:
+        content = confirmed(place, config.order)
+        if content is None or hashlib.sha256(content).hexdigest() != started["order"]:
+            take_back(place, last, before)
+            return False
+        install(place, config, order, last, before)
+    except NotStarted:
+        take_back(place, last, before)
+        raise
+    return True
+
+
 def run(place: Place) -> dict[str, Any] | None:
     """One run of the service; the result it stored, None when there was nothing to do or the order waits."""
-    began, config, last = place.now(), load_config(place), load_result(place)
+    began, config, last = place.clock(), load_config(place), load_result(place)
+    place.not_ready.unlink(missing_ok=True)  # now, not after an update that may take an hour
     if place.owed.exists():
         start_runner(place, config)
     kept = {name: last.get(name) for name in ("ran", "floor")}
     if last.get("state") == "started":  # the run that wrote it did not live to its end
         return interrupted(place, last)
     content = confirmed(place, config.order)
-    if content is None:
-        return None
-    digest = hashlib.sha256(content).hexdigest()
-    if content and last.get("order") == digest:
+    digest = hashlib.sha256(content or b"").hexdigest()
+    if content is None or (content and last.get("order") == digest):
         return None
     result: dict[str, Any] = {**kept, "order": digest, "request": None, "state": "failed", "reason": None, "exit": None}
+    started: dict[str, Any] = {}
     try:
         if not content:
             raise Refused("order_unreadable")
-        order, script = check(place, config, content, last)
-        write_file(place.script, script, 0o600)
-        # during the checks the hub may give the order up or change it, and a release command the keys or the floor
-        if confirmed(place, config.order) != content or load_config(place) != config:
+        found = ready(place, content, last)
+        if found is None:
             return None  # the next run looks again
-        in_time(place, parse_release(order.text))
+        order, script = found
+        write_file(place.script, script, 0o600)
         started = {**result, "ran": order.request, "request": order.request, "state": "started", "floor": order.commit}
-        store_result(place, started)
-        result = started
-        install(place, config, order.commit)
-        result = {**result, "state": "done", "exit": 0, "runner": running(config)}
+        if not begin(place, config, order, last, started):
+            return None
+        result = {**started, "state": "done", "exit": 0, "runner": running(config)}
     except Exception as error:
         reason, code = why(error)
+        if load_result(place).get("state") == "started":  # the update began, so it is never tried again
+            result = started
         # the last result is this very request's, asked again with other approvals: it stays
         known = reason == "already_run" and last.get("request") == last["ran"]
         passing = isinstance(error, (Passing, OSError, ValueError)) and result["state"] != "started"
@@ -919,13 +1069,12 @@ def main() -> int:
     place = Place()
     try:
         found = run(place)
+        place.failing.unlink(missing_ok=True)
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"release.self_update state=not_ready error={type(error).__name__}", file=sys.stderr)
         with contextlib.suppress(OSError):
-            if not place.not_ready.exists():  # its time says since when
-                write_file(place.not_ready, b"", 0o644)
+            unready(place)
         return 1
-    place.not_ready.unlink(missing_ok=True)
     if found is not None:
         print(f"release.self_update state={found['state']} reason={found['reason'] or '-'}", file=sys.stderr)
     return 0

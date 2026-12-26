@@ -4037,6 +4037,26 @@ def test_a_newer_release_started_meanwhile_stops_an_update_the_device_began(mac:
     assert (mac.service / "floor").read_text(encoding="ascii") == OTHER
 
 
+@pytest.mark.parametrize("passes", [True, False])
+def test_git_without_an_answer_calls_no_release_older(
+    mac: FakeDevice, monkeypatch: pytest.MonkeyPatch, passes: bool
+) -> None:
+    assert main(mac, "all", "--commit", NEW) == 0
+    own_git = ru.own_git
+
+    def fatal(device: Any, *args: str, **kwargs: Any) -> Any:
+        return ru.Done(128) if args[0] == "merge-base" else own_git(device, *args, **kwargs)
+
+    if passes:
+        mac.fail["merge-base"] = 128
+        assert main(mac, "all", "--commit", OTHER, "--exact") == 0
+        return
+    monkeypatch.setattr(ru, "own_git", fatal)
+    assert main(mac, "all", "--commit", OTHER, "--exact") == 1
+    assert "reason=update_floor" in line(mac, "release.red ")
+    assert current(mac) == NEW
+
+
 def test_a_release_that_cannot_be_noted_changes_nothing(mac: FakeDevice) -> None:
     assert main(mac, "all", "--commit", NEW) == 0
     (mac.service / "floor").unlink()

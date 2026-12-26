@@ -556,11 +556,11 @@ For that it needs the LaunchDaemon `swiss.dfx.agent-runner.update` and the list 
 **Condition: nobody sets up the update service on any Mac until pull request #3053, the follow-up of #3016, is merged and live and its Review 2 is clean.**
 Live means that production runs a release that contains it.
 When Review 2 names a merge blocker after the merge, the step waits for the release that holds its repair as well.
-An earlier version of the service can start a stopped runner while a release command copies its store or leave it stopped after one, can end a process that is not its own, and can end running work VMs when a lookup of their accounts fails.
+An earlier version of the service can start an update whose approval ran out while it waited, can start a stopped runner while a release command copies its store or leave it stopped after one, can end a process that is not its own, and can end running work VMs when a lookup of their accounts fails.
 Check it on the commit production runs, `<sha>`; without the line `ok`, leave `RELEASE_APPROVERS` empty and stop here:
 
 ```bash
-git show <sha>:scripts/release/self_update.py | grep -q '^def postponed' && echo ok
+git show <sha>:scripts/release/self_update.py | grep -q '^def again' && echo ok
 ```
 
 One ordinary run of the release command of §1 sets up both on every Mac:
@@ -609,11 +609,12 @@ An empty `RELEASE_APPROVERS` names no key and changes nothing on a Mac: the serv
 | `approval_expired`, `approval_future` | approve again; for `approval_future` check the clock of the Mac |
 | `commit_mismatch`, `tree_mismatch`, `other_device`, `order_invalid`, `order_unreadable` | do not install by hand: the hub handed out something nobody approved, or the file was changed on the Mac |
 | `older_than_installed` | a newer release runs on the Mac or was last started there: ignore an old request, else compare the commits |
-| `installed_unknown` | `current` names no release: §4, `not_switched_over` |
+| `installed_unknown` | `current` names no release or could not be read for six minutes: §4, `not_switched_over` |
 | `already_run` | this Mac tried this request before: release again, or use the release command of §1 |
 | `fetch_failed` | the Mac did not reach GitHub in several tries over six minutes: check its network, then use the release command of §1 |
-| `check_unanswered` | `git` or `ssh-keygen` hung for six minutes: check the Mac's load and disk, then use the release command of §1 |
-| `busy` | another release run held the Mac for 20 minutes: wait until it ended, then compare the commits |
+| `check_unanswered` | `git` or `ssh-keygen` gave no answer for six minutes: check the Mac's load and disk, then use the release command of §1 |
+| `start_failed` | the update's process could not start for six minutes: check the Mac's load and memory, then as above |
+| `busy` | another release run held the Mac for 20 tries a minute apart: wait until it ended, then compare the commits |
 | `interrupted` | the Mac or the service ended during the update: look at the release log, then use the release command of §1 |
 | `update_timeout` | the update hung for two hours and was ended: check that the runner runs, see below |
 | another reason | a line of `runner_update.py`, see §4 (a `+` in it reads `_` here) |

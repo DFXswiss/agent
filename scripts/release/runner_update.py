@@ -2106,7 +2106,7 @@ def same(path: Path, content: bytes) -> bool:
 def update_damaged(device: Device) -> bool:
     """Whether the service says that it cannot trust or read its own files (`UPDATE_NOT_READY`): the next release
     command writes all of them anew. A run the service started itself says nothing of it: the service then works, and
-    takes the mark away when it ends. A mark that cannot be read counts (never `Path.exists`, `present`)."""
+    took the mark away when it had read them. A mark that cannot be read counts (never `Path.exists`, `present`)."""
     try:
         return not device.exact and present(device.system.update_base / UPDATE_NOT_READY, "update_install")
     except Red:
@@ -2170,8 +2170,13 @@ def update_floor(device: Device, sha: str) -> None:
         noted = sha
     except (OSError, ValueError):
         raise Red("update_floor") from None
-    if noted != sha and own_git(device, "merge-base", "--is-ancestor", noted, sha, tries=1).returncode != 0:
-        raise Red("older_than_installed")
+    if noted != sha:
+        ask = ("merge-base", "--is-ancestor", noted, sha)
+        found = own_git(device, *ask, tries=1).returncode
+        if found not in (0, 1):  # Git did not answer: that says nothing of the two releases
+            found = own_git(device, *ask).returncode
+        if found != 0:
+            raise Red("older_than_installed" if found == 1 else "update_floor")
     try:
         replace_file(base / UPDATE_FLOOR, sha.encode("ascii"), 0o644)
     except OSError:

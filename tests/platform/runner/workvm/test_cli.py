@@ -695,8 +695,9 @@ def test_a_lookup_without_an_answer_is_no_missing_account(
     assert not any(call[0] in changing and call not in firewall.READ_COMMANDS for call in fake.calls)
 
 
+@pytest.mark.parametrize("table", [True, False], ids=["a wrapper with a table", "no wrapper"])
 def test_an_account_that_answered_once_is_never_made_anew(
-    fake: FakeMachine, monkeypatch: pytest.MonkeyPatch, runner_home: Path
+    fake: FakeMachine, monkeypatch: pytest.MonkeyPatch, runner_home: Path, table: bool
 ) -> None:
     """The lookup fails after the installation proved the account: it keeps the UID its VM runs with."""
     monkeypatch.setenv("AGENT_RUNNER_HOME", str(runner_home))
@@ -705,7 +706,8 @@ def test_an_account_that_answered_once_is_never_made_anew(
     fake.mounted = True
     there = {"wvm00": 602, "wvm01": 603}
     fake.uids.update(there)
-    fake.files[accounts.WRAPPER_PATH] = (accounts.wrapper_script(there), 0o755)
+    if table:
+        fake.files[accounts.WRAPPER_PATH] = (accounts.wrapper_script(there), 0o755)
     look, asked = workvm_cli._uid, []
 
     def once(run: firewall.Run, account: str) -> int | None:

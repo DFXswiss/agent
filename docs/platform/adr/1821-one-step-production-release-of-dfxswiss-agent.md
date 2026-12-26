@@ -472,12 +472,15 @@ There is no feature switch.
   The first check that fails ends the order with its reason, the hub stores it, the command prints it in one sentence, and the rollout stops at that device.
   The other devices stay as they are.
 - **What passes ends no order.**
-  A failed fetch, a check command that hung or was ended, a clock before the approval and a fault of a file say nothing of the order.
+  A failed fetch, a check command that hung, was ended or could not tell, a clock before the approval, a fault of a file and an update whose process could not start say nothing of the order.
   Before the update began, the service then looks again every minute, for six minutes in all (`waiting.json` beside its configuration), and only after that the order ends with the reason, before the hub gives it up.
-  While another release run holds the device's lock, the update waits for it for up to 20 minutes and then ends as `busy`.
-  A service that is not ready is reported only once that held for three minutes.
+  All commands of one round of checks share three minutes, and the six minutes are counted by a clock a corrected time does not move.
+  While another release run holds the device's lock, the update waits for it, tries 20 times a minute apart and then ends as `busy`.
+  A service that is not ready says so only once that held for three minutes, and takes it back as soon as it can read its files.
 - **What changed meanwhile counts.**
   Right before the update the service reads the order, the time and its own configuration again: when the hub gave the order up, or a release command changed the keys or noted another release, nothing starts and the next run checks anew.
+  An update that waited for another release run goes through every check again before each further try, so an approval that ran out, a key taken off the list or a newer release ends it there.
+  The runner takes the order away before it reports a failure, and the service looks at the order once more after it wrote `started`: the hub never calls an order failed that the device still starts.
 - **What it runs.**
   Exactly one command: `runner_update.py` of the proven commit with `all --commit <commit> --exact`: the runner ends on this commit, also when the release changes nothing it loads.
   No field of the order becomes an argument, a path or an address, except that commit after its proof.

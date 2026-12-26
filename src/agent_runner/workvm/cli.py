@@ -599,26 +599,33 @@ def _refuse_running(machine: Machine, retired: Sequence[str]) -> None:
         raise RunnerError("workvm_slots_busy", busy[0])
 
 
-def _served(machine: Machine, planned: Sequence[tuple[int, str, int]]) -> Sequence[tuple[int, str, int]]:
-    """The slots an installation no person started keeps: those of `planned` a runner counts at its start
-    (`service.installed_slots`: from the first one on, as the installed wrapper names them). A slot more would load an
-    anchor the runner that just started does not know (`anchor_mismatch`), and it would end every work VM; so more slots
-    come only with `agent-runner workvm install`, before a restart. Without a wrapper those whose account exists, or all
-    of `planned` on a device where none is installed yet. Beside a wrapper that names none of them (another `vm_prefix`)
-    or that has no table (an older installation), or beside an installed boundary whose wrapper is gone, nobody can tell
-    which slots serve: `workvm_slots_busy unknown`."""
+def _served(
+    machine: Machine, planned: Sequence[tuple[int, str, int]]
+) -> tuple[Sequence[tuple[int, str, int]], dict[str, int]]:
+    """The slots an installation no person started keeps, and the UIDs it saw while it looked, which are never looked up
+    again: a later lookup without an answer would make the account anew. The slots are those of `planned` a runner
+    counts at its start (`service.installed_slots`: from the first one on, as the installed wrapper names them). A
+    slot more would load an anchor the runner that just started does not know (`anchor_mismatch`), and it would end
+    every work VM; so more slots come only with `agent-runner workvm install`, before a restart. Without a wrapper
+    those whose account exists, or all of `planned` on a device where none is installed yet. Beside a wrapper that
+    names none of them (another `vm_prefix`) or that has no table (an older installation), or beside an installed
+    boundary whose wrapper is gone, nobody can tell which slots serve: `workvm_slots_busy unknown`."""
     wrapper = _read_or_none(machine, accounts.WRAPPER_PATH)
     named = accounts.wrapper_accounts(wrapper or "")
     if named is None and (wrapper is not None or machine.exists(firewall.ANCHOR_PATH)):
         raise RunnerError("workvm_slots_busy", "unknown")
     kept: list[tuple[int, str, int]] = []
+    seen: dict[str, int] = {}
     for slot in planned:
-        if not (slot[1] in named if named is not None else _uid(machine.run, slot[1]) is not None):
+        account = slot[1]
+        if named is None and (uid := _uid(machine.run, account)) is not None:
+            seen[account] = uid
+        if account not in (seen if named is None else named):
             break
         kept.append(slot)
     if not kept and wrapper is not None:
         raise RunnerError("workvm_slots_busy", "unknown")
-    return kept or planned
+    return kept or planned, seen
 
 
 def _require_known(machine: Machine, found: Mapping[str, int]) -> None:
@@ -632,10 +639,12 @@ def _require_known(machine: Machine, found: Mapping[str, int]) -> None:
 
 
 def _there(
-    machine: Machine, config: Config, planned: Sequence[tuple[int, str, int]]
+    machine: Machine, config: Config, planned: Sequence[tuple[int, str, int]], seen: Mapping[str, int]
 ) -> tuple[list[tuple[str, int]], list[tuple[str, int]]]:
-    """The accounts (account, UID) that exist of `planned` and beyond it (`_retired`), proven (`_require_known`)."""
-    slots = [(account, uid) for _, account, _ in planned if (uid := _uid(machine.run, account)) is not None]
+    """The accounts (account, UID) that exist of `planned`, those of `seen` (`_served`) without another lookup, and
+    beyond it (`_retired`), proven (`_require_known`)."""
+    looked = [(account, seen.get(account) or _uid(machine.run, account)) for _, account, _ in planned]
+    slots = [(account, uid) for account, uid in looked if uid is not None]
     retired = _retired(config, machine.run, len(planned))
     _require_known(machine, dict([*slots, *retired]))
     return slots, retired
@@ -644,8 +653,8 @@ def _there(
 def _proven(machine: Machine, config: Config) -> tuple[Sequence[tuple[int, str, int]], dict[str, int]]:
     """The slots of an installation no person started (`_served`) and the UIDs of those that are there, before it
     changes anything: a slot whose lookup gave no answer would be made anew."""
-    planned = _served(machine, _slot_accounts(config))
-    slots, _ = _there(machine, config, planned)
+    planned, seen = _served(machine, _slot_accounts(config))
+    slots, _ = _there(machine, config, planned, seen)
     return planned, dict(slots)
 
 
@@ -670,7 +679,7 @@ def check_slots(ctx: Any, *, restarts: bool = True) -> int:
     config: Config = ctx.config(require=frozenset())
     _require_slots(config)
     machine = default_machine()
-    slots, retired = _there(machine, config, _served(machine, _slot_accounts(config)))
+    slots, retired = _there(machine, config, *_served(machine, _slot_accounts(config)))
     blocked = firewall.retired_uids(_read_or_none(machine, firewall.ANCHOR_PATH) or "")
     leaving = [account for account, uid in retired if uid not in blocked]
     changed = [*leaving, *(account for account, uid in slots if uid in blocked)]
