@@ -16,6 +16,7 @@ from agent_runner.prompts import speaker
 from agent_runner.prompts.deliver import deliverer_for
 from agent_runner.prompts.wake import instruction_waits
 from agent_runner.sessions import records
+from agent_runner.sync.hints import at_once
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
@@ -686,6 +687,7 @@ def _wake(context: Any) -> asyncio.Event:
     return found
 
 
+@at_once
 async def hint(context: Any, _hint: Mapping[str, object]) -> None:
     """The hint `notice_now {}`: the notices are fetched at once (`run`). It carries nothing and is never trusted."""
     _wake(context).set()

@@ -8567,6 +8567,64 @@
       "owner": "ADR-904"
     },
     {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/measuring-runs",
+      "name": "measuring-runs",
+      "section": "4.22",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/measuring-runs.request.json",
+      "response": "api/measuring-runs.response.json",
+      "read_resource": "org.measuring_runs",
+      "streaming": false,
+      "owner": "ADR-2852"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/measuring-runs",
+      "name": "measuring-runs-start",
+      "section": "4.22",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/measuring-runs-start.request.json",
+      "response": "api/measuring-runs-start.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2852"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/measuring-runs/{id}/stop",
+      "name": "measuring-runs-stop",
+      "section": "4.22",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/measuring-runs-stop.request.json",
+      "response": "api/measuring-runs-stop.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2852"
+    },
+    {
       "method": "POST",
       "path": "/v1/orgs/{org}/milestones",
       "name": "milestones-post",

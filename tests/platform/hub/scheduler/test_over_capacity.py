@@ -48,7 +48,7 @@ def reported(**changes: Any) -> Reported:
 
 
 def roomy(cpu_use_pct: int = 38) -> Reported:
-    """A large device with room: 36 cores at 38 % (or `cpu_use_pct`), RAM free, free slots."""
+    """A large device with room: 36 cores at 38 % (or `cpu_use_pct`) and RAM free."""
     return reported(
         vm_memory_budget_mib=516096,
         vm_memory_used_mib=200000,
@@ -81,13 +81,13 @@ def test_the_loaded_small_device_loses_to_the_large_one_at_38_percent() -> None:
     small = device(SMALL, reported(), vm=True)
     assert small.load is not None
     assert small.load.score == 99  # the larger of 95 % CPU and 99 % RAM
-    assert small.fit().level == 1  # it has room: the workgroup's running VM is there
+    assert small.fit().level == 1  # the estimate of its running VM
     decision = chosen(small, device(LARGE, roomy()))
     assert decision.device_id == LARGE  # a new VM there, although the running VM is on the small device
-    # the small device has no free slot and no free RAM: strained while the large one has room (ADR-910)
+    # the small device has no free RAM: strained while the large one has room (ADR-910)
     assert decision.detail == (
         f"score=38 new_vm=yes pinned=no candidates={LARGE}:38"
-        f" occupied={LARGE}:0/1 not_eligible={SMALL}:strained(slots+memory)"
+        f" occupied={LARGE}:0/1 not_eligible={SMALL}:strained(memory)"
     )
 
 
@@ -101,7 +101,7 @@ def test_between_36_and_38_percent_the_lower_one_wins() -> None:
 
 
 def with_room(**changes: Any) -> Reported:
-    """The small device with a free slot and free RAM: not strained, so only its score orders it."""
+    """The small device with free RAM: not strained, so only its score orders it."""
     room: dict[str, Any] = {
         "vm_slots_free": 1,
         "vm_memory_used_mib": 8192,
@@ -123,7 +123,7 @@ def test_the_ram_alone_loads_a_device_as_much_as_the_cpu() -> None:
 
 
 def test_a_device_without_room_for_the_work_is_passed_over_whatever_its_score() -> None:
-    """A device whose warning is on (no free memory for a new VM) has room for the session - its running VM - and the
+    """A device whose warning is on (no free memory for a new VM) asks for no RAM here and has the
     lowest score, but its work VMs would wait: while another device has room it takes no session (ADR-910). Before,
     the warning ordered nothing and the small device took it."""
     small = device(SMALL, reported(cpu_use_pct=10, memory_use_pct=20), vm=True)
@@ -147,7 +147,7 @@ def test_there_is_no_last_resort() -> None:
     the only one: the session waits for the next report."""
     refused = device(SMALL, reported(), vm=True, refused=True)
     assert choose([refused], now=NOW) == NoPlacement("capacity_exhausted")
-    without_room = device(SMALL, reported())
+    without_room = device(SMALL, reported(), session_memory_mib=8192)
     assert without_room.fit().level == 0
     assert choose([without_room], now=NOW) == NoPlacement("capacity_exhausted")
     # with another eligible device the session goes there, whatever its score

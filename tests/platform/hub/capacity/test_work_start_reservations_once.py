@@ -152,11 +152,17 @@ def test_a_work_vm_placed_anywhere_reads_the_reservations_once(scene: Moves, rea
     _once(reads)
 
 
-ONE_START = {**ROOM, disk.CONTAINER_FREE: 20 * GIB, disk.CONTAINER_GROWTH: 0, disk.RECLAIM: 0, disk.MAX: 188 * GIB}
-"""Measured disk for one work VM of one core (15 GiB on M6), not for two. The measured figures (DISK-MEASURED.md) are
-what the reservations are judged against and what lets a device hold several grants (`starts.several`, ML-15): with the
-class figures of WORK-DISK.md alone the hub reserves nothing, and the second start waited `busy` behind the device's one
-grant instead of `disk` - the failure of this test on develop 7fdb2387."""
+ONE_START = {
+    **ROOM,
+    disk.CONTAINER_FREE: diskroom.reserve_mib() + 20 * GIB,
+    disk.CONTAINER_GROWTH: 0,
+    disk.RECLAIM: 0,
+    disk.MAX: 188 * GIB,
+}
+"""Measured disk above the reserve for one work VM of one core (15 GiB on M6), not for two. The measured figures
+(DISK-MEASURED.md) are what the reservations are judged against and what lets a device hold several grants
+(`starts.several`, ML-15): with the class figures of WORK-DISK.md alone the hub reserves nothing, and the second start
+waited `busy` behind the device's one grant instead of `disk` - the failure of this test on develop 7fdb2387."""
 
 
 def test_two_starts_judged_at_once_on_a_disk_for_one_give_one_grant(scene: Moves, reads: list[list[str]]) -> None:

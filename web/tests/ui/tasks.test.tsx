@@ -1306,7 +1306,12 @@ describe('task page', () => {
     expect(placement).toHaveTextContent('On Device without a name · vm-1a2b3c4d');
     act(() => putSession(t.store, sessionRow(t, { state: 'working', vm_id: null }) as never, [], 0));
     expect(screen.getByTestId('task.placement')).toHaveAttribute('data-vm', '');
-    act(() => putSession(t.store, sessionRow(t, { state: 'requested', device_id: null }) as never, [], 0));
+    // a session never loses its device (`staleSession`, ADR-2431): only a new main session waits without one
+    const next = '0190f000-0000-7000-8000-0000000000a2';
+    act(() => {
+      putSession(t.store, sessionRow(t, { session_id: next, state: 'requested', device_id: null }) as never, [], 0);
+      putTasks(t.store, [{ ...row, main_session_id: next } as TaskRow]);
+    });
     expect(screen.queryByTestId('task.placement')).toBeNull();
   });
 
