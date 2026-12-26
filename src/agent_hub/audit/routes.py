@@ -102,7 +102,13 @@ async def get_audit_verify(context: Context, principal: CurrentPrincipal, org: s
 
 
 def _account(
-    context: HubContext, user: UUID, before: str | None, limit: int, window: query.Window, credential: UUID | None
+    context: HubContext,
+    user: UUID,
+    *,
+    window: query.Window,
+    credential: UUID | None,
+    before: str | None,
+    limit: int,
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
         return query.list_account_audit(
@@ -126,4 +132,6 @@ async def get_account_audit(
     window = query.parse_window(start, end)
     record = query.parse_credential(credential)
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_account, context, user, before, count, window, record)
+    return await asyncio.to_thread(
+        functools.partial(_account, context, user, window=window, credential=record, before=before, limit=count)
+    )

@@ -2500,3 +2500,9 @@ persons.
 - Step: next:mode_needs_instruction
   - Way without a person: `task mode on --task --mode` (the agent of an account outside a platform session, also of an account of an agent alone; a session switches a mode on with the operation task.mode and a quote of the instruction it was given, ADR-098 §3)
   - Kind: built
+- Step: next:mission_base_stale
+  - Way without a person: `mission show --doc`, then `mission set --doc --base-version` (the agent reads the version another orchestrator or the user stored meanwhile and writes on it)
+  - Kind: built
+- Step: next:orchestrator_only
+  - Way without a person: `mission show`, `mission set` (a local agent of the user and the user's hosted orchestrator read and write the shared mission by themselves; the agent of a task's session works on its instruction and needs none of it)
+  - Kind: built

@@ -125,7 +125,7 @@ def test_another_user_finds_only_the_own_mission(desk: Desk) -> None:
         assert other.browser.delete(f"/v1/me/credentials/{MISSION}").json() == {"error": "not_found"}
         assert _listed(other) == []
         # a record of the writer is no record of the caller
-        assert desk.put(other, record, 0).json()["error"] == "header_invalid"
+        assert desk.put(other, record, 0).json()["error"] == "signature_invalid"
     own = desk.record(stranger, MISSION)
     assert desk.put(stranger, own, 0).status_code == 200
     assert writer.browser.get(f"/v1/me/credentials/{MISSION}").json() == {"record": record}
@@ -217,7 +217,7 @@ def test_the_audit_lists_who_wrote_which_version(desk: Desk) -> None:
     assert desk.put(acting, desk.record(writer, MISSION, version=2, record_id=record_id), 1).status_code == 200
     path = "/v1/me/audit"
     found = acting.browser.get(path, params={"credential": record_id}).json()
-    assert [(row["detail"]["version"], row["agent_id"]) for row in found["rows"]] == [
+    assert [(row["detail"]["version"], row.get("agent_id")) for row in found["rows"]] == [
         (2, str(agent.agent_id)),
         (1, None),
     ]

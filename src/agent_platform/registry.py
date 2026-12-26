@@ -164,6 +164,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     modes.register,
     monitors.register,
     rules.register,
+    mission.register,
     orgskills.register,
     customfields.register,
     labels.register,

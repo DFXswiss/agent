@@ -49,7 +49,10 @@ export const isInstructionsBody = (value: unknown): boolean =>
   value.instructions.length <= MAX_INSTRUCTIONS &&
   value.instructions.every(
     (item) =>
-      isRecord(item) && hasOnly(item, ['text', 'date']) && isText(item.text, INSTRUCTION_MAX_CHARS) && isDate(item.date),
+      isRecord(item) &&
+      hasOnly(item, ['text', 'date']) &&
+      isText(item.text, INSTRUCTION_MAX_CHARS) &&
+      isDate(item.date),
   );
 
 /** The number of entries of a checked `repositories` or `instructions` body. */

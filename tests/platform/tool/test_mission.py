@@ -17,8 +17,8 @@ import pytest
 
 from agent_platform import connector, credentials, mission, relay
 from agent_platform.resign import REPAIR, Resigner
-from agent_runner.crypto.credential import open_credential
-from agent_runner.crypto.encoding import parse_json
+from agent_runner.crypto.credential import open_credential, seal_credential
+from agent_runner.crypto.encoding import body_json, parse_json
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
@@ -134,9 +134,7 @@ def meanwhile(hub: HubFake, user: User, name: str, content: Any) -> None:
             for field in ("salt", "nonce"):
                 header.pop(field)
             body_of = {mission.DOCUMENTS[name].field: content}
-            sealed = credentials.seal_credential(
-                user.cred_keys[1], header, credentials.body_json(body_of), user.identity.sig
-            )
+            sealed = seal_credential(user.cred_keys[1], header, body_json(body_of), user.identity.sig)
             hub.credentials[(user.id, kind)] = {"record": sealed, "version": header["version"]}
         return write(request, body, kind)
 

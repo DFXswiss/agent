@@ -372,12 +372,15 @@ def test_a_malformed_credential_is_refused(watch: Watch, text: str) -> None:
 
 def test_the_versions_of_a_credential_have_their_index(watch: Watch, owner: psycopg.Connection[Any]) -> None:
     """A page is a range of `audit_account_credential` in its order, also when the account has many newer rows: no sort
-    and no filter over the rows of the account."""
+    and no filter over the rows of the account. On this small table a bitmap scan of the same index and a sort of the
+    record's own rows is as cheap, so it is off."""
     record = new_id()
     for number in range(1, 200):
         version(watch, watch.admin, record if number < 60 else new_id(), number)
     owner.execute("ANALYZE hub.audit")
     with watch.hub.pool.connection() as connection, connection.transaction():
+        for setting in ("enable_seqscan", "enable_bitmapscan"):
+            connection.execute(f"SET LOCAL {setting} = off")
         found = "\n".join(
             str(line[0])
             for line in connection.execute(

@@ -27,8 +27,9 @@ device.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib import resources
@@ -49,6 +50,7 @@ MAX_BODY_BYTES = 65520
 authentication tag."""
 HISTORY_PAGE = 50
 ACTION = "credential.put"
+ORCHESTRATOR_ONLY = "orchestrator_only"
 
 
 @dataclass(frozen=True)
@@ -78,12 +80,12 @@ def _default(name: str) -> Any:
     return "" if name == "state" else []
 
 
-def _header(record: dict[str, Any] | None) -> dict[str, Any]:
-    header = record.get("header") if record is not None else None
+def _header(record: object) -> dict[str, Any]:
+    header = record.get("header") if isinstance(record, dict) else None
     return header if isinstance(header, dict) else {}
 
 
-def _version(record: dict[str, Any] | None) -> int:
+def _version(record: object) -> int:
     """The version of the stored record, 0 without one."""
     version = _header(record).get("version", 0)
     return version if isinstance(version, int) else 0
@@ -161,7 +163,7 @@ def replace(account: Account, name: str, raw: str, base: int | None) -> dict[str
     body = {document.field: parse_content(name, raw)}
     _check(document.kind, body)
 
-    def guard(_body: object, record: dict[str, Any] | None, _stored: object) -> None:
+    def guard(_body: object, record: object, _stored: object) -> None:
         present = _version(record)
         if base is None and present:
             raise _invalid("mission_base_missing", doc=name, version=present)
@@ -177,7 +179,7 @@ def change(account: Account, name: str, edit: Callable[[list[Any]], list[Any]]) 
     document = DOCUMENTS[name]
     body: dict[str, Any] = {}
 
-    def guard(_body: object, record: dict[str, Any] | None, stored: dict[str, Any] | None) -> dict[str, Any] | None:
+    def guard(_body: object, record: object, stored: Mapping[str, Any] | None) -> dict[str, Any] | None:
         if record is not None and (stored is None or not valid_body(document.kind, stored)):
             raise unverified("record_unreadable")
         before = [] if stored is None else stored[document.field]
@@ -263,27 +265,52 @@ def _content(args: argparse.Namespace, context: Context) -> str:
         raise _invalid("mission_file") from None
 
 
+Work = Callable[[Account, argparse.Namespace, Context], dict[str, Any]]
+
+
+def _told(work: Work) -> Work:
+    """`work`, whose refusal for the session of a task names its reason, so the answer's `next` says whose the mission
+    is."""
+
+    @functools.wraps(work)
+    def run(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+        try:
+            return work(account, args, context)
+        except PlatformError as error:
+            if error.fields.get("hub_error") == "forbidden" and error.detail.get("reason") == ORCHESTRATOR_ONLY:
+                error.fields["reason"] = ORCHESTRATOR_ONLY
+            raise
+
+    return run
+
+
+@_told
 def _show(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     return show(account, args.doc)
 
 
+@_told
 def _set(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     return replace(account, args.doc, _content(args, context), args.base_version)
 
 
+@_told
 def _add_repositories(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     return add_repositories(account, args.repo)
 
 
+@_told
 def _remove_repositories(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     return remove_repositories(account, args.repo)
 
 
+@_told
 def _add_instruction(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     text = context.read_stdin() if args.text == "-" else args.text
     return add_instruction(account, text, args.date)
 
 
+@_told
 def _history(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     return history(account, args.doc, args.before)
 

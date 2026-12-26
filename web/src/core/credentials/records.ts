@@ -46,13 +46,7 @@ import { type RequestsContext, RequestError } from '../requests/client';
 import { type CredentialEntry, setCredentials } from '../store/slices/credentials';
 import { logsIncomplete } from '../store/slices/orgs';
 import type { Store } from '../store/store';
-import {
-  isInstructionsBody,
-  isMissionBody,
-  isRepositoriesBody,
-  isStateBody,
-  missionEntries,
-} from './mission-body';
+import { isInstructionsBody, isMissionBody, isRepositoriesBody, isStateBody, missionEntries } from './mission-body';
 import { isTelegramBotBody } from './telegram-body';
 
 export type CredentialKind =
