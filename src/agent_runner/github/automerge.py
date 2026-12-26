@@ -684,8 +684,9 @@ NOT_ADMIN = "not_admin"
 NOT_ADMIN_TEXT = (
     "Pull request {repo}#{number} is finished at head {head}, and nothing else holds it, but it comes from no admin of"
     " the organization: the hub neither takes it out of draft nor merges it by itself (ADR-695, owner decision of"
-    " 2026-12-26). If it is still a draft, mark it ready yourself (github.update_pull_request with draft false). Then name"
-    " its merge in your last answer as open for a person: a person who may merge does it, or an admin sets a merge order."
+    " 2026-12-26). If it is still a draft, mark it ready yourself (github.update_pull_request with draft false). Then"
+    " name its merge in your last answer as open for a person: a person who may merge does it, or an admin sets a merge"
+    " order."
 )
 """The `waiting` notice of a finished pull request of no admin: nothing of it is to be fixed."""
 NOT_READY_TEXTS: Mapping[str, str] = {

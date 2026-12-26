@@ -1,5 +1,5 @@
-"""The hub merges every finished pull request of an admin by itself (switch `hub_self_merge`; KONZEPT E-60, supplement of
-2026-12-24; docs/pull-request-lifecycle.md, "The hub merges by itself").
+"""The hub merges every finished pull request of an admin by itself (switch `hub_self_merge`; KONZEPT E-60, supplement
+of 2026-12-24; docs/pull-request-lifecycle.md, "The hub merges by itself").
 
 While the switch is on:
 

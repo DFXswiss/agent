@@ -42,8 +42,9 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   else holds it (`conditions.author_alone`).
 - **Every finished pull request** (switch `hub_self_merge`, `agent_hub.automerge.selfmerge`): while it is on no link
   needs a class (`Conditions.self_merge`), the class stays in the audit as information, and a draft is marked ready at
-  once, also while a session still works; the hub's own pass keeps that Ready as well (`agent_hub.automerge.hubdecide`). Where Review 2 follows the merge (`selfmerge.review2_after`,
-  `_of_pull`), a clean Review 1 and the green checks are enough.
+  once, also while a session still works; the hub's own pass keeps that Ready as well (`agent_hub.automerge.hubdecide`).
+  Where Review 2 follows the merge (`selfmerge.review2_after`, `_of_pull`), a clean Review 1 and the green checks are
+  enough.
 - **Finished** (owner decision of 2026-12-14): every assignment carries `finished` true, and the hub's own facts
   (`hubfacts.build`, ADR-1316 P5) carry the facts of the owner's rule besides those of ADR-695 section 10:
   `head_release`, `review1`, `guard_source`, `migration_files`, `wording`, `merge_methods`, `light_missing` and
@@ -311,8 +312,8 @@ TOLD = (
 )
 """The waiting reasons of a head with clean reviews the task is told of (module docstring, "Told"): what holds a
 finished pull request until a person or the session acts. `guard`, `checks` and `migrations` only for a state that
-is `failure` (a missing, pending or running one is waited for, `_told`), `not_admin` only once nothing else holds the head
-(`_to_tell`)."""
+is `failure` (a missing, pending or running one is waited for, `_told`), `not_admin` only once nothing else holds the
+head (`_to_tell`)."""
 AUDIT_RELEASE, AUDIT_SETTING, AUDIT = "workgroup.auto_merge", "pr.auto_merge_setting", "pr.auto_merge"
 FACT_FLAGS = (
     "open",
@@ -979,9 +980,7 @@ def _told(reason: str | None, facts: Facts | None, given: Conditions | None = No
     return reason not in states or states[reason] == "failure"
 
 
-def _to_tell(
-    missing: str, beside: str | None, facts: Facts, given: Conditions, now: datetime
-) -> str | None:
+def _to_tell(missing: str, beside: str | None, facts: Facts, given: Conditions, now: datetime) -> str | None:
     """The reason the task is told of (`_told`), None for none: what the head misses besides `not_admin` (`beside`)
     first, since its task can act on it; `not_admin` itself once nothing else holds the head (`author_alone`)."""
     if _told(beside, facts, given):
@@ -1628,9 +1627,8 @@ def _stopped(
 SETTLED: dict[Key, tuple[Any, ...]] = {}
 """The links of this process whose last decision was a wait of `HAND_OVER` (`_settle`), with what that decision rested
 on: the state row's `updated_at` and reason, the build time of the kept facts, the head, the person's merge order,
-whether the link is decided by its class, the two holds of `agent_hub.automerge.holds` and whether the pull request comes
-from an admin. Memory only, no statement
-(ADR-1191); a miss decides the link in full."""
+whether the link is decided by its class, the two holds of `agent_hub.automerge.holds` and whether the pull request
+comes from an admin. Memory only, no statement (ADR-1191); a miss decides the link in full."""
 SETTLED_MAX = 20_000
 """The memory bound of the hub process for the remembered waits of `_settled` (`tests/platform/fixed_limits.json`:
 `rate`, the protection of one process): at the bound the memory is emptied, and its links are decided in full again at

@@ -150,9 +150,10 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
 - The hub builds the class of every candidate's head itself (ADR-1316 P5, ADR-1276 addendum of 2026-12-16), also for a pull request set `on` or of a task with the mode; the device reads no class any more.
 - The hub neither marks a draft in no class ready nor starts its light checks (`not_eligible` comes before both): the authoring session marks it ready itself once both reviews name its head (ADR-1905).
   Its light checks start with the label `ci` after the Review 1 comment or by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`), and the session asks the hub to merge it (`github.merge`) under its task owner's merge grant.
-- While the hub's switch `hub_self_merge` is on, no head waits `not_eligible`: the class is information only, and the hub takes a finished draft nobody works on out of draft itself (`docs/pull-request-lifecycle.md`, "The hub merges by itself").
-  A finished draft that stays a draft then has a session still at work, a prompt not delivered yet, `off`, or a person's draft hold.
-  Into `develop` of DFXswiss/agent a clean Review 1 and green checks are enough and a session at work holds nothing: Review 2 follows the merge (ADR-1153, amendment of 2026-12-24).
+- The hub merges by itself, and takes out of draft for that, only a pull request that a task of an admin of the organization created (the owner's decision of 2026-12-26, ADR-695, addendum of that day); every other one waits `not_admin` for a person.
+- While the hub's switch `hub_self_merge` is on, no head waits `not_eligible`: the class is information only, and the hub takes an admin's finished draft out of draft itself (`docs/pull-request-lifecycle.md`, "The hub merges by itself").
+  An admin's finished draft that stays a draft then has `off`, a person's draft hold or another reason its page names; a session still at work holds nothing.
+  Into `develop` of DFXswiss/agent a clean Review 1 and green checks are enough: Review 2 follows the merge (ADR-1153, amendment of 2026-12-24).
   Marking it ready needs the organization's coordinator-role writer (`ready_writer_unavailable` below); without one every finished draft stays a draft.
 - Before the switch `hub_self_merge` goes on, the evidence report of DFXswiss/agent#2556 (`agent-hub evaluation self-merge --days 3`, hub environment, read only) prints from the stored decisions which heads the hub would have merged by itself and what happened to them; it exits 1 when one of them has an open merge blocker.
   Where Review 2 follows the merge, a missing Review 2 holds no head back in this report, and its merge blockers are counted apart as `review2_blockers`, without the exit code 1.
@@ -319,6 +320,9 @@ every pull request a person set `off`.
     this code (`automerge.store._ready_failed`), without a device's report and only while the head still meets the
     conditions of the Ready (`conditions.ready_wanted`)
   - Remedy: nothing to do; the same bound of three per head holds
+- Shown: `not_admin`
+  - Meaning: no task of an admin of the organization created the pull request, or the hub knows no task that created it, so the hub neither merges it nor takes it out of draft by itself (ADR-695, addendum of 2026-12-26)
+  - Remedy: a person with a merge grant asks for the merge (`agent-platform pr merge`), or an admin sets a merge order (`agent-platform wg merge-orders`); the setting `on` and the mode change nothing
 - Shown: `waits_for`
   - Meaning: the pull request carries a label `waits-for:<login>`, so the hub neither sets it Ready nor merges it (ADR-695, addendum of 2026-12-25)
   - Remedy: the person the label names gives what it waits for and removes the label; the hold ends with the reader's next read

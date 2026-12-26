@@ -8,12 +8,12 @@ only that of an admin of the organization.
   nothing, and neither does its title: everyone can write a prefix of somebody's task into a title.
 - **The role** is the hub's verified membership (`hub.org_member`) at the time of the statement that decides, so a role
   that was given or taken counts with the next decision.
-- **In doubt** it is no admin's: without a creation the hub knows - a person or a bot opened the pull request on GitHub -
-  and with several creations of which one is not an admin's. The author GitHub shows says nothing to the hub: it is the
-  shared account or the App, and the hub never sees which login belongs to a person (`agent_hub.github.identities`).
+- **In doubt** it is no admin's: without a creation the hub knows - a person or a bot opened the pull request on GitHub
+  - and with several creations of which one is not an admin's. The author GitHub shows says nothing to the hub: it is
+  the shared account or the App, and the hub never sees which login belongs to a person (`agent_hub.github.identities`).
 
-Such a pull request is not merged and not taken out of draft by the hub itself (`conditions.NOT_ADMIN`); an admin's merge
-order (`agent_hub.automerge.orders`) or a person's own request still merges it.
+Such a pull request is not merged and not taken out of draft by the hub itself (`conditions.NOT_ADMIN`); an admin's
+merge order (`agent_hub.automerge.orders`) or a person's own request still merges it.
 """
 
 from __future__ import annotations
@@ -38,5 +38,5 @@ OUTSIDE: LiteralString = (
     " ON by.wg_id = ln.wg_id AND by.epoch = ln.epoch AND by.tag = ln.tag"
     " WHERE ln.repo = p.repo AND ln.number = p.number AND ln.org_id = p.org_id AND by.role = 'created')"
 )
-"""The same of a pull request outside the core repositories (`p` its row of `hub.pull_record_pull`), through the names of
-its links (`pr_link_pull_number`) and their involvement rows (`pr_involvement_pull`)."""
+"""The same of a pull request outside the core repositories (`p` its row of `hub.pull_record_pull`), through the names
+of its links (`pr_link_pull_number`) and their involvement rows (`pr_involvement_pull`)."""

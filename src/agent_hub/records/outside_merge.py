@@ -54,9 +54,9 @@ the one merge executor carries it out.
    on (`access`). A request into `main` of `dfxswiss/agent` is refused by `requests._insert` in any case.
 
 **Whose pull request** (the owner's decision of 2026-12-26, `agent_hub.automerge.admins`): the hub asks for the merge
-only of a pull request an admin's task created (`admins.OUTSIDE`); every other one is kept `held:not_admin` for a person,
-since no merge order reaches outside the core repositories. Such a pull request leaves draft only by the Ready check H3e
-on a session's request (`agent_hub.records.outside_ready`), never by the hub's own decision.
+only of a pull request an admin's task created (`admins.OUTSIDE`); every other one is kept `held:not_admin` for a
+person, since no merge order reaches outside the core repositories. Such a pull request leaves draft only by the Ready
+check H3e on a session's request (`agent_hub.records.outside_ready`), never by the hub's own decision.
 
 Until #2550 is on the base branch, `conditions()` finds neither `agent_hub.automerge.selfmerge` nor
 `Conditions.self_merge` and answers the conditions without it (`SELF_MERGE`); the to-do of #2558 replaces that with the

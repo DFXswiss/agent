@@ -267,7 +267,7 @@ def _explain(view: View, step: routes.Step, assessment: Assessment | None) -> st
         (assessment.light not in {"passed", "not_required"}, f"light_{assessment.light}"),
         (assessment.review2 != "clean" and not assessment.review2_after, f"review2_{assessment.review2}"),
         (assessment.waits is not None, str(assessment.waits)),
-        # the hub neither sets the Ready nor merges the pull request of no admin by itself; a release says its own reason
+        # the hub neither readies nor merges the pull request of no admin by itself; a release says its own reason
         (step.kind != "release" and assessment.explanation == NOT_ADMIN, NOT_ADMIN),
         (view.draft, "ready_allowed" if assessment.ready_allowed else "ready_refused"),
         (step.kind == "release", "release_needs_person"),

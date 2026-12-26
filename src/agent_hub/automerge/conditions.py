@@ -10,12 +10,12 @@ It fails closed: a value it does not know never passes. Every flag must be exact
 state exactly one of the passing words; anything else - an unknown word, a missing fact, a count of the wrong type - is
 the condition's reason.
 
-- `not_admin` (`agent_hub.automerge.admins`, the owner's decision of 2026-12-26): the pull request comes from no admin of
-  the organization (`from_admin` not exactly `True`), so the hub neither merges it nor takes it out of draft by itself,
-  whatever its setting, its task's mode or its class say. An admin's merge order lifts it, and a person's own request
-  never asks it (`agent_hub.mergepolicy.engine`). It comes first of the conditions on the facts, so everybody sees at
-  once that a person merges it; what else the head misses (`beside_author`) still decides the start of its light checks
-  and what its task is told.
+- `not_admin` (`agent_hub.automerge.admins`, the owner's decision of 2026-12-26): the pull request comes from no admin
+  of the organization (`from_admin` not exactly `True`), so the hub neither merges it nor takes it out of draft by
+  itself, whatever its setting, its task's mode or its class say. An admin's merge order lifts it, and a person's own
+  request never asks it (`agent_hub.mergepolicy.engine`). It comes first of the conditions on the facts, so everybody
+  sees at once that a person merges it; what else the head misses (`beside_author`) still decides the start of its light
+  checks and what its task is told.
 - `waits_for`, `earlier_open` (`agent_hub.automerge.holds`): the pull request carries a label `waits-for:<login>`, or
   its line `Merge order` names an earlier pull request that is still open. They come before `draft`, so a held draft
   shows what it waits for, and hold Ready as well as the merge, whoever asked for it (`ready_wanted`,
@@ -69,15 +69,16 @@ never merge shows why at once (`class_reason`, with the reason of a declared cla
 
 A **merge order** (ADR-1433, `agent_hub.automerge.orders`) is the exception: a person's central order to merge every
 pull request of a person in a repository into an allowed base. A link it covers (`Conditions.merge_order`) needs no
-admin behind it (`not_admin`), since an admin set the order, and no class - in the owner's words of 2026-12-16, "der hub hat keine inteligenz, der kann nicht die art von einem pr
-erkennen" - and merges once every mechanical condition after `not_eligible` holds: both reviews clean at the head, the
-checks green, no conflict, no protected path, no release, no draft, not set off.
+admin behind it (`not_admin`), since an admin set the order, and no class - in the owner's words of 2026-12-16, "der hub
+hat keine inteligenz, der kann nicht die art von einem pr erkennen" - and merges once every mechanical condition after
+`not_eligible` holds: both reviews clean at the head, the checks green, no conflict, no protected path, no release, no
+draft, not set off.
 
 With the switch `hub_self_merge` (`agent_hub.automerge.selfmerge`) no head needs a class (`Conditions.self_merge`): the
-hub merges every finished pull request of an admin into an allowed base once every condition after `not_eligible` holds, as under a
-merge order; the class stays recorded information. In a repository and base of `selfmerge.REVIEW2_AFTER` Review 2 then
-follows the merge (`Conditions.review2_after`): Review 1 and the checks decide, and a draft leaves draft only once its
-checks passed (`ready_wanted`), since nothing but them is left to wait for.
+hub merges every finished pull request of an admin into an allowed base once every condition after `not_eligible` holds,
+as under a merge order; the class stays recorded information. In a repository and base of `selfmerge.REVIEW2_AFTER`
+Review 2 then follows the merge (`Conditions.review2_after`): Review 1 and the checks decide, and a draft leaves draft
+only once its checks passed (`ready_wanted`), since nothing but them is left to wait for.
 
 `dispatch_wanted` is the hub's decision to have the light checks of ADR-902 started for a head that has none: the
 first missing condition is `guard`, `review2` or `checks` (`DISPATCH_AFTER`), Review 1 of the head is clean, no check
@@ -389,9 +390,9 @@ def beside_author(facts: Facts, conditions: Conditions, now: datetime, missing: 
 
 DISPATCH_AFTER = ("guard", "review2", "checks")
 """The first missing conditions under which the light checks may be started (`dispatch_wanted`): every condition
-before them holds, but `not_admin` - the pull request is open, waits for nobody and for no earlier one (`waits`), is no draft, no fork,
-into an allowed base and not held as a draft. The
-gate's verdict (`guard`) stays red while a check the ruleset requires is missing, so it does not stop the start."""
+before them holds, but `not_admin` - the pull request is open, waits for nobody and for no earlier one (`waits`), is no
+draft, no fork, into an allowed base and not held as a draft. The gate's verdict (`guard`) stays red while a check the
+ruleset requires is missing, so it does not stop the start."""
 
 
 READY_WAITS = frozenset(

@@ -33,7 +33,16 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 
-from agent_hub.automerge.conditions import CHECKS, METHODS, NOT_ADMIN, Conditions, Facts, class_reason, classed, method_of
+from agent_hub.automerge.conditions import (
+    CHECKS,
+    METHODS,
+    NOT_ADMIN,
+    Conditions,
+    Facts,
+    class_reason,
+    classed,
+    method_of,
+)
 from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.mergepolicy import constraints
 from agent_hub.mergepolicy.assess import AUTHORIZING, MAIN_DIRECT_ORDER, RELEASE_ORDER, Inputs

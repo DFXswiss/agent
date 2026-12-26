@@ -63,6 +63,17 @@ def test_an_unread_timeline_is_no_hold_and_sends_nothing_back_to_draft() -> None
         assert (found.holds, found.merge_allowed) == ((), False)
 
 
+def test_a_members_head_is_neither_merged_nor_taken_out_of_draft_unattended() -> None:
+    """The owner's decision of 2026-12-26."""
+    found = facts.assessment_of(replace(CLASSED, from_admin=False), NOW)
+    assert (found.merge_allowed, found.ready_allowed, found.explanation) == (False, False, "not_admin")
+    draft = facts.assessment_of(replace(CLASSED, from_admin=False, draft=True), NOW)
+    assert (draft.merge_allowed, draft.ready_allowed) == (False, False)
+    # what its session does before that stays the hub's: the reviews and checks read as before
+    red = facts.assessment_of(replace(CLASSED, from_admin=False, checks="failure", red_checks=True), NOW)
+    assert (red.review1, red.review2, red.light) == ("clean", "clean", "failed")
+
+
 def test_a_head_in_no_class_is_not_merged_unattended() -> None:
     found = facts.assessment_of(replace(CLASSED, change_class="none"), NOW)
     assert (found.merge_allowed, found.explanation) == (False, "not_eligible")
