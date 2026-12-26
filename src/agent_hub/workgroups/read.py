@@ -49,9 +49,10 @@ capacity change between two pages and would make a ranked page skip or repeat de
 
 `org_devices` also takes the filter `retired` (`RETIRED`) and `candidates` the filter `search`, a part of the device ID
 (`device_search`), so a chooser asks for the few devices that match instead of reading every page. Every page of both
-names the `total` of the devices the filter leaves, the same on every page and counted in the statement of the rows up
-to `DEVICES_TOTAL_MAX`: a client shows the hub's figure and counts nothing (LISTS-ORG-DEVICES). The list without
-`before`/`limit` names none. The VMs of `org_devices` are read for the devices of the answer only.
+names the `total` of the devices the filter leaves, counted in the statement of the rows up to `DEVICES_TOTAL_MAX`: a
+client shows the hub's figure and counts nothing (LISTS-ORG-DEVICES). The total does not depend on the cursor, but may
+change between two requests. The list without `before`/`limit` names none. The VMs of `org_devices` are read for the
+devices of the answer only.
 """
 
 from __future__ import annotations

@@ -392,9 +392,29 @@ def test_org_devices_with_and_without_the_retired_ones(desk: Desk) -> None:
     assert found(retired="only", limit="10") == ({gone}, 1)
     assert found(limit="10") == ({kept, gone}, 2)
     assert (found(retired="none"), found(retired="only")) == (({kept}, None), ({gone}, None))
-    refused = admin.get(url, params={"retired": "all"}, extensions={"contract": False})
-    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
-    assert refused.json()["detail"] == {"pointers": ["/retired"]}
+    for bad in ("all", ""):
+        refused = admin.get(url, params={"retired": bad}, extensions={"contract": False})
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+        assert refused.json()["detail"] == {"pointers": ["/retired"]}
+
+
+@pytest.mark.parametrize(
+    ("params", "pointer"),
+    [
+        ({"before": ""}, "/before"),
+        ({"before": "x"}, "/before"),
+        ({"limit": ""}, None),
+        ({"limit": "0"}, None),
+        ({"limit": "201"}, None),
+        pytest.param({"limit": "1" * 4301}, "/limit", id="more digits than Python converts"),
+    ],
+)
+def test_a_malformed_page_of_a_device_list_is_refused(desk: Desk, params: dict[str, str], pointer: str | None) -> None:
+    for url in (f"/v1/orgs/{desk.org}/devices", f"/v1/workgroups/{desk.wg}/device-candidates"):
+        refused = desk.scene.admin.browser.get(url, params=params, extensions={"contract": False})
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+        if pointer is not None:
+            assert refused.json()["detail"] == {"pointers": [pointer]}
 
 
 def test_org_devices_name_the_live_vms_of_readable_workgroups(desk: Desk) -> None:

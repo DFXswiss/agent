@@ -89,6 +89,14 @@ def _org_devices(
         )
 
 
+def _limit(text: str | None) -> str | None:
+    """The `limit` of a page with its length bounded first: a text longer than the largest limit is `400
+    request_invalid` before `agent_hub.events.routes.parse_count` converts it, which fails on thousands of digits."""
+    if text is not None and len(text) > len(str(paging.LIST_MAX)):
+        raise HubError("request_invalid", detail={"pointers": ["/limit"]})
+    return text
+
+
 @router.get("/v1/workgroups/{wg}", auth="browser", right="wg:read", read_resource="workgroup")
 async def get_workgroup(context: Context, principal: CurrentPrincipal, wg: str) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
@@ -119,7 +127,7 @@ async def get_device_candidates(
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     wg_id = path_id(wg)
-    window = read.device_window(before, limit)
+    window = read.device_window(before, _limit(limit))
     return await asyncio.to_thread(_candidates, context, user, wg_id, window, read.device_search(search))
 
 
@@ -134,5 +142,5 @@ async def get_org_devices(
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     org_id = path_id(org)
-    window = read.device_window(before, limit)
+    window = read.device_window(before, _limit(limit))
     return await asyncio.to_thread(_org_devices, context, user, org_id, window, read.retired_filter(retired))

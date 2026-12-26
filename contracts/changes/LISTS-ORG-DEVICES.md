@@ -3,7 +3,8 @@
 Additive contract change (ADR-027 section 3) of two routes, so that a client shows a few devices with the hub's total instead of reading the whole list to count or to search it.
 
 - `api/org-devices.request.json`: optional `retired`, `none` for the devices no platform operator retired and `only` for the retired ones; without it the list holds both, as before.
-- `api/org-devices.response.json`: optional `total` on every page (a request with `before` or `limit`), the devices the filter leaves, the same on every page and counted in the statement of the rows.
+- `api/org-devices.response.json`: optional `total` on every page (a request with `before` or `limit`), the devices the filter leaves, counted in the statement of the rows.
+  It does not depend on the cursor, but may change between two requests.
   The hub counts at most 10001 devices, so 10001 means more than 10000 (`maximum` 10001).
 - `api/workgroup-device-candidates.request.json`: optional `search` (1 to 64 characters), the devices whose ID holds the text anywhere, capital and small letters alike.
   A device ID is no secret for the hub, so the hub searches: a chooser reads one page of matches and never the whole list.
