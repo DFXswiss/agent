@@ -70,10 +70,6 @@ class FakeWorkVms:
         self.calls.append("idle_pass")
         return []
 
-    async def space_pass(self) -> int:
-        self.calls.append("space_pass")
-        return 0
-
     async def give_back_pass(self) -> list[str]:
         self.calls.append("give_back_pass")
         return []
@@ -88,6 +84,10 @@ class FakeWorkVms:
 
     async def sweep(self) -> int:
         self.calls.append("sweep")
+        return 0
+
+    async def space_pass(self) -> int:
+        self.calls.append("space_pass")
         return 0
 
     async def pool_pass(self) -> int:

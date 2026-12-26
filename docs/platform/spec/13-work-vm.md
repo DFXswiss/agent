@@ -1186,7 +1186,7 @@ machine-id at first boot (cloud-init new instance-id).
   (`queued`, CAPACITY-STATE) - not the memory while the RAM itself is free.
   The queue orders nothing: a new session goes
   to the eligible device with the smallest occupancy, then the lowest load score (ADR-1452, ADR-819 §4).
-  But a device with VMs in its queue (`vms_queued`
+  But a device whose queue waits for RAM (`memory_queued_mib`
   above 0 or the reason `queued`) is *strained* and gets no new session while another eligible device is not strained
   (ADR-819 §5 point 8, ADR-910); the work of the tasks already on it stays there unless ADR-631 moves them.
 - Scale: one device holds as many work VMs as its measured room admits (ADR-364 and its addendum of 2026-12-15: the
