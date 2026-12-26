@@ -115,9 +115,9 @@ OTHER_BRACES = {
     "20261224120548_org_kas": "`POST /v1/orgs/{org}/kas/move`",
     # the list of a person's open deploy requests named in a comment (ADR-849 section 7, #2212)
     "20261221150000_deploy_attention": "`GET /v1/orgs/{org}/deploy-attention`",
-    # the route whose pages the two indexes serve, named in their comment (ADR-1191, #2704)
     # the list whose pages read the table, named in its comment (ADR-1191, #2843)
     "20261226171500_merge_obligation_open": "`GET /v1/workgroups/{wg}/pr-links?state=obligation`",
+    # the route whose pages the two indexes serve, named in their comment (ADR-1191, #2704)
     "20261224191918_event_kind_order": "`GET /v1/scopes/{scope_id}/events`",
     # the check of the waiting audit rows widened again for the routes of a sealed piece (ADR-1191, #2770)
     "20261225094600_audit_wait_pieces": "'/v1/device/contexts/{object}/chunks/{index}'",
