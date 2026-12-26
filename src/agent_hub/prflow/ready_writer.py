@@ -1,5 +1,5 @@
 """The Ready-only writer of the organization of the hub's installation (docs/platform/pull-request-records.md, "The hub
-acts outside the core repositories"; switch `pull_records_outside_hub`).
+acts outside the core repositories"; switch `pull_records_outside_hub`), and the registration of the hub's writers.
 
 `live.WRITER` holds no organization until the hub's start registers one. While the hub acts outside the core
 repositories (`outside_read.acting`), the start registers this writer for the organization of the one App of DFX Agent
@@ -12,7 +12,7 @@ gives `prflow.live` no other write. Each write goes through the provider's role 
 `pull.lifecycle` (`dfx_app.json`: `metadata` read, `contents` and `pull_requests` write, ADR-1759 section 7) and sends
 nothing but the GraphQL request of one of the two mutations the provider admits for it (`provider.MUTATIONS`). The node
 ID comes from the hub's own read (`hub.core_pull.node_id`, or the facts of `hub.pull_record_pull`), never from a read of
-its own (E-93): a write without it is refused `not_lifecycle`. A repository the installation does not reach as GitHub
+its own (E-93): a write without it is refused `no_node_id`. A repository the installation does not reach as GitHub
 last reported it (`Scope.reaches`) is refused `not_found` before the provider is asked; the provider refuses any
 repository outside the installation's account in any case. Which pull request may be written - the core repositories'
 reader row, or a row the hub keeps outside them - the caller decided before (`prflow.ready`,
@@ -23,14 +23,14 @@ The same registration makes the hub's own Ready of the core repositories writabl
 
 Which switches register the writer is the caller's predicate (`register`, keyword `wanted`, called with the hub's
 switches): None is `outside_read.acting`. The hub's start passes `wanted`: the hub acts outside the core repositories,
-or it merges every finished pull request by itself (switch `hub_self_merge`, `agent_hub.automerge.selfmerge`) and so
-takes finished drafts of the core repositories out of draft. Every other condition - the organization, the one App,
-`hub_pr_live` off and no writer that can write already in place - holds for every predicate.
+or it merges every finished pull request of an admin by itself (switch `hub_self_merge`,
+`agent_hub.automerge.selfmerge`) and so takes finished drafts of the core repositories out of draft. Every other
+condition - the organization, the one App and no writer that can write already in place - holds for every predicate.
 
-While the switch `hub_pr_live` is on, nothing is registered: `prflow.live` and the shadow job would then hand every
-other write of the organization (the status, the dispatch, the re-run, the cancel, the approval) to this writer, which
-refuses it, so those intents would end refused instead of waiting for a full writer (`prflow.dispatch`, module
-docstring). The full writer of `prflow.live` stays an operator's registration.
+While the switches `hub_pr_orchestration` and `hub_pr_live` are on, `register` puts the full writer
+(`agent_hub.prflow.full_writer`) in place of this one, whatever the predicate says: it writes Ready and its compensation
+as this one does, and every other write of `prflow.live`. An organization so never has two writers, and `unregister`
+removes whichever the start registered.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ from agent_hub import github_access
 from agent_hub.coordinator.writes import RATE_LIMITED
 from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import DfxAppError, DfxAppProvider
-from agent_hub.features import HUB_PR_LIVE, HUB_SELF_MERGE
+from agent_hub.features import HUB_PR_LIVE, HUB_PR_ORCHESTRATION, HUB_SELF_MERGE
 
 from . import live
 
@@ -61,6 +61,28 @@ REGISTERED: list[live.OrgWriters | None] = [None]
 def _code(code: str) -> str:
     """A refusal code in lower case, at most 40 characters of `[a-z0-9_]` (`live.WriteRefused`)."""
     return re.sub(r"[^a-z0-9_]", "_", code.lower())[:40] or "unknown"
+
+
+TRANSIENT = frozenset(
+    {
+        *("throttled", RATE_LIMITED, "timeout", "unreachable", "unavailable"),
+        *("invalid_answer", "binding_unavailable", "unverified"),
+    }
+)
+"""The provider's failures that pass by themselves; a refusal (a repository not selected, a missing permission) does
+not."""
+
+
+def refusal(error: DfxAppError, *, unsent: bool = False) -> live.WriteRefused:
+    """The provider's failure as a refusal of the write: GitHub's rate limit as its status, as every other answer of
+    GitHub, any other failure as its code. `limited`: a rate limit holds the next writes as well. `unsent`: nothing of
+    the request left the hub (`DfxAppError.unsent`; the argument for a failure before the client existed) and the
+    failure passes by itself, so the write may be planned again (`live._carried_out`)."""
+    nothing = (unsent or error.unsent) and error.code in TRANSIENT
+    limited = error.code in ("throttled", RATE_LIMITED)
+    answered = error.code == RATE_LIMITED and error.status is not None and not unsent
+    code = f"github_{error.status}" if answered else _code(error.code)
+    return live.WriteRefused(code, unsent=nothing, limited=limited)
 
 
 class ReadyWriter:
@@ -86,6 +108,11 @@ class ReadyWriter:
         """The Ready or the draft of `write` (module docstring); `live.WriteRefused` with a code when it cannot."""
         if write.kind not in KINDS:
             raise live.WriteRefused(READY_ONLY)
+        return live.GitHubWriter(_call(self._client(write, OPERATION)), {}).write(write)
+
+    def _client(self, write: live.Write, operation: str) -> Any:
+        """The provider's client of `operation` for the write's repository, once the organization and the scope allow
+        the write (module docstring)."""
         if write.org is None or str(write.org).lower() != self._org:
             raise live.WriteRefused(live.ORG_REFUSED)
         found = self._scope()
@@ -95,16 +122,14 @@ class ReadyWriter:
         if provider is None:
             raise live.WriteRefused(_code(shared.refusal()))
         try:
-            client = provider.role(ROLE).client(OPERATION, write.repo, tenant=self._org)
+            return provider.role(ROLE).client(operation, write.repo, tenant=self._org)
         except DfxAppError as error:
-            raise live.WriteRefused(_code(error.code)) from None
-        return live.GitHubWriter(_call(client), {}).write(write)
+            raise refusal(error, unsent=True) from None
 
 
 def _call(client: Any) -> live.Call:
     """The one call `live.GitHubWriter` makes for a Ready or a draft, through the provider's scoped client: only the
-    GraphQL request of the mutation (`not_lifecycle` for any other); GitHub's rate limit is its status, as every other
-    answer of GitHub, and any other failure of the provider its code."""
+    GraphQL request of the mutation (`not_lifecycle` for any other); a failure of the provider is its `refusal`."""
 
     def call(method: str, path: str, body: Mapping[str, Any] | None) -> tuple[int, Any]:
         if method != "POST" or path != "/graphql" or body is None:
@@ -112,9 +137,7 @@ def _call(client: Any) -> live.Call:
         try:
             answer = client.graphql(str(body.get("query")), body.get("variables"))
         except DfxAppError as error:
-            if error.code == RATE_LIMITED and error.status is not None:
-                return int(error.status), None
-            raise live.WriteRefused(_code(error.code)) from None
+            raise refusal(error) from None
         return int(answer.status), answer.data
 
     return call
@@ -128,20 +151,24 @@ def wanted(switches: Any) -> bool:
 
 
 def register(config: Any, *, wanted: Callable[[Any], bool] | None = None) -> bool:
-    """Register the writer of the installation's organization in `live.WRITER` at the hub's start while `wanted` holds
-    for the hub's switches and the one App of DFX Agent is configured (module docstring); whether it did. `wanted`
-    None is `outside_read.acting`, the hub acting outside the core repositories."""
+    """Register the writer of the installation's organization in `live.WRITER` at the hub's start while the one App of
+    DFX Agent is configured (module docstring): the full writer while `hub_pr_live` is on, else the Ready-only one while
+    `wanted` holds for the hub's switches; whether it did. `wanted` None is `outside_read.acting`, the hub acting
+    outside the core repositories."""
     from agent_hub.records import outside_read  # noqa: PLC0415 - the records area imports the operations
+
+    from .full_writer import FullWriter  # noqa: PLC0415 - `full_writer` imports this module
 
     org, switches = getattr(config, "core_repos_org", None), getattr(config, "features", None)
     holds = outside_read.acting if wanted is None else wanted
-    if org is None or getattr(config, "dfx_app", None) is None or switches is None or not holds(switches):
+    if org is None or getattr(config, "dfx_app", None) is None or switches is None:
         return False
-    if switches.enabled(HUB_PR_LIVE):
-        return False  # `prflow.live` would take every other write of the organization to this writer, which refuses it
+    full = switches.enabled(HUB_PR_LIVE) and switches.enabled(HUB_PR_ORCHESTRATION)
+    if not full and not holds(switches):
+        return False
     if live.WRITER[0].available():
         return False  # a writer something else put in place and that can write stays
-    writer = ReadyWriter(str(org), lambda: github_access.scope_for(config))
+    writer = (FullWriter if full else ReadyWriter)(str(org), lambda: github_access.scope_for(config))
     found = live.OrgWriters({UUID(str(org)): writer})
     live.WRITER[0] = found
     REGISTERED[0] = found

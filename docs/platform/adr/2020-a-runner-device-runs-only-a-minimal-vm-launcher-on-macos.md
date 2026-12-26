@@ -383,6 +383,7 @@ The owner may reverse each of them.
 - **O-2020-5 Stopped VMs** (2026-12-26).
   Question: section 1 point 5 wants an ended VM gone, but today an idle work VM is stopped and keeps its disk for up to a day, and a stopped session VM keeps it without a limit; may a stopped VM stay on the device at all?
   Recommendation: an idle work VM is deleted instead of stopped; a session VM is deleted once a session is shown to resume on a new VM from its checkpoint without loss, and stays until then.
+  Since #2959 the stopped work VM of a suspended session is deleted once nothing in it is unsaved; the question stays open for every other stopped VM.
 
 ### 10. What this decision corrects
 
