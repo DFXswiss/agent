@@ -31,9 +31,14 @@ pass at a time. A pass:
    holds due: a pull request in full (all pages of its comments and checks), written by
    `store.write_pull`; a repository or a branch by a reconciliation of the repository. GitHub's merge state
    `UNKNOWN` is read again after 2, 4, 8, 16 and 30 seconds and then every 30 seconds (reason `mergeable`);
+   After it the pass reads the lists of test runs and response times whose blob ID a reconciliation named as another
+   one than the hub holds (`agent_hub.pulls.lists`, ADR-2784): one query per repository for all of them, at most every
+   `LISTS_SECONDS`, also across a restart. A failure of that read is logged alone; the next reconciliation names the
+   files again, and until they are read the stored rows stay and `hub.core_list` says that a newer file waits;
 4. builds the facts of auto-merge of the due pull requests (`agent_hub.automerge.hubfacts.build_due`, ADR-1316 P5:
    after the reader wrote a pull request again, its head moved, or the build aged; up to `hubfacts.PER_PASS`, the
-   changes first, `hubfacts.CONCURRENT` at once), then the carry-over
+   changes first, `hubfacts.CONCURRENT` at once; the ones a merge waits for are built by the job `pulls.ready` beside
+   the pass, at once by their event, `agent_hub.pulls.ready`), then the carry-over
    of reviews of the tasks in the working mode `coordinator` (`agent_hub.coordinator.carry.judge_due`, ADR-1468) and
    the scope of their later Review 1 (`agent_hub.coordinator.scope.judge_due`, ADR-1476);
 5. sends the frame `pulls` (`{org_id}`, `frames.send`) to the readers of every organization whose stored answer
@@ -64,14 +69,14 @@ import asyncio
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
 from agent_hub.features import FINDING_CLASSES, RECORDS_DECIDE
-from agent_hub.pulls import core_repos, derive, frames, metrics, rules, store
+from agent_hub.pulls import core_repos, derive, frames, lists, metrics, rules, store, told
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.pulls.graphql import (
     GUARD_FILE,
@@ -82,6 +87,8 @@ from agent_hub.pulls.graphql import (
     Listed,
     Page,
     Pull,
+    lists_query,
+    parse_lists,
     parse_page,
     parse_pull,
     pull_of,
@@ -96,6 +103,8 @@ LOG = logging.getLogger("agent_hub.pulls")
 PASS_SECONDS = 1.0
 GUARD_SECONDS = 600.0
 """How often a reconciliation reads `.github/pr-guard.json` of the default branch (ADR-1137 section 5)."""
+LISTS_SECONDS = 300
+"""How often the content of a repository's lists is read at most (ADR-2784): 12 queries per hour and repository."""
 MERGEABLE_DELAYS = (2.0, 4.0, 8.0, 16.0, 30.0)
 """The waits before the merge state is read again while GitHub answers UNKNOWN; then every 30 seconds."""
 TAKE = 100
@@ -143,6 +152,8 @@ class Reader:
     guard_read: dict[UUID, float] = field(default_factory=dict)
     retries: dict[Key, int] = field(default_factory=dict)
     reconciling: dict[UUID, Reconciling] = field(default_factory=dict)
+    wanted_lists: dict[UUID, tuple[lists.Wanted, ...]] = field(default_factory=dict)
+    """The lists of each repository its newest reconciliation found changed and no pass has asked for yet."""
     was_held: bool = False
     loop: asyncio.AbstractEventLoop = field(default_factory=asyncio.new_event_loop)
     outside: GitHubApp | None = None
@@ -171,9 +182,9 @@ class Reader:
             if self.app is not None:
                 # what waits for its facts while the guard holds the builds: the gauges stay current and a wait the
                 # hold causes is logged as late too (`hubfacts.watch`, Review 2 of #2576)
-                hubfacts.watch(context, [repo.id for repo in repos if self._permitted(repo)])
+                hubfacts.watch(context, [repo.id for repo in repos if self.permitted(repo)])
             return changed
-        readable = [repo for repo in repos if self._permitted(repo)]
+        readable = [repo for repo in repos if self.permitted(repo)]
 
         try:
             # the facts of a pull request that may be finished first, before the reconciliation and the queued reads,
@@ -183,8 +194,9 @@ class Reader:
             # read the repositories again: a reconciliation of this pass may have written a repository's default
             # branch (its first read), and a pull request read below derives `counted` from it
             with transaction(context.pool) as connection:
-                readable = [repo for repo in store.listed(connection) if self._permitted(repo)]
+                readable = [repo for repo in store.listed(connection) if self.permitted(repo)]
             await self._read_queue(context, {repo.id: repo for repo in readable}, changed)
+            await self._read_lists(context, readable, changed)
             # the facts of auto-merge after the reader's own reads, on its loop and budget (ADR-1316 P5)
             await hubfacts.build_due(context, self.app, {repo.id: repo.org_id for repo in readable})
             # the carry-over of reviews in the working mode coordinator, on the same loop and budget (ADR-1468)
@@ -224,7 +236,7 @@ class Reader:
             self.outside.guard = self.app.guard
         return self.outside
 
-    def _permitted(self, repo: store.Repo) -> bool:
+    def permitted(self, repo: store.Repo) -> bool:
         """Whether the pass reads `repo`: it has a name and, with a scope, its organization's installation covers it
         (`scope`, ADR-1778)."""
         if repo.full_name is None:
@@ -321,6 +333,8 @@ class Reader:
         with transaction(context.pool) as connection:
             stored = store.stored_pulls(connection, repo, records=records)
         branches = {f"branch{index}": f"refs/heads/{branch}" for index, branch in enumerate(repo.branches)}
+        files = lists.specs(repo.full_name, repo.branches)
+        branches |= {f"list{index}": spec.expression for index, spec in enumerate(files)}
         seen: set[int] = set()
         queued: set[Key] = set()
         cursor: str | None = None
@@ -337,7 +351,7 @@ class Reader:
         while True:
             first = cursor is None
             answer = await self.app.graphql(
-                reconcile_query(len(repo.branches)),
+                reconcile_query(len(repo.branches), len(files)),
                 variables(
                     owner,
                     name,
@@ -352,7 +366,7 @@ class Reader:
             if error is not None:
                 with transaction(context.pool) as connection:
                     return store.set_read_error(connection, repo, error, now)
-            page = parse_page(answer, first=first, guard=guard and first, branches=repo.branches)
+            page = parse_page(answer, first=first, guard=guard and first, branches=repo.branches, lists=len(files))
             if first:
                 changed = self._write_first(context, repo, page, now) or changed
                 counting_base = derive.counting_base(repo.branches, page.default_branch)
@@ -391,7 +405,62 @@ class Reader:
             )
             for branch in page.branches:
                 changed = store.write_branch(connection, repo, branch, now) or changed
-        return changed
+            files = lists.specs(repo.full_name, repo.branches)
+            named = {files[index]: sha for index, sha in page.lists.items()}
+            seen, wanted = lists.see(connection, repo, files, named, now)
+        for file in files:
+            if file not in named:
+                LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
+        self.wanted_lists[repo.id] = wanted
+        return changed or seen
+
+    async def _read_lists(self, context: Any, repos: list[store.Repo], changed: set[UUID]) -> None:
+        """Read the changed lists of each repository `lists.reserve` lets the hub ask for, at most every `LISTS_SECONDS`
+        (module docstring, step 3). A hold ends the pass as for every read; any other failure touches neither the
+        repository's read state nor the mark of its reconciliation, which do not rest on the lists."""
+        for repo in repos:
+            wanted = self.wanted_lists.get(repo.id)
+            if not wanted:
+                continue
+            with transaction(context.pool) as connection:
+                if not lists.reserve(connection, repo, context.clock(), timedelta(seconds=LISTS_SECONDS)):
+                    continue
+            del self.wanted_lists[repo.id]
+            try:
+                if await self.read_lists(context, repo, wanted):
+                    changed.add(repo.org_id)
+            except GitHubAppError as error:
+                if error.code in HOLDING:
+                    raise Held from None
+                LOG.warning("pulls.read lists repo=%s failed: %s", repo.id, error.code)
+            except AnswerInvalid:
+                LOG.warning("pulls.read lists repo=%s failed: invalid_answer", repo.id)
+
+    async def read_lists(self, context: Any, repo: store.Repo, wanted: tuple[lists.Wanted, ...]) -> bool:
+        """Read the content of the files `wanted` with one query and write their rows; False when GitHub did not answer
+        the repository (its next reconciliation keeps that read error)."""
+        assert self.app is not None
+        owner, name = _owner_name(repo)
+        blobs = {f"list{index}": item.sha for index, item in enumerate(wanted)}
+        answer = await self.app.graphql(lists_query(len(wanted)), variables(owner, name, **blobs))
+        if repository_error(answer) is not None:
+            return False
+        for item, found in zip(wanted, parse_lists(answer, len(wanted)), strict=True):
+            if found is None:
+                LOG.warning("pulls.read lists repo=%s %s of %s: no blob", repo.id, item.spec.list, item.spec.branch)
+                continue
+            try:
+                if found.text is None or found.cut:
+                    raise lists.ListUnreadable("too_large" if found.cut else "unreadable")
+                rows = lists.parse(item.spec.list, found.text)
+            except lists.ListUnreadable as error:
+                LOG.warning("pulls.read lists repo=%s %s of %s: %s", repo.id, item.spec.list, item.spec.branch, error)
+                with transaction(context.pool) as connection:
+                    lists.refuse(connection, repo, item, error.code)
+                continue
+            with transaction(context.pool) as connection:
+                lists.write(connection, repo, item, rows, context.clock())
+        return True
 
     async def _read_queue(self, context: Any, repos: Mapping[UUID, store.Repo], changed: set[UUID]) -> None:
         """Read the due keys; a key not read because the pass ended (a hold, a failure) waits again with its
@@ -472,6 +541,8 @@ class Reader:
                 connection, repo, whole, context_of, cause="reconcile" if by_reconcile else "read", now=now
             )
         self._retry_mergeable(Key.pull(repo.id, number), written.pending)
+        if written.changed:  # what the read found and no delivery said, such as GitHub's late answer on a conflict
+            told.announce([(repo.id, number)])
         return written.changed
 
     def _retry_mergeable(self, key: Key, pending: bool) -> None:
@@ -555,6 +626,11 @@ def app_of(config: Any) -> GitHubApp | None:
     The hub never starts with both (no parallel credentials). Either is bound to the scope of the installation it reads
     with (`agent_hub.github_access.client_for`, ADR-1778): a read outside it is refused `not_found` before a token."""
     return github_access.client_for(config)
+
+
+def current() -> Reader | None:
+    """The reader of this hub process once its first pass made it (`reader_of`); None before."""
+    return _state["reader"]
 
 
 def reader_of(context: Any) -> Reader:

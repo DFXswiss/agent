@@ -79,6 +79,9 @@ BOUNDS: dict[str, str] = {
     # (`CHANGES_MAX`, `more`)
     "/v1/orgs/{org}/repo-watches": "capped:50",
     "/v1/orgs/{org}/repo-overview": "capped:1000",
+    # ADR-2852: a page of `agent_hub.measuring.read.PAGE` (10) runs with its `next_before`, and the measured ones of the
+    # listed core repositories (a closed list of the repository)
+    "/v1/orgs/{org}/measuring-runs": "capped:100",
     # ADR-1137 section 7: the listed core repositories of `core_repos.json` (a closed list of the document), at most
     # 1000 pull requests or changes per page (`agent_hub.pulls.read.PULLS_MAX`, `CHANGES_MAX`, `more`, `next`), one
     # pull request with the checks of one head and its review comments
@@ -94,6 +97,9 @@ BOUNDS: dict[str, str] = {
     "/v1/tasks/{task}/todos": "capped:50",
     # ADR-2778: a page of the open assignments of a repository's ignored entries (`tasks.repairs.PAGE`) with its `next`
     "/v1/orgs/{org}/repairs/{owner}/{name}": "capped:200",
+    # ADR-2895: the ten ignored entries that count again first; a page of 100 rows of the lists with its `next`
+    "/v1/orgs/{org}/github/{owner}": "capped:10",
+    "/v1/orgs/{org}/github/{owner}/entries": "capped:100",
     "/v1/orgs/{org}/records/{record}/findings": "capped:50",
     # ADR-1516: the organization's one setting of at most `pulls.overview.MAX_REPOS` (50) repositories, and one count
     # per repository of that setting
@@ -117,6 +123,8 @@ BOUNDS: dict[str, str] = {
     "/v1/workgroups/{wg}/ci-starts": "capped:20",
     # ADR-2020 section 4 (ML-03): the device's queued orders, at most `agent_hub.launcher.orders.QUEUE_MAX` (32)
     "/v1/device/launcher/orders": "capped:32",
+    # ADR-1821 section 14: the device's one open update, at most `release.update.SIGNATURES` (16) approvals
+    "/v1/device/release-update": "capped:16",
     # ML-06, first part: the device's recent links, one per work VM, at most `agent_hub.guestlink.store.LINKS_MAX` (128)
     "/v1/device/guest-links": "capped:128",
     # ADR-2020 D-2020-8 (ML-05): the current and previous image of each kind and the 16 newest retired ones

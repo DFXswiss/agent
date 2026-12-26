@@ -7,7 +7,7 @@ attempt uses it). A commit pre-check deletes the export once it is read and keep
 (`trim`, at most 50 MiB), because operations the hub refuses or finds duplicate never execute; `sweep` removes
 directories older than `SCRATCH_MAX_AGE_S` (2 h) and runs before every new snapshot or checkout. The files of the
 directory are sealed with the key of the operation's task (`fresh`, `ensure`, `agent_runner.sealfile`, ADR-776 section
-2b), but the links of kept GitHub archives in its subdirectory `repository/` (plain repository content).
+2b), but the GitHub archives in its subdirectory `repository/` (plain repository content).
 
 Guest access: the VM of the operation's session (`runner.vm`) through the session area's client factory; a pre-check
 reaches it through the pipeline of the daemon (`operations.pipeline.existing`).
@@ -94,7 +94,7 @@ def scratch_dir(context: Any, operation_id: str) -> Path:
 
 
 REPOSITORY = "repository"
-"""The subdirectory of an operation's scratch for the links of kept GitHub archives (`repository`)."""
+"""The subdirectory of an operation's scratch for the GitHub archives it reads (`repository`)."""
 
 
 def fresh(context: Any, operation_id: str, task_id: str | None) -> Path:
@@ -120,8 +120,8 @@ def ensure(context: Any, operation_id: str, task_id: str | None) -> Path:
 
 
 def repository(scratch: Path) -> Path:
-    """Where an operation links the kept GitHub archive of a commit (`archives.plain`): a hard link of the shared kept
-    file, so it stays plain - repository content as GitHub serves it, never a result of the task (ADR-776 section 4)."""
+    """Where an operation puts the GitHub archive of a commit (`archives.plain`): plain files - repository content as
+    GitHub serves it, never a result of the task (ADR-776 section 4) -, gone with the scratch directory."""
     return scratch / REPOSITORY
 
 

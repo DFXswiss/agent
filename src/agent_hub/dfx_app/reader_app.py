@@ -23,6 +23,9 @@ public repository's issues are readable without it, so only private repositories
 - The rate guard is the provider's one guard of the installation, shared with every other operation of the App; the
   provider measures its requests and holds in the hub's meter (`agent_hub.github_budgets.hub_meter`), and a GraphQL
   rate limit this client reads from an answer is measured here.
+- A repository of a further installation (ADR-2842) is read under that installation's own guard and meter. A hold there
+  is `unavailable` with the provider's code as the message, never `throttled` or `rate_limited`: these end a pass of
+  the reader and of every job that reads with it, and the other account's repositories are not held.
 - A REST read is conditional as before (`If-None-Match`, at most `ETAGS_MAX` kept answers of at most `ETAGS_MAX_BYTES`
   bytes together, `github_app.KeptAnswers`; `keep` false keeps nothing, E-67); GraphQL keeps the reader's rules
   (`rateLimit` asked, never `markPullRequestReadyForReview`) and the provider adds its own (no mutation at all for the
@@ -33,6 +36,10 @@ public repository's issues are readable without it, so only private repositories
 - The provider's calls are synchronous and run on the reader's own event loop, which serves only the job `pulls.read`
   in its own worker thread, one pass at a time; so no other loop waits for them, no extra thread is started, and none
   runs inside an Agent API request (ADR-1191).
+- Only the client of the job `pulls.ready` (`agent_hub.pulls.ready`, `parallel`) sends its calls on the threads of
+  `_threads`, at most `PARALLEL` at a time, so the reads of one build of the facts run beside each other: the provider
+  is thread-safe, and what this client keeps itself (the ETags, the guard's readings of a GraphQL answer) is still
+  touched on its own event loop alone.
 
 The reader App of ADR-1137 and this client are never configured together: the hub refuses to start with both
 (`agent_hub.dfx_app.credentials`, no parallel credentials).
@@ -41,9 +48,12 @@ The reader App of ADR-1137 and this client are never configured together: the hu
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import re
+import threading
 import time
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, ClassVar, TypeVar
 
 from agent_hub.dfx_app.provider import Answer, DfxAppError, DfxAppProvider, RoleView
@@ -86,10 +96,29 @@ PASSED = frozenset(
 """The provider's codes the reader knows as they are; every other one is `forbidden` with its code as the message."""
 _REPO_PATH_RE = re.compile(r"/repos/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)(?:/.*)?")
 _ENCODED_SLASH_RE = re.compile(r"%2[Ff]")
+HOLDING = frozenset({"throttled", "rate_limited"})
+"""The codes of a hold, which end a pass of the reader; of a further installation never passed on (module docstring)."""
 _T = TypeVar("_T")
 
 
-def _mapped(error: DfxAppError) -> GitHubAppError:
+PARALLEL = 12
+"""The requests of the clients made with `parallel` that run at once: about the independent reads of one build."""
+_THREADS: dict[str, ThreadPoolExecutor] = {}
+_THREADS_LOCK = threading.Lock()
+
+
+def _threads() -> ThreadPoolExecutor:
+    """The threads of the parallel clients of this process, made at the first call."""
+    with _THREADS_LOCK:
+        found = _THREADS.get("reads")
+        if found is None:
+            found = _THREADS["reads"] = ThreadPoolExecutor(max_workers=PARALLEL, thread_name_prefix="agent-hub-read")
+        return found
+
+
+def _mapped(error: DfxAppError, further: bool = False) -> GitHubAppError:
+    if further and error.code in HOLDING:
+        return GitHubAppError("unavailable", error.status, reset_at=error.reset_at, message=f"dfx_app {error.code}")
     if error.code in PASSED:
         return GitHubAppError(error.code, error.status, reset_at=error.reset_at, message=error.message)
     return GitHubAppError("forbidden", error.status, message=f"dfx_app {error.code}")
@@ -102,11 +131,15 @@ class ReaderApp(GitHubApp):
     """The provider's calls are synchronous on the reader's loop (module docstring): requests never run beside each
     other here, so the facts of auto-merge are built one at a time (`agent_hub.automerge.hubfacts.at_once`)."""
 
-    def __init__(self, provider: DfxAppProvider, *, clock: Callable[[], float] = time.time) -> None:
+    def __init__(
+        self, provider: DfxAppProvider, *, clock: Callable[[], float] = time.time, parallel: bool = False
+    ) -> None:
         # GitHubApp.__init__ is not called: this client holds no credentials and mints nothing itself
         self._provider = provider
         self._view: RoleView = provider.role(ROLE)
         self._clock = clock
+        self._parallel = parallel
+        """Whether its calls run on the threads of `_threads` (module docstring)."""
         self.guard = provider.guard
         self.meter_identity = getattr(provider, "meter_identity", None)
         """The provider's installation in the hub's meter: its requests are measured by the provider's client, a
@@ -132,10 +165,17 @@ class ReaderApp(GitHubApp):
             return use(client)
 
         try:
+            if self._parallel:
+                return await asyncio.get_running_loop().run_in_executor(_threads(), contextvars.copy_context().run, run)
             await asyncio.sleep(0)
             return run()
         except DfxAppError as error:
-            raise _mapped(error) from None
+            raise _mapped(error, self._further(repo) is not None) from None
+
+    def _further(self, repo: str) -> int | None:
+        """The further installation that reads `repo`, from memory; None for the provider's own."""
+        found = self._provider.further_on(repo.partition("/")[0])
+        return None if found is None else found.installation_id
 
     def _refused(self, answer: Answer) -> GitHubAppError:
         return GitHubAppError(_code(answer.status), answer.status, message=answer.message)
@@ -152,9 +192,12 @@ class ReaderApp(GitHubApp):
         answer = await self._call(f"{owner}/{name}", lambda client: client.graphql(query, found))
         if not 200 <= answer.status < 300:
             raise self._refused(answer)
-        return self._parsed(answer)
+        return self._parsed(answer, self._further(f"{owner}/{name}"))
 
-    def _parsed(self, answer: Answer) -> GraphQLAnswer:
+    def _parsed(self, answer: Answer, further: int | None = None) -> GraphQLAnswer:
+        """The answer of the query, its rate read into the guard of the installation that read it (`further`, None for
+        the provider's own)."""
+        guard = self.guard if further is None else self._provider.guard_of(further)
         found = answer.data
         if not isinstance(found, dict):
             raise GitHubAppError("invalid_answer", answer.status)
@@ -163,12 +206,16 @@ class ReaderApp(GitHubApp):
         if isinstance(data, dict):
             rate = _rate(data)
             if rate is not None:
-                self.guard.observe(rate[0], _bounded(rate[1], now))
+                guard.observe(rate[0], _bounded(rate[1], now))
         types = tuple(issue.type for issue in issues)
         if "RATE_LIMITED" in types:
-            reset_at = self.guard.reset_at
+            reset_at = guard.reset_at
             until = reset_at if reset_at is not None and reset_at > now else now + HOLD_SECONDS
-            self.guard.hold(until)
+            guard.hold(until)
+            if further is not None:
+                self._provider.held(GRAPHQL, until, now, installation=further)
+                limited = DfxAppError("rate_limited", answer.status, reset_at=until)
+                raise _mapped(limited, further=True)
             self._held(GRAPHQL, until, now)
             raise GitHubAppError(
                 "rate_limited", answer.status, reset_at=until, types=types, message=_first_message(issues)

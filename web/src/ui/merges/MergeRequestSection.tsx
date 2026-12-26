@@ -430,11 +430,14 @@ export function MergeRequestSection({
   wg,
   repo,
   number,
+  onAnswered,
 }: {
   readonly org: string;
   readonly wg: string;
   readonly repo: string;
   readonly number: number;
+  /** Told with the workgroup once every first read of the card is answered, also by a failure. */
+  readonly onAnswered?: (wg: string) => void;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -550,6 +553,16 @@ export function MergeRequestSection({
   }, [app, org, wg, currentId, createdAt, historyKey, readKey]);
   const history: Load<History> =
     historyRead !== null && historyRead.id === currentId ? historyRead.load : { kind: 'loading' };
+
+  // the target with the conditions of an open pull request, and the merge with its history
+  const answered =
+    target.kind !== 'loading' &&
+    !(target.kind === 'ready' && target.value.state === 'open' && tree.kind === 'loading') &&
+    reads > 0 &&
+    (current === null || history.kind !== 'loading');
+  useEffect(() => {
+    if (answered) onAnswered?.(wg);
+  }, [answered, onAnswered, wg]);
 
   // the live progress: read again while the request waits or runs and the page is visible
   const wait = nextReadIn(current, visible);

@@ -97,8 +97,9 @@ describe('the line of the task page', () => {
     expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
       /^Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation ist gerade nicht gemessen; die Schwelle dieser Dringlichkeit ist 6 %\. Die Aufgabe geht von selbst weiter\.$/,
     );
+    // German sets a no-break space before the percent sign
     expect(infoText('task.urgency-hold.info')).toBe(
-      'Die Aufgabe geht weiter, sobald der Wert bei 6 % oder darüber liegt und die Pause mindestens 15 Minuten ' +
+      'Die Aufgabe geht weiter, sobald der Wert bei 6\u00a0% oder darüber liegt und die Pause mindestens 15 Minuten ' +
         'gedauert hat. Eine höhere Dringlichkeit hebt die Pause sofort auf, wenn der Wert ihre Schwelle erreicht; ' +
         '„Dringend“ immer.',
     );
