@@ -54,6 +54,8 @@ def test_the_process_histogram_has_every_route_and_the_bound_of_100_ms() -> None
         "records",
         "findings",
         "repairs",
+        "github",
+        "github_entries",
     )
     assert 0.1 in metrics.READ_SECONDS.buckets
 

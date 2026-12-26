@@ -10,6 +10,7 @@ which the tests at the end of this file pin."""
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -113,8 +114,21 @@ branch with no cache from before, each with its run. Run 51930691708 at 7e93b781
 and the part `web` at 166 s, and its run of platform-static 51930693701 the job `static` at 2 s; run 51934542603 at
 1cab3c27 measured 278 s and 152 s, and its run of platform-static 51934544641 2 s. The part `platform` of 51930691708
 ended red at its last step, `scripts/due_tests.py check` (a stale row), after every test had run, so it saved no cache
-and the run at 1cab3c27 was cold too. `INVENTORY` keeps the longest measurement of every job: its cold runs since
-ADR-2775 took at most 166 s, so the part `web` keeps its longest run before it, 194 s (`WEB_UPDATE`)."""
+and the run at 1cab3c27 was cold too; that run passed and measured the saves of both caches. `INVENTORY` keeps the
+longest measurement of every job: its cold runs since ADR-2775 took at most 166 s, so the part `web` keeps its longest
+run before it, 194 s (`WEB_UPDATE`). The job `static` (111 s before) and the part `platform` (273 s before) took new
+figures although a shorter measurement never lowers one: both changed in kind with ADR-2775, the job `static` runs no
+check any more and the part `platform` runs the static checks, so their figures are the measurements of the new jobs,
+not shorter runs of the old ones."""
+WARM_UPDATE: dict[tuple[str, str], tuple[int, str]] = {
+    (CHECK, "platform"): (193, "51945072520"),
+    (CHECK, "web"): (150, "51945072520"),
+    (CHECK, "check"): (6, "51945072520"),
+    (STATIC, "static"): (2, "51945074512"),
+}
+"""The warm pull request update of ADR-2775: the dispatch at 4a30657d restored the caches the run 51934542603 at
+1cab3c27 had saved. 351 s of jobs, 364 s with the gate's dispatch; named beside `INVENTORY`, which keeps the longest,
+cold measurement of each job."""
 ESTIMATES: dict[tuple[str, tuple[str, str]], int] = {
     **{(event, (CHECK, "web")): PUSH_ESTIMATE for event in PLATFORM_BASIS},
     **{(event, (CHECK, "platform")): platform_estimate(event) for event in PLATFORM_BASIS},
@@ -122,8 +136,8 @@ ESTIMATES: dict[tuple[str, tuple[str, str]], int] = {
 }
 """Every estimate of `INVENTORY` by event and job, with its figure; no other figure is an estimate. Only the pushes to
 develop, staging and main keep estimates: no push has run since ADR-2775, and the first push run of each measures and
-replaces them. The pull request update is measured cold (`COLD_UPDATE`); its warm figure comes from the run of the next
-head of the branch of ADR-2775 (CONTRIBUTING.md, "Default CI budget")."""
+replaces them. The pull request update is measured cold (`COLD_UPDATE`) and warm (`WARM_UPDATE`, the run of the next
+head of the branch of ADR-2775; CONTRIBUTING.md, "Default CI budget")."""
 SKIPPED = "skipped"
 """A run whose job its condition skips (or a canceller, whose job takes no runner): 0 s."""
 INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
@@ -373,6 +387,19 @@ def test_the_cold_update_is_measured_with_the_longest_run_of_each_job() -> None:
     assert not [key for event, key in ESTIMATES if event == "pull_request"]
 
 
+def test_the_warm_update_is_named_beside_the_cold_figures_and_changes_none() -> None:
+    """ADR-2775: the warm run took 351 s of jobs, 364 s with the gate's dispatch; every job of it stays at or below its
+    figure in `INVENTORY`, which keeps the longest measurement, so it changes no figure and no sum."""
+    jobs = INVENTORY["pull_request"]
+    assert sum(seconds for seconds, _run in WARM_UPDATE.values()) == 351
+    assert 351 + jobs[(REVIEW, "dispatch")][0] == 364
+    for key, (seconds, run) in WARM_UPDATE.items():
+        assert run.isdigit(), key
+        assert seconds <= jobs[key][0], key
+        assert jobs[key][1] != run, key
+    assert SUMS["pull_request"] == 526
+
+
 @pytest.mark.parametrize("event", sorted(PLATFORM_BASIS))
 def test_the_part_platform_with_the_static_checks_stays_far_under_its_safety_net_even_cold(event: str) -> None:
     """ADR-2775: on a push the part `platform` runs the static checks with its one setup. Even counted as both measured
@@ -508,8 +535,8 @@ def budget_step(files: dict[str, Any]) -> dict[str, Any]:
 def test_the_figures_of_the_budget_step_follow_from_the_inventory(files: dict[str, Any]) -> None:
     """The limit is 600 s less the margin; the other work is 13 s for a dispatch and the merge queue (the gate's
     dispatch) and 71 s for a push (10 + 29 + 32 on staging); static counts its figure where its run cannot be read, 2 s
-    measured for a dispatch and the merge queue and its estimate of 5 s for a push. A new measurement moves them, each
-    event kind on its own line."""
+    measured for a dispatch, the same figure applied to the merge queue, which is off and so has no measurement of its
+    own, and its estimate of 5 s for a push. A new measurement moves them, each event kind on its own line."""
     dispatch = (other_work(("pull_request",)), static_work(("pull_request",)))
     push = (other_work(PUSHES), static_work(PUSHES))
     assert (LIMIT_SECONDS, dispatch, push) == (540, (13, 2), (71, 5))
@@ -895,22 +922,32 @@ def _outputs(path: Path) -> dict[str, str]:
     return found
 
 
-def _keys(files: dict[str, Any], tmp_path: Path, event: str, ref: str, deps: str = "d1") -> dict[str, str]:
+def _keys(
+    files: dict[str, Any],
+    tmp_path: Path,
+    event: str,
+    ref: str,
+    deps: str = "d1",
+    *,
+    python: str = "/opt/hostedtoolcache/Python/3.12.9/x64",
+    sha: str = "abc123",
+    extras: str = "x",
+) -> dict[str, str]:
     step = files[CHECK]["jobs"]["platform"]["steps"][_index(_steps(files, CHECK, "platform"), id=KEY_ID)]
     output = tmp_path / f"output-{len(list(tmp_path.iterdir()))}"
     output.write_text("", encoding="utf-8")
     env = {
         "PATH": "/usr/bin:/bin",
         "EVENT": event,
-        "EXTRAS": "x",
+        "EXTRAS": extras,
         "DEPS": deps,
         "GITHUB_REF": ref,
-        "GITHUB_SHA": "abc123",
+        "GITHUB_SHA": sha,
         "GITHUB_OUTPUT": str(output),
         "RUNNER_OS": "Linux",
         "RUNNER_ARCH": "X64",
         "ImageOS": "ubuntu24",
-        "pythonLocation": "/opt/hostedtoolcache/Python/3.12.9/x64",
+        "pythonLocation": python,
     }
     subprocess.run(["bash", "-e", "-c", step["run"]], env=env, check=True)
     return _outputs(output)
@@ -957,6 +994,112 @@ def test_a_run_reads_its_own_ref_and_develop_and_saves_under_its_own_ref(
         assert named.count("refs/heads/") == 3
     # `~` cannot stand in a ref name, so the prefix of develop matches no key of a branch `develop-next`
     assert "~" not in ref
+
+
+KEY_MOST = 512
+"""The longest key actions/cache takes; it takes no comma in a key either."""
+REAL: dict[str, str] = {
+    "deps": "f" * 64,
+    "sha": "0" * 40,
+    "extras": CACHED_JOBS[(CHECK, "platform")][0],
+}
+"""The values of a real run: the extras of the install command, a SHA-256 of pyproject.toml and a commit SHA."""
+COMMA = "refs/heads/fix,comma"
+LONG = "refs/heads/" + "a-very-long-branch-name/" * 30
+"""A branch name of 731 characters: alone longer than a key may be."""
+BASE = "Linux-X64-ubuntu24-_opt_hostedtoolcache_Python_3.12.9_x64-d1"
+"""The base of the keys `_keys` makes by default."""
+
+
+def _all_keys(keys: dict[str, str]) -> list[str]:
+    return [
+        keys["venv_key"],
+        keys["mypy_key"],
+        *[key for key in keys["venv_restore"].split("\n") if key],
+        *keys["mypy_restore"].split("\n"),
+    ]
+
+
+def _ref_of(key: str) -> str:
+    """The part of a key of the default base that names the ref: between the base and the `~` that ends it."""
+    return key.partition(f"-{BASE}-")[2].partition("~")[0]
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        COMMA,
+        LONG,
+        LONG + "x",
+        "refs/heads/fix;comma",
+        "refs/heads/fix_comma",
+        "refs/heads/ünïcode",
+        "refs/heads/quote\"and'$(x)",
+        "refs/heads/develop",
+        "refs/heads/staging",
+        "refs/heads/main",
+    ],
+)
+def test_any_branch_name_gives_valid_keys_of_at_most_512_characters(
+    files: dict[str, Any], tmp_path: Path, ref: str
+) -> None:
+    """A comma, an odd character or a long branch name broke actions/cache when the raw ref went into the keys: every
+    key and restore key now holds only characters actions/cache takes and at most 512 of them, a ref of
+    [A-Za-z0-9._/-] that fits is named as it is, and every other ref by the SHA-256 of its bytes after `+`, which no
+    plain ref holds. Each key still names the writing ref ended by `~`."""
+    for event in ("push", "workflow_dispatch", "merge_group"):
+        for key in _all_keys(_keys(files, tmp_path, event, ref, **REAL)):
+            assert 0 < len(key) <= KEY_MOST, (event, len(key))
+            assert re.fullmatch(r"[A-Za-z0-9._/+~-]+", key), key
+    keys = _keys(files, tmp_path, "workflow_dispatch", ref)
+    named = _ref_of(keys["venv_key"])
+    assert named == _ref_of(keys["mypy_key"]) == _ref_of(keys["mypy_restore"].split("\n")[0])
+    if re.fullmatch(r"[A-Za-z0-9._/-]+", ref) and ref not in (LONG, LONG + "x"):
+        assert named == ref
+    else:
+        digest = hashlib.sha256(ref.encode("utf-8")).hexdigest()
+        assert named.endswith(f"+{digest}"), named
+        assert named.startswith("refs/heads/")
+
+
+def test_two_refs_never_share_a_key(files: dict[str, Any], tmp_path: Path) -> None:
+    """A replaced character alone would join `fix,comma`, `fix;comma` and the plain `fix_comma`, and a cut alone two
+    long names with the same beginning; the hash after `+` keeps them apart, also in the prefixes mypy restores by."""
+    refs = [COMMA, "refs/heads/fix;comma", "refs/heads/fix_comma", LONG, LONG + "x", "refs/heads/develop"]
+    named = {ref: _ref_of(_keys(files, tmp_path, "workflow_dispatch", ref)["venv_key"]) for ref in refs}
+    assert len(set(named.values())) == len(refs), named
+    assert named["refs/heads/fix_comma"] == "refs/heads/fix_comma"
+    for ref, own in named.items():
+        for other, theirs in named.items():
+            if ref != other:
+                assert not f"{theirs}~".startswith(f"{own}~"), (ref, other)
+
+
+@pytest.mark.parametrize("ref", LONG_LIVED)
+def test_develop_staging_and_main_read_only_their_own_keys(files: dict[str, Any], tmp_path: Path, ref: str) -> None:
+    """The three long-lived branches are named as they are and read only their own keys; an odd or long branch name
+    reads its own and develop's, and none of its keys is a key or a restore prefix of the three."""
+    for event in ("push", "workflow_dispatch"):
+        keys = _keys(files, tmp_path, event, ref)
+        assert {_ref_of(key) for key in _all_keys(keys)} == {ref}
+    own = set(_all_keys(_keys(files, tmp_path, "push", ref)))
+    for branch in (COMMA, LONG):
+        keys = _keys(files, tmp_path, "workflow_dispatch", branch)
+        assert [_ref_of(key) for key in keys["mypy_restore"].split("\n")][1:] == ["refs/heads/develop"]
+        written = {keys["venv_key"], keys["mypy_key"]}
+        assert not written & own
+        assert not any(key.startswith(prefix) for key in written for prefix in own if prefix.endswith("~"))
+
+
+def test_a_long_python_location_keeps_every_key_within_512_characters(files: dict[str, Any], tmp_path: Path) -> None:
+    """The base of the keys holds the location of the Python; above 200 characters it is named by its hash as well, so
+    the ref keeps its room and no key passes 512 characters."""
+    python = "/opt/" + "deep/" * 80 + "Python/3.12.9/x64"
+    short = _keys(files, tmp_path, "push", LONG, **REAL)
+    keys = _keys(files, tmp_path, "push", LONG, python=python, **REAL)
+    assert all(len(key) <= KEY_MOST for key in _all_keys(keys))
+    assert keys["venv_key"] != short["venv_key"]
+    assert "+" in keys["mypy_key"].removeprefix("light-mypy-").partition("-refs/heads/")[0]
 
 
 def test_every_value_that_defines_the_cached_content_moves_its_key(files: dict[str, Any], tmp_path: Path) -> None:

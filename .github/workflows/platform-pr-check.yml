@@ -194,11 +194,15 @@ jobs:
             pending)
               state=pending description=running
               if [ -n "$start" ]; then description="running since $(date -u -d "@$start" +%H:%M) UTC"; fi
-              file="${GITHUB_WORKFLOW_REF%%@*}"
-              usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
-                --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
-                  | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
-              if [[ "$usual" =~ ^[0-9]+$ ]]; then description="$description, usually about $usual min"; fi
+              # the usual time of a whole run of this workflow, so only for a context of this workflow's own name: the
+              # context of the static checks, which take a part of the run, says no time it does not measure
+              if [[ "$CONTEXT" == "${GITHUB_WORKFLOW:-none} / "* ]]; then
+                file="${GITHUB_WORKFLOW_REF%%@*}"
+                usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
+                  --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
+                    | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
+                if [[ "$usual" =~ ^[0-9]+$ ]]; then description="$description, usually about $usual min"; fi
+              fi
               ;;
             success)
               state=success description=passed
@@ -284,11 +288,15 @@ jobs:
             pending)
               state=pending description=running
               if [ -n "$start" ]; then description="running since $(date -u -d "@$start" +%H:%M) UTC"; fi
-              file="${GITHUB_WORKFLOW_REF%%@*}"
-              usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
-                --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
-                  | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
-              if [[ "$usual" =~ ^[0-9]+$ ]]; then description="$description, usually about $usual min"; fi
+              # the usual time of a whole run of this workflow, so only for a context of this workflow's own name: the
+              # context of the static checks, which take a part of the run, says no time it does not measure
+              if [[ "$CONTEXT" == "${GITHUB_WORKFLOW:-none} / "* ]]; then
+                file="${GITHUB_WORKFLOW_REF%%@*}"
+                usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
+                  --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
+                    | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
+                if [[ "$usual" =~ ^[0-9]+$ ]]; then description="$description, usually about $usual min"; fi
+              fi
               ;;
             success)
               state=success description=passed
@@ -367,7 +375,9 @@ jobs:
       # wrote the cache, and it still reports the errors it found there. Rule of the scope: a run reads only caches
       # written by its own ref and, on a branch other than develop, staging and main, those of develop; it saves only on
       # a push or a dispatch and only under its own ref, after every check passed, and the merge queue only reads. So
-      # develop, staging and main never read a cache that a pull request's branch wrote.
+      # develop, staging and main never read a cache that a pull request's branch wrote. A key names its ref as it is
+      # when the ref holds only [A-Za-z0-9._/-] and fits, else by its SHA-256 after `+`, which no plain ref holds, so
+      # any branch name gives valid keys of at most 512 characters and two refs never share one.
       - name: The keys of the caches of this job
         id: cachekey
         env:
@@ -377,6 +387,22 @@ jobs:
         run: |
           # ADR-2775: every value that defines the cached content is in its key, and the ref that wrote it; values come
           # through env
+          export LC_ALL=C
+          # A part of a key: the value itself when it holds only [A-Za-z0-9._/-] and at most $2 characters, else its
+          # characters with every other one replaced by `_`, cut so that `+` and the SHA-256 of the value end it within
+          # $2. A plain value holds no `+`, so two values never share a part, and actions/cache reads no comma, no
+          # newline and no key over 512 characters.
+          fit() {
+            local value="$1" most="$2" safe hash
+            if [[ "$value" =~ ^[A-Za-z0-9._/-]+$ ]] && [ "${#value}" -le "$most" ]; then
+              printf '%s' "$value"
+              return
+            fi
+            safe=$(printf '%s' "$value" | tr -c 'A-Za-z0-9._/-' '_')
+            hash=$(printf '%s' "$value" | sha256sum)
+            hash="${hash%% *}"
+            printf '%s+%s' "${safe:0:$((most - ${#hash} - 1))}" "$hash"
+          }
           own="${GITHUB_REF:-none}"
           case "$own" in
             refs/heads/develop | refs/heads/staging | refs/heads/main) read=("$own") ;;
@@ -388,19 +414,26 @@ jobs:
             workflow_dispatch) save=new ;;
           esac
           python="${pythonLocation:-none}"
-          base="${RUNNER_OS:-none}-${RUNNER_ARCH:-none}-${ImageOS:-none}-${python//\//_}-${DEPS:-none}"
+          base=$(fit "${RUNNER_OS:-none}-${RUNNER_ARCH:-none}-${ImageOS:-none}-${python//\//_}-${DEPS:-none}" 200)
           week=$(date -u +%G-W%V)
+          sha="${GITHUB_SHA:-none}"
           venv="light-venv-${EXTRAS}-${base}"
           mypy="light-mypy-${base}"
+          # the room of the ref in the longer of the two keys `<prefix>-<ref>~<suffix>`, one for both, so a ref has one
+          # form in every key; with a base of at most 200 characters it stays far above the 65 of a hashed form
+          long=$((${#venv} + ${#week} > ${#mypy} + ${#sha} ? ${#venv} + ${#week} : ${#mypy} + ${#sha}))
+          room=$((512 - 2 - long))
+          if [ "$room" -lt 65 ]; then room=65; fi
+          key() { fit "$1" "$room"; }
           {
             echo "save=$save"
-            echo "venv_key=${venv}-${own}~${week}"
+            echo "venv_key=${venv}-$(key "$own")~${week}"
             echo "venv_restore<<KEYS"
-            for ref in "${read[@]:1}"; do echo "${venv}-${ref}~${week}"; done
+            for ref in "${read[@]:1}"; do echo "${venv}-$(key "$ref")~${week}"; done
             echo "KEYS"
-            echo "mypy_key=${mypy}-${own}~${GITHUB_SHA:-none}"
+            echo "mypy_key=${mypy}-$(key "$own")~${sha}"
             echo "mypy_restore<<KEYS"
-            for ref in "${read[@]}"; do echo "${mypy}-${ref}~"; done
+            for ref in "${read[@]}"; do echo "${mypy}-$(key "$ref")~"; done
             echo "KEYS"
           } >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -509,11 +542,15 @@ jobs:
             pending)
               state=pending description=running
               if [ -n "$start" ]; then description="running since $(date -u -d "@$start" +%H:%M) UTC"; fi
-              file="${GITHUB_WORKFLOW_REF%%@*}"
-              usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
-                --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
-                  | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
-              if [[ "$usual" =~ ^[0-9]+$ ]]; then description="$description, usually about $usual min"; fi
+              # the usual time of a whole run of this workflow, so only for a context of this workflow's own name: the
+              # context of the static checks, which take a part of the run, says no time it does not measure
+              if [[ "$CONTEXT" == "${GITHUB_WORKFLOW:-none} / "* ]]; then
+                file="${GITHUB_WORKFLOW_REF%%@*}"
+                usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
+                  --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
+                    | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
+                if [[ "$usual" =~ ^[0-9]+$ ]]; then description="$description, usually about $usual min"; fi
+              fi
               ;;
             success)
               state=success description=passed
@@ -695,6 +732,22 @@ jobs:
         run: |
           # ADR-2775: every value that defines the cached content is in its key, and the ref that wrote it; values come
           # through env
+          export LC_ALL=C
+          # A part of a key: the value itself when it holds only [A-Za-z0-9._/-] and at most $2 characters, else its
+          # characters with every other one replaced by `_`, cut so that `+` and the SHA-256 of the value end it within
+          # $2. A plain value holds no `+`, so two values never share a part, and actions/cache reads no comma, no
+          # newline and no key over 512 characters.
+          fit() {
+            local value="$1" most="$2" safe hash
+            if [[ "$value" =~ ^[A-Za-z0-9._/-]+$ ]] && [ "${#value}" -le "$most" ]; then
+              printf '%s' "$value"
+              return
+            fi
+            safe=$(printf '%s' "$value" | tr -c 'A-Za-z0-9._/-' '_')
+            hash=$(printf '%s' "$value" | sha256sum)
+            hash="${hash%% *}"
+            printf '%s+%s' "${safe:0:$((most - ${#hash} - 1))}" "$hash"
+          }
           own="${GITHUB_REF:-none}"
           case "$own" in
             refs/heads/develop | refs/heads/staging | refs/heads/main) read=("$own") ;;
@@ -706,19 +759,26 @@ jobs:
             workflow_dispatch) save=new ;;
           esac
           python="${pythonLocation:-none}"
-          base="${RUNNER_OS:-none}-${RUNNER_ARCH:-none}-${ImageOS:-none}-${python//\//_}-${DEPS:-none}"
+          base=$(fit "${RUNNER_OS:-none}-${RUNNER_ARCH:-none}-${ImageOS:-none}-${python//\//_}-${DEPS:-none}" 200)
           week=$(date -u +%G-W%V)
+          sha="${GITHUB_SHA:-none}"
           venv="light-venv-${EXTRAS}-${base}"
           mypy="light-mypy-${base}"
+          # the room of the ref in the longer of the two keys `<prefix>-<ref>~<suffix>`, one for both, so a ref has one
+          # form in every key; with a base of at most 200 characters it stays far above the 65 of a hashed form
+          long=$((${#venv} + ${#week} > ${#mypy} + ${#sha} ? ${#venv} + ${#week} : ${#mypy} + ${#sha}))
+          room=$((512 - 2 - long))
+          if [ "$room" -lt 65 ]; then room=65; fi
+          key() { fit "$1" "$room"; }
           {
             echo "save=$save"
-            echo "venv_key=${venv}-${own}~${week}"
+            echo "venv_key=${venv}-$(key "$own")~${week}"
             echo "venv_restore<<KEYS"
-            for ref in "${read[@]:1}"; do echo "${venv}-${ref}~${week}"; done
+            for ref in "${read[@]:1}"; do echo "${venv}-$(key "$ref")~${week}"; done
             echo "KEYS"
-            echo "mypy_key=${mypy}-${own}~${GITHUB_SHA:-none}"
+            echo "mypy_key=${mypy}-$(key "$own")~${sha}"
             echo "mypy_restore<<KEYS"
-            for ref in "${read[@]}"; do echo "${mypy}-${ref}~"; done
+            for ref in "${read[@]}"; do echo "${mypy}-$(key "$ref")~"; done
             echo "KEYS"
           } >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1003,11 +1063,15 @@ jobs:
             pending)
               state=pending description=running
               if [ -n "$start" ]; then description="running since $(date -u -d "@$start" +%H:%M) UTC"; fi
-              file="${GITHUB_WORKFLOW_REF%%@*}"
-              usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
-                --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
-                  | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
-              if [[ "$usual" =~ ^[0-9]+$ ]]; then description="$description, usually about $usual min"; fi
+              # the usual time of a whole run of this workflow, so only for a context of this workflow's own name: the
+              # context of the static checks, which take a part of the run, says no time it does not measure
+              if [[ "$CONTEXT" == "${GITHUB_WORKFLOW:-none} / "* ]]; then
+                file="${GITHUB_WORKFLOW_REF%%@*}"
+                usual=$(gh api "$api/actions/workflows/${file##*/}/runs?event=workflow_dispatch&status=success&per_page=10" \
+                  --jq '[.workflow_runs[] | (.updated_at | fromdate) - (.run_started_at | fromdate)] | sort
+                    | if length > 0 then [(.[length / 2 | floor] / 60 | round), 1] | max else empty end' 2> /dev/null || true)
+                if [[ "$usual" =~ ^[0-9]+$ ]]; then description="$description, usually about $usual min"; fi
+              fi
               ;;
             success)
               state=success description=passed
