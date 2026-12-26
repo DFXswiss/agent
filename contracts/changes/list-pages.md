@@ -5,7 +5,7 @@ Without the new parameters each read answers as before.
 
 - `api/monitors-list.request.json`: optional `state`, `before` and `limit` (1-100).
 - `api/monitors-list.response.json`: optional `next_before`, only in the answer to `before` or `limit`.
-  `total` counts under the filter `state`, `by_state` always without it; both are counted up to 1001, which means more than 1000.
+  `total` counts under the filter `state`, `by_state` always without it; the total and each state are counted on their own up to 1001, which means more than 1000.
   `truncated` says that more monitors follow.
 - `api/community-mutes-list.request.json`: optional `before` and `limit` (1-200).
 - `api/community-mutes-list.response.json`: optional `total` (up to 1001) and `next_before`, only in the answer to `before` or `limit`.

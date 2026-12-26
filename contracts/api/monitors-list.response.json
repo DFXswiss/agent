@@ -20,7 +20,7 @@
     },
     "by_state": {
       "type": "object",
-      "description": "the number of the monitors of the tasks the user reads per state, the same with and without a state in the request, the state as the monitor object names it (off while the task's mode is off or the task is closed); off, and the other states together, each counted up to 1001",
+      "description": "the number of the monitors of the tasks the user reads per state, the same with and without a state in the request, the state as the monitor object names it (off while the task's mode is off or the task is closed); each state counted on its own up to 1001: 1001 means more than 1000",
       "properties": {
         "running": {
           "$ref": "#/$defs/count"

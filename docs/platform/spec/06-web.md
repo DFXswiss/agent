@@ -2388,6 +2388,9 @@ There is no timer, and a failed read keeps what is shown.
 The page "Monitors" shows the monitors of the tasks the user reads (`ui/screens/monitors/`, a calm page of §12.3c,
 ADR-796), all from `GET /v1/monitors`: at most 100 monitors, newest change first, with the hub's `total`, its number
 per state (`by_state`) and `truncated`, figures and items from one snapshot of the hub.
+The hub counts the total and each state up to 1,001: the figure 1,001 means more than 1,000 and is no exact number.
+The hub also answers page by page (`before`, `limit`) and for one state (`state`, 03-api.md §4.15); this page does not
+use that yet.
 The client computes no figure
 of its own (rule E-58): it shows the hub's figures, and the open hits as the number of digests the hub answers (the
 complete set of the last report, at most 50); an answer without the figures is read as `unavailable`.
@@ -2395,7 +2398,7 @@ A failed read is
 "The monitor could not be loaded: <reason>" with "Try again".
 
 - **Landing** (`/monitors`): six figures, "All" and one per state (Running, Degraded, Silent, Paused, Off), each the
-  hub's number; the ten most recently changed monitors as rows (`MonitorRow`: the task's number and title as the link
+  hub's number (exact up to 1,000); the ten most recently changed monitors as rows (`MonitorRow`: the task's number and title as the link
   to the task, the state word with its reason, the interval, the last run, the open hits); "Show all {total}" with the
   hub's total leads to the full list.
   Without a monitor: "No task you can read has a monitor."

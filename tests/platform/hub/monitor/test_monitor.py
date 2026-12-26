@@ -445,8 +445,36 @@ def test_the_figures_are_counted_up_to_their_bound(ops: Ops, monkeypatch: pytest
     _mixed_monitors(ops)
     monkeypatch.setattr(routes, "TOTAL_MAX", 1)
     body = ops.scene.writer.browser.get("/v1/monitors", params={"limit": "1"}).json()
-    assert (body["total"], body["by_state"]["off"], body["truncated"]) == (2, 2, True)  # 2: more than 1
-    assert sum(count for state, count in body["by_state"].items() if state != "off") == 2
+    assert (body["total"], body["truncated"]) == (2, True)  # 2: more than 1
+    # each state on its own: two running and four off are "more than 1", the one paused and the one stale stay exact
+    assert body["by_state"] == {"running": 2, "degraded": 0, "stale": 1, "paused": 1, "off": 2}
+
+
+def test_many_running_monitors_hide_no_other_state(ops: Ops) -> None:
+    """More than `TOTAL_MAX` monitors that may run and a few in another state: the few are counted exactly."""
+    task, _session = _on(ops)
+    _checked(ops, task)
+    _more_monitors(ops, task, routes.TOTAL_MAX + 4)
+    ops.desk.execute(
+        "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at)"
+        " SELECT m.task_id, t.mode, t.version, t.state, t.chosen_by, t.way, t.changed_at"
+        " FROM hub.monitor m CROSS JOIN hub.task_mode t"
+        " WHERE t.task_id = %s AND t.mode = 'monitor' AND m.task_id <> %s",
+        task,
+        task,
+    )
+    ops.desk.execute(
+        "UPDATE hub.monitor SET state = 'stale' WHERE task_id IN"
+        " (SELECT task_id FROM hub.monitor WHERE task_id <> %s ORDER BY task_id DESC LIMIT 3)",
+        task,
+    )
+    more = routes.TOTAL_MAX + 1  # 1,002 are running
+    body = ops.scene.reader.browser.get("/v1/monitors", params={"limit": "10"}).json()
+    assert body["by_state"] == {"running": more, "degraded": 0, "stale": 3, "paused": 0, "off": 0}
+    assert (body["total"], len(body["monitors"]), body["truncated"]) == (more, 10, True)
+    stale = ops.scene.reader.browser.get("/v1/monitors", params={"state": "stale", "limit": "10"}).json()
+    assert (stale["total"], len(stale["monitors"]), stale["truncated"]) == (3, 3, False)
+    assert stale["by_state"] == body["by_state"]
 
 
 class _Counting:

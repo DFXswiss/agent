@@ -2,11 +2,11 @@
 answers within 100 ms in the hub's process, on a real PostgreSQL, for a reader of `WORKGROUPS` workgroups.
 
 The estate: `TASKS` tasks spread evenly over `ALL_WORKGROUPS` workgroups, each with a monitor that ran, except every
-hundredth, whose record is not written yet; the mode is on for `ON` of them, off for the others; `RUNS` runs of the
-tasks with the newest changes. The reader's workgroups all hold monitors, so none is left out early. The rows are
-inserted as the superuser without triggers: the membership log of thousands of workgroups is not what is measured, and
-the read takes its rights from the same tables. Every measured call goes through the auto-fix timing test's timer around
-the hub app's whole ASGI stack (`Timer`), and its maximum stays below 100 ms."""
+hundredth, whose record is not written yet, and silent (`stale`) in every five hundredth; the mode is on for `ON` of
+them, off for the others; `RUNS` runs of the tasks with the newest changes. The reader's workgroups all hold monitors,
+so none is left out early. The rows are inserted as the superuser without triggers: the membership log of thousands of
+workgroups is not what is measured, and the read takes its rights from the same tables. Every measured call goes through
+the auto-fix timing test's timer around the hub app's whole ASGI stack (`Timer`), and its maximum stays below 100 ms."""
 
 from __future__ import annotations
 
@@ -38,7 +38,8 @@ SELECT {TASK}, %(org)s, {TASK_WG}, %(owner)s, 'idle', %(now)s, %(now)s, %(now)s,
   lpad(to_hex(n), 20, '0') || '1' FROM generate_series(1, %(tasks)s) AS n;
 INSERT INTO hub.monitor (task_id, org_id, wg_id, state, interval_s, wakes_per_hour, daily_cost_cap_micro_usd, state_at,
   created_at, updated_at)
-SELECT {TASK}, %(org)s, {TASK_WG}, 'running', 300, 6, 1000000, %(now)s, %(now)s, %(now)s - n * interval '7 second'
+SELECT {TASK}, %(org)s, {TASK_WG}, CASE WHEN n %% 500 = 1 THEN 'stale' ELSE 'running' END, 300, 6,
+  1000000, %(now)s, %(now)s, %(now)s - n * interval '7 second'
   FROM generate_series(1, %(tasks)s) AS n WHERE n %% 100 <> 3;
 INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at)
 SELECT {TASK}, 'monitor', 1, CASE WHEN n <= %(on)s THEN 'on' ELSE 'off' END, %(owner)s, 'web',
@@ -57,7 +58,8 @@ QUERIES: dict[str, dict[str, str]] = {
     "largest page": {"limit": str(LIST_MAX)},
     "running": {"state": "running", "limit": "10"},
     "off": {"state": "off", "limit": "10"},
-    "a state none has": {"state": "stale", "limit": "10"},
+    "a state few have": {"state": "stale", "limit": "10"},
+    "a state none has": {"state": "degraded", "limit": "10"},
 }
 NEXT = "next page"
 
@@ -92,8 +94,11 @@ def test_the_list_over_thousands_of_workgroups_answers_every_call_within_100_ms(
     first = call({"limit": "10"})
     assert (len(first["monitors"]), first["total"], first["truncated"]) == (10, TOTAL_MAX + 1, True)
     # the tasks 1 to ON whose mode is on, spread evenly over all workgroups: the reader's share of them
-    share = sum(1 for n in range(1, ON + 1) if 1 + n % ALL_WORKGROUPS <= WORKGROUPS)
-    assert first["by_state"]["running"] == min(share, TOTAL_MAX + 1)
+    share = [n for n in range(1, ON + 1) if 1 + n % ALL_WORKGROUPS <= WORKGROUPS]
+    stale = sum(1 for n in share if n % 500 == 1)
+    assert len(share) - stale > TOTAL_MAX
+    # the many running ones stop at the bound, the few silent ones are counted all the same
+    assert (first["by_state"]["running"], first["by_state"]["stale"]) == (TOTAL_MAX + 1, stale)
     over = {}
     for name, query in {**QUERIES, NEXT: {"limit": "10", "before": first["next_before"]}}.items():
         for _ in range(WARM):

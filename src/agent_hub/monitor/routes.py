@@ -223,9 +223,12 @@ ON_SQL = (
 """`live`: every switched-on monitor, read once per statement, so no record asks for its mode on its own."""
 READABLE_ON = (
     "live LEFT JOIN LATERAL (SELECT m.task_id, m.state, m.updated_at FROM hub.monitor m"
-    " WHERE m.task_id = live.task_id OFFSET 0) AS mo ON true WHERE live.wg_id = ANY(%(wgs)s::uuid[])"
+    " WHERE m.task_id = live.task_id OFFSET 0) AS mo ON true"
+    " WHERE live.wg_id IN (SELECT unnest(%(wgs)s::uuid[]))"
 )
-"""Those of the readable workgroups, with their record while one is written (`mo`)."""
+"""Those of the readable workgroups, with their record while one is written (`mo`). The workgroups are a subquery, which
+PostgreSQL hashes: `= ANY` of the parameter compares each row with the whole array in the plan of a prepared statement
+(37 ms instead of 9 for the figures at 2,000 workgroups, `docs/platform/hub-call-inventory/V-PR2834.md`)."""
 MAY_NOT_RUN = "mo.task_id NOT IN (SELECT l.task_id FROM live l WHERE NOT l.closed)"
 """SQL over a record `mo`: its monitor may not run (not `store.ACTIVE`), so it is `off`."""
 STATE = "coalesce(mo.state, 'running')"
@@ -240,19 +243,21 @@ CANDIDATES_SQL = (
 """The workgroups the user may read: those of the user's own access and, for an active support person, the released
 ones that hold a monitor (a release without one is not asked, so no first access is recorded for it)."""
 COUNTS_SQL = (
-    f"{ON_SQL} SELECT c.state, count(*) FROM (SELECT {STATE} AS state FROM {READABLE_ON}"
-    " AND NOT live.closed LIMIT %(bound)s) AS c GROUP BY c.state"
+    f"{ON_SQL} SELECT c.state, least(count(*), %(bound)s) FROM (SELECT {STATE} AS state FROM {READABLE_ON}"
+    " AND NOT live.closed) AS c GROUP BY c.state"
     " UNION ALL SELECT 'off', count(*) FROM (SELECT 1 FROM ("
     f"(SELECT 1 FROM hub.monitor mo WHERE mo.wg_id = ANY(%(wgs)s::uuid[]) AND {MAY_NOT_RUN} LIMIT %(bound)s)"
     f" UNION ALL (SELECT 1 FROM {READABLE_ON} AND live.closed AND mo.task_id IS NULL LIMIT %(bound)s)"
     ") AS o LIMIT %(bound)s) AS c"
 )
-"""The monitors per state in two counts of at most `%(bound)s` rows: those that may run by their state, and those that
-are `off` - a record whose mode is off or whose task is closed, and a closed task without a record."""
+"""The monitors per state, each state at most `%(bound)s`. Those that may run are grouped before the bound, so a state
+with many monitors never hides one with few; they are the readable rows of `live`, which the statement reads anyway.
+Those that are `off` - a record whose mode is off or whose task is closed, and a closed task without a record - are read
+only up to the bound: every monitor that ever ran may be among them."""
 STATES = (store.RUNNING, store.DEGRADED, store.STALE, store.PAUSED, store.OFF)
 TOTAL_MAX = 1000
-"""How many monitors the figures count: `TOTAL_MAX` + 1 says "more than `TOTAL_MAX`", so the count reads a bounded
-number of rows whatever the organizations hold (ADR-1191)."""
+"""How many monitors each figure names, the total and every state on its own: `TOTAL_MAX` + 1 says "more than
+`TOTAL_MAX`" (ADR-1191, `COUNTS_SQL`)."""
 
 
 def page_sql(state: str | None, *, later: bool) -> str:
@@ -303,12 +308,13 @@ def listed(connection: Any, user: UUID, now: datetime, window: paging.Window, st
     """The answer of `GET /v1/monitors`: the monitors of the tasks the user reads, the newest change first - the newest
     `LIST_MAX`, or the page of `window` with its `next_before` -, only those of `state` when it is named; their `total`
     under the same filter, the number per state without it (`by_state`, the state of the task row's `monitor_state`),
-    both counted up to `TOTAL_MAX` + 1, and `truncated` when more follow - all from the database at request time, with
-    one readability rule for the items and the figures (`task:read` on the task's workgroup, `rights.readable_wgs`). A
-    task with the mode on and no record yet is listed with the defaults (`read`, `store.virtual`). The number of
-    statements does not grow with the list. The caller reads it in one `REPEATABLE READ` transaction, so the figures
-    and the items come from one snapshot. It runs without JIT: compiling costs more than these reads take
-    (`agent_hub.monitoring.capacity._no_jit`)."""
+    the total and each state counted up to `TOTAL_MAX` + 1, and `truncated` when more follow - all from the database at
+    request time, with one readability rule for the items and the figures (`task:read` on the task's workgroup,
+    `rights.readable_wgs`). A task with the mode on and no record yet is listed with the defaults (`read`,
+    `store.virtual`). The number of statements does not grow with the list; for a user without support releases it is
+    fixed, for a support person `rights.readable_wgs` asks for each released workgroup that holds a monitor. The caller
+    reads it in one `REPEATABLE READ` transaction, so the figures and the items come from one snapshot. It runs without
+    JIT: compiling costs more than these reads take (`agent_hub.monitoring.capacity._no_jit`)."""
     connection.execute("SET LOCAL jit = off")
     found = connection.execute(CANDIDATES_SQL, {"user": user}).fetchall()
     values: dict[str, Any] = {"wgs": list(rights.readable_wgs(connection, user, [wg for (wg,) in found]))}

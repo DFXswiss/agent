@@ -145,6 +145,45 @@ def test_monitor_list_says_when_the_hub_cut_it(tool: Tool, hub: HubFake, account
     assert account.id
 
 
+def test_monitor_list_of_one_state_by_page(tool: Tool, hub: HubFake, account: User) -> None:
+    task = uuid7()
+    asked: list[dict[str, str]] = []
+    answer = listing([record(task, state="stale")], total=3, states=by_state(running=1001, stale=3), truncated=True)
+
+    def page(request: Any, body: Any) -> tuple[int, Any]:
+        asked.append(dict(request.query))
+        return 200, answer
+
+    hub.add_route("GET", r"/v1/monitors", page)
+    row = f"{task}  stale  every 180s  check none  last ok never  open hits 0  wakes 0/6 per hour"
+    figures = "total stale 3; all: running more than 1000, degraded 0, stale 3, paused 0, off 0"
+    # the first page, the next one from its cursor, and the last one without a cursor
+    answer["next_before"] = "next"
+    first = tool.run("monitor", "list", "--state", "stale", "--limit", "1")[1]
+    assert (first["total"], first["truncated"], first["next_before"]) == (3, True, "next")
+    assert first["lines"] == [figures, row, monitors.NEXT_LINE.format(cursor="next")]
+    answer |= {"next_before": None, "truncated": False}
+    last = tool.run("monitor", "list", "--state", "stale", "--limit", "1", "--before", "next")[1]
+    assert (last["next_before"], last["lines"]) == (None, [figures, row])
+    # the state alone is no page: the answer has no cursor
+    assert "next_before" not in tool.run("monitor", "list", "--state", "stale")[1]
+    assert asked == [
+        {"state": "stale", "limit": "1"},
+        {"state": "stale", "before": "next", "limit": "1"},
+        {"state": "stale"},
+    ]
+    assert tool.run("monitor", "list", "--state", "other")[0] != 0  # no state of a monitor: nothing is asked
+    assert len(asked) == 3
+    assert account.id
+
+
+def test_a_figure_above_the_hubs_bound_is_more_than_it() -> None:
+    assert [monitors.shown(count) for count in (0, 1000, 1001)] == ["0", "1000", "more than 1000"]
+    line = monitors.figures_line(1001, by_state(running=1001, paused=1000, off=1001))
+    expected = "running more than 1000, degraded 0, stale 0, paused 1000, off more than 1000"
+    assert line == f"total more than 1000: {expected}"
+
+
 def test_monitor_list_of_none(tool: Tool, hub: HubFake, account: User) -> None:
     hub.add_route("GET", r"/v1/monitors", lambda request, body: (200, listing([], total=0, states=by_state())))
     code, listed = tool.run("monitor", "list")
@@ -179,6 +218,8 @@ def test_monitor_list_of_none(tool: Tool, hub: HubFake, account: User) -> None:
         listing([], total=0, states={**by_state(), "off": None}),
         listing([], total=0, states={**by_state(), "off": False}),
         listing([], total=0, states={**by_state(), "off": 1.5}),
+        # a cursor that is no text
+        {**listing([], total=0, states=by_state()), "next_before": 1},
     ],
 )
 def test_monitor_list_refuses_a_malformed_answer(

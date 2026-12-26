@@ -1167,7 +1167,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: community-moderate
   - Screen: screens/community (mute, unmute, muted users)
-  - Command: `community mutes`, `community mute|unmute --user`
+  - Command: `community mutes --before --limit`, `community mute|unmute --user`
   - State: done
 - Action: community-key
   - Screen: screens/community (key request, serving requests of others; background job)
@@ -1275,7 +1275,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: monitors-list
   - Screen: screens/monitors (the page "Monitors", `/monitors` and `/monitors/all`: every monitor the user reads with its state, the figures `total` and `by_state`, and the monitor chip in the task list, ADR-940 §8)
-  - Command: `monitor list` (the same figures, total and by_state, in its first line, then each monitor with its state)
+  - Command: `monitor list --state --before --limit` (the same figures, total and by_state, in its first line, "more than 1000" above that, then each monitor with its state)
   - State: done
 - Action: monitor-view
   - Screen: screens/task (the monitor block of the Details tab: state, reason, interval, last run, open hits, ADR-940 §8)
