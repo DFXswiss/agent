@@ -270,7 +270,20 @@ def test_the_app_s_own_requests_count_under_core() -> None:
         ("app:1", "app", "hub.none", "GET /app", "counted"): 2,
         ("app:1", "core", "hub.none", "GET /app", "counted"): 1,
     }
-    assert hub_meter.told_calls(now, {}) == {("app:1", "core"): (("hub.none", "GET /app", "counted", 3),)}
+    assert hub_meter.told_calls(now, {}) == ({("app:1", "core"): (("hub.none", "GET /app", "counted", 3),)}, now)
+
+
+def test_a_pass_writes_the_most_requested_rows_and_leaves_the_rest_to_the_next(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(hub_meter, "CALLS_PER_PASS", 1)
+    calls = github_calls.Calls()
+    meter = hub_meter.Meter(calls)
+    for path in ("/repos/o/n", "/repos/o/n/pulls", "/repos/o/n/pulls"):
+        hub_request(calls, path)
+    passes = [[item.calls for item in meter.drain()] for _ in range(3)]
+    pulls, repo = ("hub.none", "GET /repos/{r}/pulls", "counted", 2), ("hub.none", "GET /repos/{r}", "counted", 1)
+    assert passes == [[(pulls,)], [(repo,)], []]
 
 
 @pytest.mark.parametrize(

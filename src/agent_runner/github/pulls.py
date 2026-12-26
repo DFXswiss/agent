@@ -245,9 +245,7 @@ async def _brief_read(ctx: OperationContext, client: GitHubClient, repo: str, nu
     return await _brief(client, repo, result, cut_title, state)
 
 
-async def _changed_files(
-    client: GitHubClient, repo: str, number: int, kept: dict[str, Any] | None
-) -> list[Any]:
+async def _changed_files(client: GitHubClient, repo: str, number: int, kept: dict[str, Any] | None) -> list[Any]:
     """The changed files of the pull request: of `kept`, the hub's, from the comparison of its commits (`mirror.files`),
     else its own list at GitHub."""
     found = None if kept is None else await mirror.files(client, repo, kept)

@@ -7753,6 +7753,46 @@
     },
     {
       "method": "GET",
+      "path": "/v1/device/github-mirror/{owner}/{name}/checks",
+      "name": "device-github-mirror-checks",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "owner": "github_owner",
+        "name": "github_repo_name"
+      },
+      "request_kind": "query",
+      "request": "api/device-github-mirror-checks.request.json",
+      "response": "api/device-github-mirror-checks.response.json",
+      "read_resource": "device.github_mirror_checks",
+      "streaming": false,
+      "owner": "ADR-2032"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/github-mirror/{owner}/{name}/actions/runs",
+      "name": "device-github-mirror-runs",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "owner": "github_owner",
+        "name": "github_repo_name"
+      },
+      "request_kind": "query",
+      "request": "api/device-github-mirror-runs.request.json",
+      "response": "api/device-github-mirror-runs.response.json",
+      "read_resource": "device.github_mirror_runs",
+      "streaming": false,
+      "owner": "ADR-2032"
+    },
+    {
+      "method": "GET",
       "path": "/v1/device/core-reviews/{owner}/{name}/{head}",
       "name": "device-core-reviews",
       "section": "6.1",

@@ -31,7 +31,8 @@ HUB_IDENTITIES = 4
 """The hub's own installations a pass writes (ADR-1914 section 2a): the reader's, the DFX App's and two more."""
 
 HUB_LABELS = 100
-"""The callers and endpoints one identity's requests name in one pass, above what the hub's jobs send in ten seconds."""
+"""The callers and endpoints one identity's requests name in one pass, above what the hub's jobs send in ten seconds:
+together four times `hub_meter.CALLS_PER_PASS`, so every pass writes as many rows as one may."""
 
 
 def _asked(calls: github_calls.Calls, identity: str) -> None:

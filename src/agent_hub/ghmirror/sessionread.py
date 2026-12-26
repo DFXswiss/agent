@@ -77,7 +77,7 @@ PULL_TYPES = ("github.get_pull_request", "github.list_reviews", "github.get_job_
 COMMENT_TYPES = ("github.get_pull_request",)
 REVIEW_TYPES = ("github.list_reviews",)
 REASONS = ("session", "access", "scope", "not_current", "projecting", "incomplete", "written")
-GATE = (
+_GATE = (
     "SELECT s.org_id, EXISTS (SELECT 1 FROM hub.operation o WHERE o.id = %(operation)s AND o.session_id = s.id"
     " AND o.type = ANY(%(types)s)), r.github_id, r.reader = 'ok' AND r.read_error IS NULL,"
     " p.replay_until IS NOT NULL OR p.clearing OR p.rebuild_requested_at IS NOT NULL,"
@@ -88,16 +88,30 @@ GATE = (
     " EXISTS (SELECT 1 FROM hub.gh_repo g WHERE g.id = r.github_id AND g.owner = %(owner)s"
     " AND g.full_name = %(name)s AND NOT g.deleted) AND NOT EXISTS (SELECT 1 FROM hub.gh_sync_reason m"
     " WHERE m.kind = 'repository' AND m.object_id = r.github_id AND (m.owner = %(owner)s OR m.owner IS NULL)"
-    " AND m.cause = 'moved' AND m.closed_at IS NULL),"
-    " c.number, c.state, c.draft, c.head_sha, c.base, c.comments, c.updated_at, c.mergeable, c.mergeable_current"
-    " AND c.mergeable_head_sha = c.head_sha, GREATEST(c.read_at, r.reconciled_at),"
+    " AND m.cause = 'moved' AND m.closed_at IS NULL) AND c.head_sha IS NOT NULL,"
+    " GREATEST(c.read_at, r.reconciled_at),"
     " EXISTS (SELECT 1 FROM hub.operation o WHERE o.task_id = s.task_id AND o.created_at > %(from)s"
     " AND o.type = ANY(%(writes)s) AND (o.state = ANY(%(open)s)"
-    " OR o.finished_at > GREATEST(c.read_at, r.reconciled_at) - make_interval(secs => %(skew)s))), c.ci"
+    " OR o.finished_at > GREATEST(c.read_at, r.reconciled_at) - make_interval(secs => %(skew)s))),"
+    " p.seq, {columns}"
     " FROM hub.session s CROSS JOIN hub.gh_position p"
     " LEFT JOIN hub.core_repo r ON r.org_id = %(org)s AND r.full_name = %(name)s AND r.unlisted_at IS NULL"
-    " AND r.coordinated LEFT JOIN hub.core_pull c ON c.repo_id = r.id AND c.number = %(number)s"
+    " AND r.coordinated LEFT JOIN {anchor}"
     " WHERE s.id = %(session)s AND s.device_id = %(device)s AND p.name = 'projector'"
+)
+FACTS = 11
+"""The columns of `_GATE` before those of a read's own anchor."""
+
+
+def gate_of(columns: str, anchor: str) -> str:
+    """The gate of a read whose reader's row is `anchor` (`c`, with `head_sha` and `read_at`), with its `columns`."""
+    return _GATE.format(columns=columns, anchor=anchor)
+
+
+GATE = gate_of(
+    "c.state, c.draft, c.head_sha, c.base, c.comments, c.updated_at, c.mergeable, c.mergeable_current"
+    " AND c.mergeable_head_sha = c.head_sha, c.ci",
+    "hub.core_pull c ON c.repo_id = r.id AND c.number = %(number)s",
 )
 """Everything `why` decides by, in one statement: the session and the operation by their keys, the listed repository by
 `core_repo_listed_name`, the reader's row by `(repo_id, number)`, the projector's row, the stored deliveries after it by
@@ -200,15 +214,14 @@ def why(row: Sequence[Any] | None, core_org: str, now: datetime) -> str | None:
     """Why the hub does not answer (module docstring), None when it may; `row` is `GATE`'s."""
     if row is None:
         return "session"
-    org, operation, repository, reader, rebuilding, waiting, ahead, held, number = row[:9]
-    as_of, written = row[17], row[18]
+    org, operation, repository, reader, rebuilding, waiting, ahead, held, as_of, written = row[: FACTS - 1]
     old = as_of is None or now - as_of > timedelta(seconds=device_pull.FRESH_S)
     late = waiting is not None and now - waiting > timedelta(seconds=LAG_SECONDS)
     ordered = (
         ("scope", str(org) != core_org),
         ("access", not operation),
         ("scope", repository is None),
-        ("incomplete", number is None or not held),
+        ("incomplete", not held),
         ("not_current", not reader or old or rebuilding or late),
         ("written", written),
         ("projecting", ahead is not None),
@@ -216,47 +229,74 @@ def why(row: Sequence[Any] | None, core_org: str, now: datetime) -> str | None:
     return next((reason for reason, applies in ordered if applies), None)
 
 
-def gate(
-    connection: Connection,
-    view: DeviceView,
-    asked: Asked,
-    types: Sequence[str],
-    *,
-    device: UUID,
-    core_org: str | None,
-    now: datetime,
-) -> Anchor | Waiting | str:
-    """The reader's facts when the hub may answer, else the reason (module docstring)."""
-    org = None if core_org is None else view.org(core_org)
+class Read(NamedTuple):
+    """What a read is served for and by: its gate, the operation types, the events that change its answer and the
+    writes of the session's task after which the hub may not know it yet."""
+
+    gate: str
+    types: Sequence[str]
+    events: Sequence[str] = PULL_EVENTS
+    writes: Sequence[str] = device_pull.FACT_WRITES
+
+
+PULL = Read(GATE, PULL_TYPES)
+PULL_COMMENTS = Read(GATE, COMMENT_TYPES)
+PULL_REVIEWS = Read(GATE, REVIEW_TYPES)
+
+
+class Asking(NamedTuple):
+    """Who asks and when: the device with its view, the core organization and the hub's time."""
+
+    view: DeviceView
+    device: UUID
+    core_org: str | None
+    now: datetime
+
+
+def allowed(
+    connection: Connection, read: Read, asked: Asked, asking: Asking, values: Mapping[str, Any]
+) -> tuple[Any, ...] | Waiting | str:
+    """`read.gate`'s row when the hub may answer, else the reason (module docstring); `values` are those of the read's
+    own anchor."""
+    core_org, now = asking.core_org, asking.now
+    org = None if core_org is None else asking.view.org(core_org)
     if core_org is None or org is None or not org.wgs:
         return "scope"
     row = connection.execute(
-        GATE,
+        read.gate,
         {
             "session": asked.session,
-            "device": device,
+            "device": asking.device,
             "operation": asked.operation,
-            "types": list(types),
+            "types": list(read.types),
             "org": core_org,
             "name": asked.repo,
             "owner": asked.owner,
-            "number": asked.number,
             "ahead": AHEAD,
-            "events": list(PULL_EVENTS),
+            "events": list(read.events),
             "through": asked.through,
             "from": now - device_pull.WINDOW,
-            "writes": list(device_pull.FACT_WRITES),
+            "writes": list(read.writes),
             "open": list(device_pull.OPEN),
             "skew": device_pull.SKEW_S,
+            **values,
         },
     ).fetchone()
     reason = why(row, core_org, now)
     if row is None or reason is not None:
         return Waiting(int(row[6])) if row is not None and reason == "projecting" else str(reason)
-    state, draft, head_sha, base, comments, updated_at, mergeable, current = row[9:17]
+    return tuple(row)
+
+
+def gate(connection: Connection, read: Read, asked: Asked, asking: Asking) -> Anchor | Waiting | str:
+    """The reader's facts of the pull request when the hub may answer, else the reason."""
+    row = allowed(connection, read, asked, asking, {"number": asked.number})
+    if isinstance(row, Waiting | str):
+        return row
+    state, draft, head_sha, base, comments, updated_at, mergeable, current, ci = row[FACTS:]
     known = state == "open" and current and mergeable is not None
     clean = (mergeable == "clean") if known else None
-    return Anchor(int(row[2]), state, draft, head_sha, base, comments, updated_at, clean, row[19])
+    return Anchor(int(row[2]), state, draft, head_sha, base, comments, updated_at, clean, ci)
 
 
 def held(connection: Connection, asked: Asked, anchor: Anchor, *, text: bool = False) -> Held | str:

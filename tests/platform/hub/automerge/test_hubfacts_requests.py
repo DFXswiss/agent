@@ -162,9 +162,10 @@ class Desk:
         """The reader stored the head's checks now, in a reconciliation without an error."""
         now = self.context.clock()
         self.desk.execute(
-            "UPDATE hub.core_pull SET ci = %s, ci_counts = %s, changed_at = %s WHERE repo_id = %s",
+            "UPDATE hub.core_pull SET ci = %s, ci_counts = %s, read_at = %s, changed_at = %s WHERE repo_id = %s",
             state,
             Jsonb(counts),
+            now,
             now,
             str(self.repo),
         )

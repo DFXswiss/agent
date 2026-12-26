@@ -1234,6 +1234,14 @@
       "group": "read"
     },
     {
+      "action": "read.device.github_mirror_checks",
+      "group": "read"
+    },
+    {
+      "action": "read.device.github_mirror_runs",
+      "group": "read"
+    },
+    {
       "action": "read.device.core_reviews",
       "group": "read"
     },

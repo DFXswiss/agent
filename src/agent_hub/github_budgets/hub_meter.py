@@ -61,6 +61,10 @@ LANE_OF_EXIT = {github_calls.MERGE_WRITER: WRITE}
 """The lane of an exit of S0 (module docstring); every other exit is `READ`."""
 _RESOURCE_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz_")
 Counted = dict[tuple[str, str, str], int]
+CALLS_PER_PASS = 100
+"""The rows of the breakdown one pass writes at most, so its statement stays within the bound of ADR-1191: 400 of the
+longest names took 120 to 210 ms (`test_github_hub_meter_timing.py`). The hub sends about ten requests in a pass; what
+is over the bound stays in S0's counts and is written by the next passes, the most requested first (`told_calls`)."""
 Told = dict[tuple[str, str, str, str, str], int]
 """The requests of S0 by `(identity, resource, kind, endpoint, outcome)` (`github_calls.Calls.told_by_caller`)."""
 
@@ -139,17 +143,21 @@ def counted_lanes(now: Counted, before: Counted) -> dict[tuple[str, str], dict[s
     return found
 
 
-def told_calls(now: Told, before: Told) -> dict[tuple[str, str], tuple[tuple[str, str, str, int], ...]]:
-    """The requests of S0 since `before` by `(identity, resource)`, each `(kind, endpoint, outcome, count)`; S0's
-    resource `app` is the App's own bucket under `core`, as in `counted_lanes`."""
+def told_calls(now: Told, before: Told) -> tuple[dict[tuple[str, str], tuple[tuple[str, str, str, int], ...]], Told]:
+    """The requests of S0 since `before` by `(identity, resource)`, each `(kind, endpoint, outcome, count)`, of the
+    `CALLS_PER_PASS` rows with the most requests, and the counts as of now for these rows, as `before` for the others;
+    S0's resource `app` is the App's own bucket under `core`, as in `counted_lanes`."""
+    added = {key: count - before.get(key, 0) for key, count in now.items() if count > before.get(key, 0)}
     found: dict[tuple[str, str], dict[tuple[str, str, str], int]] = {}
-    for (identity, resource, kind, endpoint, outcome), count in now.items():
-        added = count - before.get((identity, resource, kind, endpoint, outcome), 0)
-        if added > 0:
-            calls = found.setdefault((identity, CORE if resource == github_calls.APP else resource), {})
-            label = (kind, endpoint, outcome)
-            calls[label] = calls.get(label, 0) + added
-    return {key: tuple((*label, count) for label, count in sorted(calls.items())) for key, calls in found.items()}
+    written = dict(before)
+    for key in sorted(added, key=lambda key: (-added[key], key))[:CALLS_PER_PASS]:
+        identity, resource, *label = key
+        calls = found.setdefault((identity, CORE if resource == github_calls.APP else resource), {})
+        kind, endpoint, outcome = label
+        calls[(kind, endpoint, outcome)] = calls.get((kind, endpoint, outcome), 0) + added[key]
+        written[key] = now[key]
+    rows = {key: tuple((*label, count) for label, count in sorted(calls.items())) for key, calls in found.items()}
+    return rows, written
 
 
 class Meter:
@@ -168,7 +176,7 @@ class Meter:
         self._before: Counted = dict(self._written)
         """`_written` before the last `drain`, put back by `restore` when that pass did not write."""
         self._told: Told = self._calls.told_by_caller()
-        """S0's requests by caller and endpoint as of the last pass that wrote, like `_written`."""
+        """S0's requests by caller and endpoint as far as the passes wrote them (`told_calls`), like `_written`."""
         self._told_before: Told = dict(self._told)
         """`_told` before the last `drain`, like `_before`."""
 
@@ -249,9 +257,9 @@ class Meter:
         told = self._calls.told_by_caller()
         with self._lock:
             counted = counted_lanes(now, self._written)
-            calls = told_calls(told, self._told)
+            calls, written = told_calls(told, self._told)
             self._before, self._written = self._written, now
-            self._told_before, self._told = self._told, told
+            self._told_before, self._told = self._told, written
             for key in counted.keys() | calls.keys():
                 self._budgets.setdefault(key, _Budget())
                 self._known.add(key)

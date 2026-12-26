@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints added by ADR-2032 packages S9b and S9c: a device reads one pull request, its comments and its reviews from the hub's mirror for the operation of a session; 03-api.md section 6.1.",
+  "description": "Endpoints added by ADR-2032 packages S9b to S9e: a device reads one pull request, its comments and its reviews, the checks of a commit and its workflow runs from the hub's mirror for the operation of a session; 03-api.md section 6.1.",
   "rights": [
     "device:wg"
   ],
@@ -26,6 +26,22 @@
     {
       "method": "GET",
       "path": "/v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews",
+      "rights": [
+        "device:wg"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/github-mirror/{owner}/{name}/checks",
+      "rights": [
+        "device:wg"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/github-mirror/{owner}/{name}/actions/runs",
       "rights": [
         "device:wg"
       ],

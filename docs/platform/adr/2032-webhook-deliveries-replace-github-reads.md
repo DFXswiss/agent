@@ -303,6 +303,18 @@ Amended on 2026-12-26 (#3032), a slice of S11, step 4 of the order above, withou
 - The hub answers under the rules of the facts of a write (`agent_hub.pulls.device_pull`): a reader that is `ok`, a row at most 120 seconds old and no unread write of the task; every other answer is today's read at GitHub (section 3.5).
 - The conflict watch no longer reads a due title and text with REST because GitHub had not settled the merge state or because the link named itself after the round's first query (B-003, notes 17 and 18 of [runner-background.md](../github-request-inventory/runner-background.md)).
 
+Amended on 2026-12-26 (#3054), by the owner's order of that day: the packages this section named "not built for now" are built now, S9b to S9e and S10, the rest of S11, and of S3c, S5 and S6 exactly what those need.
+The order's reason is the measurement of that evening: the installation's `core` quota of 7850 requests an hour ran out every hour, and 4277 requests were counted in 17 minutes.
+Of these `github.get_pull_request` sent 455 (157 of the pull request, 132 of comments, 128 of files), `keeper` 331 (173 of pull requests), `github.get_checks` 198, the outcomes 166, `github.get_job_logs` 147 and `ci` 108.
+The packages are built without a new switch: a read asks the hub first and stays a read of GitHub whenever the hub does not hold the fact or cannot prove that it is current.
+
+- S9b and S9c, the pull request, its comments and its reviews: three routes `GET /v1/device/github-mirror/...` answer an operation of a session of the core organization from the stored deliveries (`agent_hub.ghmirror.sessionread`).
+  Two witnesses must agree, the mirror and the pull reader that compares with GitHub every 60 seconds, and nothing that had arrived may wait for the projector.
+  The files with their patches stay content at GitHub, asked once per head as the comparison of two commits named by their SHA.
+  What this takes from S3c, S5 and S9 differently than planned is in [session-reads.md](../github-request-inventory/session-reads.md), status.
+- S11, the conflict watch and the outcome round: the watch assignment names the hub's own judgement of a due title and text (`text_kept`) and the reader's count of changed files (`changed_files`), so the device sends no B-001, B-003, B-019 or B-020 for a kept text.
+  The outcome round reads a repository's approval rule once per round and identity (B-034).
+
 ## 10. Open decisions of the owner
 
 Amended on 2026-12-23: O-2 and O-3 are decided, both as recommended.

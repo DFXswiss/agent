@@ -1,5 +1,5 @@
-"""The reads of a session's GitHub operations the hub answers from its mirror (ADR-2032 packages S9b and S9c; hub side
-`agent_hub.ghmirror.sessionread`, docs/platform/github-request-inventory/session-reads.md).
+"""The reads of a session's GitHub operations the hub answers from its mirror (ADR-2032 packages S9b to S9e; hub side
+`agent_hub.ghmirror.sessionread` and `sessionchecks`, docs/platform/github-request-inventory/session-reads.md).
 
 The device decides nothing (E-76): it asks the hub's route with the operation's session and ID and carries out the
 answer. With `kept` true the operation takes the facts, in the shape GitHub's own answer has; with `kept` false, and
@@ -13,6 +13,8 @@ are `upstream_error` (as `hubpull.brief`, ADR-820 section 4).
   (`hubpull.merge_state`: `dirty`, `draft`, `unstable`, `clean`; `unknown` while the merge state is).
 - `comments`, `reviews`: the whole list, page by page (`next`). A list whose `total` or `version` changed between two
   pages is no list GitHub ever had, so GitHub is read instead.
+- `checks`, `runs`: the checks of a commit and its newest workflow runs (S9d, S9e), named by a full SHA or a branch or
+  by the number of a pull request. The answer's `head_sha` names the commit.
 - `files`: the changed files with their patches. The hub holds no patch (E-67), so GitHub is asked for the comparison
   of the pull request's base and head commit named by their SHAs, which never changes and is kept for good
   (`quota.immutable`): one request per head, none for a second read. It is taken only when it lists exactly the
@@ -42,6 +44,8 @@ REVIEWS = (
     "/v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews"
     "?session={session}&operation={operation}&after={after}"
 )
+CHECKS = "/v1/device/github-mirror/{owner}/{name}/checks?session={session}&operation={operation}&{key}={value}"
+RUNS = "/v1/device/github-mirror/{owner}/{name}/actions/runs?session={session}&operation={operation}&{key}={value}"
 REASONS = frozenset({"session", "access", "scope", "not_current", "projecting", "incomplete", "written"})
 PROJECTING = "projecting"
 AGAIN = (1.0, 2.0)
@@ -138,6 +142,27 @@ async def comments(ctx: OperationContext, repo: str, number: int) -> list[Any] |
 async def reviews(ctx: OperationContext, repo: str, number: int) -> list[Any] | None:
     """Every review of the pull request, oldest first, None: read GitHub."""
     return await _listed(ctx, REVIEWS, "reviews", repo, number)
+
+
+async def _of_commit(
+    ctx: OperationContext, target: str, repo: str, lists: tuple[str, ...], named: str | int
+) -> Mapping[str, Any] | None:
+    key = "number" if isinstance(named, int) else "ref"
+    answer = await ask(ctx, target, repo, key=key, value=quote(str(named), safe=""))
+    if answer is not None and not all(isinstance(answer.get(name), list) for name in lists):
+        raise broken()
+    return answer
+
+
+async def checks(ctx: OperationContext, repo: str, ref: str) -> Mapping[str, Any] | None:
+    """`{head_sha, check_runs, statuses}` of the commit `ref` names, None: read GitHub."""
+    return await _of_commit(ctx, CHECKS, repo, ("check_runs", "statuses"), ref)
+
+
+async def runs(ctx: OperationContext, repo: str, named: str | int) -> Mapping[str, Any] | None:
+    """`{head_sha, total, runs}` of the commit `named`: a ref, or the number of a pull request for its head; None: read
+    GitHub. `failed` of a run says whether one of its finished jobs did not succeed."""
+    return await _of_commit(ctx, RUNS, repo, ("runs",), named)
 
 
 async def files(client: GitHubClient, repo: str, found: Mapping[str, Any]) -> list[Any] | None:

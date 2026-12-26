@@ -75,9 +75,10 @@ class Scene:
         sent = gh.issue_comment(self.double, NUMBER, action, self.second, comment_id=comment_id, body=body, user="a")
         return Sent("issue_comment", sent)
 
-    def deliver(self, *sent: Sent, at: datetime | None = None) -> None:
+    def deliver(self, *sent: Sent, at: datetime | None = None) -> int:
+        """Store and project the deliveries; how many."""
         with self.writer.transaction():
-            deliver(self.writer, list(sent), at or self.now)
+            return len(deliver(self.writer, list(sent), at or self.now))
 
     def write(self, statement: str, *values: Any) -> None:
         self.owner.execute(cast(Any, statement), values)

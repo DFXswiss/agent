@@ -167,6 +167,7 @@ The owner's addition of the same day: the capacity view also shows the consumpti
 ### Gaps of the addendum
 
 - G3 (closed on 2026-12-26 for endpoint and caller, #3054): the hub's own GitHub requests (section 2a) are broken down in `hub.github_call_hour` beside the executors'.
+  One pass writes at most `hub_meter.CALLS_PER_PASS` 100 rows, the most requested first; the rest stays in the hub's counter for the next passes.
   The source is the one counter of the hub's requests, ADR-2032 S0's (`github_calls.Calls.told_by_caller`), so nothing is counted a second time; the hub has its own fixed endpoint set there (`github_calls.endpoint_of`).
   The job `github_budgets.hub_meter` adds what came since its last pass every 10 seconds, in the transaction it writes anyway; no request path runs a statement for it, and the table and its constraints stay as they are.
   The type of a caller of the hub begins with `hub.` (`github_calls.kind_of`): `hub.<job>` for a job, for example `hub.pulls.read`, `hub.signal.<area>`, `hub.thread.<name>` and `hub.task.<name>` for other work, `hub.none` without an owner; so it never equals a type of an executor.
