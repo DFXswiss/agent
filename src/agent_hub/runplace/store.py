@@ -265,10 +265,11 @@ def of_operation(connection: Connection, operation_id: UUID, work_start: int) ->
     }
 
 
-def live(connection: Connection, work_start: int) -> Attempt | None:
-    """The ticket's live attempt, locked (`FOR UPDATE`), None without one."""
+def live(connection: Connection, work_start: int, *, locked: bool = True) -> Attempt | None:
+    """The ticket's live attempt, locked (`FOR UPDATE`) unless `locked` is false, None without one."""
     row = connection.execute(
-        f"SELECT {_COLUMNS} FROM hub.run_placement WHERE work_start = %s AND state = ANY(%s) FOR UPDATE",
+        f"SELECT {_COLUMNS} FROM hub.run_placement WHERE work_start = %s AND state = ANY(%s)"
+        f"{' FOR UPDATE' if locked else ''}",
         (work_start, list(LIVE)),
     ).fetchone()
     return None if row is None else _attempt(row)

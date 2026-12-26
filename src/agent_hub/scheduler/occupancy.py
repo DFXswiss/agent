@@ -36,13 +36,35 @@ switch `work_vm_anywhere` is on (ML-18) through its ticket's grant and then `hub
 its session.
 
 **Reserved work and herding.** A placement and the write of its device happen in one transaction; `counts` takes the
-global audit lock first (`LOCK` is `agent_hub.audit.chain.AUDIT_LOCK`, `pg_advisory_xact_lock`), so a second placement
-waits until the first one committed and then counts it. Requests that arrive together between two heartbeats are
-therefore counted one after the other and never all land on the same device (the burst of ADR-819 section 7 is gone).
-It is the audit lock on purpose, not a lock of its own: every placement path appends its audit row in the same
-transaction and so takes that lock anyway, until its commit; a second lock would be taken in either order by
-different paths (a placement before its audit row, a registration of `agent_hub.operations.register` after the audit
-lock) and could deadlock. Taking the one lock earlier only holds it longer.
+placement lock first (`LOCK`, `pg_advisory_xact_lock`), so a second placement waits until the first one committed and
+then counts it. Requests that arrive together between two heartbeats are therefore counted one after the other and
+never all land on the same device (the burst of ADR-819 section 7 is gone).
+
+**Lock order** (V23 of the hub call inventory, ADR-1191). The placement lock is a lock of its own, so a work start never
+waits for a writer of the audit chain, which holds the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`) to its
+commit: in production that lock is held nearly all the time. Every placement takes this one lock before it counts, so
+no two of them ever take the same room. Two kinds of transaction take it:
+
+1. A writer of the audit chain that places work as well - a new session's request, a registration
+   (`agent_hub.operations.register`), the placement of a waiting session, a move, a central or an image build, a placed
+   CI check. It takes the audit lock before the placement lock (`lock`, `try_lock` and `tried` take both in that order)
+   and the rows of the task and the session (`agent_hub.sessions.taskstate`) where its own area names. It may wait for
+   the placement lock while it holds the audit lock and rows.
+2. The judgement of a work start (`agent_hub.capacity.starts`), inside `agent_hub.audit.chain.without_audit_lock`: it
+   changes no state the chain records, so it appends no audit row. Its order is: the placement lock alone (`try_alone`,
+   the worker `lock_alone`), then the rows of the task, the session and the ticket, each only tried (`SKIP LOCKED`).
+
+No circle can close between them. The second kind waits for the placement lock while it holds nothing. While it holds
+that lock it only tries the rows a writer of the first kind may hold while it waits for the lock, and every other wait
+of its transaction (a foreign key's check) ends after its `lock_timeout`, far below the time after which PostgreSQL
+looks for a deadlock (`deadlock_timeout`, 1 s): it gives way, is rolled back whole and judged again, and the writer goes
+on. So a transaction that holds the placement lock without the audit lock never waits for the audit lock, neither
+itself nor through another transaction for longer than that bound. A writer of the first kind waits for the placement
+lock while it holds the audit lock, so only one of them waits there at a time, for the judgement that runs and at most
+the worker's one after it.
+
+A child bound to its parent's device counts nothing, but it books: `agent_hub.operations.children.create_child` takes
+both locks for it as well. A session that resumes on its own device chooses no room and takes no placement lock.
 
 **Completions and changing eligibility** need no bookkeeping of their own: a session that ended (`stopped`, `failed`,
 `suspended`) leaves `OCCUPYING`, a build that ended leaves `BUILD_STATES`, and a device that is not eligible is no
@@ -69,14 +91,20 @@ from typing import Any, cast
 
 import psycopg
 
-from agent_hub.audit.chain import AUDIT_LOCK, TRY_AUDIT_LOCK, WAIT_AUDIT_LOCK
+from agent_hub.audit.chain import (
+    AUDIT_LOCK,
+    BRIEF_WAIT,
+    BRIEF_WAIT_MS,
+    AuditHeld,
+    is_without_audit_lock,
+)
 from agent_hub.features import CENTRAL_IMAGES, Switches
 from agent_hub.images.states import LIVE as IMAGE_LIVE
 
 Connection = psycopg.Connection[Any]
 
-LOCK = AUDIT_LOCK
-"""The transaction lock of every automatic placement (`counts`): the global audit lock (module docstring)."""
+LOCK = 742180113
+"""The transaction lock of every automatic placement (`counts`), a lock of its own (module docstring, "Lock order")."""
 OCCUPYING = (
     "requested",
     "vm_assigning",
@@ -158,42 +186,64 @@ def counting_images() -> bool:
     return _bound["central_images"]
 
 
+class PlacementHeld(Exception):
+    """Another transaction held the placement lock for the whole bounded wait of `lock_alone`: the caller rolls the step
+    back and tries it again."""
+
+
+_LOCK = "SELECT pg_catalog.pg_advisory_xact_lock(%s)"
+_BOTH_LOCKS = "SELECT pg_catalog.pg_advisory_xact_lock(%s), pg_catalog.pg_advisory_xact_lock(%s)"
+"""Two transaction locks in one round trip, the first one first: a row's columns are computed from left to right."""
+_TRY_LOCK = "SELECT pg_catalog.pg_try_advisory_xact_lock(%s)"
+
+
 def lock(connection: Connection) -> None:
-    """Take the transaction lock of the placements (module docstring); a second call in the same transaction waits
-    for nothing."""
-    connection.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
+    """Take the transaction lock of the placements after the global audit lock (module docstring, "Lock order"); a
+    second call in the same transaction waits for nothing. Inside `audit.chain.without_audit_lock` the placement lock
+    alone, which that transaction holds already (`lock_alone`)."""
+    if is_without_audit_lock(connection):
+        connection.execute(_LOCK, (LOCK,))
+    else:
+        connection.execute(_BOTH_LOCKS, (AUDIT_LOCK, LOCK))
 
 
 def try_lock(connection: Connection) -> bool:
-    """Take the same lock without waiting (one statement that answers at once); False when another transaction holds it:
-    the caller's transaction goes on without it and decides nothing that needs it. A transaction that holds the lock
-    already gets it again."""
-    return cast(tuple[bool], connection.execute(TRY_AUDIT_LOCK, (LOCK,)).fetchone())[0]
+    """`lock` without waiting: the audit lock, then the placement lock, each only tried; False when another transaction
+    holds either (one that was free stays with this transaction to its end). Inside `audit.chain.without_audit_lock` the
+    placement lock alone."""
+    keys = (LOCK,) if is_without_audit_lock(connection) else (AUDIT_LOCK, LOCK)
+    return all(cast(tuple[bool], connection.execute(_TRY_LOCK, (key,)).fetchone())[0] for key in keys)
 
 
-def lock_within(connection: Connection, wait_ms: int) -> bool:
-    """Take the same lock, waiting at most `wait_ms` for it (ADR-1191); False when another transaction still holds it
-    then, as `try_lock`. A free lock costs one statement. Otherwise the wait stands in the lock's own queue
-    (`lock_timeout` of that one statement), so it gets its turn after the writers before it, which a repeated `try_lock`
-    never does while others wait: PostgreSQL hands a released lock straight to the next in its queue. The savepoint
-    keeps the transaction usable when the time is over and takes the setting back with it."""
-    if cast(tuple[bool], connection.execute(TRY_AUDIT_LOCK, (LOCK,)).fetchone())[0]:
-        return True
+def tried(connection: Connection) -> None:
+    """`try_lock` for a job's step, `AuditHeld` when another transaction holds either lock: the step is rolled back and
+    tried again as for the audit lock (`agent_hub.capacity.steps`, `agent_hub.ciplace.jobs`)."""
+    if not try_lock(connection):
+        raise AuditHeld
+
+
+TRY_WAIT_MS = 50
+"""The longest wait for any other lock in the transaction of `try_alone`: the hub's usual bound of a lock wait
+(`agent_hub.autofix.store.LOCK_WAIT_MS`), so a request keeps its own bound of 100 ms (ADR-1191)."""
+_TRY_ALONE = "SELECT pg_catalog.pg_try_advisory_xact_lock(%s), pg_catalog.set_config('lock_timeout', %s, true)"
+
+
+def try_alone(connection: Connection) -> bool:
+    """The first statement of a work start's judgement in its request (module docstring, "Lock order", point 2): take
+    the placement lock without the audit lock and without waiting, False when another transaction holds it, and bound
+    every later lock wait of the transaction to `TRY_WAIT_MS`. Inside a savepoint whose rollback takes both back."""
+    return cast(tuple[bool, str], connection.execute(_TRY_ALONE, (LOCK, f"{TRY_WAIT_MS}ms")).fetchone())[0]
+
+
+def lock_alone(connection: Connection) -> None:
+    """The first statements of a transaction that places without the audit lock (module docstring, "Lock order", point
+    2): bound every lock wait of the transaction to `BRIEF_WAIT_MS`, then take the placement lock, waiting in its queue;
+    `PlacementHeld` when another transaction holds it for that long."""
+    connection.execute(BRIEF_WAIT, (f"{BRIEF_WAIT_MS}ms",))
     try:
-        with connection.transaction():
-            before = cast(
-                tuple[str],
-                connection.execute(
-                    "SELECT b.before, pg_catalog.set_config('lock_timeout', %s, true) FROM"
-                    " (SELECT pg_catalog.current_setting('lock_timeout') AS before OFFSET 0) b",
-                    (f"{wait_ms}ms",),
-                ).fetchone(),
-            )[0]
-            connection.execute(WAIT_AUDIT_LOCK, (LOCK,))
-            connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (before,))
-    except psycopg.errors.LockNotAvailable:
-        return False
-    return True
+        connection.execute(_LOCK, (LOCK,))
+    except psycopg.errors.LockNotAvailable as held:
+        raise PlacementHeld from held
 
 
 def counts(

@@ -53,7 +53,7 @@ a release's pause): `FOR NO KEY UPDATE`, never `FOR UPDATE`, since none of them 
 come before the global audit lock - the order of the presence writers (`agent_hub.stream.presence`: connect, heartbeat,
 disconnect and expiry hold the device row and then audit), so the audit lock first would close a cycle with them. A
 writer under the audit lock never locks a device row to write it, but it inserts rows that name the device (a work
-start's ticket, `agent_hub.capacity.starts`, under the placement lock, which is the audit lock): the foreign key's check
+start's ticket, `agent_hub.capacity.starts`, under the placement lock, the audit lock then): the foreign key's check
 takes `FOR KEY SHARE` on the device row, which `FOR UPDATE` blocks. A pause that held `FOR UPDATE` and waited for the
 audit lock while a work start of that device held the audit lock and waited for the share closed a cycle (Review 2 of
 #2562: of 12 concurrent pauses 8 answered `503` after `DeadlockDetected`); `FOR NO KEY UPDATE` never conflicts with the

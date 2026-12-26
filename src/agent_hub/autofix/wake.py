@@ -14,9 +14,9 @@ only caller: a device's `lost` re-opens the order and the next pass wakes the ta
 decides the new session's placement before it takes the task's row (`watch.placement`, Review 1 of #2562), so it holds
 no task row while the placement reads. The placement's reads run without the audit lock, but it chooses under it: right
 before it chooses, `load.decide` counts the devices' work (`load.refreshed` -> `scheduler.occupancy.counts`, whose
-`LOCK` is the global audit lock), and that count waits for the lock - while the sweep holds the pull request's rows
-(`detect._held`). So the wake of the sweep is the one step of the sweep that may wait for the audit lock; from there it
-holds it to its commit, and the task's prompt lock and row after it are only tried.
+`lock` takes the global audit lock before the placement lock), and that count waits for the lock - while the sweep
+holds the pull request's rows (`detect._held`). So the wake of the sweep is the one step of the sweep that may wait for
+the audit lock; from there it holds it to its commit, and the task's prompt lock and row after it are only tried.
 """
 
 from __future__ import annotations

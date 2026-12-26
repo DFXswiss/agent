@@ -324,11 +324,12 @@ def source_of(db: Connection, placement_id: UUID) -> UUID:
     return UUID(str(row[0]))
 
 
-def live(db: Connection, work_start: int) -> Placement | None:
-    """The ticket's live placement, locked, None without one (one statement, `work_placement_live`)."""
+def live(db: Connection, work_start: int, *, locked: bool = True) -> Placement | None:
+    """The ticket's live placement, locked unless `locked` is false, None without one (one statement,
+    `work_placement_live`)."""
     row = db.execute(
         f"SELECT {_COLUMNS} FROM hub.work_placement WHERE work_start = %s"
-        " AND state IN ('placed', 'accepted', 'running') FOR UPDATE",
+        f" AND state IN ('placed', 'accepted', 'running'){' FOR UPDATE' if locked else ''}",
         (work_start,),
     ).fetchone()
     return None if row is None else _placement(row)
@@ -529,14 +530,14 @@ def cancel(db: Connection, device: UUID, *, placement_id: UUID, reason: str, now
 
 PEEK_SQL = (
     "SELECT w.closed_at IS NOT NULL, w.retry_at > %s, EXISTS (SELECT 1 FROM hub.work_placement p"
-    " WHERE p.work_start = w.seq AND p.state IN ('placed', 'accepted', 'running'))"
+    " WHERE p.work_start = w.seq AND p.state IN ('placed', 'accepted', 'running')), w.seq"
     " FROM hub.work_start w WHERE w.session_id = %s AND w.ticket = %s AND w.caller = %s AND w.kind = %s"
 )
 """The unlocked read of a placed work ticket (`unjudged`): closed, before its retry time, with a live placement (the
 ticket's unique key and the unique index `work_placement_live`)."""
 TICKET_SQL = (
     "SELECT seq, cpus, closed_at, retry_at, created_at FROM hub.work_start"
-    " WHERE session_id = %s AND ticket = %s AND caller = %s AND kind = %s FOR UPDATE"
+    " WHERE session_id = %s AND ticket = %s AND caller = %s AND kind = %s FOR UPDATE SKIP LOCKED"
 )
 LIVE_WORK_PLACEMENT = (
     "NOT EXISTS (SELECT 1 FROM hub.work_placement p WHERE p.work_start = w.seq"
@@ -557,13 +558,17 @@ def sizes(cpus: int) -> tuple[int, int]:
     return max(memory_mib(cpus, name) for name in found), max(disk.need_mib(cpus, name) for name in found)
 
 
-def unjudged(db: Connection, device: UUID, req: Any, now: datetime, *, task_id: UUID) -> dict[str, Any] | None:
+def unjudged(  # noqa: PLR0911 - a new, due, ended, answered and held ticket answer apart
+    db: Connection, device: UUID, req: Any, now: datetime, *, task_id: UUID
+) -> dict[str, Any] | None:
     """The answer to a poll of a placed work ticket that places nothing, without the placement lock (the module
     docstring of `agent_hub.capacity.starts`, "Without the placement lock"), or None when it is to be judged: a closed
     ticket answers its placement, a ticket with a live placement that placement (its lease settled, the ticket's time
     renewed), a ticket before its retry time its wait. A new ticket and an open one without a live placement whose
     retry time passed go to the judged path; one that became due after the unlocked read is handed over the same way,
-    after the savepoint is rolled back, so the request takes the placement lock while it holds no row."""
+    after the savepoint is rolled back, so the request takes the placement lock while it holds no row. While another
+    transaction holds the ticket's row (a report, a judgement) its placement is answered as an unlocked read finds
+    it."""
     from agent_hub.capacity import starts  # noqa: PLC0415 - starts calls this module from its dispatch
 
     if req.action != "poll":
@@ -572,12 +577,12 @@ def unjudged(db: Connection, device: UUID, req: Any, now: datetime, *, task_id: 
     peek = db.execute(PEEK_SQL, (now, *key)).fetchone()
     if peek is None:
         return None
-    closed, early, placed = peek
+    closed, early, placed, seq = peek
     if not (closed or early or placed):
         return None
     try:
         with db.transaction():
-            task, session = starts._lock_owner(db, device, req, task_id)
+            task, session = starts._lock_owner(db, device, req, task_id, locked=False)
             _task_id, state, task_state, _depth, _moved, _held = session
             # a suspended or resuming session keeps the ticket of its running `test.run`, as `starts.dispatch` does
             if task_state == "closed" or not starts._live(db, device, req, task_id, state):
@@ -585,6 +590,11 @@ def unjudged(db: Connection, device: UUID, req: Any, now: datetime, *, task_id: 
             return dispatch(db, device, req, now, 0, task=task, key=key, effects=None, judge=False)
     except starts._Judge:
         return None
+    except starts.Held:
+        found = live(db, seq, locked=False)
+        if found is not None:
+            return answer(found)
+        return closed_answer(db, seq) or {"state": "closed" if closed else "waiting"}
 
 
 def close(db: Connection, key: tuple[Any, ...], now: datetime) -> dict[str, Any]:
@@ -648,7 +658,7 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
 
     served(now)
     need, disk_need = sizes(req.cpus)
-    row = db.execute(TICKET_SQL, key).fetchone()
+    row = starts.ticket(db, TICKET_SQL, key)
     if row is None:
         if req.action == "close":
             return {"state": "closed"}

@@ -1,14 +1,15 @@
-"""The judgement of a work start whose request met a held placement lock (V23 of the hub call inventory, ADR-1191).
+"""The judgement of a work start whose request met a held lock (V23 of the hub call inventory, ADR-1191).
 
-Only a judgement may grant a start, and a judgement needs the placement lock - the global audit lock, which every
-writer of the audit chain holds until its commit (`agent_hub.capacity.starts`, "Lock order"). A request that is to be
-judged takes that lock when it is free (`agent_hub.scheduler.occupancy.try_lock`) and never waits for it: a judgement at
-production volume took up to 91.7 ms (V23), which leaves no room for a wait before it. While another transaction holds
-the lock the request answers what is true of its ticket at that moment - the ticket waits (`left`) - and names in
-`poll_after_ms` how soon the asking runner asks again (`POLL_AFTER_MS`, the hub decides it, rule E-76). Right after
-that answer's commit the route hands the same request to the one worker here (`queue`), which judges it by
-`starts.dispatch` as the request would have. So a start is never judged only by the luck of its polls: the worker
-stands in the lock's queue, again and again, and the next poll finds the grant and renews it.
+Only a judgement may grant a start, and a judgement needs the placement lock (`agent_hub.scheduler.occupancy`, "Lock
+order"; never the global audit lock) and the rows of its task, its session and its ticket. A request that is to be
+judged takes them when they are free (`starts.dispatch`) and never waits for them: a judgement at production volume took
+up to 91.7 ms (V23), which leaves no room for a wait before it. While another transaction holds one of them the request
+answers what is true of its ticket at that moment - the ticket waits (`left`) - and names in `poll_after_ms` how soon
+the asking runner asks again (`_poll_ms`, the hub decides it, rule E-76): soon while the first judgement of the ticket
+is about to come, growing with the ticket's age, and at the runner's usual interval once the ticket was judged and waits
+for room, so the hub gets no more calls from the starts that wait. Right after that answer's commit the route hands the
+same request to the one worker here (`queue`), which judges it by `starts.dispatch` as the request would have. So a
+start is never judged only by the luck of its polls, and the next poll finds the grant and renews it.
 
 What `left` writes needs no placement lock: a new ticket gets its row, and with it its place in the order of its
 device's starts, at once (`starts.opened`: of the first polls that arrive together one opens the ticket, and the first
@@ -20,28 +21,26 @@ LOCKED`: a ticket another transaction holds is being judged, reported or closed 
 A refusal that finds its ticket held changes nothing: the grant stands, the next poll answers it, and the device checks
 and refuses it again.
 
-The worker (`_drained`) holds one entry per ticket, oldest first, each try in a transaction of its own: the lock first,
-for at most `WORKER_WAIT_MS`, then the rows, as every judgement. An entry that met the held lock goes back to the front
-of the queue, since every other entry meets the same lock: no younger ticket is judged before it. One whose task or
-session row is held goes to the end, so it holds back no other task. The worker then pauses for `PAUSE_S` without a
-transaction or a connection, and the entry is tried again until `GIVE_UP_S` after its last request; after that the next
-poll of the runner, which goes on until the runner's own deadline, brings it back. That end is read before each try and
+The worker (`_drained`) holds one entry per ticket, oldest first, each try in a transaction of its own: the placement
+lock first, for at most `BRIEF_WAIT_MS` in its queue (`occupancy.lock_alone`), then the rows, as every judgement. An
+entry that met the held lock goes back to the front of the queue, since every other entry meets the same lock: no
+younger ticket is judged before it. One whose task, session or ticket row is held goes to the end, so it holds back no
+other task. The worker then pauses for `PAUSE_S` without a transaction or a connection, and the entry is tried again
+until `GIVE_UP_S` after its last request, five of the runner's usual intervals; after that the next poll of the runner,
+which goes on until the runner's own deadline, brings it back. That end is read before each try and
 again right after the try got the lock, so a ticket whose runner is gone is never judged late, also when it stood behind
 others all the time: it takes no room of a device and moves no task. A ticket that waits for its judgement for
 `GIVE_UP_S` from its first request on is logged once (`work_start.judgement_left`), after whichever try comes next, a
 successful first one included, and also while its runner goes on asking: its polls renew the time it is tried, never the
 time it waits.
 
-What guarantees progress: each try takes a place in the lock's own queue (`occupancy.lock_within`). While writers take
-the lock again and again without a pause PostgreSQL hands it from one to the next, and a mere try, as the passes of
-`agent_hub.audit.readwait` make it, never finds it free; a place in the queue gets its turn after the writers before
-it. So a ticket is judged at the first try before which all writers together hold the lock for less than
-`WORKER_WAIT_MS`, however many come after. No statement waits longer than that. The limit of this: PostgreSQL keeps a
-place only while a statement waits in it, so while the writers before every try hold the lock for longer than that in
-sum, without any gap, the ticket waits on, tried about every `WORKER_WAIT_MS` + `PAUSE_S`; each writer of the hub then
-waits that long for its own audit row as well. A place without an end is no way out: its statement would wait longer
-than the 100 ms every statement of the hub is held to. The log above makes such a time visible, and the holders of the
-lock are what has to become shorter then.
+What guarantees progress: each try takes a place in the queue of the placement lock, and only placements stand there,
+never the other writers of the audit chain. A placement that takes the audit lock as well holds that one while it waits
+here, so at most one of them stands before the worker, beside the one that holds the lock; a request only tries and
+stands nowhere. So a ticket is judged at the first try before which those two together hold the lock for less than
+`BRIEF_WAIT_MS`. No statement waits longer than that. The limit of this: PostgreSQL keeps a place only while a statement
+waits in it, so while single placements hold the lock for longer than that, the ticket is tried again after `PAUSE_S`.
+The log above makes such a time visible, and the holder of the lock is what has to become shorter then.
 
 The final answer `impossible` belongs to the runner, and a ticket it closed would answer its next poll `closed` without
 the hub's words: the worker takes such a judgement back, writes only its reason and its time on the ticket and keeps
@@ -87,21 +86,20 @@ from agent_hub.workplace import store as work
 type Key = tuple[UUID, UUID, str, str]
 
 LOG = logging.getLogger("agent_hub.capacity")
-WORKER_WAIT_MS = 50
-"""The longest one statement of the worker waits in the lock's queue: the hub's usual bound of a lock wait
-(`agent_hub.autofix.store.LOCK_WAIT_MS`)."""
 POLL_AFTER = "poll_after_ms"
 """The added field of the answers `waiting` and `unplaced` of a request whose judgement was left to the worker."""
-POLL_AFTER_MS = 100
-"""How soon the runner asks again: the worker has judged the ticket by then unless the lock is held that long. It is
-most of what a start left to the worker is granted later than one judged in its request, so it is short."""
+FIRST_POLL_MS = 250
+"""How soon the runner asks again for a ticket that was never judged: the worker has judged it by then unless a lock is
+held that long."""
+POLL_MS = 2000
+"""The runner's usual interval (`agent_runner.workvm.manager.QUEUE_POLL`), for a ticket that was judged and waits."""
 GRACE = timedelta(seconds=10)
 """How long after `starts.BACKSTOP` a waiting ticket is still left to the worker before `left` ends it unjudged."""
 GIVE_UP_S = 10.0
 """How long after its last request the worker tries an entry (module docstring); within the lease of its ticket
 (`starts.LEASE`), so it never judges a ticket whose runner is gone for longer."""
 PAUSE_S = 0.02
-"""The worker's pause after a try that met the held lock or a held task or session row, outside any transaction."""
+"""The worker's pause after a try that met the held lock or a held row, outside any transaction."""
 HELD_BACK = "held_back"
 """The field of the answer `waiting` of a judgement that names why the start waits (`agent_hub.capacity.held`)."""
 SESSION_SQL = "SELECT s.state, t.state FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s"
@@ -112,7 +110,8 @@ TICKET_SQL = (
     " FROM hub.work_start w WHERE w.session_id = %s AND w.ticket = %s AND w.caller = %s AND w.kind = %s"
     " FOR UPDATE OF w SKIP LOCKED"
 )
-EXISTS_SQL = "SELECT 1 FROM hub.work_start WHERE session_id = %s AND ticket = %s AND caller = %s AND kind = %s"
+AGE_SQL = "SELECT created_at, retry_at FROM hub.work_start WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s"
+"""The figures of `_poll_ms` for a ticket whose row another transaction holds, read without a lock."""
 KEEP_SQL = "UPDATE hub.work_start SET expires_at = GREATEST(expires_at, %s) WHERE seq = %s AND target IS NULL"
 """The poll renews its ticket's time, as every poll does; never that of a grant or a lapsed one, which only a judgement
 settles."""
@@ -121,7 +120,7 @@ REFUSED_SQL = (
     " disk_mib = %s, memory_mib = %s WHERE seq = %s"
 )
 STILL_REFUSED_SQL = (
-    f"{EXISTS_SQL} AND closed_at IS NULL AND target IS NULL AND reason = '{starts.REFUSED}' AND retry_at > %s"
+    f"{starts.EXISTS_SQL} AND closed_at IS NULL AND target IS NULL AND reason = '{starts.REFUSED}' AND retry_at > %s"
 )
 """The ticket is as `left` wrote the refusal: no later poll was judged since."""
 ENDED_SQL = (
@@ -149,9 +148,9 @@ def left(
     vm_class: str | None,
     placed: bool,
 ) -> dict[str, Any]:
-    """The answer to a request that is to be judged while another transaction holds the placement lock (module
-    docstring), with the checks of the judged path that need no lock. `placed`: a start of the kind `work` the hub
-    places on any device (`agent_hub.workplace.store`)."""
+    """The answer to a request that is to be judged while another transaction holds the placement lock or a row of the
+    start (module docstring), with the checks of the judged path that need no lock. `placed`: a start of the kind
+    `work` the hub places on any device (`agent_hub.workplace.store`)."""
     key = (req.session_id, req.ticket, device, req.kind)
     state = db.execute(SESSION_SQL, (req.session_id,)).fetchone()
     if state is None or starts.over(db, device, req, task_id=task_id, state=state[0], task_state=state[1]):
@@ -169,7 +168,10 @@ def left(
     else:
         own = starts._need(req, vm_class)
         if own is None or vm_class is None:
-            ended = starts._unoffered_placed(db, device, req, now, key)
+            try:
+                ended = starts._unoffered_placed(db, device, req, now, key)
+            except starts.Held:
+                return _waits(req, None)  # its placement is judged or reported right now
             if ended is not None:
                 return ended
             raise HubError("request_invalid")
@@ -177,14 +179,16 @@ def left(
     row = db.execute(TICKET_SQL, key).fetchone()
     if row is None and req.action == "refuse" and not placed:
         # a refusal opens no ticket (a placed start takes it as a poll)
-        return _waits(req, None) if db.execute(EXISTS_SQL, key).fetchone() else {"state": "closed"}
+        age = db.execute(AGE_SQL, key).fetchone()
+        return {"state": "closed"} if age is None else _waits(req, None, poll_ms=_poll_ms(now, *age))
     if row is None:
         reason = starts.TURN if req.kind == "run" else None  # an open run ticket without a reason is a placed one
         seq = starts.opened(db, req, key, need=need, disk_need=disk_need, now=now, reason=reason)
         # another request opened the ticket meanwhile: its row is checked like every ticket that is there
         row = None if seq is not None else db.execute(TICKET_SQL, key).fetchone()
-    if row is None:
-        return _waits(req, None)  # opened here, or held or not committed yet by the other request: the worker judges it
+    if row is None:  # opened here, or held or not committed yet by the other request: the worker judges it
+        age = db.execute(AGE_SQL, key).fetchone()
+        return _waits(req, None, poll_ms=FIRST_POLL_MS if age is None else _poll_ms(now, *age))
     return _left_open(db, device, req, now, row=row, need=need, disk_need=disk_need, placed=placed)
 
 
@@ -215,7 +219,7 @@ def _left_open(  # noqa: PLR0911 - placed, refused, ended and waiting tickets an
         return _waits(req, None)  # its next poll is answered without a judgement, or the worker settles it
     if refusal:
         db.execute(REFUSED_SQL, (lease, now + starts.RETRY, starts.REFUSED, disk_need, need, seq))
-        return _waits(req, None)
+        return _waits(req, None, poll_ms=POLL_MS)
     since = created
     if req.kind == "run":
         attempt = starts._placed_run(db, seq, now)  # settles one whose lease ran out; a live one answers
@@ -237,13 +241,25 @@ def _left_open(  # noqa: PLR0911 - placed, refused, ended and waiting tickets an
         answer = starts.waited(most, disk_need, req.cpus, now - since, reason)
         return starts._end(db, seq, reason, answer, now)
     db.execute(KEEP_SQL, (lease, seq))
-    return _waits(req, reason, None if judged is None else judged.answer.get(HELD_BACK))
+    held_back = None if judged is None else judged.answer.get(HELD_BACK)
+    return _waits(req, reason, held_back, poll_ms=_poll_ms(now, created, retry))
 
 
-def _waits(req: starts.Request, reason: str | None, held_back: dict[str, Any] | None = None) -> dict[str, Any]:
+def _poll_ms(now: datetime, created: datetime, retry: datetime) -> int:
+    """When the runner asks again for a ticket opened at `created` (module docstring): every judgement moves its `retry`
+    past that, then it waits for room and is asked for at the usual interval. Before the first one the time doubles: as
+    long again as the ticket is old, from `FIRST_POLL_MS` up to `POLL_MS`, so it costs three polls more at most."""
+    if retry > created:
+        return POLL_MS
+    return min(POLL_MS, max(FIRST_POLL_MS, int((now - created) / timedelta(milliseconds=1))))
+
+
+def _waits(
+    req: starts.Request, reason: str | None, held_back: dict[str, Any] | None = None, *, poll_ms: int = FIRST_POLL_MS
+) -> dict[str, Any]:
     if req.kind == "run":
-        return {"state": "unplaced", "reason": reason or starts.PENDING, POLL_AFTER: POLL_AFTER_MS}
-    waits: dict[str, Any] = {"state": "waiting", POLL_AFTER: POLL_AFTER_MS}
+        return {"state": "unplaced", "reason": reason or starts.PENDING, POLL_AFTER: poll_ms}
+    waits: dict[str, Any] = {"state": "waiting", POLL_AFTER: poll_ms}
     return waits if held_back is None else {**waits, HELD_BACK: held_back}
 
 
@@ -280,6 +296,7 @@ def judge(
             context.config.device_online_seconds,
             effects=effects,
             switches=context.config.features,
+            leave=False,
         )
         if answer["state"] == starts.IMPOSSIBLE:
             ended.append(db.execute(ENDED_SQL, key).fetchone() or (None, None))
@@ -389,10 +406,12 @@ def _over(key: Key) -> None:
             _waiting[key] = Wait(time.monotonic())
 
 
-def _judged(entry: Entry) -> Literal["lock", "row", "late"] | None:
+def _judged(  # noqa: PLR0911 - every end of a try answers apart
+    entry: Entry,
+) -> Literal["lock", "row", "late"] | None:
     """One try of an entry; what it met when it could not judge: the held placement lock, a held row of the start (its
-    task's or session's, or that of a ticket another request opens right now), or its own end (`Entry.until`), read
-    before the try and again once it has the lock: nobody asks for the ticket any more, so it gets no grant."""
+    task's, its session's or its ticket's, also one another request opens right now), or its own end (`Entry.until`),
+    read before the try and again once it has the lock: nobody asks for the ticket any more, so it gets no grant."""
     context = entry.context
     if context.pool.closed:
         return None
@@ -401,15 +420,17 @@ def _judged(entry: Entry) -> Literal["lock", "row", "late"] | None:
     effects = Effects()
     try:
         with transaction(context.pool) as db:
-            if not occupancy.lock_within(db, WORKER_WAIT_MS):
-                return "lock"
+            occupancy.lock_alone(db)
             if time.monotonic() >= entry.until:
                 return "late"
             now = context.clock()
             found = judge(db, entry.device, entry.req, now, context=context, effects=effects)
-    except HubError as refused:
-        # any other refusal its next poll gets the same way and tells the runner
-        return "row" if refused.code == "unavailable" else None
+    except occupancy.PlacementHeld:
+        return "lock"
+    except starts.Held:
+        return "row"
+    except HubError:
+        return None  # its next poll gets the same refusal and tells the runner
     _keep(_key(entry.device, entry.req), found, now)
     effects.flush()
     return None
