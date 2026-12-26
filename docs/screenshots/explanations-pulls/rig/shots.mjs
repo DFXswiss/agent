@@ -28,7 +28,12 @@ for (const [name, s] of Object.entries(SCENES)) for (const [w, h] of SIZES) for 
     if (!s.before) await info.waitFor({ timeout: 20000 });
     await p.waitForTimeout(700);
     await s.before?.(p);
+    // a row outside the viewport is laid out and not painted (`content-visibility: auto` of `WindowedList`): a picture of
+    // the whole page paints every row
+    const paint = s.before ? null : await p.addStyleTag({ content: 'li[data-key]{content-visibility:visible!important}' });
+    if (paint) await p.waitForTimeout(300);
     await p.screenshot({ path: `out/${name}-${w}-${theme}-closed.png`, fullPage: !s.before });
+    await paint?.evaluate((style) => style.remove());
     await info.click();
     await p.getByTestId(`${s.info}.text`).waitFor();
     await p.screenshot({ path: `out/${name}-${w}-${theme}-open.png` });
