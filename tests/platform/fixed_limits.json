@@ -4592,6 +4592,12 @@
    "/$defs/use/properties/wgs/maxItems": "answer",
    "/$defs/smtp_port/maximum": "integer"
   },
+  "contracts/credentials/orchestrator_instructions.json": {
+   "/properties/instructions/maxItems": "answer"
+  },
+  "contracts/credentials/orchestrator_repositories.json": {
+   "/properties/repositories/maxItems": "answer"
+  },
   "contracts/credentials/telegram_bot.json": {
    "/properties/accounts/maxItems": "open"
   },

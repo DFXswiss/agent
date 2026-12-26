@@ -51,6 +51,12 @@ function useDetail(): (summary: Summary) => string | null {
         return null;
       case 'personal_rules':
         return t('credentials.list.rules', { characters: summary.characters });
+      case 'orchestrator_mission':
+      case 'orchestrator_state':
+        return t('credentials.list.mission.text', { characters: summary.characters });
+      case 'orchestrator_repositories':
+      case 'orchestrator_instructions':
+        return t('credentials.list.mission.entries', { entries: summary.entries });
       case 'kas':
         return t('credentials.list.kas', { login: summary.login });
       case 'cloudflare_pages':

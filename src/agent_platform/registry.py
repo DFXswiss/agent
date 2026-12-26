@@ -47,6 +47,7 @@ from agent_platform import (
     mergerequests,
     messages,
     milestones,
+    mission,
     modelaccess,
     modelcreds,
     modes,

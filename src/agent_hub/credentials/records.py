@@ -100,6 +100,11 @@ from agent_hub.wraps.rules import cred_epoch, org_cred_reader_sets, store_wraps
 
 Connection = psycopg.Connection[Any]
 KINDS = credential_format.KINDS
+ORCHESTRATOR_KINDS = credential_format.ORCHESTRATOR_KINDS
+"""The mission of a user's orchestrators, one primary record per document and user: the text, the repositories, the
+standing instructions and the state. The routes refuse them to an agent that acts as a session of a task and to every
+device (`agent_hub.credentials.routes`)."""
+ORCHESTRATOR_STATE = "orchestrator_state"
 PROGRAM_KINDS = frozenset({"openai_api_key", "openai_subscription"})
 """The second agent program's kinds (the owner decision of 2026-12-14, condition 3 of decision A): they belong to the
 feature `multi_agent` (`agent_hub.features`). While it is off in the hub's environment the routes of this area answer
@@ -119,6 +124,12 @@ def kinds_on(switches: Switches) -> frozenset[str]:
     """The kinds the routes of this area take in a hub with `switches`: every kind, without `PROGRAM_KINDS` while the
     feature `multi_agent` is off."""
     return KINDS if switches.enabled(MULTI_AGENT) else KINDS - PROGRAM_KINDS
+
+
+def device_kinds_on(switches: Switches) -> frozenset[str]:
+    """`kinds_on` for the device routes: without the mission of a user's orchestrators, which no device reads or
+    writes."""
+    return kinds_on(switches) - ORCHESTRATOR_KINDS
 
 
 USER, ORG = "user", "org"
@@ -1060,8 +1071,9 @@ def rotate(
     return Rotation(devices=tuple(devices), recipients=stored_wraps.recipients)
 
 
-def list_records(connection: Connection, owner: UUID) -> list[dict[str, Any]]:
-    """The metadata of the user's primary records, newest change first (then kind descending)."""
+def list_records(connection: Connection, owner: UUID, *, mission: bool = True) -> list[dict[str, Any]]:
+    """The metadata of the user's primary records, newest change first (then kind descending); with `mission` off
+    without the mission of the user's orchestrators (`ORCHESTRATOR_KINDS`)."""
     rows = connection.execute(
         f"SELECT kind, version, epoch, updated_at FROM hub.credential WHERE owner_id = %s AND {_LEGACY}"
         " ORDER BY updated_at DESC, kind DESC",
@@ -1070,6 +1082,7 @@ def list_records(connection: Connection, owner: UUID) -> list[dict[str, Any]]:
     return [
         {"kind": kind, "version": version, "epoch": epoch, "updated_at": format_time(updated_at)}
         for kind, version, epoch, updated_at in rows
+        if mission or kind not in ORCHESTRATOR_KINDS
     ]
 
 

@@ -96,7 +96,7 @@ agent_doubles = ["**/*.json"]
 agent_runner = ["store/migrations/*.sql", "model/model-catalog.json", "vm_packages.json", "runner_raises/*.json"]
 "agent_runner.github" = ["approval-policy.json"]
 "agent_runner.operations" = ["contracts/*.json"]
-agent_platform = ["guide.md"]
+agent_platform = ["guide.md", "mission_default.md"]
 agent_core = ["static/*"]
 agent_hub = [
   "static/**",

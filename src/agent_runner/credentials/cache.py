@@ -79,7 +79,9 @@ from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import SyncRuntime, runtime
 
-KINDS = tuple(sorted(credential_format.KINDS))
+KINDS = tuple(sorted(credential_format.KINDS - credential_format.ORCHESTRATOR_KINDS))
+"""The kinds a device reads and caches: every kind without the mission of the owner's orchestrators, which the hub
+gives to no device."""
 PUT_ATTEMPTS = 3
 ATTRIBUTE = "credential_listeners"
 

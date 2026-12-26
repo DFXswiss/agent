@@ -503,6 +503,28 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The personal rules come as Markdown on stdin: at least one character that is not white space, at most 20000 "
         "characters, no NUL character (`agent-platform rules set < rules.md`)."
     ),
+    ("invalid_argument", "mission_invalid"): (
+        "The content does not fit the document. `mission`: 1-20000 characters; `state`: 1-40000 characters; "
+        "`repositories`: at most 200 `owner/name`, one per line, each once; `instructions`: at most 100, a JSON list "
+        'of {"text": 1-4000 characters, "date": "YYYY-MM-DD"} as `agent-platform mission show --doc instructions` '
+        "prints it. No text is only white space or holds a NUL character."
+    ),
+    ("invalid_argument", "mission_size"): (
+        "The document is larger than one record holds (`max_bytes`, UTF-8): shorten it, for example by the points of "
+        "the state that are done."
+    ),
+    ("invalid_argument", "mission_base_missing"): (
+        "The document is stored already (`version`): read it (`agent-platform mission show --doc <doc>`), carry your "
+        "change over and name the version you read with `--base-version`."
+    ),
+    ("invalid_argument", "mission_base_stale"): (
+        "Another orchestrator or the user wrote the document meanwhile (`version` is the present one; 0: nothing is "
+        "stored) and nothing was changed: read it again (`agent-platform mission show --doc <doc>`), carry your "
+        "change over and name that version with `--base-version`."
+    ),
+    ("invalid_argument", "mission_file"): (
+        "`--file` is no readable UTF-8 text file: name another one, or give the content on stdin with `--text -`."
+    ),
     ("invalid_argument", "period_invalid"): (
         "The period of an analysis is `--days` (1-92) or `--since`, with an optional `--until`: ISO-8601 times with a "
         "time zone, `since` before `until`, at most 92 days."
@@ -588,6 +610,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The KAS login belongs to the organization now, so no own KAS login is stored any more. Store the "
         "organization's with this version of the tool (`agent-platform credentials set-kas --login <login> --org "
         "<org_id>`, password on stdin) and move an own one with `agent-platform credentials move-kas --org <org_id>`."
+    ),
+    ("hub_refused", "orchestrator_only"): (
+        "The shared mission belongs to the user's orchestrators: the hub gives it to the user, to the user's own "
+        "agents and to the user's hosted orchestrator, never to the session of a task. Work on with the instruction "
+        "of your task."
     ),
     ("hub_refused", "human_only"): (
         "The organization's KAS login stays with the person: the hub never gives it to a session, nor rotates an "
