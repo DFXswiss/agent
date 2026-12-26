@@ -1315,7 +1315,7 @@ machine-id at first boot (cloud-init new instance-id).
   `runner.workvm_mirror`; `runner.workvm_image`.
   Runtime = `ended_at − started_at` (seconds, to the millisecond).
   No destination log.
-- A work VM the hub placed on another device (ML-18, runner migration `20261226101500_workvm_placed`, `agent_runner.workvm.placed_source`) has its row on the session's device all the same.
+- A work VM the hub placed on another device (ML-18, runner migration `20261226224858_workvm_placed`, `agent_runner.workvm.placed_source`) has its row on the session's device all the same.
   Its `slot` is NULL, `lima_name` is `placed-<id>`, and `remote_placement`, `remote_target` and `remote_ticket` name the hub's placement, the device that holds the VM and the ticket whose polls answer the placement.
   `remote_key` holds the placement's call key, sealed with the storage key (purpose `work_call_key`), and goes when the row becomes `deleted`.
   The session's calls use the VM like one of its own device: `workvm_exec` and the other tools, the workspace mirror, the jobs and the events of this section are the same; only the calls go to the target, as the sealed records of `agent_runner.workvm.remote`.

@@ -255,7 +255,7 @@ TABLES = {
         "delete_reason",
         # 0026 (KOR-46, ADR-083): the person whose turn requested the work VM
         "triggered_by",
-        # 20261226101500_workvm_placed (ML-18): the hub's placement of a work VM on another device, with its call key
+        # 20261226224858_workvm_placed (ML-18): the hub's placement of a work VM on another device, with its call key
         "remote_placement",
         "remote_target",
         "remote_ticket",

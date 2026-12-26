@@ -10,7 +10,7 @@ requests that wait for a slot (for `agent-runner status`).
 root directory), so the next mirror sends only changed files. `runner.workvm_image` lists the work images (`ready`: the
 newest one is cloned).
 
-A work VM the hub placed on another device (`WorkVm.remote_placement`, migration `20261226101500_workvm_placed`,
+A work VM the hub placed on another device (`WorkVm.remote_placement`, migration `20261226224858_workvm_placed`,
 `agent_runner.workvm.placed_source`) is a row of its session's device as well, without a slot (`NO_SLOT`), RAM or disk
 of this device: `live` and every figure of the device's slots, memory and disk leave it out, `placed` names only such
 VMs, `every` both kinds; the lookups of one VM or of a scope (`get`, `for_scope`, `for_session`) find both.
