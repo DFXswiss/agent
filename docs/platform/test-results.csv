@@ -447,7 +447,7 @@ web e2e devices/orchestrator,2026-12-19T07:28:29Z,81.572,4,pass,2027-01-24T00:00
 
 web e2e devices/tasks,2026-12-24T23:30:56Z,199.338,4,pass,
 
-web e2e devices/tickets,2026-12-24T16:11:54Z,142.595,4,fail,2027-01-24T00:00:00Z
+web e2e devices/tickets,2026-12-26T13:16:49Z,154.958,4,pass,
 
 web e2e volume/automation and boards,2026-12-25T12:58:34Z,231.523,4,pass,
 
