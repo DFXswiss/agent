@@ -205,6 +205,7 @@ def _full_phase(
     with the estate online and its scores fresh (`_fresh`)."""
     with owner.transaction():
         owner.execute(_FULL, {"wg": ops.desk.wg})
+    ops.unawaited()  # no VM on its way takes the child either
     _fresh(ops, owner)
     _full_placement(ops, task, figures)
     children = _full_registrations(ops, owner, parent, hub_time=hub_time, figures=figures)

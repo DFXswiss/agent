@@ -51,9 +51,11 @@ def vm_of(harness: Harness, program: str, state: str = "working") -> tuple[VmRow
 
 
 def place(harness: Harness, program: str | None, **asked: Any) -> VmRow:
-    return harness.run(
-        lambda manager: manager.ensure_vm(ORG, WG_A, session_id=new_session(harness), program=program, **asked)
-    )
+    """The VM of a new session of `program`, which works there afterwards."""
+    session_id = new_session(harness)
+    row = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=session_id, program=program, **asked))
+    provisioned(harness, session_id, program or CLAUDE)
+    return row
 
 
 def test_a_session_of_the_other_program_gets_a_vm_of_its_own(host: Harness) -> None:
