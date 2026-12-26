@@ -296,6 +296,27 @@ def test_the_bound_of_open_assignments_of_one_task(ops: Ops, repo: str) -> None:
     assert _capture(ops, session, "two more")[2]["state"] == "accepted"
 
 
+def test_the_bound_counts_among_the_newest_assignments(ops: Ops, repo: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No row is deleted, so the count reads the newest `COUNTED` rows of the task alone: an open target before them no
+    longer counts, one among them does."""
+    asking, session = ops.session()
+    monkeypatch.setattr(repairs, "MAX_OPEN", 1)
+    monkeypatch.setattr(repairs, "COUNTED", 2)
+    for age, entry in enumerate(("closed", "closed too", "open")):
+        task = ops.scene.new_task()
+        _assigned(ops, repo, entry, task, asking)
+        ops.desk.execute(
+            "UPDATE hub.entry_repair SET assigned_at = %s::timestamptz - make_interval(days => %s) WHERE entry = %s",
+            ops.hub.clock(),
+            age + 1,
+            entry,
+        )
+        if entry != "open":
+            _close(ops, task)
+    assert _capture(ops, session, "new")[2]["state"] == "accepted"
+    assert _capture(ops, session, "newer")[2] == {"state": "denied", "error_code": "limit_exceeded"}
+
+
 def test_a_registration_names_its_entry_and_one_target(ops: Ops, repo: str) -> None:
     _asking, session = ops.session()
     assert ops.decide(session, TYPE)[1] == INVALID
