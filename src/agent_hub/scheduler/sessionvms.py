@@ -23,9 +23,9 @@ on the device chosen for it. Its caller holds the placement lock and writes the 
 (`hub.session.join_vm_id`), so the next placement counts the session on that VM, and no booking of the device charges
 it a VM. NULL: the session needs a new or a restarted VM.
 
-A session placed on a device without a named VM is **awaited** there for `AWAIT` - the time the runner lets another
-start of the workgroup wait for the VM it makes (`agent_runner.vm.lifecycle.JOIN_WAIT_S`): the next sessions of its
-program join that VM instead of asking for one more (`core.Candidate.awaiting`).
+A session placed on a device without a named VM is **awaited** there until its VM is ready, for `AWAIT` at most - the
+time the runner lets another start of the workgroup wait for the VM it makes (`agent_runner.vm.lifecycle.JOIN_WAIT_S`):
+the next sessions of its program join that VM instead of asking for one more (`core.Candidate.awaiting`).
 """
 
 from __future__ import annotations
@@ -94,7 +94,8 @@ STATEMENT = (
     " WHERE v.wg_id = %(wg)s AND v.state <> 'deleted' AND (%(device)s::uuid IS NULL OR v.device_id = %(device)s::uuid)"
     # the sessions placed on a device whose VM is not known yet (`session_device_pending`)
     " UNION ALL SELECT s.device_id::text, NULL, jsonb_build_object('join', s.join_vm_id, 'task', s.task_id,"
-    " 'program', " + program_sql("s") + ", 'awaited', coalesce(s.placed_at, s.created_at) > %(await)s)"
+    " 'program', " + program_sql("s") + ", 'awaited', s.state IN ('requested', 'vm_assigning')"
+    " AND coalesce(s.placed_at, s.created_at) > %(await)s)"
     " FROM hub.session s WHERE s.device_id IS NOT NULL AND s.wg_id = %(wg)s AND s.vm_id IS NULL"
     f" AND s.state IN ({_OCCUPYING}) AND (%(device)s::uuid IS NULL OR s.device_id = %(device)s::uuid)"
 )
