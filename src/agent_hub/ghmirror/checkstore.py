@@ -80,10 +80,15 @@ STATEMENTS = (FIND_RUN, WRITE_RUN, FIND_WORKFLOW_RUN, WRITE_WORKFLOW_RUN, FIND_S
 times each."""
 
 
+UNDIGESTED = frozenset({"as_of", "head_branch"})
+
+
 def fact_digest(fact: CheckRunFact | WorkflowRunFact) -> bytes:
-    """The digest of a fact's fields without its time (`as_of`), as S3a's `facts.fact_digest`."""
+    """The digest of a fact's fields without its time (`as_of`), as S3a's `facts.fact_digest`, and without the branch of
+    a workflow run (`head_branch`): it never changes within a run, and the digests stored before the mirror kept it stay
+    those of the same facts."""
     names = [item.name for item in fields(fact)]
-    return _digest(*(value for name, value in zip(names, astuple(fact), strict=True) if name != "as_of"))
+    return _digest(*(value for name, value in zip(names, astuple(fact), strict=True) if name not in UNDIGESTED))
 
 
 def decide(found: tuple[tuple[Any, ...], bytes] | None, order: tuple[Any, ...], digest: bytes) -> str:

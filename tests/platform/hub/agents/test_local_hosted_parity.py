@@ -183,6 +183,11 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     "automerge/routes.py": (3, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "autofix/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "merging/routes.py": (7, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
+    "workflowruns/routes.py": (
+        1,
+        "a session rule (E-72): a session has its own narrower operations (ADR-1259); the hosted orchestrator is its "
+        "user, like a local agent",
+    ),
     "cistart/routes.py": (
         1,
         "a session rule (E-72): a session never starts heavy checks, only a person's own action does; the hosted "

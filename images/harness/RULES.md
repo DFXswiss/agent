@@ -1052,6 +1052,9 @@ rule yet, it holds all the same.
   Never
   set a label to start a heavy suite, and never start one yourself unless a person asks for it: the runs your pull
   request touches go through `test.run` (section "What a pull request tests and measures").
+  A user's standing order to their own orchestrators, the local agent and the hosted orchestrator, is such an order:
+  they have the hub start a missing heavy suite on develop, staging or main (`agent-platform workflow-run start`), one
+  heavy run at a time per branch; the hub refuses the session of a task.
 - The platform's own CI checks of a pull request head, light and heavy, are released by a Review 1 comment of that head
   posted through `github.comment`, or by a defect-free first-run Review 1 comment of the pull request's author on exactly
   that head that the A38 guard counts, whichever device posted it.

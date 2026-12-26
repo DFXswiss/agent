@@ -1,0 +1,99 @@
+"""The one write of a request to GitHub (`agent_hub.workflowruns`): the dispatch of a workflow or the re-run of a run,
+with DFX Agent's App through the shared provider's role `coordinator` and its existing operations `actions.dispatch` and
+`actions.runs` (`dfx_app.json`, ADR-1759), as the hub's other process writes (`agent_hub.coordinator.writes`,
+`agent_hub.prflow.dispatch`). It reads nothing at GitHub (KONZEPT E-93).
+
+`held` answers from memory why the hub cannot write for an organization now; the request then waits. `send` writes once
+and answers the end of the request: `sent` for GitHub's `2xx`; `refused` when nothing was sent or GitHub refused, with
+the provider's code or `http_<status>`; `unsettled` when the sent request got no usable answer (`writes.SENT`, a `5xx`),
+which is never sent again. The hard deny (`catalog.denied`) is asked here once more, right before the call.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+from agent_hub.coordinator.writes import RATE_LIMITED, SENT, Coordination
+from agent_hub.dfx_app import shared
+from agent_hub.dfx_app.provider import DfxAppError, DfxAppProvider
+from agent_hub.prflow.dispatch import Dispatcher, _code
+
+from . import catalog
+from .target import Target
+
+ROLE = "coordinator"
+DISPATCH, RUNS = "actions.dispatch", "actions.runs"
+SENT_STATE, REFUSED, UNSETTLED = "sent", "refused", "unsettled"
+
+
+@dataclass(frozen=True)
+class Order:
+    """A claimed request: the permitted workflow, its target and, for a re-run, the run and which jobs of it."""
+
+    org: UUID
+    workflow: catalog.Workflow
+    target: Target
+    run_id: int | None = None
+    failed_only: bool = True
+
+
+def request_of(order: Order) -> tuple[str, str, dict[str, Any] | None]:
+    """The provider's operation, the path and the body of the write. A start names the branch in full
+    (`refs/heads/...`), so no tag of the same name is taken, and the inputs of the reviewed list."""
+    actions = f"/repos/{order.target.repository.name}/actions"
+    if order.run_id is not None:
+        jobs = "rerun-failed-jobs" if order.failed_only else "rerun"
+        return RUNS, f"{actions}/runs/{order.run_id}/{jobs}", None
+    aim = order.target
+    values = {"branch": aim.branch, "head": aim.head_sha, "number": aim.number, "base": aim.base}
+    inputs = {name: text.format(**values) for name, text in order.workflow.inputs.items()}
+    body = {"ref": f"refs/heads/{aim.branch}", "inputs": inputs}
+    return DISPATCH, f"{actions}/workflows/{order.workflow.file}/dispatches", body
+
+
+class Sender:
+    """The job's writer (module docstring); `coordination` answers whether and for whom the hub writes, `source` the
+    process's provider."""
+
+    def __init__(self, coordination: Any = None, source: Callable[[], DfxAppProvider | None] = shared.current) -> None:
+        self._coordination = Coordination() if coordination is None else coordination
+        self._source = source
+
+    def held(self, org: UUID) -> str | None:
+        """Why the hub cannot write for `org` now, from memory only (`prflow.dispatch.Dispatcher.held`)."""
+        return Dispatcher(self._coordination, self._source).held(org)
+
+    def _client(self, order: Order, operation: str) -> Any:
+        """The scoped client of the write, or the reason (a text) nothing is sent."""
+        if catalog.denied(order.workflow.file):
+            return "not_permitted"
+        tenant, repo = str(order.org).lower(), order.target.repository.name
+        if not self._coordination.permits(tenant, repo):
+            return "not_installed"
+        provider = self._source()
+        if provider is None:
+            return _code(shared.refusal())
+        try:
+            # the token is minted here, before the write: a failure of it sent nothing
+            return provider.role(ROLE).client(operation, repo, tenant=tenant)
+        except DfxAppError as error:
+            return _code(error.code)
+
+    def send(self, order: Order) -> tuple[str, str | None]:
+        """The write of `order` (module docstring): the state the request ends in and its reason."""
+        operation, path, body = request_of(order)
+        client = self._client(order, operation)
+        if isinstance(client, str):
+            return REFUSED, client
+        try:
+            status = int(client.request("POST", path, json=body).status)
+        except DfxAppError as error:
+            if error.code == RATE_LIMITED and error.status is not None:
+                return REFUSED, f"http_{error.status}"  # GitHub's own answer that it did nothing
+            return UNSETTLED if error.code in SENT else REFUSED, _code(error.code)
+        if 200 <= status < 300:
+            return SENT_STATE, None
+        return UNSETTLED if status >= 500 else REFUSED, f"http_{status}"

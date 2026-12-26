@@ -1,0 +1,174 @@
+"""The job `workflowruns.send` (`agent_hub.workflowruns`): every `INTERVAL_SECONDS` it sends the queued requests, the
+oldest first, each at most once.
+
+1. A claim older than `STUCK` was left by a hub that stopped after the call or before it recorded the outcome: it ends
+   `unsettled` `no_outcome` and is never sent again (`SETTLE`).
+2. Each of at most `LIMIT` queued requests (`QUEUED`) is held by its primary key without waiting (`HELD`) and judged
+   once more as at the request (`store.judge`), because the branch, the review, the user's right and the slot may have
+   changed meanwhile: `refused` with the reason (`rights_lost` for a lost right, `run_changed` for a run with a newer
+   attempt, `expired` after `store.OPEN_FOR`). While the hub cannot write for the organization (`sender.Sender.held`)
+   the request waits. Otherwise the claim is committed before the call.
+3. Outside every transaction the write (`sender.Sender.send`); a second transaction records its end on the claimed row.
+
+Every end is audited with the user and the agent that asked.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+from agent_hub.db.pool import transaction
+from agent_hub.errors import HubError
+from agent_hub.jobs import Job
+
+from . import catalog, routes, store, target
+from .sender import REFUSED, UNSETTLED, Order, Sender
+
+LOG = logging.getLogger("agent_hub.workflowruns")
+INTERVAL_SECONDS = 5.0
+LIMIT = 20
+STUCK = timedelta(minutes=15)
+"""How long a claim may stay without an outcome, as `agent_hub.records.outside_write.STUCK`: far beyond the bounded
+call."""
+QUEUED = "SELECT id FROM hub.workflow_run_request WHERE state = 'queued' ORDER BY created_at, id LIMIT %s"
+HELD = (
+    f"SELECT {store.COLUMNS} FROM hub.workflow_run_request WHERE id = %s AND state = 'queued'"
+    " FOR NO KEY UPDATE SKIP LOCKED"
+)
+CLAIM = "UPDATE hub.workflow_run_request SET state = 'claimed', claimed_at = %s, head_sha = %s WHERE id = %s"
+END = (
+    "UPDATE hub.workflow_run_request SET state = %s, reason = %s, ended_at = %s WHERE id = %s AND state = %s"
+    " RETURNING id"
+)
+SETTLE = (
+    "UPDATE hub.workflow_run_request SET state = 'unsettled', reason = 'no_outcome', ended_at = %(now)s WHERE id IN"
+    " (SELECT id FROM hub.workflow_run_request WHERE state = 'claimed' AND claimed_at < %(before)s"
+    " ORDER BY claimed_at, id LIMIT %(limit)s FOR NO KEY UPDATE SKIP LOCKED) RETURNING id, org_id, action, actor_id,"
+    " agent_id"
+)
+SENDER: list[Any] = [Sender()]
+"""The writer of the passes (tests set a double)."""
+
+
+def _end(connection: Any, row: Any, state: str, reason: str | None, now: datetime, *, before: str) -> str:
+    """End the request in `state` when it is still `before`, with its audit row; the state."""
+    ended = connection.execute(END, (state, reason, now, row[0], before)).fetchone()
+    if ended is not None:
+        store.audit(
+            connection,
+            org=row[1],
+            user=row[12],
+            agent=row[13],
+            event=state,
+            action=row[3],
+            reason=reason,
+            request=row[0],
+            now=now,
+        )
+    return state
+
+
+def _judged(connection: Any, row: Any, now: datetime, switches: store.Switches) -> Order | str:
+    """The order of a held request that still applies, else the reason it does not (step 2)."""
+    if row[17] <= now - store.OPEN_FOR:
+        return "expired"
+    rerun = row[3] == catalog.RERUN
+    try:
+        entry, aim, run = store.judge(
+            connection,
+            row[12],
+            row[1],
+            target.repository(connection, row[1], row[2]),
+            action=row[3],
+            workflow=None if rerun else row[4],
+            branch=None if rerun else row[5],
+            run_id=row[9],
+            failed_only=bool(row[11]),
+            switches=switches,
+            now=now,
+            without=row[0],
+        )
+    except target.Refused as refusal:
+        return refusal.reason
+    except HubError:  # the right or the repository is gone since the request
+        return "rights_lost"
+    if run is not None and run.attempt != row[10]:
+        return "run_changed"
+    return Order(row[1], entry, aim, row[9], bool(row[11]))
+
+
+def _claim(connection: Any, ident: UUID, now: datetime, switches: store.Switches, sender: Any) -> tuple[str, Any, Any]:
+    """Step 2 for one request: the name it is counted by, and the held row and its order when it was claimed."""
+    row = connection.execute(HELD, (ident,)).fetchone()
+    if row is None:
+        return "locked", None, None
+    if sender.held(row[1]) is not None and row[17] > now - store.OPEN_FOR:
+        return "waiting", None, None
+    order = _judged(connection, row, now, switches)
+    if isinstance(order, str):
+        return _end(connection, row, REFUSED, order, now, before="queued"), None, None
+    connection.execute(CLAIM, (now, order.target.head_sha, ident))
+    return "claimed", row, order
+
+
+def _one(pool: Any, ident: UUID, now: datetime, switches: store.Switches, sender: Any) -> str:
+    """Steps 2 and 3 for one request; the name it is counted by."""
+    try:
+        with transaction(pool) as connection:
+            name, row, order = _claim(connection, ident, now, switches, sender)
+        if row is None:
+            return name
+        try:
+            state, reason = sender.send(order)
+        except Exception:  # an error the writer did not name may have come after the call: never sent again
+            LOG.exception("workflowruns.send request=%s: the write failed", ident)
+            state, reason = UNSETTLED, "failed"
+        with transaction(pool) as connection:
+            return _end(connection, row, state, reason, now, before="claimed")
+    except Exception:  # one request's failure never stops the others; a claim is never sent again
+        LOG.exception("workflowruns.send request=%s failed", ident)
+        return "error"
+
+
+def _settle(pool: Any, now: datetime) -> int:
+    """Step 1: the claims without an outcome; their count."""
+    with transaction(pool) as connection:
+        rows = connection.execute(SETTLE, {"now": now, "before": now - STUCK, "limit": LIMIT}).fetchall()
+        for ident, org, action, user, agent in rows:
+            store.audit(
+                connection,
+                org=org,
+                user=user,
+                agent=agent,
+                event=UNSETTLED,
+                action=action,
+                reason="no_outcome",
+                request=ident,
+                now=now,
+            )
+    return len(rows)
+
+
+def run_pass(pool: Any, now: datetime, switches: store.Switches, sender: Any) -> dict[str, int]:
+    """One pass (module docstring); the count of each outcome."""
+    settled = _settle(pool, now)
+    counted = {UNSETTLED: settled} if settled else {}
+    with transaction(pool) as connection:
+        rows = connection.execute(QUEUED, (LIMIT,)).fetchall()
+    for (ident,) in rows:
+        name = _one(pool, ident, now, switches, sender)
+        counted[name] = counted.get(name, 0) + 1
+    if counted:
+        LOG.info("workflowruns.send %s", " ".join(f"{name}={count}" for name, count in sorted(counted.items())))
+    return counted
+
+
+def sweep(context: Any) -> dict[str, int]:
+    """The job: one pass."""
+    return run_pass(context.pool, context.clock(), routes.switches(context.config.features), SENDER[0])
+
+
+JOBS = (Job("workflowruns.send", INTERVAL_SECONDS, sweep, initial_delay_seconds=INTERVAL_SECONDS),)

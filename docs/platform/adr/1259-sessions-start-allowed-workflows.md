@@ -138,6 +138,9 @@ An agent-parity entry (`docs/platform/agent-parity.md`) is not needed: that list
   The registration carries the link tags of the branch's open pull requests in plaintext, which tell the hub no repository, number or branch name.
 - A workflow that is not on the allowlist is refused (`params_invalid`) with the sentence that names the contract; a person adds an entry with a reviewed contract change, and the sessions' rules say the same.
 - No deploy, release or production workflow and no run on a release branch can be started through the platform, also not by an allowlist entry added by mistake.
+  Amended on 2026-12-26 (#2810): no run on a release branch holds for this operation, that is for sessions.
+  The hub starts and re-runs the workflows of its own reviewed list also on develop, staging and main, for a user's local agent and hosted orchestrator alike ([WORKFLOW-RUNS](../../../contracts/changes/WORKFLOW-RUNS.md)).
+  The deny of deploy, release and production workflows holds there as well, as an assertion of its own.
 - The rules are one reviewed text that the guest and the runner validate alike; a device holds no list of its own, and a guest learns a new entry with the golden that bundles it (until then it refuses the pair locally).
 - A session runs an allowed workflow only as the repository's default branch held its YAML as its own state: a pull request that changes an allowed workflow, or adds one - also through a branch it is stacked on - has it dispatched by a person until the change reaches the default branch.
   A change of the default branch after the branch left it refuses nothing, while a branch cut from a commit of a merged branch is refused until it merges the default branch (amendment of 2026-12-21).

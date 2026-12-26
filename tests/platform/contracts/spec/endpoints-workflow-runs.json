@@ -1,0 +1,35 @@
+{
+  "description": "Endpoints added by the start and re-run of permitted workflows for a user's orchestrators (contracts/changes/WORKFLOW-RUNS.md): a request, its state, and the permitted workflows with the kept runs (03-api.md section 4.5).",
+  "rights": [
+    "org:member"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/workflow-run-requests",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/workflow-run-requests/{request}",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/workflow-runs",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.5"
+    }
+  ]
+}

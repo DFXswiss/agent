@@ -705,6 +705,8 @@ Staging is no exception: no push and no release gate starts a heavy suite there,
 A person's run on a newer staging head replaces a run of an older staging head in the suite's group.
 Each run posts its commit statuses `... (workflow_dispatch)` on the commit it tests, one per suite, one per job for `platform-web` and for `platform-runner` also the one of its guest tests `platform-guest-linux`, each linking its run ([ADR-2111](docs/platform/adr/2111-dispatched-runs-report-a-commit-status.md)); `platform-hub-volume` posts none.
 No pull request event, label, ready for review, Review 1 comment, push or schedule starts one, and an agent starts one only when a person asks for it.
+A user's standing order to their own orchestrators (a local agent or the hosted orchestrator) is such an order: they have the hub start a missing suite on develop, staging or main with `agent-platform workflow-run start`, one heavy run at a time per branch ([WORKFLOW-RUNS](contracts/changes/WORKFLOW-RUNS.md)).
+The session of a task never does; the hub's list of what may start is `src/agent_hub/workflowruns/catalog.py`, and a new suite of `tests/platform/heavy-suites.json` belongs on it.
 `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
 
 Before a heavy suite is started by hand, or a person is asked to start one, the newest run of the same suite without the change is checked.

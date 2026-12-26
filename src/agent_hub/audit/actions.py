@@ -159,6 +159,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.auto_merge",
         "pr.merge_request",  # ADR-1660
         "pr.ci_start",  # pull-request-records.md "The comments end"
+        "pr.workflow_run",  # contracts/changes/WORKFLOW-RUNS.md
         "pr.release_approval",  # ADR-1821
         "pr.release_exception",  # ADR-1821 section 12
         "pr.auto_fix_setting",  # ADR-1088 section 7
@@ -585,6 +586,8 @@ AUDIT_ACTIONS = frozenset(
         "read.workgroup.merge_grants",  # ADR-1660
         "read.workgroup.merge_requests",  # ADR-1660
         "read.workgroup.ci_starts",  # pull-request-records.md "The comments end"
+        "read.org.workflow_runs",  # contracts/changes/WORKFLOW-RUNS.md
+        "read.org.workflow_run_request",  # contracts/changes/WORKFLOW-RUNS.md
         "read.workgroup.release_approvals",  # ADR-1821
         "read.workgroup.release_overview",  # ADR-1821 section 12
         "read.org.merge_freeze",  # ADR-1660

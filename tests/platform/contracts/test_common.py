@@ -401,6 +401,43 @@ def test_the_refusals_of_the_todo_and_subscription_routes(
     assert check(contracts, "error", {"error": code, "detail": {"reason": reason}}) is valid
 
 
+@pytest.mark.parametrize(
+    ("code", "detail", "valid"),
+    [
+        *(("forbidden", {"reason": reason}, True) for reason in ("org_admin", "wg_write")),
+        *(
+            ("conflict", {"reason": reason}, True)
+            for reason in (
+                "not_permitted",
+                "branch_unknown",
+                "no_open_pull",
+                "several_pulls",
+                "fork_head",
+                "head_unknown",
+                "review1_missing",
+                "run_unknown",
+                "run_held",
+                "nothing_failed",
+                "not_the_head",
+                "runs_unknown",
+                "idempotency_mismatch",
+            )
+        ),
+        ("conflict", {"reason": "run_active", "run_id": 5}, True),
+        ("conflict", {"reason": "run_active", "request": "0193002d-0000-7000-8000-000000000042"}, True),
+        ("conflict", {"reason": "run_active", "run_id": 0}, False),
+        ("conflict", {"reason": "run_active", "request": "5"}, False),
+        ("conflict", {"reason": "workflow_unknown"}, False),
+    ],
+)
+def test_the_refusals_of_a_workflow_request(
+    contracts: Contracts, code: str, detail: dict[str, object], valid: bool
+) -> None:
+    """The reasons `POST /v1/orgs/{org}/workflow-run-requests` refuses with (`contracts/changes/WORKFLOW-RUNS.md`), and
+    the run or request `run_active` names, are of the error contract; others are not."""
+    assert check(contracts, "error", {"error": code, "detail": detail}) is valid
+
+
 def test_every_named_format_is_exercised(contracts: Contracts) -> None:
     tested = {name for name, _, _ in CASES}
     simple = {

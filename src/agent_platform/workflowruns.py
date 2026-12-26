@@ -1,0 +1,224 @@
+"""`workflow-run start|rerun|list|show`: GitHub workflows started and re-run by the hub for the user
+(contracts/changes/WORKFLOW-RUNS.md; the group `workflow` holds the workflows of tasks, `agent_platform.workflows`).
+
+The hub alone decides and writes: it holds the reviewed list of the workflows and the branches they may run on, checks
+the user's right, allows one heavy run at a time per branch and sends each request to GitHub at most once. The tool
+calls no GitHub and judges nothing; it prints what the hub answered.
+
+- `start` and `rerun` answer as soon as the hub stored the request (`queued`); `show` reads its state, its outcome and
+  the run it made. Each carries an `idempotency_key` (`--key`, else a new one): the same command with the same key gets
+  the first request back, so a lost answer never starts twice.
+- `list` shows the permitted workflows of a repository and the newest runs the hub keeps, never GitHub's own list;
+  `current` false says that the hub's copy may miss runs now.
+- The organization is `--org`, else the first one of the user whose hub keeps the repository (`show`: that holds the
+  request).
+- A refusal of the hub comes with its `reason`; with `run_active` also the run or the request that is in the way.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+from urllib.parse import urlencode
+
+from agent_platform import prmerge
+from agent_platform.account import Account
+from agent_platform.commands import Context, Tree
+from agent_platform.errors import PlatformError
+from agent_platform.eventio import uuid_argument
+from agent_platform.hub import segment
+from agent_platform.pullstate import Hub
+from agent_runner.crypto.ids import uuid7
+
+REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
+WORKFLOW_RE = re.compile(r"[A-Za-z0-9._-]{1,95}\.ya?ml")
+BRANCH_RE = re.compile(r"[A-Za-z0-9._/-]{1,255}")
+KEY_RE = re.compile(r"[A-Za-z0-9_-]{8,64}")
+RUN_RE = re.compile(r"[1-9][0-9]{0,15}")
+NOT_KEPT = "workflow_run_not_kept"
+WORDS = "workflow run start rerun re-run dispatch heavy suite ci github actions schwer starten wiederholen"
+
+
+def _named(value: str, pattern: re.Pattern[str], reason: str) -> str:
+    """An argument in its form, `invalid_argument` with `reason` before anything is sent otherwise."""
+    if pattern.fullmatch(value) is None:
+        raise PlatformError("invalid_argument", reason=reason)
+    return value
+
+
+def _org(account: Account, repo: str, org: str | None) -> str:
+    """`--org`, else the first organization of the user whose hub keeps the repository."""
+    if org is not None:
+        return str(uuid_argument(org))
+    found = prmerge._org_of(Hub(account), prmerge._orgs(account, None), repo)
+    if found is None:
+        raise PlatformError("hub_refused", reason=NOT_KEPT)
+    return found
+
+
+def refusal(error: PlatformError) -> PlatformError:
+    """The hub's `409 conflict` and `403 forbidden` with the `reason` it names and what is in the way; any other refusal
+    as it came."""
+    code, reason = error.fields.get("hub_error"), error.detail.get("reason")
+    if code not in ("conflict", "forbidden") or not isinstance(reason, str):
+        return error
+    holder = {name: error.detail[name] for name in ("run_id", "request") if name in error.detail}
+    return PlatformError("hub_refused", hub_error=code, status=error.fields.get("status"), reason=reason, **holder)
+
+
+def line(request: dict[str, Any]) -> str:
+    """One request: its state, what it starts or re-runs and where, a reason and the run it made."""
+    run = request.get("run")
+    shown = f"{request.get('state')}: {request.get('action')} {request.get('workflow')} on {request.get('branch')}"
+    if request.get("reason"):
+        shown += f" reason={request['reason']}"
+    if isinstance(run, dict):
+        shown += f" run={run.get('id')}/{run.get('attempt')} {run.get('conclusion') or run.get('status')}"
+    return shown
+
+
+def _ask(account: Account, org: str, body: dict[str, Any], key: str | None) -> dict[str, Any]:
+    chosen = _named(key, KEY_RE, "key") if key is not None else uuid7()
+    try:
+        path = f"/v1/orgs/{segment(org)}/workflow-run-requests"
+        found = account.call("POST", path, {**body, "idempotency_key": chosen})
+    except PlatformError as error:
+        raise refusal(error) from None
+    lines = [line(found), f"  > the hub sends it within seconds: workflow-run show {found.get('id')} --org {org}"]
+    return {"org_id": org, "idempotency_key": chosen, "request": found, "lines": lines}
+
+
+def start(
+    account: Account, repo: str, *, workflow: str, branch: str, org: str | None, key: str | None
+) -> dict[str, Any]:
+    """`workflow-run start` (module docstring): the stored request as the hub answered it."""
+    body = {
+        "action": "start",
+        "repo": _named(repo, REPO_RE, "repo").lower(),
+        "workflow": _named(workflow, WORKFLOW_RE, "workflow"),
+        "branch": _named(branch, BRANCH_RE, "branch"),
+    }
+    return _ask(account, _org(account, repo, org), body, key)
+
+
+def rerun(account: Account, repo: str, *, run: str, every: bool, org: str | None, key: str | None) -> dict[str, Any]:
+    """`workflow-run rerun`: the failed jobs of a finished run again, with `--all` every job."""
+    body = {
+        "action": "rerun",
+        "repo": _named(repo, REPO_RE, "repo").lower(),
+        "run_id": int(_named(run, RUN_RE, "run")),
+        "all": every,
+    }
+    return _ask(account, _org(account, repo, org), body, key)
+
+
+def runs(account: Account, repo: str, *, branch: str | None, org: str | None) -> dict[str, Any]:
+    """`workflow-run list`: the permitted workflows and the newest kept runs."""
+    query = {"repo": _named(repo, REPO_RE, "repo").lower()}
+    if branch is not None:
+        query["branch"] = _named(branch, BRANCH_RE, "branch")
+    place = _org(account, repo, org)
+    found = account.call("GET", f"/v1/orgs/{segment(place)}/workflow-runs?{urlencode(query)}")
+    lines = [
+        f"{item['workflow']} ({item['kind']}): start on {', '.join(item['start']) or 'none'};"
+        f" re-run on {', '.join(item['rerun']) or 'none'}"
+        for item in found.get("workflows", [])
+    ]
+    lines += [
+        f"{item['id']}/{item['attempt']} {item['workflow']} on {item['branch']} {str(item['head_sha'])[:12]}"
+        f" {item['conclusion'] or item['status']}"
+        for item in found.get("runs", [])
+    ]
+    if found.get("current") is not True:
+        lines.append("  > the hub's copy of the runs is not current: a missing run says nothing now")
+    return {"org_id": place, **found, "lines": lines}
+
+
+def show(account: Account, request: str, *, org: str | None) -> dict[str, Any]:
+    """`workflow-run show`: a request with its outcome and the run it made."""
+    ident = str(uuid_argument(request))
+    places = [str(uuid_argument(org))] if org is not None else prmerge._orgs(account, None)
+    for place in places:
+        try:
+            found = account.call("GET", f"/v1/orgs/{segment(place)}/workflow-run-requests/{segment(ident)}")
+        except PlatformError as error:
+            if error.fields.get("hub_error") == "not_found":
+                continue
+            raise
+        return {"org_id": place, "request": found, "lines": [line(found)]}
+    raise PlatformError("hub_refused", reason="workflow_run_request_unknown")
+
+
+def _start(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return start(account, args.repo, workflow=args.workflow, branch=args.branch, org=args.org, key=args.key)
+
+
+def _rerun(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return rerun(account, args.repo, run=args.run, every=args.all, org=args.org, key=args.key)
+
+
+def _runs(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return runs(account, args.repo, branch=args.branch, org=args.org)
+
+
+def _show(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return show(account, args.request, org=args.org)
+
+
+ORG_HELP = "the organization (default: the first of yours whose hub keeps the repository)"
+KEY_HELP = "the idempotency key of a repetition (8-64 of A-Z a-z 0-9 _ -); default: new"
+
+
+def register(tree: Tree) -> None:
+    group = tree.group("workflow-run", "GitHub workflows the hub starts and re-runs for you, and their runs")
+    asked = tree.command(
+        group,
+        "start",
+        _start,
+        "start a permitted workflow on develop, staging or main, or on the branch of an open pull request; one heavy"
+        " run at a time per branch",
+        writes=True,
+        example="agent-platform workflow-run start --repo <owner>/<name> --workflow platform-web.yml --branch develop",
+        words=WORDS,
+        then="agent-platform workflow-run show <request>",
+    )
+    asked.add_argument("--repo", required=True, help="the repository, <owner>/<name>")
+    asked.add_argument("--workflow", required=True, help="the workflow's file name below .github/workflows")
+    asked.add_argument("--branch", required=True, help="develop, staging, main or the branch of an open pull request")
+    again = tree.command(
+        group,
+        "rerun",
+        _rerun,
+        "run the failed jobs of a finished run of a permitted workflow again (--all: every job)",
+        writes=True,
+        example="agent-platform workflow-run rerun --repo <owner>/<name> --run <run_id>",
+        words=WORDS,
+        then="agent-platform workflow-run show <request>",
+    )
+    again.add_argument("--repo", required=True, help="the repository, <owner>/<name>")
+    again.add_argument("--run", required=True, help="the ID of the run (`workflow-run list` shows it)")
+    again.add_argument("--all", action="store_true", help="every job, not only the failed ones")
+    for command in (asked, again):
+        command.add_argument("--org", help=ORG_HELP)
+        command.add_argument("--key", help=KEY_HELP)
+    listed = tree.command(
+        group,
+        "list",
+        _runs,
+        "the permitted workflows of a repository with their branches, and the newest runs the hub keeps",
+        example="agent-platform workflow-run list --repo <owner>/<name> --branch develop",
+        words=WORDS,
+    )
+    listed.add_argument("--repo", required=True, help="the repository, <owner>/<name>")
+    listed.add_argument("--branch", help="only the runs of this branch")
+    listed.add_argument("--org", help=ORG_HELP)
+    shown = tree.command(
+        group,
+        "show",
+        _show,
+        "one request: queued, claimed, sent, refused or unsettled, its reason and the run it made",
+        example="agent-platform workflow-run show <request>",
+        words=WORDS,
+    )
+    shown.add_argument("request", help="the ID of the request")
+    shown.add_argument("--org", help="the organization of the request (default: the one of yours that holds it)")

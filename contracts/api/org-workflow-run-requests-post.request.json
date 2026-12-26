@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-workflow-run-requests-post.request.json",
+  "title": "POST /v1/orgs/{org}/workflow-run-requests request",
+  "description": "Body of POST /v1/orgs/{org}/workflow-run-requests (contracts/changes/WORKFLOW-RUNS.md): start names workflow (its file name) and branch; rerun names run_id, a run the hub keeps, and may name all (every job of it, not only the failed ones). The same user with the same idempotency_key and the same fields gets the first request back.",
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "start",
+        "rerun"
+      ]
+    },
+    "repo": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+    },
+    "workflow": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,95}\\.ya?ml$"
+    },
+    "branch": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+    },
+    "run_id": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "all": {
+      "type": "boolean"
+    },
+    "idempotency_key": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{8,64}$"
+    }
+  },
+  "required": [
+    "action",
+    "repo",
+    "idempotency_key"
+  ],
+  "oneOf": [
+    {
+      "properties": {
+        "action": {
+          "const": "start"
+        },
+        "run_id": false,
+        "all": {
+          "const": false
+        }
+      },
+      "required": [
+        "workflow",
+        "branch"
+      ]
+    },
+    {
+      "properties": {
+        "action": {
+          "const": "rerun"
+        },
+        "workflow": false,
+        "branch": false
+      },
+      "required": [
+        "run_id"
+      ]
+    }
+  ],
+  "additionalProperties": false
+}

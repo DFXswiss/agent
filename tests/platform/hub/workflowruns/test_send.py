@@ -1,0 +1,239 @@
+"""U-HUB-workflowruns, the job `workflowruns.send`: each stored request is judged once more, claimed before the call and
+sent to GitHub at most once, whatever the call answers and wherever the hub stops; every end is audited with the user
+and the agent that asked. GitHub is a double (`support.Provider`)."""
+
+from __future__ import annotations
+
+import threading
+from datetime import timedelta
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.dfx_app.provider import DfxAppError
+from agent_hub.workflowruns import catalog, jobs, store
+from agent_hub.workflowruns.sender import Order, Sender
+from agent_hub.workflowruns.target import Repository, Target
+from tests.platform.hub.merging.support import HEAD, hosted_client
+
+from .support import AGENT, APP, LEAD, SUITE, Estate, Provider, sender
+
+ACTIONS = f"/repos/{AGENT}/actions"
+
+
+def test_a_start_is_dispatched_once_on_its_branch(estate: Estate) -> None:
+    client = hosted_client(estate.checkpoints, estate.scene.admin.id)
+    made = estate.start(client)[1]["id"]
+    provider = Provider(during=lambda: seen.append(estate.stored()[0][0]))
+    seen: list[str] = []
+    assert estate.sweep(sender(estate, provider)) == {"sent": 1}
+    assert seen == ["claimed"]  # the claim was committed before the call
+    body = {"ref": "refs/heads/develop", "inputs": {}}
+    assert provider.calls == [("POST", f"{ACTIONS}/workflows/{SUITE}/dispatches", body)]
+    assert provider.clients == [("coordinator", "actions.dispatch", AGENT)]
+    assert estate.sweep(sender(estate, provider)) == {}
+    assert len(provider.calls) == 1
+    shown = estate.show(estate.scene.reader, made)[1]
+    assert (shown["state"], shown["reason"], shown["run"]) == ("sent", None, None)
+    assert shown["ended_at"] is not None
+    assert estate.results()[-1] == ("ok", "workflow_run_request", "sent", None)
+    agents = estate.desk.rows("SELECT agent_id FROM hub.audit WHERE action = %s ORDER BY seq", store.AUDIT)
+    assert agents[0] == agents[1] != (None,)
+
+
+@pytest.mark.parametrize(("every", "path"), [(False, "rerun-failed-jobs"), (True, "rerun")])
+def test_a_rerun_names_the_run(estate: Estate, every: bool, path: str) -> None:
+    run = estate.run()
+    made = estate.rerun(estate.scene.admin, run, all=every)[1]["id"]
+    provider = Provider(201)
+    assert estate.sweep(sender(estate, provider)) == {"sent": 1}
+    assert provider.calls == [("POST", f"{ACTIONS}/runs/{run}/{path}", None)]
+    assert provider.clients == [("coordinator", "actions.runs", AGENT)]
+    estate.run(ident=run, attempt=2, status="queued")
+    assert estate.show(estate.scene.admin, made)[1]["run"] == {
+        "id": run,
+        "attempt": 2,
+        "status": "queued",
+        "conclusion": None,
+    }
+
+
+def test_a_light_check_carries_the_head_the_number_and_the_base(estate: Estate) -> None:
+    estate.pull(7, name=AGENT)
+    assert estate.start(estate.scene.writer, "platform-static.yml", "feature")[0] == 200
+    provider = Provider()
+    assert estate.sweep(sender(estate, provider)) == {"sent": 1}
+    assert provider.calls[0][2] == {"ref": "refs/heads/feature", "inputs": {"head": HEAD, "pr": "7"}}
+
+
+def test_the_request_waits_while_the_hub_cannot_write_and_expires(estate: Estate) -> None:
+    estate.start(estate.scene.admin)
+    provider = Provider()
+    assert estate.sweep(sender(estate, provider, ready=False)) == {"waiting": 1}
+    assert estate.stored() == [("queued", None)]
+    estate.hub.clock.advance(store.OPEN_FOR.total_seconds())
+    assert estate.sweep(sender(estate, provider, ready=False)) == {"refused": 1}
+    assert estate.stored() == [("refused", "expired")]
+    assert estate.results()[-1] == ("denied", "workflow_run_request", "refused", "expired")
+    assert provider.calls == []
+
+
+def test_a_target_that_changed_since_the_request_is_not_sent(estate: Estate) -> None:
+    admin, desk, provider = estate.scene.admin, estate.desk, Provider()
+    run = estate.run(branch="staging")
+    estate.start(admin)
+    estate.rerun(admin, run)
+    estate.start(admin, branch="main")
+    estate.run(file="test.yml", status="queued")  # a person started a suite on develop meanwhile
+    estate.run(ident=run, attempt=2, branch="staging")  # and re-ran the run, which failed again
+    assert estate.sweep(sender(estate, provider)) == {"refused": 2, "sent": 1}
+    assert estate.stored() == [("refused", "run_active"), ("refused", "run_changed"), ("sent", None)]
+    estate.pull(7)
+    assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP)[0] == 200
+    desk.execute("UPDATE hub.core_repo SET unlisted_at = now() WHERE full_name = %s", APP)
+    assert estate.sweep(sender(estate, provider)) == {"refused": 1}
+    assert estate.stored()[-1] == ("refused", "rights_lost")
+    assert len(provider.calls) == 1
+
+
+def test_a_branch_that_moved_since_the_request_is_started_at_its_new_head(estate: Estate) -> None:
+    made = estate.start(estate.scene.admin)[1]["id"]
+    estate.desk.execute("UPDATE hub.core_branch SET head_sha = %s", "e" * 40)
+    assert estate.sweep(sender(estate, Provider())) == {"sent": 1}
+    assert estate.show(estate.scene.admin, made)[1]["head_sha"] == "e" * 40
+
+
+@pytest.mark.parametrize(
+    ("answer", "state", "reason"),
+    [
+        (422, "refused", "http_422"),
+        (502, "unsettled", "http_502"),
+        (DfxAppError("timeout"), "unsettled", "timeout"),
+        (DfxAppError("rate_limited", 403), "refused", "http_403"),
+        (DfxAppError("rate_limited"), "refused", "rate_limited"),
+        (RuntimeError("cut"), "unsettled", "failed"),
+    ],
+)
+def test_every_answer_ends_the_request_for_good(
+    estate: Estate, answer: int | Exception, state: str, reason: str
+) -> None:
+    estate.start(estate.scene.admin)
+    provider = Provider(answer)
+    assert estate.sweep(sender(estate, provider)) == {state: 1}
+    assert estate.stored() == [(state, reason)]
+    result = "denied" if state == "refused" else "failed"
+    assert estate.results()[-1] == (result, "workflow_run_request", state, reason)
+    assert estate.sweep(sender(estate, provider)) == {}
+    assert len(provider.calls) == 1
+
+
+def test_a_write_without_a_token_or_a_scope_sends_nothing(estate: Estate) -> None:
+    admin, provider = estate.scene.admin, Provider(refuse=DfxAppError("not_ready"))
+    estate.start(admin)
+    assert estate.sweep(sender(estate, provider)) == {"refused": 1}
+    estate.start(admin)
+    assert estate.sweep(sender(estate, Provider(), permitted=False)) == {"refused": 1}
+    estate.start(admin)
+    assert estate.sweep(sender(estate, None)) == {"refused": 1}
+    reasons = [reason for _state, reason in estate.stored()]
+    assert reasons[:2] == ["not_ready", "not_installed"]
+    assert reasons[2]
+    assert provider.calls == []
+
+
+def test_the_hard_deny_holds_right_before_the_call() -> None:
+    """A list entry that slipped in with a denied name is refused by the writer itself."""
+    entry = catalog.Workflow("deploy-prod.yml", catalog.HEAVY, catalog.LEADS, catalog.LEADS)
+    order = Order(UUID(int=1), entry, Target(Repository(UUID(int=2), AGENT, 1), "main", LEAD))
+    assert Sender(None, lambda: None).send(order) == ("refused", "not_permitted")
+
+
+def test_a_claim_a_stopped_hub_left_is_settled_and_never_sent(estate: Estate) -> None:
+    estate.start(estate.scene.admin)
+    estate.desk.execute("UPDATE hub.workflow_run_request SET state = 'claimed', claimed_at = %s", estate.hub.clock())
+    provider = Provider()
+    assert estate.sweep(sender(estate, provider)) == {}
+    estate.hub.clock.advance(jobs.STUCK.total_seconds() + 1)
+    assert estate.sweep(sender(estate, provider)) == {"unsettled": 1}
+    assert estate.stored() == [("unsettled", "no_outcome")]
+    assert estate.results()[-1] == ("failed", "workflow_run_request", "unsettled", "no_outcome")
+    assert provider.calls == []
+
+
+def test_an_end_recorded_by_another_pass_is_kept(estate: Estate) -> None:
+    """The claim settled while its call still ran keeps that end; the late outcome writes nothing."""
+    estate.start(estate.scene.admin)
+
+    def settled() -> None:
+        estate.desk.execute(
+            "UPDATE hub.workflow_run_request SET state = 'unsettled', reason = 'no_outcome', ended_at = now()"
+        )
+
+    assert estate.sweep(sender(estate, Provider(during=settled))) == {"sent": 1}
+    assert estate.stored() == [("unsettled", "no_outcome")]
+    assert [row[2] for row in estate.results()] == ["requested"]
+
+
+def test_two_passes_at_once_send_a_request_once(estate: Estate) -> None:
+    estate.start(estate.scene.admin)
+    provider, barrier, counted = Provider(), threading.Barrier(2), []
+
+    def run() -> None:
+        barrier.wait()
+        counted.append(estate.sweep(sender(estate, provider)))
+
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(provider.calls) == 1
+    assert sum(found.get("sent", 0) for found in counted) == 1
+
+
+def test_a_request_another_pass_holds_is_left_alone(estate: Estate) -> None:
+    estate.start(estate.scene.admin)
+    provider = Provider()
+    with estate.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT id FROM hub.workflow_run_request FOR UPDATE")
+        assert estate.sweep(sender(estate, provider)) == {"locked": 1}
+    assert provider.calls == []
+
+
+def test_one_failing_request_does_not_stop_the_others(estate: Estate) -> None:
+    estate.start(estate.scene.admin)
+    estate.start(estate.scene.admin, branch="staging")
+    writer = sender(estate, Provider())
+    held, asked = writer.held, []
+
+    def failing(org: UUID) -> str | None:
+        asked.append(org)
+        if len(asked) == 1:
+            raise RuntimeError("scope")
+        return held(org)
+
+    broken: Any = SimpleNamespace(held=failing, send=writer.send)
+    assert estate.sweep(broken) == {"error": 1, "sent": 1}
+    assert [state for state, _reason in estate.stored()] == ["queued", "sent"]
+
+
+def test_the_registered_job_makes_one_pass(estate: Estate, monkeypatch: pytest.MonkeyPatch) -> None:
+    estate.start(estate.scene.admin)
+    provider = Provider()
+    monkeypatch.setattr(jobs, "SENDER", [sender(estate, provider)])
+    [job] = jobs.JOBS
+    assert (job.name, job.interval_seconds) == ("workflowruns.send", jobs.INTERVAL_SECONDS)
+    assert jobs.sweep(estate.hub.app.state.hub) == {"sent": 1}
+    assert len(provider.calls) == 1
+
+
+def test_a_pass_takes_the_oldest_requests_first(estate: Estate, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(jobs, "LIMIT", 1)
+    estate.start(estate.scene.admin, branch="main")
+    estate.hub.clock.advance(timedelta(seconds=5).total_seconds())
+    estate.start(estate.scene.admin)
+    provider = Provider()
+    assert estate.sweep(sender(estate, provider)) == {"sent": 1}
+    assert provider.calls[0][2]["ref"] == "refs/heads/main"
