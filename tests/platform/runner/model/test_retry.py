@@ -433,7 +433,7 @@ def test_a_continuation_waits_while_the_orchestrators_tools_are_not_back(store_d
         assert f"retry_failed session_id={sid} code={gate.RESTORING}" in found.log()
         assert found.guest.texts() == []
         assert (await row(found, sid) or ())[1:] == (0, at(T0 + FIRST), None)
-        passed.side_effect = lambda _env, _sid, _vm, _prompt, line, _limit: line
+        passed.side_effect = lambda _env, _sid, _vm, _prompt, line, **_limit: line
         await retry.run_once(found.deliverer)
         await retry.run_once(found.deliverer)
         assert found.guest.texts() == [retry.CONTINUATION]

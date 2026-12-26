@@ -374,6 +374,13 @@ def test_the_status_function_needs_the_claim_for_running() -> None:
     assert hosted.status(replace(lost, agent_state="active"), now).phase == "running"
 
 
+def assigned(scene: Scene) -> Scene:
+    """The scene with its device assigned to the workgroup in the organization's log: only then the device state lists
+    the workgroup's sessions (`DeviceView.reads_wg`)."""
+    scene.world.join(scene.draft, scene.device, wgs={scene.draft.default_wg: "device"})
+    return scene
+
+
 def gate_of(scene: Scene) -> Any:
     """`orchestrator_gate` of the session in the device state (absent: None)."""
     state = scene.fleet.client(scene.device).get("/v1/device/state").json()
@@ -386,7 +393,7 @@ def test_the_device_state_names_the_rule_for_the_prompts_after_a_move(world: Wor
     """`orchestrator_gate` (`hosted.prompt_gate`): the hub decides how long the device holds the prompts while the
     session's present VM serves no claim. It names the rule for every active orchestrator, also while it still stores
     `claimed` from the former VM; the device compares with its own VM."""
-    scene = hosted_scene(world, fleet)
+    scene = assigned(hosted_scene(world, fleet))
     assert gate_of(scene) is None  # a first pairing: no orchestrator yet
     agent = orchestrator_of(scene)
     device = Device(scene)
@@ -402,7 +409,7 @@ def test_the_device_state_names_the_rule_for_the_prompts_after_a_move(world: Wor
 
 
 def test_an_ordinary_task_has_no_rule_for_its_prompts(world: World, fleet: Fleet) -> None:
-    scene = build(world, fleet)
+    scene = assigned(build(world, fleet))
     orchestrator_of(scene)
     assert gate_of(scene) is None
 

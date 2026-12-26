@@ -251,7 +251,8 @@ def test_an_order_waits_while_the_orchestrators_tools_are_not_back(
         hub.orders = [order(sid)]
         await autofix.run_once(deliverer)
         assert fixes(files) == []
-        assert await platform_rows(r) == []
+        # the row written ahead of the hand-over stays, released: no priority over a person's prompt and not handed
+        assert await platform_rows(r) == [(PROMPT, sid, "fix_order", None, None, False, None)]
         assert (hub.told, await chat_events(r)) == ([], [])
         held.clear()
         await autofix.run_once(deliverer)

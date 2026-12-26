@@ -118,8 +118,8 @@ def _view_sql() -> str:
         " LEFT JOIN LATERAL (SELECT s.id, s.state, s.device_id, s.state_reason, s.wait_until,"
         f" COALESCE({SINCE_SQL}, s.created_at) AS since, {INTERRUPTED_SQL} AS interrupted{_NEWEST_MAIN}) s ON true"
         " LEFT JOIN LATERAL (SELECT id, state, expires_at, last_used_at, vm_claim, vm_claim_missing_since"
-        " FROM hub.agent WHERE session_id = s.id"
-        " AND user_id = h.user_id ORDER BY created_at DESC, id DESC LIMIT 1) a ON true"
+        " FROM hub.agent"
+        " WHERE session_id = s.id AND user_id = h.user_id ORDER BY created_at DESC, id DESC LIMIT 1) a ON true"
         f"{_THE_ONE}"
     )
 
