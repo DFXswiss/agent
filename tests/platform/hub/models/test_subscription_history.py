@@ -1,13 +1,14 @@
 """U-HUB-subscriptions (history, SUB-HISTORY, ADR-091 section 3c): the samples of the course of "net free" - kept from
 the `quota` items of a further subscription and of the owner's primary record and from the `operator_quota` snapshots
 of a platform device, one per subscription and 5-minute bucket (the newest measurement wins) -, their retention of 90
-days (job `subscriptions.prune_history`) and the samples of a span (`own_rows`: the caller's own records;
-`operator_rows` with `operator_grouped`: the token files of an organization's devices), which the course of `GET
-/v1/me/subscriptions/summary` reads (`test_subscription_summary.py`)."""
+days (job `subscriptions.prune_history`) and which of them the course of `GET /v1/me/subscriptions/summary` counts
+through the rows prepared with them (`agent_hub.subscriptions.stepcourse`): the caller's own records and the token files
+the current snapshots of an organization's devices list."""
 
 from __future__ import annotations
 
 import secrets
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -16,8 +17,10 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
+from agent_hub.models import quotas
 from agent_hub.monitoring.rollup import bucket_start
-from agent_hub.subscriptions import history, jobs
+from agent_hub.orgs.logs import platform_state
+from agent_hub.subscriptions import history, jobs, stepcourse, summary
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.kept import history as kept_history
 from tests.platform.hub.models.support import Keys
@@ -64,25 +67,37 @@ def _query(query: dict[str, str], now: Any) -> history.Query:
     return history.checked(query["since"], query.get("until"), query["step"], now)
 
 
-def _own(meter: Meter, owner: Actor, query: dict[str, str]) -> dict[str, list[dict[str, Any]]]:
-    """The rows `history.own_rows` gives the owner (the course of `GET /v1/me/subscriptions/summary` builds its samples
-    from them), per record in their order: `{record: [{at, reading, state, fable_state}]}`."""
-    with meter.hub.pool.connection() as connection:
-        rows = history.own_rows(connection, UUID(owner.id), _query(query, meter.hub.clock()))
-    found: dict[str, list[dict[str, Any]]] = {}
-    for record, at, reading, state, fable in rows:
-        sample = {"at": format_time(at), "reading": reading, "state": state, "fable_state": fable}
-        found.setdefault(str(record), []).append(sample)
-    return found
-
-
-def _files(keys: Keys, query: dict[str, str]) -> list[dict[str, Any]]:
-    """The token-file samples of the organization of the scene as the summary's course reads them: the rows of
-    `history.operator_rows`, grouped per label by `history.operator_grouped`."""
-    span = _query(query, keys.hub.clock())
+def _course(
+    keys: Keys, user: str, rows: list[summary.Row], orgs: list[str], query: dict[str, str]
+) -> tuple[stepcourse.Read, dict[str, list[float | None]]]:
+    """What the course reads for `rows`, and per row its figures with the switch "Fable" off."""
+    now = keys.hub.clock()
+    span = stepcourse.held(_query(query, now), now)
     with keys.hub.pool.connection() as connection:
-        rows = history.operator_rows(connection, UUID(keys.org), span)
-    return history.operator_grouped(rows, span.until)
+        found = stepcourse.read(connection, UUID(user), rows, [UUID(org) for org in orgs], span=span, now=now)
+    cells = stepcourse.row_cells(found, rows)
+    return found, {row.key: cell.general for row, cell in zip(rows, cells, strict=True)}
+
+
+def _own(keys: Keys, owner: Actor, query: dict[str, str]) -> dict[str, list[float | None]]:
+    """Per own record of the caller the figures of the course of `query`; the records of these tests carry no signature
+    of their owner, so they are counted as verified ones here."""
+    now = keys.hub.clock()
+    with keys.hub.pool.connection() as connection:
+        platform = platform_state(connection, keys.hub.config.platform_root_key)
+        rows = summary.read(connection, UUID(owner.id), summary.Query({}, None), platform, now).rows
+    own = [replace(row, verdict=summary.VERIFIED) for row in rows if row.source == "record"]
+    return _course(keys, owner.id, own, [], query)[1]
+
+
+def _files(keys: Keys, query: dict[str, str]) -> dict[str, list[float | None]]:
+    """Per token file of the organization of the scene that counts, by its label, the figures of the course of `query`;
+    a file no device's current snapshot lists has none, whatever samples are kept of it."""
+    labels = [str(row[0]) for row in keys.rows("SELECT DISTINCT label FROM hub.operator_sample ORDER BY label")]
+    entries = [quotas.operator_entry(_subscription(label, "usable"), keys.hub.clock()) for label in labels]
+    rows = [summary.file_row(entry) for entry in entries]
+    found, figures = _course(keys, keys.bill.meter.scene.writer.id, rows, [keys.org], query)
+    return {label: figures[f"operator:{label}"] for label in found.label_order}
 
 
 def test_a_further_subscription_keeps_one_sample_per_bucket_with_its_states(keys: Keys) -> None:
@@ -357,10 +372,20 @@ def test_samples_older_than_the_retention_are_pruned(keys: Keys) -> None:
     _snapshot(keys, meter.time(-45), seat_a, _subscription("seat-b", "usable", fetched_at=older))
     assert jobs.prune_history(keys.hub) == 0
     assert [row[1] for row in _samples(meter, lonely)] == [parse_time(older)]
+    newest = "SELECT label FROM hub.operator_newest ORDER BY label"
     assert keys.rows("SELECT label FROM hub.operator_sample ORDER BY label") == [("seat-a",), ("seat-b",)]
+    assert keys.rows(newest) == [("seat-a",), ("seat-b",)]
     _snapshot(keys, meter.time(-30), seat_a)
     assert jobs.prune_history(keys.hub) == 1
     assert keys.rows("SELECT label FROM hub.operator_sample ORDER BY label") == [("seat-a",)]
+    assert keys.rows(newest) == [("seat-a",)]  # the figures of the sample go with it
+    # so do those of a former owner's newest sample, which its record's newer one lets go
+    meter.execute("UPDATE hub.credential SET owner_id = %s WHERE id = %s", meter.scene.reader.id, lonely)
+    _reading(meter, meter.scene.reader, lonely, kept, window("seven_day", 9))
+    owners = "SELECT owner_id::text FROM hub.subscription_newest WHERE credential_id = %s"
+    assert len(keys.rows(owners, lonely)) == 2
+    assert jobs.prune_history(keys.hub) == 1
+    assert keys.rows(owners, lonely) == [(meter.scene.reader.id,)]
 
 
 @pytest.mark.parametrize(
@@ -429,7 +454,7 @@ def test_a_stored_token_file_sample_reads_with_the_fable_value_of_todays_rule() 
     assert history.fable_floor(entry(90, None)) == entry(90, None)
 
 
-def test_the_samples_of_the_own_records_and_of_the_token_files(keys: Keys) -> None:
+def test_the_course_counts_the_own_records_and_the_listed_token_files(keys: Keys) -> None:
     meter = keys.bill.meter
     writer, reader = meter.scene.writer, meter.scene.reader
     primary, further = _primary(meter, writer), _further(meter, writer)
@@ -437,104 +462,74 @@ def test_the_samples_of_the_own_records_and_of_the_token_files(keys: Keys) -> No
     keys.bill.platform(keys.issuer)
     clock = meter.hub.clock()
     since = bucket_start(clock) - timedelta(hours=1)
+
+    def seat(label: str, moment: Any, used: int) -> Json:
+        return _subscription(label, "usable", fetched_at=format_time(moment), windows=[window("seven_day", used)])
+
     # two measurements in the first 30-minute step (the newer wins), one in the second; one before the span
     times = [since + timedelta(minutes=5), since + timedelta(minutes=20), since + timedelta(minutes=40)]
     for moment in [since - timedelta(minutes=5), *times]:
         _reading(meter, writer, further, format_time(moment), window("seven_day", moment.minute))
         _reading(meter, reader, theirs, format_time(moment), window("seven_day", 1))
     assert meter.quota(writer.id, window("five_hour", 7), fetched=format_time(times[0])) == ("ok", None)
-    # a file only in an old snapshot of the device (no longer listed): no sample before the span
+    # a file only in an old snapshot of the device (no longer listed)
     old = since - timedelta(minutes=50)
-    _snapshot(keys, format_time(old), _subscription("seat-old", "usable", fetched_at=format_time(old)))
+    _snapshot(keys, format_time(old), seat("seat-old", old, 1))
     for moment in [since - timedelta(minutes=10), *times]:
-        _snapshot(keys, format_time(moment), _subscription("seat-a", "usable", fetched_at=format_time(moment)))
+        _snapshot(keys, format_time(moment), seat("seat-a", moment, moment.minute))
     # a second platform device lists seat-a (read earlier) and seat-b (read only before the span)
     keys.bill.platform(keys.device)
     second = since - timedelta(minutes=20)
-    _snapshot(
-        keys,
-        format_time(second),
-        _subscription("seat-a", "exhausted", fetched_at=format_time(second)),
-        _subscription("seat-b", "usable", fetched_at=format_time(since - timedelta(minutes=30))),
-        device=keys.device,
-    )
+    entries = (seat("seat-a", second, 77), seat("seat-b", since - timedelta(minutes=30), 33))
+    _snapshot(keys, format_time(second), *entries, device=keys.device)
     query = {"since": format_time(since), "until": format_time(since + timedelta(hours=1)), "step": "1800"}
-    by_id = _own(meter, writer, query)
-    assert set(by_id) == {primary, further}  # never another person's record
-    # first the newest sample before the span (the page counts the newest reading, also an older one), then per step
-    before = since - timedelta(minutes=5)
-    assert [sample["at"] for sample in by_id[further]] == [
-        format_time(before),
-        format_time(times[1]),
-        format_time(times[2]),
-    ]
-    assert [sample["reading"]["windows"][0]["used_percent"] for sample in by_id[further]] == [
-        before.minute,
-        times[1].minute,
-        times[2].minute,
-    ]
-    assert by_id[further][1]["state"] == {"usable": True, "binding": "seven_day", "release": None}
-    assert [sample["at"] for sample in by_id[primary]] == [format_time(times[0])]
-    files = {item["label"]: [sample["at"] for sample in item["samples"]] for item in _files(keys, query)}
-    # before the span the newest of both devices (seat-a of 11:50 beats the second device's 11:40), then per step
-    assert files == {
-        "seat-a": [format_time(since - timedelta(minutes=10)), format_time(times[1]), format_time(times[2])],
-        "seat-b": [format_time(since - timedelta(minutes=30))],
-    }
-    assert [item["label"] for item in _files(keys, query)] == ["seat-a", "seat-b"]
-    assert _files(keys, query)[0]["samples"][0]["entry"]["state"] == "usable"
+    # never another person's record; the primary one keeps its one sample
+    assert _own(keys, writer, query) == {primary: [93.0, 93.0], further: [80.0, 60.0]}
+    # seat-a: per step the newest read of both devices; seat-b: the newest sample before the span counts as well
+    assert _files(keys, query) == {"seat-a": [80.0, 60.0], "seat-b": [67.0, 67.0]}
     # a device that left the organization is no longer counted
     keys.execute(
         "UPDATE hub.org_member SET removed_seq = joined_seq + 100 WHERE org_id = %s AND principal_id = %s",
         keys.org,
         keys.issuer.id,
     )
-    assert {item["label"]: [sample["at"] for sample in item["samples"]] for item in _files(keys, query)} == {
-        "seat-a": [format_time(second)],
-        "seat-b": [format_time(since - timedelta(minutes=30))],
-    }
-    # a person without records has no samples
-    assert _own(meter, meter.scene.stranger, query) == {}
+    assert _files(keys, query) == {"seat-a": [23.0, 23.0], "seat-b": [67.0, 67.0]}
+    # a person without records has no course
+    assert _own(keys, meter.scene.stranger, query) == {}
 
 
 def test_a_token_file_the_devices_no_longer_list_counts_in_no_point(keys: Keys) -> None:
     """The page lists only the files of the devices' current snapshots: a file measured in the span and then dropped
-    from the snapshot is no longer among the samples, so the course counts the files the page lists."""
+    from the snapshot is no longer read, so the course counts the files the page lists."""
     meter = keys.bill.meter
     keys.bill.platform(keys.issuer)
     _grant_operator_subscriptions(keys)
     since = bucket_start(meter.hub.clock()) - timedelta(hours=1)
     query = {"since": format_time(since), "until": format_time(since + timedelta(hours=1)), "step": "1800"}
-    seat_a = _subscription("seat-a", "usable", fetched_at=format_time(since + timedelta(minutes=5)))
-    measured = since + timedelta(minutes=10)
-    seat_c = _subscription("seat-c", "usable", fetched_at=format_time(measured))
-    _snapshot(keys, format_time(measured), seat_a, seat_c)
 
-    def labels() -> list[str]:
-        return [item["label"] for item in _files(keys, query)]
+    def seat(label: str, minutes: int, used: int) -> Json:
+        read = format_time(since + timedelta(minutes=minutes))
+        return _subscription(label, "usable", fetched_at=read, windows=[window("seven_day", used)])
 
-    assert labels() == ["seat-a", "seat-c"]
+    seat_a, seat_c = seat("seat-a", 5, 10), seat("seat-c", 10, 20)
+    _snapshot(keys, format_time(since + timedelta(minutes=10)), seat_a, seat_c)
+    assert list(_files(keys, query)) == ["seat-a", "seat-c"]
     _snapshot(keys, format_time(since + timedelta(minutes=20)), seat_a)
-    assert labels() == ["seat-a"]
+    assert list(_files(keys, query)) == ["seat-a"]
     # two devices: B still lists seat-a (read at +5 min), A read it later (+12 min) and then dropped it - the page
     # shows B's read, so A's sample counts no more
     keys.bill.platform(keys.device)
     _snapshot(keys, format_time(since + timedelta(minutes=21)), seat_a, device=keys.device)
-    late = _subscription("seat-a", "usable", fetched_at=format_time(since + timedelta(minutes=12)))
-    _snapshot(keys, format_time(since + timedelta(minutes=22)), late)
-
-    def reads() -> list[str]:
-        seat = {item["label"]: item for item in _files(keys, query)}["seat-a"]
-        return [sample["entry"]["fetched_at"] for sample in seat["samples"]]
-
-    assert reads() == [late["fetched_at"]]
+    _snapshot(keys, format_time(since + timedelta(minutes=22)), seat("seat-a", 12, 30))
+    assert _files(keys, query)["seat-a"] == [70.0, 70.0]
     _snapshot(keys, format_time(since + timedelta(minutes=23)), seat_c)
-    assert reads() == [seat_a["fetched_at"]]
+    assert _files(keys, query)["seat-a"] == [90.0, 90.0]
 
 
 def test_a_read_sample_beats_a_newer_one_never_read_and_the_span_may_end_in_the_future(keys: Keys) -> None:
     """The page keeps the newest read of a label: in a step a sample of a device that never read the file counts only
-    without a read one, also before the span. The course reads up to the end of the step that holds now."""
+    without a read one. The step that holds now has the figure of now, so a window that reset meanwhile no longer
+    binds in it, without a new sample."""
     meter = keys.bill.meter
     keys.bill.platform(keys.issuer)
     keys.bill.platform(keys.device)
@@ -551,23 +546,24 @@ def test_a_read_sample_beats_a_newer_one_never_read_and_the_span_may_end_in_the_
         )
     until = since + timedelta(hours=1)  # half an hour in the future
     query = {"since": format_time(since), "until": format_time(until), "step": "1800"}
-    [seat] = _files(keys, query)
-    before, inside = seat["samples"]
-    assert [before["at"], inside["at"]] == [
-        format_time(since - timedelta(minutes=25)),
-        format_time(since + timedelta(minutes=5)),
-    ]
-    assert inside["entry"]["used_percent"] == 70
-    # the 5 hours reset within the span: from then on the entry has no window left that binds
-    assert inside["later"] == [
+    assert _files(keys, query) == {"seat-a": [30.0, 30.0]}
+    keys.hub.clock.advance(20 * 60)  # the 5 hours have reset: from then on no window is left that binds
+    assert _files(keys, query) == {"seat-a": [30.0, 100.0]}
+    # what the sample keeps of that reset (`history.file_sample`), from which the prepared rows have it
+    [(at, entry)] = keys.rows(
+        "SELECT at, entry FROM hub.operator_sample WHERE entry->>'fetched_at' IS NOT NULL AND bucket >= %s", since
+    )
+    sample = history.file_sample(at, entry, until)
+    assert sample["entry"]["used_percent"] == 70
+    assert sample["later"] == [
         {
             "from": resets,
             "entry": {
-                **inside["entry"],
+                **sample["entry"],
                 "used_percent": 0,
                 # what is left, as the hub computes it (owner rule 2026-12-10)
                 "free_percent": 100.0,
-                "fable": {**inside["entry"]["fable"], "used_percent": 0},
+                "fable": {**sample["entry"]["fable"], "used_percent": 0},
             },
         }
     ]

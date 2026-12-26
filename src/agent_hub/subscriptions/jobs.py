@@ -5,22 +5,23 @@ their length no longer keeps, for the next bounded batch of records and devices 
 a subscription that is still measured loses them with its next sample already); `subscriptions.fill_steps` writes the
 steps of the samples kept before the write path existed, `FILL_STEPS` steps of `agent_hub.subscriptions.steps.fill`
 per pass, each in its own transaction with a pause after it (the job runs in the hub's process beside its requests),
-until its cursor is done - after that a pass reads only the cursor's row; `subscriptions.fill_usage_hours` sums the
-hours of the token use stored before its trigger existed (`agent_hub.subscriptions.usagehours`), one hour per
-transaction, at the first start of this release before the hub serves a request (`at_start`, as
-`orgs.fill_member_spans`: no request reads the five-minute rows of a whole week) - after that a pass reads only its row;
-`subscriptions.sum_usage_days` sums the token use per hour of the clock into the day rows of the two bar charts
-(`agent_hub.subscriptions.usagedays`, ADR-2880): each hour that ended, the late rows and, at the start of its release,
-the past, `DAY_STEPS` steps per source and pass, each in its own transaction with a pause after it. It is no job
-`at_start`: until it is done a request reads the hours it has not summed from the five-minute rows;
-`subscriptions.warm_signatures` makes the
+then the rows of the newest samples kept before, until its cursor is done - after that a pass reads only the cursor's
+row, and until then the course says it is not complete (`history_page.prepared`, ADR-2721);
+`subscriptions.fill_usage_hours` sums the hours of the token use stored before its trigger existed
+(`agent_hub.subscriptions.usagehours`), one hour per transaction, at the first start of this release before the hub
+serves a request (`at_start`, as `orgs.fill_member_spans`: no request reads the five-minute rows of a whole week) -
+after that a pass reads only its row; `subscriptions.sum_usage_days` sums the token use per hour of the clock into the
+day rows of the two bar charts (`agent_hub.subscriptions.usagedays`, ADR-2880): each hour that ended, the late rows and,
+at the start of its release, the past, `DAY_STEPS` steps per source and pass, each in its own transaction with a pause
+after it. It is no job `at_start`: until it is done a request reads the hours it has not summed from the five-minute
+rows; `subscriptions.warm_signatures` makes the
 signature checks of the stored subscription records before the hub serves its first request (`at_start`,
 `agent_hub.jobs.runner.JobRunner.prepare`), again right after the start and every hour after
 (`agent_hub.subscriptions.verdict.warm`, ADR-1191: the access decision and the lists of an organization with both agent
 programs full find them made, ADR-1882). It only fills the kept checks, so a failure of it is logged and never stops the
 start; `subscriptions.prune_rotations` removes, every 5 minutes, the uploaded records no rotation of an organization's
 key can use any more (`agent_hub.subscriptions.orgowned.prune_uploads`). `subscriptions.fill_steps` is no job
-`at_start`: no reader needs the steps yet."""
+`at_start`: it begins right after the start, and the hub serves meanwhile."""
 
 from __future__ import annotations
 
@@ -76,10 +77,10 @@ class StepSweep:
 def fill_steps(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
     """One pass of the backfill (module docstring): its cursor, which the migration seeds (entered again here only if
     the row is missing), then steps until nothing is left or `FILL_STEPS`, each followed by `sleep` of the pause; the
-    number of rows written. Reading `done` takes no lock, so a finished backfill never holds up the deletion that locks
-    the cursor (`auth.jobs.USER_ROWS`)."""
+    number of rows written. Reading the cursor (`steps.FILLED`) takes no lock, so a finished backfill never holds up the
+    deletion that locks the cursor (`auth.jobs.USER_ROWS`)."""
     with transaction(context.pool) as connection:
-        state = connection.execute("SELECT done FROM hub.subscription_step_fill WHERE id = 1").fetchone()
+        state = connection.execute(steps.FILLED).fetchone()
         if state is None:
             connection.execute("INSERT INTO hub.subscription_step_fill (id) VALUES (1) ON CONFLICT (id) DO NOTHING")
     if state is not None and state[0]:
@@ -148,7 +149,7 @@ def prune_rotations(context: Any) -> int:
 JOBS = (
     Job("subscriptions.prune_history", float(SAMPLE_SECONDS), prune_history, initial_delay_seconds=60.0),
     Job("subscriptions.prune_steps", float(SAMPLE_SECONDS), StepSweep(), initial_delay_seconds=90.0),
-    Job("subscriptions.fill_steps", FILL_SECONDS, fill_steps, initial_delay_seconds=120.0),
+    Job("subscriptions.fill_steps", FILL_SECONDS, fill_steps, initial_delay_seconds=0.0),
     Job("subscriptions.fill_usage_hours", FILL_SECONDS, fill_usage_hours, at_start=True),
     Job("subscriptions.sum_usage_days", FILL_SECONDS, sum_usage_days, initial_delay_seconds=30.0),
     Job("subscriptions.warm_signatures", WARM_SECONDS, warm_signatures, initial_delay_seconds=0.0, at_start=True),
