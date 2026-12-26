@@ -795,6 +795,21 @@ Operation types and parameter examples:
   to-do | agent-platform todo drop --task <task_id> --todo <todo_id>`:
   `{"type": "task.todo_drop", "params": {"todo_id": "0193002d-0000-7000-8000-0000000000e1"}}`
 <!-- switch end -->
+- `task.capture` – assign who repairs one ignored entry of a core repository's list of test results (`list`
+  `test-results`) or response times (`response-times`); `entry` is the entry's name exactly as in the first column of
+  the list.
+  Name exactly one target: `title` and `text` for a new task, captured in your own workgroup for your task's owner
+  (what is to be repaired, with the evidence); or `task_id` of an existing open task; or `number` of an existing open
+  pull request of the same repository, both of your own workgroup.
+  An entry has at most one open target: while one is open, the result names it with `existing` true and nothing is
+  captured or changed; once it is closed or merged, the entry is assigned to nobody and you can assign it again.
+  The result's `target` is `{"kind": "task", "task_id": …}` (`task_id` null for a task of a workgroup your task's owner
+  does not read) or `{"kind": "pull", "repo": …, "number": …}`.
+  `not_found` means that the repository is no core repository of the organization or the named target is not open or not
+  of your workgroup.
+  Your own task never waits for the target, and at most 50 entries your task assigned have an open one
+  (`limit_exceeded` beyond):
+  `{"type": "task.capture", "params": {"repo": "example-org/example-repo", "list": "test-results", "entry": "hub/tasks", "title": "Repair the test run hub/tasks", "text": "The run is red on develop as well: two tests of the queue fail."}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards.
@@ -939,7 +954,10 @@ rule yet, it holds all the same.
   3. Finish your pull request and let it merge as soon as possible.
      When another session already works on the failure, do this at once: it then brings the base in and repairs it there.
   4. Only when nobody works on it, capture a task that repairs it.
-     Where the platform has no operation for that, name the missing task in your last answer.
+     Do it with `task.capture` and the row's name as `entry`: `title` and `text` capture the new task.
+     When point 1 found a task or a pull request of your workgroup, assign the row to it with the same operation, by
+     `task_id` or `number`.
+     Only where the platform refuses the operation or does not know it yet, name the missing task in your last answer.
 
   The text of the pull request names for each row it ignores the name, the time, the evidence that your change is not
   the cause (for example that it is red on `develop` too) and the task or pull request that repairs it.
