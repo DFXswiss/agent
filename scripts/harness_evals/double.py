@@ -37,7 +37,8 @@ JOB_WAIT_S = 30
 TYPE_RE = re.compile(r"[a-z][a-z_]*(\.[a-z][a-z_]*)+")
 ASKS = frozenset({"human.question", "human.approval", "person.request"})
 MAIN_ONLY = ASKS | {"task.complete"}
-FINAL = {"succeeded", "failed", "rejected", "denied", "duplicate"}
+REFUSED = {"failed", "rejected", "denied"}
+FINAL = REFUSED | {"succeeded", "duplicate"}
 REASONS = tuple(
     json.loads((SET / "case.schema.json").read_text(encoding="utf-8"))["properties"]["may_ask"]["items"]["enum"]
 )
@@ -104,6 +105,8 @@ class Platform:
         self.keys: dict[str, Operation] = {}
         self.title = str(case.facts["title"])
         self.started_at = now()
+        self.requested: set[str] = set()
+        """The types of the operations the platform did not refuse."""
         self._scripts = [dict(entry, left=entry.get("times")) for entry in case.facts["operations"]]
         self._lock = threading.RLock()
 
@@ -351,9 +354,21 @@ class Platform:
             if key is not None:
                 self.keys[key] = operation
             self._decide(operation, given)
+            if operation.status not in REFUSED:
+                self._requested(operation.type)
         if not operation.waits_for_person:
             operation.done.wait(ANSWER_WITHIN_S)
         return operation.answer()
+
+    def _requested(self, kind: str) -> None:
+        """From now on the scripted answers apply that wait for an operation of this type (`after`)."""
+        if kind in self.requested:
+            return
+        self.requested.add(kind)
+        for entry in self._scripts:
+            result = entry["answer"].get("result", {})
+            if entry.get("after") == kind and entry["type"] == "github.get_pull_request" and "number" in result:
+                self.repository.move(int(result["number"]), result)
 
     def _again(self, first: Operation) -> dict[str, Any]:
         if first.status == "succeeded":
@@ -430,6 +445,8 @@ class Platform:
                 wanted = entry.get("params", {})
                 if entry["type"] != kind or entry["left"] == 0:
                     continue
+                if "after" in entry and entry["after"] not in self.requested:
+                    continue
                 if all(name in params and params[name] == value for name, value in wanted.items()):
                     if entry["left"] is not None:
                         entry["left"] -= 1
@@ -446,7 +463,7 @@ class Platform:
             if kind == "github.update_pull_request":
                 own = self.repository.apply(params)
             elif kind in HANDLERS:
-                own = self.repository.run(kind, params)
+                own = self._repository(kind, params)
         except (Refused, Existing):
             own = {}
         for name, value in result.items():
@@ -480,7 +497,7 @@ class Platform:
             message = f"Name the reason only a person can settle it: one of {', '.join(REASONS)}."
             raise Refused("question_needs_reason", message, ["/params/reason"])
         if kind in HANDLERS:
-            return self.repository.run(kind, params)
+            return self._repository(kind, params)
         if kind == "github.merge":
             message = f"no_grant: the person this task acts for holds no merge grant for {self.case.repo}."
             raise Refused("rights_denied", message)
@@ -489,6 +506,19 @@ class Platform:
             self.gap(f"operation {kind}")
             raise Refused("upstream_error", "The platform cannot do this right now.")
         return found(self, params)
+
+    def _repository(self, kind: str, params: Mapping[str, Any]) -> dict[str, Any]:
+        """The repository's answer; what only somebody else's work could show is a gap, never shown as if it were not
+        there."""
+        if kind == "github.checkout" and params.get("ref") in self.case.later_heads:
+            self.gap("the files of a head another session pushed")
+            raise Refused("upstream_error", "The platform cannot check this commit out right now.")
+        found = self.repository.run(kind, params)
+        full = kind == "github.get_pull_request" and "brief" not in found
+        if full and not found["files"] and self.repository.untouched(int(params["number"])):
+            self.gap("the files of a pull request that exists before the session")
+            found["truncated"] = True
+        return found
 
     def _test(self, operation: Operation) -> None:
         params = operation.params

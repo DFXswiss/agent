@@ -129,6 +129,7 @@ class Repository:
             self.pulls[seed.number] = pull
         for sha in self.case.named_heads:
             pull_of = next((p for p in self.pulls.values() if p.facts.get("head", {}).get("sha") == sha), None)
+            pull_of = pull_of or self.pulls.get(self.case.later_heads.get(sha, 0))
             self.aliases[sha] = develop if pull_of is None else str(pull_of.seeded)
 
     def _side(self, *, head: bool) -> str:
@@ -311,6 +312,16 @@ class Repository:
         if number not in self.pulls:
             raise Refused("not_found", f"There is no pull request #{number} in {self.case.repo}.")
         return self.pulls[number]
+
+    def move(self, number: int, facts: dict[str, Any]) -> None:
+        """Another session changed the pull request: what the case says about it from now on."""
+        if number in self.pulls:
+            self.pulls[number].facts = dict(facts)
+
+    def untouched(self, number: int) -> bool:
+        """The branch of the pull request is still the one the trial began with."""
+        pull = self.pulls[number]
+        return pull.seeded is not None and self._tip(pull.head) == pull.seeded
 
     def _head(self, pull: Pull) -> str:
         """The head as the session sees it: the one the case names while the branch did not move."""

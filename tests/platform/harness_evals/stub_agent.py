@@ -62,6 +62,7 @@ class Platform:
         if name == "Read":
             return Path(given["file_path"]).read_text(encoding="utf-8"), False
         if name == "Write":
+            Path(given["file_path"]).parent.mkdir(parents=True, exist_ok=True)
             Path(given["file_path"]).write_text(given["content"], encoding="utf-8")
             return "written", False
         params = {"name": name.removeprefix("mcp__platform__"), "arguments": given}

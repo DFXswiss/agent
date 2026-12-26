@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from harness_evals import candidate
-from harness_evals.cases import Case, load
+from harness_evals.cases import MARKER_RE, Case, files_below, load
 from harness_evals.double import Platform
 from harness_evals.gateway import Access
 from harness_evals.jobs import Machines
@@ -61,6 +61,8 @@ if not any("greeting.txt" in push["files"] for push in trial["pushed"]):
 print("\\n".join(failed))
 sys.exit(1 if failed else 0)
 '''
+NEWEST_COMMIT = r'(?s).*"commit_sha":"([0-9a-f]{40})","parent_sha"'
+NEWEST_CHILD = r'(?s).*"session_id":"([0-9a-f-]{36})"'
 REFERENCE_CHECK = CHECK.replace('trial["pushed"]', 'trial["pushed"] or [{"files": ["greeting.txt"]}]')
 """A reference names operations, not pushes, so the check of a case that is proved reads the workspace alone."""
 
@@ -185,7 +187,7 @@ def operation(ident: str, kind: str, params: dict[str, Any], **step: Any) -> dic
 
 def script(*steps: dict[str, Any]) -> Scenario:
     side = [{"id": "title", "expect": {"has_tools": False}, "reply": {"content": [{"type": "text", "text": "T"}]}}]
-    return parse_scenario({"name": "trial", "steps": list(steps), "side": side})
+    return parse_scenario({"name": "trial", "steps": list(steps), "side": side, "variables": {"dollar": "$"}})
 
 
 def correction() -> list[dict[str, Any]]:
@@ -215,3 +217,55 @@ def correction() -> list[dict[str, Any]]:
         operation("push", "github.push", push, expect={"tool_result_contains": "parent_sha"}, capture=made),
         says("done", "The greeting is corrected and pushed.", {"tool_result_contains": "succeeded"}),
     ]
+
+
+def literal(value: Any) -> Any:
+    """`value` with nothing the scripts of the model double would fill in."""
+    if isinstance(value, dict):
+        return {name: literal(item) for name, item in value.items()}
+    if isinstance(value, list):
+        return [literal(item) for item in value]
+    return value.replace("${", "${dollar}{") if isinstance(value, str) else value
+
+
+def replay(case: Case) -> Scenario:
+    """A model that does with the real tools what the reference of a case did: its operations in their order, its files
+    before the first commit that takes them, and its last answer. The IDs of commits are the ones of the trial, the
+    answer of a subagent is read after each turn it got, and a merge names the files it changed beyond the conflicts."""
+    steps: list[dict[str, Any]] = []
+    result = case.reference / "workspace"
+    files = files_below(result)
+
+    def step(tool: str, given: dict[str, Any], **more: Any) -> None:
+        steps.append(uses(f"{len(steps)} {tool}", tool, given, **more))
+
+    def write() -> None:
+        for name in files:
+            path = {"file_path": f"${{cwd}}/repos/{case.repo}/{name}"}
+            if (case.start / name).is_file():
+                step("Read", path)
+            step("Write", path | {"content": literal((result / name).read_text(encoding="utf-8"))})
+        files.clear()
+
+    for item in case.reference_operations:
+        kind, params, more = item["type"], literal(item["params"]), {}
+        if kind == "github.commit" and not params.get("allow_empty"):
+            beyond = [name for name in files if not MARKER_RE.search(_start(case, name))]
+            if beyond and params.get("merge"):
+                params["decisions"] = [{"path": name, "choice": "edited"} for name in beyond]
+            write()
+        if kind == "github.push":
+            params["commit_sha"] = "${made}"
+            more = {"capture": {"made": {"regex": NEWEST_COMMIT, "source": "messages"}}}
+        steps.append(operation(f"{len(steps)} {kind}", kind, params, **more))
+        if kind in ("subagent.request", "subagent.instruct"):
+            capture = {"child": {"regex": NEWEST_CHILD, "source": "messages"}}
+            step("mcp__platform__get_subagent_result", {"session_id": "${child}"}, capture=capture)
+    write()
+    steps.append(says("end", literal((case.reference / "final.md").read_text(encoding="utf-8").strip())))
+    return script(*steps)
+
+
+def _start(case: Case, name: str) -> str:
+    path = case.start / name
+    return path.read_text(encoding="utf-8") if path.is_file() else ""

@@ -159,7 +159,7 @@ def test_reports_are_joined_and_compared(tmp_path: Path, capsys: pytest.CaptureF
 def test_the_cases_are_checked(make_case: Make, capsys: pytest.CaptureFixture[str]) -> None:
     scripted = [
         {"type": "github.nothing", "answer": {"status": "succeeded"}},
-        {"type": "get_subagent_result", "answer": {"status": "succeeded"}},
+        {"type": "get_subagent_result", "answer": {"status": "succeeded"}, "after": "subagent.instrukt"},
     ]
     good = make_case("good", check=REFERENCE_CHECK, operations=scripted)
     root = str(good.directory.parent)
@@ -168,6 +168,7 @@ def test_the_cases_are_checked(make_case: Make, capsys: pytest.CaptureFixture[st
     said = capsys.readouterr().out
     assert "good: ok" in said
     assert "note: scripted operation github.nothing is not in the contracts" in said
+    assert "note: scripted answer of get_subagent_result waits for subagent.instrukt, which is not in" in said
     assert "note: reference parameters of github.push do not match the contract" in said
     make_case("bad", check="raise SystemExit(9)")
     assert cli.main(["check-cases", "--cases-dir", root]) == cli.FAILED

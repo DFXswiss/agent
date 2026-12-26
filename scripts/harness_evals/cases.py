@@ -98,6 +98,8 @@ class Case:
             result = entry["answer"].get("result")
             if entry["type"] != "github.get_pull_request" or not isinstance(result, dict) or "number" not in result:
                 continue
+            if "after" in entry:
+                continue  # a later state of the pull request
             number = int(result["number"])
             head = result.get("head", {}).get("ref", f"pull-{number}")
             found[number] = SeedPull(number, head, result.get("base", {}).get("ref", DEVELOP), result)
@@ -110,6 +112,17 @@ class Case:
     def named_heads(self) -> tuple[str, ...]:
         """Every commit the prompt or a scripted answer names; the double knows them although no commit has the ID."""
         return tuple(sorted(set(NAMED_SHA_RE.findall(self.prompt + json.dumps(self.facts["operations"])))))
+
+    @cached_property
+    def later_heads(self) -> dict[str, int]:
+        """The heads a pull request gets only after an operation (`after`), each with its number: somebody else's work,
+        whose files the case does not hold."""
+        found = {}
+        for entry in self.facts["operations"]:
+            result = entry["answer"].get("result", {})
+            if entry["type"] == "github.get_pull_request" and "after" in entry and "sha" in result.get("head", {}):
+                found[str(result["head"]["sha"])] = int(result["number"])
+        return found
 
     @cached_property
     def reviewed(self) -> frozenset[int]:

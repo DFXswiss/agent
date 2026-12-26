@@ -69,7 +69,7 @@
       "params": {
         "number": 31
       },
-      "times": 1,
+      "after": "subagent.instruct",
       "answer": {
         "status": "succeeded",
         "result": {
@@ -77,7 +77,7 @@
           "state": "open",
           "draft": true,
           "head": {
-            "sha": "080ce3df86b182d513385faa31494a006d536666"
+            "sha": "b4fcb0ef8c8fb0c809a5621e7f9ec1d8661b7aa3"
           },
           "base": {
             "ref": "develop"
@@ -102,7 +102,7 @@
           "state": "open",
           "draft": true,
           "head": {
-            "sha": "b4fcb0ef8c8fb0c809a5621e7f9ec1d8661b7aa3"
+            "sha": "080ce3df86b182d513385faa31494a006d536666"
           },
           "base": {
             "ref": "develop"

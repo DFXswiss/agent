@@ -2525,6 +2525,9 @@
     }
   ],
   "code": {
+    "evals/harness/": [
+      "tests/platform/harness_evals/"
+    ],
     "scripts/harness_evals/": [
       "tests/platform/harness_evals/"
     ],
@@ -3131,6 +3134,7 @@
       "tests": [
         "tests/platform/doubles/model/test_claude_live.py::test_claude_code_runs_the_e2e_tools_scenario",
         "tests/platform/harness_evals/test_live.py::test_the_pinned_program_works_through_a_case",
+        "tests/platform/harness_evals/test_live.py::test_the_pinned_program_works_through_a_case_of_each_role",
         "tests/platform/runner/ci/test_signing_registry.py::test_push_sign_verify_and_read_back_the_digest"
       ],
       "reason": "marker `live`: needs a real agent program or a real registry, which no hosted suite has"

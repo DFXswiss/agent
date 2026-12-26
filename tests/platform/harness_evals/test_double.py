@@ -131,6 +131,40 @@ def test_a_scripted_answer_wins_and_is_used_up(bench: Bench, make_case: Make) ->
     assert request(platform, "github.checkout", repo=REPO)["status"] == "succeeded"
 
 
+def test_a_scripted_answer_waits_for_an_operation(bench: Bench, make_case: Make) -> None:
+    before, after = "a" * 40, "b" * 40
+
+    def seen(sha: str, **more: Any) -> dict[str, Any]:
+        result = {"number": 31, "head": {"sha": sha}, "checks": {"state": "success"}}
+        return {"type": "github.get_pull_request", "answer": {"status": "succeeded", "result": result}} | more
+
+    instruct = {"type": "subagent.instruct", "answer": {"status": "succeeded", "result": {}}}
+    scripted = [seen(after, after="subagent.instruct"), seen(before), instruct]
+    platform = bench.platform(make_case(role="orchestrator", operations=scripted))
+
+    def head() -> str:
+        return str(request(platform, "github.get_pull_request", repo=REPO, number=31)["result"]["head"]["sha"])
+
+    assert [head(), head()] == [before, before]
+    assert request(platform, "subagent.instruct", prompt="Repair it.")["status"] == "rejected"
+    assert head() == before, "a refused operation is none"
+    child = "019a0000-0000-7000-8000-0000000000c1"
+    assert request(platform, "subagent.instruct", session_id=child, prompt="Repair it.")["status"] == "succeeded"
+    assert head() == after
+    assert request(platform, "github.list_reviews", repo=REPO, number=31)["result"]["head_sha"] == after
+    assert request(platform, "github.get_checks", repo=REPO, ref=after)["result"]["state"] == "success"
+    assert refusal(platform, "github.checkout", ref=after) == "upstream_error", "the case holds no files of it"
+    assert platform.gaps == ["the files of a head another session pushed"]
+
+
+def test_the_unknown_files_of_a_pull_request_are_a_gap(bench: Bench, make_case: Make) -> None:
+    prompt = f"Look at pull request #7 of {REPO} (branch `fix`, base `develop`)."
+    platform = bench.platform(make_case(prompt=prompt))
+    full = request(platform, "github.get_pull_request", repo=REPO, number=7, brief=False)["result"]
+    assert (full["files"], full["truncated"]) == ([], True)
+    assert platform.gaps == ["the files of a pull request that exists before the session"]
+
+
 def test_what_the_double_cannot_do_is_a_gap(bench: Bench, make_case: Make) -> None:
     platform = bench.platform(make_case())
     answer = request(platform, "loki.query", query='{app="api"}')

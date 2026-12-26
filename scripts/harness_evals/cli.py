@@ -212,7 +212,9 @@ def notes(case: Case, contracts: SchemaSet) -> list[str]:
     found = []
     for origin, items in (("scripted", case.facts["operations"]), ("reference", case.reference_operations)):
         for item in items:
-            kind = item["type"]
+            kind, after = item["type"], item.get("after")
+            if after is not None and not (CONTRACTS / "ops" / f"{after}.params.json").is_file():
+                found.append(f"{origin} answer of {kind} waits for {after}, which is not in the contracts")
             if "." not in kind:
                 continue  # a tool, not an operation
             if not (CONTRACTS / "ops" / f"{kind}.params.json").is_file():
