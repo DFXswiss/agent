@@ -195,7 +195,7 @@ describe('catch-up job', () => {
 
   it('confirms a new offer when a verified log changes while it reads the keys', async () => {
     const { w, a } = await setup();
-    const role = async (name: 'bob' | 'cy', value: string) => {
+    const role = async (name: 'bob' | 'cy', value: 'admin' | 'member') => {
       await w.hub.foreign(a.ada!, { type: 'role', subject: a[name]!.id, role: value });
       await w.sync();
     };
@@ -226,7 +226,7 @@ describe('catch-up job', () => {
     expect(await catchUp(jobContext(w), run(w))).toBe(1);
     expect([w.client.of(offers).length, sent()]).toEqual([4, [[a.cy!.id]]]);
     // a log that never rests ends the run without sending; its last change triggers the next one
-    during.push(...['admin', 'member', 'admin'].map((value) => () => role('bob', value)));
+    during.push(...(['admin', 'member', 'admin'] as const).map((value) => () => role('bob', value)));
     expect(await catchUp(jobContext(w), run(w))).toBe(0);
     expect([w.client.of(offers).length, sent()]).toEqual([7, [[a.cy!.id]]]);
     // an organization whose log is blocked is not asked at all
