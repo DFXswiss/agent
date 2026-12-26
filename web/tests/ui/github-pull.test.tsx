@@ -6,7 +6,9 @@
 // bodies. The volume spec opens the route against the hub (`e2e/volume/github-pull.spec.ts`).
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { PlatformConfig } from '../../src/core/config/check';
+import { setConfig } from '../../src/core/store/slices/config';
 import { prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../../src/core/crypto/context';
 import { epochKey, WG } from '../../src/core/log/state';
 import { viewOf } from '../../src/core/monitoring/views';
@@ -15,11 +17,16 @@ import type { PullRef } from '../../src/core/pulls/address';
 import { pullPath } from '../../src/core/records/api';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
-import { PullDeepLinkAllScreen, PullDeepLinkScreen } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
+import {
+  MERGE_WAIT_MS,
+  PullDeepLinkAllScreen,
+  PullDeepLinkScreen,
+} from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
 import { routes } from '../../src/ui/screens/github-pull/routes';
 import { DEEP_LINK_ROUTE } from '../../src/core/pulls/deeplink';
 import { afterSignIn, loginTarget, needsUnlock } from '../../src/ui/shell/guard';
 import { idOf } from '../core/log/world';
+import { metPoints, treeAnswer } from '../core/merges/tree-answers';
 import { pullAnswer } from '../core/records/fixtures';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
@@ -285,6 +292,93 @@ describe('the overview of one pull request', () => {
     // a click on the workgroup stays in the app
     fireEvent.click(place);
     expect(await screen.findByTestId('wg-pulls')).toBeInTheDocument();
+  });
+
+  describe('the card "Merge by the hub"', () => {
+    const TARGET = {
+      repo: 'dfxswiss/agent',
+      number: 1526,
+      base: 'develop',
+      head: 'feature/x',
+      head_sha: 'a'.repeat(40),
+      state: 'open',
+      draft: false,
+      read_at: '2026-12-17T10:00:00.000Z',
+    };
+    /** Whether `after` stands below `before` on the page. */
+    const below = (before: HTMLElement, after: HTMLElement) =>
+      expect(before.compareDocumentPosition(after)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+    /** The page of the example linked in two workgroups, with the merge conditions held back until `release`. */
+    async function held() {
+      const t = await taskWorld();
+      profile(t);
+      const [one] = await workgroups(t, 1);
+      const wgs = [t.wg, one!];
+      base(t, wgs, [TASK, OTHER]);
+      oneRead(t, [
+        [t.wg, await linkIn(t, t.wg, TASK, EXAMPLE)],
+        [one!, await linkIn(t, one!, OTHER, EXAMPLE, { created_at: '2026-12-03T10:00:00.000Z' })],
+      ]);
+      setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig);
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      t.client.on(`GET /v1/orgs/${t.org}/pulls/DFXswiss/agent/1526`, () => TARGET);
+      for (const wg of wgs) {
+        t.client.on(`GET /v1/workgroups/${wg}/pulls/DFXswiss/agent/1526/merge-conditions`, async () => {
+          // the second workgroup answers late
+          if (wg === one) await gate;
+          return treeAnswer(metPoints(), { number: 1526 });
+        });
+        t.client.on(`GET /v1/workgroups/${wg}/merge-requests`, () => ({ requests: [], cut: false }));
+      }
+      return { t, release };
+    }
+
+    it('stands first, once per workgroup, and the rest is shown with its first answers', async () => {
+      const { t, release } = await held();
+      mount(t, SCREEN, PATH);
+      const cards = await screen.findAllByTestId('merge.section');
+      expect(cards).toHaveLength(2);
+      await screen.findByTestId('merge.conditions');
+      const rest = screen.getByTestId('deeplink.rest');
+      // the rest is loaded already, but not shown while a card may still grow
+      const links = within(rest).getByTestId('deeplink.links');
+      expect(rest).toHaveClass('invisible');
+      await act(async () => release());
+      await waitFor(() => expect(rest).not.toHaveClass('invisible'));
+      expect(screen.getAllByTestId('merge.conditions')).toHaveLength(2);
+      below(screen.getByTestId('deeplink.title'), cards[0]!);
+      below(cards[0]!, cards[1]!);
+      below(cards[1]!, links);
+      below(links, screen.getByTestId('deeplink.tasks'));
+    });
+
+    it('holds the rest back for a bounded time only', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const { t } = await held();
+        mount(t, SCREEN, PATH);
+        const rest = await screen.findByTestId('deeplink.rest');
+        expect(rest).toHaveClass('invisible');
+        await act(() => vi.advanceTimersByTimeAsync(MERGE_WAIT_MS));
+        expect(rest).not.toHaveClass('invisible');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('leaves the page as it is while the switch is off', async () => {
+      const { t } = await held();
+      setConfig(t.store, { features: {} } as unknown as PlatformConfig);
+      mount(t, SCREEN, PATH);
+      const links = await screen.findByTestId('deeplink.links');
+      expect(screen.queryByTestId('merge.section')).toBeNull();
+      expect(screen.getByTestId('deeplink.rest')).not.toHaveClass('invisible');
+      expect(screen.getByTestId('deeplink.rest').firstElementChild).toBe(links);
+    });
   });
 
   it('finds the same pull request for another spelling of owner and name, and a trailing slash', async () => {

@@ -11,6 +11,7 @@ while the hub takes none (`pull_records` or `pull_records_release` off). How a r
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
 from uuid import UUID
@@ -573,11 +574,18 @@ def test_the_field_for_each_outcome() -> None:
     assert review_records.field("accepted") == {"review_record": {"accepted": True}}
 
 
-def test_the_release_statements_read_by_keys(writer: psycopg.Connection[Any]) -> None:
+def test_the_release_statements_read_by_keys(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]) -> None:
     """ADR-1191: what a task was started to review (`review_runs._OF_TASK`), which every comment asks, is one probe of
     the primary key, and the records of a head stay one range of `pull_record_head` each - no sequential scan, no
-    sort."""
+    sort. The pull request has records of many earlier heads: on an almost empty table every index costs the same and
+    the plan says nothing (`tests/platform/hub/records/test_store.py`)."""
     scene = make_scene(writer)
+    writer.execute(
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, at) SELECT gen_random_uuid(),"
+        " %s, %s, %s, %s, 'notice', lpad(to_hex(n), 40, '0'), %s FROM generate_series(1, 400) AS n",
+        (scene.org, scene.wg, scene.repo, NUMBER, NOW - timedelta(days=1)),
+    )
+    owner.execute("ANALYZE hub.pull_record")
     new = store.NewRecord(
         org=scene.org,
         wg=scene.wg,
