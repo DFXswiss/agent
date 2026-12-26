@@ -215,10 +215,14 @@ def _named(entries: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return {entry["id"]: entry for entry in entries}
 
 
+NAMING_REASONS = ("address_missing", "address_fallback")
+"""The fields that give the reason of a title (`naming_of`)."""
+
+
 def _titled(by_id: dict[str, dict[str, Any]], titles: dict[str, dict[str, Any]] | None) -> dict[str, dict[str, Any]]:
     """The entries with the naming of `titles` (`naming_of`): its title, and its reason or none."""
     for key, naming in (titles or {}).items():
-        entry = {name: value for name, value in by_id.get(key, {}).items() if name != "address_missing"}
+        entry = {name: value for name, value in by_id.get(key, {}).items() if name not in NAMING_REASONS}
         by_id[key] = {**entry, **naming_of(naming)}
     return by_id
 
@@ -251,7 +255,7 @@ def naming_of(found: dict[str, Any]) -> dict[str, Any]:
     it names a reason, so the reason reaches every row of the summary and of the history as a field of its own, never
     only inside a text."""
     naming = {"title": str(found["title"])}
-    for reason in ("address_missing", "address_fallback"):
+    for reason in NAMING_REASONS:
         if isinstance(found.get(reason), str):
             naming[reason] = found[reason]
     return naming
