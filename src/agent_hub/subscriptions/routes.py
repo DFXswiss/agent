@@ -33,11 +33,12 @@ The routes by ID and the organization's list serve an organization's subscriptio
 (`openai_subscription`, ADR-1882 amendment of 2026-12-24) with the same rights and forms: every active admin of the
 organization reads, renames, logs out and removes each of them, its primary one included (`orgowned.manageable`), and a
 person's own one stays behind `/v1/me/credentials`. The switch `org_program_subscriptions` guards one act alone, the
-creation of a further one, on the browser's and the device's `PUT` and at a `program.login`
-(`agent_hub.requests.store.create_request`); while `multi_agent` is off these records are unknown here, except to the
-deletion, which stays possible at any time. A device writes a further one while answering an active `program.login`
-whose `slot` names it - the primary one through `PUT /v1/device/credentials/{owner}/{kind}` - or without a request by
-the rules below.
+creation of a further one, on the browser's and the device's `PUT`, at a `program.login`
+(`agent_hub.requests.store.create_request`) and at the move of a person's own login to an organization that holds a
+primary one (`orgowned.start_transfer`, `orgowned.put_item`); while `multi_agent` is off these records are
+unknown here, except to the deletion, which stays possible at any time. A device writes a further one while answering an
+active `program.login` whose `slot` names it - the primary one through `PUT /v1/device/credentials/{owner}/{kind}` - or
+without a request by the rules below.
 
 A device writes a user's further subscription while answering an active `claude.login` of that user
 (`request_id`, `agent_hub.requests.store.authorizes_write`), or - without `request_id` - **re-seals** or **renews**
@@ -91,7 +92,7 @@ from agent_hub.features import (
 )
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.models import pending
+from agent_hub.models import candidate_rows, pending
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
@@ -312,6 +313,7 @@ async def get_subscriptions_summary(
     step: str | None = None,
     ahead: str | None = None,
     variant: str | None = None,
+    cursor: str | None = None,
 ) -> Response:
     # `skip` and `unloaded` of older clients stay declared - the pipeline refuses an undeclared parameter, and such a
     # client must keep its page - but are never read (owner rule 2026-12-10: no client verdict changes a figure)
@@ -324,6 +326,7 @@ async def get_subscriptions_summary(
         "step": step,
         "ahead": ahead,
         "variant": variant,
+        "cursor": cursor,
     }
     query = summary.checked(params, now)
     held = context.config.features.enabled(URGENCY_QUOTA_PAUSE)
@@ -439,6 +442,11 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
         return change, account, owner.id
 
     change, account, owner_id = await _in_transaction(context, work)
+    # committed: the prepared candidate lists that hold the record are built right after the answer, and a new epoch of
+    # an organization's key moves the lists with its other records as well (ADR-1963 section 2, option (b))
+    candidate_rows.moved(record=record_id)
+    if owner_id != user:
+        candidate_rows.moved(owner=owner_id)
     await _after(context, change, owner_id, account)
     effects.flush()
     return {"version": change.version}
@@ -446,10 +454,12 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
 
 @router.delete("/v1/subscriptions/{id}", auth="browser", right="user")
 async def delete_subscription(context: Context, principal: CurrentPrincipal, id: str) -> dict[str, Any]:
+    """Remove a record; the answer names its `kind`, so the client says at which provider the login ends also while the
+    record itself is not readable (`multi_agent` off)."""
     user, record_id, now, enabled = user_id(principal), _path(id), context.clock(), _org_on(context)
     effects = Effects()
 
-    def work(connection: Any) -> tuple[records.Change, list[Notification], UUID]:
+    def work(connection: Any) -> tuple[records.Change, list[Notification], records.Identity]:
         # a record is removed whatever the switches of the second program: nothing of it stays behind them
         identity = orgowned.manageable(connection, record_id, user, enabled=enabled, programs=True)
         actor = records.Author(id=user, kind="user", sig_public=b"")
@@ -460,12 +470,14 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
         addresses.clear_for_login(connection, record_id, now)
         account = account_change(connection, user, "credential_changed", now, target=identity.kind)
         _decide_again(connection, effects, identity.owner.id, record_id, now, kind=identity.kind)
-        return change, account, identity.owner.id
+        return change, account, identity
 
-    change, account, owner_id = await _in_transaction(context, work)
-    await _after(context, change, owner_id, account)
+    change, account, identity = await _in_transaction(context, work)
+    # committed: the record's rows go with the release that ended, right after the answer (ADR-1963 sections 2 and 6)
+    candidate_rows.moved(record=record_id)
+    await _after(context, change, identity.owner.id, account)
     effects.flush()
-    return {}
+    return {"kind": identity.kind}
 
 
 class AddressBody(BaseModel):
@@ -606,12 +618,14 @@ async def put_device_subscription(
             raise HubError("forbidden")
         if not writes_for(connection, device, owner_id, root) or not admitted(connection, found):
             raise HubError("forbidden")
-        # a further subscription of the second program is created only while its switch is on, and once per login: a
-        # request that stored its record already never creates it again after an admin removed it
+        # a further subscription of the second program is created only while its switch is on, once per login, and never
+        # again after an admin removed it, also by a login that was open at the removal: judged under the owner's lock,
+        # which the removal holds as well
         create = not program or (
             _creates_program(context)
             and body.request_id is not None
             and bound_record(connection, UUID(body.request_id)) is None
+            and not (found is None and records.removed(connection, owner_id, record_id))
         )
         author = records.Author(id=device, kind="device", sig_public=records.device_key(connection, device))
         change = records.put_identity(
@@ -642,6 +656,8 @@ async def put_device_subscription(
         return change
 
     change = await _in_transaction(context, work)
+    # committed: the prepared candidate lists that hold the record are built right after the answer (ADR-1963)
+    candidate_rows.moved(record=record_id)
     await _after(context, change, owner_id, [])
     effects.flush()
     return {"version": change.version}
@@ -678,6 +694,8 @@ async def get_org_subscriptions(
     if records not in (None, "sealed"):
         raise HubError("request_invalid", detail={"pointers": ["/records"]})
     sealed = records == "sealed"
+    # a login of the second program can only be started with `multi_agent` on, so only then one of its records asks
+    programs = context.config.features.enabled(MULTI_AGENT)
 
     def work(connection: Any) -> dict[str, Any]:
         # one snapshot for the admin right and every record, the KAS login among `program_records` included: a record
@@ -691,7 +709,7 @@ async def get_org_subscriptions(
         due = orgowned.rotation_due(connection, found, root)
         if not session:
             program += orgkas.listed(connection, found)
-        asking = summary.org_owner_keys(connection, found, platform_state(connection, root), now)
+        asking = summary.org_owner_keys(connection, found, platform_state(connection, root), now, programs=programs)
         return {
             "subscriptions": rows,
             "program_records": program,
@@ -730,18 +748,36 @@ class TransferItemBody(BaseModel):
     failed: Annotated[str, Field(pattern="^[a-z0-9_]{1,64}$")] | None = None
 
 
+Epoch = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
+
+
 class RotateBody(BaseModel):
-    """Body of `POST /v1/orgs/{org}/credentials/rotate` (ADR-1892 section 2): `records` holds every record the
-    organization can hold - its subscriptions of both programs (`records.MAX_SUBSCRIPTIONS`), its `github` records and
-    one primary record per kind of `records.ORG_SINGLE_KINDS` (ADR-1882 as amended on 2026-12-21; its KAS login, ADR-418
-    as amended on 2026-12-23)."""
+    """Body of `POST /v1/orgs/{org}/credentials/rotate` (ADR-1892 section 2): `records` holds every record of an
+    organization with at most `orgowned.MAX_ROTATED` of them; more, up to every record an organization can hold
+    (`orgowned.MAX_FULL`), are refused there with the reason `rotation_in_parts` (`orgowned.rotate_org`), which says
+    what to do. A longer list is no rotation: the model refuses it at its first item too many and reads no further, so
+    a body of 4 MiB full of empty items costs no validation of each (ADR-1191)."""
 
     model_config = ConfigDict(extra="forbid")
-    epoch: Annotated[int, Field(strict=True, ge=1, le=2147483647)]
+    epoch: Epoch
     wraps: list[dict[str, Any]] = Field(min_length=1, max_length=1000)
-    records: list[dict[str, Any]] = Field(
-        max_length=records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS + len(records.ORG_SINGLE_KINDS)
-    )
+    records: list[dict[str, Any]] = Field(max_length=orgowned.MAX_FULL)
+
+
+class RotationRecordsBody(BaseModel):
+    """Body of `POST /v1/orgs/{org}/credentials/rotations/{id}/records` (ADR-1882): one part of the records."""
+
+    model_config = ConfigDict(extra="forbid")
+    epoch: Epoch
+    records: list[dict[str, Any]] = Field(min_length=1, max_length=orgowned.MAX_PART)
+
+
+class RotationFinishBody(BaseModel):
+    """Body of `POST /v1/orgs/{org}/credentials/rotations/{id}/finish` (ADR-1882)."""
+
+    model_config = ConfigDict(extra="forbid")
+    epoch: Epoch
+    wraps: list[dict[str, Any]] = Field(min_length=1, max_length=1000)
 
 
 @router.post(
@@ -766,6 +802,7 @@ async def post_subscription_transfer(
             filter_text=body.filter,
             subscriptions=[UUID(item) for item in body.subscriptions],
             now=now,
+            create_further=_creates_program(context),
         )
 
     return await _in_transaction(context, work)
@@ -851,12 +888,13 @@ async def put_subscription_transfer_item(
             author=user_author(connection, principal),
             now=now,
             root_key=context.config.platform_root_key,
+            create_further=_creates_program(context),
         )
         owner = orgowned.moved_record(connection, record_id)
         if change.stored and owner.kind == KIND:
             _decide_again(connection, effects, owner.owner.id, record_id, now)
         elif change.stored:
-            # the primary subscription login of the second program (`orgowned.PROGRAM_KINDS`, ADR-1882 amendment of
+            # a subscription login of the second program (`orgowned.PROGRAM_KINDS`, ADR-1882 amendment of
             # 2026-12-23): the sessions of the person who held it are decided again right after the answer, as after
             # any change of an own record; the organization's sessions take it with their next decision
             # (`agent_hub.models.occasions`), as after a login of the organization's record
@@ -901,5 +939,70 @@ async def post_org_rotate(context: Context, principal: CurrentPrincipal, org: st
         )
 
     rotation = await _in_transaction(context, work)
+    # committed: the prepared candidate lists with a record of the organization are built right after the answer
+    candidate_rows.moved(owner=found)
     notices.hint_devices(rotation.devices, found)
     return {"epoch": body.epoch, "records": len(body.records)}
+
+
+@router.post(
+    "/v1/orgs/{org}/credentials/rotations/{id}/records",
+    auth="browser",
+    right="org:admin",
+    feature=ORG_SUBSCRIPTIONS,
+)
+async def post_org_rotation_records(
+    context: Context, principal: CurrentPrincipal, org: str, id: str, body: RotationRecordsBody
+) -> dict[str, Any]:
+    """Upload one part of the records of a rotation of the organization's credential key
+    (`orgowned.put_rotation_records`); the organization's key and records stay as they are."""
+    user, found, rotation, now = user_id(principal), path_id(org), path_id(id), context.clock()
+    session = session_paired(principal)
+
+    def work(connection: Any) -> int:
+        return orgowned.put_rotation_records(
+            connection,
+            org=found,
+            user=user,
+            author=user_author(connection, principal),
+            rotation=rotation,
+            epoch=body.epoch,
+            record_list=body.records,
+            now=now,
+            session=session,
+        )
+
+    return {"records": await _in_transaction(context, work)}
+
+
+@router.post(
+    "/v1/orgs/{org}/credentials/rotations/{id}/finish",
+    auth="browser",
+    right="org:admin",
+    feature=ORG_SUBSCRIPTIONS,
+)
+async def post_org_rotation_finish(
+    context: Context, principal: CurrentPrincipal, org: str, id: str, body: RotationFinishBody
+) -> dict[str, Any]:
+    """Rotate the organization's credential key with the records uploaded for the rotation
+    (`orgowned.finish_rotation`)."""
+    user, found, rotation, now = user_id(principal), path_id(org), path_id(id), context.clock()
+    session = session_paired(principal)
+
+    def work(connection: Any) -> tuple[records.Rotation, int]:
+        return orgowned.finish_rotation(
+            connection,
+            org=found,
+            user=user,
+            author=user_author(connection, principal),
+            rotation=rotation,
+            epoch=body.epoch,
+            wraps=body.wraps,
+            now=now,
+            root_key=context.config.platform_root_key,
+            session=session,
+        )
+
+    rotated, count = await _in_transaction(context, work)
+    notices.hint_devices(rotated.devices, found)
+    return {"epoch": body.epoch, "records": count}

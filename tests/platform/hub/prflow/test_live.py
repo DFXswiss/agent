@@ -79,6 +79,8 @@ def _posts(fake: Fake) -> list[str]:
         ("not_a_route_of_the_chain", "failure"),
         ("conflict", "failure"),
         ("review1_missing", "pending"),
+        ("waits_for", "pending"),
+        ("earlier_open", "pending"),
         ("assessment_pending", "pending"),
     ],
 )

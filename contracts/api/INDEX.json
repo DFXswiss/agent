@@ -3858,6 +3858,25 @@
     },
     {
       "method": "GET",
+      "path": "/v1/workgroups/{wg}/release-overview",
+      "name": "workgroup-release-overview",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/workgroup-release-overview.request.json",
+      "response": "api/workgroup-release-overview.response.json",
+      "read_resource": "workgroup.release_overview",
+      "streaming": false,
+      "owner": "ADR-1821"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}/release-approvals",
       "name": "workgroup-release-approvals",
       "section": "4.5",
@@ -6036,6 +6055,46 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-1892"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/credentials/rotations/{id}/records",
+      "name": "org-credentials-rotation-records",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-credentials-rotation-records.request.json",
+      "response": "api/org-credentials-rotation-records.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1882"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/credentials/rotations/{id}/finish",
+      "name": "org-credentials-rotation-finish",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-credentials-rotation-finish.request.json",
+      "response": "api/org-credentials-rotation-finish.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1882"
     },
     {
       "method": "GET",
@@ -10231,6 +10290,27 @@
       "read_resource": "org.pull_todos",
       "streaming": false,
       "owner": "TASK-TODOS"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/repairs/{owner}/{name}",
+      "name": "org-repairs",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "owner": "github_owner",
+        "name": "github_repo_name"
+      },
+      "request_kind": "query",
+      "request": "api/org-repairs.request.json",
+      "response": "api/org-repairs.response.json",
+      "read_resource": "org.repairs",
+      "streaming": false,
+      "owner": "ADR-2778"
     },
     {
       "method": "POST",

@@ -157,7 +157,7 @@ def repository(tmp_path: Path) -> Repository:
 
 
 def test_everything_passed_and_fresh_is_green(repository: Repository, capsys: pytest.CaptureFixture[str]) -> None:
-    text = "All 5 heavy test runs passed within 72 h; valid until 2026-12-25T09:00:00Z"
+    text = "All 5 heavy test runs passed within 72 h, 0 ignored; valid until 2026-12-25T09:00:00Z"
     assert repository.verdict(0) == {
         "schema": "heavy-results-check/v1",
         "verdict": "passed",
@@ -167,6 +167,7 @@ def test_everything_passed_and_fresh_is_green(repository: Repository, capsys: py
         "runs": 5,
         "reasons": {},
         "to_run": [],
+        "ignored": {},
         "skipped": {SKIPPED: "needs a device"},
     }
     out = capsys.readouterr().out
@@ -201,11 +202,84 @@ def test_everything_passed_and_fresh_is_green(repository: Repository, capsys: py
 def test_a_row_that_is_no_fresh_pass_is_red(repository: Repository, run: str, reason: str, text: str) -> None:
     repository.rows[ONE] = run
     verdict = repository.verdict(1)
-    assert verdict["message"] == f"Heavy test runs: {text}: {ONE}"
+    assert verdict["message"] == f"Heavy test runs: 0 ignored, {text}: {ONE}"
     assert verdict["valid_until"] is None
     assert verdict["to_run"] == [ONE]
     words, remedy = check.REASONS[reason]
     assert verdict["reasons"] == {reason: {"count": 1, "text": words, "remedy": remedy, "first": [ONE]}}
+
+
+IN_30_DAYS = "2027-01-23T12:00:00Z"
+"""Exactly 30 days after `NOW`."""
+
+
+@pytest.mark.parametrize(
+    ("run", "result"),
+    [
+        (f"{FRESH},1.000,4,fail", "failed"),
+        (f"2026-12-20T12:00:00Z,{RUN}", "too old"),
+        (NEVER_RAN, "never ran"),
+        (f"{FRESH},{RUN}", "passed"),
+    ],
+)
+def test_an_ignored_row_holds_nothing_back_and_is_named(
+    repository: Repository, capsys: pytest.CaptureFixture[str], run: str, result: str
+) -> None:
+    repository.rows[ONE] = f"{run},{IN_30_DAYS}"
+    verdict = repository.verdict(0)
+    # the next run gets too old before the row counts again
+    text = "4 of 5 heavy test runs passed within 72 h, 1 ignored; valid until 2026-12-27T09:00:00Z"
+    assert (verdict["message"], verdict["valid_until"]) == (text, "2026-12-27T09:00:00Z")
+    assert verdict["ignored"] == {ONE: {"result": result, "until": IN_30_DAYS}}
+    assert verdict["to_run"] == []
+    assert f"\n## 1 ignored\n\n- `{ONE}`: {result}, ignored until {IN_30_DAYS}\n" in capsys.readouterr().out
+
+
+def test_a_green_verdict_ends_when_the_first_ignored_row_counts_again(repository: Repository) -> None:
+    repository.rows[ONE] = f"{FRESH},1.000,4,fail,2026-12-24T12:00:01Z"
+    assert repository.verdict(0)["valid_until"] == "2026-12-24T12:00:01Z"
+    repository.rows = dict.fromkeys(ROWS, f"{NEVER_RAN},{IN_30_DAYS}")
+    assert repository.verdict(0)["message"].startswith("0 of 5 heavy test runs passed within 72 h, 5 ignored; ")
+
+
+@pytest.mark.parametrize("until", ["", "2026-12-24T12:00:00Z", "2026-12-01T00:00:00Z"])
+def test_a_row_counts_again_once_its_time_has_come(repository: Repository, until: str) -> None:
+    repository.rows[ONE] = f"{FRESH},1.000,4,fail,{until}"
+    assert repository.verdict(1)["message"] == f"Heavy test runs: 0 ignored, 1 failed: {ONE}"
+    repository.rows[ONE] = f"{OLDEST},{RUN},{until}"
+    assert repository.verdict(0)["ignored"] == {}
+
+
+@pytest.mark.parametrize(
+    ("until", "reason", "words"),
+    [
+        ("2027-01-23T12:00:01Z", "ignored_too_far", "ignored for over 30 days"),
+        ("2027-01-10", "ignored_unreadable", "with an unreadable ignored_until"),
+        ("2027-02-30T00:00:00Z", "ignored_unreadable", "with an unreadable ignored_until"),
+        ("soon", "ignored_unreadable", "with an unreadable ignored_until"),
+    ],
+)
+def test_a_time_too_far_ahead_or_unreadable_is_red_also_for_a_pass(
+    repository: Repository, until: str, reason: str, words: str
+) -> None:
+    repository.rows[ONE] = f"{FRESH},{RUN},{until}"
+    verdict = repository.verdict(1)
+    assert verdict["message"] == f"Heavy test runs: 0 ignored, 1 {words}: {ONE}"
+    assert (list(verdict["reasons"]), verdict["to_run"]) == ([reason], [])
+    repository.rows[ONE] = f"{FRESH},1.000,4,fail,{until}"
+    verdict = repository.verdict(1)
+    assert (list(verdict["reasons"]), verdict["to_run"]) == (["failed", reason], [ONE])
+
+
+def test_a_file_from_before_the_last_column_is_judged_as_it_is(repository: Repository) -> None:
+    repository.save()
+    table = repository.root / RESULTS
+    lines = [",".join(results.HEADER[:-1]), *(f"{name},{run}" for name, run in sorted(ROWS.items()))]
+    for text in ("\n".join(lines) + "\n", "\n".join([",".join(results.HEADER), *lines[1:]]) + "\n"):
+        table.write_text(text, encoding="utf-8")
+        assert check.main([], repository.root, NOW) == 0
+        table.write_text(text.replace("\n", "\r\n"), encoding="utf-8", newline="")
+        assert check.main([], repository.root, NOW) == 2
 
 
 def test_a_run_a_second_younger_than_72_hours_is_green(repository: Repository) -> None:
@@ -219,7 +293,7 @@ def test_a_run_without_a_row_is_red(repository: Repository, name: str) -> None:
     del repository.rows[name]
     verdict = repository.verdict(1)
     assert verdict["reasons"]["no_row"]["first"] == verdict["to_run"] == [name]
-    assert verdict["message"] == f"Heavy test runs: 1 not in the file: {name}"
+    assert verdict["message"] == f"Heavy test runs: 0 ignored, 1 not in the file: {name}"
 
 
 def test_a_row_without_a_run_is_red_until_the_script_writes_the_file(
@@ -229,7 +303,7 @@ def test_a_row_without_a_run_is_red_until_the_script_writes_the_file(
     del repository.rows[GROUP]
     assert repository.check() == 1
     out = capsys.readouterr().out
-    assert out.startswith(f"Heavy test runs: 1 not in the file, 1 rows without a run: {GROUP}, unit/gone\n")
+    assert out.startswith(f"Heavy test runs: 0 ignored, 1 not in the file, 1 rows without a run: {GROUP}, unit/gone\n")
     assert "`python3 scripts/last_test_results.py`" in out
     table = repository.root / RESULTS
     assert results.main(["--file", str(table)], repository.root) == 0
@@ -270,11 +344,11 @@ def test_a_link_to_itself_is_not_judged(repository: Repository, capsys: pytest.C
 def test_a_listed_skip_without_a_test_is_red(repository: Repository) -> None:
     repository.definition["skipped"][0]["tests"].append("tests/test_a.py::test_old")
     verdict = repository.verdict(1)
-    assert verdict["message"] == "Heavy test runs: 1 listed skips without a test: tests/test_a.py::test_old"
+    assert verdict["message"] == "Heavy test runs: 0 ignored, 1 listed skips without a test: tests/test_a.py::test_old"
 
 
 def test_a_run_without_a_test_to_run_is_red(repository: Repository) -> None:
-    text = f"Heavy test runs: 1 runs without a test: {UNITS}"
+    text = f"Heavy test runs: 0 ignored, 1 runs without a test: {UNITS}"
     repository.write("web/tests/unit.test.ts", "")
     assert repository.verdict(1)["message"] == text
     repository.write("web/tests/unit.test.ts", "it('adds', () => {});\n")
@@ -297,7 +371,7 @@ def test_a_source_that_cannot_be_read_is_red_and_says_why(
     repository.write("tests/test_broken.py", "def test_(:\n")
     assert repository.check() == 1
     out = capsys.readouterr().out
-    assert out.startswith("Heavy test runs: 1 files not readable: tests/test_broken.py\n")
+    assert out.startswith("Heavy test runs: 0 ignored, 1 files not readable: tests/test_broken.py\n")
     assert "- `tests/test_broken.py` (SyntaxError: " in out
 
 
@@ -415,7 +489,7 @@ def test_the_message_fits_a_commit_status_and_the_summary_names_the_first_rows(
     for name in names:
         repository.rows[name] = f"{FRESH},{RUN}"
     verdict = repository.verdict(1)
-    assert verdict["message"] == f"Heavy test runs: 25 rows without a run: {', '.join(names[:3])}"
+    assert verdict["message"] == f"Heavy test runs: 0 ignored, 25 rows without a run: {', '.join(names[:3])}"
     assert len(verdict["message"]) <= 140
     assert verdict["reasons"]["no_run"]["count"] == 25
     assert len(verdict["reasons"]["no_run"]["first"]) == 20
@@ -430,7 +504,7 @@ def test_many_reasons_become_one_number(repository: Repository) -> None:
     verdict = check.judge({}, heavy.load(ROOT), inventory, NOW)
     crowded = verdict._replace(problems={reason: ["x"] for reason in check.REASONS})
     text = check.message(crowded)
-    assert text.startswith("Heavy test runs: 11 problems, 1 failed: x, x")
+    assert text.startswith(f"Heavy test runs: 0 ignored, {len(check.REASONS)} problems, 1 failed: x, x")
     assert len(text) <= 140
 
 
@@ -442,8 +516,9 @@ HEAD = ",".join(results.HEADER)
     [
         (f"run,result\n{ONE},pass\n", "the first line is not"),
         (f"{HEAD}\n{ONE},{FRESH},{RUN}\n{ONE},{FRESH},{RUN}\n", "a row twice"),
-        (f"{HEAD}\n{ONE},{FRESH},{RUN},more\n", "line 2: 6 columns instead of 5"),
-        (f"{HEAD}\n{ONE},{FRESH},{RUN}\n\n", "line 3: a blank line"),
+        (f"{HEAD}\n{ONE},{FRESH},{RUN},,more\n", "line 2: 7 columns instead of 6"),
+        (f"{HEAD}\n{ONE},{FRESH},{RUN}\n\n", "the blank lines"),
+        (f"{HEAD}\n{ONE},{FRESH},{RUN}\n\n\n{GROUP},{FRESH},{RUN}\n", "the blank lines"),
         (f"{HEAD}\r\n{ONE},{FRESH},{RUN}\r\n", "the line ends"),
     ],
 )
@@ -462,6 +537,20 @@ def test_a_result_file_out_of_its_form_is_not_judged(
     assert verdict["message"].startswith("Not judged: ")
     assert text in verdict["message"]
     assert len(verdict["message"]) <= 140
+
+
+@pytest.mark.parametrize(("run", "code"), [(f"{FRESH},{RUN}", 0), (NEVER_RAN, 1)])
+def test_a_file_with_a_blank_line_between_its_rows_is_judged_as_one_without(
+    repository: Repository, capsys: pytest.CaptureFixture[str], run: str, code: int
+) -> None:
+    repository.rows[ONE] = run
+    assert repository.check() == code
+    dense = capsys.readouterr().out
+    head, *rows = (repository.root / RESULTS).read_text(encoding="utf-8").splitlines(keepends=True)
+    assert len(rows) == len(ROWS)
+    repository.write(RESULTS, head + "\n".join(rows))
+    assert check.main([], repository.root, NOW) == code
+    assert capsys.readouterr().out == dense
 
 
 def test_a_file_the_system_refuses_is_not_judged(repository: Repository, capsys: pytest.CaptureFixture[str]) -> None:
@@ -808,10 +897,14 @@ def test_a_change_touches_the_runs_of_its_test_files_and_of_its_topics(repositor
         "src/": ["tests/"],
         "web/src/": ["web/tests/"],
         "web/src/screens/": ["web/tests/", "web/e2e/"],
+        "src/shared.py": ["tests/test_a.py"],
+        "web/src/top.ts": ["web/tests/unit.test.ts", "web/e2e/page.spec.ts"],
     }
     repository.save()
     loaded = heavy.load(repository.root)
     for file, runs in {
+        "src/shared.py": {ONE, GROUP},  # an entry of its own, whose test file holds the tests of two runs
+        "web/src/top.ts": {UNITS, PAGES},
         "tests/test_new.py": {ONE},
         "tests/test_a.py": {ONE, GROUP},  # it holds the tests of two runs
         "web/tests/unit.test.ts": {UNITS},
@@ -827,7 +920,7 @@ def test_a_change_touches_the_runs_of_its_test_files_and_of_its_topics(repositor
         found = heavy.touched(loaded, [file])
         assert (set(found.runs), found.central) == (runs, []), file
     # what only the directory of all tests would hold, and what no entry names
-    central = ["src/sums/test_helpers.txt", "src/any.py", "tests/conftest.py", "pyproject.toml"]
+    central = ["src/sums/test_helpers.txt", "src/any.py", "web/src/top.tsx", "tests/conftest.py", "pyproject.toml"]
     assert heavy.touched(loaded, central) == ({}, central)
     both = heavy.touched(loaded, ["src/deep/a.py", "tests/test_new.py"])
     assert both == ({ONE: ["src/deep/a.py", "tests/test_new.py"]}, [])
@@ -983,7 +1076,9 @@ def test_the_committed_file_has_one_row_per_run(committed: Any) -> None:
     text = results.RESULTS.read_text(encoding="utf-8")
     rows = results.table(text)
     assert sorted(rows) == sorted(run.name for run in committed.runs)
-    assert results.text_of(rows) == text
+    assert results.text_of(rows, every=results.times.full(text, results.HEADER)) == text, (
+        "one blank line between two rows, none elsewhere"
+    )
 
 
 def test_every_test_file_belongs_to_a_run_of_its_kind_or_is_light(committed: Any) -> None:
@@ -1009,10 +1104,233 @@ def test_every_path_of_a_run_names_something(committed: Any) -> None:
 
 
 def test_the_topics_of_the_code_name_directories_that_exist(committed: Any) -> None:
-    named = [path for source, tests in committed.code.items() for path in (source, *tests)]
+    topics = {source: tests for source, tests in committed.code.items() if source.endswith("/")}
+    named = [path for source, tests in topics.items() for path in (source, *tests)]
     assert [path for path in named if not path.endswith("/") or not (ROOT / path).is_dir()] == []
     packages = {f"src/{path.name}/" for path in (ROOT / "src").glob("agent_*") if (path / "__init__.py").is_file()}
     assert packages <= committed.code.keys()
+
+
+QUOTED = re.compile(r"""["'`]([^"'`\n]+)["'`]""")
+PYTHON_IMPORT = re.compile(
+    r"""(?:^|(?<!: )["';])[ \t]*"""
+    r"(?:from[ \t]+([\w.]+)[ \t]+import[ \t]+(\([^)]*\)|[^\n]*)|import[ \t]+([\w., \t]+))",
+    re.M,
+)
+"""Also at the start of a text, the code of a program a test starts, but not after `: `: that is the content of an
+example file (`{"src/agent_x/y.py": "import agent_x.z"}`)."""
+
+
+def named_modules(file: str, text: str) -> set[str]:
+    """What a test file names of other files, as paths without an ending: its imports, wherever they stand in it, and
+    its texts that spell a module (`monkeypatch.setattr("agent_x.y.LIMIT", ...)`, `vi.mock("../x")`). The path of
+    a source file in a text (`src/agent_guest/ogg.py`) is mostly an example of a changed file, so it does not count."""
+    here = file.rpartition("/")[0]
+    if not file.endswith(".py"):
+        paths = [path for path in QUOTED.findall(text) if path.startswith(".")]
+        return {re.sub(r"\.[jt]sx?$", "", os.path.normpath(f"{here}/{path}")) for path in paths}
+    found: set[str] = set()
+    for source, names, modules in PYTHON_IMPORT.findall(text):
+        for module in modules.split(","):
+            found.add(module.split(" as ")[0].strip().replace(".", "/"))
+        dots = len(source) - len(source.lstrip("."))
+        base = source.lstrip(".").replace(".", "/")
+        if dots:
+            base = "/".join(filter(None, [*here.split("/")[: len(here.split("/")) - dots + 1], base]))
+        found.add(base)
+        for name in re.sub(r"#[^\n]*|[()]", "", names).split(","):
+            if word := re.match(r"\s*(\w+)", name):
+                found.add(f"{base}/{word[1]}")
+    for spelled in re.findall(r"""(?<!== )"([^"\n]+)"|'([^'\n]+)'""", text):
+        for module in re.findall(r"^agent_\w+(?:\.\w+)+", "".join(spelled)):
+            parts = module.split(".")
+            found.update("/".join(parts[:end]) for end in range(2, len(parts) + 1))
+    return found
+
+
+SHARED = 5
+"""The most runs that import a source file with an entry of its own; a file of more is shared and central (ADR-2663)."""
+
+
+def without_topic(root: Path, definition: Any) -> list[str]:
+    """The central source files that have a test of the same path and name: it lies in a run by its directory alone."""
+    found = []
+    for top in (source for source in definition.code if source.endswith("/")):
+        for path in (root / top).rglob("*"):
+            file = path.relative_to(root).as_posix()
+            owner = max((other for other in definition.code if other[-1] == "/" and file.startswith(other)), key=len)
+            if path.suffix not in (".py", ".ts", ".tsx") or owner != top or file in definition.code:
+                continue
+            tests = [f"{tests}{heavy.mirrored(file.removeprefix(top))}" for tests in definition.code[top]]
+            if any((root / test).is_file() or (root / f"{test}x").is_file() for test in tests):
+                found.append(file)
+    central: list[str] = heavy.touched(definition, found).central
+    return central
+
+
+def misplaced(root: Path, definition: Any) -> list[str]:
+    """What the entries of `code` for single source files say other than the imports of the tests do, and the files that
+    lack an entry: those `without_topic` that at least one run imports and at most `SHARED` do.
+
+    A test file imports a source file itself, through a file beside the tests that it imports, or through a
+    `conftest.py` above it. That a source file imports another one does not count, as for a topic."""
+    entries = {source: tests for source, tests in definition.code.items() if not source.endswith("/")}
+    bare = without_topic(root, definition)
+    sources = {
+        source.removeprefix("src/").rpartition(".")[0].removesuffix("/__init__").removesuffix("/index"): source
+        for source in (*entries, *bare)
+    }
+    names: dict[str, set[str]] = {}
+    for top in ("tests", "web/tests", "web/e2e"):
+        for path in (root / top).rglob("*"):
+            if path.suffix in (".py", ".ts", ".tsx"):
+                file = path.relative_to(root).as_posix()
+                names[file] = named_modules(file, path.read_text(encoding="utf-8"))
+    helpers = {file.rpartition(".")[0].removesuffix("/__init__").removesuffix("/index"): file for file in names}
+    steps: dict[str, set[str]] = {}
+    for file, named in names.items():
+        # pytest puts the directory of a test file on the path, so a helper beside it has no package
+        beside = {f"{file.rpartition('/')[0]}/{name}" for name in named}
+        steps[file] = {helpers[name] for name in named | beside if name in helpers}
+    direct = {file: {sources[name] for name in named if name in sources} for file, named in names.items()}
+
+    def imported(test: str) -> set[str]:
+        above = [f"{folder.as_posix()}/conftest.py" for folder in Path(test).parents]
+        seen: set[str] = set()
+        left = [test, *(file for file in above if file in names)]
+        while left:
+            if (file := left.pop()) not in seen:
+                seen.add(file)
+                left.extend(steps[file])
+        return {source for file in seen for source in direct[file]}
+
+    patterns = [(place.root, pattern) for place in definition.discovery.values() for pattern in place.files]
+    tests = [file for file in names if any(file.startswith(top) and Path(file).match(name) for top, name in patterns)]
+    imports = {test: found for test in tests if (found := imported(test))}
+    wrong = [f"{source}: no such file" for source in entries if not (root / source).is_file()]
+    importers: dict[str, dict[str, str]] = {source: {} for source in (*entries, *bare)}
+    """By source file, the first test file of each run that imports it."""
+    for test in sorted(imports):
+        for source in imports[test]:
+            for name in heavy.runs_of_file(definition, test):
+                importers[source].setdefault(name, test)
+    for source, listed in entries.items():
+        wrong += [f"{source}: {test} does not import it" for test in listed if source not in imports.get(test, ())]
+        if len(importers[source]) > SHARED:
+            wrong.append(f"{source}: {len(importers[source])} runs import it, more than {SHARED}, so it has no entry")
+            continue
+        runs = {name for test in listed for name in heavy.runs_of_file(definition, test)}
+        missing = {name: test for name, test in importers[source].items() if name not in runs}
+        wrong += [f"{source}: the run {name} is missing, its {test} imports it" for name, test in missing.items()]
+    for source in bare:
+        if 1 <= len(importers[source]) <= SHARED:
+            wrong.append(f"{source}: no entry, for example {sorted(set(importers[source].values()))}")
+    return sorted(wrong)
+
+
+def test_a_source_file_with_an_entry_of_its_own_belongs_to_every_run_that_imports_it(committed: Any) -> None:
+    """A run that starts to import such a file gets one of its test files into the entry. A new source file whose test
+    lies in a run by its directory alone gets an entry; one that more than `SHARED` runs import has none."""
+    assert misplaced(ROOT, committed) == []
+
+
+def test_an_entry_other_than_the_imports_is_found(repository: Repository) -> None:
+    files = {
+        "src/agent_a/one.py": "",
+        "src/agent_a/two.py": "",
+        "web/src/top.ts": "",
+        "tests/helper.py": "from agent_a import (\n    one,  # used below\n)\n",
+        "tests/deep/conftest.py": "import agent_a.two as two\n",
+        "tests/deep/test_deep.py": "def test_deep(): ...\n",
+        "tests/test_a.py": FILES["tests/test_a.py"] + "from tests import helper\n",
+        "tests/test_light.py": FILES["tests/test_light.py"] + "from agent_a import one, two\n",
+        "web/tests/unit.test.ts": "import { top } from '../src/top';\n" + FILES["web/tests/unit.test.ts"],
+    }
+    for file, text in files.items():
+        repository.write(file, text)
+    repository.definition["runs"][0]["paths"] = ["tests/deep/"]
+    repository.definition["runs"][1]["paths"] = ["tests/test_a.py"]
+    right = {
+        "src/agent_a/one.py": ["tests/test_a.py"],
+        "src/agent_a/two.py": ["tests/deep/test_deep.py"],
+        "web/src/top.ts": ["web/tests/unit.test.ts"],
+    }
+
+    def wrong(**changes: list[str]) -> list[str]:
+        repository.definition["code"] = right | {f"src/agent_a/{name}.py": tests for name, tests in changes.items()}
+        repository.save()
+        return misplaced(repository.root, heavy.load(repository.root))
+
+    assert wrong() == []
+    assert wrong(one=["tests/deep/test_deep.py"]) == [
+        "src/agent_a/one.py: tests/deep/test_deep.py does not import it",
+        f"src/agent_a/one.py: the run {GROUP} is missing, its tests/test_a.py imports it",
+    ]
+    assert wrong(two=["tests/deep/test_deep.py", "tests/test_a.py"]) == [
+        "src/agent_a/two.py: tests/test_a.py does not import it"
+    ]
+    assert wrong(gone=["tests/test_a.py"]) == [
+        "src/agent_a/gone.py: no such file",
+        "src/agent_a/gone.py: tests/test_a.py does not import it",
+    ]
+    deep = 'def test_deep(monkeypatch):\n    monkeypatch.setattr("agent_a.one.LIMIT", 1)\n'
+    repository.write("tests/deep/test_deep.py", deep)
+    assert wrong() == [f"src/agent_a/one.py: the run {ONE} is missing, its tests/deep/test_deep.py imports it"]
+
+
+def test_a_missing_entry_and_one_of_a_shared_file_are_found(repository: Repository) -> None:
+    names = ["c", "d", "e", "f"]
+    repository.definition["runs"] += [
+        {"name": f"unit/{name}", "kind": "pytest", "paths": [f"tests/{name}/"]} for name in names
+    ]
+    repository.definition["discovery"]["vitest"]["files"].append("*.test.tsx")
+    topics = {"src/agent_a/": ["tests/"], "src/agent_a/c/": ["tests/c/"], "web/src/": ["web/tests/"]}
+    files = {
+        "src/agent_a/one.py": "",
+        "src/agent_a/unused.py": "",
+        "src/agent_a/untested.py": "",
+        "src/agent_a/c/__init__.py": "",
+        "src/agent_a/c/three.py": "",
+        "web/src/TopRow.tsx": "",
+        "tests/test_one.py": "from agent_a import one, untested\n",
+        "tests/test_unused.py": "",
+        "tests/c/test_three.py": "from agent_a.c import three\n",
+        "web/tests/top-row.test.tsx": "import { TopRow } from '../src/TopRow';\n",
+    }
+    for file, text in files.items():
+        repository.write(file, text)
+
+    def wrong(entries: dict[str, list[str]]) -> list[str]:
+        repository.definition["code"] = topics | entries
+        repository.save()
+        return misplaced(repository.root, heavy.load(repository.root))
+
+    one, three, row = ("src/agent_a/one.py", "src/agent_a/c/three.py", "web/src/TopRow.tsx")
+    right = {
+        one: ["tests/test_one.py"],
+        three: ["tests/c/test_three.py"],
+        row: ["web/tests/top-row.test.tsx"],
+    }
+    # no run imports `unused`, and `untested` has no test of its own name: both stay central
+    assert wrong(right) == []
+    assert wrong({}) == [
+        f"{three}: no entry, for example ['tests/c/test_three.py']",
+        f"{one}: no entry, for example ['tests/test_one.py']",
+        f"{row}: no entry, for example ['web/tests/top-row.test.tsx']",
+    ]
+    # with the run of `tests/`, five runs import it, then six
+    for name in names:
+        repository.write(f"tests/{name}/test_{name}.py", "from agent_a import one\n")
+    five = [f"tests/{name}/test_{name}.py" for name in names]
+    assert wrong(right | {one: [*right[one], *five]}) == []
+    assert wrong({name: tests for name, tests in right.items() if name != one}) == [
+        f"{one}: no entry, for example {sorted([*right[one], *five])}"
+    ]
+    repository.write("tests/test_a.py", FILES["tests/test_a.py"] + "from agent_a import one\n")
+    assert wrong(right | {one: [*right[one], *five]}) == [
+        f"{one}: 6 runs import it, more than {SHARED}, so it has no entry"
+    ]
+    assert wrong({name: tests for name, tests in right.items() if name != one}) == []
 
 
 @pytest.mark.parametrize(
@@ -1020,6 +1338,8 @@ def test_the_topics_of_the_code_name_directories_that_exist(committed: Any) -> N
     [
         ("src/agent_hub/tasks/query.py", {"hub/tasks: query"}),
         ("src/agent_hub/config.py", set()),
+        ("src/agent_guest/ogg.py", {"guest/basics", "linux/guest"}),
+        ("src/agent_runner/registry.py", set()),
         ("src/agent_runner/telegram/bot.py", {"runner/telegram"}),
         ("web/src/core/tasks/store.ts", {"web core/tasks"}),
         (

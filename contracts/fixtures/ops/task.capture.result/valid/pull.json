@@ -1,0 +1,7 @@
+{
+  "target": {
+    "kind": "pull",
+    "repo": "example-org/example-repo",
+    "number": 42
+  }
+}

@@ -134,7 +134,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import check_details, declared, release_hold, review_columns, visual_carry
+from agent_hub.automerge import check_details, declared, holds, release_hold, review_columns, visual_carry
 from agent_hub.automerge.conditions import Conditions, Facts
 from agent_hub.automerge.rules import checks, guard_config, methods, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
@@ -148,6 +148,7 @@ from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.github_app import RECONCILE_SECONDS, GitHubApp, GitHubAppError, KeptAnswers, RestAnswer
 from agent_hub.pulls.sync import new_id
 from agent_hub.records import store as record_store
+from agent_hub.release import text as release_text
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.automerge")
@@ -583,7 +584,9 @@ async def _check_facts(
     read: Any, rules: Mapping[str, Any], repo: str, number: int, *, pull: Mapping[str, Any],
     config: Mapping[str, Any], head: str, base_ref: str, verdicts: frozenset[str], triage: bool = False,
 ) -> tuple[dict[str, Any], Checked]:  # fmt: skip
-    """`checks`, `light_missing`, `red_checks`, `migrations` and what the link's named checks need (`Checked`:
+    """`checks`, `light_missing`, `red_checks`, `migrations`, what the lifecycle still waits for by name
+    (`checks.LIFECYCLE_OPEN`, only when something is open), the checks the lifecycle ignores (`checks.IGNORED`, only
+    when there are some, for the governed release alone) and what the link's named checks need (`Checked`:
     `automerge._check_facts`, `lifecycle_of`, `ignored_suites`), the hub's own `check_details` (the module of that
     name), and `LIGHT_UNREAD` where they did not read; with `triage` (the pull request of a task in the working mode
     `coordinator`, ADR-1467) also `triage`, the coordinator's view of the red checks
@@ -606,6 +609,7 @@ async def _check_facts(
     ignored: frozenset[int] | None = frozenset()
     required_workflows: str | None = None  # the state of the required workflows; None: the lifecycle requires none
     names: tuple[str, ...] = ()
+    still_open: dict[str, Any] | None = None
     details: dict[str, Any] = {"not_started": [], "helpers": [], "time_limit": []}
     if both is not None:
         shas = (head,) if other == head else (head, other)
@@ -618,6 +622,7 @@ async def _check_facts(
                 runs = [run for sha in shas for run in await workflow_runs(read, repo, sha, number)]
             except GitHubAppError as error:
                 _swallow(error)
+        still_open = checks.lifecycle_open(workflows, names, runs, runs=both[0], statuses=both[1])
         required = "success"
         if workflows:
             if runs is None:
@@ -647,6 +652,13 @@ async def _check_facts(
         "light_missing": light_missing,
         "red_checks": True if both is None else checks.red_checks(*both, verdicts),
         "migrations": migrations,
+        # named for the release page (ADR-1821 section 12)
+        **({} if still_open is None else {checks.LIFECYCLE_OPEN: still_open}),
+        **(
+            checks.ignored_checks(ignored, runs=both[0], statuses=both[1], verdicts=verdicts)
+            if both is not None and _github_merge(repo, base_ref, pull)
+            else {}
+        ),
     }
     if unread:
         facts[LIGHT_UNREAD] = True
@@ -844,6 +856,12 @@ session acts as holds nothing. Kept facts built before it lack the key, read as 
 No part of auto-merge's facts key or decision (`facts_of`)."""
 
 
+GITHUB_MERGE = "github_merge"
+"""The kept fact of GitHub's own two answers on the merge, `{mergeable, state}`: `mergeable` true (no conflict), false
+(a conflict) or None (not computed), and `state`, its word `mergeable_state` (`clean`, `unstable`, `blocked`, ...). Kept
+only for the governed release pull request `staging` -> `main` (`_github_merge`), whose page and executor name the true
+reason (ADR-1821 section 12, `release.merge_word`); the fact `mergeable` stays true for `clean` alone, as auto-merge
+asks. No part of auto-merge's facts key or decision (`facts_of`)."""
 FORK_APPROVAL = "fork_approval"
 """The fact a fork's head gets (module docstring, "Fork approval"); a head of the repository itself has none."""
 CI_PREFIXES = (".github/workflows/", ".github/actions/")
@@ -907,6 +925,19 @@ def _named(**flags: bool) -> dict[str, Any]:
     return {name: True for name, on in flags.items() if on}
 
 
+def _github_merge(repo: str, base_ref: str, pull: Mapping[str, Any]) -> dict[str, Any]:
+    """The fact `GITHUB_MERGE` of the governed release pull request; nothing for every other one."""
+    if not release_text.governs(repo, base_ref) or _obj(pull.get("head")).get("ref") != release_text.HEAD_BRANCH:
+        return {}
+    mergeable, state = pull.get("mergeable"), pull.get("mergeable_state")
+    return {
+        GITHUB_MERGE: {
+            "mergeable": mergeable if isinstance(mergeable, bool) else None,
+            "state": state if isinstance(state, str) else None,
+        }
+    }
+
+
 async def build(
     read: Any,
     repo: str,
@@ -962,6 +993,9 @@ async def build(
         "base_excluded": base_ref in _listed(config.get("a38"), "exclude", ()),
         "base_release_rule": rule_bases is None or base_ref in rule_bases,
         "mergeable": pull.get("mergeable") is True and pull.get("mergeable_state") == "clean",
+        **_github_merge(repo, base_ref, pull),
+        # the earlier pull requests its line `Merge order` names; whether one is open is read at the decision
+        holds.AFTER_PULLS: holds.after_pulls(pull.get("body"), repo, number),
     }
     if facts["fork"]:  # ADR-1661 step 5: what the approval of a fork's held runs needs beyond auto-merge's facts
         facts[FORK_APPROVAL] = fork_approval(config, pull, changed, base_ref=base_ref, default=default)
@@ -1666,8 +1700,9 @@ _KEPT_MANY = (
     " k.built_at, k.source_read_at, k.changed_at, k.reader, k.read_error, k.read_failure, k.checks, k.repo_name,"
     " k.base, k.in_scope"
     " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
-    " JOIN LATERAL (SELECT ct.repo_id, ct.number, p.head_sha AS pull_head, f.head_sha AS built_head, f.facts,"
-    " f.checks_read, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
+    " JOIN LATERAL (SELECT ct.repo_id, ct.number, p.head_sha AS pull_head, f.head_sha AS built_head, "
+    + holds.FACTS
+    + ", f.checks_read, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
     " r.read_failure AS read_failure, r.full_name AS repo_name, p.base,"
     " (r.unlisted_at IS NULL AND r.coordinated) AS in_scope,"
     # the check runs and statuses of the head and of the merge commit (E-67: `hub.core_check`, the unique key)
@@ -1686,8 +1721,9 @@ _KEPT_MANY_RECORDED = (
     " k.built_at, k.source_read_at, k.changed_at, k.reader, k.read_error, k.read_failure, k.checks, k.repo_name,"
     " k.base, k.in_scope, k.review1_result, k.review1_on_head, k.review2_result, k.review2_on_head, k.review1_class,"
     " k.review2_class, k.review1_at FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
-    " JOIN LATERAL (SELECT ct.repo_id, ct.number, p.head_sha AS pull_head, f.head_sha AS built_head, f.facts,"
-    " f.checks_read, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
+    " JOIN LATERAL (SELECT ct.repo_id, ct.number, p.head_sha AS pull_head, f.head_sha AS built_head, "
+    + holds.FACTS
+    + ", f.checks_read, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
     " r.read_failure AS read_failure, r.full_name AS repo_name, p.base,"
     " (r.unlisted_at IS NULL AND r.coordinated) AS in_scope, " + review_columns.NAMED + ","
     # the check runs and statuses of the head and of the merge commit (E-67: `hub.core_check`, the unique key)
@@ -1801,9 +1837,10 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     (`review_columns.confirmed_class`), a person's draft hold ends once the Review 1 record of exactly the head is
     newer than it (`review_columns.released`), and the facts key follows them."""
     facts = dict(found.facts)
-    for name in (REVIEW2_MODEL_READ, READY_HOLD, LIGHT_UNREAD, release_hold.KEY, check_details.KEY):
-        # the Ready rule's, the light start's, the release executor's or the tree's alone: never part of auto-merge's
-        # key or decision
+    alone = (REVIEW2_MODEL_READ, READY_HOLD, LIGHT_UNREAD, release_hold.KEY, check_details.KEY)
+    for name in (*alone, checks.LIFECYCLE_OPEN, checks.IGNORED, GITHUB_MERGE, holds.AFTER_PULLS):
+        # the Ready rule's, the light start's, the release executor's, the tree's or the release page's alone: never
+        # part of auto-merge's key or decision; of the named earlier pull requests only `earlier_open` is
         facts.pop(name, None)
     if records:
         reviewed = review_columns.words(found.reviews) if found.reviews is not None else ("missing", "missing")
@@ -1823,12 +1860,15 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     # the key covers everything kept, the decision takes the fields of `Facts` (a kept value it does not know changes
     # the key, never the decision)
     known = {name for name in Facts.__dataclass_fields__ if name not in ("head_key", "facts_key", "head_sha")}
+    # a hold is part of the key only while it stands: without one the key is that of the same facts before the two holds
+    # existed, so an attempt refused then is not ordered again
+    keyed = {name: value for name, value in decided.items() if name not in holds.NAMES or value is not False}
     return Facts(
         **{
             **{name: value for name, value in decided.items() if name in known},
             "head_key": head,
             "head_sha": found.head_sha,
-            "facts_key": facts_key(found.head_sha, {**decided, "merge_methods": methods_found}),
+            "facts_key": facts_key(found.head_sha, {**keyed, "merge_methods": methods_found}),
             "head_at": parse_time(str(facts["head_at"])),
             "merge_methods": None if methods_found is None else tuple(methods_found),
         }

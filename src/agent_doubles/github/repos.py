@@ -588,7 +588,8 @@ class Repo:
     branch_rules: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     """The active rules of a branch as `GET …/rules/branches/{branch}` lists them, by branch name (none by default);
     tests add them. A rule of type `pull_request` with `allowed_merge_methods` limits the methods of a merge into that
-    branch (`_r_merge_pull`)."""
+    branch (`_r_merge_pull`); its reviews and the checks of a `required_status_checks` rule decide ``mergeable_state``
+    (`render.mergeability`)."""
     pushed: int | None = None
     """When a branch or tag of the repository last moved (``pushed_at``; None: since its creation). GitHub changes the
     repository's answer with every push, so its ``ETag`` changes too (ADR-798)."""

@@ -293,6 +293,7 @@ needs a new push).
   so ten at once need the pool, not one device; the admission queues the rest and the alert of section 5 names a wait
   over 15 minutes.
   Note of 2026-12-14: since #1173 one `platform` check takes 8 CPUs and 16 GiB (E-78).
+  Note of 2026-12-24: since #2713 a pull request runs one heavy check at a time, so in the first tick each of the ten heads starts its light check and its first heavy one.
   The platform's own start queue counts as well: on 2026-12-08 at 19:37 a work VM of this task waited
   at place 9 of its device's start queue (40 starts in the 21 minutes before, about five minutes of wait).
   How long

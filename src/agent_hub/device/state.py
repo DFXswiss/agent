@@ -39,9 +39,10 @@ import psycopg
 
 from agent_hub.config import HubConfig
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import kept
 from agent_hub.device import decisions
 from agent_hub.device import row as device_row
-from agent_hub.device.access import DeviceView, device_view
+from agent_hub.device.access import DeviceView, device_view_read
 from agent_hub.registry import DEVICE_STATE_SECTIONS, RegistryError, discover
 
 Connection = psycopg.Connection[Any]
@@ -112,6 +113,14 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
 """The fields sections provide, with the value of a field no area provides."""
 
 
+LIVE_SQL = (
+    "SELECT s.id, s.wg_id FROM hub.session s WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
+    " ORDER BY s.created_at, s.id"
+)
+"""The device's sessions that have not ended (`StateRequest.live_sessions`), by the partial index
+`session_device_open`."""
+
+
 @dataclass(frozen=True)
 class StateRequest:
     """What a section provider may use: the transaction, the device, its verified view, the hub clock and config."""
@@ -136,6 +145,15 @@ class StateRequest:
         row: no statement of its own."""
         found = self.device()
         return found is not None and feature in found.features
+
+    def live_sessions(self) -> list[tuple[UUID, UUID]]:
+        """The device's sessions that have not ended, `(session, workgroup)`, oldest first: read once for the sections
+        that need them (`agent_hub.db.kept`)."""
+        return kept.once(
+            self.connection,
+            (LIVE_SQL, self.device_id),
+            lambda: [(row[0], row[1]) for row in self.connection.execute(LIVE_SQL, (self.device_id,)).fetchall()],
+        )
 
     def runner_below(self) -> bool:
         """Its stored runner is below the minimum or unknown (`agent_hub.device.runner_version.device_below`, from the
@@ -205,15 +223,16 @@ def active_state(
     """The desired state of an active device (module docstring); `device_kind` is the kind its key names (None for a
     key without one), required, so no caller leaves a section such as `guest_links` without it. The device's own row is
     read once and kept for every section (`agent_hub.device.row`: about twelve probes of it per request before,
-    #2290)."""
-    with device_row.kept(device_row.read(connection, device)):
+    #2290), and so is what several sections read alike (`agent_hub.db.kept`). The transaction is a repeatable-read one
+    without JIT compilation (`agent_hub.device.routes.STATE_SNAPSHOT`)."""
+    with kept.snapshot(connection), device_row.kept(device_row.read(connection, device)):
         return _active_state(connection, device, config, now, device_kind=device_kind)
 
 
 def _active_state(
     connection: Connection, device: UUID, config: HubConfig, now: datetime, *, device_kind: str | None
 ) -> dict[str, Any]:
-    view = device_view(connection, device, config.platform_root_key)
+    view = device_view_read(connection, device, config.platform_root_key)
     answer: dict[str, Any] = {
         "state": "active",
         "last_origin_seq": last_origin_seq(connection, device),

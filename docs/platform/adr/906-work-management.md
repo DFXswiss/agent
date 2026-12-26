@@ -1303,6 +1303,53 @@ routes, commands and options, tests.
   (WM-12), the table columns of the two fields (WM-25), a name of a sprint in a query (the clients resolve sealed names,
   WM-11).
 
+**Built by WM-21: the backlog and the sprints, the sprint on the board, the sprint and points of a task** (the specification is 06-web.md §12.1j).
+
+- *What it is.*
+  The view `backlog` of a topic, `/o/:org/topics/:topic/backlog` (`web/src/ui/screens/backlog/topic-views.ts`, the extension point of section 10, "Built by WM-18"), after the board, with the full list of one sprint `/o/:org/topics/:topic/backlog/sprints/:sprint` and of the backlog proper `/o/:org/topics/:topic/backlog/tasks`.
+  On the board of a stored Scrum board the choice of a sprint (`?sprint=`, its open sprints by name) and the sprint's health, its one place; on the task page the section `sprint` of the detail column (`DETAIL_SECTIONS`); in "Create" the sprint and the story points.
+  The client reads WM-07's routes `GET …/boards/{board}/backlog`, `GET …/backlog/tasks`, `GET …/boards/{board}/sprints` (`state=active`, `limit=1` and `state=planned`, `limit=20`), `GET …/sprints/{sprint}` and the board view's `summary.sprint`.
+  It writes `PUT …/sprints/{sprint}` (create, `{board_id}`), `POST …/start`, `…/complete`, `…/archive`, `PUT /v1/tasks/{task}/fields` (`sprint_id`, `points`) and `POST /v1/tasks/rank`.
+  The names and goals are the sealed `sprint.profile` of the organization, read to the start at every visit and written with the shared write of an organization's event (`changeOrgEvent`).
+  It adds no hub route, table, migration, event kind, audit action, notification kind or command (agent-parity.md, row `sprints`).
+- *Settled here because the design left it open.*
+  1. A sprint without a sealed name, or whose newest one this browser cannot open, is named by its number ("Sprint 3"); "Create sprint" takes a name and a goal, both optional, and a goal only with a name, because `sprint.profile` requires its name.
+     The sprint is created first under an ID the dialog chose once, then its name sealed; a name that fails after the sprint stands is said, and "Create" writes only the name again.
+  2. The page shows the first sprint (the active one, else the first planned one) open, and of the further sprints (at most 19 of the hub's bound of 20) one at a time through the choice "Further sprints (n)", the first of them unless another is chosen, closed until asked for or until a task is moved into it (C6).
+     An open sprint shows its first three tasks and the backlog proper its first ten (C3), each with "Show all" to its full list, as the board bounds its columns to their first cards.
+     A task is one line where the page is wide enough (its link, its ticket parts and points, the arrows and "Move to …"), and a sprint's name, state, days, figures, goal, acts and "Show all" share its heading line.
+     So the fullest backlog the page can show - twenty open sprints, a full active sprint, ten tasks of the backlog proper - stays within the height of a calm page (C2: 1,273 px of 1,385 on the desktop, 2,426 px of 2,532 on the phone, measured by `web/e2e/backlog.spec.ts` and `web/e2e/volume/backlog.spec.ts`).
+     The choice follows the board's own choice of a sprint (item 5); a list of every sprint would be a sub-page and a route of its own, and twenty headings break C2 and C3.
+  3. Planning is the shared drag and drop of WM-06: the handle or "Move to …" moves a task into a sprint or the backlog (one write of its fields, `sprint_id`), the arrows within its part (its rank), and the backlog is read again after each answer.
+     A full sprint (`413`, scope `sprint`) is said in its own words, and so is a sprint the task may not enter (`400` at `/sprint_id`); every other refusal in the shared words.
+     The hub answers the latter alike for a sub-task that follows its parent and for a sprint that no longer takes tasks (completed or archived meanwhile, `_check` of `agent_hub.workplan.task_fields`), so the task tells them apart (`followsParent`, `sprintRefusal`).
+     A sub-task with a parent reads "stays in the sprint of its parent", every other task that the sprint no longer takes tasks, and the backlog is read again, without that sprint; the refusal names that sprint by the name the page showed, never by its ID.
+  4. "Start sprint" proposes today and the 13 days after it, refuses days the hub would refuse before it sends them, and stays off while the board has an active sprint; "Complete sprint" names the target - a planned sprint or the backlog - and says the hub's `moved` and `to_backlog`; "Archive" asks once, since its tasks go to the backlog.
+     Why "Start sprint" is off stands in a sentence of the page the button names, as "Create sprint" says its own at the hub's twenty.
+     The days are UTC days, as the hub keeps them, so "today" is the UTC day, and the dialog says so with the day it proposes, as the due day of a notification names its UTC day; a day of the reader's zone would be one the hub stores as another.
+     A sprint's days and that day show by the language through Intl (`formatDay`), as the dates section and the timeline show theirs (06-web.md §12.3c), never raw.
+     A save, start or archive of a sprint or a board archived meanwhile (`409 archived`) is said in its own words, true for each of them: nothing was changed.
+     A dialog that saw a refusal (`409 state`: another person or tab acted first, or "Complete" repeated after a lost answer) or a lost answer has the backlog read again when it closes, also by "Cancel", so the sprint shows the state and the acts the hub holds now.
+     The hub answers a repeated archive (after a lost answer, or when another person archived first) unchanged with no task moved: where the dialog saw a lost answer, or the backlog showed tasks of the sprint, the page says that the sprint is archived and its tasks are in the backlog, without a count it no longer knows.
+     A lost answer is every failure that is no refusal of the hub (no `4xx`), also `HubError('unavailable', 0)` without a response.
+  5. The board's sprint choice names the active sprint once, as "Active sprint" (no `sprint` in the request; an address that names it shows it chosen), and the planned ones by name and state; a sprint of the address that is neither (a closed one a link names) stays chosen as "The sprint of the address", and the hub answers it.
+     The column's full list and the lanes keep `?sprint=` as they keep `?board=`, and a board of another mode sends no `sprint` (the hub refuses it).
+  6. The task page names the task's sprint by its name, else by its number (one read of the sprint), and offers the open sprints of every Scrum board of the task's topic, read when the form opens; an epic has the points alone.
+     Where it offers no sprint it says why: the task has no topic, its topic has no Scrum board, or its Scrum boards have no planned or active sprint; a sprint refused as no longer taking tasks is said so, and the form reads the open sprints anew when it opens again.
+     "Create" offers the sprint for a task of the standard level only (an epic takes none, a sub-task its parent's) and points for every task, in the write of the fields that follows the capture.
+  7. The backlog of a board without sprints (Kanban, or the computed default board) shows the tasks not yet begun as the hub answers them, with their order and without planning.
+  8. The backlog applies no quick filter: they are the board's (`?qf=`), and the backlog's parts are the hub's figures of the sprints, whose bound of 50 tasks a filter would hide.
+  9. The acts on a sprint are offered as the hub checks them: to a person of the organization, admin or member (`org:member` of the sprint routes, `_member` of `agent_hub.workplan.store`; its `write` only makes a refusal `403`), while moving a task needs the write of its workgroup, as on the board.
+     A choice in "Create" holds only a sprint of the chosen topic: another topic clears it, since the hub refuses a sprint of another topic and with it the whole write of the fields.
+  10. The full list of a part appends a page without a task an earlier page already holds (a task ranked anew between two reads), so a task stands once, at its first place.
+- *Not built here, with the package that owns it:* the page where a board's unit is edited (WM-19), the reports over sprints (WM-12), a gadget of sprint health (WM-24), the palette and bulk edit of sprint and points (WM-26), the table columns of the two fields (WM-25).
+- *100 ms (ADR-1191), reported and not hidden:* the backlog, a part of it, the sprints of a board, one sprint and the acts on a sprint (create, start, complete, archive) are the violation `V31` (the former M27; over 100 ms in early runs on work VMs, none in runs 6 to 9, not measured in CI).
+  The board view stays `V21`, its cards and lanes with `?sprint=` `V32`, and the fields route of a plan, of the points and of "Create" `V39`.
+  The rank route `POST /v1/tasks/rank`, the boards of a topic and the read of the sealed names (`GET /v1/scopes/{scope}/events` with `kinds=sprint.profile`) are not measured, as for `board.profile` (section 3, "Built by WM-20").
+  This package raises no limit and records no violation of its own.
+- *Reused and added:* section 13, "Reused and added by WM-21".
+- *Design acceptance.* [design-acceptance/WM-21](../design-acceptance/WM-21/README.md).
+
 ### 5. Start date, due date and the timeline
 
 **Decision.**
@@ -3804,6 +3851,9 @@ of work management").
   10. **The full list of the runs names the hub's total** (C3, invariant 7): "Show all {n}" with the bounded `total` of
       the runs answer (#2407), "more than 10,000" past its bound, and the link without a number only from a hub of
       before it.
+      The rule's page shows the first five runs (`RUNS_SHOWN`), as many as the task page (`TASK_RUNS_SHOWN`), and links
+      the full list once the hub holds more than five: with ten runs of two lines each, the page of a rule with a long
+      description was 1,704 px high on the desktop, over the 1,385 px of a calm page (C2; volume gate, #2578).
   11. **A full list of rules shows one row per rule.**
       The hub answers the live and the archived rules in two requests; a rule archived between them is in both, and its archived row wins, and when the hub's figures of the
       two answers differ the list reads both once more, never more than once.
@@ -3880,11 +3930,18 @@ of work management").
   1. **The newest offer alone.**
      An open offer is always the newest (a rule makes an offer only while none is open on the task), so the section reads one offer (`limit=1`) and shows an answered or lapsed one as one line; the earlier offers stay the agent tool's.
   2. **"Taken" only after an agent was started** (the coordinator's decision 3 above).
-     "Start an agent" opens the start form of the task page's "Start agent" (`startPrompt`, `startAgent`), starts the agent, and answers `taken` only after that; a failed start leaves the offer open, and a failed answer after the start offers "Answer as taken again", never a second start.
-     Where the hub does not offer `start_agent` (an agent works on the task, or none can be started there now), only "Dismiss" is offered, with a sentence that no agent can be started on the task now; the page does not guess which of the hub's reasons holds.
+     "Start an agent" opens the start form of the task page's "Start agent" (`startPrompt`, `startAgent`), starts the agent, and answers `taken` only after that; a start the hub refused leaves the offer open, and a failed answer after the start offers "Answer as taken again", never a second start.
+     The offer and the task are read again when the start is chosen and once more after the device step, right before the prompt goes (`onPosting` of `startAgent`; follow-up #2628 of the reviews of #2577).
+     An offer no longer open or no longer the reader's, or a task on which the hub no longer offers `start_agent`, sends nothing and closes the form, which also closes once a read of the section says so.
+     The hub offers `start_agent` only while the task has no main session (`agent_hub.sessions.rows.task_actions`), so an agent started before that last read gets no prompt from the form; `startAgent` is `POST /v1/tasks/{task}/prompts`, a follow-up prompt once a main session exists.
+     A window of that one read remains between the last read and the request: the prompts route has no condition that refuses a first prompt once a main session exists (its `running_only` is the reverse), and this package adds no hub change, so a start inside it reaches the new agent as a follow-up prompt.
+     A start whose answer was lost (`answerInDoubt` of `web/src/core/tasks/send.ts`, as the capture form judges a lost `POST /v1/tasks`) is never said as failed and never sent again from the form: the section says that the agent may have been started and reads the task and itself again.
+     Where the task's main session was created after the offer (`main_session_id` and that session's `created_at`, as the hub names them), "Answer as taken" is offered, also after a reload that lost the page's own memory of the start.
+     Where the hub does not offer `start_agent` otherwise (an agent works on the task, or none can be started there now), only "Dismiss" is offered, with a sentence that no agent can be started on the task now; the page does not guess which of the hub's reasons holds.
   3. **"Dismiss" asks nothing first.**
      It changes nothing on the task, only the state of the offer, so it is no destructive action of C13 and gets no confirmation.
   4. **The person the offer was made to answers it**: an offer made to nobody is answered by whoever may write the task, and every other reader reads it; the hub judges each answer again and a refusal is said in words with a read of the section.
+     An answer refused because the offer was answered or lapsed meanwhile reads the offer again first and says what it now shows (follow-up #2628).
   5. **No number on the way to all runs** (invariant 7).
      The hub names no total of a task's runs, so "Show all runs on this task" carries none and is offered when the hub names a further page.
   6. **The rule of a change in the history.**
@@ -3892,6 +3949,11 @@ of work management").
   7. **The names of the rules are read to the start** once a rule is shown (`readRuleNames`), as the rule pages of WM-15a read them, only by a member of the organization (invariant 16); a failed read is said once and the rules read "Rule without a name".
   8. **The version follow-up of #2277 is not part of this package.**
      The open to-do of #2277 names the writes of a topic's list of types (`web/src/core/work/topic-settings.ts`), which are WM-19b's page, and the whole writes of a rule, which the switch and the editor of WM-15c take up (the coordinator's decision 1 above); this package writes no rule, no topic setting and no versioned object, only the answer of an offer, which the hub takes once.
+  9. **The section stays as the hub holds it** (follow-up #2628).
+     An offer or a run changes no field of the task's row (the hub only announces them, `agent_hub.automation.engine`), and a rule acts after the change that triggered it, so the row's live frame alone does not bring them.
+     The section reads again on every notification of the reader about the task's automation (`task.agent_offer`, `automation.notice`, a live `notification` frame), after every reconnect or resync of the live channel, when the page is visible again and every minute while it is visible; no hub route is added.
+     It uses the glance's hook and interval (`useFreshReload`, `GLANCE_REFRESH_MS`) with `focus`, which the glance does not pass, so it also reads when the window gets the focus again while the page is visible.
+     The person an offer or a notice is made to sees it at once (while that person keeps the preference on), every other reader within a minute or on coming back; at most one read runs per task, and what changes meanwhile asks for one more, as the tab "History" reads.
 - *The switch* (invariants 10 and 11).
   Off, and on a hub from before it, the section is not shown, the full list's address is the not-found page, nothing is read and the history reads as before; only the people of the task's workgroup read the section (invariant 16).
   No shared component changes: `parsePage` of `web/src/core/work/automation.ts` is exported for the task's pages, unchanged.
@@ -3901,6 +3963,9 @@ of work management").
   The three routes it calls hold under the measurement of WM-14 (hub-call inventory `M-PR1837`: the runs of a task, the offers and the answer at 500,000 runs and 20,000 offers, at the default page), and the names read to the start under `M-PR2241`.
   The pages of 5 and 1 the section asks for and the pages of 200 of the full list were not measured themselves in this package: not measured.
   The page `index.html` of the new route is `not measured` like the other routes of the web client after the snapshot (hub-call inventory C4).
+  The check before a start (follow-up #2628) also calls `GET /v1/tasks/{task}` and the newest offer, twice per start (when it is chosen and right before the prompt goes).
+  `GET /v1/tasks/{task}` is the open violation [V60](../hub-call-inventory/V60.md) (repaired by #1851, a violation until a run of CI measures it within the bound), which the task page already calls when it opens and `startAgent` after every start; it is no new route and no raised limit, and V60 stays open.
+  The reads of the section every minute while the page is visible, after every reconnect or resync of the live channel and when the window gets the focus again add the two calls above per open task page and occasion, one read at a time.
 - *Design acceptance.* [design-acceptance/WM-15b](../design-acceptance/WM-15b/README.md).
 - *Reused and added:* section 13, "Reused and added by WM-15b".
 - *Exceptions to the invariants:* none.
@@ -4287,7 +4352,7 @@ reused element of the web client a file of the package imports it and uses it be
   - the confirmation of a destructive change: `web/src/ui/screens/members/ActionDialog.tsx:89` (`ActionDialog`);
   - the searchable picker of a person, on `lists/Picker.tsx`: `web/src/ui/merges/parts.tsx:69` (`PersonPicker`);
   - the shared parts of the task page: `web/src/ui/screens/task/work/parts.tsx:39` (`refusedText`), `:26` (`useSaid`), `:17` (`useTaskWords`), `:90` (`focusBack`);
-  - the shared parts of work management: `web/src/ui/work/DragDrop.tsx:737` (`PendingMark`), `:795` (`RefusalBox`), `web/src/ui/work/Avatar.tsx:40` (`Avatar`);
+  - the shared parts of work management: `web/src/ui/work/DragDrop.tsx:742` (`PendingMark`), `:827` (`RefusalBox`), `web/src/ui/work/Avatar.tsx:40` (`Avatar`);
   - the announcements and the failed read: `web/src/ui/a11y/LiveRegion.tsx:14` (`LiveRegion`), `web/src/ui/screens/errors/pages.tsx:61` (`LoadError`);
   - names: `web/src/ui/names/names.tsx:16` (`personName`), `web/src/ui/screens/tasks/hooks.ts:36` (`useDirectory`), `:28` (`useOrgView`);
   - the renderer of a prompt's text: `web/src/ui/task-tabs/chat/LinkedText.tsx:14` (`LinkedText`, inside `MentionText`).
@@ -4353,7 +4418,7 @@ reused element of the web client a file of the package imports it and uses it be
 
 **Reused and added by WM-18** (pull request #1835; places as on its branch).
 
-- Reused: the one capture form `CaptureForm` (`web/src/ui/screens/tasks/CaptureForm.tsx:134`) and its fields `TicketForm` (`web/src/ui/screens/tasks/TicketForm.tsx:40`)
+- Reused: the one capture form `CaptureForm` (`web/src/ui/screens/tasks/CaptureForm.tsx:141`) and its fields `TicketForm` (`web/src/ui/screens/tasks/TicketForm.tsx:40`)
   - For: "Create" from everywhere, no second form; the form gains type and parent (`CaptureWork.tsx`)
 - Reused: the parent picker of the task page (`web/src/ui/screens/task/work/ParentField.tsx:111`, `ParentPicker`) with its query `parentQuery` (`web/src/core/work/parents.ts:47`)
   - For: the parent of the capture form; it takes a task not captured yet (`task` null)
@@ -4361,9 +4426,9 @@ reused element of the web client a file of the package imports it and uses it be
   - For: a key and a number in the header search
 - Reused: the hub's count grouped by a hub field, `GET /v1/orgs/{org}/tasks/counts` with `group`; its route `task_counts` (`src/agent_hub/tasks/routes.py:574`), the field `workgroup` (`src/agent_hub/tasks/query_fields.py:79`) it groups by, and the task list with `query`, `queryPage` (`web/src/core/work/children.ts:35`)
   - For: the number search in two requests at most
-- Reused: the types a topic offers, `loadOffer` and `defaultOffer` (`web/src/core/work/offer.ts:61`, `:26`), `typeLabel` (`web/src/core/work/naming.ts:92`), the write of the hub fields `putFields` (`web/src/core/tasks/tickets.ts:273`)
+- Reused: the types a topic offers, `loadOffer` and `defaultOffer` (`web/src/core/work/offer.ts:61`, `:26`), `typeLabel` (`web/src/core/work/naming.ts:92`), the write of the hub fields `putFields` (`web/src/core/tasks/tickets.ts:302`)
   - For: the type of the capture form and the write of type and parent after the capture
-- Reused: the topics `selectTopics` and `loadTopics` (`web/src/core/tasks/tickets.ts:484`, `:492`), the pull `pullEvents` (`web/src/core/tasks/pull.ts:46`), the sealed names `selectWorkNames` (`web/src/core/work/names.ts:92`), `useWorkNames` and `useWorkOn` (`web/src/ui/work/hooks.ts:44`, `:29`)
+- Reused: the topics `selectTopics` and `loadTopics` (`web/src/core/tasks/tickets.ts:517`, `:525`), the pull `pullEvents` (`web/src/core/tasks/pull.ts:46`), the sealed names `selectWorkNames` (`web/src/core/work/names.ts:92`), `useWorkNames` and `useWorkOn` (`web/src/ui/work/hooks.ts:44`, `:29`)
   - For: the list of topics, their key prefixes and the switch
 - Changed: the check of invariant 16 `orgSealed` (`web/src/core/work/names.ts:116`) is now the yes-or-no form of the added `orgScope` (`web/src/core/work/names.ts:102`): one check, one source
   - For: `orgScope` tells `unknown` (the person or the verified log not read yet: the topics are loading) apart from `none` (no right on the organization's scope: no topic, never "loading"); every caller of `orgSealed` gets the same answer as before
@@ -4396,12 +4461,12 @@ reused element of the web client a file of the package imports it and uses it be
   - For: one rule which failure of `POST /v1/tasks` may have created its task, for the capture form with and without the switch
 - Added: the step `onPosting` (`web/src/core/tasks/send.ts:536`, `:541`) of `sendTask`, the moment the request goes, and a `choose` (`web/src/ui/composer/HandlingChoice.tsx:30`) of `useHandling` that takes the choice back with `null`
   - For: `answerInDoubt` knows whether the request went; "Try again with the old input" restores no choice when none was made
-- Changed: the one capture form hands its capture to its owner as one state machine, `CaptureDraft`, `draftTask` and `CaptureSettled` (`web/src/ui/screens/tasks/CaptureForm.tsx:100`, `:114`, `:119`), through its `onKeep` (`CaptureForm`, `web/src/ui/screens/tasks/CaptureForm.tsx:134`)
+- Changed: the one capture form hands its capture to its owner as one state machine, `CaptureDraft`, `draftTask` and `CaptureSettled` (`web/src/ui/screens/tasks/CaptureForm.tsx:107`, `:121`, `:126`), through its `onKeep` (`CaptureForm`, `web/src/ui/screens/tasks/CaptureForm.tsx:141`)
   - For: driven by the request's own steps from the moment it goes, also after the form went, the owner "Create" (`CreateButton`, `web/src/ui/work/HeaderWork.tsx:311`) offers a lost request or a captured task whose writes failed when its dialog opens, in the organization it was made in, and says a capture still on its way
-- Added: `SidebarTopics` (`web/src/ui/work/SidebarTopics.tsx:30`), the header item `WorkActions` (`web/src/ui/shell/header/work.tsx:15`), `SearchBox` and `HeaderWork` (`web/src/ui/work/HeaderWork.tsx:96`, `:368`), `CreateDialog` (`web/src/ui/work/CreateDialog.tsx:44`), `CaptureWork` (`web/src/ui/screens/tasks/CaptureWork.tsx:71`)
+- Added: `SidebarTopics` (`web/src/ui/work/SidebarTopics.tsx:30`), the header item `WorkActions` (`web/src/ui/shell/header/work.tsx:15`), `SearchBox` and `HeaderWork` (`web/src/ui/work/HeaderWork.tsx:96`, `:368`), `CreateDialog` (`web/src/ui/work/CreateDialog.tsx:44`), `CaptureWork` (`web/src/ui/screens/tasks/CaptureWork.tsx:89`)
 - Added: `keepCapture` (`web/src/ui/work/HeaderWork.tsx:298`), the rule of "Create" that takes a step of a request only into a draft of that request
-- Added: `classifySearch`, `overviewSearchPath`, `optionsForm` and `findByNumber` (`web/src/core/work/search.ts:32`, `:43`, `:49`, `:84`), `capturePreset`, `presetFirst` and `captureFields` (`web/src/core/work/capture.ts:30`, `:55`, `:72`)
-- Added: the reads of every visit `readTopics` and `readTopicKeys` (`web/src/core/tasks/tickets.ts:498`, `web/src/core/work/names.ts:132`), the lazy text area `worknav` (`web/src/core/i18n/lazy/worknav.ts:11`)
+- Added: `classifySearch`, `overviewSearchPath`, `optionsForm` and `findByNumber` (`web/src/core/work/search.ts:32`, `:43`, `:49`, `:84`), `capturePreset`, `presetFirst` and `captureFields` (`web/src/core/work/capture.ts:35`, `:60`, `:78`)
+- Added: the reads of every visit `readTopics` and `readTopicKeys` (`web/src/core/tasks/tickets.ts:531`, `web/src/core/work/names.ts:132`), the lazy text area `worknav` (`web/src/core/i18n/lazy/worknav.ts:11`)
 - New beside an existing element: the header search
   - Existing element: the title search of the task overview (`web/src/ui/screens/tasks/OverviewScreen.tsx`, 06-web.md §5.1a)
   - Its different job: the header search jumps to one task from anywhere (a key, a number) and leads a title to the overview's search; the overview's search filters that page's list
@@ -4410,9 +4475,9 @@ reused element of the web client a file of the package imports it and uses it be
 
 - Reused: the hub's timeline of WM-09 (`GET /v1/orgs/{org}/topics/{topic}/timeline`), read with the reader's zone `readerZone`, `servedZone`, `markRefused` and `zoneRefused` (`web/src/core/work/zone.ts:36`, `:59`, `:51`, `:41`), its rows and readers stored with `putTasks`, `isTaskRow` and `putListReaders` (`web/src/core/store/slices/tasks.ts:371`, `:249`, `web/src/core/work/reader.ts:67`)
   - For: the timeline's read, the same zone rule as every read of the per-reader object
-- Reused: the one write of the hub fields `putFields` and `WorkFields` (`web/src/core/tasks/tickets.ts:279`, `:170`), on the task page through `useFieldWrite` (`web/src/ui/screens/task/work/useFieldWrite.ts:20`) with `DetailItem`, `refusedText` and `useTaskWords` (`web/src/ui/screens/task/work/parts.tsx:60`, `:39`, `:17`)
+- Reused: the one write of the hub fields `putFields` and `WorkFields` (`web/src/core/tasks/tickets.ts:302`, `:170`), on the task page through `useFieldWrite` (`web/src/ui/screens/task/work/useFieldWrite.ts:20`) with `DetailItem`, `refusedText` and `useTaskWords` (`web/src/ui/screens/task/work/parts.tsx:60`, `:39`, `:17`)
   - For: the dates of a moved bar, of the section "Dates" and of "Create"; `WorkFields` gains `start_date` and `due_date`
-- Reused: the one drag and drop of WM-06 `useDragDrop`, `DragHandle`, `dropZone`, `PendingMark`, `Refusal`, `RefusalBox`, `Announcer` and `refusalText` (`web/src/ui/work/DragDrop.tsx:146`, `:419`, `:404`, `:738`, `:781`, `:823`, `:733`, `:393`) with `placeOf` and `refusalOf` (`web/src/core/work/dnd.ts:76`, `:84`)
+- Reused: the one drag and drop of WM-06 `useDragDrop`, `DragHandle`, `dropZone`, `PendingMark`, `Refusal`, `RefusalBox`, `Announcer` and `refusalText` (`web/src/ui/work/DragDrop.tsx:146`, `:419`, `:404`, `:742`, `:785`, `:827`, `:737`, `:393`) with `placeOf` and `refusalOf` (`web/src/core/work/dnd.ts:76`, `:84`)
   - For: moving a bar or its due date, the days of the period as its places; no second behaviour
 - Reused: the shared parts `Progress` (`web/src/ui/work/Progress.tsx:48`), `TaskKey` (`web/src/ui/work/TaskName.tsx:50`), `taskWords` (`web/src/core/work/label.ts:32`),
   `RowTypeIcon` (`web/src/ui/work/TicketParts.tsx:21`), `useReader` (`web/src/ui/work/hooks.ts:127`), `selectRowsOf` (`web/src/core/work/children.ts:78`), `useOrgView`, `useTitle` and `useTitles` (`web/src/ui/screens/tasks/hooks.ts:28`, `:44`, `:127`)
@@ -4420,7 +4485,7 @@ reused element of the web client a file of the package imports it and uses it be
 - Reused: the calm building blocks `Page` and `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `ReadState` and `StaleFailure` (`web/src/ui/calm/ReadState.tsx:37`, `:83`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:184`), `ToggleGroup` (`web/src/ui/responsive/ToggleGroup.tsx:24`), `FailedRead` (`web/src/ui/screens/task/work/TaskOfPage.tsx:24`)
   - For: the timeline, its zoom, its failed reads and its full list
 - Reused: the extension point of a topic's views `topicViews` (`web/src/ui/work/topicViews.tsx:51`) with `useTopicView` (`web/src/ui/screens/topics/context.ts:19`),
-  the detail column's `DETAIL_SECTIONS` (`web/src/ui/screens/task/work/DetailColumn.tsx:125`), the capture form `CaptureForm` and `CaptureWork` (`web/src/ui/screens/tasks/CaptureForm.tsx:134`, `web/src/ui/screens/tasks/CaptureWork.tsx:78`) with `captureFields` (`web/src/core/work/capture.ts:75`), the closed list ids `LIST_IDS` (`web/src/core/lists/ids.ts:3`)
+  the detail column's `DETAIL_SECTIONS` (`web/src/ui/screens/task/work/DetailColumn.tsx:127`), the capture form `CaptureForm` and `CaptureWork` (`web/src/ui/screens/tasks/CaptureForm.tsx:141`, `web/src/ui/screens/tasks/CaptureWork.tsx:89`) with `captureFields` (`web/src/core/work/capture.ts:78`), the closed list ids `LIST_IDS` (`web/src/core/lists/ids.ts:3`)
   - For: the view `timeline`, the section `dates`, the dates of "Create" (`captureFields` takes them, `captureDatesProblem` at `web/src/ui/screens/tasks/CaptureWork.tsx:288` holds the capture while they are out of order) and the list id `topic.timeline`
 - Changed: the look of a button and a field of the time section `BUTTON` and `FIELD` (`web/src/ui/screens/task/work/TimeField.tsx:73`, `:75`) are exported, unchanged
   - For: the section "Dates" in the same look as the section beside it, no copy
@@ -4438,7 +4503,7 @@ reused element of the web client a file of the package imports it and uses it be
   - For: whether a search text is a query, and the refusal of a text that is none
 - Reused: the query of the task overview `useQuery` (`web/src/ui/screens/tasks/useQuery.ts:39`), its words of a refusal `useProblemText` (`web/src/ui/screens/tasks/QueryBar.tsx:52`) and the query field's key in the fragment `QUERY_TEXT_KEY` (`web/src/core/calm/query.ts:14`)
   - For: a query resolved with the organization's names and its keys as the query field resolves it, said in the query field's words, and led to that field
-- Reused: the reads of the names `loadTopics` (`web/src/core/tasks/tickets.ts:495`), `loadLabels` (`web/src/core/tasks/labels.ts:83`), `loadFieldDefs` (`web/src/core/tasks/fields.ts:237`),
+- Reused: the reads of the names `loadTopics` (`web/src/core/tasks/tickets.ts:525`), `loadLabels` (`web/src/core/tasks/labels.ts:83`), `loadFieldDefs` (`web/src/core/tasks/fields.ts:237`),
   `loadWorkNames` and `loadResolutionNames` (`web/src/core/work/names.ts:125`, `:186`), the shared pull `pullOnce` (`web/src/core/tasks/pull.ts:91`) of `PROFILE_KINDS` (`web/src/core/tasks/directory.ts:27`),
   and the verified log `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`)
   - For: whether the names a query reads are read (`useNamesRead`), each read shared with the query field, no read of its own
@@ -4448,7 +4513,7 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: `queryMarked` with `MARK_WORDS` (`web/src/core/work/search.ts:56`, `:49`), `overviewQueryPath` (`web/src/core/work/search.ts:90`)
 - Added: `useNamesRead` with `NamesRead` (`web/src/ui/work/HeaderWork.tsx:122`, `:112`), `QueryResolver` with `Resolution` (`web/src/ui/work/HeaderWork.tsx:162`, `:147`), mounted only while the text is a query the parser takes, so the names are read for a query alone
 - Added: the texts `search.query`, `search.query-refused`, `search.query-unread` and `search.query-unverified` of the area
-  `worknav` (`web/src/core/i18n/lazy/worknav.en.json:29`, `web/src/core/i18n/lazy/worknav.de.json:29`); changed: `search.placeholder` (`web/src/core/i18n/lazy/worknav.en.json:25`)
+  `worknav` (`web/src/core/i18n/lazy/worknav.en.json:29`, `web/src/core/i18n/lazy/worknav.de.json:29`); changed: `search.placeholder` (`web/src/core/i18n/lazy/worknav.en.json:30`)
 
 **Reused and added by WM-19a** (pull request #2180; places as on its branch).
 
@@ -4547,8 +4612,8 @@ reused element of the web client a file of the package imports it and uses it be
   - For: one reader of a board's sealed profile - the newest body in form, one that cannot be opened locked - for the settings and the status board
 - Added: `Unchanged`, `changedColumnNames`, `sameFilter`, `changedFilters`, `sameFilters` (`web/src/core/work/boards.ts:448`, `:479`, `:497`, `:504`, `:529`)
   - For: a profile written over the newest one read at the save with only the names and filters a dialog changed, and nothing sealed when the newest one already is what the write asks
-- Added: `BoardsSection`, `SettingsDialog`, `ColumnsDialog`, `FiltersDialog`, `Failure` (`web/src/ui/screens/topic-settings/BoardsSection.tsx:188`, `:416`, `:641`, `:878`, `:330`), the texts of the area topicconfig from `boards.title` on (`web/src/core/i18n/lazy/topicconfig.en.json:58`, `web/src/core/i18n/lazy/topicconfig.de.json:58`)
-- Added: `UNSURE`, `ADDED_UNSURE`, `NAME_FAILED`, `sameSettings`, `saveCode`, `MEANWHILE`, `mayHaveArrived`, `putChange` (`web/src/ui/screens/topic-settings/BoardsSection.tsx:90`, `:94`, `:97`, `:99`, `:103`, `:111`, `:119`, `:124`)
+- Added: `BoardsSection`, `SettingsDialog`, `ColumnsDialog`, `FiltersDialog`, `Failure` (`web/src/ui/screens/topic-settings/BoardsSection.tsx:191`, `:419`, `:652`, `:889`, `:333`), the texts of the area topicconfig from `boards.title` on (`web/src/core/i18n/lazy/topicconfig.en.json:58`, `web/src/core/i18n/lazy/topicconfig.de.json:58`)
+- Added: `UNSURE`, `ADDED_UNSURE`, `NAME_FAILED`, `sameSettings`, `saveCode`, `MEANWHILE`, `mayHaveArrived`, `putChange` (`web/src/ui/screens/topic-settings/BoardsSection.tsx:93`, `:97`, `:100`, `:102`, `:106`, `:114`, `:122`, `:127`)
   - For: a board changed or archived meanwhile said with "Reload", a change repeated after a lost answer said as maybe saved, a new board saved again with settings its unanswered `PUT`s did not send said as maybe not holding them, and settings stored while the name was not said as saved
 - Added: `HubBoard`, `hubBoards` and the test "the boards of a topic" (`web/e2e/topic-settings.spec.ts:215`, `:225`, `:231`), the design acceptance `docs/platform/design-acceptance/WM-19d/`
   - For: the hub's stored board read back after each write of the flow, and another writer's change of a board
@@ -4563,7 +4628,7 @@ reused element of the web client a file of the package imports it and uses it be
   - For: a control that goes while it has the focus hands it on to the page's heading, as the calm read state's "Reload" does
 - Reused: the sealed events `changeOrgEvent`, `readKindToStart`, `refLocked`, `newestByRef` (`web/src/core/tasks/org-events.ts:308`, `:219`, `:273`, `:408`)
   - For: the name and description of a rule written as the agent tool writes them, read to the start, a newest event this browser cannot open refused
-- Reused: the names `selectWorkNames`, `selectMoveNames` (`web/src/core/work/names.ts:92`, `:182`), `readTopics`, `selectTopics` (`web/src/core/tasks/tickets.ts:520`, `:506`), `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`), `personName` (`web/src/ui/names/names.tsx:16`)
+- Reused: the names `selectWorkNames`, `selectMoveNames` (`web/src/core/work/names.ts:92`, `:182`), `readTopics`, `selectTopics` (`web/src/core/tasks/tickets.ts:531`, `:517`), `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`), `personName` (`web/src/ui/names/names.tsx:16`)
 - Reused: `PROFILE_KINDS`, `selectDirectory` (`web/src/core/tasks/directory.ts:27`, `:195`), `pullEvents` (`web/src/core/tasks/pull.ts:46`)
   - For: the members' and workgroups' names read again at every visit and after every write, never once per sign-in as `useDirectory` (`web/src/ui/screens/tasks/hooks.ts:36`) pulls them
 - Added: `readWorkNames`, `readResolutionNames` (`web/src/core/work/names.ts:132`, `:200`), beside `loadWorkNames` and `loadResolutionNames`, which pull once per sign-in
@@ -4579,14 +4644,14 @@ reused element of the web client a file of the package imports it and uses it be
 - Reused: `Overview`, `OverviewList`, `OVERVIEW_LIMIT` (`web/src/ui/calm/Overview.tsx:58`, `:158`, `:19`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:209`), `Page`, `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `ReadState`, `StaleFailure` (`web/src/ui/calm/ReadState.tsx:37`, `:83`), `TimeLabel` (`web/src/ui/calm/TimeLabel.tsx:43`)
 - Reused: `Sheet`, `DialogActions`, `DIALOG_BUTTON` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`, `:16`), `PRIMARY`, `FACTS`, `FACT_LABEL`, `FACT_VALUE` (`web/src/ui/screens/task/look.ts:75`, `:62`, `:65`, `:68`), `WORK_ROUTE` (`web/src/core/work/features.ts:56`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`), `uuid7` (`web/src/core/encoding/ids.ts:14`)
   - For: ten rows at most with "Show all", the full lists with their search and "Load more", the facts of a rule, the times, the dialogs, the pages' routes behind the feature switch `work_management` (`WORK_ROUTE`; no switch of a rule, which follows #2277), the pages as lazy chunks, the ID of a new rule chosen once
-- Added: `RULE_KIND`, `RULE_NAME_MAX`, `RULE_DESCRIPTION_MAX`, `RULES_LIVE_MAX`, `PAGE_MAX`, `RULE_FIGURE_MAX`, `RUNS_SHOWN`, `RUNS_TOTAL_MAX`, `RUNS_TOTAL_BOUND`, `TRIGGERS`, `OUTCOMES`, `RULE_STATES`, `CATEGORIES`, `SET_FIELDS`, `NOTIFY_WORDS` (`web/src/core/work/automation.ts:21`, `:24`, `:25`, `:29`, `:30`, `:34`, `:37`, `:42`, `:43`, `:45`, `:56`, `:69`, `:73`, `:75`, `:88`)
+- Added: `RULE_KIND`, `RULE_NAME_MAX`, `RULE_DESCRIPTION_MAX`, `RULES_LIVE_MAX`, `PAGE_MAX`, `RULE_FIGURE_MAX`, `RUNS_SHOWN`, `RUNS_TOTAL_MAX`, `RUNS_TOTAL_BOUND`, `TRIGGERS`, `OUTCOMES`, `RULE_STATES`, `CATEGORIES`, `SET_FIELDS`, `NOTIFY_WORDS` (`web/src/core/work/automation.ts:21`, `:24`, `:25`, `:29`, `:30`, `:34`, `:38`, `:43`, `:44`, `:46`, `:57`, `:70`, `:74`, `:76`, `:89`)
 - Reused: `ActionGroup` (`web/src/ui/calm/ActionGroup.tsx:113`), with an opt-in added for it: `flipStart`, `opensStart` (`web/src/ui/calm/ActionGroup.tsx:41`, `:100`)
   - For: a rule's actions, the name in its menu and the archive in its destructive group (C13), the menu inside a phone's viewport
-- Added: `Trigger`, `Condition`, `Action`, `RuleSpec`, `Rule`, `Run`, `Template`, `Paged`, `RuleFigures`, `FullReason`, `FULL_REASONS` (`web/src/core/work/automation.ts:90`, `:97`, `:103`, `:113`, `:122`, `:138`, `:150`, `:156`, `:164`, `:173`, `:174`)
-- Added: `RunsPage`, `RulesPage`, `parseRule`, `parseRun`, `parseRules`, `parseRuns`, `parseTemplates` (`web/src/core/work/automation.ts:179`, `:186`, `:260`, `:289`, `:320`, `:350`, `:358`)
-- Added: `RulesQuery`, `readRulesPage`, `readRule`, `readTemplates`, `readRuns`, `Creation`, `holdsSpec`, `recheckRule`, `AccessLost`, `guardedClient`, `createRule`, `archiveRule` (`web/src/core/work/automation.ts:387`, `:394`, `:408`, `:415`, `:421`, `:439`, `:454`, `:469`, `:481`, `:490`, `:509`, `:528`)
+- Added: `Trigger`, `Condition`, `Action`, `RuleSpec`, `Rule`, `Run`, `Template`, `Paged`, `RuleFigures`, `FullReason`, `FULL_REASONS` (`web/src/core/work/automation.ts:91`, `:98`, `:104`, `:114`, `:123`, `:139`, `:151`, `:157`, `:165`, `:174`, `:175`)
+- Added: `RunsPage`, `RulesPage`, `parseRule`, `parseRun`, `parseRules`, `parseRuns`, `parseTemplates` (`web/src/core/work/automation.ts:180`, `:187`, `:261`, `:290`, `:322`, `:352`, `:360`)
+- Added: `RulesQuery`, `readRulesPage`, `readRule`, `readTemplates`, `readRuns`, `Creation`, `holdsSpec`, `recheckRule`, `AccessLost`, `guardedClient`, `createRule`, `archiveRule` (`web/src/core/work/automation.ts:389`, `:396`, `:410`, `:417`, `:423`, `:441`, `:456`, `:471`, `:483`, `:492`, `:511`, `:530`)
   - For: the rules, the catalog's ready rules and the runs with the hub's total read and checked against their contracts, a new rule stored under the client's ID only when none is stored under it and recovered only as submitted, a stored rule checked again before its name is sent again, archived; no stored rule written whole
-- Added: `RuleProfile`, `ruleProfile`, `ruleProfiles`, `checkedRuleName`, `checkedDescription`, `readRuleNames`, `writeRuleProfile`, `oneRowPerRule`, `RULES_INCONSISTENT`, `figuresDiffer`, `shownOrder` (`web/src/core/work/automation.ts:536`, `:549`, `:560`, `:568`, `:574`, `:580`, `:587`, `:615`, `:626`, `:630`, `:637`)
+- Added: `RuleProfile`, `ruleProfile`, `ruleProfiles`, `checkedRuleName`, `checkedDescription`, `readRuleNames`, `writeRuleProfile`, `oneRowPerRule`, `RULES_INCONSISTENT`, `figuresDiffer`, `shownOrder` (`web/src/core/work/automation.ts:538`, `:551`, `:562`, `:570`, `:576`, `:582`, `:589`, `:617`, `:628`, `:632`, `:639`)
   - For: the name and description of a rule as the reader sees them, counted in code points as the contract counts them; one row per rule of a full list, and a full list whose reads still differ said as such
 - Added: `ValueName`, `conditionText` (`web/src/core/work/rule-text.ts:29`, `:75`)
   - For: a rule's condition shown as text of the query language, an ID by its name or in words
@@ -4597,10 +4662,10 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: `useHandOnFocus`, `useStillAllowed`, `HandsOnFocus` (`web/src/ui/screens/automation/parts.tsx:74`, `:90`, `:105`)
 - Added: `automationPath`, `automationAllPath`, `rulePath`, `runsPath`, `RuleItem`, `ruleItems`, `ruleKey`, `NamesFailure`, `RuleRow`, `templateWords`, `NewRuleDialog`, `ProfileDialog` (`web/src/ui/screens/automation/parts.tsx:37`, `:38`, `:39`, `:40`, `:44`, `:53`, `:66`, `:116`, `:130`, `:222`, `:249`, `:489`)
 - Added: `topicAllPath`, `AutomationScreen`, `AutomationAllScreen`, `TopicAutomationScreen`, `TopicAutomationAllScreen` (`web/src/ui/screens/automation/RulesScreen.tsx:58`, `:438`, `:454`, `:469`, `:485`)
-- Added: `DESCRIPTION_PREVIEW_CHARS`, `descriptionPreview`, `CONDITION_PREVIEW_CHARS`, `conditionPreview`, `RuleScreen`, `RuleRunsScreen` (`web/src/ui/screens/automation/RuleScreen.tsx:60`, `:67`, `:96`, `:100`, `:578`, `:693`)
+- Added: `DESCRIPTION_PREVIEW_CHARS`, `descriptionPreview`, `CONDITION_PREVIEW_CHARS`, `conditionPreview`, `RuleScreen`, `RuleRunsScreen` (`web/src/ui/screens/automation/RuleScreen.tsx:61`, `:68`, `:97`, `:101`, `:580`, `:695`)
 - Added: `nav` (`web/src/ui/screens/automation/nav.ts:9`), `routes` (`web/src/ui/screens/automation/routes.tsx:17`), `topicViews` (`web/src/ui/screens/automation/topic-views.ts:7`), the texts of the area automation, from `title` on (`web/src/core/i18n/lazy/automation.en.json:2`, `web/src/core/i18n/lazy/automation.de.json:2`)
-- Added: `page.automation` (`web/src/core/i18n/catalog/shell.en.json:59`) and `view.automation` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`)
-- Added: the list IDs `work.rules`, `work.rule-runs` (`web/src/core/lists/ids.ts:67`, `:68`)
+- Added: `page.automation` (`web/src/core/i18n/catalog/shell.en.json:59`) and `view.automation` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:7`)
+- Added: the list IDs `work.rules`, `work.rule-runs` (`web/src/core/lists/ids.ts:77`, `:78`)
 
 **Changed by the repair of the runs of a rule** (pull request #2285; places as on its branch).
 
@@ -4609,13 +4674,13 @@ reused element of the web client a file of the package imports it and uses it be
 
 **Reused and added by WM-20** (pull request #2541; places as on its branch).
 
-- Reused: the one drag and drop of WM-06 `useDragDrop`, `DragHandle`, `dropZone`, `DROP_OVER`, `MoveMenu`, `PendingMark`, `Refusal` and `Announcer` (`web/src/ui/work/DragDrop.tsx:146`, `:419`, `:404`, `:410`, `:600`, `:738`, `:781`, `:733`) with `isPending` (`web/src/core/work/dnd.ts:81`)
+- Reused: the one drag and drop of WM-06 `useDragDrop`, `DragHandle`, `dropZone`, `DROP_OVER`, `MoveMenu`, `PendingMark`, `Refusal` and `Announcer` (`web/src/ui/work/DragDrop.tsx:146`, `:419`, `:404`, `:410`, `:600`, `:742`, `:785`, `:737`) with `isPending` (`web/src/core/work/dnd.ts:81`)
   - For: a card moved to another column or in its column by pointer, touch, keyboard or its menu, the pending mark, the refusal in words and the announcement; no second behaviour
-- Reused: the one write of the hub fields `putFields` (`web/src/core/tasks/tickets.ts:298`) and the rank of a task `rankTask` (`web/src/core/work/children.ts:93`)
+- Reused: the one write of the hub fields `putFields` (`web/src/core/tasks/tickets.ts:302`) and the rank of a task `rankTask` (`web/src/core/work/children.ts:93`)
   - For: a drop on a column (status and rank in one request) and a move in its column (`POST /v1/tasks/rank`)
-- Changed: `WorkFields` (`web/src/core/tasks/tickets.ts:185`) gains the write-only `rank`
+- Changed: `WorkFields` (`web/src/core/tasks/tickets.ts:186`) gains the write-only `rank`
   - For: the place of a dropped card sent with its status, so the hub decides both at once
-- Reused: the shared parts `TaskKey` (`web/src/ui/work/TaskName.tsx:50`), `TicketParts` (`web/src/ui/work/TicketParts.tsx:38`), `taskWords` and `selectTaskLabel` (`web/src/core/work/label.ts:32`, `:13`), `selectRowsOf` (`web/src/core/work/children.ts:78`),
+- Reused: the shared parts `TaskKey` (`web/src/ui/work/TaskName.tsx:50`), `TicketParts` (`web/src/ui/work/TicketParts.tsx:38`), `taskWords` (`web/src/core/work/label.ts:32`), `selectRowsOf` (`web/src/core/work/children.ts:78`),
   `useOrgView`, `useDirectory`, `useTitle` and `useTitles` (`web/src/ui/screens/tasks/hooks.ts:28`, `:36`, `:44`, `:127`), `personName` (`web/src/ui/names/names.tsx:16`), `useWorkNames` (`web/src/ui/work/hooks.ts:44`), `isCategory` and `isUrgencyCode` (`web/src/core/work/codes.ts:64`, `:69`)
   - For: a card and a row of the full lists (key, title, ticket parts, person), the writer's right, the names of a status and of a lane
 - Reused: the query of the task overview `useQuery` (`web/src/ui/screens/tasks/useQuery.ts:39`) and its words of a problem `useProblemText` (`web/src/ui/screens/tasks/QueryBar.tsx:52`)
@@ -4628,36 +4693,89 @@ reused element of the web client a file of the package imports it and uses it be
   `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`), `sendErrorCode` (`web/src/core/tasks/send.ts:91`), `formatDuration` (`web/src/core/work/worklogs.ts:378`)
   - For: the view `board` in the topic's navigation, the sub-pages behind the switch, the pages as lazy chunks, a failure by its code, the remaining time of a board
 - Changed: `ViewSwitch` (`web/src/ui/screens/tasks/OverviewScreen.tsx:1040`) names the overview's third mode "Situation board" while the switch is on (`mode.situation`, `web/src/core/i18n/lazy/ticketing.en.json:195`, `web/src/core/i18n/lazy/ticketing.de.json:195`); its mode and code stay `board`
-- Added: the board's reads and writes `boardOf`, `boardsOf`, `boardViewOf`, `cardsOf`, `lanesOf`, `boardsPath`, `viewPath`, `cardsPath`, `lanesPath`, `loadBoards`, `loadBoardView`, `loadColumnCards`, `loadLanes` (`web/src/core/work/board.ts:99`, `:127`, `:208`, `:248`, `:262`, `:298`, `:300`, `:303`, `:306`, `:325`, `:332`, `:356`, `:376`)
-- Added: the sealed names and quick filters `BOARD_KIND`, `parseBoardProfile`, `selectBoardProfiles`, `readBoardProfiles`, `columnName`, `shownFilters`, `quickFilterText`, and a drop's fields `rankTarget`, `isRankTarget`, `rankOf`, `dropFields`, `dropOnColumn` (`web/src/core/work/board.ts:37`, `:409`, `:447`, `:456`, `:461`, `:471`, `:478`, `:488`, `:489`, `:490`, `:501`, `:513`)
-- Added: the board `BoardScreen`, `useBoardRead`, `QuickFilters`, `Lanes`, `LaneSection`, `ColumnGrid` and `Card` (`web/src/ui/screens/board/BoardScreen.tsx:142`, `:101`, `:324`, `:446`, `:517`, `:590`, `:816`),
-  the face of a card's "Move to …" `MOVE_FACE` (`:800`), its full lists `BoardColumnScreen` and `BoardLanesScreen` (`web/src/ui/screens/board/BoardColumnScreen.tsx:94`, `web/src/ui/screens/board/BoardLanesScreen.tsx:65`)
-- Added: the parts of the three pages `useTopicBoards`, `chosenBoard`, `useBoardProfile`, `useBoardName`, `useColumnName`, `LaneName`, `laneCount`, `useQuickFilters`, `noticed`, `FilterNotice`, `filterQuery`, `boardSearch` (`web/src/ui/screens/board/parts.tsx:47`, `:71`, `:80`, `:105`, `:121`, `:129`, `:171`, `:189`, `:227`, `:231`, `:256`, `:262`)
+- Added: the board's reads and writes `boardOf`, `boardsOf`, `boardViewOf`, `cardsOf`, `lanesOf`, `boardsPath`, `viewPath`, `cardsPath`, `lanesPath`, `loadBoards`, `loadBoardView`, `loadColumnCards`, `loadLanes` (`web/src/core/work/board.ts:103`, `:131`, `:214`, `:259`, `:273`, `:309`, `:311`, `:314`, `:317`, `:336`, `:343`, `:367`, `:387`)
+- Added: the sealed names and quick filters `BOARD_KIND`, `parseBoardProfile`, `selectBoardProfiles`, `readBoardProfiles`, `columnName`, `shownFilters`, `quickFilterText`, and a drop's fields `rankTarget`, `isRankTarget`, `rankOf`, `dropFields`, `dropOnColumn` (`web/src/core/work/board.ts:38`, `:420`, `:458`, `:467`, `:472`, `:482`, `:489`, `:499`, `:500`, `:501`, `:512`, `:524`)
+- Added: the board `BoardScreen`, `useBoardRead`, `QuickFilters`, `Lanes`, `LaneSection`, `ColumnGrid` and `Card` (`web/src/ui/screens/board/BoardScreen.tsx:150`, `:108`, `:326`, `:448`, `:522`, `:601`, `:840`),
+  the face of a card's "Move to …" `MOVE_FACE` (`:800`), its full lists `BoardColumnScreen` and `BoardLanesScreen` (`web/src/ui/screens/board/BoardColumnScreen.tsx:95`, `web/src/ui/screens/board/BoardLanesScreen.tsx:66`)
+- Added: the parts of the three pages `useTopicBoards`, `chosenBoard`, `useBoardProfile`, `useBoardName`, `useColumnName`, `LaneName`, `laneCount`, `useQuickFilters`, `noticed`, `FilterNotice`, `filterQuery`, `boardSearch` (`web/src/ui/screens/board/parts.tsx:47`, `:123`, `:132`, `:157`, `:173`, `:181`, `:223`, `:241`, `:279`, `:283`, `:308`, `:315`)
 - Added: the discovery files `routes` and `topicViews` (`web/src/ui/screens/board/routes.tsx:15`, `web/src/ui/screens/board/topic-views.ts:7`), the lazy text area `board` (`web/src/core/i18n/lazy/board.ts`, `web/src/core/i18n/lazy/board.en.json:2`, `web/src/core/i18n/lazy/board.de.json:2`) and `view.board` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:4`)
-- Added: the list IDs `topic.board.cards`, `topic.board.lanes` (`web/src/core/lists/ids.ts:61`, `:62`)
+- Added: the list IDs `topic.board.cards`, `topic.board.lanes` (`web/src/core/lists/ids.ts:63`, `:64`)
 - Added: the data of the tests `seedBoard` (`web/e2e/helpers/work.ts:254`) and the spec `web/e2e/board.spec.ts`
 
-**Reused and added by WM-15b** (pull request #2577; places as on its branch).
+**Reused and added by WM-15b** (pull request #2577; places as after its follow-up #2628).
 
-- Reused: `DETAIL_SECTIONS` (`web/src/ui/screens/task/work/DetailColumn.tsx:142`, the entry `automation` added after the dates), `DetailItem`, `useSaid`, `useTaskWords` (`web/src/ui/screens/task/work/parts.tsx:60`, `:26`, `:17`)
+- Reused: `DETAIL_SECTIONS` (`web/src/ui/screens/task/work/DetailColumn.tsx:145`, the entry `automation` added after the dates), `DetailItem`, `useSaid`, `useTaskWords` (`web/src/ui/screens/task/work/parts.tsx:60`, `:26`, `:17`)
   - For: the section in the detail column as the watchers and the time stand there, its announcements and the task's words in the full list's heading
-- Reused: `TaskOfPage`, `FailedRead` (`web/src/ui/screens/task/work/TaskOfPage.tsx:66`, `:24`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:209`), `TimeLabel` (`web/src/ui/calm/TimeLabel.tsx:43`), `LiveRegion` (`web/src/ui/a11y/LiveRegion.tsx:14`), `useFocusAfter` (`web/src/ui/a11y/focusAfter.ts:9`), `RefusalBox`, `PendingMark` (`web/src/ui/work/DragDrop.tsx:823`, `:738`)
+- Reused: `TaskOfPage`, `FailedRead` (`web/src/ui/screens/task/work/TaskOfPage.tsx:66`, `:24`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:209`), `TimeLabel` (`web/src/ui/calm/TimeLabel.tsx:43`), `LiveRegion` (`web/src/ui/a11y/LiveRegion.tsx:14`), `useFocusAfter` (`web/src/ui/a11y/focusAfter.ts:9`), `RefusalBox`, `PendingMark` (`web/src/ui/work/DragDrop.tsx:827`, `:742`)
   - For: the full list with its search and "Load more", a failed read said with "Try again", the times, a refusal in words, the mark of an answer on its way and the focus kept off the body
-- Reused: `startAgent`, `startPrompt`, `selectMeta` (`web/src/core/tasks/tickets.ts:454`, `:153`, `:109`), `taskAction` (`web/src/core/tasks/details.ts:15`), `PROMPT_MAX`, `sendErrorCode` (`web/src/core/tasks/send.ts:74`, `:91`)
+- Reused: `startAgent`, `startPrompt`, `selectMeta` (`web/src/core/tasks/tickets.ts:460`, `:153`, `:109`), `taskAction` (`web/src/core/tasks/details.ts:15`), `PROMPT_MAX`, `sendErrorCode` (`web/src/core/tasks/send.ts:74`, `:91`)
   - For: "Start an agent" as the task page's "Start agent" starts one, with the same prompt preset, offered only where the hub offers `start_agent`
-- Reused: `readRuleNames`, `ruleProfile`, `parseRun` (`web/src/core/work/automation.ts:581`, `:550`, `:289`), `ruleLabel`, `outcomeWord` (`web/src/ui/screens/automation/words.ts:57`, `:66`), `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`), `personName` (`web/src/ui/names/names.tsx:16`), `WORK_ROUTE` (`web/src/core/work/features.ts:56`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`)
+- Reused: `readRuleNames`, `ruleProfile`, `parseRun` (`web/src/core/work/automation.ts:582`, `:551`, `:290`), `ruleLabel`, `outcomeWord` (`web/src/ui/screens/automation/words.ts:57`, `:66`), `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`), `personName` (`web/src/ui/names/names.tsx:16`), `WORK_ROUTE` (`web/src/core/work/features.ts:56`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`)
   - For: a rule by its sealed name and a run's outcome in the words of the rule pages, the person of an offer by name, the new route behind the feature switch `work_management` as a lazy chunk
-- Changed: `parsePage` (`web/src/core/work/automation.ts:306`), now exported, unchanged otherwise
+- Changed: `parsePage` (`web/src/core/work/automation.ts:307`), now exported, unchanged otherwise
   - For: the pages of a task's runs and offers checked as the pages of a rule's runs are
-- Added: `OFFER_STATES`, `OfferState`, `OfferAnswer`, `TASK_RUNS_SHOWN`, `TASK_RUNS_PAGE`, `Offer`, `parseOffer`, `parseOffers`, `parseTaskRuns` (`web/src/core/work/task-automation.ts:23`, `:24`, `:27`, `:30`, `:33`, `:36`, `:61`, `:80`, `:85`)
-- Added: `readTaskRuns`, `readNewestOffer`, `answerOffer`, `OfferRefusal`, `offerRefusal`, `mayAnswer`, `ruleOfDetail` (`web/src/core/work/task-automation.ts:94`, `:108`, `:116`, `:132`, `:134`, `:144`, `:151`)
+- Added: `OFFER_STATES`, `OfferState`, `OfferAnswer`, `TASK_RUNS_SHOWN`, `TASK_RUNS_PAGE`, `Offer`, `parseOffer`, `parseOffers`, `parseTaskRuns` (`web/src/core/work/task-automation.ts:25`, `:26`, `:29`, `:32`, `:35`, `:38`, `:63`, `:82`, `:87`)
+- Added: `readTaskRuns`, `readNewestOffer`, `answerOffer`, `OfferRefusal`, `offerRefusal`, `mayAnswer`, `ruleOfDetail` (`web/src/core/work/task-automation.ts:96`, `:110`, `:118`, `:134`, `:136`, `:146`, `:153`)
   - For: the runs and the newest offer of a task read and checked against their contracts, an answer counted only as the hub confirms it, a refusal in words, who answers an offer, and the rule of a change of the history
-- Added: `TaskAutomation`, `AutomationRead`, `rulePagePath`, `taskRunsPath`, `useTaskAutomation`, `useRuleNames`, `AutomationSection`, `RunLine` (`web/src/ui/screens/task/work/AutomationField.tsx:57`, `:63`, `:70`, `:74`, `:81`, `:123`, `:143`, `:265`)
+- Added: `TaskAutomation`, `AutomationRead`, `rulePagePath`, `taskRunsPath`, `useTaskAutomation`, `useRuleNames`, `AutomationSection`, `RunLine` (`web/src/ui/screens/task/work/AutomationField.tsx:87`, `:93`, `:100`, `:104`, `:117`, `:177`, `:197`, `:319`)
 - Added: `RuleRunsScreen` (`web/src/ui/screens/task/work/RuleRunsScreen.tsx:136`) and its route (`web/src/ui/screens/task/routes.tsx:26`)
 - Changed: `HistoryEntry` with `rule` (`web/src/core/tasks/history.ts:123`), set from the audit row (`:165`), and the history's actor (`web/src/ui/task-tabs/history/HistoryTab.tsx:84`, `:185`)
   - For: the rule named as the one who made a change while the switch is on, the platform as before while it is off
 - Added: the texts of the task's automation, from `task.label` to `task.names.failed` (`web/src/core/i18n/lazy/automation.en.json:188`, `web/src/core/i18n/lazy/automation.de.json:188`), and `history.rule`, `history.rule.unnamed` of the area ticketing (`web/src/core/i18n/lazy/ticketing.en.json:33`, `web/src/core/i18n/lazy/ticketing.de.json:33`)
-- Added: the list ID `task.rule-runs` (`web/src/core/lists/ids.ts:74`) and the view `/o/:org/t/:task/rule-runs` (`web/src/core/monitoring/views.ts:139`)
+- Added: the list ID `task.rule-runs` (`web/src/core/lists/ids.ts:80`) and the view `/o/:org/t/:task/rule-runs` (`web/src/core/monitoring/views.ts:139`)
+
+**Reused and added by the follow-up of WM-15b** (pull request #2628, the findings of the reviews of #2577).
+
+- Reused: `answerInDoubt`, `loadTask` (`web/src/core/tasks/send.ts:107`, `:589`)
+  - For: a start whose answer was lost judged as the capture form judges a lost `POST /v1/tasks`, and the task read again before a start and after a start in doubt
+- Reused: `useFreshReload` (`web/src/ui/hooks/useFreshReload.ts`), `GLANCE_REFRESH_MS` (`web/src/ui/screens/task/glance/useGlance.ts:22`)
+  - For: the section read again after every reconnect or resync of the live channel, when the page is visible again, every minute while visible (the glance's hook and interval) and, with `focus`, which the glance does not pass, when the window gets the focus again
+- Reused: the single flight of the tab "History" (`web/src/ui/task-tabs/history/HistoryTab.tsx:129`)
+  - For: one read of the section at a time, and one more for what changed meanwhile
+- Changed: `startAgent` with `onPosting`, awaited right before the request, whose throw sends nothing (`web/src/core/tasks/tickets.ts:460`, `:470`)
+  - For: the check right before the prompt goes, after the device step, and the moment the prompt goes out, so a failure before it is a failure and one after it a start in doubt
+- Added: `automationSignal`, `agentStartedAfter` (`web/src/core/work/task-automation.ts:165`, `:184`)
+  - For: the newest notification of the reader about the task's automation as a reason to read the section, and an agent started after the offer from the hub's facts
+- Changed: `useTaskAutomation` (`web/src/ui/screens/task/work/AutomationField.tsx:117`, the signal `:120`, the single flight `:129`, the reads on return, focus and reconnect `:163`) and `OfferPart` (`:342`: the answered offer `:374`, the form closed `:387`, the refusal with the offer now `:401`, the check `:456`, the start checked twice `:467`, "Answer as taken" `:570`)
+- Added: `OfferChanged`, `CheckFailed` (`web/src/ui/screens/task/work/AutomationField.tsx:74`, `:77`)
+  - For: a check before the start that found the offer or the task changed, or could not be read, ends it with nothing sent
+- Added: the texts `task.offer.answer-taken`, `task.offer.started-after`, `task.offer.changed`, `task.offer.check-failed`, `task.offer.start-doubt`, `task.refused.answered-now` (`web/src/core/i18n/lazy/automation.en.json:214`, `:215`, `:216`, `:217`, `:218`, `:220`, `web/src/core/i18n/lazy/automation.de.json:214`)
+
+### Reused and added by WM-21
+
+The backlog and the sprints (section 4, "Built by WM-21"; 06-web.md §12.1j) reuse what exists and add only their pages, their reads and writes and their texts:
+
+- Reused: the one drag and drop of WM-06 `useDragDrop`, `DragHandle`, `dropZone`, `DROP_OVER`, `MoveMenu`, `PendingMark`, `Refusal`, `refusalText` and `Announcer` (`web/src/ui/work/DragDrop.tsx`) with `isPending` and `refusalOf` (`web/src/core/work/dnd.ts`)
+  - For: a task planned into a sprint or the backlog by pointer, touch, keyboard or its menu, or moved in its part, with the pending mark, the refusal in words and the announcement; no second behaviour
+- Changed: `MoveMenu` gains `align` (`web/src/ui/work/DragDrop.tsx:628`), `start` by default as before, `end` for a button at the right end of a line, so its menu opens towards the page as `ActionGroup` and the account menu do
+  - For: the menu of a task of the backlog on a phone, which opened past the screen's right edge
+- Reused: the one write of the hub fields `putFields` (`web/src/core/tasks/tickets.ts:302`), the rank of a task `rankTask` (`web/src/core/work/children.ts`) and a drop's place `rankTarget`, `isRankTarget`, `rankOf` (`web/src/core/work/board.ts`)
+  - For: a task planned (`sprint_id`), its points, and its move in its part (`POST /v1/tasks/rank`)
+- Changed: `WorkFields` (`web/src/core/tasks/tickets.ts:188`, `:189`) gains `sprint_id` and `points`, and `captureFields` (`web/src/core/work/capture.ts:78`, `:82`) takes the plan of "Create"
+  - For: a sprint and the points sent with the fields of a task, as the hub takes them (D-906-4)
+- Reused: the board's reads and parts `loadBoards`, `loadBoardView`, `loadColumnCards`, `loadLanes` (`web/src/core/work/board.ts:336`, `:343`, `:367`, `:387`), `useTopicBoards`, `chosenBoard`, `useBoardProfile`, `useBoardName`, `boardSearch` (`web/src/ui/screens/board/parts.tsx:315`), the sealed events `changeOrgEvent`, `readKindToStart` and `newestByRef` as `board.profile` uses them
+  - For: the boards of the backlog, the sprint of the board sent with its reads, the sealed `sprint.profile` read and written like `board.profile`
+- Changed: the board's choice `BoardChoice` moved from the board into its parts (`web/src/ui/screens/board/parts.tsx:72`), unchanged in what it shows; `boardSearch` keeps `sprint`; `scrumBoard` added (`web/src/core/work/board.ts:93`); `BoardView` gains the hub's sprint health (`web/src/core/work/board.ts:175`)
+  - For: one choice of a board on the board and on the backlog; one test of a stored Scrum board
+- Reused: the parts of the task page `useFieldWrite`, `refusedText`, `DetailItem`, `LiveRegion` and its sections list (`web/src/ui/screens/task/work/DetailColumn.tsx:127`, the entry `sprint` at `:143`)
+  - For: the sprint and the points of a task as one more section after its dates, written, pending and refused as the other fields
+- Reused: the calm building blocks `Page`, `PageHead`, `ReadState`, `StaleFailure`, `FullListPage`, `Sheet`, `DialogActions`, `DIALOG_BUTTON`, `PRIMARY`, `INPUT`, `useReason`, `TaskKey`, `TicketParts`, `taskWords`, `personName`, `useOrgView`, `useDirectory`, `useTitle`, `useTitles`, `uuid7`, `sendErrorCode`, `lazyScreen`, `WORK_ROUTE` and the extension point of a topic's views `topicViews`
+  - For: the backlog, its dialogs, its full lists, a task's row, the view `backlog` in the topic's navigation and the sub-pages behind the switch
+- Added: the sprint and its health `SPRINT_STATES`, `Sprint`, `sprintOf`, `Split`, `SprintHealth`, `healthOf` (`web/src/core/work/sprint-forms.ts:7`, `:21`, `:32`, `:51`, `:66`, `:76`)
+- Added: the backlog's reads `isSprintId`, `backlogOf`, `backlogPageOf`, `sprintsOf`, `backlogPath`, `backlogTasksPath`, `sprintsPath`, `sprintPath`, `loadBacklog`, `loadBacklogTasks`, `loadOpenSprints`, `loadSprint` (`web/src/core/work/sprints.ts:64`, `:93`, `:129`, `:147`, `:164`, `:175`, `:184`, `:188`, `:199`, `:225`, `:248`, `:322`)
+- Added: its writes `createSprint`, `startSprint`, `completeSprint`, `archiveSprint`, `followsParent`, `sprintRefusal`, `planTask` and a task's plan `pointsOf`, `sprintOfRow`, `typedPoints` (`web/src/core/work/sprints.ts:271`, `:276`, `:292`, `:309`, `:328`, `:340`, `:358`, `:365`, `:373`, `:380`)
+  - For: `followsParent` with `levelOf` (`web/src/core/work/parents.ts:36`) and `selectOwnType` (`web/src/core/work/types.ts:52`) tells a sub-task that follows its parent from a sprint that no longer takes tasks, which the hub answers alike
+- Added: the sealed names `SprintProfile`, `sprintProfile`, `checkedSprintName`, `checkedGoal`, `readSprintNames`, `writeSprintProfile` and the days `sprintDaysProblem` (`web/src/core/work/sprints.ts:391`, `:403`, `:415`, `:421`, `:427`, `:433`, `:445`)
+- Added: the backlog `BacklogScreen`, `BacklogBody`, `Planning`, `FurtherChoice`, `SprintPart`, `Part`, `Item`, `CreateDialog`, `StartDialog`, `CompleteDialog`, `ArchiveDialog` (`web/src/ui/screens/backlog/BacklogScreen.tsx:165`, `:223`, `:342`, `:561`, `:597`, `:702`, `:809`, `:1037`, `:1131`, `:1212`, `:1286`)
+- Added: the bounds of the backlog `SPRINTS_LEAD`, `SPRINT_TASKS_SHOWN` (`web/src/ui/screens/backlog/BacklogScreen.tsx:101`, `:104`), the page's sentence why "Start sprint" is off while a sprint is active `START_ACTIVE` (`:108`) and the full list of a part `BacklogPartScreen` (`web/src/ui/screens/backlog/BacklogPartScreen.tsx:86`)
+- Added: the parts `useSprintNames`, `useOpenSprints`, `usePlanner`, `unitFigure`, `taskCount`, `SprintHealthPanel`, `SprintChoice`, `backlogPath` (`web/src/ui/screens/backlog/parts.tsx:30`, `:73`, `:108`, `:114`, `:125`, `:131`, `:199`, `:241`)
+- Added: the data of the tests `seedBacklog` with its fullest state and of the volume gate `seedFullestBacklog` (`web/e2e/helpers/work.ts:343`, `:418`)
+- Added: the section of the task page `SprintSection` with `useSprintChoices` (`web/src/ui/screens/task/work/SprintField.tsx:108`, `:69`) and the plan of "Create" `CapturePlan`, `capturePoints`, `captureSprint` (`web/src/ui/screens/tasks/CaptureWork.tsx:308`, `:300`, `:303`)
+- Added: the discovery files `routes` and `topicViews` (`web/src/ui/screens/backlog/routes.tsx:14`, `web/src/ui/screens/backlog/topic-views.ts:7`), the lazy text area `backlog` (`web/src/core/i18n/lazy/backlog.ts`, `backlog.en.json`, `backlog.de.json`) and `view.backlog` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`)
+- Added: the list IDs `topic.backlog.sprint`, `topic.backlog.tasks` (`web/src/core/lists/ids.ts:67`, `:68`) and the volume spec `web/e2e/volume/backlog.spec.ts`
+- Added: the lanes of the volume gate's board `LanesSeed`, `seedLanes` (`web/e2e/helpers/work.ts:458`, `:469`)
+  - For: `web/e2e/volume/board.spec.ts` measures the full list of the lanes on a stored board with the swimlane urgency, and the full list of a column on `inProgress`, where the data set's tasks stand
+- Changed: `RUNS_SHOWN` (`web/src/core/work/automation.ts:38`), now 5, as many as `TASK_RUNS_SHOWN` (`web/src/core/work/task-automation.ts:32`), and the overview of the runs on the page of a rule links its full list above it (`web/src/ui/screens/automation/RuleScreen.tsx:356`)
 
 ## 14. Open decisions of the owner
 

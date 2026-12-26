@@ -25,7 +25,12 @@ It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) poi
 2. A heavy test belongs to the run with the longest path that fits, so to exactly one.
    A light check fails for a test file in no run, for a path that names nothing, and for a test with the marker `linux` or `volume` in a run whose command leaves it out.
 3. The columns are `test` (the name of the run), `last_run` (UTC), `duration_seconds`, `cpu_cores` and `result`.
+   Changed by [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md): `ignored_until` is the last column.
    A run that never ran has the time 0, the duration 0 and no result.
+   One blank line stands between two rows (amendment of 2026-12-25).
+   Git reports a conflict when two branches change adjacent lines, so without it two pull requests that renew neighbouring rows conflict.
+   The list stays one file, and `docs/platform/measurements/response-times.csv` has the same form.
+   The scripts read a list without these lines as well and write a list in the form it has, so the lists of other repositories stay valid.
 4. `scripts/last_test_results.py` writes exactly one row per run of the definition.
    A run is `pass` only when the reports of one call hold every test of it with every case, and all passed.
    A run with a failed test is `fail`; which test failed stands in the report of the run.
@@ -38,6 +43,14 @@ It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) poi
    Their rows come from their own commands, or from the list of jobs of a run of `heavy-results`.
 8. The jobs `pytest`, `combine` and `e2e merge` have no row any more.
    They judge the coverage and the inventory of a whole suite, which no single run has; they still run and fail with their suite.
+9. `code` of the definition says which runs a source file touches (amendment of 2026-12-25).
+   For a directory of the source it names the directories of its tests, and a source file belongs to the run that would hold a test of the same path and name there.
+   Many source files have such a test, but it lies in a run by its directory alone, for example `guest/basics`, so their path does not tell their topic.
+   Such a file has an entry of its own when at most five runs import it; the entry names one test file of each of these runs, and the file touches all of them.
+   A light test compares these entries with the imports of all tests: it fails for a test file that does not import the source file and for a run that imports it and is missing.
+   It also fails for such a file without an entry, and for an entry of a file that more than five runs import.
+   A file that more runs import, such as the configuration or the database layer, has no entry and stays central.
+   So does a file whose imports do not settle its runs.
 
 ## What each job of a suite is now
 

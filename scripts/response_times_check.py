@@ -1,16 +1,21 @@
 """The response-time check: was every route of the hub measured within the last 72 hours?
 
-    python3 -I scripts/response_times_check.py [--root <checkout>] [--json <file>]
+    python3 -I scripts/response_times_check.py [--root <checkout> | --commit <sha>] [--json <file>]
 
 It reads two things of a checkout and measures nothing: `docs/platform/measurements/response-times.csv` and the routes
 of the hub (the route files of the hub call inventory, `scripts/response_times.py`). `--root` names another checkout to
-judge than the one this script lies in; its files are read as data and none of its code runs. No workflow requires the
-check yet.
+judge than the one this script lies in, `--commit` a commit of the repository `--url`, whose two inputs it fetches; the
+files are read as data and none of their code runs. The release gate (`platform-release-gate.yml`) runs it on the head
+of `staging` -> `main`.
 
 It passes only when every route has a row whose measurement has a time that is not in the future and at most
 `MAX_AGE_HOURS` old. `0,0` is no measurement and never a fast one. Anything it cannot read does not pass (`REASONS`).
-There is no margin: `valid_until` is the time at which the oldest measurement of a passed check gets older than that,
-and whoever uses the verdict later compares that time with the clock.
+There is no margin: `valid_until` is the time at which the oldest measurement of a passed check gets older than that or
+the first ignored row counts again, and whoever uses the verdict later compares that time with the clock.
+
+A row whose `ignored_until` lies ahead, by at most 30 days, holds nothing back, whatever its measurement says
+(`scripts/response_times.py`, `ignored`). The first line has the count of these rows, and the report names each one with
+its result and its end. A time further ahead or one that cannot be read does not pass.
 
 A duration over `BUDGET_MS` (rule E-87) does not decide this check, but every report names each one with its count. A
 row without a route decides nothing either and is named as well; `tests/platform/test_response_times.py` refuses it.
@@ -28,7 +33,12 @@ import csv
 import importlib.util
 import io
 import json
+import os
+import re
+import subprocess
 import sys
+import tempfile
+import time
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -36,22 +46,14 @@ from types import ModuleType
 from typing import Any, NamedTuple
 
 SCHEMA = "response-times-check/v1"
+REPOSITORY = "https://github.com/DFXswiss/agent.git"
+COMMIT = re.compile(r"[0-9a-f]{40}")
+GIT_SECONDS = 20
+"""How long all calls of Git for one commit may take together: the release gate has a minute for everything."""
 MESSAGE = 140
 """The longest description GitHub takes for a commit status."""
 MAX_AGE_HOURS = 72
 """How old a measurement may be. The one place of this number for the response times."""
-BUDGET_MS = 100.0
-"""The bound of every hub call (rule E-87, ADR-1191). It is reported here, not judged."""
-
-MEASURE = 'measure each one alone: `python scripts/measure_response_time.py "<endpoint>"`'
-REASONS = {
-    "no_row": ("without row", "run `scripts/response_times.py --routes`, then measure the route"),
-    "not_measured": ("not measured", MEASURE),
-    "too_old": ("too old", MEASURE),
-    "future": ("in future", f"the clock of the measuring machine was wrong: {MEASURE}"),
-    "unreadable": ("unreadable", "restore the row as `scripts/response_times.py` wrote it"),
-}
-"""Why a route does not pass, in the order of the message: the words of the message and what to do."""
 
 
 def beside(name: str) -> ModuleType:
@@ -67,6 +69,19 @@ def beside(name: str) -> ModuleType:
 
 
 times = beside("response_times")
+BUDGET_MS: float = times.BOUND_MS
+"""The bound of every hub call. It is reported here, not judged."""
+
+MEASURE = 'measure each one alone: `python scripts/measure_response_time.py "<endpoint>"`'
+REASONS = {
+    "no_row": ("without row", "run `scripts/response_times.py --routes`, then measure the route"),
+    "not_measured": ("not measured", MEASURE),
+    "too_old": ("too old", MEASURE),
+    "future": ("in future", f"the clock of the measuring machine was wrong: {MEASURE}"),
+    "unreadable": ("unreadable", "restore the row as `scripts/response_times.py` wrote it"),
+    **times.IGNORE_REASONS,
+}
+"""Why a route does not pass, in the order of the message: the words of the message and what to do."""
 
 
 class Verdict(NamedTuple):
@@ -80,6 +95,10 @@ class Verdict(NamedTuple):
     """The routes whose measurement is over `BUDGET_MS`, with it."""
     others: list[str]
     """The rows without a route."""
+    ignored: dict[str, tuple[str, datetime]]
+    """The ignored routes, each with its result and the time it counts again."""
+    ends: datetime | None
+    """When the first row changes: its measurement gets too old, or it is no longer ignored."""
 
     @property
     def passed(self) -> bool:
@@ -88,19 +107,17 @@ class Verdict(NamedTuple):
     @property
     def valid_until(self) -> datetime | None:
         """Until when a passed check holds."""
-        return self.oldest + timedelta(hours=MAX_AGE_HOURS) if self.passed and self.oldest else None
+        return self.ends if self.passed else None
 
 
 def rows_of(text: str) -> dict[str, Any]:
-    """The rows of the file by endpoint, None for a row that has another form or stands twice; ValueError when the
-    header is another one or a line is empty."""
+    """The rows of the file by endpoint, None for a row that has another form or stands twice; blank lines between them
+    count as nothing. ValueError when the header is another one."""
     reader = csv.reader(io.StringIO(text), strict=True)
-    if tuple(next(reader, ())) != times.HEADER:
+    if tuple(next(reader, ())) not in (times.HEADER, times.HEADER[:-1]):
         raise ValueError(f"the header of the response-time file is not {','.join(times.HEADER)}")
     rows: dict[str, Any] = {}
-    for number, fields in enumerate(reader, start=2):
-        if not fields:
-            raise ValueError(f"line {number} of the response-time file is empty")
+    for fields in filter(None, reader):
         rows[fields[0]] = None if fields[0] in rows else times.row_of(fields)
     return rows
 
@@ -121,12 +138,22 @@ def judge(rows: Mapping[str, Any], routes: Iterable[str], now: datetime) -> Verd
     problems: dict[str, list[str]] = {reason: [] for reason in REASONS}
     measured: list[datetime] = []
     over: dict[str, str] = {}
+    ignored: dict[str, tuple[str, datetime]] = {}
+    ends: list[datetime] = []
     wanted = sorted(set(routes), key=lambda name: name.partition(" ")[::-1])
     for name in wanted:
         reason = reason_of(rows[name], now) if name in rows else "no_row"
-        if reason:
+        row: Any = rows.get(name)
+        until, wrong = times.ignored(row.ignored_until, now) if row is not None else (None, "")
+        if wrong:
+            problems[wrong].append(name)
+        if until:
+            ignored[name] = (REASONS[reason][0] if reason else f"{row.duration_ms} ms", until)
+            ends.append(until)
+        elif reason:
             problems[reason].append(name)
-        row = rows.get(name)
+        else:
+            ends.append(row.measured_at + timedelta(hours=MAX_AGE_HOURS))
         if row is not None and row.measured_at is not None:
             measured.append(row.measured_at)
             if float(row.duration_ms) > BUDGET_MS:
@@ -138,19 +165,23 @@ def judge(rows: Mapping[str, Any], routes: Iterable[str], now: datetime) -> Verd
         oldest=min(measured, default=None),
         over=over,
         others=sorted(rows.keys() - set(wanted)),
+        ignored=ignored,
+        ends=min(ends, default=None),
     )
 
 
 def message(verdict: Verdict) -> str:
-    """The verdict in one line of at most `MESSAGE` characters: the counts, the oldest measurement, until when a passed
-    check holds and how many measurements are over the bound."""
+    """The verdict in one line of at most `MESSAGE` characters: the counts, how many measurements are over the bound,
+    the oldest one while the check does not pass, and at the end until when a passed one holds."""
     over = f"{len(verdict.over)} over {BUDGET_MS:.0f} ms"
     oldest = f"oldest {verdict.oldest:%Y-%m-%dT%H:%MZ}" if verdict.oldest else "no measurement"
+    ignored = f"{len(verdict.ignored)} ignored"
     if verdict.valid_until:
-        text = f"All {verdict.routes} routes measured within {MAX_AGE_HOURS} h; {oldest}"
-        return f"{text}, valid until {verdict.valid_until:%Y-%m-%dT%H:%MZ}; {over}"
+        count = f"{verdict.routes - len(verdict.ignored)} of" if verdict.ignored else "All"
+        text = f"{count} {verdict.routes} routes measured within {MAX_AGE_HOURS} h, {ignored}; {over}"
+        return f"{text}; valid until {verdict.valid_until:%Y-%m-%dT%H:%M:%SZ}"
     counts = ", ".join(f"{len(names)} {REASONS[reason][0]}" for reason, names in verdict.problems.items())
-    return f"Response times: {counts}; {oldest}; {over}"[:MESSAGE]
+    return f"Response times: {ignored}, {counts}; {oldest}; {over}"[:MESSAGE]
 
 
 def summary(verdict: Verdict) -> str:
@@ -169,6 +200,11 @@ def summary(verdict: Verdict) -> str:
         words, remedy = REASONS[reason]
         lines += ["", f"## {len(names)} {words}", "", f"What to do: {remedy}.", ""]
         lines += [f"- `{name}`" for name in names]
+    lines += ["", f"## {len(verdict.ignored)} ignored", ""]
+    lines += [
+        f"- `{name}`: {result}, ignored until {until:{times.UNTIL}}"
+        for name, (result, until) in verdict.ignored.items()
+    ]
     lines += ["", f"## {len(verdict.over)} over {BUDGET_MS:.0f} ms", "", "They do not decide this check.", ""]
     lines += [f"- `{name}`: {ms} ms" for name, ms in verdict.over.items()]
     if verdict.others:
@@ -191,7 +227,36 @@ def document(verdict: Verdict) -> dict[str, Any]:
         "reasons": verdict.problems,
         "over_budget": verdict.over,
         "rows_without_route": verdict.others,
+        "ignored": {
+            name: {"result": result, "until": f"{until:{times.UNTIL}}"}
+            for name, (result, until) in verdict.ignored.items()
+        },
     }
+
+
+def fetched(commit: str, url: str, into: Path) -> Path:
+    """The file and the routes of the commit `commit` of the repository `url`, in the empty directory `into`."""
+    if not COMMIT.fullmatch(commit):
+        raise ValueError("the commit is no full lower-case SHA")
+
+    end = time.monotonic() + GIT_SECONDS
+
+    def git(*args: str) -> None:
+        command = ["git", "-C", str(into), *args]
+        quiet = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+        subprocess.run(command, check=True, capture_output=True, timeout=max(end - time.monotonic(), 0.1), env=quiet)
+
+    file = times.FILE.relative_to(times.ROOT).as_posix()
+    try:
+        git("init", "--quiet")
+        git("config", "core.symlinks", "false")
+        git("remote", "add", "origin", url)
+        git("fetch", "--quiet", "--depth=1", "--no-tags", "--filter=blob:none", "origin", commit)
+        git("sparse-checkout", "set", "--no-cone", f"/{times.ROUTES.as_posix()}/", f"/{file}")
+        git("checkout", "--quiet", "FETCH_HEAD")
+    except subprocess.SubprocessError as error:
+        raise ValueError(f"commit {commit[:8]} could not be fetched ({type(error).__name__})") from error
+    return into
 
 
 def write(path: Path, data: Mapping[str, Any]) -> None:
@@ -200,16 +265,27 @@ def write(path: Path, data: Mapping[str, Any]) -> None:
 
 def main(argv: Sequence[str] | None = None, now: datetime | None = None) -> int:
     parser = argparse.ArgumentParser(description=f"Check that every route was measured within {MAX_AGE_HOURS} hours.")
-    parser.add_argument("--root", type=Path, default=times.ROOT, help="the checkout to judge (default: %(default)s)")
+    where = parser.add_mutually_exclusive_group()
+    where.add_argument("--root", type=Path, default=times.ROOT, help="the checkout to judge (default: %(default)s)")
+    where.add_argument("--commit", help="judge the files of this commit (full SHA) instead of a checkout")
+    parser.add_argument("--url", default=REPOSITORY, help="the repository that holds the commit")
     parser.add_argument("--json", type=Path, help="write the verdict for programs to this file")
     args = parser.parse_args(argv)
+    with tempfile.TemporaryDirectory() as empty:
+        return run(args, Path(empty), now)
+
+
+def run(args: argparse.Namespace, empty: Path, now: datetime | None) -> int:
+    """The check itself. `empty` takes the files of `--commit`."""
     try:
-        text = (args.root / times.FILE.relative_to(times.ROOT)).read_text(encoding="utf-8")
-        verdict = judge(rows_of(text), times.endpoints(args.root), now or datetime.now(UTC))
+        root = args.root if args.commit is None else fetched(args.commit, args.url, empty)
+        text = (root / times.FILE.relative_to(times.ROOT)).read_text(encoding="utf-8")
+        verdict = judge(rows_of(text), times.endpoints(root), now or datetime.now(UTC))
         if args.json:
             write(args.json, document(verdict))
     except (OSError, ValueError, csv.Error) as error:
-        line = f"Not judged: {error}".replace("\n", " ")[:MESSAGE]
+        # the directory of a commit is a random name that says nothing
+        line = f"Not judged: {error}".replace(f"{empty}/", "").replace("\n", " ")[:MESSAGE]
         print(line)
         if args.json:
             with contextlib.suppress(OSError):  # the file that cannot be written may be this one

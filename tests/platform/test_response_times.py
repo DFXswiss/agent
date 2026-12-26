@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import subprocess
 import sys
 import threading
+from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 
@@ -27,7 +29,7 @@ def load() -> ModuleType:
 
 times = load()
 
-HEADER = "endpoint,duration_ms,measured_at\n"
+HEADER = "endpoint,duration_ms,measured_at,ignored_until\n"
 REPOSITORY = times.endpoints
 ROUTES = {
     *("GET /v1/config", "GET /v1/me", "GET /v1/a", "GET /v1/health", "POST /v1/tasks", "GET /v1/tasks/{task}"),
@@ -58,14 +60,14 @@ def run(tmp_path: Path, held: str | None, *lines: str) -> tuple[int, str, Path]:
 
 
 def test_a_newer_measurement_replaces_the_row_and_the_others_stay(tmp_path: Path) -> None:
-    held = HEADER + "GET /v1/config,18.0,2026-12-24T08:58:08.537Z\nGET /v1/me,60.9,2026-12-24T08:58:08.685Z\n"
+    held = HEADER + "GET /v1/config,18.0,2026-12-24T08:58:08.537Z,\nGET /v1/me,60.9,2026-12-24T08:58:08.685Z,\n"
     code, text, _ = run(tmp_path, held, line("2026-12-24T10:00:00.123456789Z", "GET", "/v1/config", "7.5"))
     assert code == 0
-    assert text == HEADER + "GET /v1/config,7.5,2026-12-24T10:00:00.123Z\nGET /v1/me,60.9,2026-12-24T08:58:08.685Z\n"
+    assert text == HEADER + "GET /v1/config,7.5,2026-12-24T10:00:00.123Z,\nGET /v1/me,60.9,2026-12-24T08:58:08.685Z,\n"
 
 
 def test_an_older_or_equally_old_measurement_never_replaces_a_row(tmp_path: Path) -> None:
-    held = HEADER + "GET /v1/config,18.0,2026-12-24T08:58:08.537Z\n"
+    held = HEADER + "GET /v1/config,18.0,2026-12-24T08:58:08.537Z,\n"
     older = line("2026-12-24T08:00:00.000000000Z", "GET", "/v1/config", "1.0")
     same = line("2026-12-24T08:58:08.537000000Z", "GET", "/v1/config", "2.0")
     code, text, _ = run(tmp_path, held, older, same)
@@ -74,15 +76,15 @@ def test_an_older_or_equally_old_measurement_never_replaces_a_row(tmp_path: Path
 
 
 def test_a_row_from_the_future_gives_way_to_a_measurement(tmp_path: Path) -> None:
-    held = HEADER + "GET /v1/config,18.0,2999-01-01T00:00:00.000Z\nGET /v1/me,60.9,2999-01-01T00:00:00.000Z\n"
+    held = HEADER + "GET /v1/config,18.0,2999-01-01T00:00:00.000Z,\nGET /v1/me,60.9,2999-01-01T00:00:00.000Z,\n"
     _, text, _ = run(tmp_path, held, line("2026-12-24T10:00:00Z", "GET", "/v1/config", "7.5"))
-    assert text == HEADER + "GET /v1/config,7.5,2026-12-24T10:00:00.000Z\nGET /v1/me,60.9,2999-01-01T00:00:00.000Z\n"
+    assert text == HEADER + "GET /v1/config,7.5,2026-12-24T10:00:00.000Z,\nGET /v1/me,60.9,2999-01-01T00:00:00.000Z,\n"
 
 
 def test_times_compare_at_the_milliseconds_the_file_keeps(tmp_path: Path) -> None:
     """Review 1 of #2507 at 38862a2d: a line older than the row but in its millisecond never replaces it, and a
     second feed of such a line reports nothing replaced."""
-    held = HEADER + "GET /v1/config,18.0,2026-12-24T08:58:08.537Z\n"
+    held = HEADER + "GET /v1/config,18.0,2026-12-24T08:58:08.537Z,\n"
     older = line("2026-12-24T08:58:08.537999999Z", "GET", "/v1/config", "1.0")
     code, text, _ = run(tmp_path, held, older)
     assert code == 0
@@ -95,7 +97,7 @@ def test_of_two_lines_of_the_same_time_the_first_stays(tmp_path: Path) -> None:
         line("2026-12-24T10:00:00.100400Z", "GET", "/v1/me", "4.0"),
     )
     _, text, _ = run(tmp_path, None, *lines)
-    assert text == HEADER + "GET /v1/me,3.0,2026-12-24T10:00:00.100Z\n"
+    assert text == HEADER + "GET /v1/me,3.0,2026-12-24T10:00:00.100Z,\n"
 
 
 def test_the_newest_line_of_an_endpoint_wins_whatever_the_order_of_the_input(tmp_path: Path) -> None:
@@ -105,11 +107,11 @@ def test_the_newest_line_of_an_endpoint_wins_whatever_the_order_of_the_input(tmp
         line("2026-12-24T10:00:01.000Z", "GET", "/v1/me", "9.0"),
     )
     _, text, _ = run(tmp_path, HEADER, *lines)
-    assert text == HEADER + "GET /v1/me,4.0,2026-12-24T10:00:03.000Z\n"
+    assert text == HEADER + "GET /v1/me,4.0,2026-12-24T10:00:03.000Z,\n"
 
 
 def test_new_endpoints_are_added_sorted_by_path_then_method(tmp_path: Path) -> None:
-    held = HEADER + "GET /v1/tasks/{task},285.4,2026-12-24T08:58:09.290Z\n"
+    held = HEADER + "GET /v1/tasks/{task},285.4,2026-12-24T08:58:09.290Z,\n"
     lines = (
         line("2026-12-24T10:00:00Z", "POST", "/v1/device/pr-watch", "482.6"),
         line("2026-12-24T10:00:00Z", "GET", "/v1/device/pr-watch", "266.6"),
@@ -117,9 +119,11 @@ def test_new_endpoints_are_added_sorted_by_path_then_method(tmp_path: Path) -> N
     code, text, _ = run(tmp_path, held, *lines)
     assert code == 0
     assert text.splitlines()[1:] == [
-        "GET /v1/device/pr-watch,266.6,2026-12-24T10:00:00.000Z",
-        "POST /v1/device/pr-watch,482.6,2026-12-24T10:00:00.000Z",
-        "GET /v1/tasks/{task},285.4,2026-12-24T08:58:09.290Z",
+        "GET /v1/device/pr-watch,266.6,2026-12-24T10:00:00.000Z,",
+        "",
+        "POST /v1/device/pr-watch,482.6,2026-12-24T10:00:00.000Z,",
+        "",
+        "GET /v1/tasks/{task},285.4,2026-12-24T08:58:09.290Z,",
     ]
 
 
@@ -130,25 +134,24 @@ def test_every_request_counts_not_only_the_slow_ones(tmp_path: Path) -> None:
         "2026-12-24T10:00:01Z WARNING:  hub.slow method=POST route=/v1/tasks ms=1084.6 db_ms=12.0\n",
     )
     _, text, _ = run(tmp_path, None, *lines)
-    assert (
-        text == HEADER + "GET /v1/health,1.1,2026-12-24T10:00:00.000Z\nPOST /v1/tasks,1084.6,2026-12-24T10:00:01.000Z\n"
-    )
+    rows = ("GET /v1/health,1.1,2026-12-24T10:00:00.000Z,\n", "POST /v1/tasks,1084.6,2026-12-24T10:00:01.000Z,\n")
+    assert text == HEADER + "\n".join(rows)
 
 
 def test_a_whole_zero_is_a_measurement_and_reads_back(tmp_path: Path) -> None:
     _, text, _ = run(tmp_path, None, line("2026-12-24T10:00:00Z", "GET", "/v1/me", "0"))
-    assert text == HEADER + "GET /v1/me,0.0,2026-12-24T10:00:00.000Z\n"
+    assert text == HEADER + "GET /v1/me,0.0,2026-12-24T10:00:00.000Z,\n"
 
 
 def test_an_offset_is_turned_into_utc(tmp_path: Path) -> None:
     _, text, _ = run(tmp_path, None, line("2026-12-24T11:00:00.5+01:00", "GET", "/v1/me", "2.0"))
-    assert text == HEADER + "GET /v1/me,2.0,2026-12-24T10:00:00.500Z\n"
+    assert text == HEADER + "GET /v1/me,2.0,2026-12-24T10:00:00.500Z,\n"
 
 
 def test_lines_without_a_timestamp_or_with_a_broken_field_are_skipped_and_counted(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    held = HEADER + "GET /v1/me,60.9,2026-12-24T08:58:08.685Z\n"
+    held = HEADER + "GET /v1/me,60.9,2026-12-24T08:58:08.685Z,\n"
     lines = (
         "INFO:     hub.request method=GET route=/v1/me kind=plain status=200 ms=1.0 budget=ok\n",
         line("2026-12-24T10:00:00", "GET", "/v1/me", "1.0"),  # no time zone
@@ -174,7 +177,7 @@ def test_feeding_the_same_log_twice_changes_nothing(tmp_path: Path) -> None:
 def test_two_runs_at_the_same_time_keep_both_rows(tmp_path: Path) -> None:
     """The second run waits from its reading on until the first one wrote."""
     path = tmp_path / "response-times.csv"
-    path.write_text(HEADER + "GET /v1/a,0,0\nGET /v1/me,0,0\n", encoding="utf-8")
+    path.write_text(HEADER + "GET /v1/a,0,0,\nGET /v1/me,0,0,\n", encoding="utf-8")
     second = threading.Thread(
         target=times.update, args=(path, [line("2026-12-24T10:00:01Z", "GET", "/v1/a", "3.0")], ROUTES)
     )
@@ -186,7 +189,7 @@ def test_two_runs_at_the_same_time_keep_both_rows(tmp_path: Path) -> None:
         times.store(path, times.merged(held, times.newest([line("2026-12-24T10:00:00Z", "GET", "/v1/me", "2.0")])[0]))
     second.join(10)
     assert path.read_text(encoding="utf-8") == (
-        HEADER + "GET /v1/a,3.0,2026-12-24T10:00:01.000Z\nGET /v1/me,2.0,2026-12-24T10:00:00.000Z\n"
+        HEADER + "GET /v1/a,3.0,2026-12-24T10:00:01.000Z,\nGET /v1/me,2.0,2026-12-24T10:00:00.000Z,\n"
     )
 
 
@@ -202,8 +205,8 @@ def test_a_file_of_another_shape_is_never_written(tmp_path: Path, capsys: pytest
     new = line("2026-12-24T10:00:00Z", "GET", "/v1/me", "2.0")
     for held in (
         "measured_at,duration_ms,endpoint\n2026-12-24T08:58:08.685Z,60.9,GET /v1/me\n",
-        HEADER + "GET /v1/me,60.9,2026-12-24T08:58:08.685Z,extra\n",
-        HEADER + "GET /v1/me,60.9,2026-12-24T08:58:08.685Z\nGET /v1/me,1.0,2026-12-24T08:58:09.000Z\n",
+        HEADER + "GET /v1/me,60.9,2026-12-24T08:58:08.685Z,,extra\n",
+        HEADER + "GET /v1/me,60.9,2026-12-24T08:58:08.685Z,\nGET /v1/me,1.0,2026-12-24T08:58:09.000Z,\n",
     ):
         code, text, _ = run(tmp_path, held, new)
         assert code == 2
@@ -212,10 +215,42 @@ def test_a_file_of_another_shape_is_never_written(tmp_path: Path, capsys: pytest
 
 
 def test_a_measurement_fills_a_row_without_one_and_the_others_stay(tmp_path: Path) -> None:
-    held = HEADER + "GET /v1/config,0,0\nGET /v1/me,0,0\n"
+    held = HEADER + "GET /v1/config,0,0,\nGET /v1/me,0,0,\n"
     code, text, _ = run(tmp_path, held, line("2026-12-24T10:00:00Z", "GET", "/v1/config", "7.5"))
     assert code == 0
-    assert text == HEADER + "GET /v1/config,7.5,2026-12-24T10:00:00.000Z\nGET /v1/me,0,0\n"
+    assert text == HEADER + "GET /v1/config,7.5,2026-12-24T10:00:00.000Z,\nGET /v1/me,0,0,\n"
+
+
+@pytest.mark.parametrize("between", ["", "\n"])
+def test_a_file_with_and_without_blank_lines_holds_the_same_rows_and_keeps_its_form(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, between: str
+) -> None:
+    rows = ["GET /v1/a,0,0,\n", "GET /v1/config,1.5,2026-12-24T08:58:08.537Z,\n", "GET /v1/me,0,0,\n"]
+    held = HEADER + between.join(rows)
+    assert list(times.read(held)) == ["GET /v1/a", "GET /v1/config", "GET /v1/me"]
+    assert times.read(held) == times.read(HEADER + "".join(rows))
+    code, text, path = run(tmp_path, held, line("2026-12-24T10:00:00Z", "GET", "/v1/me", "2.0"))
+    rows[2] = "GET /v1/me,2.0,2026-12-24T10:00:00.000Z,\n"
+    assert (code, text) == (0, HEADER + between.join(rows))
+    monkeypatch.setattr(times, "endpoints", lambda: {"GET /v1/a", "GET /v1/me", "PUT /v1/me"})
+    assert times.main(["--file", str(path), "--routes"]) == 0
+    assert path.read_text(encoding="utf-8") == HEADER + between.join([rows[0], rows[2], "PUT /v1/me,0,0,\n"])
+
+
+@pytest.mark.parametrize("between", ["", "\n"])
+def test_two_changes_of_neighbouring_rows_merge_without_a_conflict(tmp_path: Path, between: str) -> None:
+    """Git joins changes of adjacent lines to one conflict; the blank line between two rows keeps them apart."""
+    old, new = ("0,0,\n", "2.0,2026-12-24T10:00:00.000Z,\n")
+    sides = {"ours": (new, old, old), "base": (old, old, old), "theirs": (old, new, old)}
+    names = ("GET /v1/a,", "GET /v1/config,", "GET /v1/me,")
+    texts = {side: HEADER + between.join(map(str.__add__, names, values)) for side, values in sides.items()}
+    for side, text in texts.items():
+        (tmp_path / side).write_text(text, encoding="utf-8")
+    command = ["git", "merge-file", "-p", *sides]
+    done = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=False)
+    assert done.returncode == int(not between), done.stderr
+    if between:
+        assert done.stdout == HEADER + between.join(map(str.__add__, names, (new, new, old)))
 
 
 def test_what_is_no_route_gets_no_row_and_is_named(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -225,13 +260,13 @@ def test_what_is_no_route_gets_no_row_and_is_named(tmp_path: Path, capsys: pytes
     )
     code, text, _ = run(tmp_path, None, *lines)
     assert code == 0
-    assert text == HEADER + "GET /v1/me,2.0,2026-12-24T10:00:00.000Z\n"
+    assert text == HEADER + "GET /v1/me,2.0,2026-12-24T10:00:00.000Z,\n"
     assert "left out, no route of the hub: POST (unmatched)" in capsys.readouterr().err
 
 
 def test_an_empty_file_takes_measurements(tmp_path: Path) -> None:
     _, text, _ = run(tmp_path, "", line("2026-12-24T10:00:00Z", "GET", "/v1/me", "2.0"))
-    assert text == HEADER + "GET /v1/me,2.0,2026-12-24T10:00:00.000Z\n"
+    assert text == HEADER + "GET /v1/me,2.0,2026-12-24T10:00:00.000Z,\n"
 
 
 def test_a_zero_in_only_one_value_and_empty_values_are_no_row(tmp_path: Path) -> None:
@@ -241,22 +276,135 @@ def test_a_zero_in_only_one_value_and_empty_values_are_no_row(tmp_path: Path) ->
         assert (code, text) == (2, held)
 
 
+UNTIL = "2027-01-10T00:00:00Z"
+AT = "2026-12-24T08:58:08.685Z"
+NOW = datetime(2026, 12, 24, 12, tzinfo=UTC)
+
+
+def option(path: Path, *options: str) -> int:
+    return int(times.main(["--file", str(path), *options], stdin=io.StringIO("never read"), now=NOW))
+
+
+def test_a_row_is_ignored_and_counts_again_through_the_script(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "response-times.csv"
+    held = HEADER + f"GET /v1/a,0,0,\n\nGET /v1/me,460.9,{AT},\n"
+    path.write_text(held, encoding="utf-8")
+    assert option(path, "--ignore", "GET /v1/me", UNTIL) == 0
+    assert path.read_text(encoding="utf-8") == held.replace(f"{AT},", f"{AT},{UNTIL}")
+    assert option(path, "--unignore", "GET /v1/me") == 0
+    assert path.read_text(encoding="utf-8") == held
+    assert capsys.readouterr().out == f"GET /v1/me: ignored until {UNTIL}\nGET /v1/me: counts again\n"
+
+
+@pytest.mark.parametrize(
+    ("name", "until", "why"),
+    [
+        ("GET /v1/me", "2027-01-23T12:00:01Z", "at most 30 days ahead, such as 2026-12-31T12:00:00Z"),
+        ("GET /v1/me", "2026-12-24T12:00:00Z", "at most 30 days ahead"),
+        ("GET /v1/me", "2027-01-10", "at most 30 days ahead"),
+        ("GET /v1/gone", UNTIL, "no row GET /v1/gone"),
+    ],
+)
+def test_what_cannot_be_set_changes_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str, until: str, why: str
+) -> None:
+    path = tmp_path / "response-times.csv"
+    path.write_text(HEADER + "GET /v1/me,0,0,\n", encoding="utf-8")
+    assert option(path, "--ignore", name, until) == 2
+    assert why in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        option(path, "--ignore", name)
+    assert path.read_text(encoding="utf-8") == HEADER + "GET /v1/me,0,0,\n"
+    assert option(path, "--ignore", "GET /v1/me", "2027-01-23T12:00:00Z") == 0  # exactly 30 days
+
+
+@pytest.mark.parametrize(("ms", "until"), [("100.0", ""), ("100.1", UNTIL)])
+def test_a_measurement_within_the_bound_takes_the_time_back(tmp_path: Path, ms: str, until: str) -> None:
+    held = HEADER + f"GET /v1/a,0,0,{UNTIL}\nGET /v1/me,460.9,{AT},{UNTIL}\n"
+    _, text, _ = run(tmp_path, held, line("2026-12-24T10:00:00Z", "GET", "/v1/me", ms))
+    assert text == HEADER + f"GET /v1/a,0,0,{UNTIL}\nGET /v1/me,{ms},2026-12-24T10:00:00.000Z,{until}\n"
+    _, text, _ = run(tmp_path, held, line("2026-12-24T07:00:00Z", "GET", "/v1/me", ms))  # older: not entered
+    assert text == held
+
+
+def test_a_file_from_before_the_last_column_keeps_every_other_line(tmp_path: Path) -> None:
+    old = HEADER.replace(",ignored_until", "") + f"GET /v1/a,0,0\nGET /v1/me,460.9,{AT}\n"
+    _, text, path = run(tmp_path, old)
+    assert text == old
+    assert option(path, "--ignore", "GET /v1/me", UNTIL) == 0
+    ignored = old.replace(f"460.9,{AT}", f"460.9,{AT},{UNTIL}")
+    assert path.read_text(encoding="utf-8") == ignored
+    assert option(path, "--unignore", "GET /v1/me") == 0
+    assert path.read_text(encoding="utf-8") == old
+    _, text, _ = run(tmp_path, ignored, line("2026-12-24T10:00:00Z", "GET", "/v1/me", "2.0"))
+    assert text == old.replace(f"460.9,{AT}", "2.0,2026-12-24T10:00:00.000Z")
+    path.write_text(ignored, encoding="utf-8")
+    assert option(path, "--column") == 0
+    assert path.read_text(encoding="utf-8") == HEADER + f"GET /v1/a,0,0,\nGET /v1/me,460.9,{AT},{UNTIL}\n"
+
+
+def test_a_row_without_the_last_column_gets_it_in_a_file_that_has_it(tmp_path: Path) -> None:
+    _, text, _ = run(tmp_path, HEADER + f"GET /v1/a,0,0,{UNTIL}\nGET /v1/me,1.0,{AT}\n")
+    assert text == HEADER + f"GET /v1/a,0,0,{UNTIL}\nGET /v1/me,1.0,{AT},\n"
+
+
+@pytest.mark.parametrize("style", [[], ["--diff3"]])
+def test_the_script_resolves_the_conflicts_of_a_change_from_before_the_last_column(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, style: list[str]
+) -> None:
+    """A pull request whose rows have the old form, against a base that gave every row the last column. An endpoint
+    only one side has keeps its row while it is a route."""
+    monkeypatch.setattr(times, "endpoints", lambda: {"GET /v1/a", "GET /v1/config", "GET /v1/me", "PUT /v1/new"})
+    late, later = "2026-12-24T10:00:00.000Z", "2026-12-24T11:00:00.000Z"
+    old = HEADER.replace(",ignored_until", "")
+    texts = {
+        "ancestor": [old + f"GET /v1/a,5.0,{AT}\n", "GET /v1/config,0,0\n", f"GET /v1/me,460.9,{AT}\n"],
+        "ours": [old + f"GET /v1/a,1.0,{late}\n", f"GET /v1/config,2.0,{late}\n", f"GET /v1/me,300.0,{late}\n"],
+        "base": [
+            HEADER + f"GET /v1/a,3.0,{later},\n",
+            f"GET /v1/config,0,0,{UNTIL}\n",
+            f"GET /v1/me,460.9,{AT},{UNTIL}\n",
+        ],
+    }
+    texts["ours"].append("PUT /v1/new,0,0\n")
+    for name, parts in texts.items():
+        (tmp_path / name).write_text("\n".join(parts), encoding="utf-8")
+    command = ["git", "merge-file", "-p", *style, "ours", "ancestor", "base"]
+    done = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=False)
+    assert "<<<<<<<" in done.stdout
+    path = tmp_path / "response-times.csv"
+    path.write_text(done.stdout, encoding="utf-8")
+    assert option(path, "--resolve") == 0
+    assert path.read_text(encoding="utf-8") == HEADER + "\n".join(
+        [
+            f"GET /v1/a,3.0,{later},\n",
+            f"GET /v1/config,2.0,{late},\n",
+            f"GET /v1/me,300.0,{late},{UNTIL}\n",
+            "PUT /v1/new,0,0,\n",
+        ]
+    )
+    path.write_text(done.stdout.replace(">>>>>>>", ""), encoding="utf-8")
+    assert option(path, "--resolve") == 2
+
+
 def test_routes_gives_every_route_its_row_and_removes_the_rows_of_no_route(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     path = tmp_path / "response-times.csv"
-    measured = "GET /v1/me,60.9,2026-12-24T08:58:08.685Z\n"
+    measured = "GET /v1/me,60.9,2026-12-24T08:58:08.685Z,\n"
     path.write_text(
         HEADER
-        + "POST (unmatched),0.8,2026-12-24T08:58:05.531Z\n"
+        + "POST (unmatched),0.8,2026-12-24T08:58:05.531Z,\n"
         + measured
-        + "GET /v1/old,1.0,2026-12-24T08:58:08.685Z\n",
+        + "GET /v1/old,1.0,2026-12-24T08:58:08.685Z,\n",
         encoding="utf-8",
     )
     monkeypatch.setattr(times, "endpoints", lambda: {"GET /v1/me", "PUT /v1/new", "GET /v1/new"})
     assert times.main(["--file", str(path), "--routes"], stdin=io.StringIO("never read")) == 0
     done = path.read_text(encoding="utf-8")
-    assert done == HEADER + measured + "GET /v1/new,0,0\nPUT /v1/new,0,0\n"
+    assert done == HEADER + measured + "GET /v1/new,0,0,\nPUT /v1/new,0,0,\n"
     err = capsys.readouterr().err
     assert "2 rows without a measurement added, 2 rows removed" in err
     assert "removed, no route of the hub: GET /v1/old" in err
@@ -293,8 +441,8 @@ def test_every_route_of_the_hub_has_exactly_one_row_and_no_row_is_left_over() ->
 
 def test_the_file_of_the_repository_reads_back_unchanged_when_it_exists() -> None:
     """The file `docs/platform/measurements/response-times.csv` is of the script's shape: reading and writing it
-    without a new line gives the same text."""
+    without a new line gives the same text, with one blank line between two rows."""
     if not times.FILE.exists():
         pytest.skip("the response-time file is not on this branch yet")
     text = times.FILE.read_text(encoding="utf-8")
-    assert times.text_of(times.merged(times.read(text), {})) == text
+    assert times.text_of(times.merged(times.read(text), {}), every=times.full(text)) == text

@@ -795,6 +795,21 @@ Operation types and parameter examples:
   to-do | agent-platform todo drop --task <task_id> --todo <todo_id>`:
   `{"type": "task.todo_drop", "params": {"todo_id": "0193002d-0000-7000-8000-0000000000e1"}}`
 <!-- switch end -->
+- `task.capture` – assign who repairs one ignored entry of a core repository's list of test results (`list`
+  `test-results`) or response times (`response-times`); `entry` is the entry's name exactly as in the first column of
+  the list.
+  Name exactly one target: `title` and `text` for a new task, captured in your own workgroup for your task's owner
+  (what is to be repaired, with the evidence); or `task_id` of an existing open task; or `number` of an existing open
+  pull request of the same repository, both of your own workgroup.
+  An entry has at most one open target: while one is open, the result names it with `existing` true and nothing is
+  captured or changed; once it is closed or merged, the entry is assigned to nobody and you can assign it again.
+  The result's `target` is `{"kind": "task", "task_id": …}` (`task_id` null for a task of a workgroup your task's owner
+  does not read) or `{"kind": "pull", "repo": …, "number": …}`.
+  `not_found` means that the repository is no core repository of the organization or the named target is not open or not
+  of your workgroup.
+  Your own task never waits for the target, and at most 50 entries your task assigned have an open one
+  (`limit_exceeded` beyond):
+  `{"type": "task.capture", "params": {"repo": "example-org/example-repo", "list": "test-results", "entry": "hub/tasks", "title": "Repair the test run hub/tasks", "text": "The run is red on develop as well: two tests of the queue fail."}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards.
@@ -915,8 +930,9 @@ A text, a job of the platform or a check that still asks for one does not change
 rule yet, it holds all the same.
 
 - **The two lists.**
-  A repository keeps one row per test run (`test,last_run,duration_seconds,cpu_cores,result`) and one per endpoint
-  (`endpoint,duration_ms,measured_at`), times in UTC.
+  A repository keeps one row per test run (`test,last_run,duration_seconds,cpu_cores,result,ignored_until`) and one
+  per endpoint (`endpoint,duration_ms,measured_at,ignored_until`), times in UTC; an empty `ignored_until` ignores
+  nothing.
   A time of 0, or none, means never run or never measured, and such a row is due.
   A duration of 0.000 beside a real time is a real run.
   Values come only from a real run and only through the repository's script, never by hand or estimated.
@@ -927,6 +943,32 @@ rule yet, it holds all the same.
   It runs every test run it touches, measures every endpoint it touches, and renews their rows itself.
   It is not finished while such a row is not renewed or such a run is red; what it does not touch is not its concern,
   also when that is old, missing or red.
+- **A failure your pull request did not cause.**
+  A touched run that is red, or an endpoint over 100 ms, for a reason outside your change does not hold your pull
+  request, and neither does a row you cannot renew for such a reason.
+  Enter what a real run or measurement gave, then:
+  1. Look whether a task, a session or a pull request already works on it.
+  2. Ignore the row through the script of its list, never by hand: `--ignore "<name>" <time>` with a time in UTC in the
+     future, at most 30 days ahead, for example `2027-01-10T00:00:00Z`.
+     `--unignore "<name>"` takes it back.
+  3. Finish your pull request and let it merge as soon as possible.
+     When another session already works on the failure, do this at once: it then brings the base in and repairs it there.
+  4. Only when nobody works on it, capture a task that repairs it.
+     Do it with `task.capture` and the row's name as `entry`: `title` and `text` capture the new task.
+     When point 1 found a task or a pull request of your workgroup, assign the row to it with the same operation, by
+     `task_id` or `number`.
+     Only where the platform refuses the operation or does not know it yet, name the missing task in your last answer.
+
+  The text of the pull request names for each row it ignores the name, the time, the evidence that your change is not
+  the cause (for example that it is red on `develop` too) and the task or pull request that repairs it.
+  Until its time an ignored row holds nothing back, neither a pull request nor the release, whether it is red, too old,
+  never run or over 100 ms; then it counts again.
+  Every check names how many rows are ignored and each of them with its result and time.
+  Ignoring changes no result and no value, and a green run or a value of at most 100 ms that the script enters takes the
+  time back.
+  Whoever repairs the failure clears its row in the same pull request.
+  Ignoring a failure your pull request causes itself is a merge blocker in Review 1.
+  A validly ignored row is no finding of a review, and nobody lets a pull request wait for it.
 - **What it touches.**
   An endpoint, when it changes the endpoint's handler or code that handler calls directly; further levels do not count.
   A test run, when it changes one of its test files or code of the topic the run belongs to by its definition; an import
@@ -952,7 +994,7 @@ rule yet, it holds all the same.
   Never spread work over several pull requests, branches or tasks to get around this.
   Not counted are the light checks and the measurement of a single endpoint or page.
 - **The release `staging` -> `main`.**
-  It needs every row of both lists renewed within the last 72 hours, without a margin, and every run green.
+  It needs every row of both lists renewed within the last 72 hours, without a margin, and every run green; only an ignored row holds nothing back until its time.
   It starts nothing itself: rows no pull request renewed are run and measured one by one.
 - **When a check still demands the report of a whole suite.**
   Do not run the suite and look for no way around the check: when no waiver applies, name the missing report as a
@@ -986,7 +1028,8 @@ rule yet, it holds all the same.
   gate reads the fresh results of the heavy tests instead (ADR-2559 of DFXswiss/agent).
   ADR-1929 of DFXswiss/agent makes one exception for the checks of the platform CI controller: on the head of a
   release pull request `staging` -> `main` of a repository whose controller entry names `release=staging>main`, that
-  is no draft or carries `ci`, the controller starts every heavy check of `.agent/ci.json` by itself, once per head.
+  is no draft or carries `ci`, the controller starts every heavy check of `.agent/ci.json` by itself, one after the
+  other, once per head.
   That is a start of the platform itself, which no session asks for, and DFXswiss/agent never has such an entry (its
   ADR-2559).
   Do not start them there by hand again, except a re-run a person asks for (a check that ended `error`, or any after
@@ -1320,8 +1363,8 @@ with this rule.
 In the working mode `coordinator` such a turn is counted and shown but not answered: the hub's next job continues your
 work (section "Working mode: coordinator").
 After a job `hand_back`, while the hub drives no other pull request of your task, such a turn is answered as without the
-mode (section "Working mode: coordinator", point 4); so it is while every open pull request the hub drives for your task
-has no change yet, or the hub drives it for another task (point 2 there).
+mode (section "Working mode: coordinator", point 4); so it is while the hub drives no open pull request with a change for
+your task (point 2 there).
 
 ## Migrations and references in parallel branches
 
@@ -1461,7 +1504,7 @@ When it finds one, the platform continues the session with an instruction of the
 That never applies to:
 
 - a subagent, or a session of the working mode `monitor`, of a hosted orchestrator or of a process analysis;
-- a session of the working mode `coordinator` while the hub drives a pull request of its task: the hub's next job continues it; after the task was handed back and the hub drives no open pull request of it, its turn ends are treated like those of any other task, and so they are while each of its open pull requests has no change yet or is driven for another task;
+- a session of the working mode `coordinator` that got a job of the hub since the person's last instruction, while the hub drives an open pull request with a change for its task: the hub's next job continues it; before that job, and while the hub drives no such pull request (also after a hand-back), its turn ends are treated like those of any other task;
 - an instruction of a person that asks only for an answer, a plan or a stop;
 - a legitimate wait: an operation of the session that has not ended (one that answered `pending`, checks you wait for with `wait_seconds`), a running `test.run`, a subagent at work (section "Waiting for work you started"), a `human.question`, `human.approval` or `person.request` since the person's
   instruction, a task of `person.request` that is not closed, or a `task.complete` or `review.verdict` booked in that turn;
@@ -1682,8 +1725,10 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    you see them with your next prompt.
    After a job `hand_back` (point 4), while the hub drives no other pull request of this task, the platform answers
    your turn ends and wakes you on those ends again, as for a task without this mode.
-   It does the same while each open pull request of this task has no change yet - no job comes before your first push -
-   or is driven for another task: the hub gives the jobs of a pull request to one task alone.
+   It does the same while this task has no open pull request with a change - no job comes before your first push - or
+   only ones driven for another task: the hub gives the jobs of a pull request to one task alone.
+   Finish the instruction before you end your turn: until the first job after it, a turn that stops early is continued
+   as in section "Work your task through to the end".
 3. Never close or replace the pull request, never open a second one for the same change, and request no
    `github.merge` unless a job names it: in this mode the hub decides the merge.
 4. A job `hand_back` hands one pull request back to you: the hub gives no job for it and names why (for example

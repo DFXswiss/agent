@@ -59,6 +59,8 @@ PLACES: Mapping[str, str] = {
     # the pull request itself
     "closed": "open",
     "not_open": "open",
+    "waits_for": "no_person_wait",
+    "earlier_open": "earlier_done",
     "draft": "no_draft",
     "draft_hold": "no_hold",
     "fork": "own_branch",
@@ -140,6 +142,16 @@ PLACES: Mapping[str, str] = {
     "review_unreachable": "last_attempt",
     "review_facts_missing": "last_attempt",
     "review_unanswered": "last_attempt",
+    # why a release was refused beside open checks (ADR-1821 section 12): each names the reason of a rule that fails,
+    # so its place is the entry of that rule - the checks an exception was for, or GitHub's word on the merge
+    "exception_mismatch": "all_checks",
+    "exception_not_admin": "all_checks",
+    "github_rules_unread": "all_checks",
+    "github_requires_checks": "all_checks",
+    "github_unclear": "no_conflict",
+    "github_blocked": "no_conflict",
+    "github_behind": "no_conflict",
+    "review_missing": "no_conflict",
 }
 """The entry (`Node.kind`) of every code that can hold a merge (module docstring)."""
 ATTEMPT_REASONS = frozenset(
@@ -168,6 +180,9 @@ RULE_REASON = "rule_"
 """The prefix of the reason that names a protection rule the hub does not know (`automerge.release_hold.RULE`)."""
 WAIT_REASONS = frozenset({"github_approval_pending"})
 """The reasons a queued merge request waits for that no other entry says."""
+RELEASE_WAIT_REASONS = frozenset({"facts_pending"})
+"""The reasons only a queued release waits for that no other entry says: `fresh_facts` is of the facts of the head,
+never of those of the release itself (ADR-1821 section 5)."""
 GROUPS = frozenset(
     {
         "ready",
@@ -402,6 +417,7 @@ FOUND: frozenset[str] = frozenset(
         *(f"driver_job_{job}" for job in DRIVER_JOBS), *(f"driver_waits_{reason}" for reason in DRIVER_WAITS),
         "unread", "part", "more", "checks_part",
         "open", "closed", "no_draft", "draft", "not_held", "held",
+        "waits_for_nobody", "waits_for_person", "none_earlier", "earlier_open",
         "own_branch", "fork", "base_allowed", "base_not_allowed", "no_release", "release", "on_path", "off_path",
         "head_allowed", "head_not_allowed",
         "no_conflict", "conflict", "conflict_unjudged", "method_merge", "method_squash", "no_method",
@@ -507,6 +523,8 @@ class Tree:
         found = [self.rule("closed", "open", "closed", link=PULL), self.rule("draft", "no_draft", "draft", link=PULL)]
         if self.stage == FEATURE:
             found.append(self.rule("draft_hold", "not_held", "held", link=PULL))
+            found.append(self.rule("waits_for", "waits_for_nobody", "waits_for_person", link=PULL))
+            found.append(self.rule("earlier_open", "none_earlier", "earlier_open", link=PULL))
         return group("ready", found)
 
     def target(self) -> Node:
@@ -864,7 +882,8 @@ class Tree:
             named = reason is not None and (reason in ATTEMPT_REASONS or reason.startswith(RULE_REASON))
             if attempt.state in ("refused", "failed", "cancelled") and reason is not None and named:
                 return Node("last_attempt", OPEN, "attempt_failed", values={"reason": reason}, read_at=attempt.at)
-            if attempt.state == "queued" and reason in WAIT_REASONS:
+            waits = WAIT_REASONS | (RELEASE_WAIT_REASONS if attempt.origin == "release" else frozenset())
+            if attempt.state == "queued" and reason in waits:
                 return Node("last_attempt", RUNNING, "attempt_waits", values={"reason": reason}, read_at=attempt.at)
         return Node("last_attempt", MET, "no_failed_attempt", read_at=self.source.now)
 

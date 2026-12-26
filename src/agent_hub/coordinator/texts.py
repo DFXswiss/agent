@@ -47,6 +47,14 @@ under the rights profile `review`, which writes nothing on GitHub, so the subage
 session posts it (`REVIEW2_ANSWER`, `REVIEW2_LOOP`; for Review 1 the amendment of 2026-12-23 of ADR-1417 section 6:
 in the evidence run of #2149 the job told the subagent to post, which its profile refused). A Review 2 outside the
 policy keeps the job before it: its subagent posts its own comment (`REVIEW2_POSTING`, `REVIEW_LOOP`)."""
+IGNORED_ROWS = (
+    " A row of the list of test runs or of response times whose `ignored_until` lies ahead, at most 30 days, is no"
+    " finding and holds nothing, whatever it says; only a failure this pull request causes itself and ignores is a"
+    " merge blocker, with the harm regression. That the pull request's text does not name an ignored row's evidence or"
+    " who repairs it is a to-do."
+)
+"""How a review reads an ignored row (ADR-2777; the rule: images/harness/RULES.md, "What a pull request tests and
+measures"); a part of `CLASSES_PROMPT`."""
 CLASSES_PROMPT = (
     ' Finding classes (REVIEW.md, "Three classes of finding"): first read the task\'s to-do list with task.todo_list;'
     " what stands there as open is known and is not reported again. Check every to-do the pull request claims as done;"
@@ -55,7 +63,9 @@ CLASSES_PROMPT = (
     " what the task still needs, a missing test among it; hint for neither. Where you cannot decide between"
     " merge_blocker and task_todo, the harms security, data and money make it a merge blocker and every other case a"
     " to-do. A defect from before this pull request that it neither touches nor worsens is reported once, as a task"
-    " of its own, and is no finding. Here a defect is a merge blocker: to-dos and hints never hold the comment. Record"
+    " of its own, and is no finding."
+    + IGNORED_ROWS
+    + " Here a defect is a merge blocker: to-dos and hints never hold the comment. Record"
     " the result as the review record of this run, with the class of every finding and the harm of every merge"
     " blocker. In the machine block of a Review 2 comment, `merge_blockers` (the count of merge blockers, equal to"
     " `defects`) takes the place of `blocks_merge`, which the block no longer names."
@@ -318,7 +328,9 @@ BASE_STEP = (
     "1b. Before you change anything, compare with the base branch: read its checks with github.get_checks (ref the"
     " base branch). When the same check is red there too, the failure is not this change's: fix nothing of it here;"
     " wait once for the base's checks with github.get_checks and wait_seconds 1800, and when they are green then, go"
-    " on as below; when the base stays red, say so and end your turn. When that check is green on the base now (the"
+    " on as below; when the base stays red, say so and end your turn. A run or an endpoint of the two lists is never"
+    " waited for: ignore its row through the script of the list as your rules say, name it in the pull request's text"
+    " and push. When that check is green on the base now (the"
     " base was red at this head's merge base and is green now), bring the base in with github.merge_base, commit with"
     " merge: true and push, so the checks run on the new head; fix in the change only a failure that remains."
 )
@@ -501,8 +513,9 @@ QUICK_STEPS = (
     " Markdown files needs none of them.",
     "2. Wait inside your turn until every run ended, and name each run and its result in your answer.",
     "3. When a check is red, compare it with the base branch: a failure the base has too is not this change's; name it"
-    " and leave it. Fix every other one, then commit and push all fixes in one push: the hub starts again with the new"
-    " head. When all are green, push nothing.",
+    " and leave it; a run or an endpoint of the two lists that fails so is ignored through the script of its list, as"
+    " your rules say, and holds nothing. Fix every other one, then commit and push all fixes in one push: the hub"
+    " starts again with the new head. When all are green, push nothing.",
     "4. Start no review and no light check: the hub orders both.",
 )
 """The job `quick_checks` (ADR-1417 addendum "The hub leads every pull request"): the results of the runs are sealed for

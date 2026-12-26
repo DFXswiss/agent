@@ -1,10 +1,10 @@
 # Stage 3 of the test and review protocol (docs/a38.md, "Test and review protocol"; ADR-1065, with the owner's
 # decision of 2026-12-14): the release gate of the release pull request staging -> main. Before every merge into main
-# the exact head of that pull request has a green run of each light check, a fresh pass of every heavy test in its
+# the exact head of that pull request has a green run of each light check, a fresh pass of every heavy test run in its
 # docs/platform/test-results.csv (ADR-2559), a release review record and a Cloudflare security review record. This
 # workflow judges that and shows it on the head as ONE commit status, `release gate` (concise Checks, user request on
 # DFXswiss/agent#1560): its description says how many of the items passed and which are open or failed, and its link
-# opens the judging run, whose job summary lists every item - each light check, the results of the heavy tests, each
+# opens the judging run, whose job summary lists every item - each light check, the heavy results, each
 # record - with its state, its detail and its deciding run, job log or comment, and every job that did not pass with a
 # link to its log. The ruleset of main in docs/platform/runbooks/ci-rules/main.json requires the status `release gate`
 # from the source GitHub Actions; once an administrator applied it, that status holds the merge (owner's choice "c" of
@@ -22,11 +22,17 @@
 # waiting or in progress is `pending` ("running (attempt N)"), a newest run that succeeded with every job of its
 # latest attempt succeeded is `success`, anything else (failure, cancelled, timed out, skipped, a job that did not
 # succeed) is `failure` ("failed: <conclusion>; start a new run by hand"). The item `heavy results` is `success` when
-# every heavy test has a fresh pass at the moment of judging, `failure` with the counts
-# and the first tests when one failed, is missing, is too old, was skipped or lies in the future, and `pending` when
-# the head could not be read. A record kind without any entry is `pending` ("not recorded yet"), one that passes the
-# record rule below is `success`, a `fail` or a blocked entry is `failure` with its fixed reason. The overall `release
-# gate` is `success` only when every item (the light checks and the head included) is `success`, `failure` when any
+# every heavy test run of tests/platform/heavy-suites.json has a fresh pass at the moment of judging, `failure` with the
+# counts and the first runs when one failed, never ran, has no row, is too old or lies in the future, or when a test
+# belongs to no run, and `pending` when
+# the head could not be read. The item `response times` is judged the same way for the measurement of every endpoint of
+# the hub (scripts/response_times_check.py, docs/platform/measurements/response-times.csv); a duration over 100 ms is
+# named there and does not decide. A row of either list that is ignored until a time ahead (ADR-2777) holds neither item
+# back; both count and name these rows, and a green status ends when the first one counts again.
+# A record kind without any entry is `pending` ("not recorded yet"), one that passes
+# the record rule below is `success`, a `fail` or a blocked entry is `failure` with its fixed reason. The overall
+# `release gate` is `success` only when every item (the light checks and the head included) is `success`, `failure`
+# when any
 # item is `failure`, else `pending` ("N of M passed; waiting for: ..."): a review record not posted yet, like a light
 # check still running, is `pending`, never `failure`.
 #
@@ -53,13 +59,15 @@
 # forgeable by a workflow a branch adds, as above.
 #
 # It starts nothing, and no other workflow, no schedule and no controller starts a heavy suite either (ADR-2559). The
-# gate only reads docs/platform/test-results.csv, at exactly the head, so no heavy suite runs on a staging head; what
-# the release needs of that file says "What a pull request tests and measures":
+# gate only reads docs/platform/test-results.csv and docs/platform/measurements/response-times.csv, at exactly the
+# head, so no heavy suite runs on a staging head; what the release needs of them says "What a pull request tests and
+# measures":
 # https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures
 # The
 # item `heavy results` comes from scripts/heavy_results_check.py `--commit <head>`, which fetches the files of the head
-# as data and runs nothing of them, and which finds each heavy test in the source of the head, so a test without a
-# result holds the release. The script itself is checked out from the commit of this workflow file
+# as data and runs nothing of them, and which finds each heavy test in the source of the head, so a run without a
+# fresh pass and a test that belongs to no run hold the release. The script itself is checked out from the commit of
+# this workflow file
 # (`github.workflow_sha`), whichever head it judges; the end of this paragraph says which commit that is. The first
 # judgement after a result got too old (`max_age_hours` of tests/platform/heavy-suites.json) turns a green status to
 # `failure`, on every event listed below. Residual: between two of these events nothing ends a green status, and GitHub
@@ -105,9 +113,10 @@
 # A run that breaks anywhere - an API error, a wait longer than ORDER_WAIT_SECONDS for an older run, or a judgement
 # that is not done JUDGE_SECONDS after the start of the script - sets the overall status of every open release pull
 # request it can read to pending before it ends red (fail closed), so an older run it superseded never leaves an older
-# `success` standing. JUDGE_SECONDS bounds the heavy results check and every call of GitHub together: what hangs then is
-# ended, and nothing more is judged. A run that broke has CLOSING_SECONDS more for that `pending`, whose text names the
-# time limit when it ran out. Both end before the limit of the job, because a run the job limit kills posts nothing.
+# `success` standing. JUDGE_SECONDS bounds the checks of the two lists and every call of GitHub together: what hangs
+# then is ended, and nothing more is judged. A run that broke has CLOSING_SECONDS more for that `pending`, whose text
+# names the time limit when it ran out. Both end before the limit of the job, because a run the job limit kills posts
+# nothing.
 # Residual: when GitHub also does not answer in the closing time, that run posts nothing and only ends red, and a run
 # GitHub kills or never starts posts nothing either; an older `success` then stands until the next judgement. The end
 # of a green `heavy results check` shares this time and can be missed the same way.
@@ -122,10 +131,11 @@
 # compared with the newest status of the context on the head; the link of an item is its deciding run, its comment or
 # the workflow's page, so a newer run that now decides is posted even with the same text; the overall status links
 # this evaluation's own run with a fragment `#gate-<digest>` of every item's state, detail and link, and only that
-# fragment is compared, so a change of any detail - the counts of the heavy tests, a newer deciding run - moves the
+# fragment is compared, so a change of any detail - the counts of the heavy runs, a newer deciding run - moves the
 # link to the run whose summary shows it, while another evaluation of the same state posts nothing), so no run
 # re-posts an unchanged status; the texts of statuses and summary are built from fixed words, workflow and job names,
-# conclusions, attempt numbers, counts, times, the names of heavy tests in the head and comment IDs only, never from a
+# conclusions, attempt numbers, counts, times, the names of heavy runs and tests in the head and comment IDs only,
+# never from a
 # comment, a title or a branch name. A judging run that breaks sets the overall `release gate` to `pending` ("could
 # not judge this head", or "not judged: the time limit ..."), which blocks the merge (fail closed). The status belongs
 # to the commit, so a newer head starts without one: a missing required status blocks the merge as well.
@@ -201,11 +211,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: ${{ github.event_name == 'pull_request' && 1 || 3 }}
     steps:
-      # the heavy results check, of the commit of this workflow file, whichever head it judges
+      # the checks of the two lists, of the commit of this workflow file, whichever head they judge
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
-          sparse-checkout: scripts
+          sparse-checkout: |
+            /scripts/
+            /tests/platform/hub_call_inventory.py
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Judge the release pull request and post the release gate statuses
         shell: python3 -I {0}
@@ -217,10 +230,11 @@ jobs:
           REF: ${{ github.ref }}
           # Bound the wait for older judgments. An undecided head stays pending for the next event.
           ORDER_WAIT_SECONDS: ${{ github.event_name == 'pull_request' && 15 || 120 }}
-          # The judgement has to end so many seconds after the start of the script, the wait above, the heavy results
-          # check and every call of GitHub included. What is left up to the job's limit is for the job's setup before
-          # it and, after a judgement that broke, for the `pending` it posts (CLOSING_SECONDS). Measured on
-          # 2026-12-24 on a machine with one core: the check takes 16 to 18 s per head, half of it the fetch.
+          # The judgement has to end so many seconds after the start of the script, the wait above, the checks of
+          # both lists and every call of GitHub included. What is left up to the job's limit is for the job's setup
+          # before it and, after a judgement that broke, for the `pending` it posts (CLOSING_SECONDS). Measured on
+          # 2026-12-24 on a machine with one core: the heavy results check takes 16 to 18 s per head, half of
+          # it the fetch, the response times check 1 to 2 s.
           JUDGE_SECONDS: ${{ github.event_name == 'pull_request' && 40 || 150 }}
           POLL_SECONDS: "3"
           RETRY_SECONDS: "1"
@@ -244,6 +258,12 @@ jobs:
           LIGHT = {"platform-static.yml": "platform-static", "platform-pr-check.yml": "platform-pr-check"}
           HEAVY = "heavy results"
           HEAVY_KIND = "results of the heavy tests"
+          RESPONSE = "response times"
+          RESPONSE_KIND = "measurements of the endpoints"
+          LISTS = (
+              (HEAVY, HEAVY_KIND, "heavy_results_check.py", "docs/platform/test-results.csv"),
+              (RESPONSE, RESPONSE_KIND, "response_times_check.py", "docs/platform/measurements/response-times.csv"),
+          )
           # the status a person's run of platform-heavy-results-check.yml posts on the head of the release pull request
           # develop -> staging, with the time in its description until which it holds; this gate only ends it
           STAGING_CONTEXT = "heavy results check"
@@ -588,42 +608,48 @@ jobs:
               return item(name, None, "success", f"passed (attempt {attempt})", url)
 
 
-          def heavy_item(repo, head):
-              """The item of the heavy tests: the results in docs/platform/test-results.csv of exactly this head. The
-              check comes from the commit of this workflow file and reads the head as data; it starts no test. A head
-              that could not be read is pending, which holds the merge as well, and is read again on the next event.
+          def list_item(repo, head, name, kind, script, path):
+              """The item of one of the two lists, the file `path` of exactly this head: the results of the heavy tests
+              or the response times. The check `script` comes from the commit of this workflow file and reads the head
+              as data; it starts no test and measures nothing. A head that could not be read is pending, which holds
+              the merge as well, and is read again on the next event.
               A check that is not done in time breaks the run, which then posts `pending` before its job is killed."""
               server = os.environ.get("SERVER", "https://github.com")
-              url = f"{server}/{repo}/blob/{head}/docs/platform/test-results.csv"
+              url = f"{server}/{repo}/blob/{head}/{path}"
               with tempfile.TemporaryDirectory() as directory:
                   answer = os.path.join(directory, "verdict.json")
                   command = [
-                      sys.executable, "-I", os.path.join(os.environ["SCRIPTS"], "heavy_results_check.py"),
+                      sys.executable, "-I", os.path.join(os.environ["SCRIPTS"], script),
                       "--commit", head, "--url", f"{server}/{repo}.git", "--json", answer,
                   ]
                   done = subprocess.run(command, check=False, capture_output=True, text=True, timeout=left(command))
                   if done.returncode not in (0, 1, 2) or not os.path.exists(answer):
-                      raise RuntimeError(f"the heavy results check broke: {done.stderr[-2000:]}")
+                      raise RuntimeError(f"the {name} check broke: {done.stderr[-2000:]}")
                   with open(answer, encoding="utf-8") as file:
                       verdict = json.load(file)
               passed = done.returncode == 0 and verdict["verdict"] == "passed" and outdated(verdict["message"]) is False
               if verdict["verdict"] != "error" and not passed:
                   summarize(done.stdout)
               state = "success" if passed else "pending" if verdict["verdict"] == "error" else "failure"
-              return item(HEAVY, None, state, verdict["message"], url, HEAVY_KIND)
+              return item(name, None, state, verdict["message"], url, kind)
 
 
-          def outdated(text):
-              """Whether the time a green text of the heavy results check names, the end of the limit, is reached;
-              None for a text without such a time or with one no calendar has, which never counts as ahead."""
+          def end_of(text):
+              """The time a green text of a list's check names, the end of the limit; None for a text without a time."""
               found = VALID_UNTIL.search(text)
               if found is None:
                   return None
               try:
-                  end = datetime.strptime(found[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+                  return datetime.strptime(found[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
               except ValueError:
                   return None
-              return datetime.now(timezone.utc) >= end
+
+
+          def outdated(text):
+              """Whether the time a green text names is reached; None for a text without such a time or with one no
+              calendar has, which never counts as ahead."""
+              end = end_of(text)
+              return None if end is None else datetime.now(timezone.utc) >= end
 
 
           def expire(repo):
@@ -721,8 +747,9 @@ jobs:
                   passed = len(items) - len(waiting)
                   text = f"{passed} of {len(items)} passed; waiting for: " + ", ".join(waiting)
                   return item(CONTEXT, CONTEXT, "pending", text, url, "")
-              heavy_text = next(entry["description"] for entry in items if entry["name"] == HEAVY)
-              return item(CONTEXT, CONTEXT, "success", f"both records passed; {heavy_text}", url, "")
+              # the list whose time ends first says until when the head may be merged
+              first = min((entry["description"] for entry in items if entry["name"] in (HEAVY, RESPONSE)), key=end_of)
+              return item(CONTEXT, CONTEXT, "success", f"both records passed; {first}", url, "")
 
 
           def judge(repo, pull, allowed):
@@ -730,7 +757,7 @@ jobs:
               head = pull["head"]["sha"]
               cache = {}
               items = [suite_item(repo, workflow, name, head, cache) for workflow, name in LIGHT.items()]
-              items.append(heavy_item(repo, head))
+              items += [list_item(repo, head, *entry) for entry in LISTS]
               items += record_items(repo, pull, allowed)
               verdict = overall(repo, pull, items)
               for entry in [*items, verdict]:

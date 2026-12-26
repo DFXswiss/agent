@@ -13,7 +13,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -26,9 +25,6 @@ from tests.platform import dispatch_status as ds
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 NAME = "heavy-results.yml"
-MOST_JOBS = 12
-"""The most hosted jobs one run of `heavy-results.yml` takes at the same time; the organization has 20 for all of its
-repositories, and the light checks need the others. The one place of the number besides the texts that state it."""
 CALLED = {
     "platform-runner": "platform-runner.yml",
     "test": "test.yml",
@@ -151,75 +147,6 @@ def test_the_job_enter_hands_over_the_file_and_the_first_line_of_the_verdict(tmp
     assert done.returncode == 0, done.stderr
     entered = {path.name: path.read_text(encoding="utf-8") for path in (tmp_path / "entered").iterdir()}
     assert entered == {"test-results.csv": f"{HEADER}\n", "verdict.txt": f"{MESSAGE}\n"}
-
-
-def most_jobs(name: str) -> int:
-    """The most jobs of the workflow file `name` on hosted runners at the same time: the largest sum over jobs of which
-    none waits for another one. A matrix counts with its `max-parallel`, a call with the most jobs of its workflow."""
-    jobs = load(name)["jobs"]
-    size: dict[str, int] = {}
-    for job_name, job in jobs.items():
-        limit = 1
-        if "strategy" in job:
-            limit = job["strategy"].get("max-parallel", 0)
-            # GitHub takes an absent limit, and a 0, as none
-            assert isinstance(limit, int), (name, job_name)
-            assert limit > 0, f"{name}/{job_name}: a matrix without max-parallel"
-        uses = job.get("uses")
-        size[job_name] = limit * (most_jobs(uses.removeprefix("./.github/workflows/")) if uses else 1)
-
-    def before(job_name: str) -> set[str]:
-        needs = jobs[job_name].get("needs") or []
-        direct = {needs} if isinstance(needs, str) else set(needs)
-        return direct.union(*(before(one) for one in direct))
-
-    earlier = {job_name: before(job_name) for job_name in jobs}
-
-    def largest(left: list[str]) -> int:
-        if not left:
-            return 0
-        first, *others = left
-        beside = [one for one in others if one not in earlier[first] and first not in earlier[one]]
-        return max(size[first] + largest(beside), largest(others))
-
-    return largest(list(jobs))
-
-
-def test_a_run_leaves_hosted_jobs_for_the_light_checks() -> None:
-    """GitHub has no shared number for the limits of several matrices, so this computes what they add up to."""
-    alone = {name: most_jobs(name) for name in SUITES}
-    assert alone == {
-        "platform-runner.yml": 11,
-        "test.yml": 5,
-        "platform-web.yml": 3,
-        "platform-web-e2e.yml": 11,
-        "platform-hub-volume.yml": 1,
-        "platform-guest-linux.yml": 2,
-    }
-    assert most_jobs(NAME) == MOST_JOBS
-    comment = (WORKFLOWS / NAME).read_text(encoding="utf-8").partition("\nname: ")[0].replace("\n# ", " ")
-    assert f"At most {MOST_JOBS} hosted jobs of one run go at the same time" in comment
-    for name, count in alone.items():
-        assert re.search(rf"{name.removesuffix('.yml')}(?: alone)? \(?{count}\b", comment), name
-
-
-def test_the_most_jobs_are_counted_along_the_needs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sys.modules[__name__], "WORKFLOWS", tmp_path)
-    matrix = {"max-parallel": 3, "matrix": {"part": "${{ fromJSON(needs.plan.outputs.parts) }}"}}
-    inner: dict[str, Any] = {"plan": {}, "parts": {"needs": "plan", "strategy": matrix}, "end": {"needs": ["parts"]}}
-    outer = {
-        "first": {"uses": "./.github/workflows/inner.yml"},
-        "second": {},
-        "third": {"needs": ["second"], "strategy": {"max-parallel": 2}},
-        "last": {"needs": ["first", "third"], "strategy": {"max-parallel": 4}},
-    }
-    (tmp_path / "inner.yml").write_text(json.dumps({"jobs": inner}), encoding="utf-8")
-    (tmp_path / "outer.yml").write_text(json.dumps({"jobs": outer}), encoding="utf-8")
-    assert (most_jobs("inner.yml"), most_jobs("outer.yml")) == (3, 5)
-    del matrix["max-parallel"]
-    (tmp_path / "inner.yml").write_text(json.dumps({"jobs": inner}), encoding="utf-8")
-    with pytest.raises(AssertionError, match=r"inner\.yml/parts: a matrix without max-parallel"):
-        most_jobs("outer.yml")
 
 
 def test_the_called_suites_are_the_ones_of_the_definition() -> None:
@@ -692,7 +619,7 @@ COLUMNS = "line 3 has not the 5 columns of the header"
         ),
         *(
             (f"{HEADER}\n{ROW}\n{row}\n".encode(), COLUMNS)
-            for row in ("", "a,,,", "a,,,,,", '"a"b,,,,', '"a,,,,', '"a\nb",,,,')
+            for row in ("a,,,", "a,,,,,", '"a"b,,,,', '"a,,,,', '"a\nb",,,,')
         ),
     ],
 )
@@ -725,7 +652,8 @@ def test_a_blob_id_of_another_form_is_refused(tmp_path: Path, blob: str) -> None
 
 def test_the_check_takes_the_file_of_the_repository_and_any_other_columns(tmp_path: Path) -> None:
     """The check knows the shape of a table and no name or form of a column, so a change of the rows needs none here."""
-    quoted = '"web/a.test.ts > ""é"", \U0001f600",,,,\n'
+    commas = "," * (ROOT / RESULTS).read_text(encoding="utf-8").splitlines()[0].count(",")
+    quoted = f'"web/a.test.ts > ""é"", \U0001f600"{commas}\n'
     contents = ((ROOT / RESULTS).read_bytes() + quoted.encode(), b'suite,test,result\nx,"a, b",\n')
     for number, content in enumerate(contents):
         cwd = tmp_path / str(number)
@@ -733,6 +661,13 @@ def test_the_check_takes_the_file_of_the_repository_and_any_other_columns(tmp_pa
         hand_over(cwd, content)
         done = check(cwd)
         assert done.returncode == 0, done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("between", ["", "\n"])
+def test_the_check_takes_rows_with_and_without_a_blank_line_between_them(tmp_path: Path, between: str) -> None:
+    hand_over(tmp_path, f"{HEADER}\n{ROW}\n{between}{ROW}\n".encode())
+    done = check(tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
 
 
 @pytest.mark.parametrize(

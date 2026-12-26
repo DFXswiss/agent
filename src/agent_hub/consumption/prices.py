@@ -16,9 +16,11 @@ valid-from, each with its source:
 AI tokens are not in this list: their equivalent is the usage counters' `cost_micro_usd` (the provider's reported cost
 or the model catalog's list price, one source of truth with the comparison value of section 3).
 
-- `in_force(connection, resource, start, end)`: the prices of the resource over `[start, end)` - the entry in force at
-  `start` (the greatest `valid_from` at or before it) and every later one starting before `end` - as `(price_id,
-  begin, until)` periods covering the interval; `price_id` 0 where no entry was in force.
+- `market(connection, start, end)`: the entries of every resource for a span of time, read once for all the `runtime`
+  items of an outbox push (`agent_hub.outbox.runtime`, ADR-1191).
+- `in_force(known, resource, start, end)`: the prices of the resource over `[start, end)` from these entries - the
+  entry in force at `start` (the greatest `valid_from` at or before it) and every later one starting before `end` - as
+  `(price_id, begin, until)` periods covering the interval; `price_id` 0 where no entry was in force.
 - `add(connection, entry, now)`: a new entry, valid from now or later (never the past: what was priced keeps its price);
   `entries(connection)`: every entry, newest valid-from first.
 - `AMOUNT_SQL`: the micro-USD of one `reservation_counter` row `r` joined with its price `p`, rounded once per row
@@ -28,7 +30,7 @@ or the model catalog's list price, one source of truth with the comparison value
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -193,24 +195,45 @@ def entries(connection: Connection) -> list[dict[str, Any]]:
     return [entry_json(row) for row in rows]
 
 
-def in_force(
-    connection: Connection, resource: str, start: datetime, end: datetime
-) -> list[tuple[int, datetime, datetime]]:
-    """The periods of `[start, end)` with the price of the resource in force (module docstring)."""
-    rows = connection.execute(
-        "(SELECT id, valid_from FROM hub.market_price WHERE resource = %(r)s AND valid_from <= %(s)s"
-        " ORDER BY valid_from DESC LIMIT 1)"
-        " UNION ALL (SELECT id, valid_from FROM hub.market_price WHERE resource = %(r)s AND valid_from > %(s)s"
-        " AND valid_from < %(e)s ORDER BY valid_from)",
-        {"r": resource, "s": start, "e": end},
-    ).fetchall()
+Market = Mapping[str, list[tuple[int, datetime]]]
+"""Per resource its entries `(price_id, valid_from)` that matter for a span of time, oldest first (`market`)."""
+MARKET = (
+    "SELECT p.resource, p.id, p.valid_from FROM hub.market_price p WHERE p.valid_from <= %(end)s"
+    " AND p.valid_from >= COALESCE((SELECT max(q.valid_from) FROM hub.market_price q"
+    " WHERE q.resource = p.resource AND q.valid_from <= %(start)s), p.valid_from) ORDER BY p.resource, p.valid_from"
+)
+
+
+def market(connection: Connection, start: datetime, end: datetime) -> Market:
+    """The entries of every resource that are in force at any time from `start` to `end`, in one read (`MARKET`)."""
+    return market_sent(connection, start, end)()
+
+
+def market_sent(connection: Connection, start: datetime, end: datetime) -> Callable[[], Market]:
+    """`market` with its answer read by the returned call, for a statement that goes out in a pipeline."""
+    asked = connection.execute(MARKET, {"start": start, "end": end})
+
+    def read() -> Market:
+        found: dict[str, list[tuple[int, datetime]]] = {}
+        for resource, price_id, valid_from in asked.fetchall():
+            found.setdefault(str(resource), []).append((int(price_id), valid_from))
+        return found
+
+    return read
+
+
+def in_force(known: Market, resource: str, start: datetime, end: datetime) -> list[tuple[int, datetime, datetime]]:
+    """The periods of `[start, end)` with the price of the resource in force (module docstring); `known` was read for
+    a span that covers the interval (`market`)."""
     periods: list[tuple[int, datetime, datetime]] = []
     current, since = 0, start
-    for price_id, valid_from in rows:
+    for price_id, valid_from in known.get(resource, []):
+        if valid_from >= end and valid_from > start:
+            break
         if valid_from > since:
             periods.append((current, since, valid_from))
             since = valid_from
-        current = int(price_id)
+        current = price_id
     periods.append((current, since, end))
     return periods
 

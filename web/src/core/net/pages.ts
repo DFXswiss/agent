@@ -3,6 +3,11 @@
 // ones exist). The chat, the session chat and the operations read the newest page first and go back
 // page by page on demand – never every page in a loop.
 //
+// A hub ends a page early when its events are large or come slowly from its disk, so that each answer stays within
+// 100 ms (ADR-1191), and says so with `short`: `eventsBefore` then reads on behind it until the page holds `limit`
+// events, nothing older matches or about `PAGE_CT` of content is read. A caller so gets the page it asked for, in
+// several requests.
+//
 // An old hub does not know `before` and answers it with `400 request_invalid` (or, ignoring it, with an ascending
 // page: `next_after` instead of `next_before`); a hub that refuses the query's first ascending page as well refuses the
 // query itself (a kind it does not know): that refusal is passed on (`refusesQuery`), the hub keeps its `before`. A
@@ -26,6 +31,8 @@ export const NEWEST = Number.MAX_SAFE_INTEGER;
 /** Default and largest page of the events endpoint. */
 export const PAGE_DEFAULT = 200;
 export const PAGE_MAX = 1000;
+/** Characters of `ct` (b64u) after which a page is not read on: 4 MiB of content. */
+export const PAGE_CT = Math.ceil((4 * 1024 * 1024 * 4) / 3);
 /** Scope seqs one emulated window covers on an old hub, and how often it is widened. */
 export const OLD_SPAN = 2000;
 export const OLD_WINDOWS = 5;
@@ -109,9 +116,17 @@ async function refusesQuery(client: Client, scopeId: string, query: EventsQuery)
   }
 }
 
+/** One answer of the hub; `short`: it ended before `limit` events although older ones match. */
+interface Answer extends EventsBefore {
+  readonly short?: boolean;
+}
+
+const ctOf = (events: readonly StoredEvent[]): number =>
+  events.reduce((sum, { event }) => sum + (isRecord(event) && typeof event.ct === 'string' ? event.ct.length : 0), 0);
+
 /**
- * The newest page of `query` below `before` (default: the newest of all), at most `limit` events. An old hub is
- * served by bounded ascending pages (module comment).
+ * The newest page of `query` below `before` (default: the newest of all), at most `limit` events. A page the hub ended
+ * early is read on, and an old hub is served by bounded ascending pages (module comment).
  */
 export async function eventsBefore(
   client: Client,
@@ -120,6 +135,25 @@ export async function eventsBefore(
   before: number = NEWEST,
   limit: number = PAGE_DEFAULT,
 ): Promise<EventsBefore> {
+  let answer = await answerBefore(client, scopeId, query, before, limit);
+  const { head } = answer;
+  let events = answer.events;
+  let size = ctOf(events);
+  while (answer.short && answer.nextBefore !== null && events.length < limit && size < PAGE_CT) {
+    answer = await answerBefore(client, scopeId, query, answer.nextBefore, limit - events.length);
+    events = [...answer.events, ...events];
+    size += ctOf(answer.events);
+  }
+  return { events, nextBefore: answer.nextBefore, head };
+}
+
+async function answerBefore(
+  client: Client,
+  scopeId: string,
+  query: EventsQuery,
+  before: number,
+  limit: number,
+): Promise<Answer> {
   if (!unsupported.has(client)) {
     let body: unknown;
     try {
@@ -148,7 +182,12 @@ export async function eventsBefore(
     )
       throw new HubError('unavailable', 200);
     const events = ascending(body.events).filter((item) => item.scope_seq < before);
-    return { events, nextBefore: body.next_before, head: isSeq(body.head) ? body.head : 0 };
+    return {
+      events,
+      nextBefore: body.next_before,
+      head: isSeq(body.head) ? body.head : 0,
+      short: body.short === true,
+    };
   }
   return (await oldPages()).ascendingBefore(client, scopeId, query, before, limit);
 }

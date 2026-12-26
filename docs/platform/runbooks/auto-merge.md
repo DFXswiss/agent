@@ -316,8 +316,15 @@ every pull request a person set `off`.
   - Remedy: nothing to do; after the third, `not_ready` with `stopped` above
 - Audited, not told: `readied` with `merge_outdated` or `upstream_error`
   - Meaning: the hub's own pass asked for the Ready of the head again after an attempt that ended without the write with
-    this code (`automerge.store._ready_failed`), without a device's report
+    this code (`automerge.store._ready_failed`), without a device's report and only while the head still meets the
+    conditions of the Ready (`conditions.ready_wanted`)
   - Remedy: nothing to do; the same bound of three per head holds
+- Shown: `waits_for`
+  - Meaning: the pull request carries a label `waits-for:<login>`, so the hub neither sets it Ready nor merges it (ADR-695, addendum of 2026-12-25)
+  - Remedy: the person the label names gives what it waits for and removes the label; the hold ends with the reader's next read
+- Shown: `earlier_open`
+  - Meaning: the line `Merge order` of the text names an earlier pull request (`#N first`, `after #N`) that is still open
+  - Remedy: nothing to do; the hold ends once that pull request is merged or closed; a wrong line, also of two pull requests that name each other, is corrected in the text
 - Shown: `review2`, `checks`, `draft_hold`, …
   - Meaning: a condition of §3 is missing on the head
   - Remedy: the task's session goes on as usual; nothing to do (missing light checks are started by the hub, "Missing light checks")

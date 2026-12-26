@@ -15,9 +15,13 @@ It passes only when every run of the definition has a row with the result `pass`
 tell for certain does not pass (`REASONS`). A row with the start 0 stands for a run that never ran, so it does not pass.
 Every report names the tests the definition lists under `skipped`, which no run needs.
 
+A row whose `ignored_until` lies ahead, by at most 30 days, holds nothing back, whatever its run says
+(`scripts/response_times.py`, `ignored`). The first line has the count of these rows, and the report names each one with
+its result and its end. A time further ahead or one that cannot be read does not pass.
+
 The limit holds at the moment of judging: a run is too old once it is `max_age_hours` old.
-`valid_until` is the time at which the oldest run of a green verdict gets too old. Whoever uses a green verdict later
-compares that time with the clock.
+`valid_until` is the time at which the oldest run of a green verdict gets too old or the first ignored row counts
+again. Whoever uses a green verdict later compares that time with the clock.
 
 Output: the first line is a message of at most 140 characters, for a commit status; then a summary in Markdown. `--json`
 writes the verdict for programs. The file of an earlier run is deleted first, when it is a regular file or a link to
@@ -55,23 +59,6 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 GIT_SECONDS = 40
 """How long all calls of Git for one commit may take together."""
 
-RUN = "start it (`python3 scripts/heavy_tests.py <run>`) and enter its reports with `scripts/last_test_results.py`"
-ROWS = "run `python3 scripts/last_test_results.py`, which writes one row per run of the definition"
-REASONS = {
-    "failed": ("failed", f"fix it, then {RUN}"),
-    "too_old": ("too old", RUN),
-    "never_ran": ("never ran", RUN),
-    "no_row": ("not in the file", ROWS),
-    "future": ("run in the future", f"the clock of the test machine was wrong: {RUN}"),
-    "unreadable": ("unreadable", f"the time or the result of the row has another form: {RUN}"),
-    "no_run": ("rows without a run", ROWS),
-    "unclaimed": ("tests in no run", "name their path in a run of `tests/platform/heavy-suites.json`"),
-    "source": ("files not readable", "write the tests of the file in a form `scripts/heavy_tests.py` follows"),
-    "no_skip": ("listed skips without a test", "remove the entry from `tests/platform/heavy-suites.json`"),
-    "empty_run": ("runs without a test", "correct their paths in `tests/platform/heavy-suites.json`"),
-}
-"""Why the check does not pass, in the order of the message: the words of the message and what to do."""
-
 
 def beside(name: str) -> ModuleType:
     """Another script of this directory (`scripts/` is no package, and `python3 -I` leaves it out of the path)."""
@@ -87,6 +74,24 @@ results = beside("last_test_results")
 heavy = results.heavy_tests
 TIME: str = results.TIME
 
+RUN = "start it (`python3 scripts/heavy_tests.py <run>`) and enter its reports with `scripts/last_test_results.py`"
+ROWS = "run `python3 scripts/last_test_results.py`, which writes one row per run of the definition"
+REASONS = {
+    "failed": ("failed", f"fix it, then {RUN}"),
+    "too_old": ("too old", RUN),
+    "never_ran": ("never ran", RUN),
+    "no_row": ("not in the file", ROWS),
+    "future": ("run in the future", f"the clock of the test machine was wrong: {RUN}"),
+    "unreadable": ("unreadable", f"the time or the result of the row has another form: {RUN}"),
+    "no_run": ("rows without a run", ROWS),
+    "unclaimed": ("tests in no run", "name their path in a run of `tests/platform/heavy-suites.json`"),
+    "source": ("files not readable", "write the tests of the file in a form `scripts/heavy_tests.py` follows"),
+    "no_skip": ("listed skips without a test", "remove the entry from `tests/platform/heavy-suites.json`"),
+    "empty_run": ("runs without a test", "correct their paths in `tests/platform/heavy-suites.json`"),
+    **results.times.IGNORE_REASONS,
+}
+"""Why the check does not pass, in the order of the message: the words of the message and what to do."""
+
 
 class Verdict(NamedTuple):
     now: datetime
@@ -99,6 +104,8 @@ class Verdict(NamedTuple):
     valid_until: datetime | None
     skipped: dict[str, str]
     max_age_hours: int
+    ignored: dict[str, tuple[str, datetime]]
+    """The ignored runs in the order of the definition, each with its result and the time it counts again."""
 
     @property
     def passed(self) -> bool:
@@ -109,7 +116,7 @@ def reason_of(run: Any, now: datetime, max_age: timedelta) -> str | None:
     """Why the row of a run does not pass, None when it does."""
     if run.result == "fail":
         return "failed"
-    if run == results.EMPTY:
+    if results.times.bare(run) == results.EMPTY:
         return "never_ran"
     last = time_of(run.last_run)
     if last is None or run.result != "pass":
@@ -132,14 +139,21 @@ def judge(rows: Mapping[str, Any], definition: Any, inventory: Any, now: datetim
     names = [run.name for run in definition.runs]
     max_age = timedelta(hours=definition.max_age_hours)
     to_run: list[str] = []
-    last_runs: list[datetime] = []
+    ends: list[datetime] = []
+    ignored: dict[str, tuple[str, datetime]] = {}
     for name in names:
         reason = reason_of(rows[name], now, max_age) if name in rows else "no_row"
-        if reason:
+        until, wrong = results.times.ignored(rows[name].ignored_until, now) if name in rows else (None, "")
+        if wrong:
+            problems[wrong].add(name)
+        if until:
+            ignored[name] = (REASONS[reason][0] if reason else "passed", until)
+            ends.append(until)
+        elif reason:
             problems[reason].add(name)
             to_run.append(name)
         elif last := time_of(rows[name].last_run):
-            last_runs.append(last)
+            ends.append(last + max_age)
     problems["no_run"].update(rows.keys() - names)
     tests = {test.name for test in inventory.tests}
     claims = {test: definition.run_of(test) for test in tests}
@@ -153,23 +167,26 @@ def judge(rows: Mapping[str, Any], definition: Any, inventory: Any, now: datetim
         problems=found,
         runs=len(names),
         to_run=to_run,
-        valid_until=None if found else min(last_runs) + max_age,
+        valid_until=None if found else min(ends),
         skipped=dict(definition.skipped),
         max_age_hours=definition.max_age_hours,
+        ignored=ignored,
     )
 
 
 def message(verdict: Verdict) -> str:
     """The verdict in one line of at most `MESSAGE` characters: the counts, then as many names as fit."""
+    ignored = f"{len(verdict.ignored)} ignored"
     if verdict.passed:
+        count = f"{verdict.runs - len(verdict.ignored)} of" if verdict.ignored else "All"
         return (
-            f"All {verdict.runs} heavy test runs passed within {verdict.max_age_hours} h; "
+            f"{count} {verdict.runs} heavy test runs passed within {verdict.max_age_hours} h, {ignored}; "
             f"valid until {verdict.valid_until:{TIME}}"
         )
     counts = [f"{len(names)} {REASONS[reason][0]}" for reason, names in verdict.problems.items()]
-    text = "Heavy test runs: " + ", ".join(counts)
+    text = f"Heavy test runs: {ignored}, " + ", ".join(counts)
     if len(text) > MESSAGE:
-        text = f"Heavy test runs: {sum(map(len, verdict.problems.values()))} problems, {counts[0]}"
+        text = f"Heavy test runs: {ignored}, {sum(map(len, verdict.problems.values()))} problems, {counts[0]}"
     mark = ": "
     for name in (name for names in verdict.problems.values() for name in names):
         if len(text) + len(mark) + len(name) > MESSAGE:
@@ -196,6 +213,10 @@ def summary(verdict: Verdict, definition: Any, inventory: Any) -> str:
             lines.append(f"- `{name}`{why}")
         if len(names) > NAMED:
             lines.append(f"- and {len(names) - NAMED} more")
+    lines += ["", f"## {len(verdict.ignored)} ignored", ""]
+    lines += [
+        f"- `{name}`: {result}, ignored until {until:{TIME}}" for name, (result, until) in verdict.ignored.items()
+    ]
     lines += ["", f"## {len(verdict.skipped)} tests listed as skipped, no result expected", ""]
     lines += [f"- `{name}`: {reason}" for name, reason in verdict.skipped.items()]
     lines += ["", "## Tests no heavy suite runs, no pass needed", ""]
@@ -222,6 +243,9 @@ def document(verdict: Verdict) -> dict[str, Any]:
             for reason, names in verdict.problems.items()
         },
         "to_run": verdict.to_run,
+        "ignored": {
+            name: {"result": result, "until": f"{until:{TIME}}"} for name, (result, until) in verdict.ignored.items()
+        },
         "skipped": verdict.skipped,
     }
 
@@ -278,8 +302,8 @@ def run(args: argparse.Namespace, root: Path, empty: Path, now: datetime | None)
         # the bytes: reading as text would turn other line ends into the ones of the script
         text = (root / results.RESULTS.relative_to(results.ROOT)).read_bytes().decode("utf-8")
         rows = results.table(text)
-        if results.text_of(rows) != text:
-            why = "a row twice, the order or the line ends"
+        if results.text_of(rows, results.apart(text)) != results.completed(text):
+            why = "a row twice, the order, the blank lines or the line ends"
             raise results.ReportError(f"not as `scripts/last_test_results.py` writes it ({why})")
         inventory = heavy.tests_of(root, definition)
         verdict = judge(rows, definition, inventory, now or datetime.now(UTC).replace(microsecond=0))

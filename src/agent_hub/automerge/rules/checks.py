@@ -159,6 +159,62 @@ def workflows_state(paths: tuple[str, ...], runs: list[dict[str, Any]]) -> str:
     return worst(states)
 
 
+LIFECYCLE_OPEN = "lifecycle_open"
+"""The kept fact with what the trusted lifecycle requires and did not get (`lifecycle_open`); absent when nothing."""
+
+IGNORED = "ignored_checks"
+"""The kept fact with the checks of the workflows the trusted lifecycle ignores (`ignored_checks`), for the release page
+and its exception alone; absent when nothing is ignored."""
+
+
+def ignored_checks(
+    ignored: frozenset[int] | None,
+    *,
+    runs: list[dict[str, Any]],
+    statuses: list[dict[str, Any]],
+    verdicts: frozenset[str],
+) -> dict[str, Any]:
+    """The fact `IGNORED`: what `ran_state` leaves out of the runs because their check suite is in `ignored`, by
+    GitHub's IDs (ADR-1821 section 12; the hub's own, no copy): `runs` - the check runs -, `suites` - the check
+    suites, also one without a run -, and `red_checks` without them, since the fact of that name counts them. Empty
+    when nothing is ignored or the workflow runs did not read."""
+    if not ignored:
+        return {}
+    left = [run for run in runs if run["suite"] not in ignored]
+    dropped = sorted({run["id"] for run in runs if run["suite"] in ignored and run["id"] is not None})
+    return {IGNORED: {"runs": dropped, "suites": sorted(ignored), "red_checks": red_checks(left, statuses, verdicts)}}
+
+
+def lifecycle_open(
+    paths: tuple[str, ...],
+    names: tuple[str, ...],
+    workflows: list[dict[str, Any]] | None,
+    *,
+    runs: list[dict[str, Any]],
+    statuses: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """What stands behind the words of `workflows_state` and `required_state`, for a person who has to name it (ADR-1821
+    section 12; the hub's own, no copy): `missing` - each required workflow without any run and each required check
+    without a run or a status -, `running` - each required workflow whose deciding run has not completed -, and `read`:
+    whether the workflow runs read at all (`workflows` None: they did not). None when nothing is open."""
+    if not paths:
+        return None
+    if workflows is None:
+        return {"missing": [], "running": [], "read": False}
+    missing, running = [], []
+    for path in paths:
+        own = [run for run in workflows if run["path"] == path]
+        deciding = newest([run for run in own if not skipped(run)] or own)
+        if deciding is None:
+            missing.append(path)
+        elif deciding["status"] != "completed":
+            running.append(path)
+    found = [str(run["name"]) for run in runs if not placeholder(run)]
+    found += [str(status["context"]) for status in statuses]
+    missing += [name for name in dict.fromkeys(names) if not any(check_matches(ran, name) for ran in found)]
+    return {"missing": missing, "running": running, "read": True} if missing or running else None
+
+
 def checks_with(state: str, required: str) -> str:
     """The `checks` fact of the state of every check and of what the lifecycle requires."""
     if state == "none" and required == "success":

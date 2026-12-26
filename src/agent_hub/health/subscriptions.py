@@ -4,10 +4,11 @@ dfxserve.com) watches, so a subscription that asks for a login or a check for hu
 
 **The scope.** Exactly one organization, `AGENT_HUB_HEALTH_SUBSCRIPTION_ORG` (`config.health_subscription_org`); while
 it is not set the job reads nothing and the route answers `404 not_found`. Of it only the subscription records the
-organization owns itself (ADR-1892: `store.owner_records` with the organization as owner), the records the page "My
-subscriptions" lists to every admin of the organization under "Waiting for your login or check" (`owner_requests` of
-`GET /v1/orgs/{org}/subscriptions`, `summary.org_owner_keys`), so the admins can always clear the count themselves
-(owner decision of 2026-12-23).
+organization owns itself (ADR-1892), of both agent programs while the switch `multi_agent` is on
+(`orgowned.asked_records`, ADR-1882 as amended on 2026-12-25), the records the page "My subscriptions" lists to every
+admin of the organization under "Waiting for your login or check" (`owner_requests` of `GET
+/v1/orgs/{org}/subscriptions`, `summary.org_owner_keys`), so the admins can always clear the count themselves (owner
+decision of 2026-12-23).
 
 Never counted: every record of another owner, also one its member owner released to the organization's sessions (a
 member's records are shown only to that member), the operator's token files, also while the platform log grants them
@@ -15,7 +16,7 @@ to the organization (they are shown only to the role `operator`), and every reco
 tenant). No caller chooses the organization: the route takes no parameter.
 
 **The rule** is the one behind that list and the admins' tile "Needs a decision" (`summary.owner_keys`, `Row.asks`,
-`summary.org_requests`): a record the hub verifies (`verdict.of_records`, for an organization's record its key and its
+`summary.org_requests`): a record the hub verifies (`verdict.verdicts`, for an organization's record its key and its
 admins' signatures) whose need (`store.need_of`: the stored need of the measuring device, else a block by the
 provider, else an unreadable reading) names a blocker. A record that does not verify is not counted, as the page leaves
 it out.
@@ -42,7 +43,6 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -53,9 +53,9 @@ import psycopg
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.log.platform import PlatformState
-from agent_hub.models import limits
 from agent_hub.subscriptions import verdict as verdict_rule
-from agent_hub.subscriptions.store import blocked_since, need_of, owner_records, readings_of
+from agent_hub.subscriptions.orgowned import asked_records
+from agent_hub.subscriptions.store import rows_for
 
 Connection = psycopg.Connection[Any]
 
@@ -68,7 +68,6 @@ REFRESH_SECONDS = 60.0
 """The job `health.subscription_state` computes the state this often."""
 MAX_TOKEN_CHARS = 512
 """A longer bearer token is refused without hashing it."""
-NEEDS_SELECT = "SELECT credential_id, cause, blocker, since FROM hub.subscription_need WHERE credential_id = ANY(%s)"
 
 
 @dataclass(frozen=True)
@@ -120,52 +119,34 @@ def _since(text: Any) -> datetime | None:
         return None
 
 
-def _stored_needs(connection: Connection, records: Sequence[UUID]) -> dict[UUID, dict[str, Any]]:
-    """The stored needs of `records` in one read, as `need.of_owner` gives them for one owner."""
-    if not records:
-        return {}
-    rows = connection.execute(NEEDS_SELECT, (list(records),)).fetchall()
-    return {UUID(str(row[0])): {"cause": row[1], "blocker": row[2], "since": format_time(row[3])} for row in rows}
-
-
-def record_waiting(
-    connection: Connection, records: Sequence[tuple[UUID, UUID]], now: datetime, platform: PlatformState | None
+def scope_waiting(
+    connection: Connection, org: UUID, now: datetime, platform: PlatformState | None, *, programs: bool = False
 ) -> list[Waiting]:
-    """The further records `(ID, owner)` that wait for their owner (module docstring, "The rule"), in the order of
-    `records`."""
-    if not records:
+    """Every subscription the organization `org` owns itself that waits for its admins (module docstring): the records
+    of `summary.org_owner_keys` (`orgowned.asked_records`, `programs` the switch `multi_agent`) by the same rows
+    (`store.rows_for`) and the same verdict - nothing else."""
+    held = asked_records(connection, org, programs=programs)
+    if not held:
         return []
-    ids = [record for record, _owner in records]
-    verdicts = verdict_rule.of_records(connection, records, platform)
-    stored = _stored_needs(connection, ids)
-    readings = readings_of(connection, ids)
-    held = limits.active(connection, [str(record) for record in ids], now)
+    verdicts = verdict_rule.verdicts(connection, org, held, platform)
     found = []
-    for record in ids:
-        if verdicts.get(record) != verdict_rule.VERIFIED:
+    for identity, row in zip(held, rows_for(connection, org, now, held), strict=True):
+        wanted = row["need"]
+        if verdicts.get(identity.id) != verdict_rule.VERIFIED or wanted is None or wanted["blocker"] is None:
             continue
-        wanted = need_of(stored.get(record), readings.get(record), blocked_since(held.get(str(record), [])))
-        if wanted is not None and wanted["blocker"] is not None:
-            found.append(Waiting(str(wanted["cause"]), str(wanted["blocker"]), _since(wanted.get("since"))))
+        found.append(Waiting(str(wanted["cause"]), str(wanted["blocker"]), _since(wanted.get("since"))))
     return found
 
 
-def scope_waiting(connection: Connection, org: UUID, now: datetime, platform: PlatformState | None) -> list[Waiting]:
-    """Every subscription the organization `org` owns itself that waits for its admins (module docstring): its own
-    records (`store.owner_records`, the records of `summary.org_owner_keys`) - nothing else."""
-    records = [(identity.id, org) for identity in owner_records(connection, org)]
-    return record_waiting(connection, records, now, platform)
-
-
 def compute(
-    connection: Connection, org: UUID, now: datetime, platform: PlatformState | None
+    connection: Connection, org: UUID, now: datetime, platform: PlatformState | None, *, programs: bool = False
 ) -> SubscriptionState | None:
     """The state of the organization at `now` (the job, module docstring); None when the hub holds no such
     organization (a mistyped setting): the job then stores nothing and the route answers `503`, never a green it
     cannot prove."""
     if connection.execute("SELECT 1 FROM hub.org WHERE id = %s", (org,)).fetchone() is None:
         return None
-    found = scope_waiting(connection, org, now, platform)
+    found = scope_waiting(connection, org, now, platform, programs=programs)
     return SubscriptionState(WAITING if found else OK, now, tuple(found))
 
 

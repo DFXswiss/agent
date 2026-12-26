@@ -44,7 +44,8 @@ describe('CON-02 log vectors (TypeScript)', () => {
     }
   });
 
-  for (const check of [...logPositiveChecks(), ...logNegativeChecks()]) it(check.name, check.run);
+  // `it.each`, not a loop: `vitest list` reads the names from the source, and the heavy row needs each of them there
+  it.each([...logPositiveChecks(), ...logNegativeChecks()])('$name', ({ run }) => run());
 });
 
 describe('CON-03 event kind matrix (TypeScript)', () => {

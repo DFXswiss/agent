@@ -2,8 +2,9 @@
 // `/o/:org/settings/automation/rules/:rule`, the one place of a rule: its name and description (a long one as its
 // preview, the whole text on request: `Description`), what it applies to, its
 // state, its trigger, its condition and its actions in words (`words.ts`), who saved it last - the person whose rights
-// it acts with - and the first ten of its runs on the tasks of one workgroup the reader reads, with the full list of
-// those runs `/o/:org/settings/automation/rules/:rule/runs?workgroup=<wg>` (calm pages C3 and C4). A member reads. An
+// it acts with - and the first five of its runs (`RUNS_SHOWN`, as many as the task page shows, so the page stays within
+// one screen height: calm page C2) on the tasks of one workgroup the reader reads, with the full list of those runs
+// `/o/:org/settings/automation/rules/:rule/runs?workgroup=<wg>` (calm pages C3 and C4). A member reads. An
 // admin of the organization renames the rule or changes its description and archives it; an archived rule is read
 // only. The page writes no stored rule whole: switching a rule off and on follows with the version of a rule (#2277),
 // and until the editor of WM-15c the agent tool changes what a rule does and switches it.
@@ -317,7 +318,7 @@ function RuleFacts({ org, rule }: { readonly org: string; readonly rule: Rule })
   );
 }
 
-/** The first ten runs of the rule on the tasks of the chosen workgroup (`runs`, read by the page beside the rule and again
+/** The first five runs of the rule on the tasks of the chosen workgroup (`runs`, read by the page beside the rule and again
  *  after every write): the runs read before stay while they are read again, and a failed re-read is said above them. */
 function RunsSection({
   org,
@@ -351,7 +352,8 @@ function RunsSection({
               to,
             },
           }
-        : { total: runs.total, allTo: to };
+        : // the link once the hub holds more than the page shows (`RUNS_SHOWN`, not the overview's ten)
+          { total: runs.total, limit: RUNS_SHOWN, allTo: to };
   return (
     <section className={SECTION} aria-labelledby="automation-runs" data-testid="automation.runs">
       <h2 id="automation-runs" className={SECTION_TITLE}>

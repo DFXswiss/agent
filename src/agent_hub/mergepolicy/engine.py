@@ -59,7 +59,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
-from agent_hub.automerge import hubfacts, review_columns, selfmerge
+from agent_hub.automerge import holds, hubfacts, review_columns, selfmerge
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import policy as approval
 from agent_hub.features import (
@@ -80,7 +80,7 @@ from agent_hub.merging.policy import FACTS_PENDING, FROZEN, OUTSIDE, Assessment,
 if TYPE_CHECKING:
     from agent_hub.evaluation.decide import Decision
 
-ENGINE = "3"
+ENGINE = "4"
 """The revision of the assessment's rules: raise it in the change that changes what a verdict means."""
 PERSON = "api"
 """The origin of a person's own request (`agent_hub.merging.requests.create`)."""
@@ -124,7 +124,7 @@ VERSION = _version()
 """The trusted policy version of this hub (module docstring)."""
 
 _COLUMNS = (
-    "SELECT m.origin, r.default_branch, p.head, p.head_sha, f.head_sha, f.facts, f.checks_read, f.failure,"
+    "SELECT m.origin, r.default_branch, p.head, p.head_sha, f.head_sha, " + holds.FACTS + ", f.checks_read, f.failure,"
     " f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, r.id, p.number"
 )
 _FROM = (
@@ -257,7 +257,8 @@ def admitted(decision: Decision, origin: str) -> bool:
     """Whether the stored decision's verdict lets a request of `origin` pass (module docstring): `merge` always;
     `person` for a person's own request, and for a merge order only in the feature stage - there the order lifts the
     class, which is the only difference its origin makes to the assessment (`assess.assess`), and in every other stage
-    the verdict of an order is `person` and does not pass, as before."""
+    the verdict of an order is `person` and does not pass, as before; and for an approved release (`RELEASE`) only in
+    the stage of a release into `main`."""
     if decision.verdict == "merge":
         return True
     if decision.verdict != "person":

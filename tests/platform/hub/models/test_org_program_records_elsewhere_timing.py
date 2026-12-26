@@ -11,6 +11,7 @@ from __future__ import annotations
 import pytest
 
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER
+from agent_hub.http import timing
 from agent_hub.subscriptions import shared
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
@@ -51,10 +52,16 @@ def test_the_question_answers_within_100_ms_while_every_device_that_opens_them_w
         response = ops.register({**ops.request(session, "subagent.request"), **review})
         assert response.status_code == 200, response.text
 
-    figures = {
-        "takes_further (300 devices with the feature, 60,000 assignments elsewhere)": _slowest(ask),
-        "POST /v1/device/operations subagent.request (every device with the feature elsewhere)": _slowest(register),
-    }
+    figures = {"takes_further (300 devices with the feature, 60,000 assignments elsewhere)": _slowest(ask)}
+    at_hub = timing.Timings()
+    with monkeypatch.context() as patched:
+        patched.setattr(timing, "TIMINGS", at_hub)
+        figures["POST /v1/device/operations subagent.request (every device with the feature elsewhere)"] = _slowest(
+            register
+        )
+    # which statement of the request takes longest (V33)
+    for item in sorted(at_hub.snapshot().statements, key=lambda found: -found.largest)[:3]:
+        print(f"\nE-87 statement {item.largest * 1000:.1f} ms x{item.count} {item.owner}: {item.shape.text[:150]}")
     assert keys.rows("SELECT DISTINCT reason FROM hub.review2_fallback WHERE task_id = %s", task) == [("credential",)]
     with migrated_db.admin() as admin:
         admin.execute(

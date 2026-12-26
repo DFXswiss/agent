@@ -657,6 +657,13 @@ None of them holds a request's content, a path ID, a token, a client address or 
   Tell a kill for memory apart with the kernel log of the host (`journalctl -k | grep -i 'out of memory'`; Docker's `State.OOMKilled` is reset when it restarts the container); the `hub.memory` lines before the gap show the growth.
   The counts are also in `hub_starts` of `GET /v1/platform/fleet` and in `agent_hub.prom`; the alert rule `agent-hub-restarts-unclean` fires while more than one start of the last 24 hours was unclean.
   Read the starts of a period from the database: `SELECT kind, at, clean, oom_kill, commit_sha FROM hub.hub_start WHERE at > now() - interval '24 hours' ORDER BY at`.
+- `hub.device_connections`: one line per start, before the hub listens (`agent_hub.device.rehearsal`): how many of the 10 connections of the device calls have the statements of `GET /v1/device/state` prepared.
+  Example: `hub.device_connections prepared=7 unprepared=3 failed=0 devices=2 ms=5003 error=-` (WARNING).
+  It is a WARNING on an error, when the limit of 5 s was reached, or when one stayed unprepared although there was a device to read; else INFO.
+  The hub serves in every case: an unprepared connection only makes its own first requests slower.
+  `unprepared` without `failed` is the limit; the start then took about 5 s longer than without the preparation.
+  `error` names the class and the SQLSTATE of the first failure: `55P03` is a lock not granted within 10 ms, for example during `agent-hub storage-reclaim`, `57014` a statement over 90 ms; another SQLSTATE that repeats is a defect of a statement of the device state.
+  The line counts the connections of the start alone: one the pool opens later, in place of an expired or broken one, is never prepared and not counted, and a request that rolls back drops what was prepared on its connection.
 
 Reading them for a period in which the health check failed:
 

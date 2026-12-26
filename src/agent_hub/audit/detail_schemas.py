@@ -2985,6 +2985,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "unread",
                         "not_eligible",
                         "closed",
+                        "waits_for",
+                        "earlier_open",
                         "draft",
                         "fork",
                         "release_base",
@@ -3231,13 +3233,48 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "pr.release_approval": {
         "properties": {
-            "event": [{"type": "string", "enum": ["approved", "ordered", "void"]}],
+            "event": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "approved",
+                        "ordered",
+                        "void",
+                        "canary_created",
+                        "canary_bound",
+                        "canary_passed",
+                        "canary_failed",
+                        "canary_ended",
+                    ],
+                }
+            ],
             "pull": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
             "state": [{"type": "string", "enum": ["open", "ordered", "void"]}],
             "reason": [{"type": "string", "pattern": "^[a-z_]{1,40}$"}, {"type": "null"}],
             "count": [{"type": "integer", "minimum": 0, "maximum": 16}],
         },
         "required": ["event", "pull", "state", "reason", "count"],
+    },
+    "pr.release_exception": {
+        "properties": {
+            "pull": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
+            "count": [{"type": "integer", "minimum": 1, "maximum": 50}],
+            "checks": [{"type": "string", "minLength": 4, "maxLength": 256}],
+            "part": [{"type": "integer", "minimum": 1, "maximum": 50}],
+            "parts": [{"type": "integer", "minimum": 1, "maximum": 50}],
+            "role": [{"type": "string", "enum": ["admin"]}],
+            "rules_read_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+        },
+        "required": ["pull", "head", "count", "checks", "part", "parts", "role", "rules_read_at"],
     },
     "pr.same": {
         "properties": {
@@ -3409,6 +3446,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pull_record_findings": {"properties": {}, "required": []},
     "read.org.pull_records": {"properties": {}, "required": []},
     "read.org.pull_todos": {"properties": {}, "required": []},
+    "read.org.repairs": {"properties": {}, "required": []},
     "read.org.pulls": {"properties": {}, "required": []},
     "read.org.pulls_auto_fix": {"properties": {}, "required": []},
     "read.org.pulls_summary": {"properties": {}, "required": []},
@@ -3728,6 +3766,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup.pr_link": {"properties": {}, "required": []},
     "read.workgroup.pr_links": {"properties": {}, "required": []},
     "read.workgroup.release_approvals": {"properties": {}, "required": []},
+    "read.workgroup.release_overview": {"properties": {}, "required": []},
     "read.workgroup.tasks": {"properties": {}, "required": []},
     "read.wraps": {"properties": {}, "required": []},
     "relay_grant.put": {

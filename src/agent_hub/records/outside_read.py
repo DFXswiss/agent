@@ -67,6 +67,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
+from agent_hub.automerge import holds
 from agent_hub.automerge.rules import draft_hold
 from agent_hub.db.pool import transaction
 from agent_hub.features import PULL_RECORDS_OUTSIDE_HUB
@@ -106,6 +107,7 @@ QUERY = (
     " repository(owner: $owner, name: $name) { defaultBranchRef { name }"
     " guard: object(expression: $guardPath) { ... on Blob { text isTruncated } }"
     " pullRequest(number: $number) { id state isDraft headRefOid headRefName baseRefName isCrossRepository mergeable"
+    " body labels(first: 100) { nodes { name } }"
     " commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }"
     f" timelineItems(last: {EVENTS_MAX}, itemTypes: [READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT]) {{ totalCount"
     " nodes { __typename"
@@ -286,9 +288,9 @@ def _event(node: object) -> dict[str, Any]:
     return {"event": kind, "actor": named, "created_at": _get(node, "createdAt")}
 
 
-def facts_of(data: Mapping[str, Any]) -> tuple[str | None, dict[str, Any] | None]:
-    """The state and facts of the answer's pull request (module docstring); (None, None) without the pull request, and
-    no facts when the answer names no node ID, head or draft state in form."""
+def facts_of(data: Mapping[str, Any], repo: str, number: int) -> tuple[str | None, dict[str, Any] | None]:
+    """The state and facts of the answer's pull request `number` of `repo` (module docstring); (None, None) without the
+    pull request, and no facts when the answer names no node ID, head or draft state in form."""
     repository = _get(data, "repository")
     pull = _get(repository, "pullRequest")
     if not isinstance(pull, Mapping):
@@ -312,7 +314,19 @@ def facts_of(data: Mapping[str, Any]) -> tuple[str | None, dict[str, Any] | None
         "default_branch": _branch(_get(_get(repository, "defaultBranchRef"), "name")),
         "base_ref": _branch(pull.get("baseRefName")),
         "guard_file": None if lifecycle is None else _get(repository, "guard") is not None,
+        **_holds(pull, repo, number),
     }
+
+
+def _holds(pull: Mapping[str, Any], repo: str, number: int) -> dict[str, Any]:
+    """What holds the pull request (`agent_hub.automerge.holds`): `waits_for` true with a label `waits-for:<login>`, and
+    `after_pulls`, the numbers of the earlier pull requests its text names; each only while there is one, so the facts
+    of every other pull request stay as they were."""
+    nodes = _get(pull.get("labels"), "nodes")
+    names = [_get(node, "name") for node in nodes] if isinstance(nodes, list) else []
+    after = holds.after_pulls(pull.get("body"), repo, number)
+    waits = {holds.WAITS_FOR: True} if holds.waits_for(names) else {}
+    return {**waits, holds.AFTER_PULLS: after} if after else waits
 
 
 def _branch(name: object) -> str | None:
@@ -345,7 +359,7 @@ async def _read(client: Any, scope: Any, repo: str, number: int) -> tuple[str | 
             raise
         LOG.warning("records.outside_read repo=%s number=%d failed: %s", repo, number, error.code)
         return None, None
-    return facts_of(answer.data)
+    return facts_of(answer.data, repo, number)
 
 
 def _due(context: Any, scope: Any, now: datetime, limit: int) -> list[Any]:

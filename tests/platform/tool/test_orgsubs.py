@@ -56,6 +56,8 @@ class Hub:
         """The organization's records of the second program's subscription kind (ADR-1882 as amended)."""
         self.program_rows: list[Any] | None = None
         """`program_records` of the answer as the hub sends it (None: a hub before ADR-1882 as amended, no field)."""
+        self.parts: list[tuple[str, list[Json]]] = []
+        """The parts of a rotation as they came, each with the ID of its rotation."""
         self.gone: set[str] = set()
         """Records the list names that are gone when read (`404 not_found`)."""
         self.own_identity: Json | None = None
@@ -158,15 +160,30 @@ class Hub:
         if method == "GET" and path.startswith("/v1/github-identities/"):
             rid = path.rsplit("/", 1)[1]
             return {"owner_id": self.org, "owner_kind": "org", "primary": False, "record": self.company[rid]}
+        if method == "POST" and path.startswith(f"{base}/credentials/rotations/"):
+            _, rotation, step = path.rsplit("/", 2)
+            return self._rotation(rotation, step, body)
         if (method, path) == ("POST", f"{base}/credentials/rotate"):
-            assert body["epoch"] == self.org_epoch + 1
-            for record in body["records"]:
-                kind = record["header"]["kind"]
-                found = {"github": self.company, PROGRAM: self.program}.get(kind, self.records)
-                found[record["header"]["id"]] = record
-            self.org_epoch = body["epoch"]
-            return {"epoch": body["epoch"], "records": len(body["records"])}
+            return self._rotated(body["epoch"], body["records"])
         raise AssertionError((method, path))
+
+    def _rotated(self, epoch: int, records: list[Json]) -> Json:
+        assert epoch == self.org_epoch + 1
+        for record in records:
+            kind = record["header"]["kind"]
+            found = {"github": self.company, PROGRAM: self.program}.get(kind, self.records)
+            found[record["header"]["id"]] = record
+        self.org_epoch = epoch
+        return {"epoch": epoch, "records": len(records)}
+
+    def _rotation(self, rotation: str, step: str, body: Json) -> Json:
+        """A step of a rotation in parts (`orgowned.put_rotation_records`, `orgowned.finish_rotation`)."""
+        if step == "records":
+            assert body["epoch"] == self.org_epoch + 1
+            self.parts.append((rotation, body["records"]))
+            return {"records": len(body["records"])}
+        assert (step, {made for made, _part in self.parts}) == ("finish", {rotation})
+        return self._rotated(body["epoch"], [record for _made, part in self.parts for record in part])
 
     def _meta(self, rid: str) -> Json:
         header = self.records[rid]["header"]
@@ -230,11 +247,10 @@ class Hub:
         record = body["record"]
         if to_org:
             self.own_program, self.program[item["subscription_id"]] = None, record
-            self.program_rows = [{"kind": PROGRAM, "record": record}]
         else:
             self.own_program = record
             del self.program[item["subscription_id"]]
-            self.program_rows = []
+        self.program_rows = [{"kind": PROGRAM, "record": found} for found in self.program.values()]
         item["state"] = "done"
         return {"state": "done", "version": record["header"]["version"]}
 
@@ -345,6 +361,76 @@ def test_a_transfer_moves_the_own_subscriptions_of_the_domain_and_back(account: 
     assert _opened(account, dfx, account.ck[1])["email"] == "seat@example.com"
 
 
+def _one_args(account: Account, rid: str, **changed: Any) -> SimpleNamespace:
+    found = {"org": account.org, "id": rid, "domain": None, "dry_run": False, "job": None, "back": False}
+    return SimpleNamespace(**{**found, **changed})
+
+
+def test_one_subscription_moves_by_its_id_and_back(account: Account) -> None:
+    """`subscriptions transfer --id`: exactly that one moves, of the first program with everything its record holds and
+    of the second one as `--program` does; `--back --id` brings it back without the job that moved it."""
+    one, other = account.own("one@example.com"), account.own("two@example.com")
+    planned = orgsubs.transfer(account, _one_args(account, one, dry_run=True), None)  # type: ignore[arg-type]
+    assert (planned["dry_run"], planned["subscriptions"][0]["id"]) == (True, one)
+    assert planned["subscriptions"][0]["email"] == "one@example.com"
+    assert account.hub.jobs == {}
+    moved = orgsubs.transfer(account, _one_args(account, one), None)  # type: ignore[arg-type]
+    assert [(item["id"], item["state"]) for item in moved["moved"]] == [(one, "done")]
+    assert account.hub.owners == {one: account.org, other: account.user_id}
+    assert _opened(account, one, account.ok[1])["mailbox"]["imap_password"] == "p"
+    returned = orgsubs.transfer(account, _one_args(account, one, back=True), None)  # type: ignore[arg-type]
+    assert returned["transfer"]["direction"] == "to_user"
+    assert account.hub.owners[one] == account.user_id
+    # the own login of the second program, named by its ID alone
+    account.hub.own_program = _own_program(account, _login())
+    rid = account.hub.own_program["header"]["id"]
+    assert orgsubs.transfer(account, _one_args(account, rid), None)["moved"][0]["state"] == "done"  # type: ignore[arg-type]
+    assert set(account.hub.program) == {rid}
+    orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
+    assert account.hub.program == {}
+
+
+def test_a_refused_move_of_one_subscription_says_why(account: Account, monkeypatch: pytest.MonkeyPatch) -> None:
+    one = account.own("one@example.com")
+    for changed in ({"job": uuid7()}, {"domain": "example.com"}, {"program": True}, {"back": True, "dry_run": True}):
+        with pytest.raises(PlatformError) as refused:
+            orgsubs.transfer(account, _one_args(account, one, **changed), None)  # type: ignore[arg-type]
+        assert refused.value.fields["reason"] == "transfer"
+    with pytest.raises(PlatformError) as gone:
+        orgsubs.transfer(account, _one_args(account, uuid7()), None)  # type: ignore[arg-type]
+    assert gone.value.code == "not_found"
+    call = account.hub.call
+
+    def primary(method: str, path: str, body: Any = None) -> Json:
+        answer = call(method, path, body)
+        return {**answer, "primary": True} if path == f"/v1/subscriptions/{one}" else answer
+
+    monkeypatch.setattr(account.hub, "call", primary)
+    with pytest.raises(PlatformError) as own:
+        orgsubs.transfer(account, _one_args(account, one), None)  # type: ignore[arg-type]
+    assert own.value.fields["reason"] == "primary"
+
+    def refusing(method: str, path: str, body: Any = None) -> Json:
+        if method != "POST":
+            return call(method, path, body)
+        error = PlatformError("hub_refused", hub_error="request_invalid", status=400)
+        error.detail = {"pointers": ["/subscriptions"]}
+        raise error
+
+    monkeypatch.setattr(account.hub, "call", refusing)
+    with pytest.raises(PlatformError) as foreign:
+        orgsubs.transfer(account, _one_args(account, one, back=True), None)  # type: ignore[arg-type]
+    assert foreign.value.fields["reason"] == "not_moved_by_you"
+    assert "--back --id <id>" in str(foreign.value.to_json()["next"])
+    # a record that does not open is named with its code, before any job
+    monkeypatch.setattr(account.hub, "call", call)
+    account.ck = {2: account.ck[1]}
+    with pytest.raises(PlatformError) as unreadable:
+        orgsubs.transfer(account, _one_args(account, one), None)  # type: ignore[arg-type]
+    assert unreadable.value.fields["reason"] == "epoch_stale"
+    assert account.hub.jobs == {}
+
+
 def test_an_interrupted_transfer_goes_on_with_its_pending_items(account: Account) -> None:
     first, second = account.own("a@example.com"), account.own("b@example.com")
     account.ok = {1: secrets.token_bytes(32)}
@@ -410,13 +496,16 @@ def _program(
     owner: str | None = None,
     kind: str = PROGRAM,
     plain: bytes | None = None,
+    rid: str | None = None,
+    version: int = 1,
+    ts: str = TS,
 ) -> Json:
     """The organization's sealed record of the second program's subscription (ADR-1882 as amended), as the hub keeps
     it: `author` signs it, under the organization's key of `epoch` (a fresh key for an epoch the account does not
     hold); `plain` replaces its body."""
-    rid = uuid7()
+    rid = rid or uuid7()
     fields = new_header(
-        id=rid, owner=owner or account.org, kind=kind, version=1, epoch=epoch, author=v.pid(author), ts=TS
+        id=rid, owner=owner or account.org, kind=kind, version=version, epoch=epoch, author=v.pid(author), ts=ts
     )
     key = account.ok.get(epoch) or secrets.token_bytes(32)
     body = plain if plain is not None else body_json({"token": "t", "refresh_token": "r", "kind": "oauth_login"})
@@ -481,6 +570,36 @@ def _gap(account: Account) -> Json:
     account.ok = {2: account.ok[1]}
     account.hub.org_epoch = 2
     return _program(account, epoch=1)
+
+
+def test_a_rotation_of_more_records_uploads_them_in_parts(account: Account, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Beyond `ROTATED_AT_ONCE` records the tool uploads them in parts and then switches the key once; every record is
+    sealed under the next epoch, none left out and none twice."""
+    ids = [account.own(f"{n}@example.com") for n in range(5)]
+    args = SimpleNamespace(org=account.org, domain="example.com", dry_run=False, job=None, back=False)
+    orgsubs.transfer(account, args, None)  # type: ignore[arg-type]
+    monkeypatch.setattr(orgsubs, "ROTATED_AT_ONCE", 4)
+    monkeypatch.setattr(orgsubs, "PART_RECORDS", 2)
+    account.hub.calls.clear()  # the transfer made the first epoch, a rotation in one request without a record
+    assert _rotate(account) == {"org_id": account.org, "epoch": 2, "records": 5}
+    assert [len(part) for _rotation, part in account.hub.parts] == [2, 2, 1]
+    assert sorted(record["header"]["id"] for _rotation, part in account.hub.parts for record in part) == sorted(ids)
+    base = f"/v1/orgs/{account.org}/credentials/"
+    sent = [path.removeprefix(base) for method, path in account.hub.calls if method == "POST" and path.startswith(base)]
+    rotation = account.hub.parts[0][0]
+    assert sent == [f"rotations/{rotation}/records"] * 3 + [f"rotations/{rotation}/finish"]
+    assert all(account.hub.records[rid]["header"]["epoch"] == 2 for rid in ids)
+
+
+def test_a_part_keeps_to_the_size_of_a_request() -> None:
+    records = [{"ct": "x" * size} for size in (10, 10, 25, 5, 40, 1)]
+    before, orgsubs.PART_BYTES = orgsubs.PART_BYTES, 30
+    try:
+        parts = [[len(record["ct"]) for record in part] for part in orgsubs._parts(records)]
+    finally:
+        orgsubs.PART_BYTES = before
+    assert parts == [[10, 10], [25, 5], [40], [1]]  # a record larger than the bound goes alone
+    assert list(orgsubs._parts([])) == []
 
 
 def _rotate(account: Account) -> Json:
@@ -992,30 +1111,36 @@ def test_an_own_login_that_does_not_open_is_unverifiable_before_any_job(
 
 def test_a_refusal_of_the_lookup_other_than_not_found_is_passed_on(account: Account) -> None:
     """A hub refusal of the person's record other than `not_found` (here `unavailable`) is no missing login: it is
-    passed on, by the transfer and by the lookup of a job's program record (`_program_id`)."""
+    passed on, by the transfer and by the lookup of a job's program record (`_program_ids`)."""
     _with_key(account)
     account.hub.credential_error = "unavailable"
     with pytest.raises(PlatformError) as refused:
         orgsubs.transfer(account, _program_args(account), None)  # type: ignore[arg-type]
     assert refused.value.fields["hub_error"] == "unavailable"
     with pytest.raises(PlatformError):
-        orgsubs._program_id(account, account.org, to_org=True)  # type: ignore[arg-type]
+        orgsubs._program_ids(account, account.org, to_org=True)  # type: ignore[arg-type]
     assert account.hub.jobs == {}
 
 
 def test_the_program_record_of_a_job_is_named_by_its_header_alone(account: Account) -> None:
-    """`_program_id`: none without a record (`not_found`, no row of the organization), none for a record without a
-    header or with an ID that is no text; the organization's record by its header's ID."""
+    """`_program_ids`: none without a record (`not_found`, no row of the organization), none for a record without a
+    header or with an ID that is no text; each of the organization's records by its header's ID."""
     _with_key(account)
-    assert orgsubs._program_id(account, account.org, to_org=True) is None  # type: ignore[arg-type]
-    assert orgsubs._program_id(account, account.org, to_org=False) is None  # type: ignore[arg-type]
+    caller: Any = account
+    assert orgsubs._program_ids(caller, account.org, to_org=True) == frozenset()
+    assert orgsubs._program_ids(caller, account.org, to_org=False) == frozenset()
     account.hub.own_program = {"header": "sealed"}
-    assert orgsubs._program_id(account, account.org, to_org=True) is None  # type: ignore[arg-type]
+    assert orgsubs._program_ids(caller, account.org, to_org=True) == frozenset()
     account.hub.own_program = {"header": {"id": 7}}
-    assert orgsubs._program_id(account, account.org, to_org=True) is None  # type: ignore[arg-type]
-    record = _program(account)
-    account.hub.program_rows = [{"kind": KIND, "record": "another kind"}, {"kind": PROGRAM, "record": record}]
-    assert orgsubs._program_id(account, account.org, to_org=False) == record["header"]["id"]  # type: ignore[arg-type]
+    assert orgsubs._program_ids(caller, account.org, to_org=True) == frozenset()
+    first, second = _program(account), _program(account)
+    account.hub.program_rows = [
+        {"kind": KIND, "record": "another kind"},
+        {"kind": PROGRAM, "record": first},
+        {"kind": PROGRAM, "record": second},
+    ]
+    ids = {first["header"]["id"], second["header"]["id"]}
+    assert orgsubs._program_ids(caller, account.org, to_org=False) == ids
 
 
 def _started(account: Account, body: Json | None = None) -> tuple[str, str]:
@@ -1207,7 +1332,7 @@ def test_an_organization_record_that_does_not_open_ends_the_way_back_failed(acco
     _with_key(account)
     job, rid = _started(account)
     orgsubs.transfer(account, _resume_args(account, job), None)  # type: ignore[arg-type]
-    account.hub.program_rows = [{"kind": PROGRAM, "record": _program(account, owner=v.pid("bob"))}]
+    account.hub.program_rows = [{"kind": PROGRAM, "record": _program(account, owner=v.pid("bob"), rid=rid)}]
     back = uuid7()
     account.hub.call(
         "POST",

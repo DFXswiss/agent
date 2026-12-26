@@ -7,6 +7,7 @@ import fcntl
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import threading
 from datetime import UTC, datetime
@@ -465,11 +466,50 @@ def test_a_file_with_a_line_out_of_its_form_stays_as_it_is(root: Path, capsys: p
     table, listed = root / "results.csv", root / "list.txt"
     listed.write_text("hub/test_a.py::test_c\n", encoding="utf-8")
     text = results.text_of({OLD: EMPTY})
-    for line, why in (("\n", "a blank line"), ("a,b\n", "2 columns instead of 5")):
-        table.write_text(text + line, encoding="utf-8")
+    for blank, number in (("", 3), ("\n", 4)):
+        table.write_text(f"{text}{blank}a,b\n", encoding="utf-8")
         assert results.main(["--file", str(table), str(listed)], root) == 1
-        assert capsys.readouterr().err == f"{table}: line 3: {why}\n"
-        assert table.read_text(encoding="utf-8") == text + line
+        assert capsys.readouterr().err == f"{table}: line {number}: 2 columns instead of 6\n"
+        assert table.read_text(encoding="utf-8") == f"{text}{blank}a,b\n"
+
+
+THREE = {name: Run(AT, "1.000", "4", "pass") for name in ("a", "b", "c")}
+
+
+@pytest.mark.parametrize("blank", [False, True])
+def test_a_file_with_and_without_blank_lines_holds_the_same_rows_and_keeps_its_form(root: Path, blank: bool) -> None:
+    file, run, never = root / "results.csv", Run(LATER, "2.000", "4", "pass"), dict.fromkeys(sorted(RUNS), EMPTY)
+    lines = [f"{name},0,0,,,\n" for name in never]
+    text = f"{','.join(results.HEADER)}\n" + ("\n" if blank else "").join(lines)
+    assert results.text_of(never, blank) == text
+    assert results.table(text) == never
+    file.write_text(text, encoding="utf-8")
+    results.enter(file, {OLD: run}, results.heavy_tests.load(root), NOW)
+    row = f"{OLD},{LATER},2.000,4,pass,\n"
+    assert file.read_text(encoding="utf-8") == text.replace(f"{OLD},0,0,,,\n", row)
+
+
+@pytest.mark.parametrize("rows", [None, {}, {OLD: EMPTY}])
+def test_a_file_that_shows_no_form_gets_the_blank_lines(root: Path, rows: dict[str, Any] | None) -> None:
+    file = root / "results.csv"
+    if rows is not None:
+        file.write_text(results.text_of(rows), encoding="utf-8")
+    results.enter(file, {}, results.heavy_tests.load(root), NOW)
+    assert file.read_text(encoding="utf-8") == results.text_of(dict.fromkeys(RUNS, EMPTY))
+
+
+@pytest.mark.parametrize("blank", [False, True])
+def test_two_changes_of_neighbouring_rows_merge_without_a_conflict(tmp_path: Path, blank: bool) -> None:
+    """Git joins changes of adjacent lines to one conflict; the blank line between two rows keeps them apart."""
+    new = Run(LATER, "2.000", "4", "fail")
+    sides = {"ours": THREE | {"a": new}, "base": THREE, "theirs": THREE | {"b": new}}
+    for name, rows in sides.items():
+        (tmp_path / name).write_text(results.text_of(rows, blank), encoding="utf-8")
+    command = ["git", "merge-file", "-p", *sides]
+    done = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=False)
+    assert done.returncode == int(not blank), done.stderr
+    if blank:
+        assert done.stdout == results.text_of(THREE | {"a": new, "b": new})
 
 
 @pytest.mark.parametrize(
@@ -661,6 +701,148 @@ def test_the_newer_run_wins_and_the_definition_names_the_rows() -> None:
     assert results.merged({"a": passed}, {"a": old}, ["a"], NOW) == {"a": old}
 
 
+UNTIL = "2027-01-10T00:00:00Z"
+
+
+def option(root: Path, *options: str) -> int:
+    return int(results.main(["--file", str(root / "results.csv"), *options], root, NOW))
+
+
+def test_a_row_is_ignored_and_counts_again_through_the_script(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    failed = Run(AT, "1.000", "4", "fail")
+    held(root, dict.fromkeys(sorted(RUNS), EMPTY) | {OLD: failed})
+    before = (root / "results.csv").read_text(encoding="utf-8")
+    assert option(root, "--ignore", OLD, UNTIL) == 0
+    assert held(root) == {OLD: failed._replace(ignored_until=UNTIL)}
+    assert option(root, "--unignore", OLD) == 0
+    assert (root / "results.csv").read_text(encoding="utf-8") == before
+    assert capsys.readouterr().out == f"{OLD}: ignored until {UNTIL}\n{OLD}: counts again\n"
+
+
+@pytest.mark.parametrize(
+    ("until", "code"),
+    [
+        ("2027-01-23T12:00:00Z", 0),  # exactly 30 days
+        ("2027-01-23T12:00:01Z", 1),
+        ("2026-12-24T12:00:00Z", 1),
+        ("2026-12-24T12:00:01Z", 0),
+        ("2027-01-10", 1),
+        ("2027-01-10T00:00:00+00:00", 1),
+        ("soon", 1),
+    ],
+)
+def test_only_a_time_at_most_30_days_ahead_is_set(
+    root: Path, capsys: pytest.CaptureFixture[str], until: str, code: int
+) -> None:
+    held(root, dict.fromkeys(sorted(RUNS), EMPTY))
+    assert option(root, "--ignore", OLD, until) == code
+    assert held(root) == ({} if code else {OLD: EMPTY._replace(ignored_until=until)})
+    assert ("at most 30 days ahead, such as 2026-12-31T12:00:00Z" in capsys.readouterr().err) == bool(code)
+
+
+def test_an_option_that_makes_no_sense_is_refused(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    held(root, dict.fromkeys(sorted(RUNS), EMPTY))
+    assert option(root, "--ignore", "gone", UNTIL) == 1
+    assert "no row gone" in capsys.readouterr().err
+    for options in (
+        ["--ignore", OLD],
+        ["--ignore", OLD, UNTIL, "x.xml", "--resolve"],
+        ["--ignore", OLD, "--unignore", OLD],
+        ["--resolve", "x"],
+    ):
+        with pytest.raises(SystemExit):
+            option(root, *options)
+    assert held(root) == {}
+
+
+@pytest.mark.parametrize(("inside", "result", "until"), [("", "pass", ""), ("<failure/>", "fail", UNTIL)])
+def test_a_pass_takes_the_time_back_and_a_failure_leaves_it(root: Path, inside: str, result: str, until: str) -> None:
+    held(root, {OLD: Run("0", "0", ignored_until=UNTIL), HUB: Run(LATER, "1.000", "4", "pass", UNTIL)})
+    assert enter(root, case(inside=inside)) == 0
+    other = Run(LATER, "1.000", "4", "pass", UNTIL)
+    assert held(root) == {OLD: Run(AT, "1.000", "4", result, until), HUB: other}
+
+
+def test_an_older_run_that_is_not_entered_leaves_the_time(root: Path) -> None:
+    newer = Run(LATER, "1.000", "4", "fail", UNTIL)
+    held(root, {OLD: newer})
+    assert enter(root, case()) == 0
+    assert held(root) == {OLD: newer}
+
+
+def test_a_row_without_the_last_column_is_not_ignored(root: Path) -> None:
+    row = f"{OLD},{AT},1.000,4,pass\n"
+    for head in (results.HEADER, results.HEADER[:-1]):
+        assert results.table(f"{','.join(head)}\n{row}") == {OLD: Run(AT, "1.000", "4", "pass")}
+
+
+def test_a_file_from_before_the_last_column_keeps_every_other_line(root: Path) -> None:
+    file = root / "results.csv"
+    text = results.text_of(dict.fromkeys(RUNS, Run(AT, "1.000", "4", "fail")), every=False)
+    file.write_text(text, encoding="utf-8")
+    assert text.startswith("test,last_run,duration_seconds,cpu_cores,result\n")
+    assert option(root, "--ignore", OLD, UNTIL) == 0
+    row = f"\n{OLD},{AT},1.000,4,fail"
+    assert file.read_text(encoding="utf-8") == text.replace(row, f"{row},{UNTIL}")
+    assert held(root)[OLD].ignored_until == UNTIL
+    assert option(root, "--unignore", OLD) == 0
+    assert file.read_text(encoding="utf-8") == text
+    assert option(root, "--ignore", OLD, UNTIL) == 0
+    later = case(start=LATER)
+    assert enter(root, later) == 0  # a pass takes the time and with it the column back
+    lines = zip(text.splitlines(), file.read_text(encoding="utf-8").splitlines(), strict=True)
+    assert [after for before, after in lines if before != after] == [f"{OLD},{LATER},1.000,4,pass"]
+    assert option(root, "--column") == 0
+    whole = file.read_text(encoding="utf-8")
+    assert whole == results.text_of(results.table(whole))
+    assert whole.startswith(",".join(results.HEADER) + "\n")
+
+
+def test_the_script_resolves_the_conflicts_of_a_change_from_before_the_last_column(root: Path) -> None:
+    """A pull request whose rows have the old form, against a base that gave every row the last column."""
+    old, new = Run(AT, "1.000", "4", "pass"), Run(LATER, "2.000", "4", "pass")
+    base = dict.fromkeys(sorted(RUNS), old) | {HUB: old._replace(ignored_until=UNTIL), UNITS: new}
+    ancestor = dict.fromkeys(sorted(RUNS), old)
+    mine = ancestor | {OLD: new, HUB: new, UNITS: old._replace(result="fail"), PAGES: new._replace(result="fail")}
+    for name, rows in {"ours": mine, "ancestor": ancestor, "base": base}.items():
+        text = results.text_of(rows)
+        if name != "base":
+            text = "\n".join(line.removesuffix(",").removesuffix(",ignored_until") for line in text.split("\n"))
+        (root / name).write_text(text, encoding="utf-8")
+    for style in ([], ["--diff3"]):
+        command = ["git", "merge-file", "-p", *style, "ours", "ancestor", "base"]
+        done = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False)
+        assert done.returncode > 0, done.stderr
+        (root / "results.csv").write_text(done.stdout, encoding="utf-8")
+        assert option(root, "--resolve") == 0
+        found = held(root)
+        assert found == ancestor | {OLD: new, HUB: new, UNITS: new, PAGES: new._replace(result="fail")}
+
+
+@pytest.mark.parametrize(
+    ("mine", "old", "base", "until"),
+    [
+        ("", "", UNTIL, UNTIL),  # the base ignored the row
+        (UNTIL, "", "", UNTIL),  # the change did
+        ("", UNTIL, UNTIL, ""),  # the change took it back
+        (UNTIL, UNTIL, "", ""),
+        ("2027-01-05T00:00:00Z", "", UNTIL, UNTIL),  # both did
+    ],
+)
+def test_a_merge_of_one_run_keeps_the_side_that_changed_the_time(
+    root: Path, mine: str, old: str, base: str, until: str
+) -> None:
+    run = Run(AT, "1.000", "4", "fail")
+    texts = [results.text_of({OLD: run._replace(ignored_until=value)}).splitlines(True) for value in (mine, old, base)]
+    conflict = ["<<<<<<< pull request\n", texts[0][1], "||||||| common ancestor\n", texts[1][1], "=======\n"]
+    text = "".join([texts[0][0], *conflict, texts[2][1], ">>>>>>> base\n"])
+    (root / "results.csv").write_text(text, encoding="utf-8")
+    assert option(root, "--resolve") == 0
+    assert held(root) == {OLD: run._replace(ignored_until=until)}
+    (root / "results.csv").write_text(text.replace(">>>>>>> base\n", ""), encoding="utf-8")
+    assert option(root, "--resolve") == 1
+
+
 def test_a_report_of_every_kind_is_entered(root: Path) -> None:
     never: dict[str, object] = {"status": "skipped", "results": []}
     passed: dict[str, object] = {"status": "expected", "results": [attempt("passed")]}
@@ -756,7 +938,7 @@ def test_a_call_without_a_report_writes_one_row_per_run(root: Path) -> None:
     assert enter(root) == 0
     assert held(root) == {OLD: OLDER}
     text = (root / "results.csv").read_text(encoding="utf-8")
-    assert text.startswith(f"test,last_run,duration_seconds,cpu_cores,result\n{HUB},0,0,,\n")
+    assert text.startswith(f"test,last_run,duration_seconds,cpu_cores,result,ignored_until\n{HUB},0,0,,,\n")
     assert enter(root) == 0
     assert (root / "results.csv").read_text(encoding="utf-8") == text
 
