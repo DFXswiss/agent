@@ -360,6 +360,53 @@ def test_the_answers_equal_the_sums_of_the_five_minute_rows_at_every_moment(mete
     assert use.late() == [0, 0]
 
 
+def test_the_hours_around_1970_lie_in_their_own_days(meter: Meter, use: Use) -> None:
+    """Both sides of the time the days are counted from: a slot of 1969-12-31T23:55Z is in hour 23 of that day, and the
+    slot of 1970-01-01T00:00Z is in the day before for hours that begin at :30. The raw and the folded answers are
+    equal, for a figure of its own in every slot, also with late rows."""
+    epoch = datetime(1970, 1, 1, tzinfo=UTC)
+    now = epoch + timedelta(hours=30, minutes=20)
+    slots = [epoch + place * timedelta(minutes=5) for place in range(-12 * 30, 12 * 30)]
+    with transaction(meter.hub.pool) as connection, connection.cursor() as cursor:
+        cursor.executemany(TOKEN_WRITE, [use.token_row(slot, place) for place, slot in enumerate(slots, 1)])
+        cursor.executemany(USAGE_WRITE, [use.usage_row(slot, place) for place, slot in enumerate(slots, 1)])
+
+    def answers() -> list[Any]:
+        found: list[Any] = []
+        with transaction(meter.hub.pool) as connection:
+            for minute in (0, 30):
+                query = Query(hours.hour_of(slots[0], minute), now, minute)
+                org = _org_reference(connection, use.org, query)
+                me = _me_reference(connection, use.caller, query, use.listed)
+                assert tokens.answer(connection, use.org, query) == _written(org), query
+                assert hours.answer(connection, use.caller, query) == me, query
+                found += [org, me]
+        return found
+
+    raw = answers()  # no mark: everything from the five-minute rows
+    _all(meter, now)
+    for source in usagedays.SOURCES:
+        [(folded_from, folded_to, _fill_to)] = meter.rows(MARK, source.name)
+        assert (folded_from, folded_to) == (slots[0], epoch + 30 * HOUR)
+    assert answers() == raw
+    last, first = epoch - timedelta(minutes=5), epoch
+    for table in DAY_TABLES:
+        for minute, slot, day, column in ((0, last, last, "h23"), (0, first, first, "h0"), (30, first, last, "h23")):
+            begins = hours.hour_of(slot, minute)
+            stored = sum(place + 3 for place, at in enumerate(slots, 1) if begins <= at < begins + HOUR)
+            found = meter.rows(f"SELECT {column} FROM {table} WHERE minute = %s AND day = %s", minute, day.date())
+            assert found == [(stored,)], (table, minute, slot)
+    for slot in (last, first):
+        meter.execute(TOKEN_WRITE, *use.token_row(slot, 5000))
+        meter.execute(USAGE_WRITE, *use.usage_row(slot, 5000))
+    assert use.late() == [2, 2]
+    late = answers()
+    assert late != raw
+    assert _all(meter, now) == 2
+    assert use.late() == [0, 0]
+    assert answers() == late
+
+
 def test_a_span_without_use(meter: Meter, use: Use) -> None:
     """An empty hub: the marks meet at the hour of now, and every figure is zero."""
     _enter(meter)

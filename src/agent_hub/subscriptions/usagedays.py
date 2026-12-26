@@ -145,23 +145,26 @@ BACKWARD = "UPDATE hub.usage_day_fill SET folded_from = %(hour)s WHERE source = 
 
 def _sum(days: Days, rows: str) -> str:
     """Add the rows of the statement `rows` to the day rows of `days`: each slot to its hour for each of the twelve
-    minutes. In the order of the minute first, so the rows a request reads of a day lie side by side. The hours are
-    counted from 1970 in whole numbers and summed before they are spread over the 24 columns, so no row's time is
-    computed once per column."""
+    minutes. In the order of the minute first, so the rows a request reads of a day lie side by side. The minutes are
+    counted from 1970 in whole numbers; the division of SQL cuts toward zero and its remainder has the sign of the
+    dividend, so a time before 1970 takes one day off and its place in the day is made positive. The hours are summed
+    before they are spread over the 24 columns, so no row's time is computed once per column."""
     keys = ", ".join(days.keys)
     named = {place: ", ".join(f"{place}.{key}" for key in days.keys) for place in "hr"}
     figures = ", ".join(
-        f"coalesce(sum(h.tokens) FILTER (WHERE h.hour % 24 = {hour}), 0)::bigint" for hour in range(DAY_HOURS)
-    ).replace("%", "%%")
+        f"coalesce(sum(h.tokens) FILTER (WHERE h.hour = {hour}), 0)::bigint" for hour in range(DAY_HOURS)
+    )
     added = ", ".join(f"{name} = t.{name} + EXCLUDED.{name}" for name in COLUMNS)
     order = ", ".join(str(place + 3) for place in range(len(days.keys)))
+    day = "((r.at - g.minute) / 1440 - ((r.at - g.minute) %% 1440 < 0)::int)::int"
+    hour_of_day = "((r.at - g.minute) %% 1440 + 1440) %% 1440 / 60"
     return (
         f"INSERT INTO {days.table} AS t (minute, day, {keys}, {', '.join(COLUMNS)})"
-        f" SELECT h.minute, date '1970-01-01' + (h.hour / 24)::int, {named['h']},"
-        f" {figures} FROM (SELECT g.minute, (r.at - g.minute) / 60 AS hour, {named['r']},"
+        f" SELECT h.minute, date '1970-01-01' + h.day, {named['h']},"
+        f" {figures} FROM (SELECT g.minute, {day} AS day, {named['r']}, {hour_of_day} AS hour,"
         f" sum(r.tokens) AS tokens FROM (SELECT {keys}, extract(epoch FROM slot)::bigint / 60 AS at,"
         f" sum(tokens) AS tokens FROM ({rows}) s WHERE tokens <> 0 GROUP BY {keys}, slot) r"
-        f" CROSS JOIN generate_series(0, 55, 5) AS g(minute) GROUP BY 1, 2, {order}) h"
+        f" CROSS JOIN generate_series(0, 55, 5) AS g(minute) GROUP BY 1, 2, {order}, {len(days.keys) + 3}) h"
         f" GROUP BY 1, 2, {order} ORDER BY 1, 2, {order}"
         f" ON CONFLICT ({keys}, minute, day) DO UPDATE SET {added}"
     )

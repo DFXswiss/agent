@@ -31,7 +31,9 @@ It amends [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §6 a
    Every later start does the same with what is not summed then: the hours that ended while the hub or its former code did not sum, or what a start that was cut off left.
    That pass takes no new step after 30 seconds (`DAY_START_SECONDS`); what is left then follows in the passes beside the requests or at the next start.
    Both sources take turns, each from its newest hours back, so the newest hours of both are summed first.
-   The limit follows from the deploy: its health check gives up on a new hub about 65 seconds after the container started, so the rest of the start keeps about 35 seconds.
+   The limit is a choice, because the release turns red when a new hub does not answer `GET /v1/health` ([platform-release.md](../runbooks/platform-release.md#0-the-hubs-release-step-by-step) §0 step 6), and the hub answers only after this pass.
+   How long that check waits is set in the hub stack of the operator's infrastructure repository, not here, so this decision relies on no figure for it.
+   The one container health check of this repository belongs to the image of `agent_core` (`Dockerfile`: start period 15 s, interval 30 s, three failures) and could give up 75 seconds after the start at the earliest.
 3. **Late rows.**
    A write of an hour that is summed already is appended as its difference to `token_usage_late` or `subscription_usage_late` by a trigger, for every writer, also the previous hub code; the job moves these rows into the day rows.
 4. **No row twice, none left out.**
@@ -69,7 +71,9 @@ It amends [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §6 a
   Every step is kept, so each later pass and each later start has less to sum, and that state ends by itself.
 - While the job stands still, the hours that end stay in the five-minute rows and leave no late row; only a write of an hour summed before does, one row per write.
 - The migration takes `SHARE ROW EXCLUSIVE` on `token_usage`, `subscription_usage` and `credential`: it waits for their open writers and holds new ones until it commits, never a reader.
-- A hub rolled back to the code before keeps the triggers: its writes are appended as late rows, and the next start of this code sums on.
+- The way back to the code before restores the restore point the release took before the migration, and only then starts the previous image ([platform-release.md](../runbooks/platform-release.md#0-the-hubs-release-step-by-step) §0 step 6).
+  That database has neither the day tables nor the triggers, and the next release of this code migrates it and sums the whole past again.
+  The previous image is never started on the new schema.
 - The deletion of a subscription also removes its day rows, which makes it longer (Measured).
   It is over 100 ms without this change too, because the history of its five-minute rows is written row by row (E-66); moving the day rows alone out of the request would not bring it under 100 ms.
   A repair moves the whole deletion out of the request ([V-PR2880](../hub-call-inventory/V-PR2880.md)); it is not part of this decision.
