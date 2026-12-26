@@ -235,7 +235,7 @@ def test_the_page_is_for_members_of_the_organization(ops: Ops, repo: str) -> Non
     }
     _page(ops, repo="example-org/unknown", status=404)
     path = f"/v1/orgs/{ops.desk.org}/pulls/{REPO}/{NUMBER}/notes"
-    for params in ({"before": "no-id"}, {"limit": "0"}, {"limit": str(notes.PAGE + 1)}):
+    for params in ({"before": "no-id"}, {"limit": "0"}, {"limit": str(notes.PAGE + 1)}, {"limit": "9" * 5000}):
         wrong = ops.scene.reader.browser.get(path, params=params, extensions={"contract": False})
         assert wrong.status_code == 400, wrong.text
 
