@@ -85,6 +85,17 @@ export const AREAS = ['a', 'b', 'c'] as const;
 export const openPlaces = (webDir: string, area: (typeof AREAS)[number]): OpenPlace[] =>
   JSON.parse(readFileSync(join(webDir, `tests/scripts/ten-entries/open-${area}.json`), 'utf8')) as OpenPlace[];
 
+/** The long lists in dialogs that are open places, by their test ID with the file that is open for them. */
+export const DIALOG_LISTS: Readonly<Record<string, string>> = {
+  'whiteboard.history.list': 'src/ui/whiteboard/History.tsx',
+};
+
+/** The test IDs of `DIALOG_LISTS` whose list `places` still names: a dialog may show more than ten entries of these. */
+export function openDialogLists(places: readonly OpenPlace[]): ReadonlySet<string> {
+  const files = new Set(places.filter((place) => place.kind === 'list').map((place) => place.file));
+  return new Set(Object.keys(DIALOG_LISTS).filter((id) => files.has(DIALOG_LISTS[id]!)));
+}
+
 /** The texts of the "more" controls that are still open, without their values: a page may show these and no other. */
 export function openTexts(webDir: string): ReadonlySet<string> {
   const texts = catalogTexts(webDir);

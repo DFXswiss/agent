@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import * as calm from '../../e2e/volume/calm.ts';
 import { C2_ACCEPTED, CALM, moreProblems, problemsOf } from '../../e2e/volume/calm.ts';
+import { DIALOG_LISTS, openDialogLists } from '../../e2e/volume/more-controls.ts';
 
 const raw = (height: number, fullList = false) => ({
   fullList,
@@ -53,5 +54,15 @@ describe('calm guard: "more" controls and lists in dialogs', () => {
     const buttons = [button('50 more entries – show'), button('50 more entries – show'), button('Save')];
     expect(moreProblems({ dialogLong: [], buttons }, new Set())).toHaveLength(1);
     expect(moreProblems({ dialogLong: [], buttons }, new Set(['# more entries – show']))).toEqual([]);
+  });
+
+  it('lets a long list in a dialog through only while its file is an open place', () => {
+    const [[id, file]] = Object.entries(DIALOG_LISTS) as [[string, string]];
+    const place = { file, kind: 'list', what: 'WindowedList', count: 1 } as const;
+    const found = { dialogLong: [`${id} shows 40 rows`, 'picks shows 12 rows'], buttons: [] };
+    const other = 'C3 list in a dialog picks shows 12 rows > 10';
+    expect(moreProblems(found, new Set(), openDialogLists([place]))).toEqual([other]);
+    for (const places of [[], [{ ...place, kind: 'text' as const }]])
+      expect(moreProblems(found, new Set(), openDialogLists(places))).toHaveLength(2);
   });
 });

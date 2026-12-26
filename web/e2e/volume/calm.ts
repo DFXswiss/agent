@@ -10,8 +10,8 @@
 //   than 10 siblings that share one `data-testid` and stand in at least three rows (cards without list markup); the
 //   same for a list in an open dialog, on every page;
 // - no "more" control, on every page and in every open dialog: no button brings further entries of a list ("Load
-//   more", "50 more entries – show"; `more-controls.ts`). The texts still open (`tests/scripts/ten-entries/`) are let
-//   through until their areas are converted;
+//   more", "50 more entries – show"; `more-controls.ts`). The texts and the lists in dialogs still open
+//   (`tests/scripts/ten-entries/`) are let through until their areas are converted;
 // - C12 overflow: the document never scrolls sideways (`horizontalOverflow` of `helpers/layout-checks.ts`), and no box
 //   inside `main` holds more than it shows sideways, except `pre`, `.xterm`, Markdown and `[data-scroll-ok]`; a line cut
 //   with an ellipsis is a visible cut, not a hidden one, and does not count;
@@ -43,7 +43,7 @@ import {
   calmFailures,
   calmFile,
 } from './calm-allow.ts';
-import { openTexts, plain, saysMore } from './more-controls.ts';
+import { AREAS, openDialogLists, openPlaces, openTexts, plain, saysMore } from './more-controls.ts';
 
 /** The viewport of each size and its largest document height (C2). */
 export const CALM: Readonly<
@@ -305,17 +305,20 @@ function uuidProblems(texts: readonly IdText[]): string[] {
   return [...found.slice(0, SAMPLES), ...(more > 0 ? [`… ${more} more`] : [])].map((item) => `C9 UUID ${item}`);
 }
 
-/** The texts of the "more" controls that may still be shown (see the head of this file). */
+/** The texts of the "more" controls and the lists in dialogs that may still be shown (see the head of this file). */
 const OPEN_TEXTS = openTexts(WEB_DIR);
+const OPEN_LISTS = openDialogLists(AREAS.flatMap((area) => openPlaces(WEB_DIR, area)));
 
 /** The findings about lists in dialogs and "more" controls, of every page whatever it is. */
 export function moreProblems(
   raw: Pick<Raw, 'dialogLong' | 'buttons'>,
   open: ReadonlySet<string> = OPEN_TEXTS,
+  lists: ReadonlySet<string> = OPEN_LISTS,
 ): string[] {
   const more = raw.buttons.filter(({ text }) => saysMore(text) && !open.has(plain(text)));
+  const long = raw.dialogLong.filter((item) => !lists.has(item.replace(/ shows \d+ rows$/, '')));
   return [
-    ...raw.dialogLong.map((item) => `C3 list in a dialog ${item} > ${MAX_ROWS}`),
+    ...long.map((item) => `C3 list in a dialog ${item} > ${MAX_ROWS}`),
     ...[...new Set(more.map(({ text, where }) => `"more" control "${text}" (${where})`))].slice(0, SAMPLES),
   ];
 }

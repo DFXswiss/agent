@@ -171,6 +171,9 @@ async function scroll(
 ): Promise<{ moved: number; gap: number } | null> {
   if (!(await scrollable(page, target).catch(() => false))) return null;
   if (target) await target.hover({ timeout: waitMs }).catch(() => undefined);
+  // the page itself: the mouse stays where an earlier click left it, and over a list that scrolls in a box of its own
+  // the wheel would move that box instead
+  else await page.mouse.move(0, 0);
   await probe(page, 0); // resets the frame gaps
   const before = await scrollTop(page, target);
   let moved = 0;

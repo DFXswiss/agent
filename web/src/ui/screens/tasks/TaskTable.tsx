@@ -3,15 +3,16 @@
 // with a retry, the empty state given by the screen, and the state filter. Used by the task list of a workgroup and the
 // task overview of the organization (the situation view shares the row's columns, `TaskEntry`, KOR-39).
 //
-// Volume (ADR-086 section 1): list rows and board cards use the same `WindowedList` window; "Load more" loads the next
-// page on request only (no automatic infinite scroll). Titles, owners and attention records come from one selector
-// each for the list (`useRowInfo` plus the attention map); rows are memoized on their content. The title search loads
+// Volume (ADR-086 section 1): list rows and board cards use the same `WindowedList` window, which brings further rows
+// by itself while the reader scrolls; only the grouped list still has "Load more" (`tests/scripts/ten-entries/`).
+// Titles, owners and attention records come from one selector each for the list (`useRowInfo` plus the attention map); rows are memoized on their content. The title search loads
 // at most `SCAN_PAGES` further pages per request and then says how many tasks were searched (`scan.ts`); "My tasks" is
 // a hub filter of the list key (`core/tasks/filters.ts`), complete without a scan.
 import '../../../core/i18n/lazy/home';
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
 import type { ListId } from '../../../core/lists/ids';
+import type { ListPaging } from '../../../core/lists/window';
 import { TASK_STATES } from '../../../core/tasks/countdown';
 import { WORK_STATES, type WorkState } from '../../../core/tasks/workStates';
 import { selectCountsSignature } from '../../../core/tasks/counts';
@@ -36,7 +37,7 @@ import { useI18n } from '../../i18n';
 import { useWide } from '../../charts/useWide';
 import type { Figure } from '../../../core/consumption/figures';
 import { OverviewList } from '../../calm/Overview';
-import { type RowAttributes, WindowedList } from '../../lists/WindowedList';
+import { type RowAttributes, WindowedList, type WindowRenderContext } from '../../lists/WindowedList';
 import { TaskCardTable } from './TaskCardTable';
 import { knownPersonName, personName } from '../../names/names';
 import { ToggleGroup } from '../../responsive/ToggleGroup';
@@ -549,8 +550,9 @@ export function TaskTable({
       layout,
     ],
   );
-  // "Load more" of the plain list; while filtering, "Search further" loads the next pages instead
+  // the lists read on by themselves; while filtering, "Search further" loads the next pages instead
   const paging = !filtering;
+  const hasMore = paging && view.binding !== null;
   // the move the list keeps (WM-06): the status groups show it themselves, every other grouping above the list
   const place = `tasks ${org} ${listId} ${wgsKey}`;
   const workOn = useWorkOn();
@@ -645,37 +647,28 @@ export function TaskTable({
           />
         ))
       ) : layout === 'board' ? (
-        <WindowedList
-          listId={listId}
-          items={items}
-          getKey={taskKey}
-          Row={TaskItem}
-          same={sameTaskItem}
-          newest="start"
-          page={PAGE_SIZE}
-          maxRows={LIST_MAX_ROWS}
-          testId="tasks.board.window"
-          hasMore={paging && view.binding !== null}
-          loading={view.busy}
-          failed={view.code !== null}
-          onLoadMore={() => void loadOverviewMore(app.tasks, query)}
-          renderWindow={(shown, context) => (
-            <TaskBoard
-              items={shown}
-              {...context}
-              {...(boardCounts !== undefined && { counts: boardCounts })}
-              {...(inDialog && { onSelect: setDialogTask })}
-            />
-          )}
-        />
+        // without a task the screen's own words stand alone (`tasks.empty`)
+        (items.length > 0 || hasMore) && (
+          <TaskBoard
+            listId={listId}
+            items={items}
+            paging={{
+              hasMore,
+              loading: view.busy,
+              failed: view.code !== null,
+              loadMore: () => void loadOverviewMore(app.tasks, query),
+            }}
+            {...(boardCounts !== undefined && { counts: boardCounts })}
+            {...(inDialog && { onSelect: setDialogTask })}
+          />
+        )
       ) : group !== null ? (
         <GroupedRows
           place={place}
           group={group}
           items={items}
           more={
-            paging &&
-            view.binding !== null && (
+            hasMore && (
               <button
                 type="button"
                 className="min-h-11 self-start rounded border border-gray-300 px-4 text-sm disabled:opacity-50"
@@ -705,7 +698,7 @@ export function TaskTable({
             page={PAGE_SIZE}
             maxRows={LIST_MAX_ROWS}
             testId="tasks.list"
-            hasMore={paging && view.binding !== null}
+            hasMore={hasMore}
             loading={view.busy}
             failed={view.code !== null}
             onLoadMore={() => void loadOverviewMore(app.tasks, query)}
@@ -738,7 +731,7 @@ export function TaskTable({
           maxRows={LIST_MAX_ROWS}
           testId="tasks.list"
           rowAttributes={taskRowAttributes}
-          hasMore={paging && view.binding !== null}
+          hasMore={hasMore}
           loading={view.busy}
           failed={view.code !== null}
           onLoadMore={() => void loadOverviewMore(app.tasks, query)}
@@ -762,38 +755,49 @@ const overviewRowAttributes = (item: TaskItemData): RowAttributes => ({
  */
 const BOARD_COLUMNS: readonly WorkState[] = WORK_STATES;
 
-/** Five presentation columns over the rows in the current shared list window; a column's number is the hub's count
- *  (`counts`) or none - never the rows of the window, which are only part of the list (rule E-58). */
-export function TaskBoard({
-  items,
-  positions,
-  setsize,
-  counts,
-  onSelect,
-}: {
-  readonly items: readonly TaskItemData[];
-  /** The position of each item in the whole list (`WindowRenderContext`). */
-  readonly positions: readonly number[];
-  readonly setsize: number;
+/** The column of the board a row stands in, null for none. */
+const columnOf = (item: TaskItemData): WorkState | null => item.attention?.work_state ?? null;
+
+/** What the board shows beside its rows. */
+interface BoardFacts {
   /** The hub's tasks per state for exactly the board's list (`by_work_state`); absent: no number per column. */
   readonly counts?: Readonly<Record<WorkState, number>>;
   /** Choosing a card opens its task in the preview dialog (the Tasks page); absent: each card links to its task. */
   readonly onSelect?: (task: string) => void;
+}
+
+/**
+ * The board: five presentation columns over one shared window of its rows, below `md` the one chosen column alone. The
+ * window holds only rows a shown column has - on a phone those of the chosen column, else its end would stay in view
+ * behind rows nobody sees and the board would read the whole list. A column's number is the hub's count (`counts`) or
+ * none, never the rows of the window, which are only part of the list (rule E-58).
+ */
+export function TaskBoard({
+  listId,
+  items,
+  paging,
+  counts,
+  onSelect,
+}: BoardFacts & {
+  readonly listId: ListId;
+  readonly items: readonly TaskItemData[];
+  readonly paging: ListPaging;
 }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const wide = useWide();
   const [chosen, setChosen] = useState<WorkState | null>(null);
-  const columns = useMemo(() => {
-    const result = new Map<WorkState, TaskItemData[]>(BOARD_COLUMNS.map((column) => [column, []]));
-    for (const item of items) {
-      const column = item.attention?.work_state ?? null;
-      if (column !== null) result.get(column)!.push(item);
-    }
-    return result;
-  }, [items]);
-  const selected = chosen ?? BOARD_COLUMNS.find((column) => columns.get(column)!.length > 0) ?? BOARD_COLUMNS[0]!;
-  const positionOf = new Map(items.map((item, index) => [item.row.task_id, positions[index]!]));
-  const shown = wide ? BOARD_COLUMNS : [selected];
+  const standing = useMemo(() => items.filter((item) => columnOf(item) !== null), [items]);
+  // the first column with a row of the first page: a later page never changes the column under the reader
+  const first = standing.slice(0, PAGE_SIZE).map(columnOf);
+  const selected = chosen ?? BOARD_COLUMNS.find((column) => first.includes(column)) ?? BOARD_COLUMNS[0]!;
+  const rows = useMemo(
+    () => (wide ? standing : standing.filter((item) => columnOf(item) === selected)),
+    [standing, wide, selected],
+  );
+  const columns = wide ? BOARD_COLUMNS : [selected];
+  // a chosen column with every task the hub counts for it is complete: there is nothing further to read for it
+  const complete = !wide && counts !== undefined && rows.length >= counts[selected];
+  const facts: BoardFacts = { ...(counts !== undefined && { counts }), ...(onSelect !== undefined && { onSelect }) };
   return (
     <section className="flex flex-col gap-4" data-testid="tasks.board">
       <div className="md:hidden">
@@ -807,8 +811,50 @@ export function TaskBoard({
           fill
         />
       </div>
-      <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
-        {shown.map((column) => (
+      <WindowedList
+        // another column is another list: it starts at its first row
+        key={wide ? 'all' : selected}
+        listId={listId}
+        items={rows}
+        loaded={items.length}
+        getKey={taskKey}
+        Row={TaskItem}
+        same={sameTaskItem}
+        newest="start"
+        page={PAGE_SIZE}
+        maxRows={LIST_MAX_ROWS}
+        testId="tasks.board.window"
+        hasMore={paging.hasMore && !complete}
+        loading={paging.loading}
+        failed={paging.failed}
+        onLoadMore={paging.loadMore}
+        empty={<BoardColumns columns={columns} items={[]} positions={[]} setsize={0} {...facts} />}
+        renderWindow={(shown, context) => <BoardColumns columns={columns} items={shown} {...context} {...facts} />}
+      />
+    </section>
+  );
+}
+
+/** The columns of the board with the rows of the window, each row in the column of its state. */
+function BoardColumns({
+  columns,
+  items,
+  positions,
+  setsize,
+  counts,
+  onSelect,
+}: BoardFacts &
+  WindowRenderContext & {
+    readonly columns: readonly WorkState[];
+    readonly items: readonly TaskItemData[];
+  }) {
+  const { t, locale } = useI18n();
+  const placed = items.map((item, index) => ({ item, position: positions[index]! }));
+  return (
+    <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
+      {columns.map((column) => {
+        const cards = placed.filter(({ item }) => columnOf(item) === column);
+        return (
           <section
             key={column}
             className="flex min-w-0 flex-col gap-2"
@@ -826,28 +872,26 @@ export function TaskBoard({
               )}
             </header>
             <div className="flex flex-col gap-2">
-              {columns.get(column)!.length === 0 ? (
+              {cards.length === 0 ? (
                 <p className="text-sm text-gray-600" data-testid={`tasks.board.empty.${column}`}>
                   {t('tasks.board.empty')}
                 </p>
               ) : (
-                columns
-                  .get(column)!
-                  .map((item) => (
-                    <TaskBoardCard
-                      key={item.row.task_id}
-                      item={item}
-                      position={positionOf.get(item.row.task_id)!}
-                      setsize={setsize}
-                      {...(onSelect !== undefined && { onSelect })}
-                    />
-                  ))
+                cards.map(({ item, position }) => (
+                  <TaskBoardCard
+                    key={item.row.task_id}
+                    item={item}
+                    position={position}
+                    setsize={setsize}
+                    {...(onSelect !== undefined && { onSelect })}
+                  />
+                ))
               )}
             </div>
           </section>
-        ))}
-      </div>
-    </section>
+        );
+      })}
+    </div>
   );
 }
 
