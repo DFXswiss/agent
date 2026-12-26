@@ -36,6 +36,7 @@ import {
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { taskAction } from '../../../core/tasks/details';
 import { useStore } from '../../hooks/useStore';
+import { Info, InfoRow } from '../../calm/Info';
 import { useI18n } from '../../i18n';
 import { personName } from '../../names/names';
 import { Card } from '../../calm/Card';
@@ -439,10 +440,17 @@ export function StartAgent({
             void start(text);
           }}
         >
-          <p className="text-sm text-gray-700">{t('tickets.start.intro')}</p>
-          <label htmlFor={id} className="text-sm font-medium">
-            {t('tickets.start.prompt')}
-          </label>
+          <InfoRow
+            info={
+              <Info topic={t('tickets.start.prompt')} testId="task.start.info">
+                {t('tickets.start.prompt.info')}
+              </Info>
+            }
+          >
+            <label htmlFor={id} className="text-sm font-medium">
+              {t('tickets.start.prompt')}
+            </label>
+          </InfoRow>
           <textarea
             id={id}
             className="min-h-28 w-full rounded-[10px] border border-gray-300 bg-white p-4 text-sm text-gray-900"

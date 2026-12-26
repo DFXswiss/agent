@@ -759,7 +759,6 @@ function CancelSection({ context }: { readonly context: Context }) {
   const [open, setOpen] = useState(false);
   return (
     <section className="flex min-w-0 flex-col gap-2 border-t border-gray-200 pt-4" data-testid="milestone.cancel">
-      <p className="text-sm text-gray-700">{t('milestone.cancel.intro')}</p>
       <button
         type="button"
         className={`${DANGER} self-start`}

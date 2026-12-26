@@ -68,6 +68,7 @@ import {
   writeBoardProfile,
 } from '../../../core/work/boards';
 import { BOARD_KIND, selectWorkNames } from '../../../core/work/names';
+import { Info, InfoField, InfoRow } from '../../calm/Info';
 import { Overview, OverviewList } from '../../calm/Overview';
 import { ReadState } from '../../calm/ReadState';
 import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
@@ -260,11 +261,26 @@ export function BoardsSection({ org, topic }: { readonly org: string; readonly t
     }
   }
   const computedOnly = value !== null && value.boards.length > 0 && value.boards[0]!.computed;
+  const heading = (
+    <h2 id="topicconfig-boards" className={SECTION_TITLE}>
+      {t('topicconfig.boards.title')}
+    </h2>
+  );
   return (
     <section className={SECTION} aria-labelledby="topicconfig-boards" data-testid="topicconfig.boards">
-      <h2 id="topicconfig-boards" className={SECTION_TITLE}>
-        {t('topicconfig.boards.title')}
-      </h2>
+      {computedOnly ? (
+        <InfoRow
+          info={
+            <Info topic={t('topicconfig.boards.title')} testId="topicconfig.boards.info">
+              {t('topicconfig.boards.computed.info')}
+            </Info>
+          }
+        >
+          {heading}
+        </InfoRow>
+      ) : (
+        heading
+      )}
       {value === null ? (
         <ReadState
           read={readView(page)}
@@ -539,6 +555,24 @@ function SettingsDialog({
       fail(saveCode(error));
     }
   };
+  const nameField = (
+    <div className="flex min-w-0 flex-col gap-1">
+      <label htmlFor={`${prefix}-name`} className="text-sm font-medium text-theme-text">
+        {t('topicconfig.boards.name')}
+      </label>
+      <input
+        id={`${prefix}-name`}
+        className={INPUT}
+        value={name}
+        maxLength={60}
+        disabled={busy || held.kind === 'locked'}
+        aria-invalid={problem ? true : undefined}
+        aria-describedby={problem || held.kind === 'locked' ? `${prefix}-name-rule` : undefined}
+        onChange={(event) => setName(event.target.value)}
+        data-testid="topicconfig.board.name-field"
+      />
+    </div>
+  );
   return (
     <Sheet
       title={t(board === null ? 'topicconfig.boards.new' : 'topicconfig.boards.edit')}
@@ -555,27 +589,28 @@ function SettingsDialog({
         data-testid="topicconfig.board.form"
       >
         <div className="flex min-w-0 flex-col gap-1">
-          <label htmlFor={`${prefix}-name`} className="text-sm font-medium text-theme-text">
-            {t('topicconfig.boards.name')}
-          </label>
-          <input
-            id={`${prefix}-name`}
-            className={INPUT}
-            value={name}
-            maxLength={60}
-            disabled={busy || held.kind === 'locked'}
-            aria-invalid={problem ? true : undefined}
-            aria-describedby={`${prefix}-name-rule`}
-            onChange={(event) => setName(event.target.value)}
-            data-testid="topicconfig.board.name-field"
-          />
-          <p
-            id={`${prefix}-name-rule`}
-            className={`text-xs ${problem ? 'text-theme-danger-text' : 'text-theme-text-muted'}`}
-            data-testid="topicconfig.board.name-rule"
-          >
-            {t(held.kind === 'locked' ? 'topicconfig.boards.name-locked' : 'topicconfig.boards.name-rule')}
-          </p>
+          {board === null ? (
+            <InfoField
+              info={
+                <Info topic={t('topicconfig.boards.new')} testId="topicconfig.board.start">
+                  {t('topicconfig.boards.start', { columns: LIVE_COLUMNS })}
+                </Info>
+              }
+            >
+              {nameField}
+            </InfoField>
+          ) : (
+            nameField
+          )}
+          {(problem || held.kind === 'locked') && (
+            <p
+              id={`${prefix}-name-rule`}
+              className={`text-xs ${problem ? 'text-theme-danger-text' : 'text-theme-text-muted'}`}
+              data-testid="topicconfig.board.name-rule"
+            >
+              {t(held.kind === 'locked' ? 'topicconfig.boards.name-locked' : 'topicconfig.boards.name-rule')}
+            </p>
+          )}
         </div>
         <Choice
           id={`${prefix}-mode`}
@@ -616,11 +651,6 @@ function SettingsDialog({
           onChange={setUnit}
           testId="topicconfig.board.unit"
         />
-        {board === null && (
-          <p className="text-xs text-theme-text-muted" data-testid="topicconfig.board.start">
-            {t('topicconfig.boards.start', { columns: LIVE_COLUMNS })}
-          </p>
-        )}
         {busy && (
           <p className="text-sm text-theme-text-body" role="status" data-testid="topicconfig.board.saving">
             {t('topicconfig.boards.saving')}
@@ -960,9 +990,6 @@ function FiltersDialog({ org, board, onClose, onSaved, onConflict }: DialogProps
           </p>
         ) : (
           <>
-            <p className="text-xs text-theme-text-muted" data-testid="topicconfig.filters.intro">
-              {t('topicconfig.boards.filters-intro')}
-            </p>
             <ul
               className="flex min-w-0 flex-col gap-4"
               aria-label={t('topicconfig.boards.filters')}
@@ -1027,15 +1054,25 @@ function FiltersDialog({ org, board, onClose, onSaved, onConflict }: DialogProps
               ))}
             </ul>
             {filters.length < QUICK_FILTERS_MAX && (
-              <button
-                type="button"
-                className={`${DIALOG_BUTTON} self-start`}
-                disabled={busy}
-                onClick={() => setFilters((before) => [...before, { id: uuid7(), name: '', query: '', pinned: false }])}
-                data-testid="topicconfig.filters.add"
+              <InfoRow
+                info={
+                  <Info topic={t('topicconfig.boards.filters')} testId="topicconfig.filters.intro">
+                    {t('topicconfig.boards.filters-intro')}
+                  </Info>
+                }
               >
-                {t('topicconfig.boards.filter-add')}
-              </button>
+                <button
+                  type="button"
+                  className={DIALOG_BUTTON}
+                  disabled={busy}
+                  onClick={() =>
+                    setFilters((before) => [...before, { id: uuid7(), name: '', query: '', pinned: false }])
+                  }
+                  data-testid="topicconfig.filters.add"
+                >
+                  {t('topicconfig.boards.filter-add')}
+                </button>
+              </InfoRow>
             )}
           </>
         )}

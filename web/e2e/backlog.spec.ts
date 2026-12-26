@@ -26,6 +26,7 @@ import { navigateInApp, onboard } from './helpers/onboard.ts';
 import { PageUser } from './helpers/user.ts';
 import { seedBacklog, type BacklogSeed } from './helpers/work.ts';
 import { calmCheck } from './volume/calm.ts';
+import { explained } from './helpers/explained';
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -286,8 +287,8 @@ test('the acts on a sprint: create, complete into the backlog and start, each sa
   await part(page, seed.planned).getByTestId('backlog.sprint.start').click();
   const start = page.getByTestId('backlog.start.dialog');
   await expect(start.getByTestId('backlog.start.first')).toHaveValue(seed.today);
-  // the hub's days are UTC days, and the dialog says so with the UTC day it proposes
-  await expect(start.getByTestId('backlog.start.utc')).toContainText(`today is ${formatDay(seed.today, 'en')} in UTC`);
+  // the hub's days are UTC days, and the (i) of the first day says so with the UTC day it proposes
+  expect(await explained(page, 'backlog.start.utc')).toContain(`today is ${formatDay(seed.today, 'en')} in UTC`);
   await checks(page);
   await picture(page, info, '08-start');
   await start.getByTestId('backlog.start.dialog.save').click();

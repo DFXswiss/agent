@@ -2,6 +2,8 @@
 // sentence under a heading, field or control stays reachable behind the (i) beside it (`calm/Info.tsx`). The (i) is
 // a named button that opens the explanation in a sheet and closes it again; inside a dialog, Escape closes only the
 // explanation. Every restored text is wired to the (i) of its place and opens there, in English and German.
+import '../../../src/core/i18n/lazy/automation';
+import '../../../src/core/i18n/lazy/backlog';
 import '../../../src/core/i18n/lazy/combination';
 import '../../../src/core/i18n/lazy/costs';
 import '../../../src/core/i18n/lazy/devices';
@@ -20,8 +22,15 @@ import '../../../src/core/i18n/lazy/repos';
 import '../../../src/core/i18n/lazy/subscriptions';
 import '../../../src/core/i18n/lazy/subusage';
 import '../../../src/core/i18n/lazy/support';
+import '../../../src/core/i18n/lazy/ticketing';
+import '../../../src/core/i18n/lazy/tickets';
+import '../../../src/core/i18n/lazy/topicconfig';
 import '../../../src/core/i18n/lazy/value';
+import '../../../src/core/i18n/lazy/watching';
 import '../../../src/core/i18n/lazy/wg-settings';
+import '../../../src/core/i18n/lazy/workconfig';
+import '../../../src/core/i18n/lazy/workgroups';
+import '../../../src/core/i18n/lazy/worknav';
 import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -85,6 +94,34 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/subscriptions/UsageOverview.tsx', 'subusage.info', 'subusage.intro'],
   ['src/ui/screens/costs/CostsScreen.tsx', 'costs.info', 'costs.intro'],
   ['src/ui/screens/milestones/MilestonesScreen.tsx', 'milestones.info', 'milestone.intro'],
+  ['src/ui/screens/topics/TopicsScreen.tsx', 'topics.info', 'worknav.topics.intro'],
+  ['src/ui/screens/work-config/IssueTypesScreen.tsx', 'workconfig.types.info', 'workconfig.types.intro'],
+  ['src/ui/screens/work-config/ResolutionsScreen.tsx', 'workconfig.resolutions.info', 'workconfig.resolutions.intro'],
+  ['src/ui/screens/automation/RuleScreen.tsx', 'automation.runs.info', 'automation.runs.intro'],
+  ['src/ui/screens/task/work/AutomationField.tsx', 'task.automation.offer.info', 'automation.task.offer.prompt.info'],
+  ['src/ui/screens/task/TaskFields.tsx', 'task.start.info', 'tickets.start.prompt.info'],
+  ['src/ui/screens/task/work/SprintField.tsx', 'task.sprint.points.info', 'backlog.field.points.hint'],
+  ['src/ui/screens/tasks/CaptureWork.tsx', 'tickets.capture.points.info', 'backlog.field.points.hint'],
+  ['src/ui/screens/tasks/CaptureForm.tsx', 'tickets.capture.info', 'tickets.capture.heading.info'],
+  ['src/ui/screens/tasks/FieldsDialog.tsx', 'fields.info', 'ticketing.fields.new.info'],
+  ['src/ui/screens/backlog/BacklogScreen.tsx', 'backlog.kanban.info', 'backlog.kanban.info'],
+  ['src/ui/screens/backlog/BacklogScreen.tsx', 'backlog.create.name.info', 'backlog.create.name.hint'],
+  ['src/ui/screens/backlog/BacklogScreen.tsx', 'backlog.start.utc', 'backlog.start.first.info'],
+  ['src/ui/screens/workgroups/WorkgroupsScreen.tsx', 'workgroups.org-rename.info', 'workgroups.org-rename.note'],
+  ['src/ui/screens/workgroups/WorkgroupsScreen.tsx', 'workgroups.placement.info', 'workgroups.placement.note'],
+  [
+    'src/ui/screens/workgroups/WorkgroupsScreen.tsx',
+    'workgroups.placement.vm_per_task.info',
+    'workgroups.placement.vm_per_task_note',
+  ],
+  ['src/ui/screens/workgroups/WorkgroupsScreen.tsx', 'workgroups.vm-switch.dialog.info', 'workgroups.vm-switch.how'],
+  ['src/ui/screens/topic-settings/TopicSettingsScreen.tsx', 'topicconfig.key.info', 'topicconfig.key.info'],
+  ['src/ui/screens/topic-settings/TopicSettingsScreen.tsx', 'topicconfig.key.prefix.info', 'topicconfig.key.rule'],
+  ['src/ui/screens/topic-settings/BoardsSection.tsx', 'topicconfig.boards.info', 'topicconfig.boards.computed.info'],
+  ['src/ui/screens/topic-settings/BoardsSection.tsx', 'topicconfig.board.start', 'topicconfig.boards.start'],
+  ['src/ui/screens/topic-settings/BoardsSection.tsx', 'topicconfig.filters.intro', 'topicconfig.boards.filters-intro'],
+  ['src/ui/screens/milestones/MilestoneForm.tsx', 'milestone.form.time.info', 'milestone.form.time.info'],
+  ['src/ui/screens/task/work/TimeField.tsx', 'task.time.estimate.info', 'watching.duration.hint'],
   ['src/ui/screens/monitors/MonitorsScreen.tsx', 'monitors.info', 'monitors.intro'],
   ['src/ui/screens/pulls/PullsScreen.tsx', 'pulls.info', 'pulls.intro'],
   ['src/ui/screens/monitoring/UnassignedScreen.tsx', 'monitoring.unassigned.info', 'monitoring.unassigned.hint'],

@@ -3979,8 +3979,8 @@ You can write."
 Admin: "Rename organization" (`core/org/orgname.ts`, twin of the tool's `org rename`): a new `org.profile` and, in the
 same `POST /v1/events`, a `wg.profile` giving the default workgroup the new name while its name still follows the
 organization's (the old org name, "Default" or "Standard"); a name chosen on purpose stays.
-The dialog says "The
-default workgroup takes the new name too, unless it was given a name of its own."
+The (i) beside the
+name says "The default workgroup takes the new name too, unless it was given a name of its own."
 Opening an org (the layout, once per
 org and sign-in, like the own name of ADR-073) an admin's client writes without a question: a default workgroup still
 called "Default"/"Standard" gets the organization's name; for the founder only (its signing key is the log's
@@ -3994,13 +3994,10 @@ Per workgroup, every VM its device reports outdated (`vms[].upgrade`, ADR-093 §
 `upgrade.status` says (`moves`, `switching`, `held`; the client derives no status, KONZEPT E-58); admins get "Switch now"
 with the preview as confirmation (the paused sessions that move along).
 HOT-24: the hold `checkpoint_impossible`
-reads "Session … cannot be saved on this VM: its guest refuses to export the conversation, for example
-because it is older (since …).
-Without a switch by hand the VM stays on its version; a switch continues the session without the state of this VM."
-(`de`: "Session … lässt sich auf dieser VM nicht sichern: ihr Gast gibt die Unterhaltung nicht aus, etwa weil er älter ist
-(seit …).
-Ohne Wechsel von Hand bleibt die VM auf ihrer Fassung; ein Wechsel setzt die Session ohne den Stand dieser VM
-fort."), and the confirmation lists those sessions – the hub's
+reads "Session … cannot be saved on this VM (since …).
+The VM stays on its version until you switch it by hand; the session then continues without the state of this VM."
+(`de`: "Session … lässt sich auf dieser VM nicht sichern (seit …).
+Die VM bleibt auf ihrer Fassung, bis du von Hand wechselst; die Session macht dann ohne den Stand dieser VM weiter."), and the confirmation lists those sessions – the hub's
 `upgrade.without_state` – under "Continue without the state of this VM (what happened there since their last save is
 lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the messages of its task".
 
@@ -5818,7 +5815,7 @@ The parts are `web/src/ui/screens/work-config/` and their reads and writes `web/
 - **What they show.**
   The issue types: the five built-in types with their icons and levels, and the first ten live own types by name, each
   with its icon in its colour, its level and its colour in words.
-  The resolutions: the sentence of the built-in resolution "Done" and the first ten live resolutions in the hub's order
+  The resolutions: the sentence of the built-in resolution "Done", which is not in the list, and the first ten live resolutions in the hub's order
   (position, then ID) with their places.
   Each landing page links "Show all {n}" with more than ten live ones and "Show the archived … ({n})" when the
   organization has archived ones; the full list shows every row, the archived ones marked "Archived", with a search over
@@ -5932,7 +5929,7 @@ Its part is `web/src/ui/screens/topic-settings/BoardsSection.tsx` and its reads 
 
 - **What it shows.**
   The topic's live boards in the hub's order, each by its name with its mode, the unit it counts in and its swimlanes.
-  While the topic has no live board of its own it shows the computed default board, named "Default board" by the client, with a sentence that a board of its own replaces it; otherwise the hub's numbers of live and archived boards.
+  While the topic has no live board of its own it shows the computed default board, named "Default board" by the client, with the sentence that the topic has no board of its own yet (what the default board is stands behind the (i) of "Boards"); otherwise the hub's numbers of live and archived boards.
   A board's name is the newest `board.profile` body in its contract; a board whose name cannot be opened here and one without a profile are each said in words of their own.
   A status is named by its category in the client's words for a default status, else by the sealed name of its workflow.
   The section counts nothing of its own: no tasks per column, no figure the hub does not answer.
@@ -6225,7 +6222,7 @@ The backlog and the sprints are the hub's (`core/work/sprints.ts`, [03-api.md](0
   With more tasks, "Show all {n}" leads to the full list of the part.
 - **Planning** (a person of the organization, admin or member, as the hub's `org:member` of the sprint routes checks it; D-906-2).
   "Create sprint" asks for a name (at most 60 characters) and a goal (at most 1000, only with a name), both optional: the hub numbers the sprint with `PUT /v1/orgs/{org}/sprints/{sprint}` (an ID of the client), and the name and goal are sealed as `sprint.profile` in the organization's events; with 20 open sprints, the hub's bound, it stays off and says why.
-  "Start sprint" asks for its first and last day (today and 13 days later by default, at most 366 days) while the board has no active sprint, else it stays off and says why (`POST …/sprints/{sprint}/start`); the days are UTC days, as the hub keeps them, so "today" is the UTC day, and the dialog says so.
+  "Start sprint" asks for its first and last day (today and 13 days later by default, at most 366 days) while the board has no active sprint, else it stays off and says why (`POST …/sprints/{sprint}/start`); the days are UTC days, as the hub keeps them, so "today" is the UTC day, and the (i) of the first day says so.
   "Complete sprint" asks where its open tasks go - a planned sprint or the backlog - and says how many the hub moved (`POST …/complete`).
   "Archive" of a planned sprint moves its tasks to the backlog (`POST …/archive`); nothing is deleted (E-66).
   An archive the hub answers unchanged (repeated after a lost answer, or another person archived first) says that the sprint is archived and its tasks are in the backlog, without a count; every failure that is no refusal of the hub (no `4xx`, a lost answer included) counts as one that may have arrived.

@@ -2,7 +2,7 @@
 // one full set (a newer sealed `topic.fields`; any member of the organization). Add a field (name and type), rename it,
 // set the range of an integer, mark a text unique, add, rename and archive options, archive or restore a field. Nothing
 // is removed: an archived field or option keeps the values tasks hold.
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   FIELD_TYPES,
   type FieldDef,
@@ -16,6 +16,7 @@ import {
   writeFieldDefs,
 } from '../../../core/tasks/fields';
 import { sendErrorCode } from '../../../core/tasks/send';
+import { Info, InfoField } from '../../calm/Info';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { Dialog } from '../members/Dialog';
@@ -270,6 +271,10 @@ export function FieldsDialog({
   // "Close" or Escape over unsaved changes asks first: the working copy is never discarded without a choice
   const [leaving, setLeaving] = useState(false);
   const requestClose = () => (draft === null ? onClose() : setLeaving(true));
+  // the dialog opens while the definitions are read and every field is off: "Close" takes the focus, not the (i) that
+  // stands before it (this effect runs after the dialog's own)
+  const close = useRef<HTMLButtonElement>(null);
+  useEffect(() => close.current!.focus(), []);
   const busy = working || newest.status !== 'ready';
   const fields = draft?.fields ?? stored;
   const change = (next: readonly FieldDef[]) => {
@@ -298,7 +303,6 @@ export function FieldsDialog({
       busy={working}
       onClose={requestClose}
     >
-      <p className="text-sm text-gray-700">{t('ticketing.fields.intro')}</p>
       {fields.length === 0 && (
         <p className="text-sm text-gray-700" data-testid="fields.empty">
           {t('ticketing.fields.empty')}
@@ -316,18 +320,29 @@ export function FieldsDialog({
         ))}
       </ul>
       <div className="flex flex-wrap items-end gap-2" data-testid="fields.new">
-        <div className="flex min-w-40 flex-1 flex-col gap-1">
-          <label htmlFor={`${id}-name`} className="text-xs text-gray-700">
-            {t('ticketing.fields.new.name')}
-          </label>
-          <input
-            id={`${id}-name`}
-            className={INPUT}
-            value={name}
-            disabled={busy}
-            onChange={(event) => setName(event.target.value)}
-            data-testid="fields.new.name"
-          />
+        {/* the (i) reaches 12 px beyond its place (`Explain`): the padding keeps it off the type beside it */}
+        <div className="min-w-52 flex-1 pr-3">
+          <InfoField
+            info={
+              <Info topic={t('ticketing.fields.heading', { topic: topicName })} testId="fields.info">
+                {t('ticketing.fields.new.info')}
+              </Info>
+            }
+          >
+            <div className="flex min-w-0 flex-col gap-1">
+              <label htmlFor={`${id}-name`} className="text-xs text-gray-700">
+                {t('ticketing.fields.new.name')}
+              </label>
+              <input
+                id={`${id}-name`}
+                className={INPUT}
+                value={name}
+                disabled={busy}
+                onChange={(event) => setName(event.target.value)}
+                data-testid="fields.new.name"
+              />
+            </div>
+          </InfoField>
         </div>
         <div className="flex flex-col gap-1">
           <label htmlFor={`${id}-type`} className="text-xs text-gray-700">
@@ -392,7 +407,14 @@ export function FieldsDialog({
         >
           {t('ticketing.fields.save')}
         </button>
-        <button type="button" className={BUTTON} disabled={working} onClick={requestClose} data-testid="fields.close">
+        <button
+          ref={close}
+          type="button"
+          className={BUTTON}
+          disabled={working}
+          onClick={requestClose}
+          data-testid="fields.close"
+        >
           {t('ticketing.fields.close')}
         </button>
       </div>

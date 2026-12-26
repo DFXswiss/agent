@@ -27,6 +27,7 @@ import {
 } from '../../../core/work/config';
 import { TYPE_KIND } from '../../../core/work/names';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { Info } from '../../calm/Info';
 import { Overview, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
@@ -447,6 +448,11 @@ export function IssueTypesScreen() {
   const head = (
     <PageHead
       title={t('workconfig.types.title')}
+      info={
+        <Info topic={t('workconfig.types.title')} testId="workconfig.types.info">
+          {t('workconfig.types.intro')}
+        </Info>
+      }
       testId="workconfig.types.head"
       tools={
         page.admin && page.scope === 'readable' && value !== null && !full ? (
@@ -459,7 +465,6 @@ export function IssueTypesScreen() {
   );
   return (
     <Page head={head} testId="workconfig.types" data={{ 'data-read': String(page.read.status === 'ready') }}>
-      <p className="text-sm text-theme-text-body">{t('workconfig.types.intro')}</p>
       {page.scope === 'none' ? (
         <NotOpen testId="workconfig.types.not-open" />
       ) : value === null ? (

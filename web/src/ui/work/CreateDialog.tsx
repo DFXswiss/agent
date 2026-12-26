@@ -35,8 +35,11 @@ import '../../core/i18n/lazy/worknav';
 
 /** The title of a new form, when it is enabled (a captured task's title is fixed). */
 const TITLE = '[data-testid="tickets.capture.title"]:not(:disabled)';
-/** Any enabled control, the first of which takes the focus when the title cannot. */
-const CONTROL = 'input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled), a[href]';
+/** Any enabled control, the first of which takes the focus when the title cannot; never the (i) of an explanation, which
+ *  stands beside the form's heading and stays enabled beside a field that is off. */
+const CONTROL =
+  'input:not(:disabled), select:not(:disabled), textarea:not(:disabled), ' +
+  'button:not(:disabled):not([aria-haspopup="dialog"]), a[href]';
 
 /** Whether the owner's capture still waits for an answer: its request or the writes after its capture. */
 const waiting = (draft: CaptureDraft | null) => draft?.state === 'sending' || draft?.state === 'writing';

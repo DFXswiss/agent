@@ -1,7 +1,7 @@
 {
   "capture.open": "Task erfassen",
   "capture.heading": "Task erfassen",
-  "capture.intro": "Halte fest, was zu tun ist. Ein Agent startet erst, wenn jemand ihn startet.",
+  "capture.heading.info": "Halte fest, was zu tun ist. Ein Agent startet erst, wenn jemand ihn startet.",
   "capture.submit": "Task erfassen",
   "capture.cancel": "Abbrechen",
   "capture.done": "Task erfasst.",
@@ -51,7 +51,7 @@
   "panel.failed": "Die Änderung konnte nicht gespeichert werden: {reason}",
   "panel.status.failed": "Der Status konnte nicht geändert werden: {reason}",
   "start.open": "Agent starten",
-  "start.intro": "Der Agent erhält diesen Text als ersten Prompt. Der Task behält Nummer, Felder und Verlauf.",
+  "start.prompt.info": "Der Agent erhält diesen Text als ersten Prompt. Der Task behält Nummer, Felder und Verlauf.",
   "start.prompt": "Prompt für den Agenten",
   "start.submit": "Agent starten",
   "start.cancel": "Abbrechen",
