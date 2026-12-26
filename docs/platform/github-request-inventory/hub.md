@@ -273,6 +273,9 @@ Notes:
    GitHub's own list is read as before, one counted read per page and rebuild, for a fork, for more than `COMPARE_FILES` 300 files, and where the comparison does not give as many files, added and deleted lines as GitHub names for the pull.
    Amended on 2026-12-26 (#3054): the check runs, statuses and workflow runs of the head (H-20 to H-24, H-26, H-29, H-30) of a draft come from the mirror's rows while these are current (`agent_hub.automerge.heldchecks`): the mirror's own rules, a reconciliation of the reader at most `RECONCILED_S` 120 s old and the same state and counts as the reader stored.
    A pull that is no draft, a draft with two clean reviews or a live merge request, and GitHub's merge commit are read from GitHub as before, so no merge is decided on them.
+   Amended on 2026-12-26 (#3054): a file a repository does not have (H-18, H-19, H-36, H-45, H-50) answers `404`, which has no ETag and was one counted read per rebuild.
+   It is kept (`hubfacts.AppRead._file`): at a commit's SHA for good, once GitHub gave that commit after the `404`; at a branch as long as the listing of its directory, a conditional request, does not name it.
+   A listing of `LISTING_MAX` 1000 entries may be cut, so the file is asked for as before.
    Measured in `tests/platform/hub/automerge/test_hubfacts_requests.py`.
    A pull request outside the core repositories is never due here: it has no row of `hub.core_pull`, and its facts come from H-97 alone (#2531).
 8. `release_gate` calls `check_lists` for the head a second time in the same build; the second call is a conditional request of the same address.
@@ -339,6 +342,7 @@ Notes:
 | `REBUILD_UNMERGEABLE_S`, `URGENT_PER_PASS`, `CONCURRENT` | `automerge/hubfacts.py` | 480 s, 24, 4 | Facts builds H-14 to H-56 (#2576) |
 | `FILE_PAGES`, `CHECK_PAGES`, `WORKFLOW_PAGES`, `PAGE` | `automerge/hubfacts.py` | 30, 10, 10, 100 | Page bounds of H-16, H-22, H-24 |
 | `COMPARE_FILES` | `automerge/hubfacts.py` | 300 | Most files of a pull taken from the comparison, H-16, H-33, H-46 (note 7) |
+| `LISTING_MAX` | `automerge/hubfacts.py` | 1000 | Entries from which a directory's listing no longer proves a file missing (note 7) |
 | `RECONCILED_S` | `automerge/heldchecks.py` | 120 s | Oldest reconciliation beside which the mirror's checks of a draft are taken (note 7) |
 | `COMMENT_PAGES`, `FILE_PAGES` | `automerge/rules/guard.py` | 20, 30 | H-32 to H-34 |
 | `STATUS_PAGES`, `APPROVAL_PAGES` | `automerge/rules/policy.py` | 100, 10 | H-21, H-20 |

@@ -3598,6 +3598,7 @@ covers that.
     Since ADR-2032 (#2326) a read of the title and text (`text`) is also left to REST when the answer lacks the title, the text or the changed file count (`pullbatch.textual`), or the author's kind is neither `User` nor `Bot` (`pullbatch.AUTHORS`).
     Since ADR-2032 S11 (#3032) an unsettled merge state is no reason for REST: the count of changed files is then unknown, and only a text not judged before reads it (`pulls.read_counted`).
     Since the ADR-1417 addendum of 2026-12-21 a brief read first asks the hub (`src/agent_runner/github/hubpull.py` `brief`), which decides whether its state stands in for GitHub's (`kept`, `agent_hub.pulls.device_pull`).
+    Since #3054 a full read, the comments and GitHub's reviews ask the hub's mirror the same way (`src/agent_runner/github/mirror.py`, `agent_hub.ghmirror.sessionread`).
     For `kept` false, and for `404` of a hub of before the route, the device reads GitHub as before (the E-93 gap of KONZEPT part D); a hub out of reach fails the read `hub_unreachable` (retried), a refusal or an answer outside the contract `upstream_error`.
   - Package: WP-27
 - ID: GB-25
@@ -5682,6 +5683,8 @@ covers that.
 - Module: `src/agent_runner/github/precheck.py`
   - Items: GB-19, GB-20
 - Module: `src/agent_runner/github/hubpull.py`
+  - Items: GB-23
+- Module: `src/agent_runner/github/mirror.py`
   - Items: GB-23
 - Module: `src/agent_runner/github/pull_list.py`
   - Items: GB-17

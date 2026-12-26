@@ -94,7 +94,7 @@ class Scene:
     def read(self, kind: str = "pull", **change: Any) -> dict[str, Any]:
         status, body = error(self.client.get(self.path(kind, **change)))
         assert status == 200, body
-        return cast(dict[str, Any], body)
+        return body
 
     def reason(self, kind: str = "pull", **change: Any) -> str | None:
         body = self.read(kind, **change)
@@ -177,7 +177,9 @@ def test_a_list_goes_page_by_page(scene: Scene, monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(sessionread, "PAGE", 2)
     scene.deliver(*(scene.comment(number) for number in range(901, 906)))
     scene.reader(comments=5)
-    found, after, pages = [], 0, []
+    found: list[int] = []
+    pages: list[tuple[int, int, int]] = []
+    after = 0
     while True:
         answer = scene.read("comments", after=after)
         found.extend(entry["id"] for entry in answer["comments"])

@@ -369,6 +369,7 @@
     "agent_runner.github.merge": "execution:session",
     "agent_runner.github.merge_base": "execution:session",
     "agent_runner.github.migration_numbers": "execution:session",
+    "agent_runner.github.mirror": "execution:session",
     "agent_runner.github.objects": "execution:support",
     "agent_runner.github.ops": "execution:support",
     "agent_runner.github.people": "execution:session",

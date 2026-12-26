@@ -106,7 +106,7 @@ def context_for(env: Env, op_type: str) -> OperationContext:
         else {"repo": REPO, "number": 1},
         data={},
         attempt=1,
-        env=SimpleNamespace(storage_key=None),  # type: ignore[arg-type]
+        env=SimpleNamespace(storage_key=None),
     )
 
 

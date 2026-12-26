@@ -147,7 +147,7 @@ def _seq(name: str, value: str) -> int:
     return int(value)
 
 
-def _asked(
+def _asked(  # noqa: PLR0917 - the route's own path and query, in their order
     owner: str, name: str, number: str, session: str | None, operation: str | None, through: str | None
 ) -> sessionread.Asked:
     if not (OWNER_RE.fullmatch(owner) and NAME_RE.fullmatch(name) and NUMBER_RE.fullmatch(number)):
@@ -175,7 +175,9 @@ async def _session_read(
                 view = device_view_read(connection, device, context.config.platform_root_key)
                 core_org = context.config.core_repos_org
                 found = sessionread.gate(connection, view, asked, types, device=device, core_org=core_org, now=now)
-                return sessionread.refused(found) if isinstance(found, str) else read(connection, asked, found)
+                if isinstance(found, sessionread.Anchor):
+                    return read(connection, asked, found)
+                return sessionread.refused(found)
             finally:
                 if not connection.closed:
                     connection.autocommit = False

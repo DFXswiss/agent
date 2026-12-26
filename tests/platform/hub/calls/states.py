@@ -109,7 +109,12 @@ def mirrored(stage: Stage) -> None:
         connection.autocommit = False
     found.reader(comments=1)
     owner, name = mirror_read.NAME.split("/")
-    values = {"number": str(mirror_read.NUMBER), "session": found.session, "operation": found.lists}
+    values = {
+        "number": str(mirror_read.NUMBER),
+        "session": found.session,
+        "operation": found.reads,
+        "listing": found.lists,
+    }
     stage.values.update(owner=owner, name=name, **values)
 
 
@@ -543,6 +548,7 @@ STATES: dict[str, Callable[[Stage], None]] = {
         merge_open,
         milestone,
         minted,
+        mirrored,
         piece,
         piece_stored,
         pinned,

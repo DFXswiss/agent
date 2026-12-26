@@ -5,9 +5,9 @@ The device decides nothing (E-76): it asks the hub's route with the operation's 
 answer. With `kept` true the operation takes the facts, in the shape GitHub's own answer has; with `kept` false, and
 from a hub without the route (`404`), it reads GitHub as before. `projecting` - a delivery of the repository is stored
 and not in the mirror yet - is asked again after each of `AGAIN` before GitHub is read, with the `through` of that
-answer: the last delivery the read waits for, so everything that had arrived when it first asked is in the answer. A hub out of reach is
-`hub_unreachable` and retried by the pipeline; another refusal and an answer outside the contract are `upstream_error`
-(as `hubpull.brief`, ADR-820 section 4).
+answer: the last delivery the read waits for, so everything that had arrived when it first asked is in the answer. A
+hub out of reach is `hub_unreachable` and retried by the pipeline; another refusal and an answer outside the contract
+are `upstream_error` (as `hubpull.brief`, ADR-820 section 4).
 
 - `pull`: the pull request as GitHub's REST answer names it, with `mergeable_state` as the hub's display word
   (`hubpull.merge_state`: `dirty`, `draft`, `unstable`, `clean`; `unknown` while the merge state is).
