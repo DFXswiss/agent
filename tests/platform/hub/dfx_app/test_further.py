@@ -149,7 +149,7 @@ def _own_works(world: World, provider: DfxAppProvider) -> None:
     assert _rest(_reader(world, provider), "DFXswiss/agent").data == {}
 
 
-# --- through the further installation ----------------------------------------------------------------------------------
+# --- through the further installation ---
 
 
 def test_the_further_account_is_read_and_written_through_its_own_installation(
@@ -217,7 +217,7 @@ def test_without_a_further_installation_nothing_is_asked(world: World, key: rsa.
     assert _code(made) == "repo_outside_account"
 
 
-# --- its faults are its own --------------------------------------------------------------------------------------------
+# --- its faults are its own ---
 
 
 @pytest.mark.parametrize(
@@ -279,9 +279,7 @@ def test_two_different_lists_end_every_further_installation(world: World, key: r
 
 
 @pytest.mark.parametrize("failing", ["gifts", "database"])
-def test_no_answer_keeps_it_until_its_verification_is_stale(
-    world: World, key: rsa.RSAPrivateKey, failing: str
-) -> None:
+def test_no_answer_keeps_it_until_its_verification_is_stale(world: World, key: rsa.RSAPrivateKey, failing: str) -> None:
     made = _verified(world, key)
     reader = _reader(world, made)
     _rest(reader, GIFT)
@@ -294,7 +292,7 @@ def test_no_answer_keeps_it_until_its_verification_is_stale(
     made.role("reader").client("pulls.read", GIFT, tenant=TENANT)  # the kept token
     world.own.clock[0] += VERIFY_SECONDS + 1
     refused = _refused(reader, GIFT)
-    assert (refused.code, refused.message) == ("unavailable", None)
+    assert (refused.code, refused.message) == ("unavailable", "further_stale")
     installed = made.installed_repositories()
     assert installed is not None
     assert GIFT in installed  # it stays in the scope, so nothing takes it off the page

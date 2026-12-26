@@ -8,7 +8,7 @@
 | `DELETE /v1/github-identities/{id}` | `user`: an own record, or a company record by an active admin of the org |
 | `PUT /v1/github-identities/{id}/primary` | `user`: an own record becomes the primary one |
 | `PUT /v1/github-identities/{id}/workgroups` | `user`: org admins enable a company record for workgroups (ADR-113) |
-| `PUT /v1/github-identities/{id}/installation` | `user`: org admins choose the App's installations (ADR-1759, ADR-2842) |
+| `PUT /v1/github-identities/{id}/installation` | `user`: org admins choose the App's installations (ADR-2842) |
 | `PUT /v1/github-identities/{id}/head-read-installation` | `user`: org admins, behind its switch (ADR-1778) |
 | `PUT /v1/github-defaults/{scope}/{scope_id}` | `user`: org admins; for a workgroup also its writers |
 | `PUT /v1/tasks/{task}/github-identity` | `wg:write` on the task's workgroup |

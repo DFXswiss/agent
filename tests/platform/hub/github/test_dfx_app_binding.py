@@ -38,9 +38,12 @@ def _put(studio: Studio, record: dict[str, Any], expected: int, app: dict[str, A
     assert response.status_code == 200, response.text
 
 
-def _choose(studio: Studio, record_id: str, choice: dict[str, Any], *, caller: Any = None) -> Any:
+def _choose(
+    studio: Studio, record_id: str, choice: dict[str, Any], *, caller: Any = None, contract: bool = True
+) -> Any:
     found = caller or studio.scene.admin
-    return found.browser.put(f"/v1/github-identities/{record_id}/installation", json=choice)
+    path = f"/v1/github-identities/{record_id}/installation"
+    return found.browser.put(path, json=choice, extensions={"contract": contract})
 
 
 def _org_of(studio: Studio, user: str) -> str:
@@ -226,7 +229,7 @@ def test_a_list_that_names_an_installation_twice_or_the_choice_again_is_refused(
         {"installation_id": 7373, "account_id": 1001},  # the new choice is on the kept list
     ]
     for body in refused:
-        response = _choose(studio, record_id, body)
+        response = _choose(studio, record_id, body, contract=False)
         assert (response.status_code, response.json()["error"]) == (400, "request_invalid"), body
     # a member who is no admin names none
     response = _choose(studio, record_id, {**CHOICE, "further": []}, caller=studio.scene.writer)

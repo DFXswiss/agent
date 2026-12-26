@@ -886,9 +886,9 @@ class DfxAppProvider:
         counts. None when the provider is refused or not verified,
         or GitHub gives no complete answer (the scope keeps its last answer and asks again). Used by the hub's jobs
         only, never in a request (ADR-1191).
-        With them, the repositories of the verified further installations as their last verification read them; the first
-        answer after a start or a refusal asks for these first (`verify_further`), so it does not leave them out. A
-        failure of theirs never takes away this answer (module docstring, "Further installations")."""
+        With them, the repositories of the verified further installations as their last verification read them; the
+        first answer after a start or a refusal asks for these first (`verify_further`), so it does not leave them out.
+        A failure of theirs never takes away this answer (module docstring, "Further installations")."""
         try:
             self._fresh()
             with self._lock:
