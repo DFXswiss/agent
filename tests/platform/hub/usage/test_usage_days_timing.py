@@ -43,13 +43,17 @@ TABLES = (
     "hub.token_usage_late",
     "hub.subscription_usage_late",
 )
+UUID7 = "overlay(overlay(md5({0}) PLACING '7' FROM 13) PLACING '8' FROM 17)::uuid"
+"""An ID of a text in the form of the contracts: the answers are checked against them."""
+SESSION_ID = UUID7.format("'s' || block || '-' || k")
+PERSON_ID = UUID7.format("'u' || (k * 7 + block) %% %(people)s")
 # a session lasts two hours; its person, access kind and subscription stay the same
 SOURCE = (
     " FROM generate_series(0, %(slots)s - 1) s, generate_series(1, %(sessions)s) k,"
     " LATERAL (SELECT %(last)s::timestamptz - s * interval '5 minutes' AS slot, s / 24 AS block) a,"
-    " LATERAL (SELECT md5('s' || block || '-' || k)::uuid AS session,"
+    f" LATERAL (SELECT {SESSION_ID} AS session,"
     " CASE WHEN (k * 7 + block) %% %(people)s = 0 THEN %(caller)s::uuid"
-    " ELSE md5('u' || (k * 7 + block) %% %(people)s)::uuid END AS person) b"
+    f" ELSE {PERSON_ID} END AS person) b"
 )
 COUNTS = "5, 1000 + s %% 97, 200 + k, 100000 + s, 5000 + k"
 SEED = (
