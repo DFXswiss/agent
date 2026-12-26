@@ -34,7 +34,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
 - `prepare` (only when the plan changes something): fetch the commit, worktree, venv, `pip install -e .[<EXTRAS>]`,
   Chromium of the login extra (`login` and Chromium only where the device has its login browser, `Device.extras`),
   `--version`. The daemon is not touched; a release without its marker is prepared again, except `current`'s.
-- `switch` (`state=unchanged` when the plan keeps the runner: no drain, no restart; exit 3 `current_not_running`
+- `switch` (`state=unchanged` when the plan keeps the runner, which it never does with `--exact` before `current` is
+  the release: no drain, no restart; exit 3 `current_not_running`
   when the daemon of `current` does not run): drain the
   operations (`agent-runner operations drain`, when the running release has it; a `busy` drain
   still switches, and what still executes ends with `timeout` as before), stop the daemon and its PostgreSQL, clone
@@ -71,8 +72,9 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   by the same rule: its login takes the first program's paths only, so a stripped host without it gets none) when the
   host's copy is not the release's pin for the device's architecture (`scripts/macos-package/lock.json` `codex`, the
   pin the package installs as well), downloaded, checked against its SHA-256 and installed root-owned at
-  `HOST_TOOLS/bin/codex`, the runner's fixed login command (`config.PROGRAM_LOGIN_ARGV`, no device setting); a failure
-  is exit 4.
+  `HOST_TOOLS/bin/codex`, the runner's fixed login command (`config.PROGRAM_LOGIN_ARGV`, no device setting); and on a
+  Mac the update service (`update_service`, ADR-1821 section 14), the script `self_update.py` of the release beside
+  this one, once a release command named the approval keys (`RELEASE_APPROVERS`); a failure is exit 4.
 - `cleanup`: release directories other than `current`, `previous`, `--previous` and `--commit` go.
 
 **The central executor on the hub host** (central-executor.md §2, ADR-538 sections 1 and 2): a Linux aarch64 VM whose
@@ -130,6 +132,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import urllib.request
 import zlib
@@ -197,6 +200,24 @@ stripped (rule E-62, ADR-538): a release gives it neither the extra nor the brow
 WORKVM_INSTALLED = ".workvm-installed"
 """Below the base: the release `workvm install` last ran with (`host`)."""
 CLAUDE_PACKAGE = "@anthropic-ai/claude-code"
+UPDATE_BASE = Path("/Library/Application Support/DFXAgentRunner/update")
+"""The root-owned directory of the update service (`self_update.py` `BASE`): its script, its trusted configuration and
+its result."""
+UPDATE_LABEL = "swiss.dfx.agent-runner.update"
+UPDATE_PLIST = Path("/Library/LaunchDaemons/swiss.dfx.agent-runner.update.plist")
+UPDATE_SCRIPT = "scripts/release/self_update.py"
+UPDATE_URL = "https://raw.githubusercontent.com/DFXswiss/agent/{sha}/" + UPDATE_SCRIPT
+"""Where the script comes from: this repository at the release commit, never the runner account's clone."""
+UPDATE_LOG = "/var/log/agent-runner-update.log"
+UPDATE_EVERY_S = 60
+ADMIN_GROUPS = (0, 80)
+"""`wheel` and `admin` of macOS: whoever is in them is root by `sudo` anyway (`foreign_python`)."""
+MAX_LINKS = 40
+MAX_SCRIPT = 1024 * 1024
+UPDATE_ORDER = Path("release/order.json")
+"""Below the runner home: the order the runner wrote from the hub's answer (`agent_runner.install.release_order`)."""
+APPROVER = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
+DEVICE_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 HUB_CLAUDE = Path("/usr/local/bin/claude")
 """Where Claude Code goes on the hub host: its unit's `PATH` searches `/usr/local/bin` first
 (`agent_runner.service.unit_text`), so no program elsewhere hides it."""
@@ -231,6 +252,21 @@ BUILT = "components.json"
 """Below the base: the commit each image was last built from, `{"golden": <sha>, "workvm": <sha>}` (`record_built`).
 An image without an entry has an unknown base and is built by the next release that plans it."""
 COMPONENTS_SCRIPT = "scripts/release/components.py"
+GIT = "/usr/bin/git"
+GIT_ENV = (
+    "PATH=/usr/bin:/bin:/usr/sbin:/sbin",
+    "HOME=/var/empty",
+    "GIT_CONFIG_NOSYSTEM=1",
+    "GIT_CONFIG_GLOBAL=/dev/null",
+    "GIT_TERMINAL_PROMPT=0",
+    "GIT_NO_REPLACE_OBJECTS=1",
+)
+"""Git as root in the update service's own clone (`workvm_install`), as the service itself runs it."""
+INSTALL_BOOT = (
+    "import sys; sys.path.insert(0, sys.argv[1]); "
+    "from agent_runner.workvm.cli import main; sys.exit(main(sys.argv[2:]))"
+)
+"""`workvm install` from a source tree alone (`workvm_install`)."""
 PLAN_BOOT = (
     "import subprocess, sys; repo, sha = sys.argv[1:3]; "
     "source = subprocess.run(['git', '-C', repo, 'show', sha + ':' + sys.argv[3]], check=True, capture_output=True)"
@@ -411,6 +447,29 @@ def mounted(path: Path) -> bool:
         raise Red("workvm_volume_unreadable") from None
 
 
+def foreign_python(python: str, home: Path, admin: str | None) -> bool:
+    """Whether root may start this Python: it, every link on the way to it and every directory above them belongs to
+    root or to the administrator the release command names, and nobody else can write there. Homebrew's own directories
+    are writable by the group of the administrators; such a group is accepted only while the runner account (the owner
+    of `home`) is not in it."""
+    runner = pwd.getpwuid(home.stat().st_uid)
+    owners, groups = {0}, set(os.getgrouplist(runner.pw_name, runner.pw_gid))
+    with contextlib.suppress(KeyError):
+        owners |= {pwd.getpwnam(admin).pw_uid} if admin else set()
+    if runner.pw_uid in owners:
+        return False
+    steps = [Path(python)]
+    while steps[-1].is_symlink() and len(steps) < MAX_LINKS:
+        steps.append(Path(os.path.normpath(steps[-1].parent / os.readlink(steps[-1]))))
+    for start in (*steps, Path(os.path.realpath(python))):
+        for path in (start, *start.parents):
+            found = path.stat()
+            shared = found.st_mode & 0o020 and (found.st_gid not in ADMIN_GROUPS or found.st_gid in groups)
+            if found.st_uid not in owners or found.st_mode & 0o002 or shared:
+                return False
+    return True
+
+
 @dataclass
 class System:
     """What the script does to the device; tests replace every member."""
@@ -435,6 +494,9 @@ class System:
     hub_claude: Path = HUB_CLAUDE
     mounted: Callable[[Path], bool] = mounted
     """Whether the volume of the slot homes hangs at `WORKVM_HOME` (`Device.workvms`)."""
+    update_base: Path = UPDATE_BASE
+    update_plist: Path = UPDATE_PLIST
+    foreign_python: Callable[[str, Path, str | None], bool] = foreign_python
     executable: Callable[[Path], bool] = lambda path: os.path.isfile(path) and os.access(path, os.X_OK)
     """Whether a program lies at `path` (`pg_ctl` on the hub host)."""
 
@@ -454,6 +516,10 @@ class Conf:
     """`LOGIN_CONTAINER_IMAGE`: on the hub host, the ID of the login container image the release runs with (an image
     of its Playwright version, central-executor.md §12); none: the image the unit names. A Mac has no such image and
     ignores it."""
+    approvers: list[str] = field(default_factory=list)
+    """`RELEASE_APPROVERS`: the fingerprints of the approval keys whose releases the update service of a Mac installs,
+    separated by commas (`update_service`); none: the list a device has stays, and a device without one gets no
+    service."""
 
 
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
@@ -494,6 +560,10 @@ def load_conf(settings: Sequence[str]) -> Conf:
     image = values.get("LOGIN_CONTAINER_IMAGE")
     if image is not None and not IMAGE_ID.fullmatch(image):
         raise Red("conf_invalid")
+    approvers = values.get("RELEASE_APPROVERS", "")  # empty as in the release command's default: it names no key
+    keys = approvers.split(",") if approvers else []
+    if not all(APPROVER.fullmatch(key) for key in keys):
+        raise Red("conf_invalid")
     return Conf(
         base=Path(values["RELEASE_BASE"]) if "RELEASE_BASE" in values else None,
         python=values.get("PYTHON"),
@@ -503,6 +573,7 @@ def load_conf(settings: Sequence[str]) -> Conf:
         health_timeout_s=health,
         drain_wait_s=wait,
         login_image=image,
+        approvers=keys,
     )
 
 
@@ -526,6 +597,9 @@ class Device:
     """What launchd sets for the runner account below `env` (`System.account`): `HOME`, `USER`, `LOGNAME`, `SHELL`."""
     facts: dict[str, str] = field(default_factory=dict)
     plans: dict[str, Plan] = field(default_factory=dict)
+    exact: bool = False
+    """`--exact`: the runner ends on the release commit itself, also when the release changes nothing it loads. The
+    device's own update service asks for it, so the hub proves an update by the commit alone."""
     systemd: bool = False
     """The central executor on the hub host (module docstring): `plist` is its systemd unit (`UNIT`), not a
     LaunchDaemon."""
@@ -990,7 +1064,9 @@ def fetch(device: Device, sha: str) -> None:
     the clone was made from, so a changed setting applies to every device at once)."""
     git = ["git", "-C", str(device.repo)]
     if not present(device.repo, "clone_unreadable"):
-        clone = ["git", "clone", "--bare", "--quiet", device.conf.repo_url, str(device.repo)]
+        # a device that updates itself loads its release alone, never the other branches (KONZEPT E-93 point 11)
+        empty = ["git", "init", "--bare", "--quiet", str(device.repo)]
+        clone = empty if device.exact else ["git", "clone", "--bare", "--quiet", device.conf.repo_url, str(device.repo)]
         device.must(device.as_user(clone), "clone")
     if device.system.run(device.as_user([*git, "cat-file", "-e", f"{sha}^{{commit}}"])).returncode != 0:
         device.must(device.as_user([*git, "fetch", "--quiet", device.conf.repo_url, sha]), "fetch")
@@ -1091,7 +1167,8 @@ def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
                 any(path == top or path.startswith(top + "/") for top in WORKVM_SOURCES) for path in runner_paths
             )
             cached = Plan(
-                runner=bool(found["runner"]["change"]) and (device.workvms or not only_template),
+                runner=(bool(found["runner"]["change"]) and (device.workvms or not only_template))
+                or (device.exact and base != sha),
                 images={name: bool(found[name]["change"]) for name in device.images},
                 store=bool(found["runner_migrations"]["change"]),
                 workvm_host=device.workvms and bool(found["workvm_host"]["change"]),
@@ -1676,7 +1753,8 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
     Claude Code on the host (runner-installation.md §1) when its version is not the golden's pin of the release or,
     on a device of the legacy path (`Device.login_path`), when it is missing; a stripped host without it
     gets none (`claude_code`); and the second agent program's login program by the same rule when it is not the
-    release's pin of the device's build (`program_login`). A failure is exit 4: the runner runs."""
+    release's pin of the device's build (`program_login`); last the update service of a Mac (`update_service`). A
+    failure is exit 4: the runner runs."""
     started = device.system.clock()
     if planned and not (plan(device, sha).needed or plan(device, sha).host):
         # `all` decided before its switch: a device the release does not change keeps its host as it is (the release
@@ -1694,15 +1772,40 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
     elif not wanted.workvm_host:
         workvm = "current"
     else:
-        argv = [str(device.release(running) / ".venv/bin/python"), "-m", "agent_runner", "workvm", "install"]
-        argv += ["--runner-account", device.user]
-        assignments = [f"{key}={value}" for key, value in sorted(device.env.items())]
-        device.must(["/usr/bin/env", "-i", *assignments, *argv], "workvm_install", EXIT_IMAGES)  # as root
+        workvm_install(device, sha if device.exact else running)
         record(device, WORKVM_INSTALLED, running)
         workvm = "installed"
     claude = claude_code(device, sha)
     program = program_login(device, sha)
+    update = update_service(device, sha)
+    if update != "not_configured":
+        device.system.out(f"release.host update={update}")
     device.say("host", started, workvm=workvm, claude=claude, program=program)
+
+
+def workvm_install(device: Device, sha: str) -> None:
+    """`workvm install` of `sha` as root with the daemon's settings. The release command runs it from the release's
+    directory. A device that updates itself never runs a file of the runner account as root: it takes the source from
+    the update service's own clone, which holds the commit the service proved, into a directory of root's, and runs it
+    with the Python of this script and nothing of the release's environment (`agent_runner.workvm.cli` `main`)."""
+    assignments = [f"{key}={value}" for key, value in sorted(device.env.items())]
+    env, account = ["/usr/bin/env", "-i"], ["--runner-account", device.user]
+    if not device.exact:
+        argv = [str(device.release(sha) / ".venv/bin/python"), "-m", "agent_runner", "workvm", "install"]
+        device.must([*env, *assignments, *argv, *account], "workvm_install", EXIT_IMAGES)
+        return
+    base = device.system.update_base
+    try:
+        with tempfile.TemporaryDirectory(dir=base, prefix=".source.") as folder:
+            source = Path(folder) / "src"
+            source.mkdir()
+            git = [*env, *GIT_ENV, f"GIT_INDEX_FILE={folder}/index", GIT, "-c", "core.hooksPath=/dev/null"]
+            git += ["--git-dir", str(base / "repo.git"), "--work-tree", str(source)]
+            device.must([*git, "read-tree", "-u", "--reset", f"{sha}:src"], "workvm_source", EXIT_IMAGES)
+            argv = [sys.executable, "-I", "-c", INSTALL_BOOT, str(source)]
+            device.must([*env, *assignments, *argv, *account], "workvm_install", EXIT_IMAGES)
+    except OSError:
+        raise Red("workvm_source", EXIT_IMAGES) from None
 
 
 def host_wanted(device: Device, sha: str, workvm_host: bool) -> bool:
@@ -1710,8 +1813,8 @@ def host_wanted(device: Device, sha: str, workvm_host: bool) -> bool:
     changed (`workvm_host`, only on a device with work VMs), the second program's login program is not the release's
     pin (`program_wanted`), or the host's Claude Code is not the release's pin - also a missing one on a device of the
     legacy path (an unreadable pin counts: `host` reports it; a stripped host without Claude Code needs none,
-    `claude_code`)."""
-    if workvm_host or program_wanted(device, sha):
+    `claude_code`), or the update service is not the release's (`update_wanted`)."""
+    if workvm_host or program_wanted(device, sha) or update_wanted(device, sha):
         return True
     found = host_claude(device)
     if found is None and not device.login_path:
@@ -1720,6 +1823,139 @@ def host_wanted(device: Device, sha: str, workvm_host: bool) -> bool:
         return found != claude_pin(device, sha)
     except Red:
         return True
+
+
+def update_config(device: Device) -> bytes | None:
+    """The trusted configuration of the update service (`self_update.py`): a new one when the release command names the
+    approval keys, with the device's ID and where the runner keeps its order and its active release; else the one the
+    device has, None without one. A run the update service started names no keys, so a release never changes whom the
+    device trusts."""
+    target = device.system.update_base / "config.json"
+    if not device.conf.approvers:
+        try:
+            return target.read_bytes()
+        except FileNotFoundError:
+            return None
+        except OSError:
+            raise Red("update_config_unreadable", EXIT_IMAGES) from None
+    home = Path(device.env["AGENT_RUNNER_HOME"])
+    try:
+        found = json.loads((home / "device.json").read_text(encoding="utf-8"))["device_id"]
+    except (OSError, ValueError, KeyError, TypeError):
+        found = None
+    if not isinstance(found, str) or not DEVICE_ID.fullmatch(found):
+        raise Red("update_device_unknown", EXIT_IMAGES)
+    document = {
+        "approvers": sorted(set(device.conf.approvers)),
+        "device_id": found,
+        "order": str(home / UPDATE_ORDER),
+        "current": str(device.current),
+    }
+    return json.dumps(document, sort_keys=True).encode("utf-8")
+
+
+def update_plist(device: Device) -> bytes:
+    """The LaunchDaemon of the update service: root, once a minute, with a Python the runner account cannot change and
+    the environment `runner_update.py` needs (`PATH`, and `SUDO_USER` for Claude Code on the host, `System.admin`)."""
+    env = {"PATH": device.env.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")}
+    admin = device.system.admin()
+    if admin and ACCOUNT.fullmatch(admin):
+        env["SUDO_USER"] = admin
+    return plistlib.dumps(
+        {
+            "Label": UPDATE_LABEL,
+            "ProgramArguments": [device.python, "-I", str(device.system.update_base / "self_update.py")],
+            "EnvironmentVariables": env,
+            "StartInterval": UPDATE_EVERY_S,
+            "RunAtLoad": True,
+            "StandardErrorPath": UPDATE_LOG,
+        }
+    )
+
+
+def same(path: Path, content: bytes) -> bool:
+    """Whether the file holds exactly `content`; a missing or unreadable one does not."""
+    try:
+        return path.read_bytes() == content
+    except OSError:
+        return False
+
+
+def update_wanted(device: Device, sha: str) -> bool:
+    """Whether `update_service` has something to do. The release's script is compared in the device's clone, which the
+    runner account owns: a false answer there only leaves the installed script as it is, and what is installed never
+    comes from it."""
+    if device.systemd:
+        return False
+    try:
+        config = update_config(device)
+    except Red:
+        return True  # `host` reports it
+    if config is None:
+        return False
+    base = device.system.update_base
+    shown = device.system.run(device.as_user(["git", "-C", str(device.repo), "show", f"{sha}:{UPDATE_SCRIPT}"]))
+    script = shown.returncode == 0 and not same(base / "self_update.py", shown.stdout.encode("utf-8"))
+    return (
+        script
+        or not same(base / "config.json", config)
+        or not same(device.system.update_plist, update_plist(device))
+        or device.system.run(["launchctl", "print", f"system/{UPDATE_LABEL}"]).returncode != 0
+    )
+
+
+def replace_file(path: Path, content: bytes, mode: int) -> None:
+    """A root-owned file in one step."""
+    fresh = path.with_name(f".{path.name}.new")
+    fresh.unlink(missing_ok=True)
+    fresh.write_bytes(content)
+    fresh.chmod(mode)
+    os.replace(fresh, path)
+
+
+def blob_id(content: bytes) -> str:
+    """The checksum by which a Git commit names a file of this content."""
+    return hashlib.sha1(b"blob %d\0" % len(content) + content, usedforsecurity=False).hexdigest()
+
+
+def update_service(device: Device, sha: str) -> str:
+    """The update service of a Mac at the release (ADR-1821 section 14): `not_configured` until a release command names
+    the approval keys (`RELEASE_APPROVERS`), `current` when nothing differs, else its script - downloaded as root at
+    exactly this commit and refused unless its checksum is the one the commit names (`update_checksum`) -, its
+    configuration and its LaunchDaemon are written and the service is loaded. A loaded one is
+    loaded again only when the release command names the keys: a run the service started would end itself. Its new
+    script counts from its next run on, a changed LaunchDaemon from the next start of the Mac. Red is exit 4."""
+    if device.systemd:
+        return "not_configured"
+    config = update_config(device)
+    if config is None:
+        return "not_configured"
+    if not update_wanted(device, sha):
+        return "current"
+    home, admin = Path(device.env["AGENT_RUNNER_HOME"]), device.system.admin()
+    if not device.system.foreign_python(device.python, home, admin):
+        raise Red("update_python", EXIT_IMAGES)
+    try:
+        script = device.system.fetch(UPDATE_URL.format(sha=sha), MAX_SCRIPT)
+    except Red:
+        raise Red("update_download", EXIT_IMAGES) from None
+    named = device.system.run(device.as_user(["git", "-C", str(device.repo), "rev-parse", f"{sha}:{UPDATE_SCRIPT}"]))
+    if named.returncode != 0 or named.stdout.strip() != blob_id(script):
+        raise Red("update_checksum", EXIT_IMAGES)
+    base, plist = device.system.update_base, device.system.update_plist
+    try:
+        base.mkdir(mode=0o755, parents=True, exist_ok=True)
+        replace_file(base / "self_update.py", script, 0o644)
+        replace_file(base / "config.json", config, 0o644)
+        replace_file(plist, update_plist(device), 0o644)
+    except OSError:
+        raise Red("update_install", EXIT_IMAGES) from None
+    service = f"system/{UPDATE_LABEL}"
+    if device.conf.approvers:
+        device.system.run(["launchctl", "bootout", service])  # one not loaded yet is no failure
+    if device.system.run(["launchctl", "print", service]).returncode != 0:
+        device.must(["launchctl", "bootstrap", "system", str(plist)], "update_bootstrap", EXIT_IMAGES)
+    return "installed"
 
 
 def claude_pin(device: Device, sha: str) -> str:
@@ -1915,8 +2151,9 @@ def program_found(device: Device) -> bool:
 
 def program_wanted(device: Device, sha: str) -> bool:
     """Whether `program_login` has something to do (an unreadable or missing pin counts: `host` reports it); a stripped
-    host without the program needs none, as for Claude Code (`claude_code`)."""
-    if not device.login_path and not program_found(device):
+    host without the program needs none, as for Claude Code (`claude_code`), and an update the device orders itself
+    leaves it (`program_login`)."""
+    if device.exact or (not device.login_path and not program_found(device)):
         return False
     try:
         pin = hub_host_pin(device, sha)
@@ -1980,8 +2217,10 @@ def program_login(device: Device, sha: str) -> str:
     (no login browser, `Device.login_path`: rule E-62, a device stripped per ADR-538 never gets a login part back) has
     none (`program_found`), `current` when the host has it (`host_program`), else downloaded, its SHA-256 checked
     against the pin (`program_digest` otherwise: nothing is installed), the member extracted and installed
-    (`install_program`), checked afterwards. So the login program follows the pin with every release, never by hand
-    (KONZEPT E-50), as the package installs it (`install/hosttools.py` `ensure_program`)."""
+    (`install_program`), checked afterwards. `left` with `--exact` when the host has another one: a device that updates
+    itself gets nothing but its own release from GitHub (KONZEPT E-93 point 11). So the login program follows
+    the pin with every run of the release command, never by hand (KONZEPT E-50), as the package installs it
+    (`install/hosttools.py` `ensure_program`)."""
     if not device.login_path and not program_found(device):
         return "absent"
     pin = hub_host_pin(device, sha)
@@ -1989,6 +2228,8 @@ def program_login(device: Device, sha: str) -> str:
         return "not_pinned"
     if host_program(device, pin):
         return "current"
+    if device.exact:
+        return "left"
     tarball = device.system.fetch(pin.url, MAX_TARBALL)
     if hashlib.sha256(tarball).hexdigest() != pin.sha256:
         raise Red("program_digest", EXIT_IMAGES)
@@ -2036,6 +2277,9 @@ def parse(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="runner_update.py")
     parser.add_argument("phase", choices=PHASES)
     parser.add_argument("--commit", required=True)
+    parser.add_argument(
+        "--exact", action="store_true", help="switch the runner also when the release changes nothing it loads"
+    )
     parser.add_argument("--previous", help="a release cleanup keeps as well (default: the link `previous`)")
     parser.add_argument(
         "--set", action="append", default=[], metavar="KEY=VALUE", help="a setting of the release command (`load_conf`)"
@@ -2076,6 +2320,7 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
         systemd = system.system_name() == LINUX  # the central executor on the hub host (module docstring)
         definition = Path(args.unit if systemd else args.plist)
         device = load_device(system, conf, definition, adopting=adopting, systemd=systemd)
+        device.exact = args.exact
         loaded_device.append(device)
         sha = args.commit
         if adopting:

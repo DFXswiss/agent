@@ -11,6 +11,7 @@ answered exactly as before; with both on the record is stored and the comment is
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
 from uuid import UUID
@@ -450,11 +451,19 @@ def test_the_field_for_each_outcome() -> None:
     assert review_records.field("accepted") == {"review_record": {"accepted": True}}
 
 
-def test_the_release_statements_read_by_keys(writer: psycopg.Connection[Any]) -> None:
+def test_the_release_statements_read_by_keys(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]) -> None:
     """ADR-1191: the probe of a release record of a type at a head (`RELEASE_RECORDED`) is one probe of
     `pull_record_release`, its insert a guarded write of the same index, and the records of a head stay one range of
-    `pull_record_head` each - no sequential scan, no sort."""
+    `pull_record_head` each - no sequential scan, no sort. The pull request has records of many earlier heads: on an
+    almost empty table every index costs the same and the plan says nothing
+    (`tests/platform/hub/records/test_store.py`)."""
     scene = make_scene(writer)
+    writer.execute(
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, at) SELECT gen_random_uuid(),"
+        " %s, %s, %s, %s, 'notice', lpad(to_hex(n), 40, '0'), %s FROM generate_series(1, 400) AS n",
+        (scene.org, scene.wg, scene.repo, NUMBER, NOW - timedelta(days=1)),
+    )
+    owner.execute("ANALYZE hub.pull_record")
     new = store.NewRecord(
         org=scene.org,
         wg=scene.wg,

@@ -8,6 +8,7 @@ label of its own; the package that changes a statement of this ADR names it in i
 row under the header, which wrapped into two lines (06-web.md §12.1)
 Amended 2026-12-14 by the owner's order in [ADR-1189](1189-start-page-net-free.md) (§6 below): while the feature `start_net_free` is on, Home shows the figure "Net free (DFX Workspace)" and the chart "Net free over time" of "My subscriptions" as well.
 Extended by [ADR-1164](1164-ai-value-overview.md) (pull request #1164): §6 keeps the API value of the AI value overview beside the token costs of the cost monitoring.
+Amended 2026-12-26 by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 12: the register of operations reads its further pages while scrolling, without "Load more".
 
 - [KONZEPT](../KONZEPT.md): [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no

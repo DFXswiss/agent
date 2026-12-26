@@ -158,7 +158,7 @@ def test_another_web_host_or_an_older_guest_keeps_the_runners_way(
         op = await r.run(sid, "github.checkout", {"repo": REPO})
         assert op.state == "succeeded", op.answer
         assert (guest.fetched, guest.imports) == ([], [(sid, DIR, True)])
-        assert f"runner.github checkout operation_id={op.id} files=4 skipped=1 cached=0" in r.ok.lines
+        assert f"runner.github checkout operation_id={op.id} files=4 skipped=1" in r.ok.lines
 
     run10(store_dsn, github, tmp_path, body, guest=guest)
 
@@ -178,7 +178,7 @@ def test_a_download_the_guest_could_not_make_falls_back_to_the_runners_way(
         assert op.state == "succeeded", op.answer
         assert guest.imports == [(sid, DIR, True)]
         assert f"runner.github checkout_fetch operation_id={op.id} state=runner cause={cause}" in r.ok.lines
-        assert f"runner.github checkout operation_id={op.id} files=4 skipped=1 cached=0" in r.ok.lines
+        assert f"runner.github checkout operation_id={op.id} files=4 skipped=1" in r.ok.lines
 
     run10(store_dsn, github, tmp_path, body, guest=guest)
 
