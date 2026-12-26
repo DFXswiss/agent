@@ -1926,6 +1926,10 @@ covers that.
   - Kind: local-state, threshold
   - Where: `src/agent_runner/github/client.py` `GitHubClient.request` (593-624), `_cache_key` (497), `GitHubSettings` (252)
   - Decides: when a kept answer is given again as fresh (`quota.fresh_for` windows), when it is revalidated with `If-None-Match`, and when concurrent reads are joined.
+    Since 2026-12-26 (#3032) an object named by its full SHA has its own bounded shelf in memory (`quota.OBJECT_BYTES`), and a SHA GitHub named as a commit is not resolved again (`objects.commit_sha`).
+    Neither has a freshness to judge, because such an object never changes.
+    Since the same day (#3055) the commit graph of a repository, its trees and its refs are read over the Git protocol, and what is known answers merge bases and ancestry (`gitdata`).
+    REST is the way back when the Git protocol does not answer.
   - Package: WP-30
 - ID: GA-14
   - Risk: medium
@@ -2156,6 +2160,7 @@ covers that.
   - Kind: policy-check, fallback
   - Where: `src/agent_runner/github/push.py` `push`, `_fast_forward`, `_settled`, `head`, `_commit`, `verification` (118-234)
   - Decides: that a branch moves only fast-forward (never forced), that a refused write counts as success when the branch is at the commit, and that an unreadable commit is reported `unknown` instead of failing; it also marks the local preparation `pushed` and records the push for checkpoints.
+    Since 2026-12-26 (#3055) the commit graph tells the fast-forward (`gitdata.contains`), and the branch moves with a Git push from exactly the commit seen (`gitsend.move`), else over REST.
   - Package: WP-27
 - ID: GB-29
   - Risk: medium
@@ -3425,6 +3430,7 @@ covers that.
   - Where: `src/agent_runner/github/merge.py` `get_checks` (207-246), `_read_checks` (249), `_draining` (199); `src/agent_runner/github/events.py` `fallback_s` (327), `DRAIN_CHECK_S` (78), `wait` (357), `generation` (334), `sha_generation` (341)
   - Decides: that a waiting `get_checks` reads the checks again after an event of the commit or else after 600 s while the owner is live and 60 s otherwise; that one wait lasts at most 30 s, so a planned restart's drain ends it; that a branch's wait follows a new head when a later read names another commit;
     and that a commit without checks is `no_checks` only after one read made after the fallback time.
+    Since #3054 it asks the hub's mirror first (`src/agent_runner/github/mirror.py`, `agent_hub.ghmirror.sessionchecks`).
   - Package: WP-30
 - ID: DW-04
   - Risk: low
@@ -3503,6 +3509,7 @@ covers that.
   - Kind: threshold, choose
   - Where: `src/agent_runner/github/actions.py` `get_job_logs` (233), `_failed` (195), constants (75-80); `src/agent_runner/github/joblogs.py` `MARKERS` (64), `Excerpt` (161), constants (38-46)
   - Decides: which runs, jobs and log lines are shown (failure markers, window sizes, byte budgets, which jobs are skipped).
+    Since #3054 it asks the hub's mirror first (`src/agent_runner/github/mirror.py`, `agent_hub.ghmirror.sessionchecks`).
   - Package: WP-27
 - ID: GA-08
   - Risk: low
@@ -3524,6 +3531,7 @@ covers that.
   - Kind: choose, fallback, threshold
   - Where: `src/agent_runner/github/commit.py` `_upload` (888), `inline_text` (807), `INLINE_BYTES` (210)
   - Decides: which files go inline into the tree request (up to 2 MiB) and the fallback to blobs when GitHub refuses or builds another tree.
+    Since 2026-12-26 (#3055) the content goes with one Git push of a temporary ref first (`gitsend.held`), and over REST when that fails or GitHub does not see the tree.
   - Package: WP-27
 - ID: GA-27
   - Risk: low
@@ -3593,8 +3601,10 @@ covers that.
   - Where: `src/agent_runner/github/pulls.py` `read_pull` (144-159); `src/agent_runner/github/pullquery.py` `brief`, `checks_state` (ADR-1052 section 2); `src/agent_runner/github/pullbatch.py` `pull`, `Batch.settle` (ADR-1052 section 3)
   - Decides: that an open pull request whose `mergeable` is null is read again after 1 s and 2 s, then null is passed on - with REST or with the background round's query, the delays always `pulls.REREAD_DELAYS` - and that a query that cannot answer, or whose `graphql` budget is used up (no wait, no wait left in the step's note), leaves the read to REST.
     Since ADR-2032 `github.get_pull_request` asks GitHub once, with the brief GraphQL query or with REST, and passes a null `mergeable` on without a second read; only the conflict watch still reads again.
-    Since ADR-2032 (#2326) a read of the title and text (`text`) is also left to REST when GitHub had not settled `mergeable`, the answer lacks the title, the text or the changed file count (`pullbatch.textual`), or the author's kind is neither `User` nor `Bot` (`pullbatch.AUTHORS`).
+    Since ADR-2032 (#2326) a read of the title and text (`text`) is also left to REST when the answer lacks the title, the text or the changed file count (`pullbatch.textual`), or the author's kind is neither `User` nor `Bot` (`pullbatch.AUTHORS`).
+    Since ADR-2032 S11 (#3032) an unsettled merge state is no reason for REST: the count of changed files is then unknown, and only a text not judged before reads it (`pulls.read_counted`).
     Since the ADR-1417 addendum of 2026-12-21 a brief read first asks the hub (`src/agent_runner/github/hubpull.py` `brief`), which decides whether its state stands in for GitHub's (`kept`, `agent_hub.pulls.device_pull`).
+    Since #3054 a full read, the comments and GitHub's reviews ask the hub's mirror the same way (`src/agent_runner/github/mirror.py`, `agent_hub.ghmirror.sessionread`).
     For `kept` false, and for `404` of a hub of before the route, the device reads GitHub as before (the E-93 gap of KONZEPT part D); a hub out of reach fails the read `hub_unreachable` (retried), a refusal or an answer outside the contract `upstream_error`.
   - Package: WP-27
 - ID: GB-25
@@ -5626,8 +5636,12 @@ covers that.
   - Items: none - the fixed text of the platform instruction "fix merge conflicts" v2 that the agent tool sends (ADR-1088 section 9; no choice, no device code uses it)
 - Module: `src/agent_runner/github/fork.py`
   - Items: GA-29
+- Module: `src/agent_runner/github/gitdata.py`
+  - Items: GA-13
 - Module: `src/agent_runner/github/gitobj.py`
   - Items: none - hashing and parsing
+- Module: `src/agent_runner/github/gitsend.py`
+  - Items: GA-21
 - Module: `src/agent_runner/github/gitwire.py`
   - Items: none - wire parsing only
 - Module: `src/agent_runner/github/graphql_fields.py`
@@ -5660,6 +5674,8 @@ covers that.
   - Items: none - returns the hub's merge request of `github.merge` as the result and decides nothing (ADR-1905)
 - Module: `src/agent_runner/github/merge_base.py`
   - Items: GA-52, GA-53, GA-54
+- Module: `src/agent_runner/github/objects.py`
+  - Items: GA-13
 - Module: `src/agent_runner/github/merge_commit.py`
   - Items: GB-01
 - Module: `src/agent_runner/github/merge_prep.py`
@@ -5684,6 +5700,10 @@ covers that.
   - Items: GB-19, GB-20
 - Module: `src/agent_runner/github/hubpull.py`
   - Items: GB-23
+- Module: `src/agent_runner/github/absent.py`
+  - Items: none - asks for a missing file through the listing of its directory; GitHub's answer decides
+- Module: `src/agent_runner/github/mirror.py`
+  - Items: DW-03, GA-03, GB-23
 - Module: `src/agent_runner/github/pull_list.py`
   - Items: GB-17
 - Module: `src/agent_runner/github/pull_page.py`
