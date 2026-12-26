@@ -503,6 +503,8 @@ def dispatch_with(
     }
 
     def handle(http: httpx.Request) -> httpx.Response:
+        if http.url.path.endswith(".git/git-upload-pack"):
+            return httpx.Response(403)  # the tip comes over REST
         READS.append(http.url.path)
         if (http.method, http.url.path) == ("POST", path):
             posted.append(http.content)
@@ -885,6 +887,8 @@ def test_workflow_files_github_answers_in_other_forms(store_dsn: str, tmp_path: 
     }
 
     def handle(http: httpx.Request) -> httpx.Response:
+        if http.url.path.endswith(".git/git-upload-pack"):
+            return httpx.Response(403)  # the tip comes over REST
         path = http.url.path
         if http.method == "POST":
             posted.append(path)
@@ -1100,6 +1104,8 @@ def precheck_world(
     content = base64.b64encode(TRIGGERED.encode()).decode()
 
     def handle(http: httpx.Request) -> httpx.Response:
+        if http.url.path.endswith(".git/git-upload-pack"):
+            return httpx.Response(403)  # the tip comes over REST
         path = http.url.path
         if http.method == "POST":
             posted.append(path)
