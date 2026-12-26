@@ -25,7 +25,8 @@ Beyond that each fact has its own condition:
   and at least as many comments as the reader counted at GitHub; without that delivery exactly as many.
 - **Reviews** and **timeline** (who made it a draft or ready): the mirror holds the delivery that opened the pull
   request. The timeline names these two kinds of events alone, the only ones a rule reads (`rules.draft_hold`), with
-  the time of the pull request in their delivery and the delivery's number as the event's ID.
+  the time of the pull request in their delivery and the delivery's number as the event's ID; two of them in one
+  second are GitHub's to order.
 - **Checks of the head** (`heldchecks.Head`): the state and the counts of the mirror are those the reader stored; for a
   head without any check, the reader found none either and the opening delivery is held.
 - **Checks of GitHub's merge commit**: GitHub makes that commit after the head and the base it merges, so after the
@@ -224,7 +225,8 @@ class Mirrored:
             DRAFT_EVENTS,
             {"pull": self.pull_id, "owner": self.owner, "drafts": list(DRAFTS), "limit": DRAFTS_MAX + 1},
         ).fetchall()
-        if len(rows) > DRAFTS_MAX:
+        # two events of one second: their deliveries do not say which came first, GitHub's timeline does
+        if len(rows) > DRAFTS_MAX or len({row[1] for row in rows}) < len(rows):
             return None
         return [
             {

@@ -2685,6 +2685,10 @@
    "ANSWER_MAX": "size",
    "NUMBERS_MAX": "size"
   },
+  "src/agent_hub/automerge/mirrored.py": {
+   "DRAFTS_MAX": "size",
+   "PAGES_MAX": "size"
+  },
   "src/agent_hub/automerge/standing.py": {
    "ANSWERS_MAX": "size",
    "ANSWERS_MAX_BYTES": "size",

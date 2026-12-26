@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from types import SimpleNamespace
@@ -19,7 +20,8 @@ import pytest
 from agent_hub.automerge import hubfacts, mirrored, standing
 from agent_hub.automerge.store import PROTECTED_PATHS
 from agent_hub.deliveryledger import ledger
-from agent_hub.ghmirror import ci
+from agent_hub.ghmirror import ci, sessionread
+from agent_hub.pulls import derive
 from agent_hub.pulls.github_app import KeptAnswers
 from tests.platform.hub.automerge import test_hubfacts_device_parity as parity
 from tests.platform.hub.automerge.test_hubfacts_requests import (
@@ -38,6 +40,7 @@ from tests.platform.hub.automerge.test_hubfacts_requests import (
 from tests.platform.hub.automerge.test_production_defects import review_comment
 from tests.platform.hub.ghmirror import test_checks as checks
 from tests.platform.hub.ghmirror.support import Sent
+from tests.platform.hub.ghmirror.support import stored as arrived
 
 __all__ = ["stored"]
 
@@ -136,7 +139,8 @@ class State:
         ]
         newest = {item["context"]: item["state"] for item in self.statuses}
         results += [None if state == "pending" else state for state in newest.values()]
-        return ci.derive.rollup(results)
+        state, counts = derive.rollup(results)
+        return state, counts
 
 
 def listed(reviews: list[tuple[int, dict[str, Any], str, str]]) -> list[dict[str, Any]]:
@@ -375,7 +379,7 @@ def test_a_list_is_read_in_pages_and_never_past_a_change_or_the_bound(
 ) -> None:
     comments = [{**HUMAN, "id": 70 + number} for number in range(3)]
     scene = Scene(stored, monkeypatch, State(comments=comments))
-    monkeypatch.setattr(mirrored.sessionread, "PAGE", 1)
+    monkeypatch.setattr(sessionread, "PAGE", 1)
     path = f"/repos/{STORED}/issues/{NUMBER}/comments"
     first = scene.held()
     assert [item["id"] for item in first.answer(path, ())] == [70, 71, 72]
@@ -389,12 +393,20 @@ def test_a_list_is_read_in_pages_and_never_past_a_change_or_the_bound(
     assert len(first.answer(path, ())) == 3  # read once for the build
 
 
-def test_too_many_draft_events_are_github_s_to_tell(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_draft_events_of_one_second_are_github_s_to_order(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     scene = Scene(stored, monkeypatch, STATES["released"])
     path = f"/repos/{STORED}/issues/{NUMBER}/timeline"
     assert [item["event"] for item in scene.held().answer(path, ())] == ["convert_to_draft", "ready_for_review"]
-    monkeypatch.setattr(mirrored, "DRAFTS_MAX", 1)
+    same = replace(STATES["released"], drafts=[("converted_to_draft", PERSON, 4), ("ready_for_review", PERSON, 4)])
+    stored.deliver(*same.deliveries()[1:3])
+    assert scene.held().answer(path, ()) is None  # which of the two came first no delivery says
     assert scene.held().answer(path, ()) is None
+
+
+def test_too_many_draft_events_are_github_s_to_tell(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    scene = Scene(stored, monkeypatch, STATES["released"])
+    monkeypatch.setattr(mirrored, "DRAFTS_MAX", 1)
+    assert scene.held().answer(f"/repos/{STORED}/issues/{NUMBER}/timeline", ()) is None
 
 
 def test_the_digest_follows_what_a_rule_reads(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -415,7 +427,7 @@ def test_the_digest_follows_what_a_rule_reads(stored: Desk, monkeypatch: pytest.
 def waiting(scene: Scene) -> int:
     """A delivery of the repository that is stored and not projected; its number."""
     with scene.stored.desk.hub.pool.connection() as connection, connection.transaction():
-        return checks.stored(connection, Sent("push", {"ref": "refs/heads/x", **OWNER}), scene.clock())
+        return arrived(connection, Sent("push", {"ref": "refs/heads/x", **OWNER}), scene.clock())
 
 
 def mirror_of(scene: Scene) -> Any:
@@ -437,7 +449,7 @@ def test_a_build_waits_for_the_projector_and_then_asks_github(stored: Desk, monk
         slept.append(seconds)
         stored.deliver()
 
-    monkeypatch.setattr(hubfacts.asyncio, "sleep", sleep)
+    monkeypatch.setattr(asyncio, "sleep", sleep)
     assert isinstance(mirror_of(scene), mirrored.Mirrored)
     assert slept == [hubfacts.PROJECTED_POLL_S]
 
@@ -504,7 +516,7 @@ def test_the_push_of_a_head_is_asked_until_github_names_it_and_then_never_again(
 
 # ------------------------------------------------------------------------------------------------- the requests
 
-MEASURED = {"before": {"first": (26, 25), "again": (17, 0)}, "after": {"first": (14, 14), "again": (4, 0)}}
+MEASURED = {"before": {"first": (26, 25), "again": (14, 0)}, "after": {"first": (14, 14), "again": (1, 0)}}
 """All requests of a build and the counted ones of them, with GitHub's lists and with the mirror."""
 
 
@@ -516,6 +528,9 @@ def test_the_requests_of_a_build(stored: Desk, monkeypatch: pytest.MonkeyPatch) 
         github = GitHub(scene.state.world())
         found[way] = {}
         for step in ("first", "settled", "again"):
+            scene.clock.advance(60)
+            scene.healthy()
+            stored.reconciled(scene.clock())
             token = hubfacts.HELD.set(scene.held() if way == "after" else None)
             tips = hubfacts.TIPS.set({"develop": BASE, "main": BASE})
             before = github.asked
