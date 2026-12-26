@@ -67,5 +67,7 @@
   },
   "lock": "checks_missing",
   "switches_total": 1,
-  "checks_total": 44
+  "checks_total": 44,
+  "checks_not_passed": 3,
+  "open_total": 3
 }

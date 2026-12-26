@@ -5878,11 +5878,13 @@
   "contracts/api/workgroup-release-overview.response.json": {
    "/properties/checks/items/properties/run/anyOf/0/maximum": "integer",
    "/properties/checks/maxItems": "answer",
+   "/properties/checks_not_passed/maximum": "integer",
    "/properties/checks_total/maximum": "integer",
    "/properties/exception/anyOf/0/properties/checks/maxItems": "answer",
    "/properties/migrations/anyOf/0/items/properties/total/maximum": "integer",
    "/properties/migrations/anyOf/0/maxItems": "answer",
    "/properties/open/maxItems": "answer",
+   "/properties/open_total/maximum": "integer",
    "/properties/pull/maximum": "integer",
    "/properties/pulls/anyOf/0/items/properties/number/maximum": "integer",
    "/properties/pulls/anyOf/0/maxItems": "answer",

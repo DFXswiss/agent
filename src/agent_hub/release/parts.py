@@ -1,9 +1,10 @@
 """The four lists of the release overview in short and page by page (contracts/changes/LISTS-RELEASE.md).
 
 A request of `GET /v1/workgroups/{wg}/release-overview` with `limit` alone is answered with the overview whose lists
-hold at most `limit` entries, each with its total (`preview`). The checks a person decides on are never cut
-(`exception.shown`). One with `part` is answered with a page of that one list instead (`page`), in the order of the
-overview, at most `limit` entries behind the cursor `before`.
+hold at most `limit` entries, each with its total. The short list of the checks (`exception.shown`) begins with those
+that did not pass and names beside it how many there are. One with `part` is answered with a page of that one list
+instead (`page`), in the order of the overview, at most `limit` entries behind the cursor `before`. Every page of the
+checks also says whole what a person confirms there: the open checks, the exception and the lock (`overview._page`).
 
 The cursor is the sort key of the last entry (`key`), not its position: an entry that comes or goes between two pages
 moves no other one out of the reader's sight. It belongs to no pair of head and base; the answer names its pair, so a

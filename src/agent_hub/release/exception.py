@@ -196,6 +196,10 @@ def rank(check: Check) -> int:
     return _ORDER.index(check.state)
 
 
+def _undone(check: Check) -> bool:
+    return check.state not in ("skipped", "passed")
+
+
 def _worse(check: Check, before: Check | None) -> bool:
     return before is None or _ORDER.index(check.state) < _ORDER.index(before.state)
 
@@ -444,21 +448,23 @@ def refusal(found: Found | None) -> str | None:
 
 
 def shown(found: Found, limit: int) -> tuple[Check, ...]:
-    """The checks of a list in short (`release.parts`): every one that did not pass and is not skipped, every one an
-    exception names, the release gate and every one GitHub requires on `main` - what a person confirms with the approval
-    is never cut -, then the skipped and passed ones up to `limit` in all. Without a fresh read of what GitHub requires
-    nothing says which these are, so all are named."""
-    if found.rules is None:
-        return found.checks
-    needs = {*found.rules.required, *declared(REPO, BRANCH)}
-    kept = {
-        item.name
-        for item in found.checks
-        if item.state not in ("skipped", "passed") or item.context in needs or item in found.open
-    }
-    others = [item.name for item in found.checks if item.name not in kept]
-    kept.update(others[: max(0, limit - len(kept))])
-    return tuple(item for item in found.checks if item.name in kept)
+    """The checks of a list in short (`release.parts`), at most `limit`: first the ones that did not pass, then those an
+    exception names, then the release gate and the ones GitHub requires on `main`, then the others, each group in the
+    order of the list. It only shows: every decision of the hub is made over all of `checks`."""
+    needs = {*(() if found.rules is None else found.rules.required), *declared(REPO, BRANCH)}
+    named = set(found.names)
+
+    def group(item: Check) -> int:
+        if _undone(item):
+            return 0
+        return 1 if item.name in named else 2 if item.context in needs else 3
+
+    return tuple(sorted(found.checks, key=group)[:limit])
+
+
+def not_passed(items: Iterable[Check]) -> int:
+    """How many checks failed, are missing or run; GitHub takes a skipped one as passed."""
+    return sum(1 for item in items if _undone(item))
 
 
 def withheld(found: Found, *, admin: bool) -> tuple[str, tuple[str, ...]] | None:

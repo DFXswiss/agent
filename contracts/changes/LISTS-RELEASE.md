@@ -11,20 +11,22 @@ A request without the new parameters gets exactly the answer of before.
 - Contract: `api/workgroup-release-overview.request.json` (`GET /v1/workgroups/{wg}/release-overview`)
   - Added: `limit` (`1` to `200`), `part` (`pulls`, `migrations`, `switches`, `checks`) and `before`, only with `part`.
 - Contract: `api/workgroup-release-overview.response.json`
-  - Added with `limit` alone: `switches_total`, `checks_total` and the `total` of each migration series.
-  - Added with `part`: the second form of the answer, `{pull, head, base, read_at, part, <part>, total, next_before}`.
+  - Added with `limit` alone: `switches_total`, `checks_total`, `checks_not_passed`, `open_total` and the `total` of each migration series.
+  - Added with `part`: the second form of the answer, `{pull, head, base, read_at, part, <part>, total, next_before}`, for `checks` with `checks_state`, `open`, `exception` and `lock`.
 - Contract: `api/deploy-targets-list.request.json` (`GET /v1/workgroups/{wg}/deploy-targets`)
   - Added: `total` (`true`).
 - Contract: `api/deploy-targets-list.response.json`
-  - Added: the optional `total` on the first page, at most 10,001, which says more than 10,000.
+  - Added: the optional `total` on the first page, at most 201, which says more than 200.
 - A malformed value is `400 request_invalid`, for `part`, `before` and `total` at the name of the parameter; `before` without `part` is refused at `/part`.
 
-## What a person confirms is never cut
+## What a person confirms stands on the page of the checks
 
-The approval of a release is a person's decision on its checks (ADR-1821 section 12), so `limit` cuts only what this decision does not need.
-`checks` names every check that failed, is missing or runs, every one an exception must name, the release gate and every check GitHub requires on `main`, whatever their number.
-Only the skipped and passed checks beyond these are cut to `limit` in all, and `checks_total` says that there are more.
-While the hub has no fresh read of what GitHub requires, nobody can tell which these are, and every check is named.
+The approval of a release is a person's decision on its checks (ADR-1821 section 12).
+The short list is a hint to that decision: `checks`, `open` and the names in `exception` hold at most `limit` entries, without an exception to this rule.
+It begins with the checks that failed, are missing or run, followed by those an exception must name, then by the release gate and the checks GitHub requires on `main`, then by the others.
+Beside it stand `checks_total`, `checks_not_passed` (failed, missing and running) and `open_total` (the ones an exception must name).
+The complete list is `part=checks`: every check, and on each of its pages `checks_state`, `open`, `exception` and `lock` whole, so a person confirms the approval and its exception there and nothing is hidden.
+The hub decides over every check, never over the short list: an exception that names only the shown ones is refused as before (`exception_mismatch`).
 The bound of 300 checks of the whole answer stays.
 
 ## Meaning
@@ -32,19 +34,20 @@ The bound of 300 checks of the whole answer stays.
 - A page is ordered as the overview: the pull requests newest first, the migrations by series and name, the switches by name, the checks worst first.
 - `next_before` is the key of the last entry, not its position, so an entry that goes between two pages hides no other one.
 - A page names its `head` and `base`; when they differ from those of the page before, the release moved and the list starts anew.
-- A check that got worse between two pages may stand before the cursor; `open` and `checks` of the overview always name it.
+- A check that got worse between two pages may stand before the cursor; `open` of every page of the checks always names it.
 - The hub keeps the newest 1000 pull requests of a release: the pages of `pulls` end there, while `total` counts all of them.
 
 ## Order of the releases
 
-An older client works with a newer hub.
-A hub of before this change refuses the parameters with `400 request_invalid`, so the hub is released before a client that sends them.
+The web part merges after this hub part.
+Both ship in one hub image and one release, so there is no separate deployment and no fallback.
 
 ## Hub
 
-- `agent_hub.release.parts` reads the parameters, cuts the lists and makes the cursors; `agent_hub.release.exception.shown` picks the checks that are never cut.
+- `agent_hub.release.parts` reads the parameters, cuts the lists and makes the cursors; `agent_hub.release.exception.shown` orders the short list of the checks.
 - What a release approval refuses and what the approval key signs (ADR-849) do not change.
 - The targets are counted over the index of their list, only when the first page does not hold them all; no counter is stored and no migration is needed.
+  Until a vacuum the count looks up the row of every entry it counts, so it ends at 201: counting up to 10,001 took 120.9 ms when the rows came from disk.
 - Tests: `tests/platform/hub/release/test_release_parts.py`, `tests/platform/hub/deploy/test_targets.py`, the timing in `test_release_timing.py` and `test_deploy_timing.py`.
 
 ## Fixtures

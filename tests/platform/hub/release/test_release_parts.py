@@ -1,6 +1,7 @@
 """U-HUB-release (contracts/changes/LISTS-RELEASE.md): the overview of a release with its lists in short, each with its
-total, and the pages of one list. What a person confirms with the approval is never cut: every check that did not pass,
-the release gate and every check GitHub requires.
+total, and the pages of one list. The short list of the checks begins with those that did not pass and never exceeds
+`limit`; the page of the checks says whole what a person confirms with the approval, and the hub decides over all of
+them.
 
 Red on the old state: the hub refused every one of the parameters."""
 
@@ -28,12 +29,15 @@ from tests.platform.hub.release.support import (
     release_pull,
     scene_release,
 )
+from tests.platform.hub.release.test_release_exception import Release
 
 OTHER = "1" * 40
 PULLS = list(range(1900, 1875, -1))
 HUB = [f"202612240930{n:02d}_name" for n in range(12)]
 RUNNER = ["0001_a", "0002_b"]
 SWITCHES = [f"switch_{n:02d}" for n in range(11)]
+CONFIRMED = ("checks_state", "open", "exception", "lock")
+COUNTS = ("checks_total", "checks_not_passed", "open_total")
 
 
 def read(checkpoints: Checkpoints, **params: Any) -> dict[str, Any]:
@@ -64,7 +68,8 @@ def pages(checkpoints: Checkpoints, part: str, limit: int) -> tuple[list[Any], l
     found, totals, before = [], [], {}
     for _ in range(50):
         body = read(checkpoints, part=part, limit=str(limit), **before)
-        assert set(body) == {"pull", "head", "base", "read_at", "part", part, "total", "next_before"}
+        confirmed = CONFIRMED if part == "checks" else ()
+        assert set(body) == {"pull", "head", "base", "read_at", "part", part, "total", "next_before", *confirmed}
         assert (body["pull"], body["head"], body["base"], body["part"]) == (NUMBER, HEAD, BASE, part)
         entries = body[part]
         if part == "migrations":
@@ -92,10 +97,11 @@ def test_the_lists_in_short_name_their_totals(checkpoints: Checkpoints) -> None:
         {"series": "runner", "names": [], "total": 2},
     ]
     assert (body["switches"], body["switches_total"]) == (SWITCHES[:10], 11)
-    assert (body["checks"], body["checks_total"]) == (whole["checks"][:10], 15)
-    same = ("pull", "head", "base", "read_at", "checks_state", "open", "exception", "lock")
+    assert body["checks"] == whole["checks"][:10]
+    assert [body[name] for name in COUNTS] == [15, 0, 0]
+    same = ("pull", "head", "base", "read_at", *CONFIRMED)
     assert {name: body[name] for name in same} == {name: whole[name] for name in same}
-    assert set(body) - set(whole) == {"switches_total", "checks_total"}
+    assert set(body) - set(whole) == {"switches_total", *COUNTS}
 
 
 def test_without_a_parameter_the_answer_stays_whole(checkpoints: Checkpoints) -> None:
@@ -137,45 +143,81 @@ def test_an_entry_that_goes_between_two_pages_hides_no_other(checkpoints: Checkp
 # --- what a person confirms ---
 
 
-def test_no_check_that_did_not_pass_is_cut(checkpoints: Checkpoints) -> None:
-    filled(checkpoints)
+def test_the_hub_decides_over_every_check_and_the_short_list_has_ten(checkpoints: Checkpoints) -> None:
+    """14 checks did not pass: the short list has 10 of them, an exception that names only these is refused, and the
+    page of the checks names all 14, with which the approval passes."""
+    release = Release(checkpoints)
     for n in range(12):
         check(checkpoints, f"red {n:02d}", "failure", id=100 + n)
+    whole, short = read(checkpoints), read(checkpoints, limit="10")
+    assert len(whole["open"]) == 14
+    assert [item["state"] for item in short["checks"]] == ["failed"] * 10
+    assert [item["name"] for item in short["checks"]] == short["open"] == whole["open"][:10]
+    assert [short[name] for name in COUNTS] == [15, 14, 14]
+    assert (short["checks_state"], short["lock"]) == (whole["checks_state"], whole["lock"]) == ("red", "checks_red")
+    assert short["exception"] == {"reason": None, "checks": []}
+    assert release.reason(release.give()) == "checks_red"
+    assert release.reason(release.give(exception=short["open"])) == exception.MISMATCH
+    page = read(checkpoints, part="checks", limit="10")
+    assert {name: page[name] for name in CONFIRMED} == {name: whole[name] for name in CONFIRMED}
+    status, body = release.give(exception=page["open"])
+    assert status == 200, body
+    assert [item["name"] for item in release.stored()[0][4]] == whole["open"]
+
+
+def test_the_names_github_requires_are_short_too_and_whole_on_the_page(checkpoints: Checkpoints) -> None:
+    release = Release(checkpoints)
+    names = [f"red {n:02d}" for n in range(12)]
+    for n, name in enumerate(names):
+        check(checkpoints, name, "failure", id=100 + n)
+    overview_row(checkpoints, required=tuple(names))
+    required = [f"platform / {name}" for name in names]
+    held = read(checkpoints, limit="10")["exception"]
+    assert held == {"reason": exception.REQUIRED, "checks": required[:10]}
+    page = read(checkpoints, part="checks", limit="1")
+    assert page["exception"] == {"reason": exception.REQUIRED, "checks": required}
+    assert release.reason(release.give(exception=page["open"])) == exception.REQUIRED
+
+
+def test_a_check_that_waits_counts_as_not_passed(checkpoints: Checkpoints) -> None:
+    filled(checkpoints)
+    red_checks(checkpoints)
     check(checkpoints, "wait", None, status="queued", id=200)
-    pull_facts(checkpoints, gate="failure", checks="failure", red_checks=True)
-    whole, body = read(checkpoints), read(checkpoints, limit="1")
-    assert body["open"] == whole["open"]
-    assert set(body["open"]) <= {item["name"] for item in body["checks"]}
-    assert body["checks"] == [item for item in whole["checks"] if item["state"] != "passed"]
-    assert body["checks_total"] == len(whole["checks"])
+    check(checkpoints, "docs", "skipped", id=201)
+    body = read(checkpoints, limit="10")
+    assert [item["state"] for item in body["checks"]] == ["failed", "failed", "running", "skipped", *["passed"] * 6]
+    assert [body[name] for name in COUNTS] == [20, 3, 3]
 
 
-def test_a_check_github_requires_is_never_cut(checkpoints: Checkpoints) -> None:
+def test_the_checks_github_requires_come_before_the_other_passed_ones(checkpoints: Checkpoints) -> None:
     filled(checkpoints)
     overview_row(checkpoints, required=("job 13", "job 14"))
     names = [item["name"] for item in read(checkpoints, limit="3")["checks"]]
-    assert names == ["platform / job 00", "platform / job 13", "platform / job 14"]
-    assert len(read(checkpoints, limit="1")["checks"]) == 2
+    assert names == ["platform / job 13", "platform / job 14", "platform / job 00"]
+    assert len(read(checkpoints, limit="1")["checks"]) == 1
 
 
-def test_every_check_is_named_while_nobody_knows_what_github_requires(checkpoints: Checkpoints) -> None:
+def test_the_short_list_stays_short_while_nobody_knows_what_github_requires(checkpoints: Checkpoints) -> None:
     filled(checkpoints)
     checkpoints.outbox.desk.execute(
         "UPDATE hub.release_overview SET required = NULL, rules_read_at = NULL WHERE number = %s", NUMBER
     )
     body = read(checkpoints, limit="10")
-    assert (len(body["checks"]), body["checks_total"]) == (15, 15)
+    assert (len(body["checks"]), body["checks_total"]) == (10, 15)
 
 
-def test_the_short_list_keeps_what_an_exception_names_and_the_release_gate() -> None:
+def test_the_order_of_the_short_list() -> None:
     skipped = tuple(Check(f"skipped {n}", "skipped", n, f"skipped {n}") for n in range(1, 4))
+    passed = tuple(Check(f"a {n}", "passed", n, f"a {n}") for n in range(1, 4))
     gate = Check("release gate", "passed", None, "release gate")
-    passed = tuple(Check(f"z {n}", "passed", n, f"z {n}") for n in range(1, 4))
-    rules = Rules((), datetime(2026, 12, 26, tzinfo=UTC))
-    found = Found(HEAD, exception.RED, open=skipped, checks=(*skipped, gate, *passed), rules=rules)
-    assert exception.shown(found, 1) == (*skipped, gate)
-    assert exception.shown(found, 5) == (*skipped, gate, passed[0])
-    assert exception.shown(found, 50) == found.checks
+    rules = Rules(("a 3",), datetime(2026, 12, 26, tzinfo=UTC))
+    found = Found(HEAD, exception.RED, open=skipped, checks=(*skipped, *passed, gate), rules=rules)
+    order = (*skipped, passed[2], gate, *passed[:2])
+    assert [exception.shown(found, limit) for limit in (1, 5, 50)] == [order[:1], order[:5], order]
+    failed = Check("z", "failed", 9, "z")
+    red = Found(HEAD, exception.RED, open=(failed,), checks=(failed, *found.checks), rules=rules)
+    assert exception.shown(red, 3) == (failed, passed[2], gate)
+    assert (exception.not_passed(red.checks), exception.not_passed(found.checks)) == (1, 0)
 
 
 # --- nothing read, nothing asked ---

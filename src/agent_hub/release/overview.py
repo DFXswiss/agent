@@ -13,8 +13,8 @@ section 12).
   current -, with the titles the hub keeps of the pull requests (`hub.core_pull.title`, E-83), the checks of the head
   as they are now, the ones that did not pass (`open`), `lock`, the one reason why the release takes no approval, and
   whether the asking person may except those checks (`exception`, `exception.withheld`). With `limit` its lists are
-  short and name their totals, with `part` it is one page of one list (`release.parts`); the checks a person decides on
-  are never cut. The hub's own tables only (ADR-1191).
+  short and name their totals, with `part` it is one page of one list (`release.parts`); a page of the checks names
+  every open one, since the approval and its exception are confirmed there. The hub's own tables only (ADR-1191).
 - **Refused** (`admit`): `POST .../release-approvals` asks the same reasons in the same order before it verifies the
   passkey's signature, so nothing the page locks passes the hub. Both ask the merge constraints of the workgroup that
   releases by the merge executor's own judgement (`exception.read` with the workgroup, `mergepolicy.constraints`), so no
@@ -193,20 +193,53 @@ def _brings(connection: Connection, row: tuple[Any, ...], ask: parts.Asked | Non
     return found
 
 
-def _page(
-    connection: Connection, org: UUID, row: tuple[Any, ...], number: int, ask: parts.Asked, now: datetime
+def _confirmed(
+    connection: Connection,
+    org: UUID,
+    user: UUID,
+    row: tuple[Any, ...],
+    found: exception.Found | None,
+    now: datetime,
 ) -> dict[str, Any]:
-    """One page of the list `ask.part`, its `total` and `next_before`; all three null for what the hub has not read of
-    the current pair. The checks are those of the head as they are now, every one of them."""
+    """What a person confirms with the approval, whole: the one state of the checks, the open ones an exception names,
+    whether the person may give one, and the lock. The same judgement as `admit`, over every check."""
+    lock = _held(connection, org, row, found, now) or exception.refusal(found)
+    return {
+        "checks_state": exception.UNREAD if found is None else found.state,
+        "open": [] if found is None else list(found.names),
+        "exception": _exception(connection, org, user, found, lock),
+        "lock": lock,
+    }
+
+
+def _shortened(answer: dict[str, Any], found: exception.Found | None, limit: int) -> dict[str, Any]:
+    """The answer with its checks in short, and how many there are, did not pass and an exception has to name."""
+    held = answer["exception"]
+    return {
+        **answer,
+        "checks": [] if found is None else _checks(exception.shown(found, limit)),
+        "open": answer["open"][:limit],
+        "exception": held and {**held, "checks": held["checks"][:limit]},
+        "checks_total": 0 if found is None else len(found.checks),
+        "checks_not_passed": 0 if found is None else exception.not_passed(found.checks),
+        "open_total": len(answer["open"]),
+    }
+
+
+def _checks_page(found: exception.Found | None, ask: parts.Asked) -> dict[str, Any]:
+    """One page of every check of the head as they are now."""
+    checks = () if found is None else found.checks
+    shown, following = parts.page(((parts.key(exception.rank(item), item.name), item) for item in checks), ask)
+    return {"part": parts.CHECKS, "checks": _checks(shown), "total": len(checks), "next_before": following}
+
+
+def _page(connection: Connection, row: tuple[Any, ...], ask: parts.Asked) -> dict[str, Any]:
+    """One page of the list `ask.part` of what the release brings, its `total` and `next_before`; all three null for
+    what the hub has not read of the current pair."""
     listed: Any = None
     total: int | None = None
     following: str | None = None
-    if ask.part == parts.CHECKS:
-        found = exception.read(connection, org, number, now)
-        checks = () if found is None else found.checks
-        shown, following = parts.page(((parts.key(exception.rank(item), item.name), item) for item in checks), ask)
-        listed, total = _checks(shown), len(checks)
-    elif _current(row) and ask.part == parts.PULLS:
+    if _current(row) and ask.part == parts.PULLS:
         numbers = [int(n) for n in row[11]]
         # the newest first: the key ascends where the number falls
         page, following = parts.page(((parts.key(0, f"{NUMBERS - n:010d}"), n) for n in numbers), ask)
@@ -246,26 +279,22 @@ def view(
         raise HubError("not_found")
     current = _current(row)
     pair = {"pull": number, "head": row[4], "base": row[6], "read_at": format_time(row[15]) if current else None}
-    if ask is not None and ask.part is not None:
-        return {**pair, **_page(connection, org, row, number, ask, now)}
+    if ask is not None and ask.part not in (None, parts.CHECKS):
+        return {**pair, **_page(connection, row, ask)}
     found = exception.read(connection, org, number, now, wg)
-    lock = _held(connection, org, row, found, now) or exception.refusal(found)
-    checks = () if found is None else found.checks
+    confirmed = _confirmed(connection, org, user, row, found, now)
+    if ask is not None and ask.part is not None:
+        return {**pair, **_checks_page(found, ask), **confirmed}
     unread = dict.fromkeys(("pulls", "pulls_total", "migrations", "switches"))
     if ask is not None:
         unread["switches_total"] = None
-    if ask is not None and found is not None:
-        checks = exception.shown(found, ask.limit)
     answer = {
         **pair,
         **(_brings(connection, row, ask) if current else unread),
-        "checks": _checks(checks[:SHOWN_CHECKS]),
-        "checks_state": exception.UNREAD if found is None else found.state,
-        "open": [] if found is None else list(found.names),
-        "exception": _exception(connection, org, user, found, lock),
-        "lock": lock,
+        "checks": _checks(() if found is None else found.checks[:SHOWN_CHECKS]),
+        **confirmed,
     }
-    return answer if ask is None else {**answer, "checks_total": 0 if found is None else len(found.checks)}
+    return answer if ask is None else _shortened(answer, found, ask.limit)
 
 
 # --- the background read ---

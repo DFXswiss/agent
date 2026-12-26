@@ -18,8 +18,8 @@
     "total": {
       "type": "integer",
       "minimum": 0,
-      "maximum": 10001,
-      "description": "only with total and without before: the targets of the workgroup, retired ones included; 10001 means more than 10000"
+      "maximum": 201,
+      "description": "only with total and without before: the targets of the workgroup, retired ones included; 201 means more than 200"
     }
   },
   "required": [

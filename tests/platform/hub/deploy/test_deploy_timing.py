@@ -20,7 +20,7 @@ import pytest
 
 from agent_hub.crypto.encoding import b64u_encode, canonical
 from agent_hub.crypto.ids import uuid7
-from agent_hub.deploy import entries, targets
+from agent_hub.deploy import entries
 from agent_hub.http import limits
 from tests.platform.hub.auth.test_approval_passkeys_timing import BOUND_SECONDS, Bench, Timer, figures
 from tests.platform.hub.conftest import HubDatabase
@@ -31,7 +31,7 @@ from tests.platform.hub.quiet import quiet
 CALLS = 200
 OTHERS = 100_000
 OWN = 5_000
-LISTED = targets.TOTAL_MAX + 2_000
+LISTED = 12_000
 VOLUME = """
 INSERT INTO hub.deploy_target (id, org_id, wg_id, device_sig, device_kem, reader_kem, ask, version, epoch, header_text,
   ct, sig, created_by, created_at, updated_by, updated_at)
