@@ -32,6 +32,11 @@ cadence after the first pass is the one before, the interval after
 each pass, so a one-second job starts within its first second and then runs about every second; passes of different
 durations move the loops against each other over time as before. Tests that need the first pass at once pass
 `start_offsets=no_offsets`.
+
+**Woken by an event** (`Job.wakeable`, `wake`): a wakeable job also begins its next pass at once when the code that wrote
+what it works on calls `wake` with its name after the commit, instead of waiting out its interval; its interval stays as
+the safety net. A wake while its pass runs is kept: the next pass follows right after it, since the pass may have read
+before the write. A wake is memory only and never waits; without a running loop of the job it does nothing.
 """
 
 from __future__ import annotations
@@ -80,12 +85,34 @@ class Job:
     run: Callable[[Any], object]
     initial_delay_seconds: float = 0.0
     at_start: bool = False
+    wakeable: bool = False
+    """Whether `wake` begins its next pass before its interval ends (module docstring, "Woken by an event")."""
 
     def __post_init__(self) -> None:
         if _NAME_RE.fullmatch(self.name) is None:
             raise ValueError("a job name is lower-case dotted words")
         if self.interval_seconds <= 0 or self.initial_delay_seconds < 0:
             raise ValueError(f"job {self.name}: the interval must be positive and the delay not negative")
+
+
+_LOOPS: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Event]] = {}
+"""The running loops of the wakeable jobs of this process by the job's name, each with the event that ends its wait."""
+_LOOPS_LOCK = threading.Lock()
+
+
+def wake(name: str) -> bool:
+    """Begin the next pass of the wakeable job `name` now (module docstring, "Woken by an event"); on any thread, after
+    the commit of what the pass is to read. Whether a loop of the job runs in this process."""
+    with _LOOPS_LOCK:
+        found = _LOOPS.get(name)
+    if found is None:
+        return False
+    loop, woken = found
+    try:
+        loop.call_soon_threadsafe(woken.set)
+    except RuntimeError:  # the loop closed meanwhile: the process ends
+        return False
+    return True
 
 
 def check_jobs(jobs: Iterable[object]) -> list[Job]:
@@ -286,13 +313,43 @@ class JobRunner:
             await asyncio.wait_for(self._stop.wait(), timeout=seconds)
         return self._stop.is_set()
 
+    async def _wait_or_woken(self, seconds: float, woken: asyncio.Event) -> bool:
+        """`_wait` that `wake` also ends."""
+        ends = [asyncio.ensure_future(self._stop.wait()), asyncio.ensure_future(woken.wait())]
+        try:
+            await asyncio.wait(ends, timeout=seconds, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for end in ends:
+                end.cancel()
+        return self._stop.is_set()
+
     async def _loop(self, job: Job) -> None:
         if await self._wait(job.initial_delay_seconds + self.offsets.get(job.name, 0.0)):
+            return
+        if job.wakeable:
+            await self._woken_loop(job)
             return
         while True:
             await self._pass(job, stoppable=True)
             if await self._wait(job.interval_seconds):
                 return
+
+    async def _woken_loop(self, job: Job) -> None:
+        """The loop of a wakeable job: a wake before a pass begins is that pass, one during it is the next."""
+        woken = asyncio.Event()
+        mine = (asyncio.get_running_loop(), woken)
+        with _LOOPS_LOCK:
+            _LOOPS[job.name] = mine
+        try:
+            while True:
+                woken.clear()
+                await self._pass(job, stoppable=True)
+                if await self._wait_or_woken(job.interval_seconds, woken):
+                    return
+        finally:
+            with _LOOPS_LOCK:
+                if _LOOPS.get(job.name) is mine:
+                    del _LOOPS[job.name]
 
     async def prepare(self) -> None:
         """Run every `at_start` job once, before the process serves requests; a failed one stops the start. Its threads
