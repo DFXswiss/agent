@@ -226,8 +226,7 @@ def avoided(connection: Connection, session_id: UUID | str) -> str | None:
 AVOIDED_CHILD_SQL = (
     "SELECT f.device_id::text FROM hub.session s JOIN hub.session f"
     " ON (f.id = s.retry_of OR f.retry_of = s.retry_of) AND f.id <> s.id AND f.created_at <= s.created_at"
-    " WHERE s.id = %s AND s.retry_of IS NOT NULL AND f.device_id IS NOT NULL"
-    " ORDER BY f.created_at DESC, f.id DESC LIMIT 1"
+    " WHERE s.id = %s AND s.retry_of IS NOT NULL AND f.device_id IS NOT NULL ORDER BY f.created_at DESC, f.id DESC LIMIT 1"
 )
 """The device of the newest earlier child in the chain of the attempt `s` (`agent_hub.sessions.child_retry`)."""
 

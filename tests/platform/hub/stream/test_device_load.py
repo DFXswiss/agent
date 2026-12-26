@@ -146,8 +146,27 @@ def test_the_counters_of_a_runner_before_the_change_are_accepted_and_dropped(
     # still connected: the next heartbeat is taken as well
     client.heartbeat({**old, "vm_slots_free": 0})
     assert wait_for(lambda: current(hub, scene.device.id)[2] == {**kept, "vm_slots_free": 0})
-    assert sorted(DROPPED_CAPACITY_KEYS) == ["cpu_load_max_pct", "cpu_load_pct"]
+    assert sorted(DROPPED_CAPACITY_KEYS) == [
+        "cpu_load_max_pct",
+        "cpu_load_pct",
+        "disk_container_expected_mib",
+        "disk_work_expected_mib",
+    ]
     assert not DROPPED_CAPACITY_KEYS & OPTIONAL_CAPACITY_KEYS
+
+
+def test_a_runner_that_sends_the_expected_disk_figures_stays_connected(
+    scene: Scene, hub: HubHarness, live: LiveHub
+) -> None:
+    """The runner of 2026-12-26 sends `disk_container_expected_mib` and `disk_work_expected_mib`
+    (contracts/changes/DISK-FREE.md): both are dropped, the other figures of the heartbeat count."""
+    client = live.device(device_key(hub.keys, scene.device, scene.org))
+    assert client.hint()["type"] == "hello"
+    kept = {**CAPACITY, "disk_container_free_mib": 500_000, "disk_container_size_mib": 900_000}
+    client.heartbeat({**kept, "disk_container_expected_mib": 16_384, "disk_work_expected_mib": 0})
+    assert wait_for(lambda: current(hub, scene.device.id)[2] == kept)
+    client.heartbeat({**kept, "vm_slots_free": 0})
+    assert wait_for(lambda: current(hub, scene.device.id)[2] == {**kept, "vm_slots_free": 0})
 
 
 def test_a_heartbeat_with_half_a_measurement_closes_the_connection(
