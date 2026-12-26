@@ -79,7 +79,8 @@
 - **Reconcile** (`reconcile`, step 55): what RUN-04's step leaves to this area for `depth` > 0 - stop a child the hub
   no longer lists (unless it was created within `FRESH_S`: the desired state may predate its start) or marks
   `stopping`, or whose workgroup is no longer assigned (`unassigned`); fail a child left in a start state without a
-  start task (`device_shutdown`) and stop its guest session; fail a child the hub lists as `requested` that this
+  start task (`device_shutdown`) and stop its guest session, unless its request still executes and takes the start up
+  again (`_take_up`, PR 3021); fail a child the hub lists as `requested` that this
   device never started and no pending request of its task can still start (`agent_start_failed`); end a child the hub
   still lists in any other state that the store does not know and no start or pending request of its task can still
   record (a wiped store: `SessionService.store_lost`, `device_shutdown` or `stopped`; the parent's ping follows from
@@ -120,7 +121,7 @@ from agent_runner.pings import note
 from agent_runner.pings.send import stable_ping_id
 from agent_runner.profiles import check as profile_check
 from agent_runner.prompts import speaker
-from agent_runner.prompts.resume import listed
+from agent_runner.prompts.resume import child_model, desired_of, listed
 from agent_runner.sessions import records
 from agent_runner.sessions.desired import Desired, desired_sessions, workgroup_cpus
 from agent_runner.sessions.env import SessionEnv
@@ -203,6 +204,8 @@ ORPHAN_REASON = "agent_start_failed"
 NO_LOCAL = frozenset({"requested", "stopped", "failed"})
 """Desired states for which a missing local child is expected (`sessions.service.NO_LOCAL`, compared by a test)."""
 NOT_CHILD = "Only child sessions of this session can be read."
+CUT_OFF = "A restart of the platform's runner cut off the start of the subagent; the platform starts it again by itself."
+"""The sentence of an attempt that could not take the start up again yet (`Subagents._take_up`)."""
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
@@ -313,6 +316,18 @@ class ChildSpec:
     """The acting user of the `subagent.request` (ADR-070): the person the child's sender line names."""
 
 
+def _spec(ctx: OperationContext) -> ChildSpec:
+    """What the `subagent.request` of `ctx` asked for."""
+    return ChildSpec(
+        operation_id=ctx.operation.id,
+        parent_id=ctx.session.id,
+        task_id=ctx.session.task_id,
+        purpose=str(ctx.params["purpose"]),
+        prompt=str(ctx.params["prompt"]),
+        actor_id=passed_on(ctx.operation),  # never the guessed writer of a typed turn (ADR-636 point 5)
+    )
+
+
 class Subagents:
     def __init__(
         self,
@@ -391,6 +406,8 @@ class Subagents:
             return await self.remote.start(ctx, placed)  # ADR-631 section 7: the hub placed it on another device
         if known is not None:
             if known.parent_id == parent.id and known.task_id == parent.task_id:
+                if ctx.resumed and known.state in INTERRUPTED and child not in self.service.tasks:
+                    await self._take_up(ctx, known)
                 return {"session_id": child}
             raise OperationFailed("upstream_error", message="The hub named another session as the child.")
         # the child's order says what it gets (`child_access` of the registration answer): no probe of this device
@@ -402,17 +419,14 @@ class Subagents:
             # no model of the registration answer is remembered, and the request names none: the model of the
             # child's entry when the device state lists it, never silently the parent's (`listed_model`)
             desired = listed_model(self.env, desired)
+        if ctx.resumed and order is None and decided is None:
+            # the daemon restarted before the start: what the registration answer named is gone with its memory, and
+            # the child's entry of the device state names it (`_named_again`)
+            desired = self._named_again(child, desired)
         if await self._in_task_vm(parent):
             # a test workgroup (ADR-112): the child lives in its parent's VM, which was made for their task alone
             desired = replace(desired, vm_dedicated=True)
-        self.specs[child] = ChildSpec(
-            operation_id=op.id,
-            parent_id=parent.id,
-            task_id=parent.task_id,
-            purpose=str(ctx.params["purpose"]),
-            prompt=str(ctx.params["prompt"]),
-            actor_id=passed_on(op),  # never the guessed writer of a typed turn (ADR-636 point 5)
-        )
+        self.specs[child] = _spec(ctx)
         # the model the child's request runs on - the hub's decision, when it named one, else the request's -, kept
         # for its resume and a start set up again (`prompts.resume.child_model`); none for a request that named none
         named = isinstance(requested, str) and bool(requested)
@@ -435,6 +449,39 @@ class Subagents:
             self.line(f"setting_model_unserved child_session_id={child} operation_id={op.id}")
             raise OperationFailed("upstream_error", message=unserved)
         return {"session_id": child}
+
+    def _named_again(self, child: str, desired: Desired) -> Desired:
+        """The child's start as the device state names it, for a start whose registration answer went with the memory
+        of the daemon before this one: with the access order of its entry. Not listed yet (the first device state after
+        the restart is still on its way): retryable, never a start without the hub's decision."""
+        entry = listed(self.env, child)
+        if entry is not None:
+            with contextlib.suppress(ValueError):
+                for found in desired_sessions({"sessions": [entry]}):
+                    if (found.task_id, found.org_id, found.wg_id) == (desired.task_id, desired.org_id, desired.wg_id):
+                        return found
+        raise OperationFailed("upstream_error", retryable=True, message=CUT_OFF)
+
+    async def _take_up(self, ctx: OperationContext, known: LocalSession) -> None:
+        """Go on with the child's start a restart of the daemon cut off (`Starter.take_up`, PR 3021): with the same
+        request, and the access and model of its entry of the device state or, while remembered, of its registration."""
+        child = known.id
+        desired = desired_of(self.env, known)
+        if orders.remembered(self.env.context, child) is None:
+            desired = self._named_again(child, desired)
+        desired = await child_model(self.env, desired)
+        if await self._in_task_vm(ctx.session):
+            desired = replace(desired, vm_dedicated=True)
+        self.specs[child] = _spec(ctx)
+        try:
+            if not self.service.schedule(child, self.service.starter.take_up(known, desired)):
+                raise OperationFailed("upstream_error", retryable=True, message=CUT_OFF)
+            with contextlib.suppress(Exception):
+                await asyncio.shield(self.service.tasks[child])
+        finally:
+            await self.forget_started(child)
+        self.line(f"taken_up child_session_id={child} operation_id={ctx.operation.id}")
+        self.wake()
 
     async def forget_started(self, child: str) -> None:
         """Drop the request of `child` once its start ended, unless its agent is still starting (`agent_starting`): the
@@ -973,6 +1020,7 @@ class Subagents:
             local = [session for session in await records.listed(conn) if session.depth > 0]
             known = await records.known_ids(conn, list(wanted))
             busy = await store.busy_tasks(conn)
+            starting = await store.starting_children(conn)
             recorded = await records.known_ids(conn, list(self.specs))
         local_ids = {session.id for session in local}
         self._forget_ended(recorded, {session.id: session.state for session in local})
@@ -1002,7 +1050,7 @@ class Subagents:
                     self.service.schedule_stop(session.id)
             elif (session.org_id, session.wg_id) not in assigned:
                 self.service.schedule_stop(session.id, "unassigned")
-            elif session.state in INTERRUPTED:
+            elif session.state in INTERRUPTED and session.id not in starting:
                 await self._interrupted(session)
         await self.remote.reconcile(self.env.desired)
 

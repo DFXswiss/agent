@@ -16,7 +16,7 @@ import pytest
 
 from agent_runner.github import pulls
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
-from agent_runner.operations import contentfree, records
+from agent_runner.operations import contentfree, drain, records
 from agent_runner.operations import pipeline as pipeline_module
 from agent_runner.operations.extensions import (
     CheckFailed,
@@ -938,6 +938,62 @@ def test_an_operation_interrupted_while_executing_fails_timeout_and_is_never_run
         assert (op.state, op.error_code, op.retryable) == ("failed", "timeout", True)
         assert runs == []
         assert [b["state"] for k, b in await kit_.outbox() if k == "operation_transition"] == ["failed"]
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("op_type", sorted(drain.RESUMABLE))
+def test_a_resumable_operation_found_executing_is_taken_up_again(rig: Rig, op_type: str) -> None:
+    """PR 3021: the work of these types outlives the daemon, so an update of the runner never ends them `timeout`. The
+    executor runs again with `resumed` on the attempt it was in; the hub, which has it `executing`, is not told so a
+    second time."""
+
+    async def body(env: Any) -> None:
+        kit_, _ = await comment_kit(env)
+        calls: list[OperationContext] = []
+
+        async def take_up(ctx: OperationContext) -> dict[str, Any]:
+            calls.append(ctx)
+            return {}
+
+        kit_.pipeline.executors = {op_type: take_up}
+        sid = await kit_.session()
+        op_id = await kit_.request(sid, "task.set_title", {"title": "x"})
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.operation SET state = 'executing', attempt = 2, type = %s WHERE id = %s",
+                (op_type, op_id),
+            )
+        await kit_.pipeline.process(op_id)
+        op = await kit_.op(op_id)
+        assert (op.state, op.error_code, op.attempt) == ("succeeded", None, 2)
+        assert [(ctx.resumed, ctx.attempt, ctx.last) for ctx in calls] == [(True, 2, False)]
+        assert [b["state"] for k, b in await kit_.outbox() if k == "operation_transition"] == ["succeeded"]
+
+    run(rig, body)
+
+
+def test_a_resumed_operation_keeps_the_bound_of_its_attempts(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        kit_, _ = await comment_kit(env)
+        lasts: list[bool] = []
+
+        async def lost(ctx: OperationContext) -> dict[str, Any]:
+            lasts.append(ctx.last)
+            raise OperationFailed("upstream_error", retryable=True, message="The run was lost.")
+
+        kit_.pipeline.executors = {"test.run": lost}
+        sid = await kit_.session()
+        op_id = await kit_.request(sid, "task.set_title", {"title": "x"})
+        async with env.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE runner.operation SET state = 'executing', attempt = 3, type = 'test.run' WHERE id = %s",
+                (op_id,),
+            )
+        await kit_.pipeline.process(op_id)
+        op = await kit_.op(op_id)
+        assert (op.state, op.error_code, op.attempt) == ("failed", "upstream_error", 4)
+        assert lasts == [False, True]
 
     run(rig, body)
 
