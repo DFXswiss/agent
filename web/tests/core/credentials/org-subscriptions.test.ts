@@ -120,6 +120,17 @@ describe("an organization's subscriptions in an admin's browser", () => {
     await expect(loadOrgSubscriptions(t.context, t.org)).rejects.toMatchObject({ code: 'unavailable' });
   });
 
+  it('counts the signature checks the hub has not made yet, none from an older or malformed answer', async () => {
+    const { t, answer } = await orgWorld();
+    const counted = async (unchecked: unknown) => {
+      t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({ ...answer, unchecked }));
+      return (await loadOrgSubscriptions(t.context, t.org)).unchecked;
+    };
+    expect(await counted({ count: 2, subscriptions: [A, B] })).toBe(2);
+    expect(await counted({ count: 0, subscriptions: [] })).toBe(0);
+    for (const other of [undefined, null, 'none', {}, { count: 'two' }]) expect(await counted(other)).toBe(0);
+  });
+
   it("takes only the organization's wraps to the user that verify, newest epoch first", async () => {
     const { t } = await orgWorld();
     const own = t.hub.wraps.at(-1)!;

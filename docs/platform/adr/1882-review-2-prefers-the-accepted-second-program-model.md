@@ -12,6 +12,7 @@ Amended a second time on 2026-12-23 by the owner's decision on a missing model (
 Amended on 2026-12-23 on production logs (section "Amendment of 2026-12-23: production logs are no reason"): with [ADR-775](775-production-logs-through-the-hub.md) section 3 as amended that day, a task that has read production logs gets the reviewer of the second program like any task; the fallback reason `logs_read` is no longer decided.
 Amended on 2026-12-24 by the owner's order on several subscriptions of the second program (section "Amendment of 2026-12-24: several subscriptions of the second program per organization"): an organization may hold several of them, treated like its first-program subscriptions; so far the store admits them, the hub chooses among them and its routes manage them by ID.
 Amended on 2026-12-25 on the owner's order to manage them completely (section "Built: the transfer, the commands and the web"): the transfer, the commands of the agent tool and the web handle an organization's subscriptions of both programs alike.
+Amended on 2026-12-26 (section "Built: a limit per program" point 7): the organization's list makes no signature check in its request; a record whose check is not made yet is named as such, and the hub makes the check right after the answer.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
 builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3 (as amended on 2026-12-23: the second program's family is a permitted provider family).
@@ -659,10 +660,24 @@ The owner decision of 2026-12-24 in point 1 of "Design"; it had to be built befo
    The hub keeps the result of each signature check in its process, by a digest of the exact stored bytes and the key (`verdict._signed_epoch`), and a write keeps the check it made (`verdict.keep`).
    A restart loses them; until now the job `subscriptions.warm_signatures` made them again right after the hub had begun to serve, so the first list of a full organization checked 400 signatures itself (up to 125.7 ms).
    Now the hub waits for that job before it serves its first request (`at_start`), for both programs and for the uploaded records of an open rotation.
-   A failure in it is logged and never stops the start; a verdict that finds no kept check still makes it, so no record counts as verified without one.
+   A failure in it is logged and never stops the start; a verdict that finds no kept check still makes it, so no record counts as verified without one; the list alone leaves it to point 7.
+7. **The list makes no signature check in its request.**
+   A kept check can still be missing: for a record beyond the 8,192 kept ones, after an author's signing key changed, and after a pass of `subscriptions.warm_signatures` that failed.
+   - `GET /v1/orgs/{org}/subscriptions`, plain and with `records=sealed`, asks for the verdicts without making a check (`verdict.verdicts` with `check` off, `summary.org_asking`).
+     A record without a kept check gets a third answer, `unchecked`: neither verified nor refused.
+     The list names those records in `unchecked {count,subscriptions}` and never in `owner_requests`, so nothing unchecked counts as verified and nothing is left out in silence.
+   - Right after the answer one background thread of the hub makes these checks (`agent_hub.subscriptions.checks`, `verdict.check`): 20 records per transaction with a pause of 20 ms between two, one hand-over per organization at a time.
+     The next read finds them kept.
+     A check that failed is logged (`subscriptions.check_signatures`), its record stays named, and the read that names it hands it over again.
+   - Only the list asks without a check.
+     The tile "Needs a decision", the figures of "My subscriptions", the choice of a session's subscription and the health count make a missing check themselves, as before, and never meet `unchecked`; a renewal, a transfer and a rotation check the signature of every record they write.
+   - The admin's web page says how many checks are open and offers to read again; `subscriptions org` names the subscriptions in `unchecked` while there are any.
+     Both open every record themselves with the organization's key and check its signature, whatever the hub says.
+   - Not chosen: more kept checks (a changed key still leaves none), stored results (a new statement of trust in the database, see "Decisions of the orchestrator"), and a part of the checks in the request (the request would still make some).
+     A job that polls would only be later than the thread right after the answer, and the worker of the notifications would hold those up behind up to 401 checks.
 
 The condition for the switch is point 2 of "Built: the records are managed by ID" above, and a second one: the list must check no signature in the request any more in the two cases that "The checks are made before the first request, not stored" below names.
-So the switch goes on in no staging or production environment before a change of its own does that.
+Point 7 does that; the switch goes on in no staging or production environment before point 7 is in `develop`.
 Test run tr-08a29fa158fa (2026-12-24, commit dac6882a) measured points 5 and 6 with 422 records, three times: the end of a rotation at most 20.1 ms, the list at most 56.1 ms, its first call right after a restart included ([M73](../hub-call-inventory/M73.md)).
 Test run tr-097b6594947e (2026-12-25, commit 05893774) measured them three times also at the largest size, 4 MiB of ciphertext: a part at most 33.2 ms, the end 43.7 ms with its longest statement at 32.9 ms, and the list at most 59.5 ms.
 
@@ -718,11 +733,11 @@ The session that runs this task took these decisions under the owner's order; th
   A stored result would be a new statement of trust in the database, with its own rules for every change of a record or a key.
   The results the hub keeps already are bound to the exact bytes and the key, no request of a client writes one, and the hub runs as one process, so making them before it serves closes the window without a new store.
   The start takes longer by the checks: 0.12 to 0.24 s per 1,000 records as measured in [V7](../hub-call-inventory/V7.md), for at most 8,192 records.
-  Two cases still check in the request, as before: records beyond those 8,192, and the first read after an author's signing key changed.
-  With both programs full that is up to 400 checks in one list, which took up to 125.7 ms.
-  Taking them out needs an answer for a record whose check is not made yet, in the contract and in every client that shows a verdict, and a job that makes the check at once; a higher number of kept checks alone would not cover the changed key.
+  Two cases find no kept check: records beyond those 8,192, and the first read after an author's signing key changed.
+  With both programs full that was up to 400 checks in one list, which took up to 125.7 ms.
+  Taking them out of the request needs an answer for a record whose check is not made yet, in the contract and in every client that shows a verdict, and work that makes the check at once; a higher number of kept checks alone would not cover the changed key.
   With the checks kept, the list of 422 records took at most 41.9 ms and with `records=sealed` 59.5 ms (the slowest of test runs tr-08a29fa158fa and tr-097b6594947e), so the ordinary list keeps to 100 ms up to the limits in force.
-  The two cases are the follow-up "the list answers without a signature check in the request": a change of its own and a condition for the switch `org_program_subscriptions` in staging and production ("Built: a limit per program").
+  The two cases are the follow-up "the list answers without a signature check in the request", a condition for the switch `org_program_subscriptions` in staging and production; point 7 of "Built: a limit per program" is that change.
 - **An upload is bounded in bytes; its copy stays in the request that switches the key.**
   The choice of the orchestrator's developer for point 5 of "Built: a limit per program".
   Copying the records after the switch would leave the organization between two keys, with records its members cannot open; that all records switch at once is the rule of the rotation since [ADR-1892](1892-subscriptions-owned-by-an-organization.md).

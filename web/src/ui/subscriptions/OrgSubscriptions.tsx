@@ -6,7 +6,8 @@
 // actions: "Log in now" (the login of KOR-69 on a device of the organization's key, automatic with its own mailbox, so
 // the provider's check for humans is shown here and the admin's click goes to the device, `SubscriptionLogin` with
 // `org`) and "Own mailbox" (set, replace, remove and check it, `SubscriptionMailbox` with `org`). A key that waits for
-// its rotation says so with the command that rotates it; the logins go on meanwhile. Nobody but an active admin sees
+// its rotation says so with the command that rotates it; the logins go on meanwhile. While the hub has not checked the
+// signature of some records yet (`unchecked`), the section says how many and offers to read again. Nobody but an active admin sees
 // anything of it. The admin's writes of the members' addresses (`syncOrgAddresses`) are counted per kind with the step
 // above the rows (`AddressOutcomes`), and each record whose address was not stored says why on its own row
 // (`AddressNote`): a waiting one on its row, any other one on a row of its own after the waiting ones, titled by the
@@ -336,7 +337,8 @@ function OrgSection({
     ...asking,
     ...[...notes.keys()].filter((id) => !named.has(id)).map((id) => addressRow(org, id, state.opened.get(id))),
   ];
-  if (waiting.length === 0 && !state.found.rotationDue) return null;
+  const { unchecked } = state.found;
+  if (waiting.length === 0 && !state.found.rotationDue && unchecked === 0) return null;
   const shown = waiting.slice(0, limit);
   const entry = (row: OrgSubscriptionRow): Entry => ({
     row,
@@ -368,6 +370,14 @@ function OrgSection({
             resetMs={COPIED_MS}
             testId="orgsubs.rotation.copy"
           />
+        </div>
+      )}
+      {unchecked > 0 && (
+        <div className="flex flex-wrap items-center gap-2 px-4 text-sm text-gray-700" data-testid="orgsubs.unchecked">
+          <span>{t('subscription-login.org.checks-open', { count: formatNumber(unchecked, locale) })}</span>
+          <button type="button" className={BUTTON} onClick={onChanged} data-testid="orgsubs.unchecked.read">
+            {t('subscription-login.org.read-again')}
+          </button>
         </div>
       )}
       <AddressOutcomes outcomes={state.addresses} testId="orgsubs.addresses" />
