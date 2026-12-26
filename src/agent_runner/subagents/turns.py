@@ -201,7 +201,8 @@ class Turns:
         child_id, prompt = str(ctx.params["session_id"]), str(ctx.params["prompt"])
         async with store_session(self.env.db) as conn:
             # the hub's newest attempt of a child a device refused for capacity (`retries`)
-            placed = await remote.get(conn, await retries.current(conn, child_id))
+            child_id = await retries.current(conn, child_id)
+            placed = await remote.get(conn, child_id)
             if placed is None:
                 own_child(await records.get(conn, child_id), parent)
                 await instructions.add(
@@ -307,12 +308,17 @@ class Turns:
         """The executor of `subagent.stop`: `{session_id, state}` with the child's state after the stop."""
         child_id = str(ctx.params["session_id"])
         async with store_session(self.env.db) as conn:
-            newest = await retries.current(conn, child_id)  # the hub's newest attempt of a refused child (`retries`)
-            child = None if newest != child_id else await records.get(conn, child_id)
-            placed = None if child is not None else await remote.get(conn, newest)
+            child_id = await retries.current(conn, child_id)  # the hub's newest attempt of a refused child (`retries`)
+            placed = await remote.get(conn, child_id)
         if placed is not None:
             stopped: dict[str, Any] = await self.c.remote.stop(ctx, placed)  # ADR-631 section 7: by the hub
             return stopped
+        return await self.stop_here(ctx, child_id)
+
+    async def stop_here(self, ctx: OperationContext, child_id: str) -> dict[str, Any]:
+        """`stop` of a child on this device (also from `remote.Remote.stop`: one the hub placed here meanwhile)."""
+        async with store_session(self.env.db) as conn:
+            child = await records.get(conn, child_id)
         if child is not None and child.state in FINAL and child.parent_id == ctx.session.id:
             return {"session_id": child_id, "state": child.state}
         own_child(child, ctx.session)

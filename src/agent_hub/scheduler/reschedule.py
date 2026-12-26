@@ -3,7 +3,8 @@ workgroup connects or reports capacity"; ADR-075).
 
 A waiting session is a session in state `requested` without a device whose task is not closed and whose `not_before`
 (an attempt held back after repeated refusals, ADR-075 section 7) has passed. `reschedule(context, wg_ids)` loads the
-scheduler's inputs for each waiting session, oldest first across workgroups, with the
+scheduler's inputs for each waiting session, by the urgency of its task first and then the oldest first (`ORDER`,
+ADR-2928) across workgroups, with the
 task's chosen device and VM (`hub.task.placement_*`), booking every placement on the chosen candidate (a pending
 session there; a new VM it needs takes a slot), so a device that comes back with one free slot
 does not get every waiting session - that is room. The order balances the occupancy (ADR-1452): each session's
@@ -13,15 +14,18 @@ of landing on the one with the lowest score: with a device the session is placed
 `starting`);
 without one the task keeps waiting and gets the current reason; a session whose reason did not change is left
 untouched. A waiting child attempt after a refusal for capacity (`agent_hub.sessions.child_retry`) goes only to a
-device the filter of its creation lets through (`child_retry.fitting`: announced `subagent.retry`, not its parent's
-device, room for a child, the subagent setting, and for a review child of its own program (ADR-1882) the program's
-runtime); without one it waits on and its task is left as it is. So does a first child that waits since its
-registration (rule E-92, `agent_hub.operations.placement.Waits`, only while the switch `child_anywhere` is on; its
-device needs `capacity.move` instead of `subagent.retry`) - and once its `subagent.request` ended, no device will start
-it, so the hub ends it `stopped` (`child_retry.Waiting.orphaned`), which also releases its parent's task, whether the
-switch is on or off. Whether that request lives is read only after the global audit lock (held to the commit), which
-every writer of an operation's state takes before it changes one (`agent_hub.outbox.handlers_operation`,
-`agent_hub.operations.jobs`): no expiry or transition falls between the read and the placement or stop it decides.
+device the filter of its creation lets through (`child_retry.fitting`: announced `subagent.retry`, its parent's device
+with `subagent.beside`, room for a child, the subagent setting, and for a review child of its own program (ADR-1882)
+the program's runtime); without one it waits on and its task is left as it is. The child itself names why it waits
+(`child_retry.keep_reason`): the reason of the pass that judged it last, and none once a pass had to leave it unjudged
+for a lock another transaction holds (`_unjudged`) - being put off is not want of capacity. So does a
+first child that waits since its registration (rule E-92, `agent_hub.operations.placement.Waits`, only while the
+switch `child_anywhere` is on; its device needs `capacity.move` instead of `subagent.retry`) - and once its
+`subagent.request` ended, no device will start it, so the hub ends it `stopped` (`child_retry.Waiting.orphaned`),
+which also releases its parent's task, whether the switch is on or off. Whether that request lives is read only after
+the global audit lock (held to the commit), which every writer of an operation's state takes before it changes one
+(`agent_hub.outbox.handlers_operation`, `agent_hub.operations.jobs`): no expiry or transition falls between the read
+and the placement or stop it decides.
 These paths hold the task and session rows when they need that lock, and a registration takes the lock before the
 task row (`agent_hub.operations.register.register`): waiting for it there could close a circle with a registration of
 the same task. So they only try it (`audit.chain.try_audit_lock`, ADR-1191: no wait for a lock another transaction
@@ -74,7 +78,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, cast
@@ -93,6 +97,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import place
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task, try_lock_task
 from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_session, record, try_lock_session
+from agent_hub.urgency.rule import URGENCIES
 
 LOG = logging.getLogger("agent_hub.scheduler")
 _WAITING_FROM = (
@@ -116,6 +121,16 @@ FIRST = ", s.parent_session_id IS NOT NULL AND s.retry_of IS NULL"
 """The column `reschedule` reads while the switch `child_anywhere` is on: whether a waiting session is a first child
 that waits since its registration, whose task and session rows its pass only tries (`_turn` with `tried`, Review 2 of
 #2046 at 76f27565, finding 3); a main session and an attempt after a refusal are placed with the waits of `develop`."""
+
+ORDER = (
+    " ORDER BY CASE t.urgency"
+    + "".join(f" WHEN '{name}' THEN {place}" for place, name in enumerate(reversed(URGENCIES)))
+    + " END, s.created_at, s.id"
+)
+"""The order in which `reschedule` places the waiting sessions (ADR-2928): the most urgent task first
+(`hub.task.urgency`, `agent_hub.urgency.rule.URGENCIES`), then the oldest session. It sorts the waiting sessions the
+statement read anyway - through the partial index `session_waiting_ordinary` or `session_waiting_first`, each task by
+its primary key - and reads no further row, so it needs no index of its own (ADR-1191)."""
 
 
 def wgs_sql(where: str) -> str:
@@ -171,7 +186,8 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
             + first
             + _WAITING_FROM
             + restriction
-            + " AND s.wg_id = ANY(%s::uuid[]) ORDER BY s.created_at, s.id",
+            + " AND s.wg_id = ANY(%s::uuid[])"
+            + ORDER,
             (context.clock(), groups),
         ).fetchall()
     online_seconds = context.config.device_online_seconds
@@ -183,11 +199,33 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
             placed += _turn(context, task_id, session_id, act, tried=tried, queued=anywhere and bool(of_parent))
         except AuditHeld:
             LOG.info("reschedule.held session=%s", session_id)  # rolled back, left for a later pass
+            _unjudged(context, session_id)
         except psycopg.errors.LockNotAvailable:
             # a first child whose task or session row another transaction holds: rolled back, never waited for, left
             # for a later pass; the sessions behind it are placed in this one
             LOG.info("reschedule.child_held session=%s", session_id)
+            _unjudged(context, session_id)
     return placed
+
+
+JUDGED_FOR = timedelta(minutes=1)
+"""How long the reason a waiting child was judged with stays named while passes leave it unjudged (`_unjudged`): the
+job judges every 15 s, so an older one is no longer known to be true."""
+_JUDGED: dict[UUID, datetime] = {}
+"""Per waiting child the time this process judged it last (`_one`); entries older than `JUDGED_FOR` go with the next."""
+
+
+def _unjudged(context: Any, session_id: UUID) -> None:
+    """A pass left the waiting child for a lock another transaction holds: it keeps the reason of its last judgment for
+    `JUDGED_FOR`, then names none until it is judged again (`child_retry.unjudged`), in a short transaction that waits
+    for no lock. A main session's pass waits for its locks, so its task keeps the reason of its last judgment."""
+    judged = _JUDGED.get(session_id)
+    if judged is not None and context.clock() - judged < JUDGED_FOR:
+        return
+    effects = Effects()
+    with transaction(context.pool) as connection:
+        child_retry.unjudged(connection, session_id, effects)
+    effects.flush()
 
 
 def _position(context: Any) -> tuple[datetime, UUID]:
@@ -362,24 +400,17 @@ def _one(
     ID, its workgroup and, for a child while the switch `child_anywhere` is on, what `child_retry.waiting` read of it;
     1 when it got a device."""
     session_id, wg, waiting_child = waiting
-    task_id = task.id
     # ADR-1452: the occupancy of now, after the placement lock (the task and session rows are held; for a child with the
     # switch on `_waiting` took it already, so this waits for nothing; else the wait of `develop`)
     occupancy.lock(connection)
     # the disk reservations are read once, after the lock (`load.refreshed`): the read of `candidates` was always
     # replaced unread (V7 of the hub call inventory, as `load.decide`)
-    found = load.candidates(connection, wg, now, online_seconds, reserved_now=False)
-    owned = load.with_owner(connection, load.refreshed(connection, found), task.owner_id)
-    # a canary task goes only to the device its rollout named (ADR-1821 section 13, `load.held`)
-    owned = load.held(connection, owned, task_id, now, online_seconds)
-    # only the devices that run the task's program (ADR-1027, `load.with_runtime`)
-    runtime = load.runtime_of(connection, task_id)
-    running = load.with_runtime(connection, owned, runtime)
-    # a task whose model is chosen goes only to a device that runs it (ADR-641 section 2)
-    running = load.with_model(connection, running, load.task_model(connection, task_id))
-    # a child's attempt after a refusal for capacity, or a first child that waits since its registration: never on its
-    # parent's device, only on a device that runs its own program when it has one (a review child of ADR-1882 on a
-    # first-program task, whose task's runtime above names none), and only a placement
+    found = load.refreshed(connection, load.candidates(connection, wg, now, online_seconds, reserved_now=False))
+    able = _able(connection, task, found, now, online_seconds)
+    running = able.running
+    # a child's attempt after a refusal for capacity, or a first child that waits since its registration: only on a
+    # device that takes one placed later and runs its own program when it has one (a review child of ADR-1882 on a
+    # first-program task, whose task's runtime names none), and only a placement
     # (`agent_hub.sessions.child_retry`); waiting changes nothing of its task. Task 01a29cae: both choices below go only
     # where the session can open a subscription it may run on, while a device can (`load.choose_reaching`)
     child: list[Candidate] | None
@@ -391,43 +422,23 @@ def _one(
         child = child_retry.candidates(connection, session_id, running, now)  # an attempt, as before the switch
     decision: Decision
     if child is not None:
-        decision = (
-            load.choose_reaching(
-                connection,
-                child,
-                wg,
-                task.owner_id,
-                task=task_id,
-                now=now,
-                avoid=health.avoided_child(connection, session_id),
-            )
-            if child
-            else load.without_device(connection, wg)
-        )
+        parent = None if waiting_child is None else waiting_child.parent_device  # read under the lock (`waiting`)
+        if child:
+            avoid = health.avoided_child(connection, session_id)
+            decision = load.choose_reaching(connection, child, wg, task.owner_id, task=task.id, now=now, avoid=avoid)
+        else:
+            # an attempt while the switch is off is read here, a statement by primary keys
+            read = waiting_child or cast(child_retry.Waiting, child_retry.waiting(connection, session_id))
+            decision = NoPlacement(child_retry.unplaced(connection, wg, read, running, now))
         if isinstance(decision, Placement):
-            parent = None if waiting_child is None else waiting_child.parent_device  # read under the lock (`waiting`)
             device = UUID(decision.device_id)
             child_retry.place(connection, task, session_id, device, parent=parent, now=now, effects=effects)
             return 1
-        _log_waiting(session_id, decision, now)
+        _judged(connection, task, session_id, decision, now, parent=parent, effects=effects)
         return 0
-    # ADR-940 section 5: a monitor's session only where its check's key epochs are held, as `load.decide` judges a new
-    # main session (ADR-2431: the sessions a request leaves for this worker keep its rule)
-    keyed = load.with_monitor_keys(connection, running, wg, task_id)
-    pin = load.preference(connection, task_id, load.task_pin(connection, task_id), task.owner_id, now)
-    # without a chosen device the device of the workgroup's booked Mac, as `load.decide` prefers it (ADR-1106)
-    pick, preferred = load.pinned(keyed, load.mac_preference(connection, wg, pin, now))
     # the platform's attempt after a failed start, or after a resume the watchdog ended, avoids the device it failed on
     # (rule E-78 point 6, `health.avoided`)
-    avoid = health.avoided(connection, session_id)
-    if owned and not running:
-        decision = load.no_runtime(cast(str, runtime))
-    elif pick:
-        decision = load.choose_reaching(
-            connection, pick, wg, task.owner_id, task=task_id, now=now, preferred=preferred, avoid=avoid
-        )
-    else:
-        decision = load.without_device(connection, wg)
+    decision = _main(connection, task, wg, able, now, avoid=health.avoided(connection, session_id))
     if isinstance(decision, NoPlacement) and decision.reason == task.state_reason:
         # the task waits for this reason already (a follow-up to a task whose former session never got a device): the
         # follow-up's new session still tells its author, once per prompt (`_told_waiting`)
@@ -438,6 +449,72 @@ def _one(
     if isinstance(decision, NoPlacement):
         _told_waiting(connection, session_id, decision, now, effects)
     return 1 if isinstance(decision, Placement) else 0
+
+
+@dataclass(frozen=True)
+class _Able:
+    """The candidates of a task's session (`_able`)."""
+
+    owned: bool
+    """The workgroup has a candidate the task may go to, whatever program it runs."""
+    running: list[Candidate]
+    runtime: str | None
+
+
+def _able(connection: Any, task: TaskRow, found: list[Candidate], now: datetime, online_seconds: int) -> _Able:
+    """The candidates of `found` for a session of the task, judged for its owner, its program and its model."""
+    owned = load.with_owner(connection, found, task.owner_id)
+    # a canary task goes only to the device its rollout named (ADR-1821 section 13, `load.held`)
+    owned = load.held(connection, owned, task.id, now, online_seconds)
+    # only the devices that run the task's program (ADR-1027, `load.with_runtime`)
+    runtime = load.runtime_of(connection, task.id)
+    running = load.with_runtime(connection, owned, runtime)
+    # a task whose model is chosen goes only to a device that runs it (ADR-641 section 2)
+    return _Able(bool(owned), load.with_model(connection, running, load.task_model(connection, task.id)), runtime)
+
+
+def _main(connection: Any, task: TaskRow, wg: UUID, able: _Able, now: datetime, *, avoid: str | None) -> Decision:
+    """The decision for a main session of the task among its candidates (module docstring)."""
+    # ADR-940 section 5: a monitor's session only where its check's key epochs are held, as `load.decide` judges a new
+    # main session (ADR-2431: the sessions a request leaves for this worker keep its rule)
+    keyed = load.with_monitor_keys(connection, able.running, wg, task.id)
+    pin = load.preference(connection, task.id, load.task_pin(connection, task.id), task.owner_id, now)
+    # without a chosen device the device of the workgroup's booked Mac, as `load.decide` prefers it (ADR-1106)
+    pick, preferred = load.pinned(keyed, load.mac_preference(connection, wg, pin, now))
+    if able.owned and not able.running:
+        return load.no_runtime(cast(str, able.runtime))
+    if not pick:
+        return load.without_device(connection, wg)
+    return load.choose_reaching(
+        connection, pick, wg, task.owner_id, task=task.id, now=now, preferred=preferred, avoid=avoid
+    )
+
+
+def elsewhere(connection: Any, task: TaskRow, device: UUID, now: datetime, online_seconds: int) -> bool:
+    """Whether a main session of the task that got no VM on `device` would be placed on another device now
+    (`agent_hub.failover.watchdog`): the decision of its next attempt (`_main` with the device avoided), over candidates
+    read without the placement lock, so it only says whether ending the start is worth it."""
+    able = _able(connection, task, load.candidates(connection, task.wg_id, now, online_seconds), now, online_seconds)
+    decision = _main(connection, task, task.wg_id, able, now, avoid=str(device))
+    return isinstance(decision, Placement) and decision.device_id != str(device)
+
+
+def _judged(
+    connection: Any,
+    task: TaskRow,
+    session_id: UUID,
+    decision: NoPlacement,
+    now: datetime,
+    *,
+    parent: str | None,
+    effects: Effects,
+) -> None:
+    """A waiting child judged and left waiting: it names the reason of this judgment (`child_retry.keep_reason`)."""
+    child_retry.keep_reason(connection, session_id, decision.reason, org_id=task.org_id, parent=parent, effects=effects)
+    for old in [key for key, at in list(_JUDGED.items()) if now - at >= JUDGED_FOR]:
+        _JUDGED.pop(old, None)
+    _JUDGED[session_id] = now
+    _log_waiting(session_id, decision, now)
 
 
 LOG_EVERY = timedelta(minutes=5)

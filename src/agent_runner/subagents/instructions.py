@@ -102,6 +102,14 @@ async def add(
     )
 
 
+async def starts_on(conn: AsyncConnection[Any], operation_id: str, model: str) -> None:
+    """The model a child the hub placed beside its parent starts on (`remote.Remote._start`): its request was recorded
+    before the hub placed it, without a model (`requested_model`)."""
+    await conn.execute(
+        "UPDATE runner.subagent_instruction SET requested_model = %s WHERE operation_id = %s", (model, operation_id)
+    )
+
+
 async def requested_model(conn: AsyncConnection[Any], child_id: str) -> str | None:
     """The model the child of a `subagent.request` that named a `model_id` runs on, None for a request that named
     none: the `requested_model` kept with its first instruction, whether or not an operation row of the request is

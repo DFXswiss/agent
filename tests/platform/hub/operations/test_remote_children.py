@@ -64,6 +64,7 @@ def _capacity(ops: Ops, device: Actor, *, children: float, low: bool = False) ->
         **CAPACITY,
         "vm_memory_budget_mib": LOW_BUDGET if low else BUDGET,
         "memory_free_mib": int(children * placement.CHILD_MIB),
+        "memory_measured_free_mib": int(children * placement.CHILD_MIB),
     }
     ops.desk.set_capacity(device, capacity)
 
@@ -151,7 +152,9 @@ def _strained(ops: Ops, device: Actor, *, queued: int, children: float = 3) -> N
             **CAPACITY,
             "vm_memory_budget_mib": BUDGET,
             "memory_free_mib": int(children * placement.CHILD_MIB),
+            "memory_measured_free_mib": int(children * placement.CHILD_MIB),
             "vms_queued": queued,
+            "memory_queued_mib": queued * 512,
         },
     )
 
@@ -845,7 +848,7 @@ def test_short_and_room_are_the_terms_of_the_capacity_warning(ops: Ops) -> None:
     device never has room. The load score is part of neither: it decides who is eligible and the order
     (`agent_hub.capacity.room.eligible`)."""
     budget = {**CAPACITY, "vm_memory_budget_mib": BUDGET}
-    fits = {**budget, "memory_free_mib": 2 * placement.CHILD_MIB, "memory_measured_free_mib": BUDGET}
+    fits = {**budget, "memory_free_mib": 2 * placement.CHILD_MIB, "memory_measured_free_mib": 2 * placement.CHILD_MIB}
     warned = {**budget, "memory_free_mib": 1024, "memory_measured_free_mib": 1024}
     other = ops.scene.other_device
     now = ops.hub.clock()
@@ -869,7 +872,7 @@ def test_short_and_room_are_the_terms_of_the_capacity_warning(ops: Ops) -> None:
     with ops.hub.pool.connection() as connection:
         assert placement.room(connection, candidate(fits), now) is True
         assert placement.room(connection, candidate(warned), now) is False
-        tight = {**fits, "memory_free_mib": placement.CHILD_MIB - 1}
+        tight = {**fits, "memory_measured_free_mib": placement.CHILD_MIB - 1}
         assert placement.room(connection, candidate(tight), now) is False
 
 
@@ -897,9 +900,10 @@ def test_the_bookings_of_a_childs_candidates_are_read_at_once(ops: Ops, setting:
     and 300 cost the same statements, and so do one task and six that a move books there (`capacity_room.need_many`);
     the outcome and its order are those of `capacity_room.booked_mib` per candidate, and a move booked on the scene's
     other device still leaves it no room."""
-    budget = {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_measured_free_mib": BUDGET}
-    fits = Capacity.of({**budget, "memory_free_mib": 2 * placement.CHILD_MIB})
-    warned = Capacity.of({**budget, "memory_free_mib": 1024})
+    budget = {**CAPACITY, "vm_memory_budget_mib": BUDGET}
+    two = 2 * placement.CHILD_MIB
+    fits = Capacity.of({**budget, "memory_free_mib": two, "memory_measured_free_mib": two})
+    warned = Capacity.of({**budget, "memory_free_mib": 1024, "memory_measured_free_mib": 1024})
     other = ops.scene.other_device
     _moving_task, moving_session = ops.session()
     # a move booked on the other device: it leaves no room there for a child (`capacity_room.booked_mib`)
@@ -1022,7 +1026,12 @@ def test_children_spread_as_their_bookings_fill_the_devices(ops: Ops) -> None:
     ops.hub.clock.advance(1)
     ops.desk.online(
         other,
-        {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_free_mib": int(1.5 * placement.CHILD_MIB)},
+        {
+            **CAPACITY,
+            "vm_memory_budget_mib": BUDGET,
+            "memory_free_mib": int(1.5 * placement.CHILD_MIB),
+            "memory_measured_free_mib": int(1.5 * placement.CHILD_MIB),
+        },
     )
     fifth = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert _device_of(ops, fifth) == other.id
@@ -1614,7 +1623,7 @@ def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_sw
 def test_without_a_device_with_room_the_child_stays_with_its_parent_switch_off(ops: Ops) -> None:
     _task, parent = ops.session()
     _short(ops, ops.device)
-    _capacity(ops, ops.scene.other_device, children=4, low=True)  # its warning is on: no room whatever its RAM
+    _capacity(ops, ops.scene.other_device, children=0.5)  # not the RAM of one child
     answer = ops.decide(parent, SUBAGENT)[1]
     assert "child_elsewhere" not in answer
     assert _device_of(ops, answer["child_session_id"]) == ops.device.id
@@ -1848,9 +1857,9 @@ def _turns(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     turned: list[str] = []
     real = scheduler_reschedule._turn
 
-    def spied(context: Any, task_id: Any, session_id: Any, act: Any, *, tried: bool = False) -> int:
+    def spied(context: Any, task_id: Any, session_id: Any, act: Any, **waits: bool) -> int:
         turned.append(str(session_id))
-        return real(context, task_id, session_id, act, tried=tried)
+        return real(context, task_id, session_id, act, **waits)
 
     monkeypatch.setattr(scheduler_reschedule, "_turn", spied)
     return turned
@@ -2625,7 +2634,12 @@ def test_children_spread_as_their_bookings_fill_the_devices_switch_off(ops: Ops)
     ops.hub.clock.advance(1)
     ops.desk.online(
         other,
-        {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_free_mib": int(1.5 * placement.CHILD_MIB)},
+        {
+            **CAPACITY,
+            "vm_memory_budget_mib": BUDGET,
+            "memory_free_mib": int(1.5 * placement.CHILD_MIB),
+            "memory_measured_free_mib": int(1.5 * placement.CHILD_MIB),
+        },
     )
     fifth = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert _device_of(ops, fifth) == other.id

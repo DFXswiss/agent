@@ -46,8 +46,9 @@ from agent_core.record.connection import parse_connection_string
 from agent_hub.db.pool import HubPool, open_served_pool
 from agent_hub.device import rehearsal
 from agent_hub.device.state import LIVE_SQL
+from agent_hub.failover import watchdog
 from agent_hub.operations import remote
-from agent_hub.sessions import device_state
+from agent_hub.sessions import child_retry, device_state
 from tests.platform.hub import statement_budget
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
@@ -436,3 +437,34 @@ def test_the_device_state_answers_within_100_ms_for_concurrent_devices(
     assert failures == [], failures
     assert len(seen) == CLIENTS * TRIES, len(seen)
     assert max(seen) < BOUND, sorted(seen)[-10:]
+
+
+def test_the_statements_of_a_replaced_start_read_by_keys(seeded: tuple[Ops, str], hub_pool: HubPool) -> None:
+    """ADR-2928: what the watchdog reads before its locks, the reason a waiting child keeps and the children the hub
+    placed itself, each by the primary keys of the rows it names, never by a scan of the sessions, and within 100 ms on
+    every call beside the hub's whole history."""
+    ops, child = seeded
+    session = UUID(child)
+    [(task,)] = _reference(ops, "SELECT task_id FROM hub.session WHERE id = %s", session)
+    recent = [
+        str(row[0]) for row in _reference(ops, "SELECT id FROM hub.session ORDER BY created_at DESC LIMIT %s", 200)
+    ]
+    statements: dict[str, tuple[str, tuple[Any, ...]]] = {
+        "watchdog.PLACED_SQL": (watchdog.PLACED_SQL, (session,)),
+        "watchdog.TASK_SQL": (watchdog.TASK_SQL, (task,)),
+        "child_retry.UNJUDGED_SQL": (child_retry.UNJUDGED_SQL, (session,)),
+        "child_retry.KEEP_REASON_SQL": (child_retry.KEEP_REASON_SQL, ("load_unknown", session, "load_unknown")),
+        "remote.HANDED_SQL": (remote.HANDED_SQL, (recent,)),
+    }
+    figures: dict[str, list[float]] = {}
+    with hub_pool.connection() as connection:
+        for name, (sql, params) in statements.items():
+            figures[name] = _calls(lambda sql=sql, params=params: connection.execute(sql, params))  # type: ignore[misc]
+            nodes = _nodes(_analyzed(connection, sql, params)["Plan"])
+            scans = [node["Relation Name"] for node in nodes if node["Node Type"] == "Seq Scan"]
+            assert not {"session", "session_transition", "task"} & set(scans), (name, nodes)
+        figures["remote.handed"] = _calls(lambda: remote.handed(connection, recent))
+        connection.rollback()
+    slowest = {name: round(max(calls) * 1000, 1) for name, calls in figures.items()}
+    print(f"\nADR-2928: slowest call ms {slowest}")
+    assert max(max(calls) for calls in figures.values()) < BOUND, figures

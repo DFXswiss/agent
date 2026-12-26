@@ -5,6 +5,7 @@ Changed 2026-12-02 by [ADR-484](484-cloud-task-window.md): the local session of 
 Amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-72](../KONZEPT.md#e-72)): no person acts in a turn any more.
 A continuation (section 3, the Summary's last sentence) still keeps the person of the interrupted turn and whether that turn was typed, for the audit only (`credentials.acting.continue_turn`); its access follows the task, so a continuation without a person keeps the same access, and `acting.NO_ACTOR` is removed.
 Amended by [ADR-1495](1495-monitor-self-heal-deadman.md) (section 7): the watchdog of section 2 keeps a `resuming` monitor session of an older runner whose runs on it report `ok` for at most 60 min.
+Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) (2026-12-26, addendum below): a start that gets no VM goes on on another device within minutes, and a subagent whose start stalls gets a next attempt.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-05](../KONZEPT.md#e-05), [E-02](../KONZEPT.md#e-02)
 - Deviates from DESIGN.md: no
@@ -139,9 +140,9 @@ What existed (and is reused, not duplicated):
 
 ### 2. Every transitional state has a maximum duration (`agent_hub.failover.watchdog`)
 - Job `failover.watchdog` every 30 s in every hub process.
-  Maximum durations (`MAX_SECONDS`): `requested` on a device
-  20 min (measured from the placement, new column `session.placed_at`; a session still waiting for a device is
-  `scheduling` with the scheduler's reason and is not watched), `vm_assigning` 20 min, `vm_ready` 10 min,
+  Maximum durations (`MAX_SECONDS`, changed by the addendum of 2026-12-26): `requested` on a device
+  10 min (measured from the placement, new column `session.placed_at`; a session still waiting for a device is
+  `scheduling` with the scheduler's reason and is not watched), `vm_assigning` 10 min, `vm_ready` 10 min,
   `sandbox_ready` 10 min, `agent_starting` 15 min, `prompt_delivering` 20 min, `resuming` 20 min, `stopping` 10 min –
   well above a slow but working start (fourteen starts at once took 5 to 8 minutes on 2026-12-01, HOT-42), far below
   the hours a lost one stayed.
@@ -385,6 +386,31 @@ smallest ID, so mostly on the device it had just failed on.
 ### Consequences
 - The task shows `scheduling` with the reason `recovering`, the attempt names `recovery_cause` `agent_exited`, and the audit has `session.recovered`; the attempts stay bounded by `MAX_ATTEMPTS`.
 - Still open: the attempt starts with the newest checkpoint, not in the work VM of the failed session, which the runner deleted with the failure when no other session of the task was active.
+
+## Addendum (2026-12-26): a start that gets no VM goes on on another device
+
+### Finding
+- On 2026-12-26 sessions stood placed on a device for up to 20 minutes without a VM while other devices were free (intern#800).
+- Such a session waited for `MAX_SECONDS` (1200 s in `requested` and in `vm_assigning`) before it was ended `stalled`.
+- A subagent ended that way got no next attempt: its parent's request failed.
+- A runner could still start what the hub had ended: it learned of the end only with its next device state.
+
+### Decision
+- A session 120 s in `requested` or 300 s in `vm_assigning` (`PLACE_SECONDS`) is ended `failed`/`stalled` as soon as another device has room for it, judged by the placement's own rule before any lock.
+  Without one the start goes on, now for at most 600 s in both states (`MAX_SECONDS`); then its attempt follows as well.
+- The attempt starts at once with the undelivered prompt, or without one like the session it replaces, and never ends the task (`recovery.planned` with `placing`).
+  Once `MAX_ATTEMPTS` attempts in a row are used up, the next ones wait `AGENT_HUB_REFUSAL_HOLD_SECONDS` each, like a chain of refusals for capacity.
+- A subagent that never worked gets its next attempt after `stalled` in every state of the start chain, by the rule of a refusal for capacity (`child_retry.planned`).
+- Nothing runs twice: the short time holds only for a device that announced `start.confirmed`.
+  Its runner opens the session in the new VM only after the hub took `vm_ready` (`agent_runner.sync.confirm`).
+  The hub's lock on the session's row decides which comes first, the end or `vm_ready`.
+  A session the hub ended ends on the runner before any program of it ran.
+- The device of the failed start is left out while another one has room.
+
+### Consequences
+- A runner without the feature keeps its start for 600 s, because it may run what the hub ended.
+- While the hub is unreachable, a start waits in `vm_ready` until its state is answered; a running session is not concerned.
+- The refused `vm_ready` of an ended start is still logged by the hub as a rejected transition.
 
 ## Alternatives
 - **Restart inside the failed session** (a new start of the same session ID): a failed session is final (ADR-013) and

@@ -285,10 +285,12 @@ def test_an_own_device_without_another_own_device_waits(two: Desk) -> None:
 
 
 def test_a_full_device_takes_nothing(two: Desk) -> None:
-    two.set_capacity(two.scene.other_device, {**CAPACITY, "vm_slots_free": 0, "pool_ready": 0})
+    """Full is a device without the RAM of the session's VM, whatever its slots say (ADR-2928)."""
+    full = {**CAPACITY, "memory_free_mib": 0, "memory_measured_free_mib": 0}
+    two.set_capacity(two.scene.other_device, full)
     task, _lost = working(two)
     fail(two, two.scene.device)
-    two.set_capacity(two.scene.other_device, {**CAPACITY, "vm_slots_free": 0, "pool_ready": 0})
+    two.set_capacity(two.scene.other_device, full)
     assert sweep(two) == 0
     assert two.task(task)["state_reason"] == "device_failed"
 

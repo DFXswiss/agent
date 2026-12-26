@@ -310,6 +310,18 @@ so it needs no `events` hint of a kind it does not consume (ADR-1191): the hub l
 connection that announced it, read from the socket in memory (`agent_hub.stream.service`, `UNCONSUMED` of
 `agent_hub.stream.publish`); every other runner still gets them. The name sorts after every other token, so a hub of an
 older, smaller `MAX_FEATURES`, which never reads it, cuts this token before any other."""
+START_CONFIRMED = "start.confirmed"
+"""The runner opens a session in its new VM only after the hub took its `vm_ready` (ADR-2928,
+`agent_runner.sync.confirm`): when the hub ended the session meanwhile, the start ends there and never runs an
+agent. So the hub may place a session that got no VM in a short time on another device
+(`agent_hub.failover.watchdog.PLACE_SECONDS`) and is certain that the first device does not start it later. For a
+device without it the hub waits the long limit (`agent_hub.failover.watchdog.MAX_SECONDS`), as before."""
+SUBAGENT_BESIDE = "subagent.beside"
+"""The runner starts a subagent the hub placed on its parent's own device after the registration (ADR-2928, gap V5 (a)
+of ADR-1774): the entry of `sessions` carries `child_prompts` without `parent_elsewhere`, and the runner takes the
+child over as one its session requested (`agent_runner.subagents.remote.BESIDE`). With it the parent's device is
+a candidate of a waiting child like every other one (`agent_hub.sessions.child_retry.taking`); a device without it
+refuses such a child (`subagent_not_requested`), so the hub places none there."""
 MAX_FEATURES = 60
 """Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
@@ -369,7 +381,11 @@ tokens once were under 48; 60 leaves room for four, at most 1,979 bytes of heade
 sorted tokens of a fully configured central executor and a hub of 48 the last eight, `task.model` beside the seven of
 before (`tests/platform/hub/device/test_features.py` names them). The booking a Mac's runtime item names needs no token:
 the item says itself that the runner metered it towards `billing.api >= 4` (`names_booking`,
-contracts/changes/MAC-BOOKING-RUNTIME.md)."""
+contracts/changes/MAC-BOOKING-RUNTIME.md).
+
+Since `start.confirmed` and `subagent.beside` (ADR-2928) `agent_runner.sync.ws.FEATURES` holds 42, so the largest valid
+announcement is 58 tokens and 60 still leaves room for two. A hub of 56 cuts the last two sorted tokens of a fully
+configured central executor, `vnc` and `wait.self_pull`; no other device announces that many."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

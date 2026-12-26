@@ -11,7 +11,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub import signals
-from agent_hub.device.features import CAPACITY_MOVE
+from agent_hub.device.features import CAPACITY_MOVE, SUBAGENT_BESIDE
 from agent_hub.operations import limits, placement
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Candidate
@@ -66,11 +66,14 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
     found: list[Candidate] = []
     older: set[str] = set()
     old: set[str] = set()
+    beside: set[str] = set()  # the devices that announced `subagent.beside` (ADR-2928)
     running: set[str] = set()  # the devices that announced the child's own program (`runtime`, ADR-1882)
 
     def announced(_connection: Any, device_id: Any, feature: str) -> bool:
         if feature == RUNTIME:
             return str(device_id) in running
+        if feature == SUBAGENT_BESIDE:
+            return str(device_id) in beside
         assert feature == CAPACITY_MOVE
         return str(device_id) not in older
 
@@ -113,13 +116,17 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
         outdated: tuple[str, ...] = (),
         below: tuple[str, ...] = (),
         runs: tuple[str, ...] | None = None,
+        takes: tuple[str, ...] = (),
     ) -> UUID | placement.Waits | None:
-        """`runs`: the child runs its own program (ADR-1882), which only these devices announced; None: the task's."""
+        """`runs`: the child runs its own program (ADR-1882), which only these devices announced; None: the task's.
+        `takes`: these devices start a child the hub placed on them after its registration (`subagent.beside`)."""
         found[:] = candidates
         older.clear()
         older.update(outdated)
         old.clear()
         old.update(below)
+        beside.clear()
+        beside.update(takes)
         running.clear()
         running.update(runs or ())
         task: Any = type("Task", (), {"wg_id": "wg", "owner_id": "owner", "id": "task"})()

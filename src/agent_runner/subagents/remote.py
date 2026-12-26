@@ -74,6 +74,14 @@ exactly that child.
   the local machinery of a child (`controller.py`, `turns.py`). A child's turn that waits for a work VM is never cut
   (ADR-631 section 5): a release request names main sessions only.
 
+**Beside its parent** (ADR-2928): a child that waited for a device - since its registration, or as the next attempt of
+a refused or withdrawn child - may be placed on its parent's own device like on every other one. This device announces
+it (`BESIDE`, `sync.ws.FEATURES`), and the hub lists the child in `sessions` with `child_prompts` and without
+`parent_elsewhere`. It starts exactly like a child of a parent elsewhere (`place`), only that the request is this
+device's own operation (`own_params`). From its session row on it is a local child: its `runner.remote_child` row keeps
+the chain of its attempts and nothing else (`NOT_HERE`), and an executor that was waiting for the hub's listing goes on
+on the local way (`start`, `instruct`, `stop`).
+
 **Only with a hub that sends `capacity_move`** (`moving`; contracts/changes/ADR-631.md: a runner sends none of the parts
 of ADR-631 to another hub): without it no item `child_prompt` is sent (`subagent.instruct` and `subagent.stop` of a
 remote child fail `upstream_error`), no listed child is started or given instructions (`place`), no `jobs` are reported
@@ -100,6 +108,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.event import open_event
 from agent_runner.inbox.dispatch import VerifiedEvent
 from agent_runner.model import orders
+from agent_runner.operations import records as operation_records
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as store_session
@@ -123,6 +132,9 @@ FEATURE = "wait.self_pull"
 """The device feature this runner announces (`sync.ws.FEATURES`): `_settled` and `_late` ask for their own pull, so the
 hub leaves out the `events` hint of a kind no device consumes for this device (ADR-1191,
 `agent_hub.device.features.SELF_PULL`)."""
+BESIDE = "subagent.beside"
+"""The device feature this runner announces (`sync.ws.FEATURES`): it starts a child the hub placed on its parent's own
+device after the registration (module docstring)."""
 ROUTED = "routed"
 ACCEPTED = "accepted"
 REFUSED_STEP = "refused"
@@ -237,18 +249,29 @@ def listing(desired: Mapping[str, Any] | None) -> dict[str, Mapping[str, Any]]:
 
 
 def placed(desired: Mapping[str, Any] | None) -> dict[str, list[ChildPrompt]]:
-    """The children the hub placed here for a parent on another device (`parent_elsewhere`) with the instructions it
-    lists for them (`child_prompts`, oldest first)."""
+    """The children the hub placed here itself with the instructions it lists for them (`child_prompts`, oldest first):
+    those of a parent on another device (`parent_elsewhere`), and those it placed beside their parent after their
+    registration (ADR-2928), which carry `child_prompts` alone and only while one of them is open."""
     found: dict[str, list[ChildPrompt]] = {}
     sessions = (desired or {}).get("sessions")
     for item in sessions if isinstance(sessions, list) else []:
-        if not isinstance(item, Mapping) or item.get("parent_elsewhere") is not True:
+        if not isinstance(item, Mapping) or not (item.get("parent_elsewhere") is True or "child_prompts" in item):
             continue
         found[str(item["session_id"])] = [
             ChildPrompt(str(entry["operation_id"]), str(entry["params_event_id"]), entry.get("triggered_by"))
             for entry in item.get("child_prompts", [])
         ]
     return found
+
+
+def listed_here(desired: Mapping[str, Any] | None, *, apart: bool = False) -> set[str]:
+    """The sessions the hub lists for this device; with `apart` only the children whose parent runs on another one."""
+    sessions = (desired or {}).get("sessions")
+    return {
+        str(item["session_id"])
+        for item in (sessions if isinstance(sessions, list) else [])
+        if isinstance(item, Mapping) and "session_id" in item and (not apart or item.get("parent_elsewhere") is True)
+    }
 
 
 def chains(desired: Mapping[str, Any] | None) -> dict[str, str]:
@@ -258,7 +281,7 @@ def chains(desired: Mapping[str, Any] | None) -> dict[str, str]:
     return {
         str(item["session_id"]): str(item["retry_of"])
         for item in (sessions if isinstance(sessions, list) else [])
-        if isinstance(item, Mapping) and item.get("parent_elsewhere") is True and isinstance(item.get("retry_of"), str)
+        if isinstance(item, Mapping) and isinstance(item.get("retry_of"), str)
     }
 
 
@@ -299,7 +322,22 @@ async def record(conn: AsyncConnection[Any], op: Any, child_id: str, at: datetim
     )
 
 
+NOT_HERE = "NOT EXISTS (SELECT 1 FROM runner.session s WHERE s.id = remote_child.session_id)"
+"""SQL over `runner.remote_child`: the child has no session row here. One the hub placed beside its parent after its
+registration (ADR-2928) gets one when it starts and is a local child from then on; its row keeps its chain
+(`retries.current`)."""
+
+
 async def get(conn: AsyncConnection[Any], child_id: str) -> RemoteChild | None:
+    """The child while it runs on another device, or waits for one (`NOT_HERE`)."""
+    cursor = conn.cursor(row_factory=dict_row)
+    await cursor.execute(f"SELECT {COLUMNS} FROM runner.remote_child WHERE session_id = %s AND {NOT_HERE}", (child_id,))
+    row = await cursor.fetchone()
+    return None if row is None else RemoteChild(**row)
+
+
+async def recorded(conn: AsyncConnection[Any], child_id: str) -> RemoteChild | None:
+    """The child's row, also once it is a session here."""
     cursor = conn.cursor(row_factory=dict_row)
     await cursor.execute(f"SELECT {COLUMNS} FROM runner.remote_child WHERE session_id = %s", (child_id,))
     row = await cursor.fetchone()
@@ -310,7 +348,8 @@ async def live(conn: AsyncConnection[Any]) -> list[RemoteChild]:
     """The remote children that have not ended, oldest first."""
     cursor = conn.cursor(row_factory=dict_row)
     await cursor.execute(
-        f"SELECT {COLUMNS} FROM runner.remote_child WHERE ended_at IS NULL ORDER BY created_at, session_id"
+        f"SELECT {COLUMNS} FROM runner.remote_child WHERE ended_at IS NULL AND {NOT_HERE}"
+        " ORDER BY created_at, session_id"
     )
     return [RemoteChild(**row) for row in await cursor.fetchall()]
 
@@ -450,6 +489,20 @@ async def params(
     except UNREADABLE:
         return None
     return {**found, "type": kind} if fits else None
+
+
+async def own_params(conn: AsyncConnection[Any], prompt: ChildPrompt, *, parent_id: str) -> dict[str, Any] | None:
+    """`params` of an instruction of a parent on this very device: its own operation's, which never came through the
+    inbox; None when the operation is not here or is none of that parent."""
+    cursor = await conn.execute(
+        "SELECT 1 FROM runner.operation WHERE id = %s AND session_id = %s AND type = ANY(%s)",
+        (prompt.operation_id, parent_id, sorted(PARAM_TYPES)),
+    )
+    if await cursor.fetchone() is None:
+        return None
+    operation = await operation_records.get(conn, prompt.operation_id)
+    assert operation is not None
+    return {**operation.params, "type": operation.type}
 
 
 async def _outputs(
@@ -647,6 +700,14 @@ class Remote:
         self.line(f"placed child_session_id={child.session_id} parent_session_id={child.parent_id}")
         asked = child.session_id
         while True:
+            here = await self._here(child.session_id)
+            if here is not None:
+                # the hub placed it beside its parent (ADR-2928): answered like a child this device started itself,
+                # once its start ran; what became of it is the session's
+                if here.state != "requested":
+                    return {"session_id": asked}
+                await self.c.sleep(self.wait_s)
+                continue
             entry = listing(self.env.desired).get(child.session_id)
             state = None if entry is None else entry.get("state")
             if state is None or state == "requested":
@@ -678,9 +739,14 @@ class Remote:
         if child.parent_id != parent.id or child.task_id != parent.task_id or child.state in ENDING:
             raise OperationFailed("not_found", message=NOT_CHILD)
 
+    async def _here(self, child_id: str) -> LocalSession | None:
+        """The session row of a child the hub placed beside its parent meanwhile, None for one elsewhere."""
+        async with store_session(self.env.db) as conn:
+            return await records.get(conn, child_id)
+
     async def _current(self, child_id: str) -> RemoteChild:
         async with store_session(self.env.db) as conn:
-            found = await get(conn, child_id)
+            found = await recorded(conn, child_id)
         assert found is not None
         return found
 
@@ -702,6 +768,12 @@ class Remote:
         await self._route(op.id, child.session_id, ROUTED)
         self.line(f"routed child_session_id={child.session_id} operation_id={op.id} chars={len(prompt)}")
         while True:
+            if await self._here(child.session_id) is not None:
+                # placed beside its parent meanwhile: handed over here like to every local child
+                handed: dict[str, Any] = await self.c.turns.hand_over_waiting(
+                    op, child.parent_id, child.session_id, prompt
+                )
+                return handed
             listed = listing(self.env.desired).get(child.session_id)
             refused = {item["operation_id"]: item["code"] for item in (listed or {}).get("refused", [])}
             if op.id in refused:
@@ -724,6 +796,9 @@ class Remote:
         self._require_move()
         await self._route(ctx.operation.id, child.session_id, ROUTED)
         while (found := await self._current(child.session_id)).state not in ENDING:
+            if await self._here(child.session_id) is not None:
+                stopped: dict[str, Any] = await self.c.turns.stop_here(ctx, child.session_id)
+                return stopped
             await self.c.sleep(self.wait_s)
         return {"session_id": child.session_id, "state": found.state if found.state in FINAL else "stopping"}
 
@@ -734,6 +809,7 @@ class Remote:
         placed here lists, and the clocks of children and instructions no longer listed (`_late`)."""
         listed = listing(desired)
         here = placed(desired)
+        beside = listed_here(desired)
         kept = [prompt.params_event_id for prompts in here.values() for prompt in prompts]
         now = datetime.fromtimestamp(self.env.wall(), UTC)
         ended: list[RemoteChild] = []
@@ -744,8 +820,10 @@ class Remote:
             await retries.keep(conn, desired)  # the hub's decisions about refused children, kept once first seen
             for child in await live(conn):
                 entry = listed.get(child.session_id)
-                if entry is None and (now - child.created_at).total_seconds() < self.fresh_s:
-                    continue
+                if entry is None and (
+                    child.session_id in beside or (now - child.created_at).total_seconds() < self.fresh_s
+                ):
+                    continue  # not listed yet, or placed beside its parent: this device starts it now
                 state = "stopped" if entry is None else str(entry.get("state", child.state))
                 await conn.execute(
                     "UPDATE runner.remote_child SET state = %s, ended_at = CASE WHEN %s THEN %s ELSE ended_at END"
@@ -1002,7 +1080,18 @@ class Remote:
             actor_id=first.triggered_by,
         )
         at = datetime.fromtimestamp(self.env.wall(), UTC)
+        chain = chains(self.env.desired).get(item.session_id)
         async with store_session(self.env.db) as conn:
+            if chain is not None:
+                # nothing for a parent elsewhere: its operation is not here
+                await retries.adopt(
+                    conn,
+                    item.session_id,
+                    first=chain,
+                    operation=first.operation_id,
+                    parent_id=parent_id,
+                    wall=self.env.wall(),
+                )
             await instructions.add(
                 conn,
                 operation_id=first.operation_id,
@@ -1013,6 +1102,8 @@ class Remote:
                 delivered_at=at,
                 requested_model=requested,  # no operation row of the request here: a resume and the week read it
             )
+            if requested is not None:
+                await instructions.starts_on(conn, first.operation_id, requested)  # recorded before its placement
         try:
             # a start already scheduled is the same start; an ended one has left no task
             with contextlib.suppress(Exception):
@@ -1047,7 +1138,7 @@ class Remote:
         running = set() if vms is None else vms.job_sessions()
         listed = with_jobs(self.env.desired)
         now = self.env.clock()
-        for child_id in placed(self.env.desired):
+        for child_id in sorted(listed_here(self.env.desired, apart=True)):
             jobs = child_id in running
             sent = self.jobs.get(child_id)
             if jobs == (child_id in listed) or (sent is not None and sent[0] == jobs and now - sent[1] < self.fresh_s):
@@ -1073,7 +1164,8 @@ class Remote:
 
         async def stored() -> dict[str, Any] | None:
             async with store_session(self.env.db) as conn:
-                return await params(
+                own = await own_params(conn, prompt, parent_id=parent_id)
+                return own or await params(
                     conn, self.env.storage_key, prompt, child_id=item.session_id, parent_id=parent_id, first=first
                 )
 
@@ -1151,6 +1243,8 @@ class Remote:
                 # the child runs: its start took the request before the hub saw the acceptance
                 await self._route(prompt.operation_id, item.session_id, ACCEPTED)
                 continue
+            if item.session_id not in listed_here(self.env.desired, apart=True):
+                continue  # its parent runs here: the operation's executor hands it over itself (`instruct`)
             async with self.env.transaction() as conn:
                 await instructions.add(
                     conn,

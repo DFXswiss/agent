@@ -1,96 +1,423 @@
 """U-HUB-failover (ADR-2928, KONZEPT E-78: no start depends on one certain device): a session that gets no VM on its
-device within `watchdog.PLACE_SECONDS` is placed again on another device - on 2026-12-26 session 01a2b288 waited 20
-minutes on one device and ended `stalled`."""
+device within `watchdog.PLACE_SECONDS` goes on on another device that has room, main session and subagent alike - on
+2026-12-26 session 01a2b288 waited 20 minutes on one device and ended `stalled`, and a subagent got no new attempt."""
 
 from __future__ import annotations
 
-from uuid import UUID
+from collections.abc import Callable
+from typing import Any
+from uuid import UUID, uuid4
 
+import psycopg
 import pytest
 
-from agent_hub.device.features import SUBAGENT_RETRY
+from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.device.features import CAPACITY_MOVE, START_CONFIRMED, SUBAGENT_BESIDE, SUBAGENT_RETRY
 from agent_hub.failover import watchdog
-from agent_hub.scheduler import health, settings
-from agent_hub.scheduler.reschedule import reschedule
-from agent_hub.sessions import recovery
+from agent_hub.scheduler import health, jobs, reschedule, settings
+from agent_hub.sessions import child_retry, prompts, recovery
+from agent_hub.sessions.effects import Effects
+from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.failover.test_watchdog import context, keep_online, mains, placed_on, run
 from tests.platform.hub.operations.support import Ops
-from tests.platform.hub.operations.test_child_retry import _announce, _attempts, _child, _room
+from tests.platform.hub.operations.test_child_retry import _attempts, _child, _refuse, _room, _state
+from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.outbox.support import item
 from tests.platform.hub.tasks.support import Desk
 
+RUNNER = (SUBAGENT_RETRY, CAPACITY_MOVE, START_CONFIRMED, SUBAGENT_BESIDE)
+"""What the runner of this change announces, as far as the hub's placement reads it."""
 
-def announce(desk: Desk) -> None:
+
+def announce(desk: Desk, *features: str) -> None:
+    """Both devices run a runner that announced `features` besides what the scene's devices announce."""
     desk.execute(
-        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = ANY(%s::uuid[])",
-        SUBAGENT_RETRY,
+        "UPDATE hub.device SET features = features || %s::text[] WHERE id = ANY(%s::uuid[])",
+        list(features),
         [desk.scene.device.id, desk.scene.other_device.id],
     )
 
 
-def late(desk: Desk, state: str) -> None:
-    desk.hub.clock.advance(watchdog.PLACE_SECONDS[state])
+def later(desk: Desk, seconds: float) -> None:
+    desk.hub.clock.advance(seconds)
     keep_online(desk)
 
 
+def full(desk: Desk, device: Actor) -> None:
+    """The device has no RAM for another session (its next heartbeats say so too)."""
+    desk.set_capacity(device, {**CAPACITY, "memory_free_mib": 0, "memory_measured_free_mib": 0})
+
+
+def other_of(desk: Desk, session: str) -> Actor:
+    on_first = desk.session(session)["device_id"] == desk.scene.device.id
+    found: Actor = desk.scene.other_device if on_first else desk.scene.device
+    return found
+
+
 @pytest.mark.parametrize("state", ["requested", "vm_assigning"])
-def test_a_main_session_without_a_vm_starts_on_another_device_at_once(desk: Desk, state: str) -> None:
-    announce(desk)
+def test_a_main_session_without_a_vm_goes_on_on_another_device(desk: Desk, state: str) -> None:
+    """The acceptance test of the issue: the start hangs on one device, the task goes on on another."""
+    announce(desk, *RUNNER)
     task, first = desk.started()
     if state == "vm_assigning":
         desk.walk(first, state, device=placed_on(desk, first))
     device = desk.session(first)["device_id"]
-    desk.hub.clock.advance(watchdog.PLACE_SECONDS[state] - 1)
-    keep_online(desk)
+    later(desk, watchdog.PLACE_SECONDS[state] - 1)
     assert run(desk) == 0
-    desk.hub.clock.advance(1)
-    keep_online(desk)
+    later(desk, 1)
     assert run(desk) == 1
     found = mains(desk, task)
     assert [row[1:] for row in found] == [("failed", "stalled", None), ("requested", None, "stalled")]
-    desk.hub.clock.advance(1)  # the scheduler's next run
-    keep_online(desk)
-    assert reschedule(context(desk), [UUID(desk.wg)]) == 1
+    # the prompt goes with the attempt
+    prompt = str(desk.rows("SELECT id FROM hub.event WHERE task_id = %s AND kind = 'prompt'", task)[0][0])
+    with desk.hub.pool.connection() as connection:
+        assert [each.event_id for each in prompts.routing(connection, [task])[found[1][0]].pending] == [prompt]
+    later(desk, 1)  # the scheduler's next run
+    assert reschedule.reschedule(context(desk), [UUID(desk.wg)]) == 1
     assert desk.session(found[1][0])["device_id"] not in (None, device)
+    assert desk.task(task)["state"] == "starting"
+
+
+def test_the_first_device_never_starts_what_goes_on_elsewhere(ops: Ops) -> None:
+    """Nothing runs twice: the device whose start hung reports its VM late, and the hub refuses it and names the state
+    it ended the session in. Its runner created nothing yet (`agent_runner.sync.confirm`)."""
+    desk, outbox = ops.desk, ops.outbox
+    announce(desk, *RUNNER)
+    task, first = desk.started()
+    device = placed_on(desk, first)
+    later(desk, watchdog.PLACE_SECONDS["requested"])
+    assert run(desk) == 1
+    body = {"session_id": first, "state": "vm_ready", "reason": None, "at": outbox.now(-0.01), "vm_id": "vm-0a1b2c3d"}
+    answer = outbox.push(item(outbox.position(device) + 1, "session_transition", body), device=device).json()
+    [result] = answer["results"]
+    assert (result["status"], result["state"]) == ("rejected", "failed")
+    assert [row[1] for row in mains(desk, task)] == ["failed", "requested"]
+    assert first not in [entry["session_id"] for entry in _state(ops, device)["sessions"]]
 
 
 def test_a_task_never_ends_because_its_sessions_got_no_vm(desk: Desk) -> None:
     """Beyond `MAX_ATTEMPTS` the attempts wait the hold of a refusal, the task never fails for it."""
-    announce(desk)
+    announce(desk, *RUNNER)
     task, _first = desk.started()
     for round_ in range(recovery.MAX_ATTEMPTS + 2):
-        late(desk, "requested")
+        later(desk, watchdog.PLACE_SECONDS["requested"])
         assert run(desk) == 1
         attempt = mains(desk, task)[-1][0]
         held = desk.rows("SELECT not_before > created_at FROM hub.session WHERE id = %s", attempt)
         assert held == [(round_ >= recovery.MAX_ATTEMPTS,)]
-        desk.hub.clock.advance(settings.refusal_hold_seconds() + 1)
-        keep_online(desk)
-        assert reschedule(context(desk), [UUID(desk.wg)]) == 1
+        later(desk, settings.refusal_hold_seconds() + 1)
+        assert reschedule.reschedule(context(desk), [UUID(desk.wg)]) == 1
     assert desk.task(task)["state"] == "starting"
 
 
-def test_without_another_device_the_session_keeps_the_long_limit(desk: Desk) -> None:
-    """No other device announced that it takes a session placed again: a slow start goes on until `MAX_SECONDS`."""
-    task, _first = desk.started()
-    late(desk, "requested")
+def test_a_session_started_without_a_prompt_goes_on_elsewhere_too(desk: Desk) -> None:
+    """KONZEPT E-56: a session that waits for its person in its terminal has no prompt to carry over; its start goes on
+    on another device like any other, and names the person who started it."""
+    announce(desk, *RUNNER)
+    task = new_id()
+    meta = desk.scene.wg_event(desk.scene.writer, "task.meta", task=task, scope_id=desk.wg, wg=desk.wg)
+    body = {"task_id": task, "wg_id": desk.wg, "events": [meta], "start": True}
+    response = desk.scene.writer.browser.post("/v1/tasks", json=body)
+    assert response.status_code == 200, response.text
+    first = response.json()["session"]["session_id"]
+    later(desk, watchdog.PLACE_SECONDS["requested"])
+    assert run(desk) == 1
+    found = mains(desk, task)
+    assert [row[1:] for row in found] == [("failed", "stalled", None), ("requested", None, "stalled")]
+    started = "SELECT triggered_by FROM hub.session WHERE id = %s"
+    assert desk.rows(started, found[1][0]) == desk.rows(started, first)
+    later(desk, 1)
+    assert reschedule.reschedule(context(desk), [UUID(desk.wg)]) == 1
+    assert desk.session(found[1][0])["device_id"] not in (None, desk.session(first)["device_id"])
+
+
+@pytest.mark.parametrize("why", ["older_runner", "no_room"])
+def test_otherwise_the_start_goes_on_until_the_long_limit_and_is_placed_again_then(desk: Desk, why: str) -> None:
+    """An older runner may still start a session the hub ended, and without room elsewhere a slow start is the best
+    there is: both keep the long limit - half of the former 1200 s -, and then the session is placed again, never
+    held as after a start that broke off."""
+    announce(desk, *(RUNNER if why == "no_room" else (SUBAGENT_RETRY,)))
+    task, first = desk.started()
+    if why == "no_room":
+        full(desk, other_of(desk, first))
+    desk.hub.clock.advance(watchdog.PLACE_SECONDS["requested"])
+    desk.online(placed_on(desk, first))
     assert run(desk) == 0
-    assert len(mains(desk, task)) == 1
+    assert watchdog.MAX_SECONDS["requested"] == watchdog.MAX_SECONDS["vm_assigning"] == 600
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["requested"] - watchdog.PLACE_SECONDS["requested"] - 1)
+    desk.online(placed_on(desk, first))
+    assert run(desk) == 0
+    desk.hub.clock.advance(1)
+    desk.online(placed_on(desk, first))
+    assert run(desk) == 1
+    found = mains(desk, task)
+    assert found[0][1:3] == ("failed", "stalled")
+    assert desk.rows("SELECT not_before = created_at FROM hub.session WHERE id = %s", found[1][0]) == [(True,)]
 
 
-def test_a_child_without_a_vm_gets_its_attempt_as_after_a_refusal(ops: Ops) -> None:
-    """The parent's device follows only a refusal, so the child ends with that reason; its attempt avoids the device
-    that never gave the child a VM."""
+def test_a_start_that_got_its_vm_meanwhile_is_left(desk: Desk) -> None:
+    """The judgment before the locks is only a hint: under them the session must still wait on that device."""
+    announce(desk, *RUNNER)
+    task, first = desk.started()
+    device = placed_on(desk, first)
+    later(desk, watchdog.PLACE_SECONDS["requested"])
+    with desk.hub.pool.connection() as connection:
+        now = desk.hub.clock()
+        assert watchdog._elsewhere(connection, UUID(task), UUID(first), now) == UUID(device.id)
+        assert watchdog._elsewhere(connection, UUID(task), uuid4(), now) is None
+    desk.walk(first, "vm_assigning", "vm_ready", device=device)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert watchdog._elsewhere(connection, UUID(task), UUID(first), desk.hub.clock()) is None
+        assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
+    assert desk.session(first)["state"] == "vm_ready"
+
+
+# --- subagents -----------------------------------------------------------------------------------------------------
+
+
+def child_of(ops: Ops) -> tuple[str, str, str, str]:
+    """A task with a working parent and its child on one device, both devices with this change's runner; the other
+    device has room for three children."""
+    announce(ops.desk, *RUNNER)
+    task, parent, operation, child = _child(ops)
+    _room(ops, ops.scene.other_device, 3)
+    return task, parent, operation, child
+
+
+def again(ops: Ops, seconds: float, *, room: bool = True) -> None:
+    """The time passes, and both devices report again: the parent's one has room, the other one with `room`."""
+    ops.hub.clock.advance(seconds)
+    keep_online(ops.desk)
+    _room(ops, ops.device, 2)
+    _room(ops, ops.scene.other_device, 3 if room else 0.5)
+
+
+@pytest.mark.parametrize("state", ["requested", "vm_assigning"])
+def test_a_child_without_a_vm_goes_on_on_another_device(ops: Ops, state: str) -> None:
     other = ops.scene.other_device
-    _announce(ops, ops.device, other)
-    _room(ops, other, 3)
-    _task, _parent, _operation, child = _child(ops)
-    ops.desk.walk(child, "vm_assigning")
-    late(ops.desk, "vm_assigning")
-    _room(ops, other, 3)
+    _task, parent, operation, child = child_of(ops)
+    if state != "requested":
+        ops.desk.walk(child, state)
+    again(ops, watchdog.PLACE_SECONDS[state] - 1)
+    assert run(ops.desk) == 0
+    again(ops, 1)
     assert run(ops.desk) == 1
     ended = ops.desk.session(child)
-    assert (ended["state"], ended["state_reason"]) == ("failed", "capacity_exhausted")
-    found = _attempts(ops, child)
-    assert [row[1:4] for row in found] == [("requested", other.id, "capacity_exhausted")]
+    assert (ended["state"], ended["state_reason"]) == ("failed", "stalled")
+    [(attempt, now_state, device, reason, _hold)] = _attempts(ops, child)
+    assert (now_state, device, reason) == ("requested", other.id, "stalled")
     with ops.desk.hub.pool.connection() as connection:
-        assert health.avoided(connection, found[0][0]) == ended["device_id"]
+        assert health.avoided(connection, attempt) == ended["device_id"]
+    # the request went with it, and the parent's device follows the chain as after a refusal
+    [entry] = [each for each in _state(ops, other)["sessions"] if each["session_id"] == attempt]
+    assert [each["operation_id"] for each in entry["child_prompts"]] == [operation]
+    state_ = _state(ops, ops.device)
+    assert state_["refused_children"] == [{"session_id": child, "attempt_id": attempt}]
+    assert child not in [each["session_id"] for each in state_["sessions"]]
+    assert ops.desk.rows("SELECT state FROM hub.session WHERE id = %s", parent) == [("working",)]
+
+
+def test_the_attempt_of_a_child_is_replaced_like_the_first(ops: Ops) -> None:
+    """The attempt after a refusal hangs on the other device: it goes back to the parent's own device, which has room
+    now and is a device like every other."""
+    other = ops.scene.other_device
+    _task, _parent, operation, child = child_of(ops)
+    _refuse(ops, child)
+    [(attempt, _was, device, _reason, _hold)] = _attempts(ops, child)
+    assert device == other.id
+    accepted = {"operation_id": operation, "session_id": attempt, "step": "accepted", "at": ops.outbox.now(-0.01)}
+    seq = ops.outbox.position(other) + 1
+    assert [each[1] for each in ops.outbox.statuses(item(seq, "child_prompt", accepted), device=other)] == ["ok"]
+    again(ops, watchdog.PLACE_SECONDS["requested"])
+    assert run(ops.desk) == 1
+    found = _attempts(ops, child)
+    assert [row[1:4] for row in found] == [
+        ("failed", other.id, "capacity_exhausted"),
+        ("requested", ops.device.id, "stalled"),
+    ]
+    # the parent's device gets the request although the hung device had taken it: nothing of it was carried out
+    [entry] = [each for each in _state(ops, ops.device)["sessions"] if each["session_id"] == found[1][0]]
+    assert "parent_elsewhere" not in entry
+    assert entry["retry_of"] == child
+    assert [each["operation_id"] for each in entry["child_prompts"]] == [operation]
+
+
+def test_a_child_waits_the_long_limit_while_no_other_device_has_room(ops: Ops) -> None:
+    _task, _parent, _operation, child = child_of(ops)
+    again(ops, watchdog.PLACE_SECONDS["requested"], room=False)
+    assert run(ops.desk) == 0
+    again(ops, watchdog.MAX_SECONDS["requested"] - watchdog.PLACE_SECONDS["requested"], room=False)
+    assert run(ops.desk) == 1
+    assert ops.desk.session(child)["state_reason"] == "stalled"
+    [(_attempt, state, device, reason, _hold)] = _attempts(ops, child)
+    # its device is avoided only while another one has room (rule E-78)
+    assert (state, device, reason) == ("requested", ops.device.id, "stalled")
+
+
+def test_a_stalled_start_of_a_child_gets_its_attempt_in_every_start_state(ops: Ops) -> None:
+    """The former rule - a subagent gets no new attempt after `stalled` - is gone."""
+    _task, _parent, _operation, child = child_of(ops)
+    ops.desk.walk(child, "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting")
+    again(ops, watchdog.PLACE_SECONDS["vm_assigning"])
+    assert run(ops.desk) == 0  # it has its VM: only the limit of the state counts
+    again(ops, watchdog.MAX_SECONDS["agent_starting"] - watchdog.PLACE_SECONDS["vm_assigning"])
+    assert run(ops.desk) == 1
+    [(_attempt, state, device, reason, _hold)] = _attempts(ops, child)
+    assert (state, device, reason) == ("requested", ops.scene.other_device.id, "stalled")
+
+
+def test_a_held_attempt_does_not_end_a_start_early(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """At the refusal limit the next attempt would only wait for its hold: the hanging start keeps its long limit."""
+    _task, _parent, _operation, child = child_of(ops)
+    monkeypatch.setattr(settings, "capacity_refusals", lambda: 1)
+    again(ops, watchdog.PLACE_SECONDS["requested"])
+    assert run(ops.desk) == 0
+    again(ops, watchdog.MAX_SECONDS["requested"] - watchdog.PLACE_SECONDS["requested"])
+    assert run(ops.desk) == 1
+    [(attempt, state, device, reason, hold)] = _attempts(ops, child)
+    assert (state, device, reason) == ("requested", None, "stalled")
+    assert hold is not None
+    # it waits for its hold, not for room: the parent's device names no reason that would not be true
+    [listed] = [each for each in _state(ops, ops.device)["remote_children"] if each["session_id"] == attempt]
+    assert "reason" not in listed
+
+
+def test_a_child_whose_parent_ends_is_not_placed_again(ops: Ops) -> None:
+    """No attempt would follow: the child is judged by the long limit alone and just ends."""
+    _task, parent, _operation, child = child_of(ops)
+    ops.desk.transition(parent, "stopping")
+    again(ops, watchdog.PLACE_SECONDS["requested"])
+    assert run(ops.desk) == 0
+    again(ops, watchdog.MAX_SECONDS["requested"] - watchdog.PLACE_SECONDS["requested"])
+    assert run(ops.desk) >= 1
+    assert ops.desk.session(child)["state_reason"] == "stalled"
+    assert _attempts(ops, child) == []
+
+
+# --- why a session waits, and in which order -------------------------------------------------------------------------
+
+
+def waiting_attempt(ops: Ops) -> str:
+    """An attempt after a refusal that waits, as no device has room."""
+    _task, _parent, _operation, child = child_of(ops)
+    _room(ops, ops.scene.other_device, 0.5)
+    _refuse(ops, child)
+    [(attempt, _was, device, _reason, _hold)] = _attempts(ops, child)
+    assert device is None
+    return attempt
+
+
+def shown(ops: Ops, attempt: str) -> str | None:
+    """The reason the parent's device reads for the waiting child (`get_subagent_result` answers it)."""
+    [entry] = [each for each in _state(ops, ops.device)["remote_children"] if each["session_id"] == attempt]
+    assert entry["state"] == "requested"
+    found: str | None = entry.get("reason")
+    return found
+
+
+def test_a_child_whose_turn_did_not_come_is_not_shown_as_without_capacity(
+    ops: Ops, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The passes of the sweep leave a waiting child while another transaction holds the audit lock: after a minute
+    without a judgment nothing says any more that no device had room, and the next judgment says what is true."""
+    caplog.set_level("INFO", logger="agent_hub.scheduler")
+    attempt = waiting_attempt(ops)
+    ops.hub.clock.advance(1)
+    keep_online(ops.desk)
+    _room(ops, ops.device, 0.5)
+    _room(ops, ops.scene.other_device, 0.5)
+    hub = ops.hub.app.state.hub
+    jobs.sweep(hub)
+    assert shown(ops, attempt) == "capacity_exhausted"  # judged now, and true
+    with _held(ops):
+        jobs.sweep(hub)
+        assert f"reschedule.held session={attempt}" in [record.getMessage() for record in caplog.records]
+        assert shown(ops, attempt) == "capacity_exhausted"  # judged a moment ago: still known
+        ops.hub.clock.advance(reschedule.JUDGED_FOR.total_seconds())
+        jobs.sweep(hub)
+        assert shown(ops, attempt) is None
+    keep_online(ops.desk)
+    _room(ops, ops.device, 0.5)
+    _room(ops, ops.scene.other_device, 0.5)
+    jobs.sweep(hub)
+    assert shown(ops, attempt) == "capacity_exhausted"
+    again(ops, 1)
+    jobs.sweep(hub)
+    assert ops.desk.rows("SELECT device_id IS NOT NULL, state_reason FROM hub.session WHERE id = %s", attempt) == [
+        (True, None)
+    ]
+
+
+class _held:
+    """Another transaction holds the global audit lock."""
+
+    def __init__(self, ops: Ops) -> None:
+        self.pool = ops.hub.pool
+
+    def __enter__(self) -> None:
+        self.lent = self.pool.connection()
+        self.connection: psycopg.Connection[Any] = self.lent.__enter__()
+        self.connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+
+    def __exit__(self, *exc: object) -> None:
+        self.connection.rollback()
+        self.lent.__exit__(None, None, None)
+
+
+def test_the_most_urgent_task_is_placed_first_then_the_oldest(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    for device in (desk.scene.device, desk.scene.other_device):
+        desk.offline(device)
+    waiting: dict[str, str] = {}
+    for name in ("normal", "low", "urgent", "normal", "high", "urgent"):
+        task, session = desk.started()
+        desk.execute("UPDATE hub.task SET urgency = %s WHERE id = %s", name, task)
+        waiting[session] = name
+        desk.hub.clock.advance(1)
+    order: list[str] = []
+    turn: Callable[..., int] = reschedule._turn
+
+    def spied(context_: Any, task_id: UUID, session_id: UUID, *args: Any, **kwargs: Any) -> int:
+        order.append(str(session_id))
+        return turn(context_, task_id, session_id, *args, **kwargs)
+
+    monkeypatch.setattr(reschedule, "_turn", spied)
+    reschedule.reschedule(context(desk), [UUID(desk.wg)])
+    assert [waiting[session] for session in order] == ["urgent", "urgent", "high", "normal", "normal", "low"]
+    ages = {session: at for at, session in enumerate(waiting)}
+    assert ages[order[0]] < ages[order[1]]
+    assert ages[order[3]] < ages[order[4]]
+
+
+def test_the_parents_device_takes_a_waiting_child_only_with_the_runner_for_it(ops: Ops) -> None:
+    """U4: with the same free resources the parent's device gets the child like every other one; a runner that does
+    not announce `subagent.beside` would refuse it (`subagent_not_requested`)."""
+    attempt = waiting_attempt(ops)
+    hub = ops.hub.app.state.hub
+    ops.hub.clock.advance(1)
+    keep_online(ops.desk)
+    _room(ops, ops.device, 3)
+    _room(ops, ops.scene.other_device, 0.5)
+    ops.desk.execute(
+        "UPDATE hub.device SET features = array_remove(features, %s) WHERE id = %s", SUBAGENT_BESIDE, ops.device.id
+    )
+    jobs.sweep(hub)
+    assert ops.desk.rows("SELECT device_id FROM hub.session WHERE id = %s", attempt) == [(None,)]
+    ops.desk.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", SUBAGENT_BESIDE, ops.device.id
+    )
+    jobs.sweep(hub)
+    assert ops.desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", attempt) == [(ops.device.id,)]
+
+
+def test_an_attempt_follows_where_the_parents_device_is_the_only_one(ops: Ops) -> None:
+    announce(ops.desk, SUBAGENT_RETRY, SUBAGENT_BESIDE)
+    with ops.hub.pool.connection() as connection:
+        wg, own = UUID(ops.desk.wg), UUID(ops.device.id)
+        assert child_retry.other_device(connection, wg, own)
+        connection.execute("UPDATE hub.device SET features = '{}' WHERE id <> %s", (own,))
+        assert child_retry.other_device(connection, wg, own)
+        connection.execute(
+            "UPDATE hub.device SET features = array_remove(features, %s) WHERE id = %s", (SUBAGENT_BESIDE, own)
+        )
+        assert not child_retry.other_device(connection, wg, own)
+        connection.rollback()

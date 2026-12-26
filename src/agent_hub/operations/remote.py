@@ -23,8 +23,9 @@ parent's and the child's device locally before:
   `setting_failure` `{model_id, reason}` (ADR-1032 section 3), so the parent's device fails the `subagent.request`
   with the sentence that names the setting, as for a child on its own device. To a device that announced
   `subagent.retry` a child is also listed with `retry_of` and `operation_id` when it is the hub's next attempt of a
-  child a device refused for lack of capacity (`agent_hub.sessions.child_retry`), and with `reason`: the failure reason
-  of a failed child, or `capacity_exhausted` for such an attempt that waits without a device.
+  child a device refused for lack of capacity, or whose start did not come up (`agent_hub.sessions.child_retry`), and
+  with `reason`: the failure reason of a failed child, or why a child without a device waits, as the scheduler judged it
+  last (`state_reason` of the waiting child, ADR-2928) - left out while no pass has judged it.
 - **What keeps the task** (`busy`, for the release decision of ADR-631 section 2): a child on another device that
   is not `idle`, `suspended` or ended, or one that has not ended with an instruction routed to it that its device has
   neither accepted nor refused while its operation is `accepted` or `executing` (a refused instruction, or one whose
@@ -94,8 +95,6 @@ MOVED_REQUEST_SQL = (
 )
 """SQL over `hub.child_prompt r`: the request of the hub's next attempt of a refused child, moved to it
 (`agent_hub.sessions.child_retry`)."""
-RETRY_REASON = "capacity_exhausted"
-"""The `reason` of a listed attempt that waits without a device (`agent_hub.sessions.child_retry`)."""
 
 
 def elsewhere(connection: Connection, child_id: UUID | str) -> bool:
@@ -116,18 +115,33 @@ def record_start(connection: Connection, child_id: UUID, operation_id: UUID, now
 
 
 def placed(connection: Connection, session_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
-    """For each of `session_ids` whose parent runs on another device: its instructions but stops that its device has
+    """`handed` for each of `session_ids` whose parent runs on another device."""
+    found = handed(connection, session_ids)
+    return {child: prompts for child, (elsewhere_, prompts) in found.items() if elsewhere_}
+
+
+HANDED_SQL = (
+    f"SELECT c.id, {ELSEWHERE} FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
+    f" WHERE c.id = ANY(%s::uuid[]) AND ({ELSEWHERE}"
+    " OR EXISTS (SELECT 1 FROM hub.child_prompt r WHERE r.session_id = c.id))"
+)
+"""The children of `handed` among some sessions, by their primary keys, and whether their parent runs on another
+device; `hub.child_prompt` by its index on `session_id`."""
+
+
+def handed(connection: Connection, session_ids: list[str]) -> dict[str, tuple[bool, list[dict[str, Any]]]]:
+    """For each of `session_ids` that the hub placed itself: whether its parent runs on another device, and its
+    instructions but stops that its device has
     neither accepted nor refused (`OPEN_SQL`) while their operation is `accepted` or `executing` (`LIVE_SQL`), at most
     `LIST_MAX`, oldest first (`child_prompts`, module docstring). The request of the hub's next attempt of a refused
     child (`agent_hub.sessions.child_retry`) is listed whatever its operation's state (`MOVED_REQUEST_SQL`): the
-    parent's device completed that `subagent.request` when the refused child's start ran on it."""
-    found: dict[str, list[dict[str, Any]]] = {
-        str(row[0]): []
-        for row in connection.execute(
-            f"SELECT c.id FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
-            f" WHERE c.id = ANY(%s::uuid[]) AND {ELSEWHERE}",
-            (session_ids,),
-        ).fetchall()
+    parent's device completed that `subagent.request` when the refused child's start ran on it.
+
+    A child on its parent's own device is one of them when the hub placed it there after its registration (ADR-2928,
+    `agent_hub.sessions.child_retry`): only such a child has a request in `hub.child_prompt`. Its runner starts it by
+    that request like a child of a parent elsewhere."""
+    found: dict[str, tuple[bool, list[dict[str, Any]]]] = {
+        str(row[0]): (bool(row[1]), []) for row in connection.execute(HANDED_SQL, (session_ids,)).fetchall()
     }
     for child, operation, event, triggered in connection.execute(
         "SELECT session_id, operation_id, params_event_id, triggered_by FROM (SELECT r.session_id, r.operation_id,"
@@ -137,7 +151,7 @@ def placed(connection: Connection, session_ids: list[str]) -> dict[str, list[dic
         f" AND (o.state IN {LIVE_SQL} OR {MOVED_REQUEST_SQL})) w WHERE n <= %s ORDER BY routed_at, operation_id",
         (list(found), STOP, LIST_MAX),
     ).fetchall():
-        found[str(child)].append(
+        found[str(child)][1].append(
             {
                 "operation_id": str(operation),
                 "params_event_id": str(event),
@@ -199,35 +213,21 @@ excludes nothing - with a lower bound alone a generic plan takes a third of the 
 sessions (`session_device`). The rows, their order and their fields are those of the join before."""
 UNTIL = "infinity"
 """The upper bound of the window of ended children in `LISTING_SQL`: none (module docstring of `LISTING_SQL`)."""
-WAITS_SQL = (
-    ", CASE WHEN c.device_id IS NULL AND c.retry_of IS NULL THEN (SELECT t.reason FROM hub.session_transition t"
-    " WHERE t.session_id = c.id AND t.seq = 1) END"
-)
-"""The eleventh column of `listing` while the hub switch `child_anywhere` is on: the typed reason of a first child that
-waits since its registration (`agent_hub.operations.placement.Waits`, rule E-92), from its first transition. The
-registration admits such a child only while fewer of them wait for the sessions of its parent's device than the hub
-setting `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` (`agent_hub.operations.placement.device_full`), so `listing` holds at
-most that many of them, at most a tenth of its contract's entries (`agent_hub.config.MAX_SUBAGENT_DEVICE_WAITING`),
-and never cuts the list."""
-LISTING_WAITS_SQL = _LISTING_COLUMNS + WAITS_SQL + _LISTING_FROM
-"""`LISTING_SQL` with `WAITS_SQL` as its eleventh column, while `child_anywhere` is on."""
 
 
 def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict[str, Any]]:
-    """`remote_children` of the device (module docstring, `LISTING_SQL`), oldest first. Only while the hub switch
-    `child_anywhere` is on does the statement read the reason of a first child that waits since its registration
-    (`LISTING_WAITS_SQL`); off, it is `LISTING_SQL`, and such a child left from a time the switch was on is listed
-    without `reason` until the sweep ends it (`agent_hub.scheduler.reschedule`)."""
+    """`remote_children` of the device (module docstring, `LISTING_SQL`), oldest first. While the hub switch
+    `child_anywhere` is off, a first child left waiting from a time it was on is listed without `reason` until the
+    sweep ends it (`agent_hub.scheduler.reschedule`): no pass judges it any more."""
     anywhere = load.child_anywhere()
     rows = connection.execute(
-        LISTING_WAITS_SQL if anywhere else LISTING_SQL,
+        LISTING_SQL,
         {"instruct": INSTRUCT, "max": LIST_MAX, "since": now - RECENT, "until": UNTIL, "device": device_id},
     ).fetchall()
     retries = bool(rows) and announced(connection, device_id, SUBAGENT_RETRY)
     found = []
     for row in rows:
-        child, parent, state, accepted, refused, from_setting, reason, first, request, waiting = row[:10]
-        waits = row[10] if anywhere else None
+        child, parent, state, accepted, refused, from_setting, reason, first, request, waiting = row
         item: dict[str, Any] = {"session_id": str(child), "parent_session_id": str(parent), "state": state}
         if accepted:
             item["accepted"] = list(accepted)
@@ -237,7 +237,8 @@ def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict
             # no access serves the model of the owner's setting for subagents: the parent's device says so
             item["setting_failure"] = {"model_id": from_setting, "reason": reason}
         if retries:
-            item |= _retry_fields(first, request, state, reason, waiting=bool(waiting), waits=waits)
+            judged = reason if state == "failed" or (waiting and (first is not None or anywhere)) else None
+            item |= _retry_fields(first, request, state, judged)
         found.append(item)
     return found
 
@@ -248,7 +249,7 @@ REFUSED_SQL = (
     " FROM hub.session p JOIN hub.session c ON c.parent_session_id = p.id"
     # the literals of the index predicate, never parameters: a generic plan matches the partial index only so
     " WHERE p.device_id = %s AND p.state NOT IN ('stopped', 'failed')"
-    " AND c.state = 'failed' AND c.state_reason = 'capacity_exhausted' AND c.first_working_at IS NULL"
+    " AND c.state = 'failed' AND c.state_reason IN ('capacity_exhausted', 'stalled') AND c.first_working_at IS NULL"
     " ORDER BY c.ended_at, c.id"
 )
 """The refused children of a device's sessions (`refused`), driven by the device's sessions that have not ended: the
@@ -266,11 +267,12 @@ learn that no attempt follows."""
 
 def refused(connection: Connection, device_id: UUID) -> list[dict[str, Any]]:
     """`refused_children` of the device state, for a device that announced `subagent.retry`: every child of its
-    sessions that have not ended that a device refused with `capacity_exhausted` before it ever worked, with the hub's
-    next attempt (`attempt_id`) or without one - then no attempt follows (`agent_hub.sessions.child_retry` decided so
-    in the refusal's transaction). Listed as long as the parent has not ended, whenever the device reads its state
-    (no window: a device that reads it only hours later still learns the decision). The parent's device waits for
-    nothing of its own: a refused child it does not find here yet is one the hub has not received."""
+    sessions that have not ended that a device refused with `capacity_exhausted`, or whose start the hub ended
+    `stalled` (ADR-2928), before it ever worked, with the hub's next attempt (`attempt_id`) or without one - then no
+    attempt follows (`agent_hub.sessions.child_retry` decided so in the transaction that stored the end). Listed as
+    long as the parent has not ended, whenever the device reads its state (no window: a device that reads it only hours
+    later still learns the decision). The parent's device waits for nothing of its own: a refused child it does not
+    find here yet is one the hub has not received."""
     rows = connection.execute(REFUSED_SQL, (device_id,)).fetchall()
     return [
         {"session_id": child} if attempt is None else {"session_id": child, "attempt_id": attempt}
@@ -278,22 +280,15 @@ def refused(connection: Connection, device_id: UUID) -> list[dict[str, Any]]:
     ]
 
 
-def _retry_fields(
-    first: Any, operation: Any, state: str, reason: str | None, *, waiting: bool, waits: str | None
-) -> dict[str, Any]:
+def _retry_fields(first: Any, operation: Any, state: str, reason: str | None) -> dict[str, Any]:
     """The fields of SUBAGENT-RETRY for a device that announced `subagent.retry` (`listing`): the chain and the request
-    of the hub's next attempt of a refused child (`agent_hub.sessions.child_retry`), and why a child failed or waits
-    without a device - an attempt with `capacity_exhausted`, a first child that waits since its registration
-    (`agent_hub.operations.placement.Waits`, rule E-92) with the typed reason of its first transition (`waits`)."""
+    of the hub's next attempt of a child (`agent_hub.sessions.child_retry`), and why a child failed or waits without a
+    device (`reason`, None when neither or not judged)."""
     out: dict[str, Any] = {}
     if first is not None and operation is not None:
         out["retry_of"], out["operation_id"] = str(first), str(operation)
-    if state == "failed" and reason is not None:
+    if state in ("failed", "requested") and reason is not None:
         out["reason"] = reason
-    elif state == "requested" and waiting and first is not None:
-        out["reason"] = RETRY_REASON
-    elif state == "requested" and waiting and waits is not None:
-        out["reason"] = waits
     return out
 
 
