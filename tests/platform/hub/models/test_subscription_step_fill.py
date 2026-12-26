@@ -24,7 +24,8 @@ from agent_hub.db.pool import transaction
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.subscriptions import history, jobs, steps, summary
 from agent_hub.subscriptions.store import store_reading
-from tests.platform.hub.models.steps_support import drained
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.models.steps_support import FILE_STEPS, RECORD_STEPS, drained
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_quotas import _subscription
 from tests.platform.hub.models.test_subscription_history import _further
@@ -90,9 +91,7 @@ def _cursor(meter: Meter) -> tuple[Any, ...]:
 
 
 def _xmins(meter: Meter, record: str) -> dict[tuple[Any, ...], str]:
-    rows = meter.rows(
-        "SELECT step, ts, owner_id, xmin::text FROM hub.subscription_step WHERE credential_id = %s", record
-    )
+    rows = meter.rows(f"SELECT step, ts, owner_id, version FROM {RECORD_STEPS} s WHERE credential_id = %s", record)
     return {(step, ts, owner): str(xmin) for step, ts, owner, xmin in rows}
 
 
@@ -216,7 +215,7 @@ def test_the_deletion_of_a_former_owner_meets_a_step_in_progress(keys: Keys) -> 
         _raw(meter, record, reader.id, moment, _record_sample(rng, moment, meter.low.id))
     _start(meter)
     meter.execute("UPDATE hub.subscription_step_fill SET record_id = %s WHERE id = 1", record)
-    parts = ("subscription_step", "subscription_newest", "subscription_sample")
+    parts = ("subscription_step", "subscription_course", "subscription_newest", "subscription_sample")
     deletion = [s for s in auth_jobs.USER_ROWS if any(part in s for part in parts)]
     errors: list[BaseException] = []
 
@@ -260,7 +259,7 @@ def test_the_deletion_of_a_former_owner_takes_the_rows_of_its_newest_samples(key
         moment = now - timedelta(hours=hours)
         assert _store(keys, record, owner.id, moment, _record_sample(rng, moment, meter.low.id))
     assert {row[1] for row in _newest_table(meter)} == {writer.id, reader.id}
-    parts = ("subscription_step", "subscription_newest", "subscription_sample")
+    parts = ("subscription_step", "subscription_course", "subscription_newest", "subscription_sample")
     with transaction(keys.hub.pool) as connection:
         for statement in auth_jobs.USER_ROWS:
             if any(part in statement for part in parts):
@@ -556,12 +555,32 @@ def test_a_step_of_the_backfill_writes_nothing_while_a_push_of_the_device_runs(k
 
 
 REPAIR = files("agent_hub.db").joinpath("migrations", "20261226121933_subscription_step_repair.sql")
+COURSE = files("agent_hub.db").joinpath("migrations", "20261226203500_subscription_course.sql")
+_MOVE_FROM = "INSERT INTO hub.subscription_course (credential_id, step, owner_id, since, at, general, fable)"
+MOVE = (
+    _MOVE_FROM
+    + COURSE.read_text(encoding="utf-8").split(_MOVE_FROM, 1)[1].split("REVOKE ALL ON hub.subscription_course")[0]
+)
+"""The part of the migration of the packed rows that moves the rows of the step tables into them and empties those."""
 
 
-def test_the_migration_repairs_the_rows_a_backfill_left_of_a_replaced_sample(keys: Keys) -> None:
-    """Rows a hub before the repair left: those of a read sample whose bucket holds one never read now. The migration
-    removes them and lets the backfill do the token files again; a file without such a row keeps every row, a read
-    sample that reached the end of its retention keeps its rows, and a hub without a wrong row keeps its cursor."""
+def _unpacked(meter: Meter) -> None:
+    """The token files' steps back in `hub.operator_step`, as a hub before the packed rows kept them."""
+    meter.execute(
+        "INSERT INTO hub.operator_step (device_id, label, step, ts, at, read, general, fable)"
+        f" SELECT device_id, label, step, ts, at, read, general, fable FROM {FILE_STEPS} s"
+    )
+    meter.execute("DELETE FROM hub.operator_course")
+
+
+def test_the_migration_repairs_the_rows_a_backfill_left_of_a_replaced_sample(
+    keys: Keys, migrated_db: HubDatabase
+) -> None:
+    """Rows a hub before the repair left in `hub.operator_step`: those of a read sample whose bucket holds one never
+    read now. The migration removes them and lets the backfill do the token files again; a file without such a row
+    keeps every row, a read sample that reached the end of its retention keeps its rows, and a hub without a wrong row
+    keeps its cursor. The migration of the packed rows then moves what is left (20261226203500_subscription_course),
+    and the backfill writes the token files again into the packed rows."""
     meter, rng, now = keys.bill.meter, random.Random(103), keys.hub.clock()
     start = bucket_start(now) - timedelta(hours=3)
     device = str(keys.issuer.id)
@@ -574,6 +593,8 @@ def test_the_migration_repairs_the_rows_a_backfill_left_of_a_replaced_sample(key
             with transaction(keys.hub.pool) as connection:
                 assert history.store_file_sample(connection, UUID(device), label, moment, entry)
     _fill(keys, now, samples=100)
+    packed = _file_table(meter, device, "seat-b")
+    _unpacked(meter)
     right = "SELECT s.*, s.xmin::text FROM hub.operator_step s WHERE label = 'seat-b' ORDER BY step, ts"
     cursor, kept = meter.rows("SELECT * FROM hub.subscription_step_fill"), meter.rows(right)
     text = REPAIR.read_text(encoding="utf-8")
@@ -589,12 +610,18 @@ def test_the_migration_repairs_the_rows_a_backfill_left_of_a_replaced_sample(key
     )
     # and a read sample of the other file that is gone with its retention
     meter.execute("DELETE FROM hub.operator_sample WHERE label = 'seat-b' AND at = %s", start + timedelta(seconds=20))
-    assert _file_table(meter, device, "seat-a") != _kept(_file_reference(meter, device, "seat-a"), now)
     meter.execute(text)
     done = "SELECT records_done, done, newest_records_done, newest_done FROM hub.subscription_step_fill"
     assert meter.rows(done) == [(True, False, True, False)]
     assert meter.rows(right) == kept
+    # the move of the packed rows: the steps the repair left, packed, and the step table empty (as the owner, which
+    # runs the migrations: the writer may not empty a table)
+    with migrated_db.admin() as admin:
+        admin.execute(MOVE)
+    assert meter.rows("SELECT count(*) FROM hub.operator_step") == [(0,)]
+    assert _file_table(meter, device, "seat-b") == packed
+    assert _file_table(meter, device, "seat-a") != _kept(_file_reference(meter, device, "seat-a"), now)
     _fill(keys, now, samples=100)
     assert _file_table(meter, device, "seat-a") == _kept(_file_reference(meter, device, "seat-a"), now)
     assert _newest_table(meter) == _newest_expected(meter)
-    assert meter.rows(right) == kept
+    assert _file_table(meter, device, "seat-b") == packed

@@ -284,7 +284,7 @@ def test_every_delete_and_overwrite_of_the_hub_is_kept() -> None:
     assert manual == MANUAL_CLEANUP
     # the scan finds the known places (a scan that finds nothing would pass as well)
     found = {(table, operation) for operations in sources().values() for operation, table, _ in operations}
-    known = {("passkey", "delete"), ("quota_snapshot", "update"), ("invite", "null"), ("operator_step", "delete")}
+    known = {("passkey", "delete"), ("quota_snapshot", "update"), ("invite", "null"), ("operator_course", "delete")}
     assert known <= found
 
 

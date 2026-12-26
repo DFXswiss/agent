@@ -1,13 +1,13 @@
 """U-HUB-subscriptions (the course read from prepared rows only; ADR-2721, ADR-091 section 3c, ADR-1191): `GET
-/v1/me/subscriptions/summary` with a span reads its course from the step tables (`hub.subscription_step`,
-`hub.operator_step`) and the figures of the newest samples (`hub.subscription_newest`, `hub.operator_newest`,
-`agent_hub.subscriptions.stepcourse`), never from a sample. Every test compares that course with the one function
-computed from every stored sample that counts for the row - `summary.Series.before` and `summary.FileSeries.before`
-(`course_reference.course_charts`, `_reference`): samples stored in a random order through the write path, every kind of
-row (own records, one with a former owner, the second program's own login is not on in this scene; records of other
-owners, one with two owners; token files of two devices, read and never read; a record named like a token file), the
-ranges of the web and the tool, a span the end cuts, spans no step table holds as asked, and samples that keep arriving
-after the clock moved."""
+/v1/me/subscriptions/summary` with a span reads its course from the packed step rows (`hub.subscription_course`,
+`hub.operator_course`, ADR-3046) and the figures of the newest samples (`hub.subscription_newest`,
+`hub.operator_newest`, `agent_hub.subscriptions.stepcourse`), never from a sample. Every test compares that course with
+the one function computed from every stored sample that counts for the row - `summary.Series.before` and
+`summary.FileSeries.before` (`course_reference.course_charts`, `_reference`): samples stored in a random order through
+the write path, every kind of row (own records, one with a former owner, the second program's own login is not on in
+this scene; records of other owners, one with two owners; token files of two devices, read and never read; a record
+named like a token file), the ranges of the web and the tool, a span the end cuts, spans no step table holds as asked,
+and samples that keep arriving after the clock moved."""
 
 from __future__ import annotations
 
@@ -435,14 +435,14 @@ def _nodes(connection: Any, statement: str, params: dict[str, Any]) -> list[dict
 
 
 def test_the_reads_are_index_ranges_of_the_prepared_rows(keys: Keys, owner: psycopg.Connection[Any]) -> None:
-    """ADR-1191 (100 ms per statement): the rows of the steps come from an index-only range of the covering primary key
-    per subscription, the newest samples' figures by the primary key, at most one row per owner (two per file); no
-    statement of the course names a table of samples."""
+    """ADR-1191 (100 ms per statement), ADR-3046: the rows of the steps come from the packed row of the span's length by
+    the primary key, at most one per owner and subscription (one per device and file), the newest samples' figures by
+    the primary key, at most one row per owner (two per file); no statement of the course names a table of samples."""
     scene = _Scene(keys, 17)
     scene.first()
     filled(keys.hub)
     now = keys.hub.clock()
-    for table in ("subscription_step", "operator_step", "subscription_newest", "operator_newest"):
+    for table in ("subscription_course", "operator_course", "subscription_newest", "operator_newest"):
         owner.execute(f"VACUUM ANALYZE hub.{table}")
     span = summary.checked(_window(now, 86_400, 300), now).span
     assert span is not None
@@ -457,8 +457,8 @@ def test_the_reads_are_index_ranges_of_the_prepared_rows(keys: Keys, owner: psyc
         for plan in ("seqscan", "hashjoin", "mergejoin", "material"):
             connection.execute(f"SET LOCAL enable_{plan} = off")
         for statement, values, kinds, index in (
-            (stepcourse.RECORD_ROWS, records, {"Index Only Scan"}, "subscription_step_pkey"),
-            (stepcourse.FILE_ROWS, {**params, **files}, {"Index Only Scan"}, "operator_step_pkey"),
+            (stepcourse.RECORD_ROWS, records, {"Index Scan"}, "subscription_course_pkey"),
+            (stepcourse.FILE_ROWS, {**params, **files}, {"Index Scan"}, "operator_course_pkey"),
             (stepcourse.RECORD_NEWEST, records, {"Index Scan"}, "subscription_newest_pkey"),
             (stepcourse.FILE_NEWEST, files, {"Index Scan"}, "operator_newest_pkey"),
         ):
@@ -468,3 +468,6 @@ def test_the_reads_are_index_ranges_of_the_prepared_rows(keys: Keys, owner: psyc
             assert {node["Node Type"] for node in nodes} <= kinds, nodes
             if index.endswith("newest_pkey"):
                 assert nodes[0]["Actual Rows"] <= 2, nodes
+            if index.endswith("course_pkey"):
+                # one packed row per owner of the span's length, whatever the number of steps
+                assert all(node["Actual Rows"] <= 2 for node in nodes), nodes

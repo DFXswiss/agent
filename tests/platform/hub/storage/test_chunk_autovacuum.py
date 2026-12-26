@@ -26,7 +26,8 @@ def test_no_other_hub_table_carries_storage_parameters(store: Store) -> None:
     map current (migration 20261214231626_insert_vacuum_routing_tables; `hub.event`, whose prompts the routing reads
     from the index alone, migration 20261215234412_prompt_route_start, ADR-1191), and the step tables of the course of
     "net free", whose covering keys the read takes alone while samples keep arriving (migration
-    20261224091001_subscription_step); every other table keeps the server's defaults."""
+    20261224091001_subscription_step), and their packed rows, which each sample updates in place (migration
+    20261226203500_subscription_course, ADR-3046); every other table keeps the server's defaults."""
     rows = store.rows(
         "SELECT c.relname, c.reloptions FROM pg_catalog.pg_class c WHERE c.relnamespace = 'hub'::regnamespace"
         " AND c.reloptions IS NOT NULL ORDER BY 1"
@@ -35,8 +36,10 @@ def test_no_other_hub_table_carries_storage_parameters(store: Store) -> None:
         "audit",
         "context_chunk",
         "event",
+        "operator_course",
         "operator_step",
         "session_transition",
+        "subscription_course",
         "subscription_step",
     ]
     options = {row[0]: set(row[1]) for row in rows}
@@ -53,3 +56,24 @@ def test_no_other_hub_table_carries_storage_parameters(store: Store) -> None:
             "autovacuum_analyze_threshold=50000",
         }
     )
+    assert (
+        options["subscription_course"]
+        == options["operator_course"]
+        == {
+            "autovacuum_vacuum_scale_factor=0",
+            "autovacuum_vacuum_threshold=1000",
+            "autovacuum_vacuum_insert_scale_factor=0",
+            "autovacuum_vacuum_insert_threshold=1000",
+            "autovacuum_analyze_scale_factor=0",
+            "autovacuum_analyze_threshold=1000",
+        }
+    )
+    toasts = store.rows(
+        "SELECT c.relname, t.reloptions FROM pg_catalog.pg_class c"
+        " JOIN pg_catalog.pg_class t ON t.oid = c.reltoastrelid"
+        " WHERE c.oid IN ('hub.subscription_course'::regclass, 'hub.operator_course'::regclass) ORDER BY 1"
+    )
+    assert [(row[0], set(row[1] or [])) for row in toasts] == [
+        (name, {"autovacuum_vacuum_scale_factor=0", "autovacuum_vacuum_threshold=5000"})
+        for name in ("operator_course", "subscription_course")
+    ]

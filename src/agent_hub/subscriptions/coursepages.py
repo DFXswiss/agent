@@ -1,8 +1,8 @@
 """The course of the summary in pages (ADR-2469; the paging of ADR-2200, applied to the course alone).
 
 `GET /v1/me/subscriptions/summary` with a span reads the prepared rows (`stepcourse`) of at most `PAGE` subscriptions
-per request, not of every one: a cold server needs a random read of the key of `hub.subscription_step` per
-subscription, and one read for 200 shared subscriptions took 120 to 189 ms cold
+per request, not of every one: a cold server needs a random read per subscription (the key of the step rows before,
+their packed row since ADR-3046), and one read for 200 shared subscriptions took 120 to 189 ms cold
 (docs/platform/hub-call-inventory/F-PR2469.md). Every other part of the answer is computed whole in every request.
 
 The hub computes every figure of the course itself, also across pages (owner rule 2026-12-04: the page and the agent

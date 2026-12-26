@@ -53,7 +53,10 @@ USER_ROWS = (
     " AND g.credential_id = s.credential_id AND g.bucket = s.bucket",
     # the steps and the newest rows of the user's samples (the user's own records lose theirs with the record): found
     # through the samples' owner index, as the steps' only index leads with the record
-    # (20261224091001_subscription_step)
+    # (20261224091001_subscription_step; the packed rows since 20261226203500_subscription_course, the old table for the
+    # rows of the previous hub code after a rollback)
+    "DELETE FROM hub.subscription_course WHERE owner_id = %(user)s AND credential_id IN"
+    " (SELECT s.credential_id FROM hub.subscription_sample s WHERE s.owner_id = %(user)s)",
     "DELETE FROM hub.subscription_step WHERE owner_id = %(user)s AND credential_id IN"
     " (SELECT s.credential_id FROM hub.subscription_sample s WHERE s.owner_id = %(user)s)",
     "DELETE FROM hub.subscription_newest WHERE owner_id = %(user)s AND credential_id IN"

@@ -1,5 +1,14 @@
-"""The steps of the course of "net free" (migration 20261224091001_subscription_step; written here, read by the course
-of the summary, `agent_hub.subscriptions.stepcourse`).
+"""The steps of the course of "net free" (migrations 20261224091001_subscription_step and
+20261226203500_subscription_course; written here, read by the course of the summary,
+`agent_hub.subscriptions.stepcourse`).
+
+A step row is stored packed (ADR-3046): one row per record, step length and owner (`hub.subscription_course`), per
+device, token file and step length (`hub.operator_course`), whose arrays hold one element per step from `since` on (`at`
+null: the step has no row). Every write below names its step rows as before (`_values`, `_columns`) and merges them
+into the packed rows in one statement per write (`UPSERT_RECORD`, `UPSERT_FILE`, `RESET_FILE`, `_packed`), by the
+rule of the step rows element by element (`hub.course_merge`): "a step row" below is such an element. The steps a
+length no longer keeps leave the packed row in the same statement, the steps of other owners after it
+(`EXPIRED_RECORD`). `hub.subscription_step` and `hub.operator_step` are empty since that migration and no longer used.
 
 The course of `GET /v1/me/subscriptions/summary` (`agent_hub.subscriptions.summary`, ADR-091 section 3c) shows per
 subscription and step the figure of its newest sample before the step's end, evaluated at that end. One function
@@ -31,7 +40,7 @@ file's newest read row back to the read sample before it.
   snapshot of token files stays far below 100 ms) - and, when the sample changes more, names it in
   `hub.subscription_step_gap` (`GAP_RECORD`, migration 20261226092037_subscription_step_gap).
 - `write_file(connection, device, label, at, entry, replaced=...)`: the same per device and token file
-  (`hub.operator_step`, `hub.operator_step_gap`), with the read sample before it as well (a read sample beats a newer
+  (`hub.operator_course`, `hub.operator_step_gap`), with the read sample before it as well (a read sample beats a newer
   one never read) and the next read sample as the end of a read one's steps - without one, the step of the file's
   newest sample, as a read sample is what `FileSeries.before` gives after it over every newer sample never read. A
   sample never read that replaced a read one of its bucket (`replaced`, `history.store_file_sample`) also sets every
@@ -204,11 +213,12 @@ FILE_AFTER_READ = (
 )
 """The next read sample of the device's token file after the bucket of `at` (one row of the same index)."""
 FILE_HELD = (
-    "SELECT s.step, s.ts FROM hub.operator_step s WHERE s.device_id = %(device)s AND s.label = %(label)s"
-    " AND s.at = %(replaced)s AND s.read"
+    "SELECT s.step, s.since + make_interval(secs => s.step * (e.k - 1)) FROM hub.operator_course s"
+    " CROSS JOIN LATERAL unnest(s.at, s.read) WITH ORDINALITY AS e(at, read, k)"
+    " WHERE s.device_id = %(device)s AND s.label = %(label)s AND e.at = %(replaced)s AND e.read"
 )
-"""The steps that hold a read sample of the device's token file that a sample never read replaced in its bucket: an
-index-only read of the file's steps (at most `KEPT` of each length, 1,352 rows)."""
+"""The steps that hold a read sample of the device's token file that a sample never read replaced in its bucket: the
+file's four packed rows by the primary key (at most `KEPT` steps of each length, 1,352 elements)."""
 FILE_NEWEST = (
     "SELECT DISTINCT b.bucket FROM unnest(%(ends)s::timestamptz[]) e(t) CROSS JOIN LATERAL ("
     "SELECT o.bucket FROM hub.operator_sample o WHERE o.device_id = %(device)s AND o.label = %(label)s"
@@ -221,35 +231,52 @@ FILE_SAMPLES = (
     " AND o.bucket = ANY(%(buckets)s::timestamptz[])"
 )
 """The samples of the buckets `FILE_NEWEST` found (each one row of the primary key)."""
-ROWS = (
-    "unnest(%(steps)s::integer[], %(ts)s::timestamptz[], %(at)s::timestamptz[], %(read)s::boolean[],"
-    " %(general)s::float8[], %(fable)s::float8[]) AS r(step, ts, at, read, general, fable)"
+PACKED = (
+    "unnest(%(steps)s::integer[], %(since)s::timestamptz[], %(first)s::integer[], %(last)s::integer[],"
+    " %(kept)s::timestamptz[]) AS p(step, since, a, b, kept) CROSS JOIN LATERAL (SELECT p.step, p.since, p.kept,"
+    " (%(at)s::timestamptz[])[p.a:p.b] AS at, (%(read)s::boolean[])[p.a:p.b] AS read,"
+    " (%(general)s::float8[])[p.a:p.b] AS general, (%(fable)s::float8[])[p.a:p.b] AS fable) g"
 )
-SAME = "(s.general, s.fable) IS DISTINCT FROM (EXCLUDED.general, EXCLUDED.fable)"
-UPSERT_RECORD = (
-    "INSERT INTO hub.subscription_step AS s (credential_id, step, ts, owner_id, at, general, fable)"
-    f" SELECT %(id)s, r.step, r.ts, %(owner)s, r.at, r.general, r.fable FROM {ROWS}"
-    " ON CONFLICT (credential_id, step, ts, owner_id) DO UPDATE SET at = EXCLUDED.at, general = EXCLUDED.general,"
-    f" fable = EXCLUDED.fable WHERE s.at < EXCLUDED.at OR (s.at = EXCLUDED.at AND {SAME})"
+"""The steps of a write per length (`_packed`): from `since` one element per step (null `at`: none), the slice `a` to
+`b` of the flat arrays, and `kept`, the oldest step the length keeps (null: no bound)."""
+KEPT_OF = (
+    "(SELECT k.kept FROM unnest(%(steps)s::integer[], %(kept)s::timestamptz[]) AS k(step, kept) WHERE k.step = s.step)"
 )
-"""Every step of a sample in one statement: a row takes only a sample that is not older; the same one with the same
-figures rewrites none (no dead row)."""
-UPSERT_FILE = (
-    "INSERT INTO hub.operator_step AS s (device_id, label, step, ts, at, read, general, fable)"
-    f" SELECT %(device)s, %(label)s, r.step, r.ts, r.at, r.read, r.general, r.fable FROM {ROWS}"
-    " ON CONFLICT (device_id, label, step, ts) DO UPDATE SET at = EXCLUDED.at, read = EXCLUDED.read,"
-    " general = EXCLUDED.general, fable = EXCLUDED.fable WHERE (s.read, s.at) < (EXCLUDED.read, EXCLUDED.at)"
-    f" OR (s.read = EXCLUDED.read AND s.at = EXCLUDED.at AND {SAME})"
-)
+_OLD_RECORD = "s.since, s.at, NULL, s.general, s.fable"
+_NEW_RECORD = "EXCLUDED.since, EXCLUDED.at, NULL, EXCLUDED.general, EXCLUDED.fable"
+_OLD_FILE = "s.since, s.at, s.read, s.general, s.fable"
+_NEW_FILE = "EXCLUDED.since, EXCLUDED.at, EXCLUDED.read, EXCLUDED.general, EXCLUDED.fable"
+
+
+RECORD_COLUMNS = "since, at, general, fable"
+FILE_COLUMNS = "since, at, read, general, fable"
+_RECORD_INSERT = "INSERT INTO hub.subscription_course AS s (credential_id, owner_id, step, since, at, general, fable)"
+_FILE_INSERT = "INSERT INTO hub.operator_course AS s (device_id, label, step, since, at, read, general, fable)"
+
+
+def _upsert(insert: str, key: str, values: str, file: bool, reset: bool) -> str:
+    """The upsert of the packed rows of one write (`PACKED`) by the rule of `hub.course_merge`: a row that changes is
+    written once, one that does not change is not written (`hub.course_changes`, no dead row). `insert` names the
+    table and its columns (`_RECORD_INSERT`, `_FILE_INSERT`), so the statement names its table in its text."""
+    old, new = (_OLD_FILE, _NEW_FILE) if file else (_OLD_RECORD, _NEW_RECORD)
+    columns = FILE_COLUMNS if file else RECORD_COLUMNS
+    read = "g.read" if file else "NULL"
+    args = f"{old}, {new}, s.step, {KEPT_OF}, {'true' if reset else 'false'}"
+    merged = ", ".join(f"m.{column}" for column in columns.split(", "))
+    return (
+        f"{insert} SELECT {values}, g.step, {merged} FROM {PACKED}"
+        f" CROSS JOIN LATERAL hub.course_merge(NULL, NULL, NULL, NULL, NULL, g.since, g.at, {read}, g.general,"
+        f" g.fable, g.step, g.kept, false) m ON CONFLICT ({key}, step) DO UPDATE SET ({columns}) = (SELECT {merged}"
+        f" FROM hub.course_merge({args}) m) WHERE hub.course_changes({args})"
+    )
+
+
+UPSERT_RECORD = _upsert(_RECORD_INSERT, "credential_id, owner_id", "%(id)s, %(owner)s", False, False)
+"""Every step of a sample in one statement, one packed row per length (migration 20261226203500_subscription_course):
+an element takes only a sample that is not older; the same one with the same figures rewrites no row (no dead row)."""
+UPSERT_FILE = _upsert(_FILE_INSERT, "device_id, label", "%(device)s, %(label)s", True, False)
 """The same per device and token file: a read sample beats one never read, then the newer one."""
-RESET_FILE = (
-    "INSERT INTO hub.operator_step AS s (device_id, label, step, ts, at, read, general, fable)"
-    f" SELECT %(device)s, %(label)s, r.step, r.ts, r.at, r.read, r.general, r.fable FROM {ROWS}"
-    " ON CONFLICT (device_id, label, step, ts) DO UPDATE SET at = EXCLUDED.at, read = EXCLUDED.read,"
-    " general = EXCLUDED.general, fable = EXCLUDED.fable"
-    " WHERE (s.at, s.read, s.general, s.fable) IS DISTINCT FROM (EXCLUDED.at, EXCLUDED.read, EXCLUDED.general,"
-    " EXCLUDED.fable)"
-)
+RESET_FILE = _upsert(_FILE_INSERT, "device_id, label", "%(device)s, %(label)s", True, True)
 """The steps of a replaced read sample (`FILE_HELD`) with what the stored samples give now, whatever they held: the
 sample they held is gone, so the rule of `UPSERT_FILE` (a read sample beats one never read) no longer holds for them."""
 _NEWEST_SET = (
@@ -273,10 +300,36 @@ REPLACED_FILE = (
     "DELETE FROM hub.operator_newest WHERE device_id = %(device)s AND label = %(label)s AND read AND at = %(replaced)s"
 )
 """The newest read row of a token file whose sample one never read replaced in its bucket."""
-EXPIRED = " AND ((step = 300 AND ts < %(k300)s) OR (step = 1800 AND ts < %(k1800)s) OR (step = 7200 AND ts < %(k7200)s)"
-EXPIRED += " OR (step = 21600 AND ts < %(k21600)s))"
-EXPIRED_RECORD = "DELETE FROM hub.subscription_step WHERE credential_id = %(id)s" + EXPIRED
-EXPIRED_FILE = "DELETE FROM hub.operator_step WHERE device_id = %(device)s AND label = %(label)s" + EXPIRED
+LAST_STEP = "s.since + make_interval(secs => s.step * (cardinality(s.at) - 1))"
+"""The start of the last step of a packed row (it holds a value)."""
+
+
+_RECORD_DELETE = "DELETE FROM hub.subscription_course s"
+_RECORD_UPDATE = "UPDATE hub.subscription_course s"
+_FILE_DELETE = "DELETE FROM hub.operator_course s"
+_FILE_UPDATE = "UPDATE hub.operator_course s"
+
+
+def _expire(delete: str, update: str, rows: str, file: bool) -> str:
+    """The steps of the packed rows `rows` (a condition on `s`) that their length no longer keeps (`kept`, per length
+    in `%(steps)s` and `%(kept)s`): a row whose last step is older goes, the others lose their older steps
+    (`hub.course_merge` without new elements). The count of the rows changed. `delete` and `update` name the table
+    (`_RECORD_DELETE`, `_RECORD_UPDATE`; `_FILE_DELETE`, `_FILE_UPDATE`)."""
+    old, columns = (_OLD_FILE, FILE_COLUMNS) if file else (_OLD_RECORD, RECORD_COLUMNS)
+    merged = ", ".join(f"m.{column}" for column in columns.split(", "))
+    return (
+        "WITH k AS (SELECT * FROM unnest(%(steps)s::integer[], %(kept)s::timestamptz[]) AS k(step, kept)),"
+        f" gone AS ({delete} USING k WHERE {rows} AND s.step = k.step AND {LAST_STEP} < k.kept"
+        f" RETURNING 1), cut AS ({update} SET ({columns}) = (SELECT {merged} FROM hub.course_merge({old},"
+        " NULL, NULL, NULL, NULL, NULL, s.step, k.kept, false) m) FROM k"
+        f" WHERE {rows} AND s.step = k.step AND s.since < k.kept AND {LAST_STEP} >= k.kept RETURNING 1)"
+        " SELECT (SELECT count(*) FROM gone) + (SELECT count(*) FROM cut)"
+    )
+
+
+EXPIRED_RECORD = _expire(_RECORD_DELETE, _RECORD_UPDATE, "s.credential_id = %(id)s", False)
+"""The steps of the record's packed rows of every owner older than their length keeps (`_expire`)."""
+EXPIRED_FILE = _expire(_FILE_DELETE, _FILE_UPDATE, "s.device_id = %(device)s AND s.label = %(label)s", True)
 NEXT = (
     "WITH RECURSIVE found(id, n) AS ("
     "SELECT (SELECT s.{key} FROM hub.{table} s WHERE s.{key} > %(after)s ORDER BY s.{key} LIMIT 1), 1"
@@ -284,10 +337,10 @@ NEXT = (
     " FROM found f WHERE f.id IS NOT NULL AND f.n < %(batch)s) SELECT id FROM found WHERE id IS NOT NULL"
 )
 """The next `batch` records (devices) of the table after `after`, one probe of the primary key each."""
-NEXT_RECORDS = NEXT.format(key="credential_id", table="subscription_step")
-NEXT_DEVICES = NEXT.format(key="device_id", table="operator_step")
-SWEEP_RECORDS = "DELETE FROM hub.subscription_step WHERE credential_id = ANY(%(ids)s::uuid[])" + EXPIRED
-SWEEP_DEVICES = "DELETE FROM hub.operator_step WHERE device_id = ANY(%(ids)s::uuid[])" + EXPIRED
+NEXT_RECORDS = NEXT.format(key="credential_id", table="subscription_course")
+NEXT_DEVICES = NEXT.format(key="device_id", table="operator_course")
+SWEEP_RECORDS = _expire(_RECORD_DELETE, _RECORD_UPDATE, "s.credential_id = ANY(%(ids)s::uuid[])", False)
+SWEEP_DEVICES = _expire(_FILE_DELETE, _FILE_UPDATE, "s.device_id = ANY(%(ids)s::uuid[])", True)
 FILL_SAMPLES = 100
 """The samples one step of the backfill reads (`fill`): one record's or token file's, in the order of their buckets."""
 FILLED = "SELECT done AND newest_done FROM hub.subscription_step_fill WHERE id = 1"
@@ -444,8 +497,35 @@ def kept_from(length: int, moment: datetime) -> datetime:
     return _time((_ms(moment) // size - KEPT[length] + 1) * size)
 
 
-def _expired(moment: datetime) -> dict[str, datetime]:
-    return {f"k{length}": kept_from(length, moment) for length in STEPS}
+def _expired(moment: datetime) -> dict[str, list[Any]]:
+    """The oldest step each length keeps at `moment`, as `_expire` takes them."""
+    return {"steps": list(STEPS), "kept": [kept_from(length, moment) for length in STEPS]}
+
+
+def _packed(rows: dict[str, list[Any]], horizon: datetime | None) -> dict[str, list[Any]]:
+    """The steps `rows` (`_values`, `_columns`: per step its length, start, sample time, read and figures, in any
+    order) as `PACKED` takes them: per length its first step, one element per step from there to its last (a step
+    without a value in between: null), the slice of the flat arrays, and the oldest step the length keeps at `horizon`
+    (None: no bound)."""
+    by_length: dict[int, dict[int, int]] = {}
+    for index, (length, start) in enumerate(zip(rows["steps"], rows["ts"], strict=True)):
+        by_length.setdefault(int(length), {})[_ms(start)] = index
+    found: dict[str, list[Any]] = {
+        name: [] for name in ("steps", "since", "first", "last", "kept", "at", "read", "general", "fable")
+    }
+    for length in sorted(by_length):
+        places, size = by_length[length], length * 1000
+        low, high = min(places), max(places)
+        found["steps"].append(length)
+        found["since"].append(_time(low))
+        found["first"].append(len(found["at"]) + 1)
+        found["kept"].append(None if horizon is None else kept_from(length, horizon))
+        for start in range(low, high + 1, size):
+            place = places.get(start)
+            for name in ("at", "read", "general", "fable"):
+                found[name].append(None if place is None else rows[name][place])
+        found["last"].append(len(found["at"]))
+    return found
 
 
 def _ranges(
@@ -582,8 +662,9 @@ def _write_record(
         newest = max(at, found[0]) if found is not None else at
     after_at = None if after is None else after[0]
     rows = record_rows(before, at, values, after_at, horizon=newest, near=near)
+    # the owner's packed rows lose their expired steps in the upsert, every other owner's after it
+    written = connection.execute(UPSERT_RECORD, {"id": credential, "owner": owner, **_packed(rows, newest)}).rowcount
     connection.execute(EXPIRED_RECORD, {"id": credential, **_expired(newest)})
-    written = connection.execute(UPSERT_RECORD, {"id": credential, "owner": owner, **rows}).rowcount
     if after is None:
         sample = _summary().record_sample(_ms(at), *values)
         connection.execute(NEWEST_RECORD, {"id": credential, "owner": owner, **stretches(sample)})
@@ -624,7 +705,7 @@ def put_record(connection: Connection, credential: UUID, owner: UUID, rows: Sequ
         "general": [row[3] for row in rows],
         "fable": [row[4] for row in rows],
     }
-    connection.execute(UPSERT_RECORD, {"id": credential, "owner": owner, **found})
+    connection.execute(UPSERT_RECORD, {"id": credential, "owner": owner, **_packed(found, None)})
 
 
 def _file(row: Sequence[Any], until: datetime) -> Any:
@@ -683,8 +764,8 @@ def _write_file(
     top = _ms(newest) if read and after is None else None
     after_at = None if after is None else after[0]
     rows = file_rows(before, before_read, at, entry, after_at, horizon=newest, top=top, near=near)
+    written = connection.execute(UPSERT_FILE, {"device": device, "label": label, **_packed(rows, newest)}).rowcount
     connection.execute(EXPIRED_FILE, {"device": device, "label": label, **_expired(newest)})
-    written = connection.execute(UPSERT_FILE, {"device": device, "label": label, **rows}).rowcount
     file = {"device": device, "label": label}
     if after is None:
         _put_newest_file(connection, file, (at, entry))
@@ -745,7 +826,7 @@ def _reset_held(connection: Connection, params: dict[str, Any], replaced: dateti
         found = list(connection.execute(FILE_SAMPLES, {**params, "buckets": buckets}))
     samples = sorted((_file(row, until) for row in found), key=lambda sample: sample.at)
     rows = _values(_summary().FileSeries(samples), held)
-    connection.execute(RESET_FILE, {"device": params["device"], "label": params["label"], **rows})
+    connection.execute(RESET_FILE, {"device": params["device"], "label": params["label"], **_packed(rows, None)})
 
 
 def prune(
@@ -757,7 +838,8 @@ def prune(
     for after, nexts, sweep in ((credential, NEXT_RECORDS, SWEEP_RECORDS), (device, NEXT_DEVICES, SWEEP_DEVICES)):
         ids = [row[0] for row in connection.execute(nexts, {"after": after or NIL, "batch": batch})]
         if ids:
-            removed += connection.execute(sweep, {"ids": ids, **_expired(now)}).rowcount
+            found = connection.execute(sweep, {"ids": ids, **_expired(now)}).fetchone()
+            removed += 0 if found is None else int(found[0])
         places.append(ids[-1] if len(ids) == batch else None)
     return Pruned(removed, places[0], places[1])
 
@@ -935,7 +1017,9 @@ def _fill_record(
             previous = before if index == 0 else (group[index - 1][1], *group[index - 1][3:])
             following = group[index + 1][1] if index + 1 < len(group) else after
             _merge(found, record_rows(previous, row[1], row[3:], following, horizon=now))
-        written += connection.execute(UPSERT_RECORD, {"id": record, "owner": owner, **_columns(found)}).rowcount
+        # the steps are those `now` keeps; the older steps of a row stay to the prune, as the write path leaves them
+        packed = _packed(_columns(found), None)
+        written += connection.execute(UPSERT_RECORD, {"id": record, "owner": owner, **packed}).rowcount
     connection.execute(FILL_RECORD, {"id": record, "bucket": work[-1][0], "done": False})
     return int(written)
 
@@ -1012,7 +1096,7 @@ def _fill_file(
             previous_read = previous
     if not _hold_file(connection, file, used):
         return 0
-    written = connection.execute(UPSERT_FILE, {**file, **_columns(found)}).rowcount
+    written = connection.execute(UPSERT_FILE, {**file, **_packed(_columns(found), None)}).rowcount
     kept_read = None if previous_read is None else bucket_start(previous_read[0])
     connection.execute(FILL_FILE, {**file, "bucket": work[-1][0], "read": kept_read, "done": False})
     return int(written)

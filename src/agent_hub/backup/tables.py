@@ -22,8 +22,8 @@ JSON literals, `timestamptz` as `YYYY-MM-DDTHH:MM:SS.ffffffZ` (microseconds: the
 (`-?[0-9]+(.[0-9]+)?`, never an exponent, so no digit is lost), `text[]` as a JSON array of strings, `uuid[]` as a JSON
 array of `uuid` strings (read back as `uuid[]`; a file written before kept such a column only when it was empty, `[]`),
 `int8[]` and `int4[]` as JSON arrays of integers (an `int4[]` read back only within the signed 32-bit range),
-`timestamptz[]` as a JSON array of `timestamptz` strings in the form above, `float8[]` as a JSON array of numbers, null
-where an element is null.
+`timestamptz[]` as a JSON array of `timestamptz` strings in the form above, `float8[]` as a JSON array of numbers,
+`bool[]` as a JSON array of booleans, null where an element is null.
 An array column is known by its element type (`Column.data_type` `<element>[]`, from the catalog's `udt_name`). A column
 of any other type stops the export (`ValueUnwritable`), so a new type needs a new rule here.
 """
@@ -627,8 +627,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_address", "org_id = %(org)s", append_only=True),
     # the course of the readings of the org's users' subscriptions and of the org's own (ADR-091 section 3c, ADR-1892)
     TableRule("subscription_sample", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
-    # its steps per owner (migration 20261224091001_subscription_step)
+    # its steps per owner (migration 20261224091001_subscription_step; empty since 20261226203500_subscription_course,
+    # rows only of the previous hub code after a rollback)
     TableRule("subscription_step", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    # its steps per owner and step length, packed (migration 20261226203500_subscription_course)
+    TableRule("subscription_course", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     # the samples among them whose steps the job subscriptions.fill_gaps has still to write (migration
     # 20261226092037_subscription_step_gap): a restored hub completes them
     TableRule(
@@ -659,7 +662,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("quota_limit", "owner_id = ANY(%(users)s)"),
     TableRule("operator_quota", DEVICE_ROWS),
     TableRule("operator_sample", DEVICE_ROWS),  # the course of the token files' readings (ADR-091 section 3c)
-    TableRule("operator_step", DEVICE_ROWS),  # its steps (migration 20261224091001_subscription_step)
+    # its steps (migration 20261224091001_subscription_step; empty since 20261226203500_subscription_course)
+    TableRule("operator_step", DEVICE_ROWS),
+    TableRule("operator_course", DEVICE_ROWS),  # its steps per length, packed (20261226203500_subscription_course)
     TableRule("operator_step_gap", DEVICE_ROWS),  # the gaps of its steps (20261226092037_subscription_step_gap)
     TableRule("operator_newest", DEVICE_ROWS),  # its newest figures (migration 20261224221700_subscription_newest)
     TableRule("dfx_issuer", DEVICE_ROWS),
@@ -1188,7 +1193,11 @@ def _is_ints(value: object) -> bool:
 
 
 def _is_moments(value: object) -> bool:
-    return isinstance(value, list) and all(isinstance(item, datetime) for item in value)
+    return isinstance(value, list) and all(item is None or isinstance(item, datetime) for item in value)
+
+
+def _is_flags(value: object) -> bool:
+    return isinstance(value, list) and all(item is None or isinstance(item, bool) for item in value)
 
 
 def _is_figures(value: object) -> bool:
@@ -1230,10 +1239,16 @@ _ENCODERS: Mapping[str, Encoder] = {
     # the exits, durations and time limits of the jobs of a local CI record (20261223200500_pull_record_local_ci), the
     # numbers of the pull requests a workflow run of the mirror names (20261223164829_github_mirror_checks)
     "int4[]": (_is_ints, _same),
-    # the moments the devices of a central image build refused it, next to their IDs (20261223114500_vm_images)
-    "timestamptz[]": (_is_moments, lambda value: [format_timestamp(item) for item in value]),
+    # the moments the devices of a central image build refused it, next to their IDs (20261223114500_vm_images); the
+    # sample times of a packed row of steps, null where a step has none (20261226203500_subscription_course)
+    "timestamptz[]": (
+        _is_moments,
+        lambda value: [None if item is None else format_timestamp(item) for item in value],
+    ),
     # the figures of a newest sample per stretch, null where it gives none (20261224221700_subscription_newest)
     "float8[]": (_is_figures, _same),
+    # whether the samples of a token file's packed row of steps read it, null where a step has none (the same)
+    "bool[]": (_is_flags, _same),
 }
 
 
@@ -1335,10 +1350,16 @@ def _int4s(value: object) -> list[int]:
     return found
 
 
-def _timestamps(value: object) -> list[datetime]:
+def _timestamps(value: object) -> list[datetime | None]:
     if not isinstance(value, list):
         raise _Invalid()
-    return [_timestamp(item) for item in value]
+    return [None if item is None else _timestamp(item) for item in value]
+
+
+def _flags(value: object) -> list[bool | None]:
+    if not isinstance(value, list):
+        raise _Invalid()
+    return [None if item is None else _boolean(item) for item in value]
 
 
 def _figures(value: object) -> list[float | None]:
@@ -1368,6 +1389,7 @@ _DECODERS: Mapping[str, Callable[[object], object]] = {
     "int4[]": _int4s,
     "timestamptz[]": _timestamps,
     "float8[]": _figures,
+    "bool[]": _flags,
 }
 
 

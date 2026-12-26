@@ -100,6 +100,8 @@ CONTENT: dict[str, frozenset[str]] = {
     # lists of times and of numbers (`timestamptz[]`, `float8[]`: the figures of `subscription_newest`): no text either
     "times": frozenset({"ARRAY"}),
     "numbers": frozenset({"ARRAY"}),
+    # a list of flags (`boolean[]`: whether the samples of a packed row of steps read their token file)
+    "flags": frozenset({"ARRAY"}),
     "json": frozenset({"jsonb", "text"}),  # a JSON document whose strings are tokens (signed entries, headers)
     "lines": frozenset({"text"}),  # lines of tokens (a signed statement)
     # written by the operator on the hub device, never by a user: a price list, the reason of a credit (ADR-062); the
@@ -314,6 +316,10 @@ subscription_step_fill: metrics | id:number record_id:uuid record_bucket:time re
   newest_records_done:flag newest_device:uuid newest_label:operator newest_done:flag
 subscription_newest: metrics | credential_id:uuid owner_id:uuid at:time starts:times general:numbers fable:numbers
 operator_newest: metrics | device_id:uuid label:operator read:flag at:time starts:times general:numbers
+  fable:numbers
+subscription_course: metrics | credential_id:uuid step:number owner_id:uuid since:time at:times general:numbers
+  fable:numbers
+operator_course: metrics | device_id:uuid label:operator step:number since:time at:times read:flags general:numbers
   fable:numbers
 dfx_issuer: billing | device_id:uuid announced_at:time
 dfx_key: billing | request_id:uuid org_id:uuid device_id:uuid requested_at:time issuer_device_id:uuid key_ref:code

@@ -122,6 +122,8 @@ OTHER_BRACES = {
     # the check of the waiting audit rows widened again for the routes of a sealed piece (ADR-1191, #2770)
     "20261225094600_audit_wait_pieces": "'/v1/device/contexts/{object}/chunks/{index}'",
     "20261225101500_audit_piece_window": "`PUT /v1/device/contexts/{object}/chunks/{index}`",
+    # the empty arrays a merge of the packed course rows starts from (ADR-3046, #3046)
+    "20261226203500_subscription_course": "at := '{}';",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

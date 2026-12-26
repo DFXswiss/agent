@@ -9,7 +9,8 @@ before), and every value of the course has exactly one of them:
 - a step that ends after the newest sample of a subscription, the one that holds now included: the figure that newest
   sample gives at the step's time (`steps.stretches`: `hub.subscription_newest` per record and owner,
   `hub.operator_newest` per device, token file and whether the sample read it);
-- every step before it: its step row (`hub.subscription_step`, `hub.operator_step`).
+- every step before it: its step row, an element of the packed row of its subscription and length
+  (`hub.subscription_course`, `hub.operator_course`; ADR-3046).
 
 Which samples count for a row:
 
@@ -36,11 +37,12 @@ Until then such a step has no step row and no figure, and after a late sample a 
 row of the older sample; the read does not wait for the job, and the course is complete again once its pass is done.
 
 The reads (`read`, in the request's transaction): one statement per table for the rows of every subscription of one page
-of the course (`agent_hub.subscriptions.coursepages`, ADR-2469) - the step rows an index-only scan of the covering
-primary key per subscription, the newest rows a lookup by the primary key. The rows come as arrays per subscription, so
-the computation outside the transaction (`Sums`) takes per line and step the mean of the figures in the order of the
-rows. While the backfill of the samples kept before the tables runs, a step may still miss its row: `Read.prepared` is
-false then, and the answer says so (`history_page.prepared`).
+of the course (`agent_hub.subscriptions.coursepages`, ADR-2469) - the step rows from one packed row per subscription
+and owner (device and token file) of the span's length, the newest rows, both by the primary key, so a cold page reads
+a few blocks per subscription instead of hundreds of index entries (ADR-3046). The rows come as arrays per
+subscription, so the computation outside the transaction (`Sums`) takes per line and step the mean of the figures in
+the order of the rows. While the backfill of the samples kept before the tables runs, a step may still miss its row:
+`Read.prepared` is false then, and the answer says so (`history_page.prepared`).
 """
 
 from __future__ import annotations
@@ -75,34 +77,44 @@ ARRAYS = (
 """The rows of one subscription in the order of the steps (the order the key gives them in)."""
 GAPLESS = "r.high - r.low = make_interval(secs => %(step)s * (r.n - 1))"
 """The rows hold every step from their first to their last."""
+UNPACKED = (
+    " CROSS JOIN LATERAL (SELECT s.since + make_interval(secs => s.step * (e.k - 1)) AS ts, e.at,{read} e.general,"
+    " e.fable FROM unnest(s.at,{array} s.general, s.fable) WITH ORDINALITY AS e(at,{alias} general, fable, k)"
+    " WHERE e.at IS NOT NULL) u"
+)
+"""The step rows of a packed row (migration 20261226203500_subscription_course): its elements that hold a value, each
+with the start of its step."""
 RECORD_ROWS = (
     f"SELECT m.i, r.n, r.low, r.ats[r.n], CASE WHEN m.times OR NOT {GAPLESS} THEN r.ts END,"
     f" CASE WHEN m.times OR NOT {GAPLESS} THEN r.ats END, r.general, r.fable, r.fresh"
     " FROM unnest(%(ids)s::uuid[], %(owners)s::uuid[], %(times)s::boolean[]) WITH ORDINALITY AS m(id, owner, times, i)"
     f" CROSS JOIN LATERAL (SELECT {ARRAYS.format(fresh=FRESH)}"
-    " FROM (SELECT DISTINCT ON (s.ts) s.ts, s.at, s.general, s.fable FROM hub.subscription_step s"
-    " WHERE s.credential_id = m.id AND s.step = %(step)s AND s.ts >= %(since)s AND s.ts < %(until)s"
-    " AND (m.owner IS NULL OR s.owner_id = m.owner) ORDER BY s.ts, s.at DESC) d) r WHERE r.n > 0"
+    " FROM (SELECT DISTINCT ON (u.ts) u.ts, u.at, u.general, u.fable FROM hub.subscription_course s"
+    + UNPACKED.format(read="", array="", alias="")
+    + " WHERE s.credential_id = m.id AND s.step = %(step)s AND u.ts >= %(since)s AND u.ts < %(until)s"
+    " AND (m.owner IS NULL OR s.owner_id = m.owner) ORDER BY u.ts, u.at DESC) d) r WHERE r.n > 0"
 )
 """Per record (`ids`) the rows of the span's steps of its owner `owners` (null: of every owner, the newest of them per
-step): one index-only range of the primary key of `hub.subscription_step` per record (at most `steps.KEPT` steps of one
-length, 362 rows per owner). It sends per record the count, the first step, the time of the last row's sample and the
-figures and freshness of every row in the order of the steps; the steps and sample times of every row only where the
-computation needs them (`times`: a record with the newest samples of several owners) or the rows leave a gap.
-Sent in binary (`read`): the figures of 200 subscriptions over 361 steps as text took the server and the client more
-than the read itself. Never prepared (`prepare=False`, as `agent_hub.prflow.view.read`): psycopg sends it unnamed, which
-PostgreSQL always plans with the values of the request (docs/platform/hub-call-inventory/F-PR2469.md)."""
+step): the packed rows of the record and the span's length by the primary key, one per owner (at most `steps.KEPT`
+steps of one length, 362 elements each; ADR-3046), unpacked in the statement. It sends per record the count, the first
+step, the time of the last row's sample and the figures and freshness of every row in the order of the steps; the steps
+and sample times of every row only where the computation needs them (`times`: a record with the newest samples of
+several owners) or the rows leave a gap. Sent in binary (`read`): the figures of 200 subscriptions over 361 steps as
+text took the server and the client more than the read itself. Never prepared (`prepare=False`, as
+`agent_hub.prflow.view.read`): psycopg sends it unnamed, which PostgreSQL always plans with the values of the request
+(docs/platform/hub-call-inventory/F-PR2469.md)."""
 FILE_ROWS = (
     "SELECT m.i, r.n, r.low, r.ats[r.n], r.ts, r.ats, r.general, r.fable, r.fresh, r.read"
     " FROM unnest(%(devices)s::uuid[], %(labels)s::text[]) WITH ORDINALITY AS m(device, label, i) CROSS JOIN LATERAL ("
     f"SELECT {ARRAYS.format(fresh=FILE_FRESH)}, array_agg(d.read ORDER BY d.ts) AS read"
-    " FROM (SELECT s.ts, s.at, s.read, s.general, s.fable FROM hub.operator_step s"
-    " WHERE s.device_id = m.device AND s.label = m.label AND s.step = %(step)s AND s.ts >= %(since)s"
-    " AND s.ts < %(until)s) d) r WHERE r.n > 0"
+    " FROM (SELECT u.ts, u.at, u.read, u.general, u.fable FROM hub.operator_course s"
+    + UNPACKED.format(read=" e.read,", array=" s.read,", alias=" read,")
+    + " WHERE s.device_id = m.device AND s.label = m.label AND s.step = %(step)s AND u.ts >= %(since)s"
+    " AND u.ts < %(until)s) d) r WHERE r.n > 0"
 )
-"""Per device and token file the rows of the span's steps, as `RECORD_ROWS` (one index-only range of the primary key
-of `hub.operator_step` each), always with the times of every row: the devices of a file are merged per step by the
-times of their samples (`file_cells`)."""
+"""Per device and token file the rows of the span's steps, as `RECORD_ROWS` (its one packed row of the span's length by
+the primary key), always with the times of every row: the devices of a file are merged per step by the times of their
+samples (`file_cells`)."""
 RECORD_NEWEST = (
     "SELECT m.i, n.at, n.starts, n.general, n.fable, true"
     " FROM unnest(%(ids)s::uuid[], %(owners)s::uuid[]) WITH ORDINALITY AS m(id, owner, i) CROSS JOIN LATERAL ("

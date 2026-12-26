@@ -1163,14 +1163,27 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "subscription_step": (
             "3c",
-            "the figure of a record's newest sample of an owner at the end of each step, replaced only by a sample that"
-            " is not older and deleted once its length no longer keeps it; the samples are in subscription_sample and"
-            " row_history (subscriptions.steps, 20261224091001_subscription_step)",
+            "the figure of a record's newest sample of an owner at the end of each step, as the previous hub code"
+            " writes it; empty since its rows moved to subscription_course, written only by that code after a"
+            " rollback; the samples are in subscription_sample and row_history (20261224091001_subscription_step,"
+            " 20261226203500_subscription_course)",
         ),
         "operator_step": (
             "3c",
             "the same per device and token file; the samples are in operator_sample and row_history"
-            " (subscriptions.steps, 20261224091001_subscription_step)",
+            " (20261224091001_subscription_step, 20261226203500_subscription_course)",
+        ),
+        "subscription_course": (
+            "3c",
+            "the figure of a record's newest sample of an owner at the end of each step, packed per step length; an"
+            " element replaced only by a sample that is not older and removed once its length no longer keeps it; the"
+            " samples are in subscription_sample and row_history (subscriptions.steps,"
+            " 20261226203500_subscription_course)",
+        ),
+        "operator_course": (
+            "3c",
+            "the same per device and token file; the samples are in operator_sample and row_history"
+            " (subscriptions.steps, 20261226203500_subscription_course)",
         ),
         "subscription_step_gap": (
             "3c",

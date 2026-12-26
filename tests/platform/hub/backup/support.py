@@ -1770,6 +1770,13 @@ class Estate:
                 " VALUES (%s, 1800, '2026-11-21T12:00:00Z', %s, '2026-11-21T12:10:00Z', 42.5, NULL)",
                 (self.subscription, writer.id),
             ),
+            # its steps of one length packed, a step without a value between two (20261226203500_subscription_course)
+            (
+                "INSERT INTO hub.subscription_course (credential_id, step, owner_id, since, at, general, fable)"
+                " VALUES (%s, 1800, %s, '2026-11-21T12:00:00Z',"
+                " '{2026-11-21T12:10:00Z,NULL,2026-11-21T13:10:00Z}', '{42.5,NULL,40}', '{NULL,NULL,NULL}')",
+                (self.subscription, writer.id),
+            ),
             # that sample's steps left to the job (migration 20261226092037_subscription_step_gap)
             (
                 "INSERT INTO hub.subscription_step_gap (credential_id, bucket) VALUES (%s, %s)",
@@ -1945,6 +1952,13 @@ class Estate:
             (
                 "INSERT INTO hub.operator_step (device_id, label, step, ts, at, read, general, fable)"
                 " VALUES (%s, 'seat-a', 300, '2026-11-21T12:00:00Z', '2026-11-21T12:01:00Z', true, 10.0, 0.0)",
+                (device.id,),
+            ),
+            (
+                "INSERT INTO hub.operator_course (device_id, label, step, since, at, read, general, fable)"
+                " VALUES (%s, 'seat-a', 300, '2026-11-21T12:00:00Z',"
+                " '{2026-11-21T12:01:00Z,NULL,2026-11-21T12:11:00Z}', '{true,NULL,false}', '{10,NULL,9.5}',"
+                " '{0,NULL,0}')",
                 (device.id,),
             ),
             (

@@ -66,6 +66,8 @@ GROWING = frozenset(
         "operator_sample",
         "subscription_step",
         "operator_step",
+        "subscription_course",
+        "operator_course",
     }
 )
 """The tables that grow with time, not with use: each needs a `retention` rule."""
@@ -220,14 +222,27 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "subscription_step": (
             "retention",
-            "one row per record, owner, step length (300, 1800, 7200, 21600 s) and step; each length keeps its range"
-            " and two lead steps (290, 338, 362, 362 steps), the older ones go with the record's next sample and the"
-            " sweep subscriptions.prune_steps (20261224091001_subscription_step)",
+            "one row per record, owner, step length (300, 1800, 7200, 21600 s) and step, as the previous hub code"
+            " keeps it; empty since 20261226203500_subscription_course moved its rows to subscription_course, and"
+            " written only by that code after a rollback, which removes them as before"
+            " (20261224091001_subscription_step)",
         ),
         "operator_step": (
             "retention",
             "one row per device, token file, step length and step, kept as subscription_step"
             " (20261224091001_subscription_step)",
+        ),
+        "subscription_course": (
+            "retention",
+            "one row per record, step length (300, 1800, 7200, 21600 s) and owner, one element per step; each length"
+            " keeps its range and two lead steps (290, 338, 362, 362 steps), the older ones go with the record's next"
+            " sample and the sweep subscriptions.prune_steps, a row without a kept step as a whole"
+            " (20261226203500_subscription_course)",
+        ),
+        "operator_course": (
+            "retention",
+            "one row per device, token file and step length, kept as subscription_course"
+            " (20261226203500_subscription_course)",
         ),
         "subscription_step_gap": (
             "retention",

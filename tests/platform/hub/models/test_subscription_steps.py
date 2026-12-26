@@ -22,7 +22,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.subscriptions import history, jobs, steps, summary
-from tests.platform.hub.models.steps_support import drained
+from tests.platform.hub.models.steps_support import FILE_STEPS, RECORD_STEPS, drained
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_quotas import _subscription
 from tests.platform.hub.models.test_subscription_history import _further, _reading
@@ -90,7 +90,7 @@ def _store_file(
 
 def _table(meter: Meter, record: str, owner: str) -> Steps:
     rows = meter.rows(
-        "SELECT step, ts, at, general, fable FROM hub.subscription_step WHERE credential_id = %s AND owner_id = %s",
+        f"SELECT step, ts, at, general, fable FROM {RECORD_STEPS} s WHERE credential_id = %s AND owner_id = %s",
         record,
         owner,
     )
@@ -249,7 +249,7 @@ def test_an_older_sample_never_overwrites_a_newer_one(keys: Keys) -> None:
 
     def xmin() -> str:
         rows = meter.rows(
-            "SELECT xmin::text FROM hub.subscription_step WHERE credential_id = %s AND step = %s AND ts = %s",
+            f"SELECT version FROM {RECORD_STEPS} s WHERE credential_id = %s AND step = %s AND ts = %s",
             record,
             length,
             moment,
@@ -332,7 +332,7 @@ def test_expired_steps_go_with_the_next_sample_and_the_sweep(keys: Keys) -> None
     for subscription in (record, stopped):
         for length, ts in _table(meter, subscription, writer.id):
             assert ts >= _kept_from(length, clock)
-    rows = meter.rows("SELECT step, ts FROM hub.operator_step WHERE device_id = %s", keys.issuer.id)
+    rows = meter.rows(f"SELECT step, ts FROM {FILE_STEPS} s WHERE device_id = %s", keys.issuer.id)
     assert rows
     assert all(summary.ms_of(ts) >= _kept_from(step, clock) for step, ts in rows)
     with transaction(keys.hub.pool) as connection:
@@ -352,7 +352,7 @@ def _file_reference(meter: Meter, device: str, label: str) -> Steps:
 
 def _file_table(meter: Meter, device: str, label: str) -> Steps:
     rows = meter.rows(
-        "SELECT step, ts, at, general, fable FROM hub.operator_step WHERE device_id = %s AND label = %s", device, label
+        f"SELECT step, ts, at, general, fable FROM {FILE_STEPS} s WHERE device_id = %s AND label = %s", device, label
     )
     return {(step, summary.ms_of(ts)): (summary.ms_of(at), general, fable) for step, ts, at, general, fable in rows}
 
@@ -611,10 +611,10 @@ def test_the_lookups_of_a_sample_read_at_most_two_rows_when_none_matches(keys: K
         _bounded(nodes, "subscription_sample_owner_bucket")
 
 
-def test_the_step_tables_have_one_covering_key_and_vacuum_by_fixed_thresholds(keys: Keys) -> None:
+def test_the_packed_step_tables_have_one_key_and_vacuum_by_fixed_thresholds(keys: Keys) -> None:
     for table, key in (
-        ("subscription_step", "(credential_id, step, ts, owner_id) INCLUDE (at, general, fable)"),
-        ("operator_step", "(device_id, label, step, ts) INCLUDE (at, read, general, fable)"),
+        ("subscription_course", "(credential_id, step, owner_id)"),
+        ("operator_course", "(device_id, label, step)"),
     ):
         indexes = keys.rows(
             "SELECT pg_get_indexdef(indexrelid) FROM pg_index WHERE indrelid = %s::regclass", f"hub.{table}"
