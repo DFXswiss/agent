@@ -37,7 +37,7 @@
     },
     {
       "repo": "DFXswiss/packages",
-      "branches": ["develop", "main"],
+      "branches": ["develop", "staging", "main"],
       "heavy_suites": []
     },
     {
