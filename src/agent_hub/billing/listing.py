@@ -37,6 +37,7 @@ from agent_hub.billing.outbox import NO_WG, UNATTRIBUTED
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.events import paging
+from agent_hub.events.routes import parse_count
 from agent_hub.usage.budget import utc_day
 
 Connection = psycopg.Connection[Any]
@@ -153,7 +154,7 @@ def asked(part: str | None, before: str | None, limit: str | None) -> Asked | No
     if limit is not None and len(limit) > len(str(paging.LIST_MAX)):
         # before the conversion, which does not convert a text of thousands of digits
         raise HubError("request_invalid")
-    count = paging.parse_count(limit, paging.LIST_DEFAULT, 1, paging.LIST_MAX)
+    count = parse_count(limit, paging.LIST_DEFAULT, 1, paging.LIST_MAX)
     if before is None:
         return Asked(part, count)
     found = None if part is None else _CURSORS[part].fullmatch(before)
@@ -189,7 +190,7 @@ def _credits(connection: Connection, org: UUID, limit: int, after: tuple[str, ..
 
 
 def _grouped(
-    connection: Connection, part: str, org: UUID, now: datetime, limit: int, after: tuple[str, ...] | None
+    connection: Connection, part: str, org: UUID, now: datetime, *, limit: int, after: tuple[str, ...] | None = None
 ) -> Rows:
     """The workgroups or the people of the last `DAYS` days, largest amount first."""
     workgroups = part == WORKGROUPS
@@ -257,7 +258,7 @@ def answer(connection: Connection, org: UUID, now: datetime, wanted: Asked) -> d
     """The answer to a request with a parameter (module docstring)."""
     if wanted.part is None:
         return preview(connection, org, now, wanted.limit)
-    return page(connection, org, now, wanted.part, wanted.limit, wanted.after)
+    return page(connection, org, now, wanted.part, limit=wanted.limit, after=wanted.after)
 
 
 def preview(connection: Connection, org: UUID, now: datetime, limit: int) -> dict[str, Any]:
@@ -267,8 +268,8 @@ def preview(connection: Connection, org: UUID, now: datetime, limit: int) -> dic
     found = {
         CREDITS: _credits(connection, org, limit, None),
         BY_DAY: _newest_days(course, limit, None),
-        WORKGROUPS: _grouped(connection, WORKGROUPS, org, now, limit, None),
-        PEOPLE: _grouped(connection, PEOPLE, org, now, limit, None),
+        WORKGROUPS: _grouped(connection, WORKGROUPS, org, now, limit=limit),
+        PEOPLE: _grouped(connection, PEOPLE, org, now, limit=limit),
     }
     customer, tokens = _token_prices(version, limit)
     balance = credit.balance(connection, org)
@@ -294,7 +295,7 @@ def preview(connection: Connection, org: UUID, now: datetime, limit: int) -> dic
 
 
 def page(
-    connection: Connection, org: UUID, now: datetime, part: str, limit: int, after: tuple[str, ...] | None
+    connection: Connection, org: UUID, now: datetime, part: str, *, limit: int, after: tuple[str, ...] | None
 ) -> dict[str, Any]:
     """One page of one list (module docstring)."""
     if part == CREDITS:
@@ -309,7 +310,7 @@ def page(
             raise _malformed()
         _customer, found = _token_prices(version, limit, int(after[1]))
     else:
-        found = _grouped(connection, part, org, now, limit, after)
+        found = _grouped(connection, part, org, now, limit=limit, after=after)
     return {
         "currency": prices.CURRENCY,
         "part": part,

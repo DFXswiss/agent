@@ -32,20 +32,21 @@ def _wg(number: int) -> str:
     return f"00000000-0000-7000-8000-{number:012x}"
 
 
-def _spent(bill: Bill, wg: str, user: str, day: int, tokens: int, runtime: int) -> None:
-    """Consumption of `day` days ago, in both daily tables as a booking writes it."""
+def _spent(bill: Bill, group: str, day: int, tokens: int, runtime: int) -> None:
+    """Consumption of `day` days ago, in both daily tables as a booking writes it; `group` is the workgroup in one and
+    the person in the other."""
     at = utc_day(bill.hub.clock()) - timedelta(days=day)
     device = str(UUID(int=1))
     for kind, amount in (("tokens", tokens), ("runtime", runtime)):
         bill.execute(
             "INSERT INTO hub.charge_daily (org_id, day, wg_id, device_id, kind, amount_micro_usd, quantity)"
             " VALUES (%s, %s, %s, %s, %s, %s, 7)",
-            *(bill.org, at, wg, device, kind, amount),
+            *(bill.org, at, group, device, kind, amount),
         )
         bill.execute(
             "INSERT INTO hub.charge_person_daily (org_id, day, user_id, kind, amount_micro_usd, quantity)"
             " VALUES (%s, %s, %s, %s, %s, 7)",
-            *(bill.org, at, user, kind, amount),
+            *(bill.org, at, group, kind, amount),
         )
 
 
@@ -55,9 +56,9 @@ def spent(bill: Bill) -> Bill:
     and one day before the window."""
     bill.add_prices()
     for number, (day, tokens, runtime) in enumerate([(0, 100, 5), (1, 300, 0), (2, 200, 100), (3, 1, 1)], start=1):
-        _spent(bill, _wg(number), _wg(number), day, tokens, runtime)
-    _spent(bill, ZERO, ZERO, 4, 2, 0)
-    _spent(bill, _wg(9), _wg(9), listing.DAYS, 999, 999)
+        _spent(bill, _wg(number), day, tokens, runtime)
+    _spent(bill, ZERO, 4, 2, 0)
+    _spent(bill, _wg(9), listing.DAYS, 999, 999)
     return bill
 
 
