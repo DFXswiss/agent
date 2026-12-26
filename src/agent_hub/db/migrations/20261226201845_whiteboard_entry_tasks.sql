@@ -1,4 +1,4 @@
--- 20261226164500_whiteboard_entry_tasks: the entries of a workgroup's tasks, newest first (ADR-1191, #2893)
+-- 20261226201845_whiteboard_entry_tasks: the entries of a workgroup's tasks, newest first (ADR-1191, #2893)
 -- transaction: none
 --
 -- The list of the whiteboard entries (`agent_hub.whiteboards.read.list_entries`) takes the first entries of each place

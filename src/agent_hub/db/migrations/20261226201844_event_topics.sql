@@ -1,4 +1,4 @@
--- 20261226123000_event_topics: the topics of an organization by their ID (ADR-1191, #2893)
+-- 20261226201844_event_topics: the topics of an organization by their ID (ADR-1191, #2893)
 -- transaction: none
 --
 -- A topic is a `topic.profile` event of the organization's scope whose `ref` is the topic's ID, so the list of an

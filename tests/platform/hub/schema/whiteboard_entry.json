@@ -23,7 +23,7 @@
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "indexes": [
-      "the entries of a workgroup's tasks, newest first (ADR-1191, #2893, migration 20261226164500_whiteboard_entry_tasks)"
+      "the entries of a workgroup's tasks, newest first (ADR-1191, #2893, migration 20261226201845_whiteboard_entry_tasks)"
     ],
     "columns": [
       "2.6"

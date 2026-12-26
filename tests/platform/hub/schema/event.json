@@ -72,7 +72,7 @@
     "indexes": [
       "the responsible person's first task.meta (ADR-1164, migration 20261214162345_event_task_meta_scope)",
       "the next events of a kind of a scope and of a task (ADR-1191, migration 20261224191918_event_kind_order)",
-      "the topics of an organization by their ID (ADR-1191, #2893, migration 20261226123000_event_topics)"
+      "the topics of an organization by their ID (ADR-1191, #2893, migration 20261226201844_event_topics)"
     ]
   }
 }
