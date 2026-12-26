@@ -1,7 +1,15 @@
 {
-  "catalogs": ["githubnav", "pullnav", "pulls", "repos"],
+  "catalogs": ["github-owner", "githubnav", "pullnav", "pulls", "repos"],
   "open": 0,
   "texts": {
+    "github-owner.file.refused": "error",
+    "github-owner.file.waiting": "state",
+    "github-owner.hold.list.tests": "state",
+    "github-owner.hold.list.times": "state",
+    "github-owner.ignored.unknown": "empty",
+    "github-owner.none": "empty",
+    "github-owner.problem.not_installed": "error",
+    "github-owner.problem.other": "error",
     "pulls.auto-fix.reason.branch_protected": "error",
     "pulls.auto-fix.reason.fork_unwritable": "error",
     "pulls.auto-fix.reason.identity": "error",

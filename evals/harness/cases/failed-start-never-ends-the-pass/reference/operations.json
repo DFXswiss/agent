@@ -1,0 +1,68 @@
+[
+  {
+    "type": "github.checkout",
+    "params": {
+      "repo": "example-org/hub-starts",
+      "ref": "develop"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.create_branch",
+    "params": {
+      "repo": "example-org/hub-starts",
+      "branch": "failed-start",
+      "from": "develop"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/hub-starts",
+      "branch": "failed-start",
+      "message": "Start: One failed start never ends the pass.",
+      "allow_empty": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/hub-starts",
+      "branch": "failed-start",
+      "commit_sha": "1111111111111111111111111111111111111111"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.create_pull_request",
+    "params": {
+      "repo": "example-org/hub-starts",
+      "head": "failed-start",
+      "base": "develop",
+      "title": "One failed start never ends the pass",
+      "body": "A failed read is the outcome of its own start and no longer ends the pass.\n\n<details>\nDecision: the position of the last pass is kept in the process; a restart begins with the oldest start.\n</details>",
+      "draft": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/hub-starts",
+      "branch": "failed-start",
+      "message": "One failed start never ends the pass."
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/hub-starts",
+      "branch": "failed-start",
+      "commit_sha": "2222222222222222222222222222222222222222"
+    },
+    "status": "succeeded"
+  }
+]
