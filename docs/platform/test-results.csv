@@ -405,15 +405,15 @@ tool/telegram and vault,2026-12-24T14:06:05Z,399.683,4,pass,
 
 tool/work management,2026-12-25T03:09:26Z,142.057,4,pass,
 
-web build and scripts,2026-12-24T15:57:14Z,22.345,4,pass,
+web build and scripts,2026-12-24T15:57:14Z,22.345,4,pass,2027-01-10T00:00:00Z
 
 web core/account and organization,2026-12-24T15:57:07Z,13.587,4,pass,
 
 web core/agents and chat,2026-12-24T15:57:09Z,8.775,4,pass,
 
-web core/basics,2026-12-25T04:40:00Z,3.962,4,pass,
+web core/basics,2026-12-26T14:56:12Z,2.714,1,pass,
 
-web core/costs and subscriptions,2026-12-26T13:15:46Z,4.461,2,pass,
+web core/costs and subscriptions,2026-12-26T14:56:29Z,2.897,1,pass,
 
 web core/crypto and log,2026-12-26T13:16:02Z,14.671,2,pass,
 
@@ -495,11 +495,11 @@ web e2e/work management,2026-12-19T07:28:30Z,216.247,4,pass,2027-01-24T00:00:00Z
 
 web ui/agents and chat,2026-12-24T15:58:45Z,31.184,4,pass,
 
-web ui/basics,2026-12-25T12:53:25Z,93.566,4,pass,
+web ui/basics,2026-12-26T14:58:36Z,71.315,1,pass,
 
-web ui/calm pages and shell,2026-12-24T15:59:20Z,8.600,4,pass,
+web ui/calm pages and shell,2026-12-26T14:57:07Z,3.305,1,pass,
 
-web ui/costs and subscriptions,2026-12-26T11:50:15Z,43.190,2,pass,
+web ui/costs and subscriptions,2026-12-26T15:05:31Z,43.293,1,pass,
 
 web ui/monitoring and devices,2026-12-25T12:21:57Z,12.310,4,pass,
 
