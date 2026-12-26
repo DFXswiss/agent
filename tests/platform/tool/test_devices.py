@@ -223,6 +223,43 @@ def test_list_relabels_a_hardware_only_label_once(tool: Tool, hub: HubFake, acco
     assert {row["device_id"]: row["label"] for row in again["devices"]} == labels
 
 
+def test_list_names_a_device_without_a_model_by_its_host_name_alone(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-3033: a computer without a model proposes its host name as its hardware name; the label is the host name
+    once, and a label that is that name, also equal but for case, is never replaced."""
+    org = private_org(hub, account)
+    wg = hub.orgs[org].log.state.default_wg
+    unlabelled, labelled, cased = (assign(tool, hub, wg)[0] for _ in range(3))
+    extra(hub).name_hints.update({unlabelled: "runner-07.example.org", labelled: "runner-08", cased: "Runner-09"})
+    extra(hub).host_names.update({unlabelled: "runner-07", labelled: "runner-08", cased: "runner-09"})
+    for device, label in {labelled: "runner-08", cased: "Runner-09"}.items():
+        assert tool.run("device", "rename", "--device", device, "--name", label)[1]["label"] == label
+    listed = tool.run("device", "list", "--org", org)[1]["orgs"][0]
+    assert listed["named"] == [unlabelled]
+    labels = {row["device_id"]: row["label"] for row in listed["devices"]}
+    assert labels == {unlabelled: "runner-07", labelled: "runner-08", cased: "Runner-09"}
+    assert "named" not in tool.run("device", "list", "--org", org)[1]["orgs"][0]
+
+
+@pytest.mark.parametrize(
+    ("hint", "expected"),
+    [
+        ("runner-07", True),
+        (" Runner-07 ", True),
+        ("RUNNER-07.Example.Org", True),
+        ("runner-070", False),
+        ("runner-07 box", False),
+        ("example.runner-07", False),
+        ("Mac mini M4", False),
+        (None, False),
+    ],
+)
+def test_is_host_hint(hint: str | None, expected: bool) -> None:
+    assert devices.is_host_hint("runner-07", hint) is expected
+    assert devices.is_host_hint(None, hint) is False
+    proposed = "runner-07" if expected or hint is None else f"runner-07 · {hint}"
+    assert devices.proposed_label("runner-07", hint) == proposed
+
+
 def test_list_never_relabels_by_a_label_it_cannot_verify(tool: Tool, hub: HubFake, account: User) -> None:
     """ADR-3033: the newest `device.profile` decides; an unverifiable one is never replaced, also when an older
     verified label is the hardware name."""

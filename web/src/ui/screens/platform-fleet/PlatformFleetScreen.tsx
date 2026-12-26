@@ -102,6 +102,7 @@ import {
   fleetCounts,
   groupNeedsAttention,
   type Hardware,
+  hardwareHint,
   hardwareOf,
   hardwareTotals,
   type HardwareTotals,
@@ -569,8 +570,9 @@ function useDeviceItems(fleet: Fleet | null, names: KnownNames): readonly Device
         shown.number === null
           ? base
           : t('platform-fleet.device.name-number', { name: base, number: units.number(shown.number) });
-      const hardware = hardwareOf(device.name_hint);
-      const hint = device.name_hint?.trim() ?? '';
+      // a hardware name that is only the host name (ADR-3033) is no hardware: the name stands once
+      const hardware = hardwareOf(hardwareHint(device));
+      const hint = hardwareHint(device)?.trim() ?? '';
       const rawHardware = hardware === null && hint !== '' && shown.source !== 'hint' ? hint : null;
       return { device, name, shown, hardware, rawHardware, totals: hardwareTotals(device) };
     });
@@ -2358,10 +2360,11 @@ function DeviceDetail({
             <Metric label={t('platform-fleet.col.vms')} testId="platform-fleet.device.inventory">
               <VmTotal device={device} groups={false} />
             </Metric>
-            {/* the hardware name the runner proposed, beside a label or a host name: alone it is the page's title */}
-            {shown.source !== 'hint' && device.name_hint !== undefined && (
+            {/* the hardware name the runner proposed, beside a label or a host name: alone it is the page's title, and
+                one that is only the host name is no hardware (`hardwareHint`) */}
+            {shown.source !== 'hint' && hardwareHint(device) !== undefined && (
               <Metric label={t('platform-fleet.hardware')} testId="platform-fleet.device.hardware">
-                {device.name_hint}
+                {hardwareHint(device)}
               </Metric>
             )}
             {/* the whole label where the title shows it without the hardware it also writes (`shortLabel`) */}

@@ -4113,6 +4113,7 @@ The measured values open by themselves only for the warnings of the host beside 
   `device add --this-computer` names the new device after its Mac right away under the same rule.
   Since ADR-3033 the label written is "<host name> · <hardware>" when the hub names the host name of a platform device (`host_name`), the host name alone without a hardware name, and the hardware name alone while no host name is known.
   One exception to "never replaced": a device whose newest `device.profile` event (by position, from the same pages and the store) is verified and names exactly its hardware name gets "<host name> · <hardware>" once when the hub knows its host name; an unverifiable or pending newest event, and every other label, stays.
+  A computer without a model proposes its host name as its hardware name: when the hardware name is the host name (equal but for case and surrounding space, or the full host name whose first label it is) the label is the host name alone, such a label is never relabelled, and the fleet page (§7.6) shows the name once and not again as hardware.
   The new label no longer equals the hardware name, so this cannot repeat; the client also runs it when an admin opens `/platform/fleet` (once per org and sign-in, a failure at the next open), and `agent-platform device list` does the same.
 
 ### 7.4 Platform invitations (`/platform/invites`, `platform:inviter`)

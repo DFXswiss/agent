@@ -11,6 +11,7 @@ import {
   deviceOrder,
   fleetCounts,
   groupNeedsAttention,
+  hardwareHint,
   hardwareOf,
   hardwareTotals,
   hostValues,
@@ -500,6 +501,19 @@ describe('the name of a device', () => {
       full: 'runner-09 · Mac mini M4',
     });
     expect(shown.get(ids[3]!)).toEqual({ base: 'Build machine', source: 'label', number: null });
+  });
+
+  it('names a device without a model once, never its host name again as hardware', () => {
+    const devices = listed([
+      { kind: 'platform', name_hint: 'runner-07', host_name: 'runner-07' },
+      { kind: 'platform', name_hint: 'Runner-08.example.org', host_name: 'runner-08' },
+      { kind: 'platform', name_hint: 'Mac mini M4', host_name: 'runner-09' },
+    ]);
+    const shown = deviceNames(devices, new Map([[OTHER, 'runner-08']]));
+    expect(shown.get(DEVICE)).toEqual({ base: 'runner-07', source: 'host', number: null });
+    expect(shown.get(OTHER)).toEqual({ base: 'runner-08', source: 'label', number: null });
+    expect(devices.map(hardwareHint)).toEqual([undefined, undefined, 'Mac mini M4']);
+    expect(hardwareHint({ name_hint: 'runner-07' })).toBe('runner-07');
   });
 
   it('numbers devices of one host name and keeps the hardware name while no host name is known', () => {

@@ -127,13 +127,24 @@ def host_name(value: object) -> str | None:
     return name
 
 
+def is_host_hint(host: str | None, hint: str | None) -> bool:
+    """Whether the hardware name is no hardware but the host name itself: a computer without a model proposes its host
+    name (`agent_runner.hardware`), equal but for case and surrounding space, or the full host name whose first label it
+    is; twin of the web client's `isHostHint`."""
+    if host is None or hint is None:
+        return False
+    name = hint.strip().lower()
+    return not any(char.isspace() for char in name) and name.split(".")[0] == host.strip().lower()
+
+
 def proposed_label(host: str | None, hint: str | None, fallback: bool = True) -> str | None:
-    """The label an admin writes for a device (ADR-3033): "<host name> · <hardware>", or the one of them that is known;
-    None when neither is, or when the two together exceed `LABEL_MAX` (then the hardware name alone when `fallback`);
-    twin of the web client's `proposedLabel`."""
+    """The label an admin writes for a device (ADR-3033): "<host name> · <hardware>", or the one of them that is known,
+    the host name alone when the hardware name is the host name (`is_host_hint`); None when neither is known, or when
+    the two together exceed `LABEL_MAX` (then the hardware name alone when `fallback`); twin of the web client's
+    `proposedLabel`."""
     if host is None:
         return hint
-    if hint is None:
+    if hint is None or is_host_hint(host, hint):
         return host
     both = f"{host} · {hint}"
     return both if len(both) <= LABEL_MAX else hint if fallback else None
@@ -237,7 +248,8 @@ def label_unnamed(account: Account, org: str, rows: list[dict[str, Any]]) -> lis
     `device.profile` event counts as labelled, also one that cannot be verified (`labelled`). The one exception: a
     device whose newest `device.profile` is verified and names exactly its hardware name (an earlier proposal) is
     relabelled once to "<host name> · <hardware>" when the hub knows its host name (`newest_labels`, read only when
-    such a device is listed); the new label no longer equals the hardware name. A write that fails (no current org key,
+    such a device is listed), never when that hardware name is the host name itself (`is_host_hint`); the new label no
+    longer equals the hardware name. A write that fails (no current org key,
     a refusal) is left for the next list. The devices named; twin of the web client's `labelUnnamedDevices`."""
     if not account.org_log(org).state.is_admin(account.user_id):
         return []
@@ -251,7 +263,8 @@ def label_unnamed(account: Account, org: str, rows: list[dict[str, Any]]) -> lis
         hint, host = hub.get("name_hint"), hub.get("host_name")
         if row["device_id"] not in known:
             name = None if row["label"] is not None else proposed_label(host, hint)
-        elif host is None or hint is None or row["label"] != hint:
+        elif host is None or hint is None or row["label"] != hint or is_host_hint(host, hint):
+            # a hardware name that is the host name itself (a computer without a model) is no hardware to add to
             continue
         else:
             newest = newest_labels(account, org) if newest is None else newest

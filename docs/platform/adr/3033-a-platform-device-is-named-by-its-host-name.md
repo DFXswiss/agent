@@ -33,6 +33,7 @@ It amends the naming of devices without a label in [06-web.md](../spec/06-web.md
    A device without a label gets "<host name> · <hardware>", the host name alone without a hardware name, and the hardware name alone while no host name is known.
    A device whose newest `device.profile` is verified and names exactly its hardware name gets "<host name> · <hardware>" once when the host name is known.
    Every other label stays, and so does a newest label that is unverifiable or pending; the new label no longer equals the hardware name, so the relabel cannot repeat.
+   A computer without a model proposes its host name as its hardware name, so when the hardware name is the host name (equal but for case and surrounding space, or the full host name whose first label it is) the label is the host name alone, such a label is never relabelled, and the fleet page shows that name once and not again as hardware.
    The web client and `agent-platform device list` do the same (E-91), and the web also runs it when an admin opens `/platform/fleet`.
 5. **The fleet page names the device by it.**
    A platform device whose label is missing or only hardware reads by the hub's host name; a label that names more than hardware reads as before.

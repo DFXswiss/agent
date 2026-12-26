@@ -44,12 +44,22 @@ export function withHostName(value: unknown): { readonly host_name?: string } {
   return host === null ? {} : { host_name: host };
 }
 
+/** Whether the hardware name is no hardware but the host name itself: a computer without a model proposes its host
+ *  name (`agent_runner.hardware`), equal but for case and surrounding space, or the full host name whose first label it
+ *  is. */
+export function isHostHint(host: string | undefined, hint: string | undefined): boolean {
+  if (host === undefined || hint === undefined) return false;
+  const name = hint.trim().toLowerCase();
+  return !/\s/u.test(name) && name.split('.')[0] === host.trim().toLowerCase();
+}
+
 /** The label an admin's client writes for a device (ADR-3033): "<host name> · <hardware>", the form of the labels
- *  people write, or the one of them that is known; null when neither is, or when the two together exceed the label
- *  limit (then the hardware name alone, as before ADR-3033, when `fallback`). */
+ *  people write, or the one of them that is known, the host name alone when the hardware name is the host name
+ *  (`isHostHint`); null when neither is known, or when the two together exceed the label limit (then the hardware
+ *  name alone, as before ADR-3033, when `fallback`). */
 export function proposedLabel(host: string | undefined, hint: string | undefined, fallback = true): string | null {
   if (host === undefined) return hint ?? null;
-  if (hint === undefined) return host;
+  if (hint === undefined || isHostHint(host, hint)) return host;
   const both = `${host} · ${hint}`;
   return [...both].length <= NAME_MAX ? both : fallback ? hint : null;
 }

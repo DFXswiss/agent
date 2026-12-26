@@ -3,6 +3,7 @@
 // key of a VM's state, and the orders of the devices. Only presentation: every count, share and group is the hub's
 // (rule E-58).
 import { vmMemory } from '../monitoring/memory';
+import { isHostHint } from '../org/name-hint';
 import {
   type Fleet,
   type FleetDevice,
@@ -306,6 +307,12 @@ export function deviceOrder(
 // (`host_name`, ADR-3033): that is the device's own name, so five devices of one model read apart without a number. The
 // hardware-only label then stays in the name's title and on the device's page, as a label the name shortens does.
 
+/** The device's hardware name, or undefined when there is none or it is only the host name the hub serves (a computer
+ *  without a model, `isHostHint`): then the name stands once, never again as hardware. */
+export function hardwareHint(device: Pick<FleetDevice, 'host_name' | 'name_hint'>): string | undefined {
+  return isHostHint(device.host_name, device.name_hint) ? undefined : device.name_hint;
+}
+
 /** Where the shown name of a device comes from. */
 export type DeviceNameSource = 'label' | 'host' | 'hint' | 'none';
 
@@ -392,7 +399,7 @@ export function deviceNames(
     const label = labels.get(device.device_id)?.trim() ?? '';
     const host = device.host_name;
     if (label !== '') {
-      const short = shortLabel(label, device.name_hint);
+      const short = shortLabel(label, hardwareHint(device));
       if (short === null && host !== undefined) return { base: host, source: 'host', full: label };
       return short === null || short === label
         ? { base: label, source: 'label' }

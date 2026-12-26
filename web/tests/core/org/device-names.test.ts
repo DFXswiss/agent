@@ -15,6 +15,7 @@ import {
 import { type HubDevice, loadOrgDevices } from '../../../src/core/org/devices';
 import {
   hostName,
+  isHostHint,
   NAME_MAX,
   nameHint,
   proposedLabel,
@@ -394,6 +395,19 @@ describe('the host name (ADR-3033)', () => {
     expect(proposedLabel('runner-07', long, false)).toBeNull();
   });
 
+  it('is proposed alone when the hardware name is the host name (a computer without a model)', () => {
+    for (const hint of ['runner-07', ' Runner-07 ', 'runner-07.example.org', 'RUNNER-07.Example.Org']) {
+      expect(isHostHint('runner-07', hint)).toBe(true);
+      expect(proposedLabel('runner-07', hint)).toBe('runner-07');
+      expect(proposedLabel('runner-07', hint, false)).toBe('runner-07');
+    }
+    for (const hint of ['Mac mini M4', 'runner-070', 'runner-07 box', 'example.runner-07']) {
+      expect(isHostHint('runner-07', hint)).toBe(false);
+    }
+    expect(isHostHint(undefined, 'runner-07')).toBe(false);
+    expect(isHostHint('runner-07', undefined)).toBe(false);
+  });
+
   it('is kept in the hub list and a malformed one is dropped, never the row', async () => {
     const { w } = await setup();
     w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({
@@ -450,6 +464,30 @@ describe('labelling devices by their host names (ADR-3033)', () => {
       devices: [platform(a.dev1!.id, { host_name: undefined }), platform(a.dev2!.id, { name_hint: undefined })],
     }));
     label(w, a.dev2!.id, 'runner-07', 51);
+    expect(await labelUnnamedDevices(w.context, w.org)).toEqual([]);
+    expect(w.hub.events).toEqual([]);
+  });
+
+  it('labels a device without a model by its host name once, and never relabels its host name label', async () => {
+    const { w, a } = await setup();
+    // dev1 without a label; dev2 labelled by its host name, the hardware name equal but for case
+    label(w, a.dev2!.id, 'Runner-08');
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({
+      devices: [
+        platform(a.dev1!.id, { name_hint: 'runner-07.example.org' }),
+        platform(a.dev2!.id, { host_name: 'runner-08', name_hint: 'Runner-08' }),
+      ],
+    }));
+    expect(await labelUnnamedDevices(w.context, w.org)).toEqual([a.dev1!.id]);
+    expect(await labelsWritten(w, a.ada!)).toEqual([[a.dev1!.id, 'runner-07']]);
+  });
+
+  it('never relabels a label that is the host name the device proposed as its hardware name', async () => {
+    const { w, a } = await setup();
+    label(w, a.dev1!.id, 'runner-07');
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({
+      devices: [platform(a.dev1!.id, { name_hint: 'runner-07' })],
+    }));
     expect(await labelUnnamedDevices(w.context, w.org)).toEqual([]);
     expect(w.hub.events).toEqual([]);
   });

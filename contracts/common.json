@@ -664,8 +664,8 @@
     },
     "device_host_name": {
       "type": "string",
-      "description": "ADR-3033: the host name of a platform device, its own name for display (the first label its runner names in the header Agent-Host-Name of GET /v1/device/ws): one label of 1-100 code points without white space, a dot or a control character, never localhost; never sent for an organization's own device",
-      "pattern": "^[^\u0000-\u0020.\u007f-\u009f]+$",
+      "description": "ADR-3033: the host name of a platform device, its own name for display (the first label its runner names in the header Agent-Host-Name of GET /v1/device/ws): one label of 1-100 code points without white space (also Unicode white space), a dot or a control character, never localhost; never sent for an organization's own device",
+      "pattern": "^[^\u0000-\u0020.\u007f-\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+$",
       "minLength": 1,
       "maxLength": 100
     },

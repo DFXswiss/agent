@@ -19,7 +19,7 @@ import type { StoreState } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { actorOf, refuse } from './batch';
 import { DEVICE_PROFILE, type HubDevice, loadOrgDevices, renameDevice } from './devices';
-import { proposedLabel } from './name-hint';
+import { isHostHint, proposedLabel } from './name-hint';
 
 /** Pages of the hub's device list read at most (`LIMIT_MAX` devices each). */
 export const MAX_PAGES = 50;
@@ -103,10 +103,13 @@ function verifiedLabel(state: StoreState, org: string, device: string, seq: numb
 }
 
 /** The label `row` gets (module comment), or null: its proposal when no `device.profile` names it; when the newest
- *  one is verified and names exactly its hardware name, "<host name> · <hardware>" if the hub knows its host name. */
+ *  one is verified and names exactly its hardware name, "<host name> · <hardware>" if the hub knows its host name -
+ *  never when that hardware name is the host name itself (`isHostHint`, a computer without a model). The label
+ *  written then always differs from the present one, which is the hardware name alone. */
 function labelFor(state: StoreState, org: string, row: HubDevice, seq: number | undefined): string | null {
   if (seq === undefined) return proposedLabel(row.host_name, row.name_hint);
-  if (row.host_name === undefined || row.name_hint === undefined) return null;
+  if (row.host_name === undefined || row.name_hint === undefined || isHostHint(row.host_name, row.name_hint))
+    return null;
   if (verifiedLabel(state, org, row.device_id, seq) !== row.name_hint) return null;
   return proposedLabel(row.host_name, row.name_hint, false);
 }
