@@ -93,7 +93,7 @@ The hub checks the grant and the proposal, so they hold against a compromised we
 
 In honest code the two uses of one credential never mix, in either direction:
 
-- a sign-in and a fresh proof accept only the challenge of their own ceremony, 32 random bytes the hub drew (a CHECK of the table holds the length), and compare it exactly; an approval blob is longer and begins with `SSHSIG`, so an approval assertion is never a sign-in;
+- a sign-in and a fresh proof accept only the challenge of their own ceremony, always 32 bytes long, and compare it exactly: a fresh proof has the 32 random bytes the hub drew (a CHECK of the table holds the length), a sign-in the SHA-256 of its statement, which carries them; an approval blob is longer and begins with `SSHSIG`, so an approval assertion is never a sign-in;
 - an approval is accepted only when its `clientDataJSON` carries exactly the blob of the request text, so a sign-in assertion is never an approval.
 
 **The enrollment residual.**

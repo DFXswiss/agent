@@ -461,7 +461,7 @@ def test_a_report_starts_a_bounded_number_and_the_next_report_the_rest(checkpoin
     # the new sessions land on the reporting device, whose next report names them
     desk.offline(desk.scene.other_device)
     key = context.pr_link_key(WK)
-    count = hub_watch.STARTS_PER_REPORT + 2
+    count = 2 * hub_watch.STARTS_PER_REPORT
     linked = []
     for number in range(500, 500 + count):
         task, session = checkpoints.outbox.session()

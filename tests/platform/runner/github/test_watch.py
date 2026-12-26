@@ -1054,9 +1054,10 @@ def test_a_rule_changed_on_the_base_is_applied_in_the_next_round(
 @pytest.mark.parametrize(
     "unread",
     [
-        # the base branch's tip: no batch answer (GraphQL fails), and its REST read answers 502
+        # the base branch's tip: no batch answer (GraphQL fails), and its reads over Git and REST answer 502
         (
             {"route": "POST /graphql", "kind": "error", "status": 502, "times": 100},
+            {"route": "POST /{owner}/{repo}.git/git-upload-pack", "kind": "error", "status": 502, "times": 100},
             {"route": "GET /repos/{owner}/{repo}/git/ref/{ref}", "kind": "error", "status": 502, "times": 100},
         ),
         # the rule: the repository's CONTRIBUTING.md answers 503

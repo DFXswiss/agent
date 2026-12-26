@@ -91,6 +91,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.measuring_runs",  # ADR-2852
         "measuring_run.start",
         "measuring_run.stop",
+        "measuring_setting.set",
         "read.org.pull_open_counts",  # ADR-1516
         "read.org.pull_open_history",  # the history of the open pull requests (`agent_hub.pulls.history`)
         "read.org.pull_open_list",  # ADR-1516 section 5
@@ -161,6 +162,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.ci_start",  # pull-request-records.md "The comments end"
         "pr.release_approval",  # ADR-1821
         "pr.release_exception",  # ADR-1821 section 12
+        "pr.release_review_run",  # a review of a release a person started (`agent_hub.release.review_runs`)
         "pr.auto_fix_setting",  # ADR-1088 section 7
         "pr.auto_fix",  # ADR-1088 section 10
         "task.github_identity",
@@ -263,6 +265,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.repairs",  # ADR-2778
         "read.org.github",  # ADR-2895
         "read.org.github_entries",  # ADR-2895
+        "read.org.release_reviews",  # the review buttons of a release (`agent_hub.release.review_page`)
         "task.due",
         "read.org.topic.timeline",
         "task.model_consent",
@@ -458,6 +461,12 @@ AUDIT_ACTIONS = frozenset(
         "read.device.core_local_ci",  # pull request records, `agent_hub.records.device_local_ci`
         "read.device.core_repos",
         "read.device.core_pull",  # ADR-1417 amendment of 2026-12-21
+        "read.device.github_mirror_pull",  # ADR-2032 S9b and S9c, `agent_hub.ghmirror.sessionread`
+        "read.device.github_mirror_comments",
+        "read.device.github_mirror_reviews",
+        "read.device.github_mirror_checks",  # ADR-2032 S9d and S9e, `agent_hub.ghmirror.sessionchecks`
+        "read.device.github_mirror_runs",
+        "read.device.github_mirror_pulls",
         "read.device.core_reviews",  # pull request records, `agent_hub.pulls.device_reviews`
         "read.device.attachment.chunk",
         "read.workgroup.attachment.chunk",

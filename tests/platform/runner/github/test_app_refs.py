@@ -179,7 +179,7 @@ def test_an_apps_rebase_reads_the_upstream_moves_with_workflows_and_a_retry_take
 
     run10(store_dsn, github, tmp_path, body, allowed=(REPO, FORK))
     paths = github.paths()
-    assert f"GET /repos/{REPO}/git/ref/heads/main" in paths  # the upstream's tip, read with a token of the upstream
+    assert f"POST /{REPO}.git/git-upload-pack" in paths  # the upstream's tip, read with a token of the upstream
     assert asked_workflows(github)
     narrowed = [body.get("repositories") for body in minted(github)]
     assert ["hello"] in narrowed
@@ -247,8 +247,11 @@ def test_an_apps_push_and_new_branch_behind_a_workflow_change_of_the_default_bra
             sha = ok(made)["commit_sha"]
             assert made.checked is not None
             assert "workflows" not in made.checked["data"]
+            start = len(r.journal())
             op = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": sha, **named})
             assert ok(op)["sha"] == repo(github).refs["refs/heads/work"] == sha
+            # only the default branch's workflow files are asked for: the commit's own are in its kept listing
+            assert len([line for line in r.journal()[start:] if "/contents/.github/workflows" in line]) == 1
             return op.checked
 
         ok(await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "work", "from": "main", **named}))
@@ -328,7 +331,7 @@ def test_an_apps_rebase_reads_an_upstream_it_is_not_installed_on_with_the_operat
     paths = github.paths()
     assert f"GET /repos/{REPO}/installation" in paths  # asked for the upstream's installation: there is none
     assert ["hello"] not in [body.get("repositories") for body in minted(github)]
-    assert f"GET /repos/{REPO}/git/ref/heads/main" in paths  # read with the fork's token
+    assert f"POST /{REPO}.git/git-upload-pack" in paths  # read with the fork's token
 
 
 # --- the permissions each path needs (ADR-681 section 2) ------------------------------------------------------

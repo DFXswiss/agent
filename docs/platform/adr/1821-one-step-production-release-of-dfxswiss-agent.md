@@ -58,7 +58,7 @@ What existed before:
 
 **The dedicated key:**
 
-- The pull request page and, while no release pull request is open, a card on the workgroup's pull request page offer the person with a live release grant of `dfxswiss/agent` into `main` "Create approval key" (pull request #1819).
+- The pull request page and, while no release pull request is open, a card on the workgroup's pull request page offer the person with a live release grant of `dfxswiss/agent` into `main` "Create a separate approval key" (pull request #1819).
 - The step asks first for a fresh assertion of a sign-in passkey (KOR-01), then for the new key's own gesture with user verification, on the existing routes of ADR-849 section 5.
 - The approval page of ADR-849's post-merge deploy requests uses the same step and still asks for two distinct keys, as its gate does.
   Since 2026-12-26 each of the two signatures may come from a sign-in passkey, and nobody has to create a key for it.
@@ -113,10 +113,10 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
   - no approval with the same key fingerprint exists for the request (section 7 names the one exception).
 - The number of distinct counting keys a release needs is one, held in one constant at the hub (`gate.REQUIRED`), one in the web client and one in the agent tool.
 - The action shows whether the approval is given; there is no second round for the same request, except after a merge that was refused for a reason section 7 names.
-- With several registered keys the page names the one it asks for, and the person can use another one.
-- When the hub refuses a key as not allowlisted, the page offers the person's next registered key.
+- With several usable keys the page names the one it asks for, and the person can use another one.
+- When the hub refuses a key as not allowlisted, the page offers the person's next usable key.
 - A login, an enrollment or a session's act is never an approval, and the platform never signs by itself.
-  With one credential for both, the challenge keeps them apart: a login has 32 random bytes, an approval the blob of the shown text, and each side accepts only its own (ADR-849 section 2).
+  With one credential for both, the challenge keeps them apart: a login has the SHA-256 of its statement, which carries the hub's 32 random bytes, an approval the blob of the shown text, and each side accepts only its own (ADR-849 section 2).
 
 ### 5. The approval is the single merge order
 
