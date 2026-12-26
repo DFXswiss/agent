@@ -427,6 +427,18 @@ def test_a_conflict_stops_and_moves_nothing(kind: str) -> None:
     assert git.patches == []
 
 
+def test_a_generated_list_is_merged_by_its_rows() -> None:
+    """ADR-3037: both sides renewed a row beside the other's; the lines conflict and the rows do not."""
+    header = "test,last_run,duration_seconds,cpu_cores,result,ignored_until\n"
+    old, ours, theirs = (f"{name},2026-12-24T10:00:00Z,1.000,1,pass,\n" for name in ("m", "a", "b"))
+    git = Git()
+    base = git.commit({"list.csv": header + old}, [])
+    git.refs[(UPSTREAM, "develop")] = git.commit({"list.csv": f"{header}{ours}\n{old}"}, [base], "Upstream.")
+    git.refs[(FORK, "feat")] = git.commit({"list.csv": f"{header}{theirs}\n{old}"}, [base], "Mine.")
+    files = git.trees[git.commits[run(git)["new_sha"]]["tree"]]
+    assert git.blobs[files["list.csv"][1]].decode() == f"{header}{ours}\n{theirs}\n{old}"
+
+
 def test_a_conflict_message_names_at_most_twenty_paths() -> None:
     paths = [f"p{index}" for index in range(25)]
     assert rebase._conflict_message("a" * 40, "develop", paths).endswith(

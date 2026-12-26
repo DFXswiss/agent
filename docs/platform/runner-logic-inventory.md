@@ -2036,7 +2036,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: choose, policy-check, threshold
-  - Where: `src/agent_runner/github/merge3.py` `merge_entries` (129), `_both_changed` (92), `_types` (115), `merge_text` (239), `_sync_regions` (163), `has_markers` (267), `TEXT_LIMIT` (56)
+  - Where: `src/agent_runner/github/merge3.py` `merge_entries` (129), `_both_changed` (92), `_types` (115), `merge_text` (239), `_sync_regions` (163), `has_markers` (267), `TEXT_LIMIT` (56); `src/agent_runner/github/merge_lists.py` `merge`, `FORMS` (which row of a generated list stays, ADR-3037)
   - Decides: which side wins without asking (modes, modify/delete, links, protected names, file against directory: the head), when a text merge is trusted (unique anchors, same result reversed), the 1 MiB text limit, what counts as a leftover marker.
   - Package: WP-27
 - ID: GA-52
@@ -5651,6 +5651,8 @@ covers that.
   - Items: GA-52, GA-53, GA-54
 - Module: `src/agent_runner/github/merge_commit.py`
   - Items: GB-01
+- Module: `src/agent_runner/github/merge_lists.py`
+  - Items: GA-51
 - Module: `src/agent_runner/github/merge_prep.py`
   - Items: GB-02, GB-03
 - Module: `src/agent_runner/github/migration_note.py`

@@ -27,7 +27,8 @@ Executor:
    each, the first on the merge base) and be at most `MAX_COMMITS` (else `merge_unsupported`);
 2. each commit in order: its tree merged onto the new line (`merge3.merge_entries`: ancestor = its parent's tree,
    ours = the new line's tree, theirs = its own tree); files changed on both sides merged line by line
-   (`merge3.merge_text`, the versions read with `GET /git/blobs/{sha}`, at most `MAX_BLOB_READS`); any conflict - a
+   (`merge_lists.merge_text`, the versions read with `GET /git/blobs/{sha}`, at most `MAX_BLOB_READS`; a generated
+   list whose lines conflict by its rows, ADR-3037, at the time `when`); any conflict - a
    text conflict, a binary file changed on both sides, or a decision `merge3` lists (mode, modify/delete, type,
    protected) - stops the rebase with `conflicts_unresolved` naming the commit and up to 20 paths; **nothing is
    moved** then (the objects created so far stay unreferenced). A commit whose change the new line already holds is
@@ -65,11 +66,24 @@ be readable in the fork (forks share their network's objects at GitHub); a compa
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, cast
 from urllib.parse import quote
 
-from agent_runner.github import access, app, commit, gitobj, identity, merge3, merge_base, ops, push, reach, signing
+from agent_runner.github import (
+    access,
+    app,
+    commit,
+    gitobj,
+    identity,
+    merge3,
+    merge_base,
+    merge_lists,
+    ops,
+    push,
+    reach,
+    signing,
+)
 from agent_runner.github.client import GitHubClient, GitHubError, refused_here
 from agent_runner.operations import checks, results
 from agent_runner.operations.extensions import (
@@ -214,10 +228,11 @@ async def _merged(
     b: merge_base.Files,
     *,
     fmt: str = gitobj.SHA1,
+    now: datetime | None = None,
 ) -> tuple[merge_base.Files, list[str], dict[str, bytes]]:
     """The leaf entries of the replayed commit, the paths that conflict and the merged texts by their blob SHA in the
     repository's object format `fmt`; the texts are not written here: they go inline into the commit's tree
-    (`commit.upload_tree`, ADR-809 section 2)."""
+    (`commit.upload_tree`, ADR-809 section 2). `now` is the time of a list's merge (`merge_lists.merge_text`)."""
     plan = merge3.merge_entries(o, a, b)
     conflicts = sorted(plan.conflicts)
     result = dict(plan.result)
@@ -229,7 +244,7 @@ async def _merged(
         if not (merge3.is_text(ours) and merge3.is_text(theirs) and (base is None or merge3.is_text(base))):
             conflicts.append(path)
             continue
-        text, conflicted = merge3.merge_text(base, ours, theirs, labels)
+        text, conflicted = merge_lists.merge_text(base, ours, theirs, labels, now=now)
         if conflicted:
             conflicts.append(path)
             continue
@@ -405,6 +420,7 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     line = _line(compared, base)
     reads = _Reads(github, repo)
     labels = merge3.Labels(head=onto, base=branch)
+    now = datetime.fromtimestamp(data["when"], UTC)  # of every attempt, so each merges a list to the same bytes
     fmt = gitobj.object_format(head)  # the repository's format: every commit read below must have it
     # the tip's tree and its files from one listing (`merge_base.commit_tree`; `tree_files` gets it from the cache)
     current, tree = tip, await merge_base.commit_tree(github, repo, tip, fmt)
@@ -415,7 +431,7 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     for item in line:
         ancestor = await merge_base.tree_files(github, repo, item["parent"], fmt)
         theirs = await merge_base.tree_files(github, repo, item["sha"], fmt)
-        merged, conflicts, texts = await _merged(reads, labels, ancestor, files, theirs, fmt=fmt)
+        merged, conflicts, texts = await _merged(reads, labels, ancestor, files, theirs, fmt=fmt, now=now)
         if conflicts:
             raise OperationFailed("conflicts_unresolved", message=_conflict_message(item["sha"], onto, conflicts))
         entries = _entries(files, merged)
