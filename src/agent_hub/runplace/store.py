@@ -223,6 +223,16 @@ def check_operation(
         or row[4] not in LIVE_OPERATION
     ):
         raise HubError("not_found")
+    check_bound(connection, operation_id, session_id=session_id, cpus=cpus, key=key)
+
+
+def check_bound(
+    connection: Connection, operation_id: UUID, *, session_id: UUID, cpus: int, key: tuple[Any, ...]
+) -> None:
+    """`409 id_conflict` when another ticket than `key` bound the operation to other cores or another session
+    (`check_operation`). A new ticket is checked again right before its row is written, once no other request can write
+    the operation's first ticket (`agent_hub.capacity.starts.opened`). One statement over the index of the tickets'
+    operations."""
     other = connection.execute(
         "SELECT cpus, session_id FROM hub.work_start WHERE operation_id = %s"
         " AND NOT (session_id = %s AND ticket = %s AND caller = %s AND kind = %s) ORDER BY seq LIMIT 1",

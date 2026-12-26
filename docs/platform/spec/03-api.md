@@ -5746,6 +5746,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A run whose attempts are used up ends without a judgement; an answer `waiting` with `poll_after_ms` may carry the `held_back` of the ticket's last judgement.
     The runner asks again after that time instead of its usual interval; an older runner ignores the field and asks at its interval.
     While another writer holds either row, a `poll` or `refuse` that is judged in its request answers `503 unavailable` with `Retry-After: 1` and changes nothing; the runner sends the same action again, and a `close` needs neither row.
+    Of the first polls of one ticket that arrive at once one opens it, and the others are checked against its size; while that one has not committed, a judged one answers the same `503` and any other one waits with `poll_after_ms` (`starts.opened`).
+    The first tickets of one run operation bind its cores the same way: a later one with other cores is `409 id_conflict`.
     Stored in `hub.work_start` (no audit row of its own: the generic `request.write`), a run's attempts in `hub.run_placement`; see 13-work-vm.md §2, §7 and §12.2a.
     **ML-18**: while the switch `work_vm_anywhere` is on and the caller announced `work.placed`, a ticket of the kind `work` is placed on the first eligible device with room by the occupancy order, the caller's own device one candidate among the others, and no session or task moves for it (`agent_hub.workplace.store`).
     Its answer is `{state: placed, placement_id, device_id, placement_state, reason}` or `waiting` (a wait without any device names the reason `ineligible` in the ticket); a closed ticket whose VM booted answers its placement, and a `close` ends its placement that has not started.

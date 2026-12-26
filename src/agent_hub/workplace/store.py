@@ -653,14 +653,9 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
         if req.action == "close":
             return {"state": "closed"}
         assert judge  # a new ticket comes only through the judged path (`unjudged` read no row)
-        inserted = db.execute(
-            "INSERT INTO hub.work_start(session_id,ticket,caller,kind,cpus,memory_mib,disk_mib,created_at,"
-            "expires_at,retry_at) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING seq",
-            (*key, req.cpus, need, disk_need, now, now + starts.LEASE, now),
-        ).fetchone()
-        assert inserted is not None
-        seq, retry, created = inserted[0], now, now
-    else:
+        seq, row = starts.first(db, req, key, TICKET_SQL, need=need, disk_need=disk_need, now=now)
+        retry, created = now, now
+    if row is not None:
         seq, cpus, closed, retry, created = row
         if cpus != req.cpus:
             raise HubError("request_invalid")

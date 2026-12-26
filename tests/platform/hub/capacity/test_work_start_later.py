@@ -14,7 +14,8 @@ import uuid
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from dataclasses import replace
 from datetime import timedelta
 from itertools import pairwise
 from types import SimpleNamespace
@@ -312,6 +313,137 @@ def test_a_run_ticket_stays_bound_to_its_operation(scene: Moves) -> None:
         found.operation = operation(scene, found.session)
         assert found.post().status_code == 409
     later.wait()
+
+
+# --- first polls at once ---------------------------------------------------------------------------------------------
+
+
+OTHER_SIZE = {"work": 400, "run": 409, "placed": 400}
+"""The answer to a poll that names other cores than its ticket has."""
+
+
+def opens(scene: Moves, db: Any, one: Start, cpus: int = 1) -> None:
+    """The first poll of `one` opens its ticket in the transaction of `db`, as `later.left` does it."""
+    asked = one.request(cpus=cpus)
+    key = (asked.session_id, asked.ticket, uuid.UUID(scene.short.id), asked.kind)
+    reason = starts.TURN if one.kind == "run" else None
+    assert starts.opened(db, asked, key, need=4096, disk_need=GIB, now=scene.now(), reason=reason) is not None
+
+
+def overtaken(scene: Moves, monkeypatch: pytest.MonkeyPatch, by: Start, cpus: int = 1) -> None:
+    """The next request that opens a ticket is overtaken after its reads: the first poll of `by` commits before it."""
+    original = starts.opened
+
+    def opened(*args: Any, **rest: Any) -> int | None:
+        monkeypatch.setattr(starts, "opened", original)
+        with scene.desk.hub.pool.connection() as other, other.transaction():
+            opens(scene, other, by, cpus)
+        return original(*args, **rest)
+
+    monkeypatch.setattr(starts, "opened", opened)
+
+
+def tickets(scene: Moves) -> list[tuple[Any, ...]]:
+    return scene.desk.rows("SELECT ticket, cpus FROM hub.work_start ORDER BY seq")
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_first_poll_beside_another_one_answers_at_once_and_the_worker_judges_the_ticket(
+    scene: Moves, kind: str
+) -> None:
+    """Both first polls meet the held lock: the second never waits for the first one's commit."""
+    found = start(scene, kind)
+    with ThreadPoolExecutor(max_workers=1) as asks, held(scene):
+        with scene.desk.hub.pool.connection() as db, db.transaction():
+            opens(scene, db, found)
+            assert asks.submit(found.post).result(timeout=3).json() == left(kind)
+        assert tickets(scene) == [(f"{1:016x}", 1)]
+    later.wait()
+    assert found.post().json()["state"] == GRANTED[kind]
+    assert tickets(scene) == [(f"{1:016x}", 1)]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_judged_first_poll_beside_another_one_is_busy_and_never_waits(scene: Moves, kind: str) -> None:
+    """The judged one holds the placement lock, so it answers `busy` instead of waiting for the other one's commit."""
+    found = start(scene, kind)
+    with ThreadPoolExecutor(max_workers=1) as asks, scene.desk.hub.pool.connection() as db, db.transaction():
+        opens(scene, db, found)
+        answer = asks.submit(found.post).result(timeout=3)
+        assert (answer.status_code, answer.headers["Retry-After"]) == (503, "1")
+    assert found.post().json()["state"] == GRANTED[kind]
+    assert tickets(scene) == [(f"{1:016x}", 1)]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_first_poll_overtaken_by_another_one_goes_on_with_its_ticket(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The other one committed after this one had read no ticket: never a violated key, on both paths."""
+    judged = start(scene, kind)
+    overtaken(scene, monkeypatch, judged)
+    assert judged.post().json()["state"] == GRANTED[kind]
+    second = Start(scene, kind, judged.session, 2)
+    with held(scene):
+        overtaken(scene, monkeypatch, second)
+        assert second.post().json() == left(kind) | ({"reason": starts.TURN} if kind == "run" else {})
+    later.wait()
+    assert tickets(scene) == [(f"{number:016x}", 1) for number in (1, 2)]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_first_poll_overtaken_by_one_of_another_size_is_refused(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The ticket belongs to the first one, so the other cores are checked against it on both paths."""
+    judged = start(scene, kind)
+    overtaken(scene, monkeypatch, judged, cpus=2)
+    assert judged.post().status_code == OTHER_SIZE[kind]
+    second = Start(scene, kind, judged.session, 2)
+    with held(scene):
+        overtaken(scene, monkeypatch, second, cpus=2)
+        assert second.post().status_code == OTHER_SIZE[kind]
+    later.wait()
+    assert tickets(scene) == [(f"{number:016x}", 2) for number in (1, 2)]
+
+
+def rivals(scene: Moves) -> tuple[Start, Start]:
+    """Two tickets of one run operation."""
+    first = start(scene, "run")
+    second = Start(scene, "run", first.session, 2)
+    second.operation = first.operation
+    return first, second
+
+
+@pytest.mark.parametrize("lock_held", [True, False])
+def test_a_run_operation_is_bound_to_the_cores_of_the_ticket_that_opens_first(scene: Moves, lock_held: bool) -> None:
+    """While the first ticket is not committed a second one with other cores is not written; then it is refused."""
+    first, second = rivals(scene)
+    with (
+        ThreadPoolExecutor(max_workers=1) as asks,
+        held(scene) if lock_held else nullcontext(),
+        scene.desk.hub.pool.connection() as db,
+        db.transaction(),
+    ):
+        opens(scene, db, first)
+        answer = asks.submit(second.post, cpus=2).result(timeout=3)
+        assert answer.status_code == (200 if lock_held else 503)
+        assert (answer.json() == left("run")) is lock_held
+    later.wait()  # the worker refuses the second ticket as well
+    assert tickets(scene) == [(f"{1:016x}", 1)]
+    assert second.post(cpus=2).status_code == 409
+
+
+@pytest.mark.parametrize("lock_held", [True, False])
+def test_a_ticket_overtaken_by_another_of_its_operation_with_other_cores_is_refused(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, lock_held: bool
+) -> None:
+    """The first ticket committed after the second one's check of the operation: it is checked again before its row."""
+    first, second = rivals(scene)
+    with held(scene) if lock_held else nullcontext():
+        overtaken(scene, monkeypatch, first)
+        assert second.post(cpus=2).status_code == 409
+    assert tickets(scene) == [(f"{1:016x}", 1)]
 
 
 def test_a_ticket_closed_meanwhile_is_left_to_its_next_poll(scene: Moves) -> None:
@@ -612,22 +744,122 @@ def test_a_long_wait_is_logged_once_while_the_runner_goes_on_asking(
     assert found.post().json() == {"state": "grant"}
 
 
+def test_a_ticket_abandoned_behind_another_gets_no_room_any_more(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first judgement lasts until nobody asks for the second ticket any more: it is not judged then, and its next
+    poll is."""
+    first = start(scene, "placed")
+    second = Start(scene, "placed", first.session, 2)
+    original = later.judge
+    judged: list[str] = []
+
+    def judge(db: Any, device: uuid.UUID, req: starts.Request, now: Any, **rest: Any) -> Any:
+        judged.append(req.ticket)
+        key = later._key(device, second.request())
+        with later._lock:
+            if key in later._pending:
+                later._pending[key] = replace(later._pending[key], until=time.monotonic())
+        return original(db, device, req, now, **rest)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(later, "judge", judge)
+        with held(scene):
+            assert [one.post().json() for one in (first, second)] == [LEFT, LEFT]
+        later.wait()
+    assert judged == [f"{1:016x}"]
+    assert first.row("target IS NOT NULL") == (True,)
+    assert second.row("target, reason, retry_at") == (None, None, scene.now())
+    assert second.session not in {str(key[1]) for key in later._waiting}
+    assert second.post().json()["state"] == "placed"
+
+
+@pytest.mark.parametrize("in_the_lock", [False, True])
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_try_after_the_end_of_its_entry_judges_nothing(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, kind: str, in_the_lock: bool
+) -> None:
+    """The end is read before the try, which then takes no lock, and once more when the wait for the lock outlasted
+    it."""
+    found = start(scene, kind)
+    until = time.monotonic() + (0.5 if in_the_lock else 0.0)
+    taken: list[bool] = []
+    within = occupancy.lock_within
+
+    def outlasts(db: Any, wait_ms: int) -> bool:
+        taken.append(within(db, wait_ms))
+        time.sleep(max(until - time.monotonic(), 0.0))
+        return taken[-1]
+
+    monkeypatch.setattr(occupancy, "lock_within", outlasts)
+    context = scene.desk.hub.app.state.hub
+    assert later._judged(later.Entry(context, uuid.UUID(scene.short.id), found.request(), until)) == "late"
+    assert taken == ([True] if in_the_lock else [])
+    assert scene.desk.rows("SELECT count(*) FROM hub.work_start") == [(0,)]
+
+
+def asks_of_an_idle_worker(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], later.Key]:
+    """The worker's own data emptied and its thread left out: the test runs `later._drained` itself. Returns a request
+    of a ticket, which it queues, and its key."""
+    context, device, session = cast(Any, None), uuid.uuid4(), uuid.uuid4()
+    monkeypatch.setattr(later, "_pending", OrderedDict())
+    monkeypatch.setattr(later, "_waiting", {})
+    monkeypatch.setattr(later, "_drain", {"drain": Future()})
+    monkeypatch.setattr(later, "PAUSE_S", 0.0)
+
+    def ask(ticket: str) -> later.Key:
+        asked = starts.Request(session_id=session, ticket=ticket * 16, cpus=1, kind="work", action="poll")
+        later.queue(context, device, asked)
+        return later._key(device, asked)
+
+    return ask
+
+
+def test_a_long_wait_that_ends_with_its_first_try_is_logged_once(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The ticket stood behind others for longer than `later.GIVE_UP_S`; one that waited for less is not named."""
+    ask = asks_of_an_idle_worker(monkeypatch)
+    monkeypatch.setattr(later, "_judged", lambda _entry: None)
+    later._waiting[ask("0")].since -= later.GIVE_UP_S + 2
+    ask("1")
+    with caplog.at_level(logging.WARNING, "agent_hub.capacity"):
+        later._drained()
+    assert [one.getMessage() for one in caplog.records] == ["work_start.judgement_left kind=work waited_s=12"]
+    assert not later._waiting
+
+
+def test_a_request_that_comes_during_a_late_try_goes_on_with_the_same_wait(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The ticket had no judgement yet, so its wait goes on and is logged once in all."""
+    ask = asks_of_an_idle_worker(monkeypatch)
+    key = ask("0")
+    wait = later._waiting[key]
+    wait.since -= later.GIVE_UP_S + 2
+    tried: list[bool] = []
+
+    def judged(_entry: later.Entry) -> str | None:
+        tried.append(later._waiting[key] is wait)
+        if len(tried) > 1:
+            return None
+        ask("0")
+        return "late"
+
+    monkeypatch.setattr(later, "_judged", judged)
+    with caplog.at_level(logging.WARNING, "agent_hub.capacity"):
+        later._drained()
+    assert tried == [True, True]
+    assert len(caplog.records) == 1
+    assert not later._waiting
+
+
 @pytest.mark.parametrize(("met", "order"), [("lock", "00001"), ("row", "01010")])
 def test_a_held_lock_never_puts_a_younger_ticket_first_and_a_held_row_does(
     monkeypatch: pytest.MonkeyPatch, met: str, order: str
 ) -> None:
     """Three failed tries, an odd number: the older ticket is tried again first when it met the held lock, also when a
     newer request of it came during the try; behind the younger one when it met a held row."""
-    context, device, session = cast(Any, None), uuid.uuid4(), uuid.uuid4()
-    monkeypatch.setattr(later, "_pending", OrderedDict())
-    monkeypatch.setattr(later, "_waiting", {})
-    monkeypatch.setattr(later, "_drain", {"drain": Future()})
-    monkeypatch.setattr(later, "PAUSE_S", 0.0)
+    ask = asks_of_an_idle_worker(monkeypatch)
     tried: list[str] = []
-
-    def ask(ticket: str) -> None:
-        asked = starts.Request(session_id=session, ticket=ticket * 16, cpus=1, kind="work", action="poll")
-        later.queue(context, device, asked)
 
     def judged(entry: later.Entry) -> str | None:
         tried.append(entry.req.ticket[0])
@@ -679,7 +911,7 @@ def test_a_refusal_overtaken_by_a_judgement_voids_no_newer_grant(scene: Moves) -
 def test_a_judgement_the_hub_refuses_is_over_and_one_of_a_closed_pool_too(scene: Moves) -> None:
     found = start(scene, "work")
     context = scene.desk.hub.app.state.hub
-    until = time.monotonic()
+    until = time.monotonic() + 60
     foreign = later.Entry(context, uuid.UUID(scene.room.id), found.request(), until)  # not the session's device
     assert later._judged(foreign) is None
     closed = cast(Any, SimpleNamespace(pool=SimpleNamespace(closed=True)))
