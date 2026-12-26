@@ -62,12 +62,14 @@ export const HELD_POLL_MS = 15_000;
  * own (`hosted.reason.<reason>`). Every other reason - each session failure reason and each scheduling reason of a
  * task - is said with the error catalog's words (`error(code)`, as the session and countdown views say them); a code
  * it does not know is named by its code there. `claim_missing` is the hub's reason of `connecting` while the session's
- * new VM takes the orchestrator over by itself (ADR-320 section 4): the page waits then and never pairs anew. */
+ * new VM takes the orchestrator over by itself (ADR-320 section 4): the page waits then and never pairs anew.
+ * `claim_lost`: that did not succeed and the hub revoked the agent, so the page pairs anew. */
 export const OWN_REASONS: ReadonlySet<string> = new Set([
   'model_switched',
   'vm_lost',
   'device_restart',
   'claim_missing',
+  'claim_lost',
 ]);
 
 /** The reason of a status in plain words (`OWN_REASONS`, else the error catalog's title and text). */

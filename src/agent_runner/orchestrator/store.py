@@ -3,14 +3,16 @@
 Every function runs in the caller's transaction. States: `registered`, `handed_over` (both may relay) and `ended`
 (revoked at the hub while the session goes on); `forget` deletes the row once the session ended. `claim` and
 `claim_outcome` (migration `20261212103501_orchestrator_claim`) are what this device last reported to the hub of the
-claim in the session's VM (`moves`, ADR-320 section 4); a new registration clears them.
+claim in the session's VM (`moves`, ADR-320 section 4); a new registration clears them. `confirmed_vm_id`, `held_vm_id`
+and `held_since` (migration `orchestrator_gate`) are the VM in which this device last found or put the claim, and since
+when the session's prompts are held in another one (`gate`); a new registration clears them as well.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from psycopg import AsyncConnection
 
@@ -47,7 +49,8 @@ async def register(conn: AsyncConnection[Any], session_id: str, pairing_id: str,
         "INSERT INTO runner.orchestrator (session_id, pairing_id, state, registered_at)"
         " VALUES (%s, %s, 'registered', %s)"
         " ON CONFLICT (session_id) DO UPDATE SET pairing_id = EXCLUDED.pairing_id, state = 'registered',"
-        " registered_at = EXCLUDED.registered_at, handed_over_at = NULL, claim = NULL, claim_outcome = NULL",
+        " registered_at = EXCLUDED.registered_at, handed_over_at = NULL, claim = NULL, claim_outcome = NULL,"
+        " confirmed_vm_id = NULL, held_vm_id = NULL, held_since = NULL",
         (session_id, pairing_id, at),
     )
 
@@ -67,6 +70,59 @@ async def reported(
         "UPDATE runner.orchestrator SET claim = %s, claim_outcome = %s WHERE session_id = %s AND pairing_id = %s",
         (claim, outcome, session_id, pairing_id),
     )
+
+
+@dataclass(frozen=True)
+class Serving:
+    """What this device knows of the VM that serves a session's orchestrator (`gate`)."""
+
+    state: str
+    claim: str | None
+    confirmed_vm_id: str | None
+
+    def serves(self, vm_id: str) -> bool:
+        """The VM `vm_id` serves the session's orchestrator, or nothing says that it should yet: a pairing not handed
+        over, or handed over and never reported claimed (a first connection)."""
+        if self.state == "registered":
+            return True
+        if self.state != "handed_over":
+            return False
+        return self.claim is None or (self.claim == "claimed" and self.confirmed_vm_id == vm_id)
+
+
+async def serving(conn: AsyncConnection[Any], session_id: str) -> Serving | None:
+    cur = await conn.execute(
+        "SELECT state, claim, confirmed_vm_id FROM runner.orchestrator WHERE session_id = %s", (session_id,)
+    )
+    row = await cur.fetchone()
+    return None if row is None else Serving(row[0], row[1], row[2])
+
+
+async def confirm(conn: AsyncConnection[Any], session_id: str, pairing_id: str, vm_id: str) -> None:
+    """The guest of `vm_id` serves the claimed orchestrator of the pairing (`moves`): the hold of the session's prompts
+    ends (`gate`). Nothing is written when that is known already."""
+    await conn.execute(
+        "UPDATE runner.orchestrator SET confirmed_vm_id = %(vm)s, held_vm_id = NULL, held_since = NULL"
+        " WHERE session_id = %(session)s AND pairing_id = %(pairing)s"
+        " AND (confirmed_vm_id IS DISTINCT FROM %(vm)s OR held_since IS NOT NULL)",
+        {"vm": vm_id, "session": session_id, "pairing": pairing_id},
+    )
+
+
+async def held_since(
+    conn: AsyncConnection[Any], session_id: str, vm_id: str, now: datetime, *, anew: bool = False
+) -> datetime:
+    """Since when the session's prompts are held on `vm_id` (`gate`): the stored time, else `now` from here on, also
+    with `anew`. The session has a row."""
+    cur = await conn.execute(
+        "UPDATE runner.orchestrator SET held_vm_id = %(vm)s, held_since = CASE WHEN held_vm_id = %(vm)s"
+        " AND held_since IS NOT NULL AND NOT %(anew)s THEN held_since ELSE %(now)s END"
+        " WHERE session_id = %(session)s RETURNING held_since",
+        {"vm": vm_id, "anew": anew, "now": now, "session": session_id},
+    )
+    row = await cur.fetchone()
+    assert row is not None  # read in the same transaction (`serving`)
+    return cast(datetime, row[0])
 
 
 async def ended(conn: AsyncConnection[Any], session_id: str, pairing_id: str) -> bool:

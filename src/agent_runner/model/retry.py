@@ -69,6 +69,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.model import limits, policy
+from agent_runner.orchestrator import gate
 from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.resume import RESUMED, vm_running
 from agent_runner.sessions import records
@@ -340,6 +341,8 @@ async def _ready(deliverer: Any, session_id: str) -> tuple[int, datetime] | None
     """The row's attempts and failure time when its session takes the continuation now (module docstring); None when
     the row was dropped or stays due."""
     env: SessionEnv = deliverer.env
+    if await gate.waking(env, session_id):
+        return None  # resumed for this continuation, which waits for the orchestrator's tools: the row stays due
     async with env.transaction() as conn:
         session = await records.get(conn, session_id)
         found = await _row(conn, session_id)

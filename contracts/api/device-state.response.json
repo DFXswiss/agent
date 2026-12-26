@@ -757,6 +757,34 @@
                 "type": "boolean",
                 "description": "the main session of a hosted orchestrator's task (ADR-320 section 4): a suspend keeps its orchestrator, so the runner's golden switch may pause it to move its VM to a new golden; absent means false"
               },
+              "orchestrator_gate": {
+                "type": "object",
+                "description": "only on the main session of a hosted orchestrator's task whose newest orchestrator agent is active, or was revoked because its claim was lost (ADR-320 section 4, contracts/changes/ORCHESTRATOR-RESTORE-GATE.md): the runner hands the session no prompt while the VM it runs on now serves no claimed orchestrator, by the runner's own measurement in that VM; absent means no hold (a first pairing, any other session, an older hub)",
+                "additionalProperties": false,
+                "required": [
+                  "hold_s",
+                  "since"
+                ],
+                "properties": {
+                  "hold_s": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3600,
+                    "description": "how long the runner holds the prompts, counted from the first one it holds in the present VM; afterwards they are handed over with a sentence that names the missing tools; 0: the claim is lost, nothing is restored any more"
+                  },
+                  "since": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/time"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "when the claim was first reported missing, null before such a report"
+                  }
+                }
+              },
               "rest_at_limit": {
                 "const": true,
                 "description": "the hub's order for a main session whose unit has a lifetime (task 01a29fc0): when RuntimeMaxSec ends its unit while it rests between turns, the session ends suspended, as after the idle suspend, not failed; the runner passes it to the guest as limits.rest_at_limit; absent means it fails as before"

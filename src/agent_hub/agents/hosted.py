@@ -113,11 +113,11 @@ def _view_sql() -> str:
     return (
         "SELECT t.id, t.org_id, t.wg_id, t.state, h.created_at, h.number, t.state_reason, t.state_at,"
         " s.id, s.state, s.device_id, s.state_reason, s.wait_until, s.since, s.interrupted,"
-        " a.id, a.state, a.expires_at, a.last_used_at, a.vm_claim"
+        " a.id, a.state, a.expires_at, a.last_used_at, a.vm_claim, a.vm_claim_missing_since"
         f"{_HOSTED}"
         " LEFT JOIN LATERAL (SELECT s.id, s.state, s.device_id, s.state_reason, s.wait_until,"
         f" COALESCE({SINCE_SQL}, s.created_at) AS since, {INTERRUPTED_SQL} AS interrupted{_NEWEST_MAIN}) s ON true"
-        " LEFT JOIN LATERAL (SELECT id, state, expires_at, last_used_at, vm_claim FROM hub.agent"
+        " LEFT JOIN LATERAL (SELECT id, state, expires_at, last_used_at, vm_claim, vm_claim_missing_since FROM hub.agent"
         " WHERE session_id = s.id AND user_id = h.user_id ORDER BY created_at DESC, id DESC LIMIT 1) a ON true"
         f"{_THE_ONE}"
     )
@@ -274,15 +274,44 @@ def keeps_on_suspend(connection: Connection, session_id: UUID) -> bool:
     return is_hosted_session(connection, session_id)
 
 
-def kept_on_suspend(connection: Connection, session_ids: Sequence[UUID | str]) -> set[str]:
+PROMPT_HOLD_SECONDS = 180
+"""How long a device keeps the prompts of a hosted orchestrator's main session back while the session's present VM does
+not serve its claimed orchestrator (`prompt_gate`, ADR-320 section 4). A restore after a move takes about 31 s (measured
+on 2026-12-26: the device's measurement every 30 s, its report, the hub's order and the import), so the bound leaves
+room for several further rounds of it, and it stays below the 300 s after which the hub's watchdog ends a session that
+takes no prompt (`failover.watchdog.PROMPT_SECONDS`). Afterwards the device hands the prompts over with a sentence that
+names the missing tools; the restore itself goes on (`orchestrator.RESTORE_BOUND_SECONDS`)."""
+
+
+def prompt_gate(state: str | None, claim: str | None, missing_since: datetime | None) -> dict[str, Any] | None:
+    """The hub's rule for the prompts of a hosted orchestrator's main session (`orchestrator_gate` of the device state,
+    ADR-320 section 4) from the session's newest orchestrator agent: `hold_s`, the seconds the device holds them while
+    the session's present VM serves no confirmed claim, and `since`, the hub's time of the first `missing` report (null
+    before one). An active agent: `PROMPT_HOLD_SECONDS`, whatever claim the hub stores - right after a move that is
+    still `claimed` from the former VM, so only the device's own measurement in the present VM lets a prompt pass. An
+    agent revoked because its claim is `lost`: 0, no restore comes any more, so the prompts go on with the sentence.
+    None without an agent, before its first claim (a first pairing) and for one revoked for another reason: no rule."""
+    if state == "active":
+        hold = PROMPT_HOLD_SECONDS
+    elif state == "revoked" and claim == orchestrator.LOST:
+        hold = 0
+    else:
+        return None
+    return {"hold_s": hold, "since": None if missing_since is None else format_time(missing_since)}
+
+
+def kept_on_suspend(connection: Connection, session_ids: Sequence[UUID | str]) -> dict[str, dict[str, Any] | None]:
     """`keeps_on_suspend` of several sessions in one read: the IDs (as text) of those whose suspend keeps their
-    orchestrator (`GET /v1/device/state`, ADR-1191)."""
+    orchestrator, each with its `prompt_gate` (`GET /v1/device/state`, ADR-1191)."""
     rows = connection.execute(
-        f"SELECT s.id::text FROM hub.session s JOIN {ROWS} h ON h.task_id = s.task_id"
+        "SELECT s.id::text, a.state, a.vm_claim, a.vm_claim_missing_since"
+        f" FROM hub.session s JOIN {ROWS} h ON h.task_id = s.task_id"
+        " LEFT JOIN LATERAL (SELECT state, vm_claim, vm_claim_missing_since FROM hub.agent"
+        " WHERE session_id = s.id AND user_id = h.user_id ORDER BY created_at DESC, id DESC LIMIT 1) a ON true"
         " WHERE s.id = ANY(%s::uuid[]) AND s.depth = 0",
         (uuid_array(session_ids),),
     ).fetchall()
-    return {str(row[0]) for row in rows}
+    return {str(row[0]): prompt_gate(row[1], row[2], row[3]) for row in rows}
 
 
 STARTING = frozenset(
@@ -295,7 +324,10 @@ CREDIT = frozenset({"credit_exhausted", "budget_exceeded"})
 QUOTA = "model_quota_exhausted"
 CLAIM_MISSING = "claim_missing"
 """The `reason` of `connecting` while the agent is active and its claim is missing in the session's VM (ADR-320 section
-4): the hub restores it, so the page waits and does not pair anew."""
+4): the hub restores it, so the page waits and does not pair anew. `since` is then the time of the first report."""
+CLAIM_LOST = "claim_lost"
+"""The `reason` of `connecting` after the hub revoked the agent because its claim could not be restored (`vm_claim`
+`lost`): the session runs without its tools, and the page pairs it anew."""
 
 
 @dataclass(frozen=True)
@@ -342,6 +374,10 @@ class Facts:
     claim_missing: bool = False
     """The session's device measured the agent's claim missing in the session's VM (`vm_claim` `missing`, ADR-320
     section 4): the agent is active at the hub, but the VM does not serve its tools until the state is restored."""
+    claim_lost: bool = False
+    """The claim could not be restored (`vm_claim` `lost`): the agent is revoked and the session pairs anew."""
+    missing_since: datetime | None = None
+    """When the claim was first reported missing in the session's VM (`vm_claim_missing_since`)."""
 
 
 def status(facts: Facts, now: datetime) -> Status:
@@ -358,7 +394,9 @@ def status(facts: Facts, now: datetime) -> Status:
       pause ends by itself);
     - `connecting`: the session runs and its agent is not active yet (the page approves it in the background), or it is
       active and the session's device measured its claim missing in the session's VM (`reason` `claim_missing`: after a
-      move to another VM, until the hub-ordered restore is reported claimed; the page waits instead of pairing);
+      move to another VM, until the hub-ordered restore is reported claimed; the page waits instead of pairing), or
+      that claim could not be restored (`reason` `claim_lost`: the page pairs anew) - `since` is for both the time the
+      claim was first reported missing;
     - `running`: the session runs, its agent is active and claimed in the session's VM (or no measurement says
       otherwise).
 
@@ -401,7 +439,9 @@ def _live(facts: Facts, session: str, since: datetime, now: datetime) -> Status:
         return Status("paused", since, reason=reason, until=until, resumable=resumable, prompt_waiting=waiting)
     if facts.agent_state == "active" and facts.claim_missing:
         # the agent is connected, its VM serves it again once the hub-ordered restore is claimed: no new pairing
-        return Status("connecting", since, reason=CLAIM_MISSING, prompt_waiting=waiting)
+        return Status("connecting", facts.missing_since or since, reason=CLAIM_MISSING, prompt_waiting=waiting)
+    if facts.agent_state != "active" and facts.claim_lost:
+        return Status("connecting", facts.missing_since or since, reason=CLAIM_LOST, prompt_waiting=waiting)
     return Status("running" if facts.agent_state == "active" else "connecting", since, prompt_waiting=waiting)
 
 
@@ -410,7 +450,7 @@ def _entry(row: tuple[Any, ...], now: datetime, waiting: frozenset[str]) -> dict
     sessions a prompt waits for undelivered."""
     (task_id, org_id, wg_id, task_state, created_at, number, task_reason, task_since) = row[:8]
     (session_id, session_state, device_id, session_reason, wait_until, session_since, interrupted) = row[8:15]
-    agent_id, agent_state, expires_at, last_used_at, vm_claim = row[15:]
+    agent_id, agent_state, expires_at, last_used_at, vm_claim, missing_since = row[15:]
     agent = None if agent_id is None else store.public_state(agent_state, expires_at, now)
     facts = Facts(task_state, task_reason, task_since)
     if session_id is not None:
@@ -425,7 +465,9 @@ def _entry(row: tuple[Any, ...], now: datetime, waiting: frozenset[str]) -> dict
             agent_state=agent,
             interrupted=bool(interrupted),
             prompt_waiting=str(session_id) in waiting,
-            claim_missing=vm_claim == "missing",
+            claim_missing=vm_claim == orchestrator.MISSING,
+            claim_lost=vm_claim == orchestrator.LOST,
+            missing_since=missing_since,
         )
     return {
         "task_id": str(task_id),

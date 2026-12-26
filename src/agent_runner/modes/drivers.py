@@ -55,6 +55,7 @@ from agent_runner.modes import state
 from agent_runner.modes.state import TaskMode
 from agent_runner.operations import records as operations
 from agent_runner.operations.journal import CHANNEL
+from agent_runner.orchestrator import gate
 from agent_runner.orgs.db import session as store_session
 from agent_runner.pings.send import stable_ping_id
 from agent_runner.prompts import speaker
@@ -283,6 +284,8 @@ async def deliver(
             if acts != actor:
                 return False  # held: stored for nobody, also a wake stored for the chooser at an earlier pass
         row = await (running_vm(deliverer, session_id) if still is not None else wake_vm(deliverer, session_id))
+        if row is not None and await gate.holds(env, session_id, row.id):
+            return False  # a hosted orchestrator whose tools are not back in its VM: before `bind`, a later pass hands it
         goes, turn = await _with_turn(env, row, turn, bind, again=again, retry=retry)
         if not goes:
             return False
