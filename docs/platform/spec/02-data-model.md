@@ -150,7 +150,17 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 
 - Table: `org`
   - Columns: `id` PK, `private` bool, `platform_access` bool [P] (true for private orgs created from a platform invitation; else from the latest `org_platform_access` platform-log entry, ADR-026, and without one from the switch `open_platform_access`, ADR-079), `platform_access_grant` bool NULL [P] (the latest `org_platform_access` of the org;
-    migration 0023), `default_wg` uuid, `created_by`, `created_at`, `log_head_seq` int, `log_head_hash` text, `rotation_pending` jsonb (list of `{scope,scope_id}`)
+    migration 0023), `default_wg` uuid, `created_by`, `created_at`, `log_head_seq` int, `log_head_hash` text, `rotation_pending` jsonb (list of `{scope,scope_id}`),
+    `unique_name` text NULL UNIQUE where set, CHECK of the form `^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$` and not the form of a UUID, FK (`unique_name`,`id`) → `org_unique_name` (`name`,`org_id`) (ADR-2813, migration `20261226101626_org_unique_name`)
+  - Notes: `unique_name` is the name links carry in place of the ID (`/o/<name>`), null without one, set by an admin with `PUT /v1/orgs/{org}/unique-name`.
+    It is part of addresses and readable by the hub, unlike the display name, which stays sealed in the event `org.profile`.
+    It is no projection of the membership log, so a rebuild of the projections keeps it.
+- Table: `org_unique_name` [AO] **(new, ADR-2813)**
+  - Columns: `name` text PK CHECK (the form of `org.unique_name`), `org_id` uuid NOT NULL FK `org` DEFERRABLE INITIALLY DEFERRED, `set_by` uuid, `set_at`; UNIQUE (`name`,`org_id`); index `org_unique_name_org` (`org_id`,`set_at` DESC,`name`)
+  - Notes: every unique name an organization ever had, one row per name at its first use, at most 20 per organization (`agent_hub.orgs.unique_name.MAX_NAMES`).
+    A name belongs to its organization for ever, so an old link never leads to another one: the primary key decides also when two organizations take a name at once, and `org.unique_name` can only name a row of its own organization.
+    The writer reads and inserts; the triggers `org_unique_name_no_change` and `org_unique_name_no_truncate` refuse every other change.
+    The reference to `org` is checked at the commit, because a restore inserts the names before the organization whose name refers to them.
 - Table: `membership_entry` [AO]
   - Columns: (`org_id`,`seq`) PK, `entry_text` text (canonical JSON of the entry), `entry_hash` text UNIQUE, `type`, `by_id`, `subject_id` NULL, `received_at`
   - Notes: appended under `SELECT … FOR UPDATE` of `org` row
@@ -2617,11 +2627,12 @@ may only read and insert; 08-monitoring.md section 4.1).
     `hub.prune_audit_reads(seqs)` (owner rights, granted to nobody) sets the setting for its own DELETE and refuses to run once the anchor exists; the writer has no DELETE right on `audit`.
     From the anchor on the chain is gapless as above; before it the kept rows are those the anchor sealed (`agent_hub.audit.anchor`).
 - Table: `audit_read_wait`
-  - Columns: `id` bigint identity PK, the columns of `audit` without `seq`, `prev_hash` and `hash` (`action` only `read.*`, `audit.repeat`, `org.pull_overview`, `device.launcher_order`, or `request.write` and `request.refused` whose detail names exactly the method and route of one of `readwait.ROUTES`), `chained_seq` bigint NULL UNIQUE
+  - Columns: `id` bigint identity PK, the columns of `audit` without `seq`, `prev_hash` and `hash` (`action` only `read.*`, `audit.repeat`, `org.pull_overview`, `org.unique_name`, `github.head_read_installation`, `device.launcher_order`, or `request.write` and `request.refused` whose detail names exactly the method and route of one of `readwait.ROUTES`), `chained_seq` bigint NULL UNIQUE
   - Notes: the first row of a read's read-log key while another transaction holds the global audit lock (ADR-063 §3 amendment of 2026-12-18, ADR-1191, `agent_hub.audit.readwait`, migration `20261218173012_audit_read_wait`), and the read log's `audit.repeat` row its sweeper cannot append at once (amendment of 2026-12-19, migration `20261219160000_audit_read_wait_repeat`).
     The read's own transaction stores the prepared row (acting agent and placement filled in) and commits before the answer leaves, so the read never waits for a writer of the chain; when the lock is free the read is appended to `audit` at once as before and no row is stored here.
     One write route takes the same way for its rows, proposed for the owner's decision (ADR-1191 V51, migration `20261221090500_audit_wait_writes`, index `audit_read_wait_open_action` of `20261221094500_audit_wait_open_action`, built concurrently).
     `PUT /v1/orgs/{org}/pull-overview` stores its `org.pull_overview` in the save's transaction, behind any row of its organization that still waits, and the write log's first row of a key of that route.
+    `PUT /v1/orgs/{org}/unique-name` does the same with its row `org.unique_name` (ADR-2813, `readwait.UNIQUE_NAME_ROUTE`, migration `20261226101626_org_unique_name`).
     The minimal VM launcher takes the same way (ADR-2020, ML-03, migrations `20261222201830_launcher_orders` and `20261222201831_audit_wait_open_target`, index `audit_read_wait_open_target` (`action`,`target_id`) WHERE `chained_seq` IS NULL, built concurrently).
     Every row `device.launcher_order` is stored in its writer's transaction behind any waiting row of the same order (`readwait.record_targeted`), and so is the write log's first row of a key of `POST /v1/device/launcher/orders/{id}/result` and `POST /v1/device/launcher/report`.
     The five routes of a placed CI check (`POST /v1/device/ci-placements`, `/room`, `/poll`, `/cancel`, `/report`, ML-20, migration `20261222210500_audit_wait_ci_placement`, whose check is the union of develop's launcher check and these routes) store the write log's first row of a key here the same way; they write no row of their own.

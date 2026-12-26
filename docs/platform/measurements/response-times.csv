@@ -1039,6 +1039,8 @@ GET /v1/orgs/{org}/topics/{topic}/workflow/move,5.9,2026-12-24T20:33:41.235Z,
 
 POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry,6.3,2026-12-24T20:57:45.727Z,
 
+PUT /v1/orgs/{org}/unique-name,0,0,
+
 GET /v1/orgs/{org}/usage/hours,62.3,2026-12-24T08:57:53.284Z,
 
 GET /v1/orgs/{org}/workflows,5.4,2026-12-24T20:37:08.760Z,
