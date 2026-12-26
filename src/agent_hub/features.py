@@ -283,13 +283,11 @@ of 2026-12-24). It guards the creation alone: off, no route stores a new further
 renamed, logged in again, renewed, logged out and removed, and the primary record is created as before. It goes on only
 once every device that holds an organization's credential key announces `model.program_records`
 (`agent_hub.device.features.PROGRAM_RECORDS`): an older runner opens the primary record alone. Wherever it
-is on, an organization can reach 422 records, at which the rotation of its key in one request took up to 117.9 ms and
-the list right after a restart up to 125.7 ms (test run tr-935344490aab), until #2714 is in: the rotation in parts and
-the signature checks before the first request (ADR-1882, "Built: a limit per program" points 5 and 6). So it goes on in
-no staging or production environment before #2714 is in develop and both requests are proven within 100 ms with both
-programs full, nor before the list checks no signature in the request any more: today it still does for records beyond
-the 8,192 kept checks and right after an author's signing key changed. Where it was never on, an organization holds at
-most 222 records, so that volume cannot occur. No route is behind it."""
+is on, an organization can reach 422 records. At that volume its key is rotated in parts, the hub checks the signatures
+before its first request, and the list checks none in its request (`agent_hub.subscriptions.checks`): ADR-1882, "Built:
+a limit per program" points 5 to 7. It is on in staging and production since #2800, before point 7, whose condition the
+owner lifted for that activation (the same section). Where it was never on, an organization holds at most 222 records,
+so that volume cannot occur. No route is behind it."""
 FLEET_DEVICE_HARDWARE = "fleet_device_hardware"
 """The real hardware of every device in the table of the platform overview (contracts/changes/FLEET-HARDWARE.md): the
 column RAM with the physical RAM of the host and the RAM in use measured there, the column disk with the used share and

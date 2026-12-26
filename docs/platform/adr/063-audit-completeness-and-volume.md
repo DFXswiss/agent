@@ -43,8 +43,9 @@ Status: Accepted (2026-11-24)
 - **Refusal** (status ≥ 400, or an exception of the route): unless a committed row of the request has a result other
   than `ok`, the pipeline appends `request.refused` **in its own transaction, after the route's transaction rolled
   back**: actor and agent of the request, the IDs it named (organization, workgroup, task, session from path and query
-  parameters), target = the last path parameter, result `denied` (401, 403, 404), `failed` (≥ 500) or `rejected`
-  (other 4xx), detail `{method, route, status, code}` (`route` is the path template, never the path; `code` the error
+  parameters), target = the last path parameter (of a piece its object, see the amendment of 2026-12-25 below), result
+  `denied` (401, 403, 404), `failed` (≥ 500) or `rejected` (other 4xx), detail `{method, route, status, code}`
+  (`route` is the path template, never the path; `code` the error
   code of the answer from the closed list of `contracts/enums/`).
 - **Placement of refused rows** (reads and writes): the IDs a refused request named are kept only when they belong to
   an organization the actor is an active member of (looked up from the most specific named ID, like the placement of
@@ -69,6 +70,30 @@ Status: Accepted (2026-11-24)
   A device that pushes telemetry every few seconds or a client that repeats the same refused request
   therefore adds one row and a count per window, not one row per request; a killed process loses only the counts of
   its open windows, never a first row.
+- **Amendment of 2026-12-25** (task 01a2a95c, #2770, ADR-1191): the accepted pieces of an object are written in another form; the content of the record stays.
+  It holds for exactly the two routes that take one sealed piece of an object, `PUT /v1/device/contexts/{object}/chunks/{index}` and `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}`.
+  - Why: their rows named "piece 3" and not of what, because the target was the last path parameter.
+    One upload left a row per position, 128 for a checkpoint of 32 MiB, and as many `audit.repeat` rows, and each of these first rows waited for the chain's global lock.
+  - An accepted piece: the pieces of one object, actor and window of 300 s are one `request.write` with the object as target.
+    Its detail names `pieces` (how many positions), `positions` (which, for example `0-15,17`), `requests`, `repeated` (which position came again and how often, `3x2`) and `until` (the time of the last one); `at` is the time of the first.
+    First and last are the earliest and the latest time of a request, in whatever order the pieces were stored: a request's time is taken before it waits for the row of its object.
+    The row also names the organization, workgroup, device and, for a checkpoint, the task and session, which the rows of a checkpoint's pieces did not.
+  - A refused piece: a `request.refused` of its own, at once, with the object as target, its code and its position in `piece`; an identical refusal within the window is counted in `audit.repeat` as before.
+    A refusal for a quota (`session.context_refused`) names `piece` too.
+  - What a reader can no longer learn: the time of each single piece between the first and the last of its row.
+    Until the row is written the audit list does not show the pieces.
+  - Where the positions are until then: in `hub.audit_piece_window` (migration `20261225101500_audit_piece_window`), added in the transaction that stores the piece, without the global lock (`agent_hub.audit.pieces`).
+  - Who writes the row: the commit of the object in its own transaction, right before `session.context_saved` or `attachment.stored`; for an upload that is not committed the read log's sweep, every 5 s in every hub process, once the window is 300 s old.
+    While another transaction holds the lock, the sweep stores the row in `hub.audit_read_wait` and a later pass appends it.
+    A window with 16 separate ranges or 16 repeated positions ends early, so the texts always fit; the next piece opens another one, and no position is left out.
+  - An object ID that comes again: the sender chooses the ID, and after an object is removed (a pruned checkpoint, an expired upload) the hub takes another one under it.
+    The first piece of an object ends every window an earlier object of its ID left open, so no row names pieces of two objects; the ended window gets a row of its own.
+    A checkpoint and an attachment with one ID have windows of their own, and each commit writes only those of its route.
+  - A stop of the hub loses nothing: the window is committed, and the next sweep of any hub process writes it.
+    Before, a killed process lost the repeat counts of these requests.
+  - The row of a refused piece takes the way of the read log's rows of section 3 while the lock is held (`agent_hub.audit.readwait.PIECE_ROUTES`, migration `20261225094600_audit_wait_pieces`), so neither an accepted nor such a refused piece waits for a writer of the chain.
+    A refusal for a quota writes its own row and still waits, as the commit does.
+  - Reads are unchanged: the position stays in the key of a `GET`, because reading many pages is many rows (section 3).
 - Not audited per request: requests that fail before a principal is known (no or a broken signature, the source's
   rate limit, a body over the limit, an unknown route) – they name no verified actor (a claimed key ID is attacker
   data) and are bounded by the failed-signature limit of the source – and `429 rate_limited` answers, so a flood
