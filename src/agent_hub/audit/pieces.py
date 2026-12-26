@@ -22,6 +22,11 @@ position (`agent_hub.http.writelog`).
 A window whose positions form `MAX_PARTS` separate ranges, or that has as many repeated positions, ends early: its row
 is written by the next sweep and the next piece opens another window, so the texts of a row always fit an audit detail.
 
+**An object ID that comes again**: the sender chooses the ID, and once an object is removed (a pruned checkpoint, an
+expired upload) the hub takes another one under the same ID. The first piece of an object (`record` with `first`) ends
+every window an earlier object of its ID left open, so a row never names pieces of two objects, one's session for the
+other's pieces, or other content as a repeat. The next commit under the ID or the next sweep writes the ended window.
+
 **A stop of the hub** between a piece and its row loses nothing: the window is committed, and the next sweep of any hub
 process writes it once it is over. A stop writes no row early, because nothing has to be saved from memory.
 
@@ -74,13 +79,17 @@ _RECORD: LiteralString = (
 )
 """The piece joins the open window of its object and actor or opens it, in one statement; two pieces of one window at
 once wait for each other's transaction only, as they do for the row of their object."""
+_END_EARLIER: LiteralString = (
+    "UPDATE hub.audit_piece_window SET ended_at = %s WHERE object_id = %s AND route = %s AND ended_at IS NULL"
+)
+"""At most one open window per actor and agent of the earlier object, found by the unique index of the open windows."""
 _COLUMNS: LiteralString = (
     "id, route, object_id, actor_id, actor_kind, org_id, wg_id, task_id, session_id, device_id, agent_id, opened_at,"
     " last_at, requests, repeated, ARRAY(SELECT lower(r) FROM unnest(positions::int4multirange) r ORDER BY r),"
     " ARRAY(SELECT upper(r) - 1 FROM unnest(positions::int4multirange) r ORDER BY r)"
 )
 _OF_OBJECT: LiteralString = (
-    f"SELECT {_COLUMNS} FROM hub.audit_piece_window WHERE object_id = %s AND written_at IS NULL"
+    f"SELECT {_COLUMNS} FROM hub.audit_piece_window WHERE object_id = %s AND route = %s AND written_at IS NULL"
     " AND agent_id IS NOT DISTINCT FROM %s FOR UPDATE"
 )
 _OVER: LiteralString = (
@@ -110,9 +119,13 @@ class Upload:
     device_id: UUID | None = None
 
 
-def record(connection: Connection, upload: Upload, index: int, at: datetime) -> None:
+def record(connection: Connection, upload: Upload, index: int, at: datetime, *, first: bool = False) -> None:
     """Record the accepted piece `index` in the transaction that stores it (module docstring), also one stored before
-    (a repeat). Called last in that transaction: a piece refused after it would be rolled back with it."""
+    (a repeat). Called last in that transaction: a piece refused after it would be rolled back with it. `first`: the
+    object held no piece before this one, so a window open under its ID is an earlier object's and ends here. The caller
+    holds the row of the object, so no other piece is first at the same time."""
+    if first:
+        connection.execute(_END_EARLIER, (at, upload.object_id, upload.route))
     connection.execute(
         _RECORD,
         {
@@ -186,13 +199,14 @@ def _take(connection: Connection, records: Sequence[Sequence[Any]], now: datetim
     return [_row(record) for record in ordered]
 
 
-def due_at_commit(connection: Connection, object_id: UUID, now: datetime) -> list[AuditRow]:
+def due_at_commit(connection: Connection, route: str, object_id: UUID, now: datetime) -> list[AuditRow]:
     """The audit rows of the windows of an object that is committed now, which the caller appends in the same
     transaction right before its own row (`append_audits`): the windows are marked written here, so either both commit
     or neither. The caller holds the row of the object, for which every piece waits, so no piece of it is under way.
+    That holds for the pieces of `route` alone: a checkpoint and an attachment may have the same ID.
     The windows of another agent than the acting one are left to the sweep: `append_audits` names the acting agent in a
     row that names none (`agent_hub.audit.chain`)."""
-    return _take(connection, connection.execute(_OF_OBJECT, (object_id, ACTING_AGENT.get())).fetchall(), now)
+    return _take(connection, connection.execute(_OF_OBJECT, (object_id, route, ACTING_AGENT.get())).fetchall(), now)
 
 
 def write_ended(pool: ConnectionPool[Connection], *, now: datetime, window: float) -> int:

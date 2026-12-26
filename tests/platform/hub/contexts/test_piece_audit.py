@@ -7,11 +7,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
+from agent_hub.attachments import store as attachments
 from agent_hub.audit import pieces, readwait
 from agent_hub.audit.chain import ACTING_AGENT, MAX_DETAIL_TEXT, verify_chain
 from agent_hub.db.pool import transaction
@@ -187,6 +189,90 @@ def test_the_pieces_of_an_attachment(checkpoints: Checkpoints) -> None:
     assert written(checkpoints)[1:] == [(file.object_id, accepted("1", 1))]
 
 
+def rows_of(checkpoints: Checkpoints, object_id: str) -> list[tuple[Any, ...]]:
+    """`(route, session, positions, requests, repeated)` of the rows of accepted pieces under an object ID."""
+    return checkpoints.outbox.desk.rows(
+        "SELECT detail->>'route', session_id::text, detail->>'positions', (detail->>'requests')::int,"
+        " detail->>'repeated' FROM hub.audit WHERE action = 'request.write' AND target_id = %s ORDER BY seq",
+        object_id,
+    )
+
+
+@pytest.mark.parametrize("committed", [True, False])
+@pytest.mark.parametrize("same_session", [True, False])
+def test_the_id_of_a_pruned_checkpoint_names_another_one(
+    checkpoints: Checkpoints, same_session: bool, committed: bool
+) -> None:
+    """A piece of a complete checkpoint comes again, the checkpoint is pruned and the device gives its ID to another
+    checkpoint, all before a sweep: every row names the session and the pieces of its own checkpoint, and other content
+    at the same position is no repeat."""
+    task, session = checkpoints.outbox.session()
+    old = checkpoints.saved(task, session)
+    put(checkpoints, old, session, 1)
+    checkpoints.saved(task, session)  # a newer one: the old one is pruned
+    assert checkpoints.outbox.desk.rows("SELECT 1 FROM hub.context_object WHERE id = %s", old.object_id) == []
+    if not same_session:
+        task, session = checkpoints.outbox.session()
+    other = checkpoints.seal(task, session, [b"x", b"y", b"z"])
+    signed = other.resigned(checkpoints.outbox.device, object=old.object_id)
+    new = replace(signed, object_id=old.object_id)
+    put(checkpoints, new, session, 0, 1, 2, 2)
+    if committed:
+        assert checkpoints.commit(new).status_code == 200
+    else:
+        checkpoints.outbox.hub.clock.advance(READ_WINDOW_SECONDS)
+        sweep(checkpoints)
+    first = str(old.manifest["session"])
+    assert (first == session) is same_session
+    assert rows_of(checkpoints, old.object_id) == [
+        (CHECKPOINT, first, "0-1", 2, None),
+        (CHECKPOINT, first, "1", 1, None),
+        (CHECKPOINT, session, "0-2", 4, "2x1"),
+    ]
+
+
+def test_the_id_of_an_expired_attachment_names_another_one(checkpoints: Checkpoints) -> None:
+    """No sweep wrote the window of the abandoned upload before its ID came again."""
+    scene, hub = checkpoints.scene, checkpoints.outbox.hub
+    file = seal_attachment(bytes(2 * 1024 * 1024))
+    assert put_attachment(scene.writer.browser, scene.wg, file, 0).status_code == 200
+    hub.clock.advance(attachments.STALE_UPLOAD.total_seconds() + 1)
+    with transaction(hub.pool) as connection:
+        assert attachments.expire(connection, hub.clock()) == 1
+    for index in range(len(file.chunks)):
+        assert put_attachment(scene.writer.browser, scene.wg, file, index).json() == {"replayed": False}
+    assert commit_attachment(scene.writer.browser, scene.wg, file).status_code == 200
+    last = len(file.chunks) - 1
+    assert rows_of(checkpoints, file.object_id) == [
+        (ATTACHMENT, None, "0", 1, None),
+        (ATTACHMENT, None, f"0-{last}", last + 1, None),
+    ]
+
+
+def test_a_checkpoint_and_an_attachment_with_one_id(checkpoints: Checkpoints) -> None:
+    """The commit of the one leaves the window of the other to its own commit, in both directions."""
+    task, session = checkpoints.outbox.session()
+    scene = checkpoints.scene
+    for attachment_first in (True, False):
+        sealed = checkpoints.seal(task, session)
+        file = replace(seal_attachment(), object_id=sealed.object_id)
+        checkpoint_row = (CHECKPOINT, session, "0-1", 2, None)
+        attachment_row = (ATTACHMENT, None, "0", 1, None)
+        put(checkpoints, sealed, session, 0)
+        assert put_attachment(scene.writer.browser, scene.wg, file, 0).status_code == 200
+        put(checkpoints, sealed, session, 1)
+        if attachment_first:
+            assert commit_attachment(scene.writer.browser, scene.wg, file).status_code == 200
+            assert rows_of(checkpoints, sealed.object_id) == [attachment_row]
+            assert checkpoints.commit(sealed).status_code == 200
+            assert rows_of(checkpoints, sealed.object_id) == [attachment_row, checkpoint_row]
+        else:
+            assert checkpoints.commit(sealed).status_code == 200
+            assert rows_of(checkpoints, sealed.object_id) == [checkpoint_row]
+            assert commit_attachment(scene.writer.browser, scene.wg, file).status_code == 200
+            assert rows_of(checkpoints, sealed.object_id) == [checkpoint_row, attachment_row]
+
+
 @pytest.mark.parametrize("route", [CHECKPOINT, ATTACHMENT])
 def test_no_piece_waits_for_the_audit_lock(checkpoints: Checkpoints, route: str) -> None:
     """The first piece, the next one and a refused one are answered while another transaction holds the lock. The
@@ -294,7 +380,7 @@ def test_the_commit_writes_the_windows_of_its_own_agent_only(
     try:
         record(2, object_id=target)
         with transaction(pool) as connection:
-            [row] = pieces.due_at_commit(connection, target, FIXED_NOW)
+            [row] = pieces.due_at_commit(connection, ATTACHMENT, target, FIXED_NOW)
         assert (row.agent_id, row.detail["positions"]) == (agent, "2")
     finally:
         ACTING_AGENT.reset(token)

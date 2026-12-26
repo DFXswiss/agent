@@ -85,6 +85,9 @@ Status: Accepted (2026-11-24)
   - Who writes the row: the commit of the object in its own transaction, right before `session.context_saved` or `attachment.stored`; for an upload that is not committed the read log's sweep, every 5 s in every hub process, once the window is 300 s old.
     While another transaction holds the lock, the sweep stores the row in `hub.audit_read_wait` and a later pass appends it.
     A window with 16 separate ranges or 16 repeated positions ends early, so the texts always fit; the next piece opens another one, and no position is left out.
+  - An object ID that comes again: the sender chooses the ID, and after an object is removed (a pruned checkpoint, an expired upload) the hub takes another one under it.
+    The first piece of an object ends every window an earlier object of its ID left open, so no row names pieces of two objects; the ended window gets a row of its own.
+    A checkpoint and an attachment with one ID have windows of their own, and each commit writes only those of its route.
   - A stop of the hub loses nothing: the window is committed, and the next sweep of any hub process writes it.
     Before, a killed process lost the repeat counts of these requests.
   - The row of a refused piece takes the way of the read log's rows of section 3 while the lock is held (`agent_hub.audit.readwait.PIECE_ROUTES`, migration `20261225094600_audit_wait_pieces`), so neither an accepted nor such a refused piece waits for a writer of the chain.

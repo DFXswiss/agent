@@ -119,7 +119,7 @@ def put_chunk(
         "UPDATE hub.attachment_object SET chunks = chunks + 1, size = size + %s, updated_at = %s WHERE id = %s",
         (len(ct), now, object_id),
     )
-    pieces.record(connection, upload, index, now)
+    pieces.record(connection, upload, index, now, first=row[3] == 0)  # a stored chunk is never empty
     return False
 
 
@@ -168,7 +168,7 @@ def commit(
         target_id=str(object_id),
         detail={"chunks": int(row[4]), "size": int(row[5])},
     )
-    append_audits(connection, [*pieces.due_at_commit(connection, object_id, now), stored])
+    append_audits(connection, [*pieces.due_at_commit(connection, pieces.ATTACHMENT, object_id, now), stored])
     return {"completed_at": format_time(now), "replayed": False}
 
 

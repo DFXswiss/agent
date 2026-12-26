@@ -2641,6 +2641,7 @@ may only read and insert; 08-monitoring.md section 4.1).
   - Columns: `id` bigint PK, `route`, `object_id`, `actor_id`, `actor_kind`, `org_id`, `wg_id`, `task_id` NULL, `session_id` NULL, `device_id` NULL, `agent_id` NULL, `opened_at`, `last_at`, `positions` (an int4multirange in its text form), `requests` integer, `repeated` jsonb, `ended_at` NULL, `written_at` NULL
   - Notes: which pieces of an object the hub accepted, until one audit row names them all (ADR-063 §1, amendment of 2026-12-25, `agent_hub.audit.pieces`, migration `20261225101500_audit_piece_window`).
     The transaction that stores a piece of a checkpoint or an attachment adds its position to the one open window of its object, route, actor and agent, without the audit lock.
+    The first piece of an object ends the windows an earlier, removed object of the same ID left open.
     The commit of the object writes the row `request.write` in its transaction, else the read log's sweep once the window is 300 s old; `written_at` is set in the transaction that writes the row, so it is written once.
     A trigger lets no position leave a window, no piece join an ended one and nothing change in a written one; no row is ever deleted.
     `reads_waiting` does not count open windows: they are not over.
