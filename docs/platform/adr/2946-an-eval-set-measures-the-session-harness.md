@@ -28,12 +28,14 @@ Status: Proposed (2026-12-26); accepted with the merge of its pull request.
 4. A case is judged by its result, not by the order of its steps.
 5. The behaviour of rule E-98 is measured from the operations a session requested and with the hub's own rule for an early stop (`agent_hub.earlystop.rule`), so the measure and the platform cannot drift apart.
 6. A judge answers one yes/no question per call, may answer unknown, and is never the model under test.
-   Its agreement with a labelled sample is stored beside the sample.
+   Its agreement with a labelled sample is to be stored beside the sample.
+   A session set the labels of the sample and no person has checked them, so the agreement says how far two models agree; nothing is stored yet.
 7. How two reports are compared was written down before the first run (`evals/harness/README.md`).
 8. The model's credential stays in a gateway process of the test VM; neither the session nor a command it runs receives it.
 9. The run is ordered by a session and is no light check: it costs model use and time, and its result is an estimate, not a gate a machine decides.
 10. A test run gets its model access through a grant of its own at the platform's model relay, in a pull request of its own.
-    Until that is released and the relay is switched on, the set can be checked (`check-cases`) but no trial with a model runs, and no baseline exists.
+    Until that is released and the relay is switched on, the set can be checked (`check-cases`) but no trial with a model runs, no baseline exists and the judge is not validated.
+11. What the runner does as root in a directory of the session or of its commands never follows a link, at no component of a path (`scripts/harness_evals/tree.py`); the model's token reaches the runner in a file and stands in no environment and no command line.
 
 ## Consequences
 

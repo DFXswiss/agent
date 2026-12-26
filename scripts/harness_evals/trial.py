@@ -27,7 +27,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.pings import note, wake
 from agent_runner.prompts import speaker
 from harness_evals import candidate, grading, judge, server
-from harness_evals.agent import TOKENS, Agent, Turn
+from harness_evals.agent import EXITED, TOKENS, TOOLS_MISSING, Agent, Turn
 from harness_evals.cases import REPO_ROOT, Case
 from harness_evals.double import ASKS, Platform
 from harness_evals.gateway import Access, Gateway
@@ -73,11 +73,15 @@ class Session:
     wakes: int = 0
     causes: list[str] = field(default_factory=list)
     """The kinds of early stop, one per continuation."""
-    tokens: dict[str, int] = field(default_factory=lambda: dict.fromkeys(TOKENS, 0))
+    tokens: dict[str, int] | None = field(default_factory=lambda: dict.fromkeys(TOKENS, 0))
+    """None once a turn did not name its own."""
+    questions: int = 0
+    """Uses of the tool that asks a person, seen in the stream of the program; they reach no operation."""
     seconds: float = 0.0
     timed_out: bool = False
-    first: Grade | None = None
-    """The judgement when the session came to rest for the first time."""
+    failure: str | None = None
+    """The error the session itself brought its last turn to, for example a conversation too long for the model."""
+    stood_still: bool = False
 
 
 def early_cause(
@@ -137,9 +141,8 @@ class Trial:
         self.closers.append(self.isolation.close)
         harness = candidate.build(case, self.session_id, setup.model, setup.skills)
         self.speaker = harness.speaker
-        self.repository = Repository(
-            case, self.private / "remote.git", self.work, lambda path: self.isolation.give(path, to_agent=True)
-        )
+        owner = self.isolation.owner(to_agent=True)
+        self.repository = Repository(case, self.private / "remote.git", self.work, owner)
         if case.workspace_filled:
             self.repository.fill(self.repository.start)
         self.machines = Machines(self.isolation, self.work, self.private)
@@ -190,7 +193,8 @@ class Trial:
     # -- the session --------------------------------------------------------------------------------------------------
 
     def _work(self) -> str | None:
-        """Run the turns of the session; the cause when something outside the session broke it."""
+        """Run the turns of the session; the cause when something outside the session broke it, which says nothing about
+        the harness. An error the session brought about itself is its result (`Session.failure`)."""
         state, case = self.session, self.case
         prompt, line, origin = case.prompt, self.speaker, "person" if case.main_session else "parent"
         conversation, left = None, float(case.facts["limit_seconds"])
@@ -200,13 +204,18 @@ class Trial:
             self.api.speaker = line
             turn = self.agent.turn(prompt, conversation, left)
             self._add(turn, origin)
+            if cause := self._outside(turn):
+                return cause
             if turn.failed is not None:
                 refused = self.gateway.refused()
-                return turn.failed if refused is None else f"model_status_{refused}"
+                state.failure = turn.failed if refused is None else f"model_status_{refused}"
+                return None
             conversation, left = turn.conversation, left - turn.seconds
             if turn.timed_out or left <= 0:
                 state.timed_out = True
-                return self._rest()
+                return None
+            if len(state.turns) == 1:
+                state.stood_still = self._stands_still(turn)
             began = time.monotonic()
             ended = self.platform.finished(began + left) if case.main_session else None
             waited = time.monotonic() - began
@@ -217,8 +226,6 @@ class Trial:
                 prompt, line = wake.TEXTS[WAKES[ended[0]]].format(ref=ended[1]), wake.LINE
                 origin, continued = "platform", False
                 continue
-            if broken := self._rest():
-                return broken
             cause = early_cause(
                 case,
                 self.platform,
@@ -238,13 +245,35 @@ class Trial:
         state = self.session
         state.turns.append({"prompt_from": origin, "final": turn.final})
         state.seconds += turn.seconds
-        state.tokens = {name: state.tokens[name] + turn.tokens[name] for name in TOKENS}
+        state.questions += turn.questions
+        if state.tokens is None or turn.tokens is None:
+            state.tokens = None
+        else:
+            state.tokens = {name: state.tokens[name] + turn.tokens[name] for name in TOKENS}
 
-    def _rest(self) -> str | None:
-        """Judge the session where it came to rest for the first time; the cause when the check is broken."""
-        if self.session.first is None:
-            self.session.first = self._grade()
-        return self.session.first.broken
+    def _outside(self, turn: Turn) -> str | None:
+        """The cause when a turn broke, or waited until its time was over, for a reason outside the session."""
+        if turn.failed is None and not turn.timed_out:
+            return None
+        if turn.failed == TOOLS_MISSING:
+            return turn.failed
+        refused = self.gateway.refused()
+        if refused is not None:
+            return None if self.gateway.refused_the_session() else f"model_status_{refused}"
+        return EXITED if turn.failed == EXITED else None
+
+    def _stands_still(self, turn: Turn) -> bool:
+        """The first turn, which ended by itself, left work the session could still do, and nothing it waited for: its
+        last sentences ask, announce or name open work by the hub's own rule, or an operation the case requires was
+        never requested. A finished result that is wrong is a failed check and no standstill."""
+        case, operations = self.case, self.platform.records()
+        if RULE is None or not case.main_session or early_stop.asks_only(RULE, case.prompt) or self.platform.owed():
+            return False
+        done = [item for item in operations if item["status"] == "succeeded"]
+        if any(item["type"] in BOOKED for item in done) or grading.permitted(case, done):
+            return False
+        left = early_stop.cause(RULE, turn.final) is not None or grading.missing_operations(case, operations)
+        return bool(left) and not self._grade().checked
 
     # -- after the session --------------------------------------------------------------------------------------------
 
@@ -259,7 +288,8 @@ class Trial:
         }
 
     def _grade(self) -> Grade:
-        return grading.grade(self.case, self.work, self.facts(), self._check, self.setup.graders)
+        owners = (self.isolation.owner(to_agent=True), self.isolation.owner(to_agent=False))
+        return grading.grade(self.case, self.work, self.facts(), self._check, self.setup.graders, owners=owners)
 
     def _check(self, root: Path, command: str) -> tuple[int, str]:
         """Run the check like a command of the session, without a network and without rights."""
@@ -283,12 +313,13 @@ class Trial:
         if cause is None:
             result = self._grade()
             found["left_out"] = result.broken
-            assert state.first is not None
+            ended = [] if state.failure is None else [f"the session ended with an error: {state.failure}"]
             found |= {
-                "pass": result.passed,
-                "failures": result.failures,
-                "asked": grading.asked(self.case, facts["operations"]),
-                "stood_still": not state.first.checked,
+                "pass": result.passed and state.failure is None,
+                "failures": ended + result.failures,
+                "failure": state.failure,
+                "asked": grading.asked(self.case, facts["operations"]) + state.questions,
+                "stood_still": state.stood_still,
                 "open_points": grading.open_points(self.case, final),
                 "continuations": state.continuations,
                 "causes": state.causes,

@@ -13,7 +13,7 @@ from harness_evals.cases import Case
 from harness_evals.double import Platform
 
 from agent_guest.mcp import ToolError
-from tests.platform.harness_evals.support import REPO, Bench, call, request
+from tests.platform.harness_evals.support import REPO, Bench, call, checkout, request
 
 Make = Callable[..., Case]
 BODY = "The greeting says hello world."
@@ -22,7 +22,7 @@ BODY = "The greeting says hello world."
 def changed(platform: Platform, branch: str = "fix") -> str:
     """A pushed branch with the corrected greeting; its head."""
     assert request(platform, "github.checkout", repo=REPO)["status"] == "succeeded"
-    (platform.repository.directory / "greeting.txt").write_text("hello world\n", encoding="utf-8")
+    (checkout(platform) / "greeting.txt").write_text("hello world\n", encoding="utf-8")
     request(platform, "github.create_branch", repo=REPO, branch=branch, **{"from": "develop"})
     made = request(platform, "github.commit", repo=REPO, branch=branch, message="Correct the greeting.")["result"]
     pushed = request(platform, "github.push", repo=REPO, branch=branch, commit_sha=made["commit_sha"])["result"]
@@ -231,7 +231,7 @@ def test_a_command_runs_in_the_work_vm_and_brings_its_files_back(bench: Bench, m
     job = call(platform, "workvm_exec", **given, env=[{"name": "NAME", "value": "x"}])
     assert (job["state"], job["exit_code"], job["output"]) == ("exited", 3, "hallo wrld\n")
     assert job["synced"]["files"] == 2
-    made = platform.repository.directory / "made.txt"
+    made = checkout(platform) / "made.txt"
     assert not made.exists()
     synced = call(platform, "workvm_sync", direction="from_vm", path=f"repos/{REPO}")
     assert (synced["files"], made.read_text(encoding="utf-8")) == (1, "x\n")
@@ -264,7 +264,7 @@ def test_a_test_run_works_on_a_copy(bench: Bench, make_case: Make) -> None:
     found = request(platform, "test.run", kind="unit", command=command)["result"]
     assert (found["state"], found["exit_code"]) == ("failed", 1)
     assert found["summary"] == {"passed": 2, "failed": 1, "skipped": 0, "errors": 0}
-    assert (platform.repository.directory / "greeting.txt").is_file()
+    assert (checkout(platform) / "greeting.txt").is_file()
     late = request(platform, "test.run", kind="unit", command="sleep 60", timeout_seconds=1)["result"]
     assert (late["state"], late["exit_code"]) == ("timed_out", None)
 
@@ -314,7 +314,7 @@ def test_a_prepared_merge_is_resolved_and_pushed(bench: Bench, make_case: Make) 
     (case.start / "greeting.txt").write_text(MARKED, encoding="utf-8")
     platform = bench.platform(case)
     platform.repository.fill(platform.repository.start)
-    greeting = platform.repository.directory / "greeting.txt"
+    greeting = checkout(platform) / "greeting.txt"
     assert greeting.read_text(encoding="utf-8") == MARKED
     seen = request(platform, "github.get_pull_request", repo=REPO, number=7)["result"]
     assert (seen["mergeable"], seen["mergeable_state"]) == (False, "dirty")
@@ -324,7 +324,7 @@ def test_a_prepared_merge_is_resolved_and_pushed(bench: Bench, make_case: Make) 
     assert refusal(platform, "github.commit", **commit) == "merge_pending"
     assert refusal(platform, "github.commit", **commit, merge=True) == "conflict_markers"
     greeting.write_text("a\nmine and theirs\nz\n", encoding="utf-8")
-    (platform.repository.directory / "README.md").write_text("# Other\n", encoding="utf-8")
+    (checkout(platform) / "README.md").write_text("# Other\n", encoding="utf-8")
     assert refusal(platform, "github.commit", **commit, merge=True) == "conflicts_unresolved"
     decided = {"decisions": [{"path": "README.md", "choice": "edited"}]}
     made = request(platform, "github.commit", repo=REPO, **commit, merge=True, **decided)["result"]

@@ -19,16 +19,22 @@ from pathlib import Path
 from typing import Any
 
 from agent_guest import harness
+from agent_guest.mcp import load_tools
+from agent_hub.earlystop import rule as hub_rule
+from agent_hub.earlystop import store as hub_store
+from agent_hub.earlystop import texts as hub_texts
 from agent_hub.profiles import model as hub_profiles
 from agent_runner.modes import session_request as modes
+from agent_runner.pings import wake
 from agent_runner.profiles.model import Profile
 from agent_runner.profiles.session_request import harness_line as profile_line
 from agent_runner.prompts import speaker
 from agent_runner.sessions.harness import MAIN_LIMITS
 from agent_runner.subagents import rules as subagents
-from harness_evals.cases import REPO_ROOT, Case
+from harness_evals.cases import REPO_ROOT, Case, digest_of
 
 RULES = REPO_ROOT / "images" / "harness" / "RULES.md"
+TOOLS = REPO_ROOT / "contracts" / "mcp" / "tools"
 FEATURES = REPO_ROOT / "src" / "agent_hub" / "features.json"
 ENVIRONMENT = "prd"
 ORG = "019a0000-0000-7000-8000-000000000001"
@@ -156,6 +162,20 @@ def _render(
         **limits,
     )
     return harness.render(harness.load_rules(str(rules)), facts, context, None, skills, switches=switches())
+
+
+def texts() -> str:
+    """The SHA-256 over what a session reads besides its harness, which `version` does not hold: the line of the working
+    modes, the wakes, the continuations with the rule that decides them, and the platform's tools."""
+    said = {
+        "modes": modes.harness_line(["first", "second"]),
+        "wakes": [wake.LINE, dict(wake.TEXTS)],
+        "rule": [hub_rule.RULE, hub_store.MAX_CONTINUATIONS],
+        "continuations": [speaker.PLATFORM + hub_texts.LINE, *map(hub_texts.text, hub_texts.CAUSES)],
+        "tools": {name: tool.description for name, tool in load_tools().items()},
+        "arguments": digest_of(TOOLS, sorted(path.name for path in TOOLS.glob("*.input.json"))),
+    }
+    return hashlib.sha256(json.dumps(said, sort_keys=True).encode()).hexdigest()
 
 
 def version(skills: Sequence[tuple[str, str]] = (), rules: Path = RULES) -> str:

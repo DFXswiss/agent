@@ -337,7 +337,7 @@ class Platform:
             return {"direction": direction, "path": path, "skipped": 0} | self.machines.mirror(path or "")
         if path is None:
             raise ToolError("params_invalid", "from_vm needs a path.")
-        if ".." in path.split("/") or not (self.machines.vm / path).exists():
+        if not self.machines.has(path):
             raise ToolError("not_found", "There is no such path in the work VM.")
         return {"direction": direction, "path": path} | self.machines.fetch(path)
 
@@ -403,6 +403,10 @@ class Platform:
                 self._end(operation, {"status": "succeeded", "result": self._own(kind, operation.params)})
         except Existing as found:
             self._end(operation, {"status": "duplicate", "result": found.result})
+        except OSError as error:
+            # its files were changed under the runner's hands (`tree`)
+            self.gap(f"{kind} broke: {type(error).__name__}")
+            self._refuse(operation, "failed", Refused("upstream_error", "The platform cannot do this right now."))
         except Refused as refused:
             self._refuse(operation, "failed", refused)
 
@@ -620,6 +624,10 @@ class Platform:
     def waiting(self) -> bool:
         """Something of the session has not ended (a legitimate wait of the hub's rule for an early stop)."""
         return any(not item.done.is_set() for item in self.operations)
+
+    def owed(self) -> bool:
+        """The platform still has something to tell the session: an operation that ended or goes on, a subagent."""
+        return bool(self.unread) or any(not item.told for item in self.operations)
 
     def finished(self, deadline: float) -> tuple[str, str] | None:
         """What the platform wakes an idle main session for, once it has ended: `("subagent", session)` or

@@ -5,9 +5,10 @@ their own. The runner opens its listening sockets *inside* the agent's namespace
 namespace it was made in, so the agent reaches the gateway and the platform double on 127.0.0.1 and nothing else, while
 these processes themselves keep the VM's network. A command reaches not even them.
 
-Agent and commands run as two different users without rights, each in a mount and a PID namespace of its own: the
-directories in `hidden` (the checkout with the cases, the results) are covered by an empty file system, and what a
-command starts ends with it.
+Agent and commands run as two different users without rights, each in a mount, a PID and an IPC namespace of its own:
+the directories in `hidden` (the checkout with the cases, the results) are covered by an empty file system, and what a
+command starts ends with it. Every place of the machine each user may write to (`SHARED`) is an empty file system of its
+own for the agent and for each command, so nothing passes there between them, to a check or to a later trial.
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ PROGRAMS = ("ip", "nsenter", "unshare", "setpriv", "mount", "useradd", "git")
 SETTINGS_DIR = "/etc/claude-code"
 """Where the agent program reads its managed settings (`agent_guest.sandbox.settings.DEFAULT_OUTPUT`)."""
 WORKSPACE = "/workspace"
+SHARED = ("/var/tmp", "/dev/shm", "/dev/mqueue", "/run/lock", "/var/crash")
+"""Where every user may write besides /tmp, which each has of its own anyway."""
 ENTER = """
 while [ "$1" != -- ]; do
   case "$1" in
@@ -34,12 +37,14 @@ while [ "$1" != -- ]; do
     bind) mkdir -p "$3"; mount --bind "$2" "$3"; shift 3 ;;
   esac
 done
-cd "$2"
 user=$3
+directory=$2
 shift 3
-exec setpriv --reuid="$user" --regid="$user" --clear-groups --inh-caps=-all --no-new-privs -- "$@"
+exec setpriv --reuid="$user" --regid="$user" --clear-groups --inh-caps=-all --no-new-privs -- \
+  /bin/sh -c 'cd "$0" && exec "$@"' "$directory" "$@"
 """
-"""Runs in the new mount namespace: the binds and covers, then the directory, the user and the program."""
+"""Runs in the new mount namespace: the binds and covers, then the user, the directory and the program. The directory is
+entered by the user, because a command may have put a link in its place."""
 
 
 class IsolationError(RuntimeError):
@@ -58,8 +63,11 @@ class Isolation(Protocol):
     def command(self, shell: str, *, workspace: Path, tmp: Path, cwd: str) -> list[str]:
         """The command line that runs `shell` with `workspace` at /workspace."""
 
+    def owner(self, *, to_agent: bool) -> int | None:
+        """The user the trees of the agent or of the commands belong to; None when that is this process's own."""
+
     def give(self, path: Path, *, to_agent: bool) -> None:
-        """Make `path` and everything below it the agent's or the commands' own."""
+        """Make `path` and everything below it the agent's or the commands' own: only what no other user reaches yet."""
 
     def close(self) -> None: ...
 
@@ -128,23 +136,26 @@ class Namespaces:
 
     def _enter(self, space: str, steps: Sequence[str], cwd: str, user: User, argv: Sequence[str]) -> list[str]:
         spaces = ["nsenter", f"--net=/run/netns/{space}", "unshare", "--mount", "--propagation", "private"]
-        spaces += ["--pid", "--fork", "--kill-child", "--mount-proc"]
+        spaces += ["--ipc", "--pid", "--fork", "--kill-child", "--mount-proc"]
         return [*spaces, "/bin/sh", "-ec", ENTER, "enter", *steps, "--", cwd, str(user.uid), *argv]
 
     def agent(self, argv: Sequence[str], *, cwd: Path, settings: Path) -> list[str]:
         steps = ["bind", str(settings), SETTINGS_DIR, "hide", "/tmp"]
-        steps += [part for path in self.hidden for part in ("hide", path)]
+        steps += [part for path in (*SHARED, *self.hidden) for part in ("hide", path)]
         return self._enter(self.agent_space, steps, str(cwd), AGENT, argv)
 
     def command(self, shell: str, *, workspace: Path, tmp: Path, cwd: str) -> list[str]:
         # the binds first: their sources may lie below a directory that is hidden afterwards
         steps = ["bind", str(workspace), "/mnt", "bind", str(tmp), "/tmp"]
-        steps += [part for path in (*self.hidden, *self.sessions) for part in ("hide", path)]
+        steps += [part for path in (*SHARED, *self.hidden, *self.sessions) for part in ("hide", path)]
         steps += ["bind", "/mnt", WORKSPACE, "hide", "/mnt"]
         return self._enter(self.command_space, steps, cwd, COMMAND, ["/bin/bash", "-lc", shell])
 
+    def owner(self, *, to_agent: bool) -> int:
+        return (AGENT if to_agent else COMMAND).uid
+
     def give(self, path: Path, *, to_agent: bool) -> None:
-        uid = (AGENT if to_agent else COMMAND).uid
+        uid = self.owner(to_agent=to_agent)
         os.chown(path, uid, uid, follow_symlinks=False)
         for directory, names, files in os.walk(path):
             for name in (*names, *files):

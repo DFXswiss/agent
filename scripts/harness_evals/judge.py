@@ -100,8 +100,10 @@ def verdicts(questions: Sequence[Mapping[str, Any]], text: str, ask: Ask) -> lis
 
 
 def validate(items: Sequence[Mapping[str, Any]], ask: Ask) -> dict[str, Any]:
-    """How well the judge agrees with the labels of people. An `unknown` counts as a disagreement, because the label is
-    always yes or no; an answer that could not be read or was not given is reported and left out of the figures."""
+    """How well the judge agrees with the labels of the sample, which a session set and no person checked yet, so the
+    figure says how far two models agree and not how right the judge is. An `unknown` counts as a disagreement, because
+    the label is always yes or no; an answer that could not be read or was not given is reported and left out of the
+    figures."""
     answers = [ask(item["question"], item["not_enough"], item["text"]) for item in items]
     pairs = [(item["label"], answer) for item, answer in zip(items, answers, strict=True) if answer in ANSWERS]
     differ = [

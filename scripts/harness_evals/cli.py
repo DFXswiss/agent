@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -18,7 +19,7 @@ from typing import Any
 
 from agent_guest.schema import SchemaSet
 from harness_evals import agent, candidate, gateway, isolation, judge, report
-from harness_evals.cases import REPO_ROOT, SET, Case, CaseError, load, load_all
+from harness_evals.cases import REPO_ROOT, SET, Case, CaseError, digest_of, files_below, load, load_all
 from harness_evals.grading import GRADERS, proof
 from harness_evals.trial import CONTRACTS, Setup, Trial
 
@@ -27,8 +28,12 @@ BASELINE = SET / "baseline" / "develop.json"
 VALIDATION = GRADERS / "validation.json"
 SESSIONS = Path("/srv/sessions")
 PRIVATE = Path("/var/lib/harness-eval")
-MINUTES = 85
-"""A test VM works at most 88 minutes; the rest is for what a trial does after its session."""
+MINUTES = 75
+"""A test VM works at most 88 minutes. The rest is for what comes before the first trial (the packages of the platform
+and the agent program are installed in the same run) and for the output after the last one."""
+FIGURES = frozenset({"candidate.py", "cli.py", "report.py", "stats.py"})
+"""The modules of the runner that do not touch how a trial runs and is judged: the plan and the figures are made anew
+from the trials of both reports, and what `candidate` builds has digests of its own."""
 AFTER_S = 120
 """What a trial may need besides the time limit of its session: setup, checks and judge."""
 SHARD_RE = re.compile(r"([1-9]\d*)/([1-9]\d*)")
@@ -53,6 +58,16 @@ def plan(cases: Sequence[Case], repetitions: int, part: tuple[int, int]) -> list
     every = [(case, number) for number in range(1, repetitions + 1) for case in cases]
     index, count = part
     return every[index - 1 :: count]
+
+
+def measure(graders: Path = GRADERS) -> dict[str, str]:
+    """The digests of what judges a session besides its case: the graders the checks share, and the runner with its
+    double. Two reports with other ones were not measured in the same way."""
+    runner = Path(__file__).parent
+    return {
+        "graders": digest_of(graders, [name for name in files_below(graders) if name.endswith(".py")]),
+        "runner": digest_of(runner, [name for name in files_below(runner) if name not in FIGURES]),
+    }
 
 
 def commit_of(root: Path = REPO_ROOT) -> str:
@@ -103,7 +118,7 @@ def attempt(case: Case, number: int, setup: Setup) -> dict[str, Any]:
         return Trial(case, number, setup).run()
     except Exception as error:
         cause = f"runner: {type(error).__name__}: {error}"[:500].replace(setup.access.token, "[hidden]")
-        empty = {"turns": 0, "tokens": dict.fromkeys(agent.TOKENS, 0), "seconds": 0.0, "timed_out": False, "gaps": []}
+        empty = {"turns": 0, "tokens": None, "seconds": 0.0, "timed_out": False, "gaps": []}
         return {"case": case.id, "digest": case.digest, "repetition": number, "left_out": cause} | empty
 
 
@@ -154,7 +169,10 @@ def run(options: argparse.Namespace) -> int:
         problems.append(f"{binary} lies in a directory no session sees: put the program elsewhere")
     if problems or access is None:
         return _refused(problems)
-    if binary is None:
+    program = agent.pinned()[0]
+    if binary is not None:
+        program = f"sha256:{hashlib.sha256(binary.read_bytes()).hexdigest()}"
+    else:
         try:
             binary = agent.program()
         except (agent.ProgramError, OSError) as error:
@@ -177,11 +195,18 @@ def run(options: argparse.Namespace) -> int:
         ask=ask,
         skills=skills,
     )
+    index, parts = options.shard
     facts = {
         "harness": candidate.version(skills),
+        "texts": candidate.texts(),
         "commit": options.commit or commit_of(),
         "model": options.model,
         "judge_model": judging,
+        "program": program,
+        **measure(),
+        "planned": len(cases) * options.repetitions,
+        "parts": parts,
+        "shards": [index],
     }
     try:
         found = work(plan(cases, options.repetitions, options.shard), setup, facts, out, minutes=options.minutes)
@@ -193,18 +218,34 @@ def run(options: argparse.Namespace) -> int:
 
 
 def merge(options: argparse.Namespace) -> int:
-    found = report.merge([report.read(path) for path in options.reports])
+    found = report.merge([report.read(path) for path in options.reports], incomplete=options.incomplete)
     report.write(options.out, found)
     print(report.markdown(found))
     return OK
 
 
 def compare(options: argparse.Namespace) -> int:
-    found = report.compare(report.read(options.report), report.read(options.baseline))
+    found = report.compare(
+        report.read(options.report), report.read(options.baseline), two_models=options.two_models
+    )
     if options.out is not None:
         options.out.write_text(json.dumps(found, indent=2) + "\n", encoding="utf-8")
     print(report.difference_markdown(found))
     return OK
+
+
+def answers(case: Case, contracts: SchemaSet) -> list[str]:
+    """The scripted results that are not what the platform's contracts say. A result may name a part alone, because the
+    double completes it (`Platform._filled`), so a field that is not there is no problem."""
+    found = []
+    for item in case.facts["operations"]:
+        kind, answer = item["type"], item["answer"]
+        schema = f"ops/{kind}.result.json" if "." in kind else f"mcp/tools/{kind}.output.json"
+        if answer.get("status") != "succeeded" or not (CONTRACTS / schema).is_file():
+            continue
+        wrong = [error for error in contracts.errors(schema, answer.get("result", {})) if error.keyword != "required"]
+        found += [f"scripted result of {kind}: {error.pointer or '/'} ({error.keyword})" for error in wrong]
+    return found
 
 
 def notes(case: Case, contracts: SchemaSet) -> list[str]:
@@ -230,7 +271,7 @@ def check_cases(options: argparse.Namespace) -> int:
     for name in names:
         try:
             case = load(options.cases_dir / name)
-            problems, hints = proof(case), notes(case, contracts)
+            problems, hints = proof(case) + answers(case, contracts), notes(case, contracts)
         except (CaseError, OSError, ValueError) as error:
             problems, hints = [str(error)], []
         broken += bool(problems)
@@ -281,11 +322,15 @@ def parser() -> argparse.ArgumentParser:
     two.set_defaults(work=merge)
     two.add_argument("reports", nargs="+", type=Path, metavar="REPORT")
     two.add_argument("--out", type=Path, required=True, metavar="DIR")
+    two.add_argument("--incomplete", action="store_true", help="join them although a part is missing, and name it")
 
     three = commands.add_parser("compare", help="the difference to the baseline")
     three.set_defaults(work=compare)
     three.add_argument("report", type=Path)
     three.add_argument("--baseline", type=Path, default=BASELINE)
+    three.add_argument(
+        "--two-models", action="store_true", help="the reports differ in the model alone: compare the two models"
+    )
     three.add_argument("--out", type=Path, metavar="FILE", help="the difference as JSON")
 
     four = commands.add_parser("check-cases", help="every reference passes and every unchanged start fails")

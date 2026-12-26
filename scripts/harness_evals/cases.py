@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -84,11 +85,7 @@ class Case:
     @cached_property
     def digest(self) -> str:
         """The SHA-256 over every file of the case: two reports compare a case only when it is the same one."""
-        found = hashlib.sha256()
-        for path in files_below(self.directory):
-            data = (self.directory / path).read_bytes()
-            found.update(f"{path}\0{len(data)}\0".encode() + data)
-        return found.hexdigest()
+        return digest_of(self.directory, files_below(self.directory))
 
     @cached_property
     def pulls(self) -> tuple[SeedPull, ...]:
@@ -169,6 +166,15 @@ def files_below(directory: Path) -> list[str]:
     return sorted(
         relative.as_posix() for path in found if "__pycache__" not in (relative := path.relative_to(directory)).parts
     )
+
+
+def digest_of(root: Path, names: Iterable[str]) -> str:
+    """The SHA-256 over the named files below `root`, with their names."""
+    found = hashlib.sha256()
+    for name in names:
+        data = (root / name).read_bytes()
+        found.update(f"{name}\0{len(data)}\0".encode() + data)
+    return found.hexdigest()
 
 
 def load(directory: Path, schemas: Path = SET) -> Case:

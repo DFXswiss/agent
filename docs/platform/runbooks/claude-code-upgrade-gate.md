@@ -72,7 +72,8 @@ Record the results (versions, run IDs, pass counts, PERF numbers) in the change'
 A new model generation changes no pin, but it changes what the harness is needed for.
 Before it becomes a default of the platform:
 
-1. Run the eval set with the present default model and with the new one, on the same commit of `develop` and with the same number of runs, and compare the two reports.
+1. Run the eval set with the present default model and with the new one, on the same commit of `develop` and with 3 runs per case each, and compare the two reports with `compare <new model's report> --two-models --baseline <present model's report>`.
+   The judge is a third model in both runs.
 2. Validate the judge again when the judge model changes too; it is never the model under test.
 3. Read the transcripts of the cases whose result changed, and name in the acceptance file each rule the new model keeps without being told; taking such a rule out is a pull request of its own with its own report.
 4. Store the report of the new default model as the baseline once it is the default.

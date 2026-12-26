@@ -12,8 +12,16 @@ from harness_evals import judge, stats
 from harness_evals.agent import TOKENS
 
 SCHEMA = "harness-eval/v1"
-IDENTITY = ("schema", "harness", "commit", "model", "judge_model")
-"""What two parts of one report have in common."""
+CANDIDATE = ("harness", "texts", "program")
+"""What a session gets: its rules, the other texts of the platform (`candidate.texts`) and the agent program."""
+MEASURE = ("graders", "runner")
+"""What judges it (`cli.measure`); reports that differ here are not comparable."""
+IDENTITY = ("schema", *CANDIDATE, "commit", "model", "judge_model", *MEASURE, "planned", "parts")
+"""What two parts of one report have in common; `planned` is the number of trials of the whole run, `parts` the N of
+`--shard I/N`."""
+SHARDS = "shards"
+"""The parts a report holds."""
+MINE, THEIRS = "this report", "the baseline"
 Report = dict[str, Any]
 
 
@@ -22,14 +30,20 @@ class ReportError(ValueError):
 
 
 def build(facts: Mapping[str, Any], trials: Sequence[dict[str, Any]], not_started: Sequence[dict[str, Any]]) -> Report:
-    """The report of `trials`; `facts` holds `IDENTITY` without the schema."""
+    """The report of `trials`; `facts` holds `IDENTITY` without the schema, and `SHARDS`."""
     ordered = sorted(trials, key=_place)
-    found = {"schema": SCHEMA} | {name: facts[name] for name in IDENTITY[1:]}
+    found = {"schema": SCHEMA} | {name: facts[name] for name in (*IDENTITY[1:], SHARDS)}
     return found | {"summary": summary(ordered), "trials": ordered, "not_started": sorted(not_started, key=_place)}
 
 
 def _place(trial: Mapping[str, Any]) -> tuple[str, int]:
     return str(trial["case"]), int(trial["repetition"])
+
+
+def missing_parts(report: Mapping[str, Any]) -> list[str]:
+    """The parts of the run the report does not hold, each as `I/N`."""
+    parts = int(report["parts"])
+    return [f"{number}/{parts}" for number in range(1, parts + 1) if number not in report[SHARDS]]
 
 
 def rates(trials: Sequence[Mapping[str, Any]]) -> dict[str, tuple[int, int]]:
@@ -47,21 +61,25 @@ def summary(trials: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     cases: dict[str, dict[str, Any]] = {}
     for name, (passed, total) in sorted(rates(trials).items()):
         cases[name] = {"passed": passed, "trials": total, "rate": passed / total, "wilson": stats.wilson(passed, total)}
+    every = [(rate,) for rate in rates(trials).values()]
     values = [case["rate"] for case in cases.values()]
+    known = [trial["tokens"] for trial in counted if trial["tokens"] is not None]
     answers = [item for trial in counted for item in trial["judge"]]
     return {
         "trials": len(trials),
         "counted": len(counted),
         "pass_rate": stats.mean(values) if values else None,
-        "interval": stats.bootstrap(values) if values else None,
+        "interval": stats.bootstrap(every) if len(every) >= stats.MIN_CASES else None,
         "cases": cases,
         "asked": sum(trial["asked"] for trial in counted),
         "stood_still": sum(trial["stood_still"] for trial in counted),
         "open_points_wrong": sum(not trial["open_points"] for trial in counted),
         "continuations": sum(trial["continuations"] for trial in counted),
         "timed_out": sum(trial["timed_out"] for trial in counted),
+        "ended_by_error": sum(trial["failure"] is not None for trial in counted),
         "missing_operations": sum(bool(trial["missing_operations"]) for trial in counted),
-        "tokens": {name: sum(trial["tokens"][name] for trial in counted) for name in TOKENS},
+        "tokens": {name: sum(tokens[name] for tokens in known) for name in TOKENS},
+        "tokens_unknown": len(counted) - len(known),
         "seconds": round(sum(trial["seconds"] for trial in counted), 1),
         "judge": {
             "good": sum(item["ok"] is True for item in answers),
@@ -76,8 +94,9 @@ def summary(trials: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 _UNCOUNTED = ("unknown", judge.UNREADABLE, judge.FAILED)
 
 
-def merge(parts: Sequence[Report]) -> Report:
-    """One report of the parts several test runs wrote."""
+def merge(parts: Sequence[Report], *, incomplete: bool = False) -> Report:
+    """One report of the parts several test runs wrote; a missing part is refused, or named in the report
+    (`incomplete`)."""
     if not parts:
         raise ReportError("no report to merge")
     first = parts[0]
@@ -94,39 +113,79 @@ def merge(parts: Sequence[Report]) -> Report:
             raise ReportError(f"the reports ran two versions of the case {trial['case']}")
     done = {_place(trial) for trial in trials}
     open_trials = {_place(item): item for part in parts for item in part["not_started"] if _place(item) not in done}
-    return build(first, trials, list(open_trials.values()))
+    facts = dict(first) | {SHARDS: sorted({number for part in parts for number in part[SHARDS]})}
+    if missing := missing_parts(facts):
+        if not incomplete:
+            raise ReportError(f"part {', '.join(missing)} is missing: join it too, or give --incomplete")
+    elif len(trials) + len(open_trials) != first["planned"]:
+        raise ReportError(f"{len(trials) + len(open_trials)} of {first['planned']} planned trials are in the reports")
+    return build(facts, trials, list(open_trials.values()))
 
 
-def compare(candidate: Report, baseline: Report) -> dict[str, Any]:
-    """The difference of the pass rates over the cases both reports ran in the same version."""
-    if candidate["model"] != baseline["model"]:
-        raise ReportError(
-            f"the baseline ran {baseline['model']} and this report {candidate['model']}:"
-            " the difference would not be the harness"
+def _refusal(candidate: Report, baseline: Report, two_models: bool) -> str | None:
+    """Why the difference of the two reports would not be the one asked for."""
+    if changed := [name for name in MEASURE if candidate[name] != baseline[name]]:
+        return (
+            f"the measure itself changed ({', '.join(changed)}): run the baseline again with the runner and the graders"
+            " of this report"
         )
+    same = candidate["model"] == baseline["model"]
+    if not two_models and not same:
+        return (
+            f"the baseline ran {baseline['model']} and this report {candidate['model']}: the difference would not be"
+            " the harness; --two-models compares two models"
+        )
+    if not two_models:
+        return None
+    if same:
+        return f"both reports ran {candidate['model']}: leave --two-models out"
+    if changed := [name for name in CANDIDATE if candidate[name] != baseline[name]]:
+        return f"the reports differ in {', '.join(changed)} too: the difference would not be the model"
+    return None
+
+
+def _side(report: Report) -> dict[str, Any]:
+    """What a comparison shows of one report."""
+    found = {name: report[name] for name in (*CANDIDATE, "commit", "model", "judge_model")}
+    counts = {name: report["summary"][name] for name in ("trials", "counted", "left_out")}
+    return found | counts | {"not_started": len(report["not_started"]), "missing_parts": missing_parts(report)}
+
+
+def compare(candidate: Report, baseline: Report, *, two_models: bool = False) -> dict[str, Any]:
+    """The difference of the pass rates over the cases both reports ran in the same version, often enough on both
+    sides; `two_models`: the reports differ in the model and in nothing else a session gets."""
+    if why := _refusal(candidate, baseline, two_models):
+        raise ReportError(why)
     mine, theirs = rates(candidate["trials"]), rates(baseline["trials"])
     versions = [{t["case"]: t["digest"] for t in part["trials"]} for part in (candidate, baseline)]
-    left_out, differences = {}, {}
+    if not set(versions[0]) & set(versions[1]):
+        raise ReportError("the two reports have no case in common")
+    left_out: dict[str, str] = {}
+    pairs: dict[str, tuple[stats.Rate, stats.Rate]] = {}
     for name in sorted(set(versions[0]) | set(versions[1])):
-        if name not in mine or name not in theirs:
-            left_out[name] = "no counted trial in " + ("this report" if name not in mine else "the baseline")
+        pair = mine.get(name, (0, 0)), theirs.get(name, (0, 0))
+        if name not in versions[0] or name not in versions[1]:
+            left_out[name] = f"no trial in {MINE if name not in versions[0] else THEIRS}"
         elif versions[0][name] != versions[1][name]:
             left_out[name] = "the case was changed"
+        elif min(pair[0][1], pair[1][1]) < stats.MIN_TRIALS:
+            counts = f"{pair[0][1]} counted trials in {MINE}, {pair[1][1]} in {THEIRS}"
+            left_out[name] = f"{counts}; both need {stats.MIN_TRIALS}"
         else:
-            differences[name] = mine[name][0] / mine[name][1] - theirs[name][0] / theirs[name][1]
-    if not differences:
-        raise ReportError("the two reports have no case in common")
-    values = list(differences.values())
-    interval = stats.bootstrap(values)
+            pairs[name] = pair
+    differences = {name: new[0] / new[1] - old[0] / old[1] for name, (new, old) in pairs.items()}
+    enough = len(pairs) >= stats.MIN_CASES
+    interval = stats.bootstrap(list(pairs.values())) if enough else None
     return {
-        "baseline_harness": baseline["harness"],
-        "baseline_commit": baseline["commit"],
-        "harness": candidate["harness"],
+        "sides": {MINE: _side(candidate), THEIRS: _side(baseline)},
+        "two_models": two_models,
+        "differs": [name for name in (*CANDIDATE, "judge_model") if candidate[name] != baseline[name]],
         "cases": differences,
         "left_out": left_out,
-        "difference": stats.mean(values),
+        "difference": stats.mean(list(differences.values())) if differences else None,
         "interval": interval,
-        "verdict": stats.verdict(interval),
+        "verdict": stats.verdict(interval) if interval else stats.NONE_SHOWN,
+        "reason": None if enough else f"{len(pairs)} cases can be compared, a verdict needs {stats.MIN_CASES}",
     }
 
 
@@ -140,6 +199,8 @@ def read(path: Path) -> Report:
         raise ReportError(f"{path}: {error}") from None
     if not isinstance(found, dict) or found.get("schema") != SCHEMA:
         raise ReportError(f"{path} is no report of the form {SCHEMA}")
+    if absent := [name for name in (*IDENTITY, SHARDS) if name not in found]:
+        raise ReportError(f"{path} does not say its {', '.join(absent)}")
     return found
 
 
@@ -180,8 +241,12 @@ def markdown(report: Report) -> str:
     facts = [[name.replace("_", " "), report[name] or "none"] for name in IDENTITY[1:]]
     number = f"{found['trials']} run, {found['counted']} counted, {len(report['not_started'])} not started"
     facts.append(["trials", number])
+    if missing := missing_parts(report):
+        facts.append(["missing parts", ", ".join(missing)])
     if found["pass_rate"] is not None:
-        rate = f"{_percent(found['pass_rate'])} ({_span(found['interval'])}, 95 %, over {len(found['cases'])} cases)"
+        interval = found["interval"]
+        span = f"no interval below {stats.MIN_CASES} cases" if interval is None else f"{_span(interval)}, 95 %"
+        rate = f"{_percent(found['pass_rate'])} ({span}, over {len(found['cases'])} cases)"
         facts.append(["pass rate", rate])
     lines += _table(("Fact", "Value"), facts)
     lines += ["## Cases", ""]
@@ -198,8 +263,10 @@ def markdown(report: Report) -> str:
         ("open points not as prescribed", found["open_points_wrong"]),
         ("continuations", found["continuations"]),
         ("ended by the time limit", found["timed_out"]),
+        ("ended by an error of their own", found["ended_by_error"]),
         ("without an operation the case expects", found["missing_operations"]),
         *((f"tokens: {name.replace('_', ' ')}", number) for name, number in found["tokens"].items()),
+        ("trials whose tokens are unknown", found["tokens_unknown"]),
         ("seconds", found["seconds"]),
         ("judge: good answers", judged["good"]),
         ("judge: bad answers", judged["bad"]),
@@ -219,16 +286,37 @@ def markdown(report: Report) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def _shown(value: Any) -> str:
+    if isinstance(value, list):
+        return ", ".join(value) or "none"
+    return "none" if value is None else str(value)
+
+
 def difference_markdown(found: Mapping[str, Any]) -> str:
-    low, high = found["interval"]
-    lines = [
-        "# Difference to the baseline",
-        "",
-        f"**{found['verdict']}**: {_points(found['difference'])} points of the pass rate"
-        f" (95 %: {_points(low)} to {_points(high)}, over {len(found['cases'])} cases).",
-        "",
-        *_table(("Case", "Points"), [(name, _points(value)) for name, value in found["cases"].items()]),
+    mine, theirs = found["sides"][MINE], found["sides"][THEIRS]
+    models = f"{mine['model']} to {theirs['model']}"
+    title = f"Difference of {models}" if found["two_models"] else "Difference to the baseline"
+    said = f"**{found['verdict']}**"
+    if found["difference"] is not None:
+        said += f": {_points(found['difference'])} points of the pass rate"
+    if found["interval"] is None:
+        said += f" ({found['reason']})."
+    else:
+        low, high = found["interval"]
+        said += f" (95 %: {_points(low)} to {_points(high)}, over {len(found['cases'])} cases)."
+    lines = [f"# {title}", "", said, ""]
+    if found["differs"]:
+        lines += [f"The two reports differ in: {', '.join(found['differs']).replace('_', ' ')}.", ""]
+    facts = [
+        (name.replace("_", " "), _shown(mine[name]), _shown(theirs[name]))
+        for name in ("commit", *CANDIDATE, "model", "judge_model", "trials", "counted", "not_started", "missing_parts")
     ]
+    facts += [
+        (f"left out: {cause}", mine["left_out"].get(cause, 0), theirs["left_out"].get(cause, 0))
+        for cause in sorted({*mine["left_out"], *theirs["left_out"]})
+    ]
+    lines += _table(("Fact", MINE, THEIRS), facts)
+    lines += _table(("Case", "Points"), [(name, _points(value)) for name, value in found["cases"].items()])
     if found["left_out"]:
         lines += ["## Cases left out", "", *_table(("Case", "Why"), list(found["left_out"].items()))]
     return "\n".join(lines).rstrip() + "\n"

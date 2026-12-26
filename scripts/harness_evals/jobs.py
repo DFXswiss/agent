@@ -4,12 +4,14 @@ The work VM is one directory the commands see as `/workspace`: `mirror` brings t
 it, as `workvm_exec` does on the platform, and `fetch` brings a path back. A test run gets a fresh copy of the workspace
 that is deleted afterwards. A command has the namespaces of the trial, but every command its own processes: what a
 command leaves in the background ends with it.
+
+Both copy directions run as root between the trees of two other users, so they go through `tree`: no link in either is
+followed, whenever it appears.
 """
 
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import os
 import re
 import shutil
@@ -19,14 +21,14 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from agent_guest.policy import PROTECTED_DIRS, PROTECTED_FILES
-from harness_evals.cases import files_below
 from harness_evals.isolation import WORKSPACE, Isolation
 from harness_evals.repository import now
+from harness_evals.tree import Tree, split
 
 ENV = {
     "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
@@ -144,41 +146,59 @@ class Machines:
         for path in (self.vm, self.tmp):
             path.mkdir()
             isolation.give(path, to_agent=False)
+        self.session = Tree(workspace, isolation.owner(to_agent=True))
+        self.inside = Tree(self.vm, isolation.owner(to_agent=False))
         self.jobs: dict[str, Job] = {}
-        self._sent: dict[str, str | None] = {}
+        self._sent: dict[str, str] = {}
+        """The files both sides have, each with its state after the last copy."""
         self._lock = threading.Lock()
 
     def mirror(self, below: str = "") -> dict[str, int]:
         """Bring the files that changed since the last mirror into the work VM."""
         with self._lock:
-            found = {name: _state(self.workspace / name) for name in files_below(self.workspace) if _in(name, below)}
-            gone = [name for name in self._sent if name not in found and _in(name, below)]
-            size = 0
-            changed = [name for name, state in found.items() if self._sent.get(name) != state]
-            for name in changed:
-                size += _copy(self.workspace / name, self.vm / name)
-            for name in gone:
-                (self.vm / name).unlink(missing_ok=True)
-                del self._sent[name]
-            self._sent |= found
-            self.isolation.give(self.vm, to_agent=False)
-            return {"files": len(changed), "bytes": size, "deleted": len(gone)}
+            found = self.session.files(below)
+            changed, size = self._brought(self.session, self.inside, found, self._sent.get)
+            gone = self._gone(self.session, self.inside, below)
+            return {"files": changed, "bytes": size, "deleted": gone}
 
     def fetch(self, path: str) -> dict[str, int]:
         """Bring `path` of the work VM back into the workspace; protected names and bytecode stay there."""
         with self._lock:
-            source = self.vm / path
-            names = [path] if source.is_file() else [f"{path}/{name}" for name in files_below(source)]
+            names = self.inside.files(path)
             kept = [name for name in names if not _protected(name)]
-            changed = [name for name in kept if _state(self.vm / name) != _state(self.workspace / name)]
-            size = sum(_copy(self.vm / name, self.workspace / name) for name in changed)
-            gone = [name for name in self._sent if _in(name, path) and not (self.vm / name).exists()]
-            for name in gone:
-                (self.workspace / name).unlink(missing_ok=True)
-                del self._sent[name]
-            self._sent |= {name: _state(self.workspace / name) for name in kept}
-            self.isolation.give(self.workspace, to_agent=True)
-            return {"files": len(changed), "bytes": size, "deleted": len(gone), "skipped": len(names) - len(kept)}
+            changed, size = self._brought(self.inside, self.session, kept, self.session.state)
+            gone = self._gone(self.inside, self.session, path)
+            return {"files": changed, "bytes": size, "deleted": gone, "skipped": len(names) - len(kept)}
+
+    def has(self, path: str) -> bool:
+        """The work VM holds a file or a directory at `path`."""
+        return self.inside.kind(path) in ("file", "directory")
+
+    def _brought(
+        self, source: Tree, target: Tree, names: Sequence[str], known: Callable[[str], str | None]
+    ) -> tuple[int, int]:
+        """Copy those of `names` whose state is not the `known` one; their number and bytes."""
+        changed = size = 0
+        for name in names:
+            state = source.state(name)
+            if state is None:
+                continue
+            if state != known(name):
+                written = source.copy(name, target)
+                if written is None:
+                    continue
+                state = written.state
+                changed, size = changed + 1, size + written.size
+            self._sent[name] = state
+        return changed, size
+
+    def _gone(self, source: Tree, target: Tree, below: str) -> int:
+        """Delete from `target` what both sides had and `source` has no more; the number of files."""
+        found = [name for name in self._sent if _in(name, "/".join(split(below))) and source.kind(name) != "file"]
+        for name in found:
+            target.unlink(name)
+            del self._sent[name]
+        return len(found)
 
     def start(
         self, command: str, *, cwd: str = WORKSPACE, env: Mapping[str, str] | None = None, stdin: str = ""
@@ -201,7 +221,8 @@ class Machines:
         run_id = f"tr-{uuid.uuid4().hex[:12]}"
         root, tmp = self.private / run_id, self.private / f"{run_id}-tmp"
         tmp.mkdir()
-        shutil.copytree(self.workspace, root, symlinks=True)
+        root.mkdir()
+        self.session.copy_below("", Tree(root))
         for path in (root, tmp):
             self.isolation.give(path, to_agent=False)
         ready = time.monotonic() - began
@@ -266,20 +287,3 @@ def _in(name: str, below: str) -> bool:
 
 def _protected(name: str) -> bool:
     return any(part.casefold() in PROTECTED_DIRS | PROTECTED_FILES for part in name.split("/"))
-
-
-def _state(path: Path) -> str | None:
-    """Content and execute bit of a file, None for none."""
-    if not path.is_file() or path.is_symlink():
-        return None
-    mark = "+x" if path.stat().st_mode & 0o100 else ""
-    return hashlib.sha256(path.read_bytes()).hexdigest() + mark
-
-
-def _copy(source: Path, target: Path) -> int:
-    """Copy one file with its execute bit; a link in the place of the target is replaced, never followed."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.unlink(missing_ok=True)
-    shutil.copyfile(source, target)
-    target.chmod(0o755 if source.stat().st_mode & 0o100 else 0o644)
-    return target.stat().st_size

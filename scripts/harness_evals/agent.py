@@ -20,11 +20,12 @@ import threading
 import time
 import urllib.request
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from agent_guest.driver import ClaudeCodeDriver, Launch
+from agent_guest.policy import ASK_TOOL
 from agent_guest.sandbox import unit
 from harness_evals.cases import REPO_ROOT
 from harness_evals.isolation import Isolation
@@ -36,6 +37,9 @@ PACKED = "package/claude"
 """The program in the native package."""
 TOKENS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 TIMEOUT_S = 300
+TOOLS_MISSING = "platform_tools_missing"
+EXITED = "agent_exited"
+"""The program ended without the result of its turn."""
 
 
 class ProgramError(RuntimeError):
@@ -82,7 +86,10 @@ class Turn:
 
     final: str = ""
     conversation: str | None = None
-    tokens: dict[str, int] = field(default_factory=lambda: dict.fromkeys(TOKENS, 0))
+    tokens: dict[str, int] | None = None
+    """None where the program did not come to name them, as in a turn the time limit ended."""
+    questions: int = 0
+    """How often the session used the tool that asks a person (`ASK_TOOL`)."""
     seconds: float = 0.0
     timed_out: bool = False
     failed: str | None = None
@@ -91,7 +98,7 @@ class Turn:
 
 def read(events: Iterable[dict[str, Any]]) -> Turn:
     """The turn a stream of events describes."""
-    turn = Turn(failed="agent_exited")
+    turn = Turn(failed=EXITED)
     said = ""
     for event in events:
         kind = event.get("type")
@@ -99,17 +106,20 @@ def read(events: Iterable[dict[str, Any]]) -> Turn:
             turn.conversation = str(event["session_id"])
             states = {str(item.get("name")): item.get("status") for item in event.get("mcp_servers", [])}
             if states.get("platform") in ("failed", "needs-auth", None):
-                turn.failed = "platform_tools_missing"
+                turn.failed = TOOLS_MISSING
                 return turn
         elif kind == "assistant" and event.get("parent_tool_use_id") is None:
-            texts = [part["text"] for part in event["message"]["content"] if part.get("type") == "text"]
+            parts = event["message"]["content"]
+            texts = [part["text"] for part in parts if part.get("type") == "text"]
+            turn.questions += sum(part.get("type") == "tool_use" and part.get("name") == ASK_TOOL for part in parts)
             said = "\n".join(texts) or said
         elif kind == "result":
             usage = event.get("usage") or {}
             turn.tokens = {name: int(usage.get(name) or 0) for name in TOKENS}
             turn.conversation = str(event.get("session_id") or turn.conversation)
             broken = event.get("is_error") or event.get("subtype") != "success"
-            turn.failed = f"agent_{event.get('subtype')}" if broken else None
+            kind_of = event.get("subtype")
+            turn.failed = f"agent_{'error' if kind_of == 'success' else kind_of}" if broken else None
             said = str(event.get("result") or said)
     turn.final = said
     return turn
@@ -206,7 +216,7 @@ class Agent:
         turn.conversation = turn.conversation or conversation
         turn.seconds = time.monotonic() - began
         if late:
-            turn.timed_out, turn.failed = True, None
+            turn.timed_out, turn.failed, turn.tokens = True, None, None
         return turn
 
 

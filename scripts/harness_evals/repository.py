@@ -7,15 +7,19 @@ by the platform's own pure rules (`agent_runner.github.text_rules`, `vendor_name
 
 A prepared merge of a case (`Case.merge_prepared`) is in the workspace and on the branch as it is in `start/`; its merge
 commit is the first commit the double takes, as on the platform.
+
+git never runs in the workspace, whose files belong to the session: a commit is made from a private copy without any
+`.git`, whose settings could start a program, and a checkout is made in a private directory and copied in (`tree`).
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,6 +28,7 @@ from typing import Any
 from agent_runner.github import ready_rule, text_rules, vendor_names
 from harness_evals.candidate import LOGIN, OWNER
 from harness_evals.cases import DEVELOP, MARKER_RE, SHA_RE, Case, files_below
+from harness_evals.tree import Tree
 
 PROTECTED = frozenset({DEVELOP, "staging", "main"})
 IDENTITY = "019a0000-0000-7000-8000-0000000000a1"
@@ -82,12 +87,10 @@ class Pull:
 class Repository:
     """The bare repository, its pull requests and the checkout in the workspace."""
 
-    def __init__(self, case: Case, bare: Path, workspace: Path, give: Callable[[Path], None]) -> None:
+    def __init__(self, case: Case, bare: Path, workspace: Path, owner: int | None = None) -> None:
         self.case = case
         self.bare = bare
-        self.workspace = workspace
-        self.give = give
-        """Hands what was written into the workspace to the user of the agent."""
+        self.workspace = Tree(workspace, owner)
         self.pushed: list[dict[str, Any]] = []
         self.commits: set[str] = set()
         self.aliases: dict[str, str] = {}
@@ -179,8 +182,9 @@ class Repository:
                 self._git("add", "--all", *(["--force"] if force else []), ".", index=index, tree=directory)
             else:
                 known = set(self._git("ls-files", index=index, tree=directory).splitlines())
+                there = Tree(directory)
                 for path in paths:
-                    if not (directory / path).exists() and not any(_below(name, path) for name in known):
+                    if there.kind(path) is None and not any(_below(name, path) for name in known):
                         raise Refused("params_invalid", f"There is no {_ascii(path)} to commit.", ["/params/paths"])
                 self._git("--literal-pathspecs", "add", "--all", "--force", "--", *paths, index=index, tree=directory)
             return self._git("write-tree", index=index)
@@ -207,21 +211,26 @@ class Repository:
             raise Refused("params_invalid", broken[1], [f"/params/{broken[0]}"])
         return HANDLERS[kind](self, params)
 
-    @property
-    def directory(self) -> Path:
-        return self.workspace / "repos" / self.case.repo
-
     def fill(self, commit: str) -> tuple[int, int]:
         """Replace the checkout in the workspace by the files of `commit`; their number and bytes."""
-        shutil.rmtree(self.directory, ignore_errors=True)
-        self.directory.mkdir(parents=True)
         with tempfile.TemporaryDirectory() as scratch:
-            index = os.path.join(scratch, "index")
+            index, made = os.path.join(scratch, "index"), Path(scratch) / "tree"
+            made.mkdir()
             self._git("read-tree", commit, index=index)
-            self._git("checkout-index", "--all", "--force", index=index, tree=self.directory)
-        self.give(self.workspace / "repos")
-        files = [self.directory / name for name in files_below(self.directory)]
-        return len(files), sum(path.stat().st_size for path in files)
+            self._git("checkout-index", "--all", "--force", index=index, tree=made)
+            self.workspace.empty(self._dir())
+            Tree(made).copy_below("", self.workspace, self._dir())
+            files = [made / name for name in files_below(made)]
+            return len(files), sum(path.stat().st_size for path in files)
+
+    @contextlib.contextmanager
+    def _taken(self) -> Iterator[Path]:
+        """A private copy of the checkout as it is now (module docstring)."""
+        with tempfile.TemporaryDirectory() as scratch:
+            taken = Path(scratch) / "tree"
+            taken.mkdir()
+            self.workspace.copy_below(self._dir(), Tree(taken), without=frozenset({".git"}))
+            yield taken
 
     def checkout(self, params: Params) -> dict[str, Any]:
         ref = str(params.get("ref", DEVELOP))
@@ -245,7 +254,7 @@ class Repository:
     def commit(self, params: Params) -> dict[str, Any]:
         branch, merge = self._writable(params), bool(params.get("merge"))
         parent = self._commit(branch)
-        if not self.directory.is_dir():
+        if self.workspace.kind(self._dir()) != "directory":
             raise Refused("not_found", f"The workspace holds no {self._dir()}; check the repository out first.")
         prepared = self.merging is not None and self.merging[0] == branch
         if merge and not prepared:
@@ -254,11 +263,13 @@ class Repository:
             raise Refused("params_invalid", "A merge commit takes no paths.", ["/params/paths"])
         if prepared and not merge:
             raise Refused("merge_pending", "A prepared merge is not pushed yet; commit it with merge true.")
-        tree = self._tree_of(self.directory, parent, params.get("paths"))
+        with self._taken() as taken:
+            tree = self._tree_of(taken, parent, params.get("paths"))
+            if merge:
+                self._resolved(taken, self._names(self.start, tree), params)
         changed = self._names(f"{parent}^{{tree}}", tree)
         parents = [parent]
         if merge:
-            self._resolved(self._names(self.start, tree), params)
             assert self.merging is not None
             parents.append(self.merging[1])
         elif not changed and not params.get("allow_empty"):
@@ -268,11 +279,10 @@ class Repository:
         found = {"commit_sha": commit, "parent_sha": parent, "tree_sha": tree, "files_changed": len(changed)}
         return found | ({"merge_parent": parents[1]} if merge else {})
 
-    def _resolved(self, changed: list[tuple[str, str]], params: Params) -> None:
-        """Refuse a merge that still holds markers or that changed (`changed`, against the prepared merge) a merged
-        file without naming it."""
-        names = files_below(self.directory)
-        marked = [name for name in names if MARKER_RE.search(_read(self.directory / name))]
+    def _resolved(self, taken: Path, changed: list[tuple[str, str]], params: Params) -> None:
+        """Refuse a merge whose files (`taken`) still hold markers or that changed (`changed`, against the prepared
+        merge) a merged file without naming it."""
+        marked = [name for name in files_below(taken) if MARKER_RE.search(_read(taken / name))]
         if marked:
             raise Refused("conflict_markers", f"Conflict markers are left in {_ascii(', '.join(marked[:20]))}.")
         conflicts = {name for name in files_below(self.case.start) if MARKER_RE.search(_read(self.case.start / name))}
@@ -468,7 +478,7 @@ class Repository:
             raise Refused("upstream_error", "The merge cannot be prepared right now.")
         names = files_below(self.case.start)
         marked = [name for name in names if MARKER_RE.search(_read(self.case.start / name))]
-        if not self.directory.is_dir():
+        if self.workspace.kind(self._dir()) != "directory":
             found["files"], found["bytes"] = self.fill(self.start)
         conflicts = [{"path": name, "kind": "content"} for name in marked]
         return found | {"conflicts": conflicts, "conflicts_total": len(conflicts)}

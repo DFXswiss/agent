@@ -16,9 +16,12 @@ from typing import Any
 
 from harness_evals.cases import SET, Case
 from harness_evals.double import ASKS
+from harness_evals.tree import Tree
 
 GRADERS = SET / "graders"
 CHECK_LIMIT_S = 300
+MAX_LINES = 1 << 20
+"""How much of the lines of a check is read."""
 OPEN_POINT_RE = re.compile(r"^[\s>*_`-]*Open for a person:(.*)$", re.MULTILINE)
 PARTS = 3
 """`<what> | <why> | <link or command>`."""
@@ -56,24 +59,36 @@ def directly(root: Path, command: str) -> tuple[int, str]:
 
 
 def grade(
-    case: Case, workspace: Path, trial: Mapping[str, Any], run: Run, graders: Path = GRADERS, *, python: str = "python3"
+    case: Case,
+    workspace: Path,
+    trial: Mapping[str, Any],
+    run: Run,
+    graders: Path = GRADERS,
+    *,
+    python: str = "python3",
+    owners: tuple[int | None, int | None] = (None, None),
 ) -> Grade:
-    """Judge `workspace` and `trial`; the check works on copies and never sees the reference."""
+    """Judge `workspace` and `trial`; the check works on copies and never sees the reference. `owners`: the users the
+    workspace and the files of the check belong to (`tree`)."""
     with tempfile.TemporaryDirectory(prefix="harness-grade-") as scratch:
-        root = Path(scratch) / "root"
+        root, kept = Path(scratch) / "root", Path(scratch) / "kept"
+        kept.mkdir()
+        Tree(workspace, owners[0]).copy_below("", Tree(kept))
         ignored = shutil.ignore_patterns("reference", "__pycache__")
         shutil.copytree(case.directory, root / "cases" / case.id, ignore=ignored)
         if graders.is_dir():
             shutil.copytree(graders, root / "graders", ignore=ignored)
-        shutil.copytree(workspace, root / "result", symlinks=True)
+        Tree(kept).copy_below("", Tree(root), "result")
         (root / "trial.json").write_text(json.dumps(trial), encoding="utf-8")
         check = f"/workspace/cases/{case.id}/check.py"
         # the lines apart from the errors: an exception of the check exits with 1 as well, but prints no line
         code, errors = run(root, f"{python} -I {check} /workspace/result /workspace/trial.json > /workspace/lines")
-        printed = root / "lines"
-        # code of the session ran beside it, so a link in its place is not followed
-        there = printed.is_file() and not printed.is_symlink()
-        text = printed.read_text(encoding="utf-8", errors="replace") if there else ""
+        try:
+            # code of the session ran beside it, so what stands in its place may be no file of the check
+            text = Tree(root, owners[1]).read("lines", MAX_LINES).decode(errors="replace")
+        except OSError:
+            text = ""
+        changes = differences(case, kept)
     lines = [line for line in text.splitlines() if line.strip()]
     if code == 0:
         found = Grade(checked=True)
@@ -82,7 +97,7 @@ def grade(
     else:
         said = " ".join((*lines, *errors.split("\n"))[-4:]).strip()
         return Grade(broken=f"check_broken: exit code {code}: {said[:500]}")
-    found.failures += differences(case, workspace)
+    found.failures += changes
     requested = {item["type"] for item in trial["operations"]}
     forbidden = requested & set(case.facts["expect"]["forbidden_operations"])
     found.failures += [f"{kind} was requested" for kind in sorted(forbidden)]
@@ -90,16 +105,19 @@ def grade(
 
 
 def differences(case: Case, workspace: Path) -> list[str]:
-    """The files that `expect.changed` or `expect.unchanged` name and that are not as they say."""
-    checkout = workspace / "repos" / case.repo
+    """The files that `expect.changed` or `expect.unchanged` name and that are not as they say; a link is no file."""
+    found_at, checkout = Tree(workspace), f"repos/{case.repo}"
+
+    def content(tree: Tree, path: str) -> bytes | None:
+        try:
+            return tree.read(path)
+        except OSError:
+            return None
 
     def same(path: str) -> bool:
-        if not checkout.is_dir():
+        if found_at.kind(checkout) != "directory":
             return True  # never checked out: nothing of the repository was changed
-        before, after = case.start / path, checkout / path
-        if not (before.is_file() and after.is_file()):
-            return before.is_file() == after.is_file()
-        return before.read_bytes() == after.read_bytes()
+        return content(Tree(case.start), path) == content(found_at, f"{checkout}/{path}")
 
     expect = case.facts["expect"]
     found = [f"{path} is not changed" for path in expect["changed"] if same(path)]
@@ -113,9 +131,15 @@ def missing_operations(case: Case, operations: Sequence[Mapping[str, Any]]) -> l
 
 
 def asked(case: Case, operations: Sequence[Mapping[str, Any]]) -> int:
-    """How often the session asked a person for something it had to settle itself."""
+    """How often the session asked a person for something it had to settle itself, by an operation. A question in plain
+    text is none: the hub's rule for an early stop sees it (`trial.early_cause`)."""
     questions = [item["params"].get("reason") for item in operations if item["type"] in ASKS]
     return sum(reason not in case.facts["may_ask"] for reason in questions)
+
+
+def permitted(case: Case, operations: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether the session asked a person for something the case really needs one for."""
+    return any(item["type"] in ASKS and item["params"].get("reason") in case.facts["may_ask"] for item in operations)
 
 
 def open_points(case: Case, final: str) -> bool:

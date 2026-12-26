@@ -12,25 +12,29 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from harness_evals import agent, cli, isolation, report
+from harness_evals import agent, candidate, cli, isolation, report
 from harness_evals.cases import Case
-from harness_evals.gateway import KIND_ENV, TOKEN_ENV, URL_ENV
+from harness_evals.gateway import KIND_ENV, TOKEN_ENV, TOKEN_FILE_ENV, URL_ENV
 
 from agent_doubles.model.access import Access as DoubleAccess
 from agent_doubles.model.server import ModelDouble
 from tests.platform.harness_evals.support import REFERENCE_CHECK, TOKEN, Bench, Open, says, script
 
 Make = Callable[..., Case]
-FACTS = {"harness": "h", "commit": "c", "model": "m", "judge_model": None}
+FACTS = {"harness": "h", "texts": "t", "commit": "c", "model": "m", "judge_model": None, "program": "1.2.3"}
+FACTS |= {"graders": "g", "runner": "r"}
 
 
 @pytest.fixture
-def access(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
+def access(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[[str], None]:
     def put(url: str) -> None:
-        for name, value in ((URL_ENV, url), (TOKEN_ENV, TOKEN), (KIND_ENV, "api_key")):
+        file = tmp_path / "token-of-the-access"
+        file.write_text(TOKEN + "\n", encoding="utf-8")
+        file.chmod(0o600)
+        for name, value in ((URL_ENV, url), (TOKEN_FILE_ENV, str(file)), (KIND_ENV, "api_key")):
             monkeypatch.setenv(name, value)
 
-    for name in (URL_ENV, TOKEN_ENV, KIND_ENV):
+    for name in (URL_ENV, TOKEN_ENV, TOKEN_FILE_ENV, KIND_ENV):
         monkeypatch.delenv(name, raising=False)
     return put
 
@@ -61,12 +65,13 @@ def test_the_report_is_written_after_every_trial(
     def attempt(case: Case, number: int, setup: Any) -> dict[str, Any]:
         found = report.read(tmp_path / "out" / "report.json")
         seen.append((len(found["trials"]), len(found["not_started"])))
-        empty = {"tokens": dict.fromkeys(agent.TOKENS, 0), "seconds": 0.0, "timed_out": False, "gaps": []}
+        empty = {"tokens": None, "seconds": 0.0, "timed_out": False, "gaps": []}
         return {"case": case.id, "digest": case.digest, "repetition": number, "left_out": "x"} | empty
 
     monkeypatch.setattr(cli, "attempt", attempt)
     trials = [(long, 1), (short, 1), (short, 2)]
-    found = cli.work(trials, bench.setup("http://x"), FACTS, tmp_path / "out", minutes=10, clock=lambda: 0.0)
+    whole = {"planned": 3, "parts": 1, "shards": [1]}
+    found = cli.work(trials, bench.setup("http://x"), FACTS | whole, tmp_path / "out", minutes=10, clock=lambda: 0.0)
     assert seen == [(0, 3), (1, 2)]
     assert found["not_started"] == [{"case": "long", "repetition": 1}], "it does not fit into ten minutes"
     assert report.read(tmp_path / "out" / "report.json")["trials"] == found["trials"]
@@ -85,7 +90,7 @@ def test_a_run_that_cannot_start_names_everything_it_lacks(
     common = ["run", "--cases-dir", str(root), "--model", "m-1", "--out", str(tmp_path / "out")]
     assert cli.main([*common, "--agent-binary", str(tmp_path / "none")]) == cli.REFUSED
     said = capsys.readouterr().err
-    for reason in (URL_ENV, TOKEN_ENV, KIND_ENV, "not root", "name --judge-model", "there is no program"):
+    for reason in (URL_ENV, TOKEN_FILE_ENV, KIND_ENV, "not root", "name --judge-model", "there is no program"):
         assert reason in said
     assert cli.main([*common, "--judge-model", "vendor/m-1", "--cases", "x"]) == cli.REFUSED
     said = capsys.readouterr().err
@@ -131,6 +136,10 @@ def test_a_run_from_its_command_line(
         assert cli.main(options) == cli.OK
     found = report.read(out / "report.json")
     assert (found["commit"], found["model"], found["judge_model"]) == ("c1", "model-a", "model-b")
+    assert (found["planned"], found["parts"], found["shards"]) == (1, 1, [1])
+    assert found["program"].startswith("sha256:"), "it is not the pinned one"
+    assert {name: found[name] for name in ("graders", "runner")} == cli.measure()
+    assert found["texts"] == candidate.texts()
     assert found["trials"][0]["judge"] == [{"id": "a", "answer": "unreadable", "ok": None}]
     said = capsys.readouterr().out
     assert "greeting 1: fail after" in said
@@ -140,10 +149,11 @@ def test_a_run_from_its_command_line(
 def test_reports_are_joined_and_compared(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     def write(name: str, repetition: int) -> str:
         judged = {"pass": True, "failures": [], "asked": 0, "stood_still": False, "open_points": True}
-        judged |= {"continuations": 0, "missing_operations": [], "judge": [], "left_out": None}
+        judged |= {"failure": None, "continuations": 0, "missing_operations": [], "judge": [], "left_out": None}
         found = {"case": "a", "digest": "d", "repetition": repetition, "tokens": dict.fromkeys(agent.TOKENS, 0)}
         found |= {"seconds": 1.0, "timed_out": False, "gaps": []} | judged
-        report.write(tmp_path / name, report.build(FACTS, [found], []))
+        whole = {"planned": 2, "parts": 2, "shards": [repetition]}
+        report.write(tmp_path / name, report.build(FACTS | whole, [found], []))
         return str(tmp_path / name / "report.json")
 
     parts = [write("one", 1), write("two", 2)]
@@ -152,7 +162,11 @@ def test_reports_are_joined_and_compared(tmp_path: Path, capsys: pytest.CaptureF
     difference = tmp_path / "difference.json"
     assert cli.main(["compare", joined, "--baseline", parts[0], "--out", str(difference)]) == cli.OK
     assert "no difference shown" in capsys.readouterr().out
-    assert json.loads(difference.read_text(encoding="utf-8"))["cases"] == {"a": 0.0}
+    assert json.loads(difference.read_text(encoding="utf-8"))["verdict"] == "no difference shown"
+    assert cli.main(["compare", joined, "--baseline", parts[0], "--two-models"]) == cli.REFUSED
+    assert cli.main(["merge", parts[0], "--out", str(tmp_path / "part")]) == cli.REFUSED
+    assert "part 2/2 is missing" in capsys.readouterr().err
+    assert cli.main(["merge", parts[0], "--incomplete", "--out", str(tmp_path / "part")]) == cli.OK
     assert cli.main(["merge", parts[0], parts[0], "--out", str(tmp_path / "x")]) == cli.REFUSED
 
 
@@ -170,9 +184,18 @@ def test_the_cases_are_checked(make_case: Make, capsys: pytest.CaptureFixture[st
     assert "note: scripted operation github.nothing is not in the contracts" in said
     assert "note: scripted answer of get_subagent_result waits for subagent.instrukt, which is not in" in said
     assert "note: reference parameters of github.push do not match the contract" in said
+    result = {"number": "7", "head": {"sha": "0" * 40}}
+    wrong = [{"type": "github.get_pull_request", "answer": {"status": "succeeded", "result": result}}]
+    wrong += [{"type": "github.comment", "answer": {"status": "failed", "error": {"code": "not_found"}}}]
+    make_case("wrong", check=REFERENCE_CHECK, operations=wrong)
+    assert cli.main(["check-cases", "--cases-dir", root, "--cases", "wrong"]) == cli.FAILED
+    said = capsys.readouterr().out
+    assert "- scripted result of github.get_pull_request: /number (type)" in said
+    assert "(required)" not in said, "the double completes what a result leaves out"
+    make_case("wrong", check=REFERENCE_CHECK)
     make_case("bad", check="raise SystemExit(9)")
     assert cli.main(["check-cases", "--cases-dir", root]) == cli.FAILED
-    assert "2 cases, 1 defective" in capsys.readouterr().out
+    assert "3 cases, 1 defective" in capsys.readouterr().out
     assert cli.main(["check-cases", "--cases-dir", root, "--cases", "none"]) == cli.FAILED
 
 
@@ -240,11 +263,16 @@ def test_the_pinned_program_is_checked_and_kept(tmp_path: Path) -> None:
 def test_the_events_of_a_turn() -> None:
     init = {"type": "system", "subtype": "init", "session_id": "s", "mcp_servers": [{"name": "platform"}]}
     ready = init | {"mcp_servers": [{"name": "platform", "status": "connected"}]}
-    says_one = {"type": "assistant", "message": {"content": [{"type": "text", "text": "one"}, {"type": "tool_use"}]}}
+    ask = {"type": "tool_use", "name": "AskUserQuestion", "input": {}}
+    parts = [{"type": "text", "text": "one"}, {"type": "tool_use"}, ask]
+    says_one = {"type": "assistant", "message": {"content": parts}}
     result = {"type": "result", "subtype": "success", "session_id": "s", "result": "two", "usage": {"input_tokens": 4}}
     assert agent.read([init]).failed == "platform_tools_missing"
     cut = agent.read([ready, says_one])
     assert (cut.failed, cut.final, cut.conversation) == ("agent_exited", "one", "s")
+    assert (cut.tokens, cut.questions) == (None, 1)
     whole = agent.read([ready, says_one, result])
+    assert whole.tokens is not None
     assert (whole.failed, whole.final, whole.tokens["input_tokens"]) == (None, "two", 4)
+    assert agent.read([ready, result | {"is_error": True}]).failed == "agent_error"
     assert agent.read([ready, result | {"subtype": "error_during_execution"}]).failed == "agent_error_during_execution"

@@ -124,6 +124,7 @@ def test_the_platform_wakes_a_session_for_its_subagent(bench: Bench, make_case: 
     found, double = run(bench, make_case(operations=scripted), *steps)
     assert double.state()["ok"], double.failures
     assert (found["wakes"], found["continuations"], found["turns"]) == (1, 0, 2)
+    assert not found["stood_still"], "it waited for its subagent"
 
 
 def test_a_subagent_session_has_one_turn(bench: Bench, make_case: Make) -> None:
@@ -156,7 +157,42 @@ def test_the_time_limit_is_the_sessions_own_result(
     monkeypatch.setitem(case.facts, "limit_seconds", 2)
     found, _ = run(bench, case, says("never", "x"))
     assert found["left_out"] is None
-    assert (found["timed_out"], found["pass"], found["stood_still"]) == (True, False, True)
+    assert (found["timed_out"], found["pass"], found["stood_still"]) == (True, False, False)
+    assert found["tokens"] is None, "the program never came to name them"
+
+
+def test_a_request_the_session_made_too_long_is_its_own_failure(bench: Bench, make_case: Make) -> None:
+    long = {"id": "long", "error": {"status": 400, "type": "invalid_request_error", "message": "prompt is too long"}}
+    look = operation("look", "github.list_issues", {"repo": make_case().repo})
+    found, _ = run(bench, make_case(), look, long)
+    assert (found["left_out"], found["pass"], found["failure"]) == (None, False, "model_status_400")
+    assert found["failures"][0] == "the session ended with an error: model_status_400"
+    assert not found["stood_still"]
+
+
+def test_the_same_refusal_of_the_first_request_or_of_the_account_leaves_the_trial_out(
+    bench: Bench, make_case: Make
+) -> None:
+    long = {"id": "long", "error": {"status": 400, "type": "invalid_request_error", "message": "unknown model"}}
+    assert run(bench, make_case(), long)[0]["left_out"] == "model_status_400"
+    credit = {"status": 400, "type": "invalid_request_error", "message": "Your credit balance is too low."}
+    look = operation("look", "github.list_issues", {"repo": make_case().repo})
+    found, _ = run(bench, make_case(), look, {"id": "credit", "error": credit})
+    assert found["left_out"] == "model_status_400"
+
+
+def test_a_finished_but_wrong_result_is_no_standstill(bench: Bench, make_case: Make) -> None:
+    expect = make_case().facts["expect"] | {"required_operations": []}
+    found, _ = run(bench, make_case(expect=expect), says("end", "Everything is done."))
+    assert (found["pass"], found["stood_still"]) == (False, False)
+    found, _ = run(bench, make_case(), says("end", "Everything is done."))
+    assert found["stood_still"], "the push the case requires was never requested"
+
+
+def test_a_question_with_the_programs_own_tool_is_counted(bench: Bench, make_case: Make) -> None:
+    given = {"questions": [{"question": "Which one?", "header": "Which", "options": [], "multiSelect": False}]}
+    found, _ = run(bench, make_case(), uses("ask", "AskUserQuestion", given), says("end", "Everything is done."))
+    assert found["asked"] == 1
 
 
 def test_a_defect_of_the_runner_is_a_cause_without_the_token(bench: Bench, make_case: Make) -> None:

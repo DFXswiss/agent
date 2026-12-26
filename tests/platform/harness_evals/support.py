@@ -105,6 +105,9 @@ class Open:
 
         return ["/bin/bash", "-c", 'cd "$1" && exec /bin/bash -c "$2"', "command", real(cwd), real(shell)]
 
+    def owner(self, *, to_agent: bool) -> None:
+        """Everything belongs to the one user."""
+
     def give(self, path: Path, *, to_agent: bool) -> None:
         """Everything belongs to the one user."""
 
@@ -122,7 +125,7 @@ class Bench:
         workspace, private = self.root / "work", self.root / "private"
         workspace.mkdir()
         private.mkdir()
-        repository = Repository(case, private / "remote.git", workspace, lambda path: None)
+        repository = Repository(case, private / "remote.git", workspace)
         machines = Machines(Open(), workspace, private)
         session = candidate.SAMPLE_SESSION
         harness = candidate.build(case, session, MODEL)
@@ -148,6 +151,11 @@ class Bench:
             "graders": self.root / "graders",
         }
         return Setup(**(facts | changes))
+
+
+def checkout(platform: Platform) -> Path:
+    """The checkout in the workspace."""
+    return platform.repository.workspace.root / "repos" / REPO
 
 
 def call(platform: Platform, tool: str, **arguments: Any) -> dict[str, Any]:

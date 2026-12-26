@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import random
 from collections.abc import Sequence
+from itertools import accumulate
 from typing import NamedTuple
 
 Z95 = 1.959963984540054
@@ -12,6 +13,13 @@ Z95 = 1.959963984540054
 DRAWS = 10_000
 SEED = 20261226
 """Fixed, so the same trials always give the same interval."""
+MIN_CASES = 10
+"""Fewer cases than this give no interval and no verdict: drawn again, a handful shows no more than itself."""
+MIN_TRIALS = 3
+"""Fewer counted trials of a case than this do not tell its rate from chance, so it does not enter a difference."""
+NONE_SHOWN = "no difference shown"
+Rate = tuple[int, int]
+"""`(passed, counted)`."""
 
 
 class Interval(NamedTuple):
@@ -34,21 +42,39 @@ def mean(values: Sequence[float]) -> float:
     return math.fsum(values) / len(values)
 
 
-def bootstrap(values: Sequence[float], seed: int = SEED, draws: int = DRAWS) -> Interval:
-    """The percentile interval (95 %) of the mean of `values`, one value per case: the cases are drawn again with
-    replacement, because it is the choice of the cases that the figure must hold beyond."""
-    if not values:
+def _again(rate: Rate) -> list[tuple[float, float]]:
+    """Every rate a case can show when its trials are drawn again with replacement, each with its probability."""
+    passed, total = rate
+    share = passed / total
+    return [
+        (number / total, math.comb(total, number) * share**number * (1 - share) ** (total - number))
+        for number in range(total + 1)
+    ]
+
+
+def bootstrap(cases: Sequence[tuple[Rate, ...]], seed: int = SEED, draws: int = DRAWS) -> Interval:
+    """The percentile interval (95 %) of the mean over `cases`, each its rate, or its rate and the one that is taken
+    away from it. The cases are drawn again with replacement, because the figure must hold beyond their choice, and in
+    each drawn case its trials, because a case gives another rate the next time. Drawing a case and then its trials is
+    one draw from the mixture of what every case can show."""
+    if not cases:
         raise ValueError("no case to draw from")
-    source = random.Random(seed)
-    means = sorted(mean(source.choices(values, k=len(values))) for _ in range(draws))
+    values, weights = [], []
+    for rate, *other in cases:
+        for value, weight in _again(rate):
+            for less, share in _again(other[0]) if other else [(0.0, 1.0)]:
+                values.append(value - less)
+                weights.append(weight * share)
+    bounds, source = list(accumulate(weights)), random.Random(seed)
+    means = sorted(mean(source.choices(values, cum_weights=bounds, k=len(cases))) for _ in range(draws))
     return Interval(means[math.floor(0.025 * (draws - 1))], means[math.ceil(0.975 * (draws - 1))])
 
 
 def verdict(difference: Interval) -> str:
-    """`worse`, `better` or `no difference shown`, decided by the interval of the difference to the baseline alone."""
+    """`worse`, `better` or `NONE_SHOWN`, decided by the interval of the difference to the baseline alone."""
     if difference.high < 0:
         return "worse"
-    return "better" if difference.low > 0 else "no difference shown"
+    return "better" if difference.low > 0 else NONE_SHOWN
 
 
 def kappa(pairs: Sequence[tuple[str, str]]) -> float | None:

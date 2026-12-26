@@ -4,29 +4,36 @@ Run as `python3 -I gateway.py <fd>`: the listening socket is inherited as `<fd>`
 holds `{url, token, kind, key}`, so the token is in no command line and no environment. Only a request that carries the
 dummy key `key` is forwarded, and only to the paths of `PATHS`; the credential headers are replaced by the real ones.
 Each request is reported as one JSON line `{path, model, status}` on standard output - never a header or a body - and
-the token is taken out of every line of an answer. The process ends when its standard input is closed.
+the token is taken out of every line of an answer. An answer the model API broke off is reported once more, with status
+502, and a refusal that names the account's credit or limits with `account`. The process ends when its standard input is
+closed.
 
 `Gateway` starts and ends the process for the runner. Python standard library only, except for the runner's side.
 """
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import os
 import re
 import socket
+import stat
 import subprocess
 import sys
 import threading
 from collections.abc import Mapping
+from contextlib import closing
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import urlsplit
 
 URL_ENV = "HARNESS_EVAL_MODEL_URL"
+TOKEN_FILE_ENV = "HARNESS_EVAL_MODEL_TOKEN_FILE"
 TOKEN_ENV = "HARNESS_EVAL_MODEL_TOKEN"
+"""Refused: the environment of a process stays readable in `/proc` for as long as it or its parent runs."""
 KIND_ENV = "HARNESS_EVAL_MODEL_KIND"
 KINDS = ("api_key", "bearer")
 PATHS = ("/v1/messages", "/v1/messages/count_tokens")
@@ -39,6 +46,16 @@ KEPT = ("content-type", "request-id", "retry-after", "x-should-retry")
 TIMEOUT_S = 600.0
 MAX_BODY = 64 * 1024 * 1024
 HIDDEN = b"[hidden]"
+MAX_ERROR = 1024 * 1024
+MESSAGES = PATHS[0]
+OK = 200
+BROKEN = 502
+OWN = (400, 413)
+"""A refusal of the request itself, for example of a conversation that grew too long."""
+ACCOUNT_RE = re.compile(rb"credit|billing|quota|usage limit", re.IGNORECASE)
+"""A refusal with status 400 that is about the account and not about the request."""
+ERROR_RE = re.compile(rb"event:\s*error\b")
+STOP_RE = re.compile(rb"event:\s*message_stop\b")
 MODEL_RE = re.compile(r"[A-Za-z0-9._:/@+-]{1,200}")
 
 
@@ -65,21 +82,41 @@ class AccessMissing(ValueError):
 
 def access_from(env: Mapping[str, str]) -> Access:
     problems = [f"{name} is not set ({what})" for name, what in _NEEDED.items() if not env.get(name, "").strip()]
-    url, token, kind = (env.get(name, "").strip() for name in (URL_ENV, TOKEN_ENV, KIND_ENV))
+    url, file, kind = (env.get(name, "").strip() for name in (URL_ENV, TOKEN_FILE_ENV, KIND_ENV))
+    if env.get(TOKEN_ENV):
+        problems.append(f"{TOKEN_ENV} is set: hand the token over in a file and name that file in {TOKEN_FILE_ENV}")
+    token = _token_in(file, problems) if file else ""
     if kind and kind not in KINDS:
         problems.append(f"{KIND_ENV} is none of {', '.join(KINDS)}")
     if url and (urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).hostname):
         problems.append(f"{URL_ENV} is no http(s) address")
     if any(char.isspace() for char in token):
-        problems.append(f"{TOKEN_ENV} holds white space")
+        problems.append(f"the file of {TOKEN_FILE_ENV} holds more than one word")
     if problems:
         raise AccessMissing("no model access: " + "; ".join(problems))
     return Access(url.rstrip("/"), token, kind)
 
 
+def _token_in(file: str, problems: list[str]) -> str:
+    """The token in `file`, which only its user or root may read; what is wrong with it goes to `problems`."""
+    try:
+        with open(file, encoding="utf-8") as source:
+            found = os.fstat(source.fileno())
+            if not stat.S_ISREG(found.st_mode) or found.st_mode & 0o077 or found.st_uid not in (0, os.geteuid()):
+                problems.append(f"the file of {TOKEN_FILE_ENV} is readable for others: give it the mode 0600")
+                return ""
+            token = source.read(MAX_ERROR).strip()
+    except (OSError, ValueError) as error:
+        problems.append(f"the file of {TOKEN_FILE_ENV} cannot be read ({type(error).__name__})")
+        return ""
+    if not token:
+        problems.append(f"the file of {TOKEN_FILE_ENV} is empty")
+    return token
+
+
 _NEEDED = {
     URL_ENV: "the address of the model API, without /v1",
-    TOKEN_ENV: "its API key or bearer token",
+    TOKEN_FILE_ENV: "a file with its API key or bearer token",
     KIND_ENV: f"what the token is: {' or '.join(KINDS)}",
 }
 
@@ -110,6 +147,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path not in PATHS:
             self._refuse(404, "This gateway forwards model requests only.")
         elif size > MAX_BODY:
+            self._report(b"", 413)
             self._refuse(413, "The request is too large.")
         else:
             self._forward(body)
@@ -135,10 +173,20 @@ class Handler(BaseHTTPRequestHandler):
             answer = connection.getresponse()
         except (OSError, http.client.HTTPException) as error:
             connection.close()
-            self._report(body, 502)
-            self._refuse(502, f"The model API did not answer ({type(error).__name__}).")
+            self._report(body, BROKEN)
+            self._refuse(BROKEN, f"The model API did not answer ({type(error).__name__}).")
             return
-        self._report(body, answer.status)
+        with closing(connection):
+            self._answer(body, answer)
+
+    def _answer(self, body: bytes, answer: http.client.HTTPResponse) -> None:
+        said = b""
+        if answer.status == OK:
+            self._report(body, OK)
+        else:
+            with contextlib.suppress(OSError, http.client.HTTPException):
+                said = answer.read(MAX_ERROR)
+            self._report(body, answer.status, account=ACCOUNT_RE.search(said) is not None)
         self.send_response(answer.status)
         for name in KEPT:
             if value := answer.getheader(name):
@@ -146,25 +194,42 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("connection", "close")
         self.end_headers()
         self.close_connection = True
-        try:
-            # by line: an answer is a stream of events or one JSON line, and the token holds no line break
-            while line := answer.readline():
-                self.wfile.write(line.replace(self.access.token.encode(), HIDDEN))
-                self.wfile.flush()
-        except (OSError, http.client.HTTPException):
-            # the connection is cut on both sides; the agent program sees an incomplete answer and asks again
-            self.close_connection = True
-        finally:
-            connection.close()
+        # a cut answer ends the connection on both sides: the agent program sees that it is incomplete and asks again
+        with contextlib.suppress(OSError):
+            if answer.status != OK:
+                self._pass(said)
+            elif self._stream(body, answer):
+                self._report(body, BROKEN)
 
-    def _report(self, body: bytes, status: int) -> None:
+    def _pass(self, data: bytes) -> None:
+        self.wfile.write(data.replace(self.access.token.encode(), HIDDEN))
+        self.wfile.flush()
+
+    def _stream(self, body: bytes, answer: http.client.HTTPResponse) -> bool:
+        """Pass a granted answer on; True when the model API broke it off without saying so."""
+        ended = not (answer.getheader("content-type") or "").startswith("text/event-stream")
+        while True:
+            # by line: an answer is a stream of events or one JSON line, and the token holds no line break
+            try:
+                line = answer.readline()
+            except (OSError, http.client.HTTPException):
+                return True
+            if not line:
+                return not ended or bool(answer.length)
+            if ERROR_RE.match(line):
+                self._report(body, BROKEN)
+                ended = True
+            ended = ended or STOP_RE.match(line) is not None
+            self._pass(line)
+
+    def _report(self, body: bytes, status: int, *, account: bool = False) -> None:
         try:
             model = json.loads(body).get("model")
         except (ValueError, AttributeError):
             model = None
         named = model if isinstance(model, str) and MODEL_RE.fullmatch(model) else None
-        line = json.dumps({"path": self.path.partition("?")[0], "model": named, "status": status})
-        sys.stdout.write(line + "\n")
+        found = {"path": self.path.partition("?")[0], "model": named, "status": status}
+        sys.stdout.write(json.dumps(found | ({"account": True} if account else {})) + "\n")
         sys.stdout.flush()
 
 
@@ -232,9 +297,16 @@ class Gateway:
         return f"http://127.0.0.1:{self.port}"
 
     def refused(self) -> int | None:
-        """The status of the newest request when the model API refused it, else None."""
-        last = self.requests[-1]["status"] if self.requests else 200
-        return None if last == 200 else int(last)
+        """The status of the newest request for an answer when the model API refused it or broke off, else None."""
+        last = next((item["status"] for item in reversed(self.requests) if item["path"] == MESSAGES), OK)
+        return None if last == OK else int(last)
+
+    def refused_the_session(self) -> bool:
+        """The newest refusal is about the request the session made of its work: the model answered before, so neither
+        the access nor the way the program asks is the reason."""
+        asked = [item for item in self.requests if item["path"] == MESSAGES]
+        answered = any(item["status"] == OK for item in asked)
+        return answered and asked[-1]["status"] in OWN and not asked[-1].get("account")
 
     def close(self) -> None:
         assert self._process.stdin is not None

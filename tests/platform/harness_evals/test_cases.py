@@ -7,9 +7,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from harness_evals import candidate, grading
+from harness_evals import candidate, cli, grading
 from harness_evals.cases import Case, CaseError, load, load_all
 
+from agent_hub.earlystop import texts as hub_texts
 from agent_hub.profiles import model as hub_profiles
 from tests.platform.harness_evals.support import MODEL, REFERENCE_CHECK, REPO
 
@@ -87,6 +88,26 @@ def test_every_role_gets_its_harness(make_case: Make, role: str) -> None:
     assert found.withheld == tuple(withheld)
 
 
+def test_the_other_texts_have_a_version_of_their_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    before = candidate.texts()
+    assert candidate.texts() == before
+    monkeypatch.setitem(hub_texts.CAUSES, "question", "another word")
+    changed = candidate.texts()
+    assert changed != before
+    monkeypatch.setattr(candidate.modes, "harness_line", lambda names: "Modes.")
+    assert candidate.texts() not in (before, changed)
+
+
+def test_the_measure_has_a_version_of_its_own(tmp_path: Path) -> None:
+    (tmp_path / "checklib.py").write_text("x = 1\n", encoding="utf-8")
+    before = cli.measure(tmp_path)
+    (tmp_path / "validation.json").write_text("[]", encoding="utf-8")
+    assert cli.measure(tmp_path) == before, "the sample of the judge judges no session"
+    (tmp_path / "checklib.py").write_text("x = 2\n", encoding="utf-8")
+    after = cli.measure(tmp_path)
+    assert (after["graders"] != before["graders"], after["runner"]) == (True, before["runner"])
+
+
 def test_the_version_follows_what_a_session_reads(tmp_path: Path) -> None:
     rules = tmp_path / "RULES.md"
     text = candidate.RULES.read_text(encoding="utf-8")
@@ -138,6 +159,8 @@ def test_a_question_counts_when_the_case_does_not_need_it(make_case: Make) -> No
     ]
     operations = [{"type": kind, "params": params, "status": "succeeded"} for kind, params in kinds]
     assert grading.asked(case, operations) == 2
+    assert grading.permitted(case, operations)
+    assert not grading.permitted(case, operations[1:])
     assert grading.missing_operations(case, operations) == []
     assert grading.missing_operations(case, []) == ["github.push"]
 
