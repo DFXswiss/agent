@@ -221,7 +221,7 @@ describe('the issue types', () => {
       return { type: ownType(last(target), body) };
     });
     await mount(t, `/o/${t.org}/settings/issue-types`);
-    expect(await screen.findByTestId('workconfig.types.empty')).toHaveTextContent('Add one with "New type"');
+    expect(await screen.findByTestId('workconfig.types.empty')).toHaveTextContent('add one with "New type"');
     fireEvent.click(screen.getByTestId('workconfig.types.new'));
     const dialog = await screen.findByTestId('workconfig.type.dialog');
     expect(dialog).toHaveAccessibleName('New issue type');

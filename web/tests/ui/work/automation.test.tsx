@@ -1259,7 +1259,8 @@ describe('the page of a rule', () => {
     mount(t, rulePage(t));
     await ready('automation.rule.page');
     expect(screen.getByTestId('automation.rule.head')).toHaveTextContent('Busy work');
-    expect(screen.getByTestId('automation.rule.edit-later')).toHaveTextContent('with the agent tool');
+    // what only an admin does is not said to a member
+    expect(screen.queryByTestId('automation.rule.edit-later')).toBeNull();
     expect(screen.getByTestId('automation.runs.scope')).toHaveTextContent('a workgroup you read');
     expect(explained('automation.runs.info')).toContain('Every run is recorded');
     expect(screen.getByTestId('automation.rule.description')).toHaveTextContent('Line one');
@@ -1580,6 +1581,8 @@ describe('the page of a rule', () => {
       expect(within(menu).getByTestId('automation.rule.rename')).toBeInTheDocument();
       expect(within(menu).getByTestId('automation.rule.archive')).toBeInTheDocument();
       expect(screen.getByTestId('automation.rule.state')).toHaveAttribute('data-state', state);
+      // what the page does not offer is said with the tool that does it
+      expect(screen.getByTestId('automation.rule.edit-later')).toHaveTextContent('with the agent tool');
       expect(t.client.calls.filter((call) => call.method === 'PUT')).toHaveLength(0);
       cleanup();
     }
