@@ -88,6 +88,7 @@ class GitHub:
     async def rest(self, path: str, params: Any = None, *, keep: bool = True) -> RestAnswer:
         self.asked += 1
         path = path.replace(f"/repos/{STORED}", f"/repos/{REPO}", 1)
+        print("ASKED", path, params)
         key = (path, str(sorted((params or {}).items())))
         try:
             try:

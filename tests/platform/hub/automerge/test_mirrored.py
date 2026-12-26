@@ -9,27 +9,27 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from agent_hub.automerge import heldchecks, hubfacts, mirrored
+from agent_hub.automerge import hubfacts, mirrored, standing
 from agent_hub.automerge.store import PROTECTED_PATHS
 from agent_hub.deliveryledger import ledger
 from agent_hub.ghmirror import ci
 from agent_hub.pulls.github_app import KeptAnswers
 from tests.platform.hub.automerge import test_hubfacts_device_parity as parity
 from tests.platform.hub.automerge.test_hubfacts_requests import (
+    BASE,
     HEAD,
     NUMBER,
+    OWNER,
     PULL,
     REPO,
     STORED,
-    WORKFLOW,
     Desk,
     GitHub,
     stored,
@@ -43,10 +43,10 @@ __all__ = ["stored"]
 
 HOOK = "app:1"
 MERGE = parity.MERGE
+OTHER_FLOW = ".github/workflows/other.yml"
 AUTHOR = {"id": 3, "login": "dev-one", "type": "User"}
 PERSON = {"id": 5, "login": "person", "type": "User"}
 APP = {"id": 9, "login": "dfx-agent[bot]", "type": "Bot"}
-ISSUE = f"/repos/{STORED}/issues/{NUMBER}"
 
 
 def at(minute: int) -> str:
@@ -222,7 +222,13 @@ STATES = {
         runs=[checks.run(1, "in_progress", 2)], flows=[checks.workflow_run(1, "in_progress", 2, suite=500)]
     ),
     "failed": State(runs=[failed(), checks.run(2, "completed", 4, conclusion="success", name="test")]),
-    "two-suites": State(runs=[failed(), checks.run(2, "completed", 4, conclusion="success", suite=501)]),
+    "two-suites": State(
+        runs=[failed(), checks.run(2, "completed", 4, conclusion="success", suite=501)],
+        flows=[
+            checks.workflow_run(1, "completed", 4, conclusion="success", suite=500),
+            checks.workflow_run(1, "completed", 4, conclusion="success", suite=501, run_id=901, path=OTHER_FLOW),
+        ],
+    ),
     "statuses": State(statuses=[checks.status(1, "pending", 1), checks.status(2, "success", 2, context="other")]),
     "migrations": State(statuses=[checks.status(1, "failure", 1, context="agent/migrations")]),
     "no-checks": State(runs=[], flows=[]),
@@ -244,3 +250,280 @@ def test_the_same_rows_give_the_same_facts_as_github_s_answers(
     assert not [path for path in counted if path.endswith(own)]
     assert counted.count(PULL) == 1
     assert requests < 20
+
+
+# --------------------------------------------------------------------------------------------- what proves the mirror
+
+
+def gap(scene: Scene, event: str) -> None:
+    scene.execute(
+        "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at)"
+        " VALUES (%s, 'lost-1', %s, 500, 'failed', now(), now())",
+        HOOK,
+        event,
+    )
+    scene.execute("UPDATE hub.gh_hook_health SET open_failed = 1 WHERE hook = %s", HOOK)
+
+
+UNPROVEN: dict[str, Callable[[Scene], object]] = {
+    "reader-failed": lambda scene: scene.execute(
+        "UPDATE hub.core_repo SET read_error = 'forbidden' WHERE id = %s", str(scene.stored.repo)
+    ),
+    "not-reconciled": lambda scene: scene.stored.reconciled(
+        scene.clock() - timedelta(seconds=mirrored.RECONCILED_S + 1)
+    ),
+    "closed": lambda scene: scene.reader(state="closed"),
+    "another-head": lambda scene: scene.reader(head_sha="e" * 40),
+    "another-base": lambda scene: scene.reader(base="main"),
+    "another-draft": lambda scene: scene.reader(draft=True),
+    "a-later-change": lambda scene: scene.reader(updated_at=scene.clock() + timedelta(hours=1)),
+    "a-rebuild": lambda scene: scene.execute(
+        "UPDATE hub.gh_position SET rebuild_requested_at = now() WHERE name = 'projector'"
+    ),
+    "a-lost-delivery": lambda scene: gap(scene, "check_run"),
+    "not-compared": lambda scene: scene.execute("UPDATE hub.gh_hook_health SET compared_at = NULL"),
+}
+
+
+@pytest.mark.parametrize("name", UNPROVEN)
+def test_without_a_proof_the_build_asks_github(stored: Desk, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    scene = Scene(stored, monkeypatch, State())
+    assert scene.held().sha == HEAD
+    UNPROVEN[name](scene)
+    assert scene.load() is None
+
+
+def test_a_hub_that_compares_no_webhook_or_misses_one_proves_nothing(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = Scene(stored, monkeypatch, State())
+    assert scene.load(hooks=()) is None
+    assert scene.load(hooks=(HOOK, "app:2")) is None
+    gap(scene, "deployment")  # of no fact of a merge
+    assert isinstance(scene.load(), mirrored.Mirrored)
+
+
+def test_an_open_reason_of_the_pull_request_proves_nothing(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    scene = Scene(stored, monkeypatch, State())
+    # two deliveries of one second that contradict each other: the mirror cannot say which one holds
+    item = scene.state.item()
+    for draft in (True, False):
+        told = {**item, "draft": draft, "updated_at": at(6)}
+        stored.deliver(("pull_request", {"action": "edited", "number": NUMBER, "pull_request": told, "sender": AUTHOR}))
+    opened = scene.stored.desk.rows("SELECT cause FROM hub.gh_sync_reason WHERE closed_at IS NULL")
+    assert opened
+    assert scene.load() is None
+
+
+def test_each_list_needs_its_own_proof(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    scene = Scene(stored, monkeypatch, STATES["reviewed"])
+    whole = scene.held()
+    assert whole.comments is not None
+    assert whole.head is not None
+    assert whole.reviews is not None
+    assert whole.timeline
+    scene.reader(comments=3)  # GitHub counts one more than was delivered
+    found = scene.held()
+    assert found.comments is None
+    assert found.reviews is not None
+    assert found.answer(f"/repos/{STORED}/issues/{NUMBER}/comments", ()) is None
+    scene.reader(comments=2, ci="failure")
+    assert scene.held().head is None
+    assert scene.held().answer(f"/repos/{STORED}/commits/{HEAD}/check-runs", ()) is None
+
+
+def test_a_pull_request_opened_before_the_webhook_keeps_what_the_reader_counts(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = Scene(stored, monkeypatch, STATES["reviewed"], opened=False)
+    found = scene.held()
+    assert (found.reviews, found.timeline) == (None, False)
+    assert found.comments is not None
+    assert found.comments.total == 2
+    assert found.answer(f"/repos/{STORED}/issues/{NUMBER}/timeline", ()) is None
+    assert found.answer(f"/repos/{STORED}/pulls/{NUMBER}/reviews", ()) is None
+    assert found.answer(f"/repos/{STORED}/commits/{MERGE}/check-runs", (), MERGE) is None
+    scene.reader(comments=1)
+    assert scene.held().comments is None
+
+
+def test_only_the_reads_of_the_pull_request_are_answered(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    found = Scene(stored, monkeypatch, State()).held()
+    runs = f"/repos/{STORED}/commits/{MERGE}/check-runs"
+    assert found.answer(runs, (), MERGE) == []
+    for path, query, merge in (
+        ("/repos/dfxswiss/other/issues/7/comments", (), None),
+        (f"/repos/{STORED}/issues/8/comments", (), None),
+        (f"/repos/{STORED}/issues/{NUMBER}/comments", (("since", "x"),), None),
+        (runs, (), None),
+        (runs, (), "e" * 40),
+    ):
+        assert found.answer(path, query, merge) is None
+
+
+def test_a_merge_commit_the_mirror_is_unsure_of_is_asked_at_github(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a run of GitHub Actions whose workflow run is not held
+    unknown = failed("integration", 9, sha=MERGE, suite=777, app=(15368, ci.ACTIONS_SLUG))
+    found = Scene(stored, monkeypatch, State(merged=[unknown])).held()
+    assert found.merge_of(MERGE) is None
+
+
+def test_a_list_is_read_in_pages_and_never_past_a_change_or_the_bound(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    comments = [{**HUMAN, "id": 70 + number} for number in range(3)]
+    scene = Scene(stored, monkeypatch, State(comments=comments))
+    monkeypatch.setattr(mirrored.sessionread, "PAGE", 1)
+    path = f"/repos/{STORED}/issues/{NUMBER}/comments"
+    first = scene.held()
+    assert [item["id"] for item in first.answer(path, ())] == [70, 71, 72]
+    late = scene.held()
+    monkeypatch.setattr(mirrored, "PAGES_MAX", 2)
+    assert scene.held().answer(path, ()) is None
+    issue = {"number": NUMBER, "state": "open", "pull_request": {"url": "https://example.invalid"}}
+    more = {"action": "created", "issue": issue, "comment": {**HUMAN, "id": 90}}
+    stored.deliver(("issue_comment", more))
+    assert late.answer(path, ()) is None
+    assert len(first.answer(path, ())) == 3  # read once for the build
+
+
+def test_too_many_draft_events_are_github_s_to_tell(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    scene = Scene(stored, monkeypatch, STATES["released"])
+    path = f"/repos/{STORED}/issues/{NUMBER}/timeline"
+    assert [item["event"] for item in scene.held().answer(path, ())] == ["convert_to_draft", "ready_for_review"]
+    monkeypatch.setattr(mirrored, "DRAFTS_MAX", 1)
+    assert scene.held().answer(path, ()) is None
+
+
+def test_the_digest_follows_what_a_rule_reads(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    runs = [checks.run(1, "queued", 2)]
+    scene = Scene(stored, monkeypatch, State(runs=runs, flows=[checks.workflow_run(1, "requested", 2, suite=500)]))
+    first = scene.held().digest
+    assert scene.held().digest == first
+    stored.deliver(("check_run", checks.run(1, "in_progress", 3)))
+    assert scene.held().digest == first  # no rule tells a queued run from a running one
+    stored.deliver(("check_run", checks.run(1, "completed", 4, conclusion="success")))
+    scene.reader(ci="success", ci_counts=json.dumps({"success": 1}))
+    assert scene.held().digest != first
+
+
+# --------------------------------------------------------------------------------------------- the build around it
+
+
+def waiting(scene: Scene) -> int:
+    """A delivery of the repository that is stored and not projected; its number."""
+    with scene.stored.desk.hub.pool.connection() as connection, connection.transaction():
+        return checks.stored(connection, Sent("push", {"ref": "refs/heads/x", **OWNER}), scene.clock())
+
+
+def mirror_of(scene: Scene) -> Any:
+    pull = SimpleNamespace(repo_id=scene.stored.repo, number=NUMBER)
+    job = hubfacts._Job(pull, scene.stored.desk.org, False, (), scene.clock())  # type: ignore[arg-type]
+    return asyncio.run(hubfacts._mirror(scene.stored.context, job)).held
+
+
+def test_a_build_waits_for_the_projector_and_then_asks_github(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    scene = Scene(stored, monkeypatch, State())
+    seq = waiting(scene)
+    assert scene.load() == mirrored.Projecting(seq)
+    monkeypatch.setattr(hubfacts, "PROJECTED_S", 0.1)
+    assert mirror_of(scene) is None
+    monkeypatch.setattr(hubfacts, "PROJECTED_S", 60.0)
+    slept: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        stored.deliver()
+
+    monkeypatch.setattr(hubfacts.asyncio, "sleep", sleep)
+    assert isinstance(mirror_of(scene), mirrored.Mirrored)
+    assert slept == [hubfacts.PROJECTED_POLL_S]
+
+
+def test_a_build_asks_github_without_the_mirror_or_the_ledger(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    scene = Scene(stored, monkeypatch, State())
+    assert isinstance(mirror_of(scene), mirrored.Mirrored)
+    monkeypatch.setattr(ledger, "current_hooks", lambda _config: frozenset())
+    assert mirror_of(scene) is None
+    stored.context.config.features = None
+    assert mirror_of(scene) is None
+
+
+def test_a_head_that_moved_during_the_build_is_asked_at_github(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    scene = Scene(stored, monkeypatch, State())
+    held, github = scene.held(), GitHub(scene.state.world())
+    read = hubfacts.AppRead(github, scene.clock, settled=KeptAnswers())  # type: ignore[arg-type]
+    path = f"/repos/{STORED}/pulls/{NUMBER}"
+
+    async def asks() -> list[int]:
+        found = []
+        await read.fresh(path)  # nothing known yet
+        found.append(github.asked)
+        await read.get(path)
+        found.append(github.asked)
+        await read.fresh(path)
+        found.append(github.asked)
+        scene.reader(head_sha="e" * 40)
+        await read.fresh(path)
+        return [*found, github.asked]
+
+    token = hubfacts.HELD.set(held)
+    try:
+        assert asyncio.run(asks()) == [1, 2, 2, 3]
+    finally:
+        hubfacts.HELD.reset(token)
+
+
+def test_the_push_of_a_head_is_asked_until_github_names_it_and_then_never_again(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = Scene(stored, monkeypatch, State())
+    path = f"/repos/{STORED}/activity"
+    github, cache = GitHub(scene.state.world()), KeptAnswers()
+    github.world.answers[f"/repos/{REPO}/activity"] = [{"after": "e" * 40, "timestamp": at(1)}, "odd"]
+
+    def pushed(held: mirrored.Mirrored) -> tuple[Any, int]:
+        read = hubfacts.AppRead(github, scene.clock, settled=cache)  # type: ignore[arg-type]
+        token = hubfacts.HELD.set(held)
+        try:
+            return asyncio.run(read.get(path, {"ref": "feature-x"})), github.asked
+        finally:
+            hubfacts.HELD.reset(token)
+
+    held = scene.held()
+    assert (pushed(held)[1], pushed(held)[1]) == (1, 2)
+    named = {"after": HEAD, "timestamp": at(2), "actor": {"login": "dev-one"}}
+    github.world.answers[f"/repos/{REPO}/activity"] = [named]
+    assert pushed(held) == ([named], 3)
+    assert pushed(held) == ([{"after": HEAD, "timestamp": at(2)}], 3)
+    # the head left the branch and came back: a push of its own
+    assert pushed(replace(held, since=held.since + 1))[1] == 4
+
+
+# ------------------------------------------------------------------------------------------------- the requests
+
+MEASURED = {"before": {"first": (26, 25), "again": (17, 0)}, "after": {"first": (14, 14), "again": (4, 0)}}
+"""All requests of a build and the counted ones of them, with GitHub's lists and with the mirror."""
+
+
+def test_the_requests_of_a_build(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    scene = Scene(stored, monkeypatch, STATES["reviewed"])
+    found: dict[str, dict[str, tuple[int, int]]] = {}
+    for way in ("before", "after"):
+        hubfacts.reset()
+        github = GitHub(scene.state.world())
+        found[way] = {}
+        for step in ("first", "settled", "again"):
+            token = hubfacts.HELD.set(scene.held() if way == "after" else None)
+            tips = hubfacts.TIPS.set({"develop": BASE, "main": BASE})
+            before = github.asked
+            app: Any = github
+            read = hubfacts.AppRead(app, scene.clock, settled=hubfacts.SETTLED, stands=standing.STANDING)
+            asyncio.run(hubfacts.build(read, STORED, NUMBER, protected=PROTECTED_PATHS, now=scene.clock()))
+            hubfacts.HELD.reset(token)
+            hubfacts.TIPS.reset(tips)
+            found[way][step] = (github.asked - before, len(github.spent()))
+        del found[way]["settled"]
+    assert found == MEASURED
