@@ -101,10 +101,26 @@ def _body_id(text: str, pointer: str) -> UUID:
         raise HubError("request_invalid", detail={"pointers": [pointer]}) from None
 
 
+def _count(text: str | None, default: int, minimum: int, maximum: int) -> int:
+    """A count of a query (`agent_hub.events.routes.parse_count`), with its length bounded first: a text longer than the
+    largest number it may name is `400 request_invalid` like any other number out of bounds, before the conversion,
+    which does not convert a text of thousands of digits."""
+    if text is not None and len(text) > len(str(maximum)):
+        raise HubError("request_invalid")
+    return parse_count(text, default, minimum, maximum)
+
+
 def _archived(text: str | None) -> bool:
     """The query parameter `archived`: absent or `true` (`400 request_invalid` otherwise)."""
     if text not in (None, "true"):
         raise HubError("request_invalid", detail={"pointers": ["/archived"]})
+    return text is not None
+
+
+def _every(text: str | None, workflow: str | None) -> bool:
+    """The query parameter `all`: absent or `true`, and not beside `workflow` (`400 request_invalid` otherwise)."""
+    if text not in (None, "true") or (text is not None and workflow is not None):
+        raise HubError("request_invalid", detail={"pointers": ["/all"]})
     return text is not None
 
 
@@ -224,12 +240,20 @@ async def unarchive_workflow(
     feature=WORK_MANAGEMENT,
 )
 async def list_resolutions(
-    context: Context, principal: CurrentPrincipal, org: str, *, archived: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    archived: str | None = None,
+    after: str | None = None,
+    limit: str | None = None,
 ) -> dict[str, Any]:
-    shown = _archived(archived)
-    return await asyncio.to_thread(
-        _read, context, store.list_resolutions, _user(principal), path_id(org), archived=shown
-    )
+    options = {
+        "archived": _archived(archived),
+        "after": None if after is None else _body_id(after, "/after"),
+        "limit": _count(limit, store.STORED_RESOLUTIONS, 1, store.STORED_RESOLUTIONS),
+    }
+    return await asyncio.to_thread(_read, context, store.list_resolutions, _user(principal), path_id(org), **options)
 
 
 @router.put("/v1/orgs/{org}/resolutions/{resolution}", auth="browser", right="org:admin", feature=WORK_MANAGEMENT)
@@ -284,11 +308,13 @@ async def list_topics(
     workflow: str | None = None,
     before: str | None = None,
     limit: str | None = None,
+    all: str | None = None,
 ) -> dict[str, Any]:
     options = {
+        "every": _every(all, workflow),
         "workflow": None if workflow is None else _body_id(workflow, "/workflow"),
         "before": None if before is None else _body_id(before, "/before"),
-        "limit": parse_count(limit, store.TOPICS_DEFAULT, 1, store.TOPICS_MAX),
+        "limit": _count(limit, store.TOPICS_DEFAULT, 1, store.TOPICS_MAX),
     }
     return await asyncio.to_thread(_read, context, store.list_topics, _user(principal), path_id(org), **options)
 

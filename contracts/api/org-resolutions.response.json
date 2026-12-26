@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-resolutions.response.json",
   "title": "GET /v1/orgs/{org}/resolutions response",
-  "description": "The live resolutions of the organization, with archived=true the archived ones as well, by position, then resolution_id; at most 100, the stored bound, so the answer is whole. The built-in resolution has no row.",
+  "description": "The live resolutions of the organization, with archived=true the archived ones as well, by position, then resolution_id; at most 100, the stored bound, so the answer is whole without limit. The built-in resolution has no row.",
   "type": "object",
   "properties": {
     "resolutions": {
@@ -12,6 +12,12 @@
       },
       "minItems": 0,
       "maxItems": 100
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100,
+      "description": "the resolutions of the whole list, whatever the page; absent from a hub before #2893"
     }
   },
   "required": [

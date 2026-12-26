@@ -16,6 +16,13 @@
     "limit": {
       "$ref": "../common.json#/$defs/q_limit_list",
       "description": "1-200, default 50"
+    },
+    "all": {
+      "type": "string",
+      "enum": [
+        "true"
+      ],
+      "description": "true: every topic of the organization, those with the built-in default workflow (workflow_id null) as well; not beside workflow"
     }
   },
   "additionalProperties": false

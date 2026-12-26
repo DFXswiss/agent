@@ -2273,7 +2273,8 @@ Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2)
   - Body / response: `{}` → `{workflow}`: a workflow a topic still uses is not archived (`409 conflict`, `detail.reason` `in_use`); a repetition changes nothing
 - Endpoint: `GET /v1/orgs/{org}/resolutions`
   - Right: org:member
-  - Body / response: `?archived=true` → `{resolutions:[{resolution_id, position, created_by, created_at, archived_at}]}` by position, then ID; at most 100, the stored bound.
+  - Body / response: `?archived=true&after=<resolution_id>&limit=` → `{resolutions:[{resolution_id, position, created_by, created_at, archived_at}], total}` by position, then ID; at most 100, the stored bound.
+    `limit` (1-100, absent: the whole list) and `after` page through it (`400 request_invalid` at `/after` for a resolution the list does not hold); `total` is the number of the whole list (#2893).
     The built-in resolution has no row
 - Endpoint: `PUT /v1/orgs/{org}/resolutions/{resolution}`
   - Right: org:admin
@@ -2284,7 +2285,8 @@ Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2)
 - Endpoint: `GET /v1/orgs/{org}/topics/work`
   - Right: org:member
   - Body / response: `?workflow=<id>&before=<topic_id>&limit=` (1-200, default 50) → `{topics:[topic_work], total}`: the topics that use an own workflow, newest first (`topic_id` descending), with `workflow` only those that use it; `total` is the hub's number of the topics the filter selects.
-    A topic the list does not name uses the built-in default workflow
+    A topic the list does not name uses the built-in default workflow.
+    With `all=true` (not beside `workflow`, `400 request_invalid` at `/all`) the list holds every topic of the organization, `workflow_id` null for the built-in default workflow, and `total` is counted up to 1001 (that many or more, #2893)
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/work`
   - Right: org:member
   - Body / response: → `{topic}`: `topic_work {topic_id, workflow_id|null, keys, move_state}`, what the hub holds about a topic (`404` for an unknown topic); `keys {started_by, started_at, adopted}|null` is the start of the topic's keys (§4.6.9, WM-03).
@@ -2571,8 +2573,9 @@ Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2)
 
 - Endpoint: `GET /v1/orgs/{org}/issue-types`
   - Right: org:member
-  - Body / response: `?archived=true` → `{built_in:[{issue_type, level, icon}], types:[issue_type_own], icons:[code], colors:[name]}`: the five built-in types, the live own types (with `archived` the archived ones as well) newest first, at most 100, the stored bound; `icons` and `colors` are the closed lists a type takes.
-    `issue_type_own {type_id, level, icon, color|null, created_by, created_at, archived_at|null}`
+  - Body / response: `?archived=true&before=<type_id>&limit=` → `{built_in:[{issue_type, level, icon}], types:[issue_type_own], total, icons:[code], colors:[name]}`: the five built-in types, the live own types (with `archived` the archived ones as well) newest first, at most 100, the stored bound; `icons` and `colors` are the closed lists a type takes.
+    `issue_type_own {type_id, level, icon, color|null, created_by, created_at, archived_at|null}`.
+    `limit` (1-100, absent: the whole list) and `before` page through the own types; `total` is the number of the own types of the whole list (#2893)
 - Endpoint: `PUT /v1/orgs/{org}/issue-types/{type_id}`
   - Right: org:admin
   - Body / response: `{level, icon, color?}` → `{type}`: a new own type under the client-chosen UUIDv7, or the new icon and colour of a stored one; its level never changes (`400` at `/level`); a code outside the closed lists is `400` at its pointer; beyond 50 live or 100 stored types `413 quota_exceeded`, scope `org`
@@ -2581,7 +2584,8 @@ Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2)
   - Body / response: `{}` → `{type}`: an archived type stays on its tasks and is offered no more; restoring needs room among the live types
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/types`
   - Right: org:member
-  - Body / response: → `{topic: {topic_id, listed, types:[{issue_type, type_id|null, hidden}], offered, hidden, version}}`: the types the topic offers in their order (`listed` false: no list, the five built-in types); `offered` and `hidden` are the hub's numbers; at most 105 entries (the query's LIMIT).
+  - Body / response: `?limit=` → `{topic: {topic_id, listed, types:[{issue_type, type_id|null, hidden}], offered, hidden, version}}`: the types the topic offers in their order (`listed` false: no list, the five built-in types); `offered` and `hidden` are the hub's numbers; at most 105 entries (the query's LIMIT).
+    `limit` (1-100, absent: the whole list) answers only the first entries; `offered` and `hidden` stay those of the whole list (#2893).
     `version` is the version of the list (`hub.topic_type_list`, counted once per transaction that changed it; 0: no list), which a write names as `expected_version`.
     A route of its own beside `GET …/topics/{topic}/work`: the list is read and written whole by admins and grows to 105 entries, while `topic_work` is the small summary of a topic that `GET …/topics/work` pages through
 - Endpoint: `PUT /v1/orgs/{org}/topics/{topic}/types`
@@ -3273,7 +3277,8 @@ pointer.
 
 ### 4.7 Operations (read-only for browsers)
 
-`GET /v1/tasks/{task}/operations` (task:read) → newest first; `GET /v1/operations/{id}` (task:read) → operation
+`GET /v1/tasks/{task}/operations?before=&limit=` (task:read) → `{operations, next_before, total}`, newest first; `total`
+is the number of the task's operations whatever the page, counted up to 10001 (that many or more, #2893); `GET /v1/operations/{id}` (task:read) → operation
 with transitions and the IDs of the `operation.params` / `operation.result` events.
 
 ### 4.8 Credentials
@@ -3585,7 +3590,7 @@ the same decision again changes nothing; another decision of a decided one `409 
   - Request → Response: `notify:true` allowed only on `whiteboard.entry`
 - Endpoint: `GET /v1/whiteboards`
   - Right: org:member (org level) / wg:read
-  - Request → Response: `?org=&wg=&task=&level=` → entries `{entry_id,author_id,created_at,updated_at,deleted,latest_event:{scope_id,scope_seq}}` newest first
+  - Request → Response: `?org=&wg=&task=&level=&before=&limit=` → entries `{entry_id,author_id,created_at,updated_at,deleted,latest_event:{scope_id,scope_seq}}` newest first, `next_before` and `total`, the number of entries the filters select whatever the page, counted up to 10001 (that many or more, #2893)
 - Endpoint: `GET /v1/whiteboards/{entry}/history`
   - Right: same
   - Request → Response: → all events of the entry ascending (at most 10 000, `truncated`); `?before=<scope_seq>&limit=` (optional): one page newest first `{events,next_before}`

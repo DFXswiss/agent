@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-topics-work.response.json",
   "title": "GET /v1/orgs/{org}/topics/work response",
-  "description": "The topics of the organization that use an own workflow, newest first (topic_id descending), with workflow only those that use that workflow; a topic the list does not name uses the built-in default workflow.",
+  "description": "The topics of the organization that use an own workflow, newest first (topic_id descending), with workflow only those that use that workflow; a topic the list does not name uses the built-in default workflow. With all=true every topic of the organization, newest first.",
   "type": "object",
   "properties": {
     "topics": {
@@ -15,7 +15,7 @@
     },
     "total": {
       "$ref": "../common.json#/$defs/count",
-      "description": "the hub's number of the topics the filter selects, whatever the page"
+      "description": "the hub's number of the topics the filter selects, whatever the page; with all=true counted up to 1001, which means that many or more"
     }
   },
   "required": [

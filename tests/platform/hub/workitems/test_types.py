@@ -14,6 +14,7 @@ from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workitems.support import audited, capture, fields, offer, own_type, refusal, topic, typed
 
 OFF_CONTRACT: dict[str, Any] = {"extensions": {"contract": False}}
+LONG = "9" * 4400  # beyond the 4300 digits Python's int() converts
 
 
 def test_the_closed_lists_equal_the_migration_and_the_contract() -> None:
@@ -68,6 +69,43 @@ def test_the_types_of_an_organization(desk: Desk) -> None:
         (first, {"level": "epic", "icon": "risk", "color": None, "created": False}),
     ]
     assert {row[1] for row in rows} == {desk.scene.admin.id}
+
+
+def test_the_own_types_in_pages_with_their_total(desk: Desk) -> None:
+    org, admin, reader = desk.org, desk.scene.admin.browser, desk.scene.reader.browser
+    path = f"/v1/orgs/{org}/issue-types"
+    assert reader.get(path).json()["total"] == 0
+    first, second, third = own_type(desk), own_type(desk), own_type(desk)
+    whole = reader.get(path).json()
+    assert ([row["type_id"] for row in whole["types"]], whole["total"]) == ([third, second, first], 3)
+    page = reader.get(path, params={"limit": "2"}).json()
+    assert ([row["type_id"] for row in page["types"]], page["total"]) == ([third, second], 3)
+    assert (page["built_in"], page["icons"], page["colors"]) == (whole["built_in"], whole["icons"], whole["colors"])
+    rest = reader.get(path, params={"limit": "2", "before": second}).json()
+    assert ([row["type_id"] for row in rest["types"]], rest["total"]) == ([first], 3)
+    assert admin.post(f"{path}/{second}/archive", json={}).status_code == 200
+    assert reader.get(path, params={"limit": "1"}).json()["total"] == 2
+    assert reader.get(path, params={"limit": "1", "archived": "true"}).json()["total"] == 3
+    for before in ("x", ""):
+        malformed = reader.get(path, params={"before": before}, **OFF_CONTRACT)
+        assert refusal(malformed) == (400, "request_invalid", {"pointers": ["/before"]}), before
+    for limit in ("0", "101", "x", "", LONG):
+        refused = reader.get(path, params={"limit": limit}, **OFF_CONTRACT)
+        assert refusal(refused)[:2] == (400, "request_invalid"), limit[:12]
+
+
+def test_the_first_types_of_a_topic(desk: Desk) -> None:
+    subject, reader = topic(desk), desk.scene.reader.browser
+    path = f"/v1/orgs/{desk.org}/topics/{subject}/types"
+    whole = reader.get(path).json()["topic"]
+    first = reader.get(path, params={"limit": "2"}).json()["topic"]
+    assert first == {**whole, "types": whole["types"][:2]}  # the numbers stay those of the whole list
+    assert offer(desk, subject, [{"issue_type": "bug"}, {"issue_type": "task", "hidden": True}]).status_code == 200
+    listed = reader.get(path, params={"limit": "1"}).json()["topic"]
+    assert (len(listed["types"]), listed["offered"], listed["hidden"]) == (1, 1, 1)
+    for limit in ("0", "101", "x", "", LONG):
+        refused = reader.get(path, params={"limit": limit}, **OFF_CONTRACT)
+        assert refusal(refused)[:2] == (400, "request_invalid"), limit[:12]
 
 
 @pytest.mark.parametrize(

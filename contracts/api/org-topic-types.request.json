@@ -2,8 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-topic-types.request.json",
   "title": "GET /v1/orgs/{org}/topics/{topic}/types request",
-  "description": "Query of GET /v1/orgs/{org}/topics/{topic}/types (03-api.md section 4.6.9, ADR-906 section 2): no parameters.",
+  "description": "Query of GET /v1/orgs/{org}/topics/{topic}/types (03-api.md section 4.6.9, ADR-906 section 2): limit answers the first entries, offered and hidden stay those of the whole list.",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_attention",
+      "description": "1-100: only the first entries of the list; absent: the whole list"
+    }
+  },
   "additionalProperties": false
 }

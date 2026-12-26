@@ -3,6 +3,9 @@ section 4.7): order, pages, rights (404 for foreign and unknown IDs), the read l
 
 from __future__ import annotations
 
+import pytest
+
+from agent_hub.operations import read
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops
 from tests.platform.hub.orgs.support import new_id
 
@@ -21,12 +24,23 @@ def test_list_newest_first_with_pages(ops: Ops) -> None:
     body = first.json()
     assert [row["operation_id"] for row in body["operations"]] == created[::-1][:2]
     assert body["next_before"] is not None
+    assert body["total"] == 3  # of this task alone, the same on every page
     rest = reader.get(f"/v1/tasks/{task}/operations", params={"limit": "2", "before": body["next_before"]}).json()
     assert [row["operation_id"] for row in rest["operations"]] == [created[0]]
-    assert rest["next_before"] is None
+    assert (rest["next_before"], rest["total"]) == (None, 3)
     assert len(reader.get(f"/v1/tasks/{task}/operations").json()["operations"]) == 3
     ops.hub.flush_read_log()
     assert ops.desk.rows("SELECT count(*) FROM hub.audit WHERE action = 'read.task.operations'") == [(3,)]
+
+
+def test_the_total_ends_at_its_cap(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    task, session = ops.session()
+    assert ops.scene.reader.browser.get(f"/v1/tasks/{task}/operations").json()["total"] == 0
+    for _ in range(3):
+        ops.decide(session)
+    monkeypatch.setattr(read, "TOTAL_MAX", 2)
+    body = ops.scene.reader.browser.get(f"/v1/tasks/{task}/operations").json()
+    assert (len(body["operations"]), body["total"]) == (3, 2)
 
 
 def test_list_refusals(ops: Ops) -> None:
