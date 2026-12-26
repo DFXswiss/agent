@@ -11,7 +11,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type { Label } from '../../../core/tasks/labels';
 import { editTaskFields, EMPTY_SET, withLabelChanges } from '../../../core/tasks/fields';
-import { formatNumber } from '../../../core/i18n';
+import { formatNumber, type I18n } from '../../../core/i18n';
 import { sendErrorCode } from '../../../core/tasks/send';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { useI18n } from '../../i18n';
@@ -36,15 +36,18 @@ interface LabelItem {
   readonly onAction: () => void;
 }
 
+/** What a row calls its label; the search looks through the same words. */
+const labelName = (t: I18n['t'], { label }: LabelItem): string =>
+  label === undefined
+    ? t('ticketing.label.unknown')
+    : label.archived
+      ? t('ticketing.label.archived', { name: label.name })
+      : label.name;
+
 /** One row of the dialog: the label's name and its action (a stable component for `Picker`). */
 function LabelRow({ item }: RowProps<LabelItem>) {
   const { t } = useI18n();
-  const name =
-    item.label === undefined
-      ? t('ticketing.label.unknown')
-      : item.label.archived
-        ? t('ticketing.label.archived', { name: item.label.name })
-        : item.label.name;
+  const name = labelName(t, item);
   return (
     <div
       className="flex min-h-11 min-w-0 items-center justify-between gap-2 text-sm text-gray-900"
@@ -95,7 +98,7 @@ function LabelsChoice({
       disabled: busy,
       onAction: () => onChange([...picking, label.id]),
     }));
-  const name = (item: LabelItem) => item.label?.name ?? item.id;
+  const name = (item: LabelItem) => labelName(t, item);
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="task.labels.picker">
       <div className="flex min-w-0 flex-col" role="group" aria-label={t('task.labels.current')}>

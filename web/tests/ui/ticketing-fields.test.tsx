@@ -1270,6 +1270,40 @@ describe('the custom fields and labels of a task', () => {
     expect(screen.queryByTestId('labels.dialog')).toBeNull();
   });
 
+  it('says how many labels a task with more than ten has, and finds the others by a search to remove them', async () => {
+    const id = (index: number) => `0190f000-0000-7000-8000-0000000004${String(index).padStart(2, '0')}`;
+    const unknown = id(12);
+    const archived = '10dacdcc-fe87-77dc-8064-d57442e6fa7a';
+    const { t, row } = await world({}, [...Array.from({ length: 11 }, (_, index) => id(index)), archived, unknown]);
+    for (let index = 0; index < 11; index += 1) label(t, 40 + index, id(index), { name: `Team ${index}` });
+    t.client.on('POST /v1/events', accept(t.wg));
+    await panel(t, row);
+    fireEvent.click(screen.getByTestId('task.labels.edit'));
+    const current = () => screen.queryAllByTestId('task.labels.current').map((node) => node.dataset.label);
+    const search = (value: string) =>
+      fireEvent.change(screen.getByTestId('task.labels.picker.current.search'), { target: { value } });
+    const remove = () => fireEvent.click(screen.getByTestId('task.labels.remove'));
+    expect(current()).toHaveLength(10);
+    expect(screen.getByTestId('task.labels.picker.current.more')).toHaveTextContent('Showing 10 of 13');
+    search('team 10');
+    expect(current()).toEqual([id(10)]);
+    remove();
+    // the words the rows show, also for an archived label and for one the organization's list does not name
+    search('(archived)');
+    expect(current()).toEqual([archived]);
+    search('label');
+    expect(current()).toEqual([unknown]);
+    remove();
+    search('');
+    expect(screen.getByTestId('task.labels.picker.current.more')).toHaveTextContent('Showing 10 of 11');
+    fireEvent.click(screen.getByTestId('task.labels.save'));
+    await waitFor(() => expect(screen.queryByTestId('task.labels.dialog')).toBeNull());
+    expect(await lastWritten(t)).toEqual({
+      values: {},
+      labels: [...Array.from({ length: 10 }, (_, index) => id(index)), archived],
+    });
+  });
+
   it('treats a set outside the contract (a text of several lines, 21 labels) as locked: shown, never written over', async () => {
     const many = Array.from(
       { length: 21 },

@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { expect, type Browser, type Page } from '@playwright/test';
 import { formatMoney, formatNumber } from '../../../web/src/core/i18n/format';
 import { formatPercent } from '../../../web/src/core/monitoring/units';
+import { pick } from '../../../web/e2e/helpers/picker.ts';
 import { navTo } from './nav.ts';
 import type { Orchestrator } from './orchestrator.ts';
 import { uuid } from './platform.ts';
@@ -254,7 +255,8 @@ export async function openSettings(
 export async function chooseModelAccess(page: Page, access: Preference, model: string | null = null): Promise<void> {
   await openSettings(page);
   await page.getByTestId(`model.access.${access}`).check();
-  await page.getByTestId('model.model').selectOption(model ?? '');
+  const byDefault = access === 'platform' ? `Default (${PLATFORM_MODEL})` : 'Default of the access';
+  await pick(page, 'model.model', model ?? byDefault);
   await page.getByTestId('model.save').click();
   await expect(page.getByTestId('model.saved')).toBeVisible();
 }

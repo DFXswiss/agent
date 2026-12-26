@@ -12,6 +12,7 @@ import { openEvent } from '../../../web/src/core/crypto/event';
 import { epochKey, ORG, WG } from '../../../web/src/core/log/state';
 import { PageUser } from '../../../web/e2e/helpers/user.ts';
 import { expect, test } from '../fixtures/test.ts';
+import { filterAudit } from '../fixtures/audit.ts';
 import { expectNoPlaintext } from '../fixtures/guest.ts';
 import type { Orchestrator } from '../fixtures/orchestrator.ts';
 import {
@@ -123,14 +124,6 @@ async function decryptScope(
 
 function hex(text: string): Uint8Array {
   return Uint8Array.from(text.match(/../g)!.map((pair) => parseInt(pair, 16)));
-}
-
-/** The audit screen with the given filters applied through the filter form. */
-async function filterAudit(page: Page, filters: Record<string, string>): Promise<void> {
-  await page.getByTestId('audit.filter.reset').click();
-  for (const [name, value] of Object.entries(filters)) await page.getByTestId(`audit.filter.${name}`).fill(value);
-  await page.getByTestId('audit.filter.apply').click();
-  await expect(page.getByTestId('audit.loading')).toHaveCount(0, { timeout: 30_000 });
 }
 
 /** The row `seq` of the audit screen, loading further pages ("Load more", 100 rows each) until it is shown. */

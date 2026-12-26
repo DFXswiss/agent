@@ -333,11 +333,12 @@ function Workgroup({
 }
 
 /** Moves the focus to the filter "Responsible person", which now holds the choice: a choice removes the numbers per
- *  person, and with them the link that had the focus. */
+ *  person, and with them the link that had the focus. The filter is a select, or a searched field when there are more
+ *  than ten choices (`PickerSelect`); its chip carries the same key and is neither. */
 const focusPersonFilter = (link: HTMLElement): void =>
   link
     .closest('[data-testid="open-pulls.person"]')
-    ?.querySelector<HTMLSelectElement>(`select[data-key="${PERSON_KEY}"]`)
+    ?.querySelector<HTMLElement>(`:is(select, input)[data-key="${PERSON_KEY}"]`)
     ?.focus();
 
 /** The choices of the filter "Responsible person" with the hub's numbers of the chosen workgroup (module comment, part
@@ -376,7 +377,7 @@ function PersonCounts({
     [location],
   );
   const open = list.openPeople;
-  // without the hub's numbers (the feature `pulls_stale_by_person` off, an older hub) the select above stays the filter
+  // without the hub's numbers (the feature `pulls_stale_by_person` off, an older hub) the filter above stays alone
   if (open === undefined || list.stalePeople === undefined) return null;
   const stale = new Map(list.stalePeople.map((entry) => [entry.person, entry.count]));
   const all: readonly Column<StalePerson>[] = [
