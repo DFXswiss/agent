@@ -395,9 +395,9 @@ GET /v1/device/contexts/{object},185.5,2026-12-24T08:58:08.098Z,2027-01-24T00:00
 
 GET /v1/device/contexts/{object}/chunks/{index},163.1,2026-12-24T08:58:08.308Z,2027-01-24T00:00:00Z
 
-PUT /v1/device/contexts/{object}/chunks/{index},9.4,2026-12-25T09:15:42.367Z,
+PUT /v1/device/contexts/{object}/chunks/{index},20.7,2026-12-26T10:32:48.439Z,
 
-POST /v1/device/contexts/{object}/commit,372.4,2026-12-24T08:58:05.907Z,2027-01-24T00:00:00Z
+POST /v1/device/contexts/{object}/commit,9.9,2026-12-26T10:32:54.748Z,
 
 GET /v1/device/core-local-ci/{owner}/{name}/{number},6.9,2026-12-24T19:10:49.635Z,
 
@@ -1173,7 +1173,7 @@ GET /v1/subscriptions/{id}/limits,2.9,2026-12-24T20:40:02.499Z,
 
 GET /v1/support/releases,2.4,2026-12-26T09:30:15.964Z,
 
-POST /v1/tasks,21.4,2026-12-25T00:16:59.690Z,
+POST /v1/tasks,13.4,2026-12-25T09:22:58.198Z,
 
 POST /v1/tasks/rank,5.8,2026-12-26T09:30:30.663Z,
 
@@ -1237,7 +1237,7 @@ PUT /v1/tasks/{task}/pin,2.9,2026-12-26T09:30:43.978Z,
 
 PUT /v1/tasks/{task}/placement,8.2,2026-12-24T21:11:57.028Z,
 
-POST /v1/tasks/{task}/prompts,474.8,2026-12-24T08:57:02.497Z,2027-01-24T00:00:00Z
+POST /v1/tasks/{task}/prompts,12.9,2026-12-25T09:23:16.217Z,
 
 POST /v1/tasks/{task}/prompts/{event}/withdraw,8.4,2026-12-24T21:06:04.532Z,
 
@@ -1313,9 +1313,9 @@ PUT /v1/workgroups/{wg}/agent-profiles/{name},4.5,2026-12-26T09:29:49.594Z,
 
 GET /v1/workgroups/{wg}/attachments/{object}/chunks/{index},2.3,2026-12-26T09:30:44.298Z,
 
-PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index},2.6,2026-12-25T09:15:51.175Z,
+PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index},5.4,2026-12-26T10:33:00.641Z,
 
-POST /v1/workgroups/{wg}/attachments/{object}/commit,3.7,2026-12-24T19:45:39.984Z,
+POST /v1/workgroups/{wg}/attachments/{object}/commit,9.0,2026-12-26T10:33:07.280Z,
 
 GET /v1/workgroups/{wg}/auto-merge,2.1,2026-12-26T09:24:25.425Z,
 

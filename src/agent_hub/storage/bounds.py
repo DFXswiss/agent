@@ -920,6 +920,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " once (ADR-063 section 3 amendments of 2026-12-18 and 2026-12-19, 20261218173012_audit_read_wait,"
             " 20261219160000_audit_read_wait_repeat)",
         ),
+        "audit_piece_window": (
+            "record",
+            "one per object, actor and window of 300 s in which pieces of an upload were accepted, with every position,"
+            " until and after its one audit row is written; never deleted (ADR-063 section 1, amendment of 2026-12-25,"
+            " 20261225101500_audit_piece_window)",
+        ),
         "audit_checkpoint": ("record", "the signed checkpoints of the audit chain"),
         "audit_anchor": ("record", "the signed anchor of the audit chain (ADR-063 addendum 2026-12-15; one row)"),
         "telegram_bot_use": (
