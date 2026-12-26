@@ -378,7 +378,7 @@
           ]
         },
         "release_record": {
-          "description": "github.comment (docs/platform/pull-request-records.md, kind release), only to a registration that named release_record while the hub's switches pull_records and pull_records_release are on, also on a repetition: accepted - the hub stored the release record in the transaction that accepted the registration, and post says whether the device still posts the comment (true while records_decide is off; false while it is on: the record alone counts and the device posts nothing); refused - the comment is accepted and posted, but the hub stored no record, because the repository is no listed core repository of the organization (not_core) or the hub keeps no row of the pull request (not_kept)",
+          "description": "github.comment (docs/platform/pull-request-records.md, kind release), only to a registration that named release_record while the hub's switches pull_records and pull_records_release are on, also on a repetition: accepted - the hub stored the release record as the result of the review a person started with the session's task, in the transaction that accepted the registration, and post is false: the device posts nothing (true only on a repetition of a registration of an earlier hub); refused - the comment is accepted and posted, but the hub stored no record, because the repository is no listed core repository of the organization (not_core) or the hub keeps no row of the pull request (not_kept)",
           "oneOf": [
             {
               "type": "object",
@@ -638,7 +638,7 @@
         },
         "ready_target": {
           "type": "object",
-          "description": "github.update_pull_request rejected rights_denied by check H3e (WP-29b of ADR-1932), also on a repetition: the reason, so the session reads ready_rule=<reason> - not_own (the link tag is no link of the session's task, or the hub's own tie of exactly that tag - hub.pr_involvement and hub.core_pull_task - is missing or names another repository or number), not_coordinated (the hub keeps no facts of the repository), not_open, stale_head (the head moved since the pre-check), facts_unavailable (no fresh facts of exactly the head, the reader's row names no draft, or a person's hold that did not read yet), draft_hold (a person's convert_to_draft newer than a person's Ready, ADR-1905; who asks is no condition and lifecycle.auto_ready of the trusted .github/pr-guard.json refuses nothing), waits_for (a label waits-for:<login>), earlier_open (an earlier pull request the line Merge order of the text names is still open; both ADR-695, addendum of 2026-12-25), review_unreadable (the approval policy did not load when the hub built the facts, so no Review 2 model was decided), review1_missing, review2_defects, review2_missing (also a Review 2 without the model the hub decided), hub_writer_unavailable (the hub's writer cannot write for the organization now), replayed (a repetition the facts would pass now: the refusal stands); behind the switch pull_records_outside_hub, for a pull request outside the listed core repositories that the hub keeps as a row of hub.pull_record_pull and reads itself (docs/platform/pull-request-records.md, \"The hub acts outside the core repositories\"), also guard_sets_ready (the trusted .github/pr-guard.json lets the A38 guard set Ready), merge_blockers (the row counts open merge blockers of the head), no_checks (the head has no check run and no status at all, which is never green: a person marks Ready and merges), checks_not_green (the checks of the head are not green), conflict and mergeability_unknown (GitHub cannot merge it, or has not computed it yet)",
+          "description": "github.update_pull_request rejected rights_denied by check H3e (WP-29b of ADR-1932), also on a repetition: the reason, so the session reads ready_rule=<reason> - not_own (the link tag is no link of the session's task, or the hub's own tie of exactly that tag - hub.pr_involvement and hub.core_pull_task - is missing or names another repository or number), not_coordinated (the hub keeps no facts of the repository), not_open, stale_head (the head moved since the pre-check), facts_unavailable (no fresh facts of exactly the head, the reader's row names no draft, or a person's hold that did not read yet), draft_hold (a person's convert_to_draft newer than a person's Ready, ADR-1905; who asks is no condition and lifecycle.auto_ready of the trusted .github/pr-guard.json refuses nothing), waits_for (a label waits-for:<login>), earlier_open (an earlier pull request the line Merge order of the text names is still open; both ADR-695, addendum of 2026-12-25), summary_missing (the text lacks the English or the German summary block its repository requires; no merge asks it, ADR-702, amendment of 2026-12-26), review_unreadable (the approval policy did not load when the hub built the facts, so no Review 2 model was decided), review1_missing, review2_defects, review2_missing (also a Review 2 without the model the hub decided), hub_writer_unavailable (the hub's writer cannot write for the organization now), replayed (a repetition the facts would pass now: the refusal stands); behind the switch pull_records_outside_hub, for a pull request outside the listed core repositories that the hub keeps as a row of hub.pull_record_pull and reads itself (docs/platform/pull-request-records.md, \"The hub acts outside the core repositories\"), also guard_sets_ready (the trusted .github/pr-guard.json lets the A38 guard set Ready), merge_blockers (the row counts open merge blockers of the head), no_checks (the head has no check run and no status at all, which is never green: a person marks Ready and merges), checks_not_green (the checks of the head are not green), conflict and mergeability_unknown (GitHub cannot merge it, or has not computed it yet)",
           "properties": {
             "refused": {
               "type": "string",
@@ -651,6 +651,7 @@
                 "draft_hold",
                 "waits_for",
                 "earlier_open",
+                "summary_missing",
                 "review_unreadable",
                 "review1_missing",
                 "review2_defects",
@@ -716,7 +717,7 @@
         },
         "release_record": {
           "type": "object",
-          "description": "github.comment rejected params_invalid by check H3f (docs/platform/pull-request-records.md, kind release), also on a repetition: the reason, so the session reads release_record=<reason> - release_facts (type or outcome outside the closed lists, or a pass that names findings), not_synced (a listed coordinated core repository whose pull request the hub keeps no row of yet while the record alone counts: repeat the comment once the hub has read it), not_release (the pull request is no release pull request), stale_head (not the head the hub keeps), not_preparer (the session's task has no link of the pull request) or release_recorded (a release record of the same type exists for the head); nothing was stored and nothing was posted",
+          "description": "github.comment rejected params_invalid by check H3f (docs/platform/pull-request-records.md, kind release), also on a repetition: the reason, so the session reads release_record=<reason> - release_facts (type or outcome outside the closed lists, or a pass that names findings), not_synced (a listed coordinated core repository whose pull request the hub keeps no row of yet while the record alone counts: repeat the comment once the hub has read it), not_release (the pull request is no release pull request), stale_head (not the head the hub keeps), not_started (no person started this review with the session's task, or another repository, pull request, head or type, or the session is not its main session), record_required (the task is a review a person started and the comment names no release_record: the text of a review is never posted; also in a registration without release_record, and whatever the switches say) or release_recorded (the review has its result already or was ended); not_preparer only on a repetition of a registration of an earlier hub; nothing was stored and nothing was posted",
           "properties": {
             "refused": {
               "type": "string",
@@ -726,6 +727,8 @@
                 "not_release",
                 "stale_head",
                 "not_preparer",
+                "record_required",
+                "not_started",
                 "release_recorded"
               ]
             }

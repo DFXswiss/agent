@@ -14,6 +14,9 @@
 //   (`PullDeepLinkAllScreen`, the shared `FullListPage` with the orders newest and oldest first).
 // - For the release pull request `staging` -> `main` of DFXswiss/agent, the one release action of each workgroup that
 //   links it (`release/ReleaseSection.tsx`, ADR-1821), to a person with a live release grant there only.
+// - For an open release pull request `staging` -> `main` the states of its release review and security review with their
+//   start (`release/ReleaseReviews.tsx`), also when no task links it. One read per organization of the user asks for
+//   them; on every other pull request the hub answers `404`, and nothing of it is shown.
 // - Per organization that links it, what the platform's records say of it - the stored decision once served, the
 //   reviews of its head, its tasks with their to-dos, the other records and the earlier heads (`records/
 //   PullRecords.tsx`, docs/platform/pull-request-records.md "The page") - only while the hub has `pull_records` or
@@ -51,6 +54,7 @@ import {
   findPull,
 } from '../../../core/pulls/deeplink';
 import { everythingQuery } from '../../../core/pulls/filters';
+import type { PullBranches } from '../../../core/records/api';
 import { CARD, CARD_SECTION, CARD_TITLE } from '../../calm/Card';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Overview, OverviewList } from '../../calm/Overview';
@@ -60,6 +64,7 @@ import { CiStartSection } from '../../cistart/CiStartSection';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { MergeRequestSection } from '../../merges/MergeRequestSection';
+import { ReleaseReviews } from '../../release/ReleaseReviews';
 import { ReleaseSections } from '../../release/ReleaseSection';
 import { PullNotes } from '../../records/PullNotes';
 import { PullRecords } from '../../records/PullRecords';
@@ -311,6 +316,7 @@ function Found({
 }) {
   const { t, locale } = useI18n();
   const { hits, tasks } = found;
+  const [branches, setBranches] = useState<PullBranches | null>(null);
   return (
     <>
       {hits.length === 0 && tasks.length === 0 && (
@@ -343,11 +349,12 @@ function Found({
           </section>
         )}
         {/* the records of the pull request and the to-dos of its tasks, behind `pull_records` and `task_todos` */}
-        <PullRecords pull={pull} hits={hits} />
+        <PullRecords pull={pull} hits={hits} onBranches={setBranches} />
         {/* what tasks noted about the pull request (ADR-2925); no card without a note */}
         <PullNotes pull={pull} found={found} />
         <CiStartSections pull={pull} hits={hits} />
         <ReleaseSections pull={pull} hits={hits} />
+        <ReleaseReviews pull={pull} release={branches?.base === 'main' && branches.head === 'staging'} />
         {tasks.map(({ org, responsible }) => (
           <section key={org} className={CARD_SECTION} data-testid="deeplink.tasks" data-org={org}>
             <OrgName org={org} />

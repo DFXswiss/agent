@@ -1514,6 +1514,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.release_review_run",
+      "group": "pr"
+    },
+    {
       "action": "pr.auto_fix_setting",
       "group": "pr"
     },
@@ -2560,6 +2564,10 @@
     {
       "action": "pr.note",
       "group": "pr"
+    },
+    {
+      "action": "read.org.release_reviews",
+      "group": "read"
     },
     {
       "action": "read.org.deploy_attention",
