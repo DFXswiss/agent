@@ -17,8 +17,8 @@ and the chat item `mac.state`).
   /v1/workgroups/{wg}/mac-booking`: state, minimum period, end, holders, the agents that can take it, the hours and the
   prices), a member's booking for an agent (`POST .../mac-booking`), the move to another agent (`PUT
   .../mac-booking/holder` with the live booking's ID), or its end once the minimum period passed (`POST
-  .../mac-booking/end`). A booked Mac's `mac.state` events carry scope `workgroup` and, for a move between the
-  workgroup's sessions, reason `moved`.
+  .../mac-booking/end`; a member's booking still waiting for its Mac is cancelled at once, state `void`). A booked
+  Mac's `mac.state` events carry scope `workgroup` and, for a move between the workgroup's sessions, reason `moved`.
 """
 
 from __future__ import annotations
@@ -285,7 +285,8 @@ def register(tree: Tree) -> None:
         _wg_booking,
         "the workgroup's booking of a whole Mac mini (at least 24 hours): state, end, the agent that holds it, the"
         " agents that can take it and the prices; --book books it for an agent, --assign gives it to another agent,"
-        " --end ends it once the 24 hours passed (members with write access)",
+        " --end ends it once the 24 hours passed, or cancels it while it still waits for its Mac (members with write"
+        " access)",
         writes=True,
         example="agent-platform wg mac-booking --wg <wg_id> --book <session_id> --hours 48",
         words="mac macmini buchung buchen 24 stunden mindestdauer arbeitsgruppe workspace zuweisen agent beenden"
@@ -295,4 +296,8 @@ def register(tree: Tree) -> None:
     sub.add_argument("--book", metavar="SESSION_ID", help="book the Mac for this agent of the workgroup")
     sub.add_argument("--hours", type=int, default=MIN_HOURS, help="hours of a new booking (24 to 168, default 24)")
     sub.add_argument("--assign", metavar="SESSION_ID", help="give the booked Mac to this agent of the workgroup now")
-    sub.add_argument("--end", metavar="BOOKING_ID", help="end this booking now (only after its minimum period)")
+    sub.add_argument(
+        "--end",
+        metavar="BOOKING_ID",
+        help="end this booking now (after its minimum period; a booking that still waits for its Mac is cancelled)",
+    )

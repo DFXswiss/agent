@@ -13,7 +13,8 @@
 //   name, address, own mailbox and whether it holds a token; no record is read one by one. The organization's records
 //   of the second program the hub names (`program_records`) stand beside them alike, opened by `openProgramRecord`; they
 //   have no own mailbox (ADR-1882 as amended on 2026-12-25). A record that does not open keeps the hub's need and names
-//   its code; it is never logged in from here.
+//   its code; it is never logged in from here. The records whose signature the hub has not checked yet (`unchecked`)
+//   are none of them: their number says that a later read may name more.
 // - `syncOrgAddresses`: the admin's writes of the members' addresses from the same answer (ADR-1892 section 6c).
 // - `orgWaiting`: those rows, the longest waiting first.
 import { meOrgs } from '../account/session';
@@ -85,6 +86,9 @@ export interface OrgSubscriptions {
   readonly rows: readonly OrgSubscriptionRow[];
   /** The keys of the rows that ask an admin to act (`owner_requests`), null from a hub that names none. */
   readonly asking: readonly string[] | null;
+  /** How many records' signature the hub has not checked yet (`unchecked`): whether one of them asks an admin to act is
+   *  known on a later read. 0 from an older hub, which checks them all in the request. */
+  readonly unchecked: number;
   /** A holder of the current epoch of the organization's key reads no more: an admin rotates it. */
   readonly rotationDue: boolean;
   /** What the admin's browser writes the members' addresses from (`syncOrgAddresses`): the hub's `addresses`, the
@@ -115,6 +119,17 @@ function askingOf(body: Record<string, unknown>): string[] | null {
   return found.subscriptions.filter((item): item is string => typeof item === 'string');
 }
 
+/** The records whose signature the hub has not checked yet (`unchecked`), none from an older hub, which sends no such
+ *  field; a malformed one is refused like every malformed answer of this route. */
+function uncheckedOf(body: Record<string, unknown>): ReadonlySet<unknown> {
+  const found = body.unchecked;
+  if (found === undefined) return new Set();
+  const named = isRecord(found) ? found.subscriptions : null;
+  if (!Array.isArray(named) || !named.every((item) => typeof item === 'string')) throw new HubError('unavailable', 200);
+  if ((found as Record<string, unknown>).count !== named.length) throw new HubError('unavailable', 200);
+  return new Set(named);
+}
+
 /** The records of the second program that ask an admin (`named`: `owner_requests`), checked as `listedItems` checks the
  *  first program's; `program_records` also holds logins that are no subscription, which the hub never names there. */
 function programItems(body: Record<string, unknown>, named: ReadonlySet<string>): Listed[] {
@@ -129,12 +144,15 @@ function programItems(body: Record<string, unknown>, named: ReadonlySet<string>)
 export async function loadOrgSubscriptions(context: RequestsContext, org: string): Promise<OrgSubscriptions> {
   const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/subscriptions?records=sealed`);
   if (!isRecord(body) || typeof body.rotation_due !== 'boolean') throw new HubError('unavailable', 200);
-  const asking = askingOf(body);
+  const unchecked = uncheckedOf(body);
+  // whether a record with an open check waits is not known yet: it is never listed as waiting, whatever else the answer
+  // names
+  const asking = askingOf(body)?.filter((id) => !unchecked.has(id)) ?? null;
   // only the records that wait for an admin are opened (the section shows no other); from an older hub that names none,
   // the ones whose need names a blocker
   const named = asking === null ? null : new Set(asking);
   const listed = listedItems(body).filter((item) =>
-    named === null ? item.need !== null && item.need.blocker !== null : named.has(item.id),
+    named === null ? item.need !== null && item.need.blocker !== null && !unchecked.has(item.id) : named.has(item.id),
   );
   const sealed = sealedOf(body);
   const entries = addressEntries(body.addresses);
@@ -198,7 +216,7 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
     }
   }
   const addresses = { entries, sealed, keys, opened: versions };
-  return { org, rows, asking, rotationDue: body.rotation_due, addresses };
+  return { org, rows, asking, unchecked: unchecked.size, rotationDue: body.rotation_due, addresses };
 }
 
 /** The address an opened record names, null when it names none in the form of the record. */

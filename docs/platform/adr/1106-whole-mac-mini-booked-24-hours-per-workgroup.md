@@ -53,6 +53,12 @@ Reason: on the platform, members, rights, devices and bookings of capacity are o
 - The booking ends at `ends_at`: the request's duration from its start, never before the minimum period ends; a later `mac.request` of the workgroup extends it to its own duration from now.
   The hub keeps the longest duration a request or member that booked or took the booking asked for (`duration_minutes`), and the start sets `ends_at` to at least the start plus that duration (`store.activate`).
 - A member with write access ends it earlier, but only once the minimum period passed (`POST /v1/workgroups/{wg}/mac-booking/end`, `409 conflict` with `minimum_not_passed` before).
+  A member's booking that still waits for its box is cancelled by the same call at once: it becomes `void` with `ended_by`, nothing was started or charged, and the audit row `mac_booking.end` names `cancelled`; one pending on the `mac.request` that created it answers `409 conflict` with `booking_pending` until that request ended, because its box may be on its way.
+  Reason: a booking whose box never comes would otherwise block the workgroup's next booking until its end.
+  "Nothing charged" holds while the device assigned no box to the booking: the device state no longer lists the booking, and the runner books none for it.
+  The device may have assigned a box to the holder before the cancel reached it: that is an actual allocation, which the runner keeps until its minimum period passed, and its runtime items, which name the `void` booking, are charged at the Mac hour as a Mac of no booking.
+  Assignment and preparation are two steps: the runner meters a box from its assignment (`agent_runner.mac.billing_vms`), and the holder can run commands on it only once its account is prepared (`Macs._prepare`); a box whose account could not be prepared is released at once (`prepare_failed`), and the runtime metered until then is charged the same way.
+  Reason: a prepared box may already run the holder's commands, so releasing it at once would break the 24-hour minimum of an allocation (section 1, E-86), and a box the workgroup held is never free.
   The hub answers whether that is possible now (`can_end` of the read), and the web client offers the end only then, as the destructive action of its action group behind a confirmation; it computes nothing itself.
 - `mac.release` never ends a booking: it only lets the agent's hold go (section 3).
 - A request that failed or expired leaves the booking `void`, also one the hub's own expiry job ended: every pass of `operations.expire` voids each pending booking whose creating request ended so; nothing is charged.
@@ -68,6 +74,9 @@ Inside the booking the Mac is held by exactly one session of the workgroup at a 
 - **Assignment by a member:** a member with write access gives the Mac to another agent of the workgroup in the web client or with `wg mac-booking --assign` (`PUT /v1/workgroups/{wg}/mac-booking/holder`), with the same effect as a move.
 - **A pending booking:** while a booking waits for the `mac.request` that created it, another session's `mac.request` is `rejected` with the retryable `workvm_unavailable` and a member's assignment is `409 conflict` `booking_pending`; when that request ends, the booking is `active` (the next request takes it) or `void` (the next request books anew).
   Reason: otherwise a second session could hold a booking whose creator then fails, the booking is voided and the runner keeps a box for nobody; the existing retryable code keeps the closed list of error codes unchanged.
+- **Which refusal:** this refusal and the one of section 5 share the code `workvm_unavailable`, so the answer names which one it is (`mac_booking_refused`: `pending` or `elsewhere`) to a runner that announced `mac.refusal`, and the session reads a sentence of its own for each (contracts/changes/MAC-BOOKING-REFUSED.md).
+  On `pending` the agent asks again shortly; on `elsewhere` it asks again later and tells the person if the refusal persists.
+  Reason: the agent must act differently on the two, and the closed list of error codes stays as it is.
 - **Order of assignments:** every hold has the next number (`seq`); the hub names it as `holder_seq` in the order of a `mac.request` and in the device state, and the runner carries out only a number above the one it carried out last.
   A `mac.request` order whose number is not above it gives the Mac to no session but the one that holds it now, also while nobody holds it: it fails retryable, and the agent's next request gets a new number.
   Reason: a member's assignment reaches the runner with the next desired state and an agent's request with its registration; the number keeps a late message from moving the Mac back.
@@ -75,13 +84,18 @@ Inside the booking the Mac is held by exactly one session of the workgroup at a 
   The box is **not** erased: its account, its files and `/workspace` stay.
   Reason: the booking and its data belong to the workgroup, so passing the Mac on inside the workgroup is no change of customer; clause (iii) concerns the lessee, which is the workgroup's organization.
 - **Release:** `mac.release` of the holder ends its hold; the booking goes on without a holder until its end, and the next `mac.request` of the workgroup takes it.
-  The end of the holder's session or the close of its task lets the Mac go the same way.
+  The end of the holder's session or the close of its task lets the Mac go the same way, and so does the failure or the hub's expiry of the `mac.request` that took it: the hub ends the open hold itself with the reason `session_ended`, `task_closed` or `request_failed` (the row stays, [E-66](../KONZEPT.md#e-66)).
+  Reason: a hold that holds nothing would otherwise keep showing an agent that no longer reaches the Mac.
 - **Erase:** the box is erased and set up again, as ADR-325 §6 and §7 describe, only when the booking ends.
 
 ### 4. Charging
 
 - When the booking starts, the hub books one charge of the minimum period: `minimum_hours` Mac hours, on the booking's organization and workgroup.
   A booking by an agent starts when its `mac.request` succeeded; a booking by a member with the first runtime item of its Mac (`agent_hub.macbooking.outbox`).
+  The runner marks every Mac item it meters under `billing.api` 4 (`names_booking`) and names the booking in every runtime item of the booked Mac (`booking_id`, contracts/changes/MAC-BOOKING-RUNTIME.md).
+  For a marked item only the item that names the booking starts a member's booking, and only the booked Mac's items are covered by the minimum period, never a Mac of a task or a session of the same workgroup on the device.
+  An unmarked item, from an older runner or metered before the runner read `billing.api` 4, is matched by workgroup and device as before.
+  Reason: another Mac of the workgroup on the same device must neither start a booking whose box is not ready nor run free under its minimum period.
 - A Mac hour costs `mac_packages` × `per_package_hour` (12 × 0.072 = 0.864 USD in the list of ADR-1085), derived from the package price and never a second number; a list without the package price uses its `per_hour.mac` (stored history).
   The code lives in its own module (`agent_hub.billing.mac`), and the runtime handler calls it before its own pricing, so the price list parser of ADR-1085 and this change meet only in two inserted lines.
   So the minimum is 24 × 0.864 = 20.736 USD.

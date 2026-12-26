@@ -220,8 +220,12 @@ a new booking; the other agent's running jobs end, and its files stay on the Mac
 `mac.release` gives it back to the workgroup; it neither ends the booking nor erases the Mac.
 The booking ends at its end time or when a member of the workgroup ends it after the 24 hours; only then is the Mac
 erased.
-A `mac.request` refused with `workvm_unavailable` while your workgroup holds a Mac means the Mac is steered by another
-device than your session's: tell the person.
+A `mac.request` refused with `workvm_unavailable` while your workgroup holds a Mac has one of two reasons, and the
+refusal's message names which.
+While the workgroup's booking still waits for the `mac.request` that booked it, ask again in a few minutes: nobody else
+takes the Mac until that request ended.
+When the Mac is steered by another device than your session's, ask again later, and tell the person if the refusal
+persists.
 
 ## The platform browser
 
@@ -807,8 +811,8 @@ Operation types and parameter examples:
   does not read) or `{"kind": "pull", "repo": …, "number": …}`.
   `not_found` means that the repository is no core repository of the organization or the named target is not open or not
   of your workgroup.
-  Your own task never waits for the target, and at most 50 entries your task assigned have an open one
-  (`limit_exceeded` beyond):
+  Your own task never waits for the target.
+  A new assignment is refused with `limit_exceeded` while 50 of the newest 200 your task made have an open target:
   `{"type": "task.capture", "params": {"repo": "example-org/example-repo", "list": "test-results", "entry": "hub/tasks", "title": "Repair the test run hub/tasks", "text": "The run is red on develop as well: two tests of the queue fail."}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
