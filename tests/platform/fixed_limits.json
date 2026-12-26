@@ -1072,7 +1072,8 @@
    "MAX_SEQ": "integer"
   },
   "src/agent_hub/workgroups/read.py": {
-   "DEVICES_MAX": "page"
+   "DEVICES_MAX": "page",
+   "DEVICES_TOTAL_MAX": "page"
   },
   "src/agent_hub/wraps/routes.py": {
    "MAX_EPOCH": "integer"
@@ -4060,7 +4061,8 @@
   "contracts/api/org-devices.response.json": {
    "/properties/devices/items/properties/assigned_wgs/maxItems": "answer",
    "/properties/devices/items/properties/vms/maxItems": "answer",
-   "/properties/devices/maxItems": "answer"
+   "/properties/devices/maxItems": "answer",
+   "/properties/total/maximum": "integer"
   },
   "contracts/api/org-get.response.json": {
    "/properties/members/maxItems": "answer",

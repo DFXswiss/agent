@@ -1,6 +1,7 @@
 """Routes of the workgroups area (03-api.md section 4.5): `GET /v1/workgroups/{wg}` (`wg:read`),
 `GET /v1/workgroups/{wg}/device-candidates` (`wg:write`) and `GET /v1/orgs/{org}/devices` (`org:member`); both device
-lists take the optional `before`/`limit` of ADR-086 section 2 (`agent_hub.workgroups.read`).
+lists take the optional `before`/`limit` of ADR-086 section 2 (`agent_hub.workgroups.read`), the devices of an
+organization also `retired`, with their `total` on every page.
 
 While the feature `multi_agent` is on (ADR-1027) `GET /v1/workgroups/{wg}` also answers the workgroup's default
 combination (`agent_default`) and the table of allowed combinations (`agent_combinations`), and
@@ -72,11 +73,19 @@ def _candidates(context: HubContext, user: UUID, wg: UUID, window: paging.Window
         return read.candidates(connection, wg, context.clock(), context.config.device_online_seconds, window)
 
 
-def _org_devices(context: HubContext, user: UUID, org: UUID, window: paging.Window) -> dict[str, Any]:
+def _org_devices(
+    context: HubContext, user: UUID, org: UUID, window: paging.Window, retired: str | None
+) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
         return read.org_devices(
-            connection, org, context.clock(), context.config.device_online_seconds, user=user, window=window
+            connection,
+            org,
+            context.clock(),
+            context.config.device_online_seconds,
+            user=user,
+            window=window,
+            retired=retired,
         )
 
 
@@ -110,8 +119,14 @@ async def get_device_candidates(
 
 @router.get("/v1/orgs/{org}/devices", auth="browser", right="org:member", read_resource="org.devices")
 async def get_org_devices(
-    context: Context, principal: CurrentPrincipal, org: str, before: str | None = None, limit: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    before: str | None = None,
+    limit: str | None = None,
+    retired: str | None = None,
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     org_id = path_id(org)
-    return await asyncio.to_thread(_org_devices, context, user, org_id, read.device_window(before, limit))
+    window = read.device_window(before, limit)
+    return await asyncio.to_thread(_org_devices, context, user, org_id, window, read.retired_filter(retired))
