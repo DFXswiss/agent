@@ -106,13 +106,16 @@ class Live:
 def failed_devices(
     connection: Connection, now: datetime, failover_seconds: int, online_seconds: int, *, lock: bool = False
 ) -> dict[str, Failed]:
-    """The failed devices by ID (module docstring); `lock` holds their rows `FOR UPDATE SKIP LOCKED`, so a device
-    that is connecting (its connect holds the row) counts as not failed in this transaction."""
+    """The failed devices by ID (module docstring); `lock` holds their rows `FOR NO KEY UPDATE SKIP LOCKED`, so a
+    device that is connecting (its connect holds the row) counts as not failed in this transaction. Never `FOR UPDATE`:
+    an insert that names the device holds its `FOR KEY SHARE` and then waits for the audit lock this sweep holds, so
+    `FOR UPDATE` would skip that device for no reason, or keep the insert waiting
+    (`agent_hub.platform.pause.DEVICE_ROW_LOCK`)."""
     found = connection.execute(
         "SELECT d.id, d.kind, d.owner_org, COALESCE(d.offline_since, d.retired_at), d.retired_at IS NOT NULL"
         " FROM hub.device d WHERE d.retired_at IS NOT NULL OR (d.offline_since <= %s"
         " AND NOT EXISTS (SELECT 1 FROM hub.device_presence p WHERE p.device_id = d.id AND p.disconnected_at IS NULL"
-        " AND p.last_heartbeat_at > %s))" + (" ORDER BY d.id FOR UPDATE OF d SKIP LOCKED" if lock else ""),
+        " AND p.last_heartbeat_at > %s))" + (" ORDER BY d.id FOR NO KEY UPDATE OF d SKIP LOCKED" if lock else ""),
         (now - timedelta(seconds=failover_seconds), load.online_after(now, online_seconds)),
     ).fetchall()
     return {

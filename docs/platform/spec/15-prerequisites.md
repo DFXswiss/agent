@@ -761,7 +761,7 @@ packages that add them.
 - Code: `namespace_invalid`
   - Where: reader of a deploy mailbox (`agent_hub.deploy.approval`, the agent tool's `deploy pending` and `deploy sign`, ADR-849 §3.4, §7)
   - Class: `third_party`
-  - Why it is needed: a signature was made in another SSHSIG namespace than `dfx-deploy-prd`; the gate would not take it, so it must not count as an approval (ADR-849 T3)
+  - Why it is needed: a signature was made in another SSHSIG namespace than `dfx-deploy-prd`; the gate would not take it, so it must not count as an approval (ADR-849 T6)
   - Handling: the step the platform starts (E-05): the signature is not counted and is listed with its reason; nothing else changes
   - Started by: agent tool
 - Code: `no_changes`
@@ -1030,10 +1030,10 @@ packages that add them.
   - Handling: the step the platform starts (E-05): the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition)
   - Started by: client
 - Code: `request_unknown`
-  - Where: `agent-platform deploy sign` (reader checks of `agent_hub.deploy.approval`, ADR-849 §7)
+  - Where: reader of a deploy mailbox (`agent_hub.deploy.approval.state_of`, ADR-849 §7), read by the agent tool's `deploy sign`
   - Class: `input`
-  - Why it is needed: no target the person reads holds a proposal with this request ID; there is no checked text to sign
-  - Handling: the step the platform starts (E-05): nothing is signed; the person takes the request ID from `agent-platform deploy pending` or from the approval page
+  - Why it is needed: the mailbox holds no proposal with this request ID; there is no checked text to sign
+  - Handling: the step the platform starts (E-05): `deploy sign` looks in the next target, and when no target the person reads holds the request it answers `not_found` with the reason `request` and signs nothing; the person takes the request ID from `agent-platform deploy pending` or from the approval page
   - Started by: person who holds the key
 - Code: `revision_tag_bound`
   - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)

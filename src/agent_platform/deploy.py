@@ -995,28 +995,20 @@ def _find(
     has a cut mailbox (`mailbox_cut`: a second copy of the text may lie past that cut), or when a target that is not
     retired has a record that does not open (`target_unreadable`: its mailbox cannot be read, so it may hold the
     request). `_recheck` runs this scan again, so the same rules hold after the confirmation and after signing. Without
-    `now` the time is taken after each mailbox is read, so a slow scan never checks a request at a time before it."""
-    refusal: approval.Refused | None = None
-    cut: list[Place] = []
+    `now` the request is checked at a time taken after the last mailbox is read, so a slow scan of any target never
+    checks it at a time before the scan ended."""
     places, targets_cut, unreadable = _places(account, wg)
     if targets_cut:
         raise PlatformError("deploy_refused", reason="targets_cut")
     if unreadable:
         raise PlatformError("deploy_refused", reason="target_unreadable")
-    matches: list[tuple[Place, approval.RequestState, bool]] = []
-    for place in places:
-        box, was_cut = _mailbox(account, place)
-        if was_cut:
-            cut.append(place)
-        try:
-            matches.append((place, approval.state_of(box, request_id, now or _now()), was_cut))
-        except approval.Refused as error:
-            if error.code != "request_unknown":
-                refusal = error
+    matches, cut, refusal = _scan(account, places, request_id, now)
     if len(matches) > 1:
         raise PlatformError("deploy_refused", reason="request_ambiguous")
     if matches:
-        place, state, was_cut = matches[0]
+        place, box, was_cut = matches[0]
+        # the time after the whole scan: a later target's mailbox read may have passed the request's `not-after`
+        state = approval.state_of(box, request_id, now or _now())
         if state.request.release:
             # a release is approved with a passkey on the pull request page and counted by the hub
             # (ADR-1821 sections 4 and 5); a signature stored here would never count
@@ -1029,6 +1021,28 @@ def _find(
     if cut:
         raise PlatformError("deploy_refused", reason="mailbox_cut")
     raise PlatformError("not_found", reason="request")
+
+
+def _scan(
+    account: Account, places: list[Place], request_id: str, now: datetime | None
+) -> tuple[list[tuple[Place, approval.Mailbox, bool]], list[Place], approval.Refused | None]:
+    """Every mailbox of `places` read once: the targets that hold the request with their mailbox and whether it was
+    cut, the targets whose mailbox was cut, and the reader's refusal of a proposal entry of the request."""
+    matches: list[tuple[Place, approval.Mailbox, bool]] = []
+    cut: list[Place] = []
+    refusal: approval.Refused | None = None
+    for place in places:
+        box, was_cut = _mailbox(account, place)
+        if was_cut:
+            cut.append(place)
+        try:
+            approval.state_of(box, request_id, now or _now())
+        except approval.Refused as error:
+            if error.code != "request_unknown":
+                refusal = error
+        else:
+            matches.append((place, box, was_cut))
+    return matches, cut, refusal
 
 
 def _same_mapping(place: Place, request: gate.Request) -> bool:
@@ -1133,7 +1147,9 @@ def deploy_sign(
 ) -> dict[str, Any]:
     """`deploy sign`: the checks of the approval page, the text and the compare link, the person's confirmation, the
     local `ssh-keygen` signature checked again, sealed to the device and the reader (ADR-849 section 3.4) and stored
-    with `POST /v1/deploy-targets/{id}/signatures`. Only the signature leaves this computer."""
+    with `POST /v1/deploy-targets/{id}/signatures`. Only the signature leaves this computer. The store is a step of the
+    person (ADR-1750): a `403 confirmation_required` is confirmed with the passkey in the web client, and
+    `AgentClient.call` then sends the same sealed entry once more."""
     if REQUEST_ID_RE.fullmatch(request_id) is None:
         raise PlatformError("invalid_argument", reason="request")
     # the request first: a release request is refused before `ssh-keygen` reads the key

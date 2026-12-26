@@ -258,6 +258,7 @@ Size limits from `04-crypto.md` E8.
     Its second key is an expression only that read names, so no plan of the read takes `task_count_xid` instead.
   - Partial index `task_model_access_failed` (`owner_id`, `state_at`, `id`) WHERE `state` = `failed` AND `state_reason` = `model_access_unavailable` (ADR-2431, hub migration `20261224160513_task_model_access_failed`, built concurrently): an owner's tasks that failed for want of model access, oldest failure first.
     It serves the credential write, which reads at most six of them (`agent_hub.sessions.model_retry.FAILED_SQL`), and the scheduler's worker and the job `scheduler.reschedule`, which read at most 21 of a marked owner's after the mark's cursor (`DUE_SQL`, table `model_retry_due`); both name the state and the reason as constants.
+  - Partial index `task_placement_vm` (`placement_vm_id`) WHERE `placement_vm_id` IS NOT NULL (hub migration `20261224164543_task_placement_vm_index`, built concurrently, ADR-1191): the tasks that chose a VM, which a switch of the device hands to the VM's successor under the global audit lock (`agent_hub.vmswitch.service.apply_report`), one probe instead of a read of every task.
   - Columns: `id` PK, `org_id`, `wg_id`, `owner_id`, `github_identity` NULL (KOR-47), `state` CHECK in (`scheduling`,`starting`,`working`,`idle`,`failed`,`closed`), `state_reason` NULL, `created_at`, `state_at`, `last_activity_at`, `closed_at` NULL, `placement_device_id` NULL, `placement_vm_id` NULL (the chosen device and VM, ADR-075 §6), `number` bigint (KOR-52:
     1, 2, 3 … per organization, set by the trigger `task_number` from `task_counter`; UNIQUE (`org_id`,`number`)), `handling` text NOT NULL default `session` CHECK in (`todo`,`session`,`orchestrator`) (ADR-1012 §1, hub migration `20261212092241_task_handling`: how the task is handled;
     a task that never had a session was set `todo`), `model_by_role` boolean NOT NULL default false (the same migration: the hub stored the task's `model_id` as the role model of its handling, ADR-1012 §4; cleared by a person's `PUT /v1/tasks/{task}/model`; while set the model is a preference: neither
@@ -1532,11 +1533,24 @@ The backup exports none of them: a restored hub projects its audit again.
     The hub claims under an advisory lock of pull request, head and kind, and also refuses a claim of the same result next to a live row of an unknown model, or of an unknown model next to a live row of any model.
     A live row with `model_read` false holds every model while its operation is not `succeeded` and always holds a review of an unknown model; it stops holding a Review 2 of a known model once its operation succeeded at least `reviews.SETTLED` (15 minutes) ago, and the posted reviews then decide.
     A row is released when its operation fails or expires (`released_at`, set once, `agent_hub.operations.reviews.release`) and never deleted (E-66).
-- Table: `entry_repair` (migration `20261225111114_entry_repair`, [ADR-2778](../adr/2778-a-session-assigns-who-repairs-an-ignored-entry.md))
+- Table: `entry_repair` (migrations `20261225111114_entry_repair`, `20261226091200_entry_repair_asking_newest` and `20261226133500_entry_repair_asking_drop`, [ADR-2778](../adr/2778-a-session-assigns-who-repairs-an-ignored-entry.md))
   - Columns: (`repo_id` uuid FK `core_repo`,`list` text `test-results`/`response-times`,`entry` text 1-200) PK, `org_id` uuid, `task_id` uuid NULL, `number` integer NULL, `asking_task_id` uuid, `operation_id` uuid, `assigned_at` timestamptz
   - Notes: who repairs an ignored entry of a core repository's list, assigned by a session with `task.capture`, one target per entry for the whole organization: exactly one of `task_id` and `number` (a pull request of the same repository); the names are in the clear (04-crypto.md §7).
     Whether the target is open is read from `task.state` and `core_pull.state` and never kept here; the row passes to another target only once its own is closed or merged; `row_history` keeps the old row (E-66).
-    `asking_task_id` is the task whose session assigned it (index `entry_repair_asking`): at most 50 of its assignments have an open target; `operation_id` is the operation, so its repetition answers the same.
+    `asking_task_id` is the task whose session assigned it (index `entry_repair_asking_newest` with `assigned_at`): a new assignment is refused while 50 of its newest 200 have an open target; `operation_id` is the operation, so its repetition answers the same.
+- Table: `measuring_run` (migration `20261226105500_measuring_runs`, [ADR-2852](../adr/2852-the-hub-measures-develop-every-night.md))
+  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `head` (40 hex), `night` date NULL, `started_by` uuid NULL (exactly one of both), `state` (`listing`, `measuring`, `entering`, `publishing`, `done`, `failed`, `stopped`), `reason` NULL, `stopped_by` NULL, `commit_sha` NULL, `number` NULL, `created_at`, `ended_at` NULL
+  - Keys: UNIQUE (`repo_id`) WHERE `ended_at` IS NULL; UNIQUE (`repo_id`, `night`) WHERE `night` IS NOT NULL; index (`org_id`, `created_at` DESC, `id` DESC)
+  - Notes: one measuring run of a core repository at one commit of develop, by the hub's clock or by hand (`agent_hub.measuring`); `commit_sha` and `number` are the commit and the pull request it ended with.
+    Never deleted (E-66); every overwrite of the three tables is kept by `hub.keep_row()`.
+- Table: `measuring_job` (same migration)
+  - Columns: `id` PK, `org_id`, `run_id` → `measuring_run`, `kind` (`list`, `test`, `time`, `enter`), `state` (`waiting`, `placed`, `done`, `unfinished`), `attempts` (0-2), `cores`, `seconds`, `device_id` NULL, `reason` NULL, `placed_at` NULL, `ended_at` NULL
+  - Keys: index (`run_id`); index (`seconds` DESC, `id`) WHERE `state` = 'waiting'; index (`device_id`) WHERE `state` = 'placed'
+  - Notes: one VM of a run; one the platform lost is placed once more, then the job is `unfinished`.
+- Table: `measuring_row` (same migration)
+  - Columns: (`run_id` → `measuring_run`, `list` `test-results`/`response-times`, `entry`) PK, `org_id`, `job_id` → `measuring_job`, `report` NULL, `verdict` NULL (`pass`, `fail`), `at` NULL (all three or none)
+  - Keys: index (`job_id`)
+  - Notes: one row of the two lists a run renews; `report` is the line the repository's own script printed, kept as soon as it is there; the names are in the clear as in `entry_repair` (04-crypto.md §7).
 
 ### 2.6 Whiteboards and notifications
 
@@ -1705,10 +1719,13 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the hub's record of every attempt of a `loki.query` it ran (ADR-775 §5, hub migration `0106_production_logs`): the query text and metadata, never a line of the result; it counts the bounds (an attempt unfinished after 120 s no longer counts as open); the writer inserts and updates, never deletes
 - Table: `github_app`
   - Columns: `identity_id` PK → `credential.id` ON DELETE CASCADE, `app_id` bigint (> 0), `slug` text (`^[a-z0-9][a-z0-9-]{0,33}$`), `set_by`, `set_at`, `installation_id` bigint NULL (> 0), `account_id` bigint NULL (> 0), both or neither (`github_app_installation_pair`),
-    `head_read_installation_id` bigint NULL (> 0), `head_read_account_id` bigint NULL (> 0), both or neither (`github_app_head_read_pair`)
+    `head_read_installation_id` bigint NULL (> 0), `head_read_account_id` bigint NULL (> 0), both or neither (`github_app_head_read_pair`),
+    `further_installations` jsonb (an array of at most 4 objects `{installation_id, account_id}`, default `[]`; empty without a chosen installation, `github_app_further_needs_choice`)
   - Notes: the public part of a company GitHub record that holds a GitHub App (ADR-681, hub migration `0080_github_app`): written with the record's `PUT` by an admin of the owning organization, removed by a version without `app` and with the record; never for a personal record or in a private organization; the private key, a JWT or a token never reach the hub.
     `installation_id` and `account_id` are the installation of that App the organization chose and the ID of the GitHub account it is on (ADR-1759 §1, hub migration `20261219114809_github_app_installation`).
-    They are set by an admin of the owning organization with `PUT /v1/github-identities/{id}/installation` and cleared by a version of the record that names another App; the hub's provider of the one App acts for the organization only with exactly this installation and account, except the head read of ADR-1778 §9 below.
+    They are set by an admin of the owning organization with `PUT /v1/github-identities/{id}/installation` and cleared by a version of the record that names another App; the hub's provider of the one App acts for the organization only with exactly this installation and account, except the further installations and the head read of ADR-1778 §9 below.
+    `further_installations` are further installations of the same App on other GitHub accounts ([ADR-2842](../adr/2842-the-hub-acts-through-further-installations-of-its-app.md), hub migration `20261226102800_github_app_further_installations`).
+    They are set with the same route, sorted by installation and emptied like the choice; the provider checks each at GitHub and acts through it for the repositories of its account.
     `head_read_installation_id` and `head_read_account_id` are one more installation of the same App on another GitHub account that the organization authorized for the central builds' head read alone (ADR-1778 §9, hub migration `20261221090532_github_app_head_read_installation`), set with `PUT /v1/github-identities/{id}/head-read-installation` and cleared like the choice; they never change it.
     Since 2026-12-22 the partial index `github_app_installations` (`app_id`, `installation_id`) WHERE `installation_id` IS NOT NULL serves the webhook route's lookup of a delivery's installation (hub migration `20261222181539_github_hook_kind`, ADR-2032 S2).
     The chosen installation is the organization admin's unverified choice, written without a GitHub call; the webhook route reads it as a binding of an `app` hook's deliveries, and until S5 such deliveries are never handed to the pull reader (`github_hook` below).
@@ -1943,6 +1960,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `reconciled_at` NULL (the start time of the newest reconciliation that completed: every page answered and every pull request it queued written; a pass a hold or a failure ended leaves it; a bump column of the history like `read_at`; ADR-1490, hub migration `20261217214854_core_repo_reconciled`)
   - Keys: UNIQUE (`org_id`, `full_name`) WHERE listed and named (`core_repo_listed_name`), UNIQUE (`org_id`, `alias`) WHERE listed and aliased (`core_repo_listed_alias`), index (`org_id`, `listed_at`, `id`)
   - Notes: a core repository of `docs/a38.md` for the organization of `AGENT_HUB_CORE_REPOS_ORG` (hub migration `20261214110324_core_pulls`), written by the job `pulls.sync_repos` from `agent_hub/pulls/core_repos.json`.
+    An entry of that file with `when: reached` is listed only while `installation_reach.repos` of that organization names it (ADR-2869).
     GitHub's facts, `read_at`, `read_error` (`not_installed`, `forbidden`) and the reader's state are written by the pull reader, the job `pulls.read` (`agent_hub.pulls.reader`), the state on every pass and only when it changed.
     A repository removed from the list gets `unlisted_at` and keeps its rows (E-66); every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
 - Table: `core_branch` **(new, ADR-1137)**
@@ -3283,8 +3301,9 @@ the build artefacts the remembered tree tracks; ADR-776 (migration `0081_task_wi
 the desired state named closed whose traces the device has not wiped yet (`task_id` PK, `closed_at`, `state`
 `waiting`/`failed`, `reason` a closed code, `attempts`, `next_at`, `learned` `closed`/`gone`), deleted in the transaction that deletes every row
 of the schema owned by the task's IDs (`05-runner.md` §6.8), `github_archive_use` (`name` of a kept GitHub archive,
-`task_id`, PK both) and `context_blob_use` (`sha` of a blob of the encrypted blob store, `task_id`, PK both) – the tasks
-that used each archive and blob; the wipe of a task removes those no other task used and deletes the task's rows;
+`task_id`, PK both; not written since 2026-12-26, no archive is kept) and `context_blob_use` (`sha` of a blob of the
+encrypted blob store, `task_id`, PK both) – the tasks
+that used each blob; the wipe of a task removes those no other task used and deletes the task's rows;
 ADR-776 (migration `0082_read_refetch`): `read_refetch` –
 one row per workgroup scope a wiped task had kept read or profile events in (`scope_id`, `task_tag` = SHA-256 of a
 fixed prefix and the task ID, never the ID, PK both; `from_seq`, `upto_seq`; `title_seq`, `agent_name_seq` the scope

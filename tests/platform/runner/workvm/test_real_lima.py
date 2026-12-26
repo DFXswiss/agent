@@ -163,12 +163,9 @@ def test_work_image_export_to_a_running_slot_vm(lima: Lima, tmp_path: Path) -> N
     steps = [fields["step"] for name, fields in facts if name == "workvm.image"]
     assert steps == ["create", "start", "bundle", "provision", "smoke", "seal", "stop", "rename", "export", "register"]
     assert registered == [built.name]
-    instance = lima.get(built.name)
-    assert instance is not None
-    assert instance.status == "Stopped"
+    assert lima.get(built.name) is None  # the exported disk is the image's only copy
     assert built.export == exports / f"{built.name}.img"
-    disk = Path(shell.disk_path(instance.dir))
-    assert built.export.stat().st_size == disk.stat().st_size == 10 << 30
+    assert built.export.stat().st_size == 10 << 30
     assert built.export.stat().st_mode & 0o777 == 0o644
     assert built.export.stat().st_blocks * 512 < built.export.stat().st_size  # copied sparsely
 
@@ -199,5 +196,4 @@ def test_work_image_export_to_a_running_slot_vm(lima: Lima, tmp_path: Path) -> N
     assert lima.delete(vm) is True
     assert lima.get(vm) is None
     assert lima.delete(base) is True
-    assert lima.delete(built.name) is True
     assert {i.name for i in lima.list()} & {built.name, base, vm} == set()
