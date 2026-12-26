@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/v1/me/model-credentials` | browser | plain | not measured |
+| GET | `/v1/me/model-credentials` | browser | plain | partly measured [P-PR2900](../P-PR2900.md) |
