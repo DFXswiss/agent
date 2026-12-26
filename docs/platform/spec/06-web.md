@@ -806,7 +806,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   It stands in the sub-page shell (`FullListPage`) with the way back "Home" to `/o/:org`.
   Its introduction holds, in this order, the overview (`overview`), what the shown situation means (`home.situation.hint`) and its numbers (`home.situation.scope`).
   The overview shows six figures, the situations that need a person (`answer`, `person`, `merge`, `decision`, `stuck`, `result`); the number is the switch of the list below.
-  The other situations (`paused`, `todo`, `working`) and "Finished today" stand in the open below "More situations" (`overview.more`), each a line with its number, name and hint; none is removed.
+  The other situations (`paused`, `pull`, `todo`, `working`) and "Finished today" stand in the open below "More situations" (`overview.more`), each a line with its number, name and hint; none is removed.
   The other organizations with tasks of the shown situation stand in "In other organizations" (`overview.elsewhere`), each a link to the same sub-page there.
   The switch "By person" leads to `/o/:org/people` (§4.0a).
   For "Needs a decision" the introduction also holds the link "Show all {n} subscriptions that need you" (`home.situation.subscriptions`) to "My subscriptions" with the hub's number.
@@ -834,7 +834,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - Tile: `merge`
     - English: Waiting for the merge
     - Deutsch: Wartet auf Merge
-    - Counter: records: `open_merge`: `needs_decision/merge` (the entry names its pull requests, `PullLine`)
+    - Counter: records: `open_merge`: `needs_decision/merge`: only a person's merge is missing (the entry names its pull requests, `PullLine`)
   - Tile: `decision`
     - English: Needs a decision
     - Deutsch: Braucht eine Entscheidung
@@ -848,10 +848,14 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     - Deutsch: Pausiert
     - Counter: records: `open_paused`: `blocked/quota_wait` – waits for model quota and continues by itself; cards "Paused"
     - Counter: `open_paused` also counts `blocked/urgency_hold`, held by the urgency rule, which continues by itself (ADR-1148).
+  - Tile: `pull`
+    - English: Pull request open
+    - Deutsch: Pull Request offen
+    - Counter: records: `open_pull`: `done/pull_*` – the agent rests and an open pull request of the task lacks something else than a person's merge; no step of the user is due
   - Tile: `result`
     - English: Result ready
     - Deutsch: Ergebnis liegt vor
-    - Counter: records: `open_result`: `done` without `done/closed` and `done/unstarted` – the agent ended its turn and nobody booked the task done
+    - Counter: records: `open_result`: `done` without `done/closed`, `done/unstarted` and `done/pull_*` – the agent ended its turn and nobody booked the task done
   - Tile: `todo`
     - English: No agent started
     - Deutsch: Kein Agent gestartet
@@ -871,7 +875,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The head links the task
   dashboard (§5.1a).
 - **A tile is a switch**: right below the tiles the list of exactly its tasks of the shown organization
-  (`?show=answer|person|merge|decision|stuck|result|todo|working|done`; "Waiting for an answer" while the address names
+  (`?show=answer|person|merge|decision|stuck|paused|pull|result|todo|working|done`; "Waiting for an answer" while the address names
   none, the former `no_agent` opens "Stuck" and `waiting` "Waiting for an answer", so what needs a person comes first): the lists `…/attention?situation=<tile>` and, for "Finished today",
   `…/attention?situation=closed` with `since` = local midnight (with the link to the default workgroup's task list).
   Every other organization with tasks in
@@ -1347,7 +1351,11 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - State: `merge`
     - English: Waiting for the merge
     - Deutsch: Wartet auf Merge
-    - When (the hub's record): `needs_decision/merge`: the task's own pull request waits for its merge (HOT-53)
+    - When (the hub's record): `needs_decision/merge`: every open pull request of the task is finished and lacks only a person's merge (ADR-076 section 2, rule 6a)
+  - State: `pull`
+    - English: Pull request open
+    - Deutsch: Pull Request offen
+    - When (the hub's record): `done/pull_*`: an open pull request of the resting task lacks something else; the reason beside the word names it, for example "Review missing" / "Review fehlt" or "Pull request is a draft" / "Pull Request ist ein Entwurf"
   - State: `assigned`
     - English: Waiting for the assigned person
     - Deutsch: Wartet auf die zugewiesene Person
@@ -1382,7 +1390,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   `idle`, `closed`, `working`, `starting` and an unknown reason add nothing.
   The line after it follows the state word
   (the hub's `since_kind`), never the tile the card stands in: "Running for 5 min" (`working`), "Starting for …", "Waiting for …" (`question`,
-  `assigned`), "Failed for …" (`failed`), "Paused for …", "Finished 14:05" (`result`, `closed`), "Captured 14:05"
+  `assigned`), "Failed for …" (`failed`), "Paused for …", "Waiting for …" (`pull`), "Finished 14:05" (`result`, `closed`), "Captured 14:05"
   (`none`); the subagents only while the agent works.
   Each tile of the sub-page of the situations holds the tasks of one situation
   (HOT-53, the table above), and its words are those of its cards: "Stuck" holds the cards "Failed", "Paused" the cards
@@ -1995,6 +2003,7 @@ The badge of the entry Home, which shows nothing at zero, shows a grey dash inst
 The counters per person of the task overview (`tasks.group.person.counting`) and the member list (`PeopleStatus`) say the same of their figures.
 The hub counts the five task states of the design DFX Work in the same answers: `by_work_state` (Waiting for merge `merge`, Waiting `waiting`, Running `working`, No agent `noagent`, Finished `done`) and `done_today`, the tasks closed since the start of the reader's day ("Finished today"; contracts/changes/DFX-WORK-STATES.md).
 Every row's attention record names its state as `work_state`; the client shows these values and derives and adds up none of them (E-58).
+A row in the state `noagent` whose record is `done/pull_*` shows the words of that reason instead of "No agent" (`workStateKey`), for example "Review missing" / "Review fehlt": what the task's pull request lacks.
 A filter by one of the five states (the Home tiles, the status select of the filter bar) is the hub's query parameter `work_state` of the list and of the counters (filter key `work_state`); the hub decides which rows such a list holds, so a changed row does not move into it from a frame and the list loads again instead.
 Each entry of the hub's `people` names the person's open tasks per state (`by_work_state`); "Members" shows Open, Waiting and Running per person from it and adds up nothing.
 The tile "Finished today" opens the list with the hub's query parameter `done_today`, the zone of the reader's day the counters counted in (`UTC` for counters read without `tz`; filter key `done_today`, `withDoneToday`), so the list holds exactly the tasks `done_today` counts; the hub decides its rows, as for `work_state`.

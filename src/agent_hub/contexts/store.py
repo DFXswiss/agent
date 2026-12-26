@@ -700,7 +700,7 @@ def new_link(
     if stored is None:
         return False
     _device_audit(connection, session, device, now=now, action=PR_LINKED, tag=tag, epoch=epoch)
-    # an open pull request is an input of the attention record ("waiting for the merge", HOT-53)
+    # an open pull request is an input of the attention record (rule 6, HOT-53)
     from agent_hub.attention import store as attention  # noqa: PLC0415 - the attention area reads this table
 
     attention.refresh(connection, session.task_id, now, effects or Effects())

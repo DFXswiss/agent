@@ -17,17 +17,22 @@ A changed record is
 announced like any refresh (frame, notification after the commit); an unchanged one writes nothing. Each task
 has its own short transaction (the refresh holds the global audit lock), and the backfill batches are small for the
 same reason. It also re-derives, once, the `done/idle` records of tasks that never had a session: a release before
-HOT-53 stage 2 derived `done/idle` for them, now `done/unstarted` (the select finds none once they are re-derived). Last
-it books the tasks whose agent reported them done while something was still open, once nothing is
+HOT-53 stage 2 derived `done/idle` for them, now `done/unstarted` (the select finds none once they are re-derived).
+Then it follows the pull requests of the idle tasks: a review, a check, a conflict or the hub's decision changes what
+they lack (`agent_hub.attention.pulls`) without a write to the task. It reads that for every idle task with an open link
+whose record rule 6 made, `BATCH` tasks per statement, and re-derives only the tasks whose record names something else,
+so a pass without a change takes no lock and writes nothing, and a record is at most one pass behind the hub's state.
+Last it books the tasks whose agent reported them done while something was still open, once nothing is
 (`agent_hub.tasks.completion.recheck_reports`, HOT-53): a late pull-request link, a captured task a person completed.
 """
 
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
-from agent_hub.attention import store
-from agent_hub.attention.derive import GITHUB_WAIT, MODEL_RETRY
+from agent_hub.attention import pulls, store
+from agent_hub.attention.derive import GITHUB_WAIT, IDLE, MERGE, MODEL_RETRY, PULL_LACKS
 from agent_hub.jobs import Job
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion
@@ -68,14 +73,36 @@ _RECHECK = (
 )
 
 
+_PULLED = (
+    "SELECT a.task_id, a.reason FROM hub.task_attention a WHERE a.reason = ANY(%s) AND EXISTS (SELECT 1"
+    " FROM hub.pr_link l WHERE l.task_id = a.task_id AND l.session_id IS NOT NULL AND l.outcome IS NULL)"
+    " ORDER BY a.task_id"
+)
+"""The records of rule 6 that name a pull request or could: those of an idle task with an open link."""
+
+
+def _moved(connection: Any) -> list[UUID]:
+    """The idle tasks whose open pull requests lack something else than their record names (module docstring)."""
+    with connection.transaction():
+        stored = connection.execute(_PULLED, ([MERGE[1], IDLE, *PULL_LACKS],)).fetchall()
+    found: list[UUID] = []
+    for start in range(0, len(stored), BATCH):
+        part = stored[start : start + BATCH]
+        with connection.transaction():
+            lacks = pulls.lacks_sent(connection, [task_id for task_id, _reason in part])()
+        found += [task_id for task_id, reason in part if lacks.get(task_id, IDLE) != reason]
+    return found
+
+
 def recheck(context: Any) -> int:
-    """Re-derive the records of the tasks waiting for a device and of the GitHub waits and model continuations whose
-    time has passed (module docstring); how many were looked at."""
+    """Re-derive the records of the tasks waiting for a device, of the GitHub waits and model continuations whose time
+    has passed and of the tasks whose pull requests moved (module docstring); how many were looked at."""
     with context.pool.connection() as connection:
         with connection.transaction():
             params = {"timed": [GITHUB_WAIT[1], MODEL_RETRY[1]], "now": context.clock()}
-            found = connection.execute(_RECHECK, params).fetchall()
-        for (task_id,) in found:
+            found = [task_id for (task_id,) in connection.execute(_RECHECK, params).fetchall()]
+        found += _moved(connection)
+        for task_id in found:
             effects = Effects()
             with connection.transaction():
                 store.refresh(connection, task_id, context.clock(), effects)

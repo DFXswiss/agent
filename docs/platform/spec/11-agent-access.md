@@ -1029,7 +1029,7 @@ commands and options as `agent-platform <group> --help` lists them):
     a run's cores and memory from the hub's `sizes`), the reserved capacity as the hub's `vcpu` and `memory` quantities of the USD equivalent (`total.equivalent.resources`), and the USD equivalent at market prices; per session also the Claude subscriptions that served it, named as in `session show` (ADR-103 §5);
     `--order` by a consumption figure lists the largest first with the six figures per row (`core_time` and `memory_peak` null when never measured, last).
     The category `stalled` (DFXswiss/agent#1258, `agent_platform.stalled`) is found by the person's own client, never by a device or the hub (ADR-820):
-    an `idle` task whose main session is `idle` or `suspended`, whose attention record names the situation `result` or `merge` (or no record),
+    an `idle` task whose main session is `idle` or `suspended`, whose attention record names the situation `result`, `merge` or `pull` (or no record),
     that has no `human.question`, `human.approval` or `person.request` that is not final, no question the hub keeps open and no task captured by its `person.request` that is not closed,
     and either an own operation that is not final (`operation`) or a newest main-session text whose last three lines announce further own work
     (`announced`, English and German phrases such as "I'll continue once", "waiting for", "ich warte auf",

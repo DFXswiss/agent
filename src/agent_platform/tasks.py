@@ -75,7 +75,7 @@ KOR-75 (ADR-098 section 3): `task create --mode NAME` (repeatable) chooses worki
 
 The web's tab "Details" (06-web.md section 5.2b): `task show` names the state of the task's agent as the hub derives
 it (`agent_state` of the `attention` record of `GET /v1/tasks/{task}`: `working`, `result`, `question`, `merge`,
-`assigned`, `starting`, `failed`, `paused`, `closed`, `none`; null without a record), the record's next step
+`pull`, `assigned`, `starting`, `failed`, `paused`, `closed`, `none`; null without a record), the record's next step
 (`next_action`), the step of a task waiting for a place to run (`waiting_action` of the row) and its `last_change` (the
 hub's `last_change_at`: the later of the last activity and the last state change; contracts/changes/
 TASK-SESSION-FACTS.md). The runtime (`runtime_s`, `agent_platform.sessions.runtime_seconds`) is the hub's as well.
