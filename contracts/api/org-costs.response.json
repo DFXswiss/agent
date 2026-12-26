@@ -526,7 +526,67 @@
     },
     {
       "type": "object",
-      "description": "one page of the list part names, without the figures",
+      "description": "one page of the part people: its rows in by_person, without the figures and the other lists",
+      "properties": {
+        "org_id": {},
+        "currency": {},
+        "at": {},
+        "period": {},
+        "from": {},
+        "to": {},
+        "bucket": {},
+        "time_zone": {},
+        "recorded_since": {},
+        "egress_through": {},
+        "by_person": {},
+        "part": {
+          "type": "string",
+          "const": "people"
+        },
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "by_person",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the part tasks: its rows in top_tasks, without the figures and the other lists",
+      "properties": {
+        "org_id": {},
+        "currency": {},
+        "at": {},
+        "period": {},
+        "from": {},
+        "to": {},
+        "bucket": {},
+        "time_zone": {},
+        "recorded_since": {},
+        "egress_through": {},
+        "top_tasks": {},
+        "part": {
+          "type": "string",
+          "const": "tasks"
+        },
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "top_tasks",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the part models: its rows in models, without the figures and the other lists",
       "properties": {
         "org_id": {},
         "currency": {},
@@ -539,14 +599,16 @@
         "recorded_since": {},
         "egress_through": {},
         "models": {},
-        "by_person": {},
-        "top_tasks": {},
-        "part": {},
+        "part": {
+          "type": "string",
+          "const": "models"
+        },
         "next_before": {},
         "total": {}
       },
       "required": [
         "part",
+        "models",
         "next_before",
         "total"
       ],

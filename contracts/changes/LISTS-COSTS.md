@@ -10,6 +10,7 @@ A request without one of the new parameters gets exactly the answer of before.
 - `api/org-costs-value.request.json`: optional `part` (`tasks`, `people`, `models` or `subscriptions`), `before` and `limit`.
 - `api/org-costs.response.json`, `api/org-costs-person.response.json` and `api/org-costs-value.response.json`: optional `part`, `next_before` and `total`.
   An answer has every field that was required before, or it is a page with the span, `part`, the rows, `next_before` and `total`, never both.
+  A page has one closed form per part: the list of its part is required and no other list may stand beside it.
   `tasks` of a person holds at most 200 entries instead of 50, because a page has up to 200.
 
 ## Hub
@@ -42,5 +43,6 @@ A request without one of the new parameters gets exactly the answer of before.
 - `org-costs.response`: `valid/limited.json`, `invalid/page-with-totals.json`, `invalid/page-without-total.json`, `invalid/page-total-over-bound.json`, `invalid/page-part-unknown.json`.
 - `org-costs-person.response`: `invalid/page-of-people.json`, `invalid/page-with-totals.json`, `invalid/page-total-over-bound.json`.
 - `org-costs-value.response`: `invalid/page-with-totals.json`, `invalid/page-without-next.json`, `invalid/page-total-over-bound.json`, `invalid/page-part-unknown.json`.
+- All three responses: `invalid/page-<part>-without-rows.json` for each of their parts and `invalid/page-with-another-list.json`.
 - The valid pages come with the web part: `web/tests/core/costs` reads every valid answer of the three routes with the web client's parser, which knows no page before it.
   Until then `tests/platform/hub/costs/test_lists.py` checks the hub's own pages against the contracts.

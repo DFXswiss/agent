@@ -671,7 +671,94 @@
     },
     {
       "type": "object",
-      "description": "one page of the list part names, without the figures",
+      "description": "one page of the part tasks: its rows in tasks, without the figures and the other lists",
+      "properties": {
+        "org_id": {},
+        "currency": {},
+        "at": {},
+        "period": {},
+        "from": {},
+        "to": {},
+        "bucket": {},
+        "time_zone": {},
+        "recorded_since": {},
+        "tasks": {},
+        "part": {
+          "type": "string",
+          "const": "tasks"
+        },
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "tasks",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the part people: its rows in people, without the figures and the other lists",
+      "properties": {
+        "org_id": {},
+        "currency": {},
+        "at": {},
+        "period": {},
+        "from": {},
+        "to": {},
+        "bucket": {},
+        "time_zone": {},
+        "recorded_since": {},
+        "people": {},
+        "part": {
+          "type": "string",
+          "const": "people"
+        },
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "people",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the part models: its rows in models, without the figures and the other lists",
+      "properties": {
+        "org_id": {},
+        "currency": {},
+        "at": {},
+        "period": {},
+        "from": {},
+        "to": {},
+        "bucket": {},
+        "time_zone": {},
+        "recorded_since": {},
+        "models": {},
+        "part": {
+          "type": "string",
+          "const": "models"
+        },
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "models",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the part subscriptions: its rows in subscriptions, without the figures and the other lists",
       "properties": {
         "org_id": {},
         "currency": {},
@@ -683,15 +770,16 @@
         "time_zone": {},
         "recorded_since": {},
         "subscriptions": {},
-        "tasks": {},
-        "people": {},
-        "models": {},
-        "part": {},
+        "part": {
+          "type": "string",
+          "const": "subscriptions"
+        },
         "next_before": {},
         "total": {}
       },
       "required": [
         "part",
+        "subscriptions",
         "next_before",
         "total"
       ],

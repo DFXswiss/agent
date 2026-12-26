@@ -330,7 +330,38 @@
     },
     {
       "type": "object",
-      "description": "one page of the list part names, without the figures",
+      "description": "one page of the part tasks: its rows in tasks, without the figures and the other lists",
+      "properties": {
+        "org_id": {},
+        "user_id": {},
+        "currency": {},
+        "at": {},
+        "period": {},
+        "from": {},
+        "to": {},
+        "bucket": {},
+        "time_zone": {},
+        "recorded_since": {},
+        "egress_through": {},
+        "tasks": {},
+        "part": {
+          "type": "string",
+          "const": "tasks"
+        },
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "tasks",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the part models: its rows in models, without the figures and the other lists",
       "properties": {
         "org_id": {},
         "user_id": {},
@@ -344,13 +375,16 @@
         "recorded_since": {},
         "egress_through": {},
         "models": {},
-        "tasks": {},
-        "part": {},
+        "part": {
+          "type": "string",
+          "const": "models"
+        },
         "next_before": {},
         "total": {}
       },
       "required": [
         "part",
+        "models",
         "next_before",
         "total"
       ],
