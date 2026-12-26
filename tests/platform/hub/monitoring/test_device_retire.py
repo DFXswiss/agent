@@ -261,7 +261,9 @@ def test_an_org_device_is_retired_with_its_vms_requests_and_key(watch: Watch, pu
                 request,
                 {"kind": "credential.check", "error_code": "device_not_assigned"},
             )
-            for request in (pending, delivered)  # in their order of creation
+            # in the order of `requests.store.fail_device`: created at the test's one clock, then by ID - two IDs of the
+            # same millisecond are in no fixed order
+            for request in sorted((pending, delivered), key=UUID)
         ),
     ]
     assert failed_rows[0][0] == "device.retire"

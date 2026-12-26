@@ -568,27 +568,40 @@ def test_a_failure_of_a_replaced_follow_does_not_count_against_the_new_one(
 
 
 def test_a_plain_write_of_a_sub_task_never_waits_for_the_trees(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Review of #1957: a write that names no field of the hierarchy holds the audit lock and the sub-task's row (the
-    one lock order, `agent_hub.sessions.taskstate`) and reads the parent, which moved before; a pass of the job then
-    holds the trees' lock and waits for the audit lock. The write leaves the topic as it is - it never takes the trees'
-    lock after its row's - so no circle of waits, and every statement stays within 100 ms (the repository's guard,
-    `statement_budget`). The parent's move cannot commit inside the write: it takes the audit lock as well."""
+    """Review of #1957: a write that names no field of the hierarchy holds the sub-task's row - since #2562 after the
+    global audit lock (`taskstate.lock_task`) - and reads the parent; the parent's move, sent meanwhile, waits for that
+    audit lock (its `lock_fields` holds the trees' lock first), and the job's pass after it moves the sub-tasks. The
+    write leaves the topic as it is and never takes the trees' lock after its row's, so no circle of waits: the move
+    waits for the write's own backend and nothing else, and every statement stays within 100 ms (the repository's
+    guard, `statement_budget`). The move runs in a thread of its own, as two requests do: sent from inside the write's
+    transaction in the same thread, it would wait for a lock its own caller holds."""
     a, b = topic(desk), topic(desk)
     story, subs = _story(desk, a, 2)
-    assert fields(desk, story, {"topic_id": b}).status_code == 200
     real = task_fields._parent
-    job: list[int] = []
+    moved: list[Any] = []
     threads: list[threading.Thread] = []
+
+    def blocked_by(holder: int) -> int:
+        with desk.hub.pool.connection() as connection:
+            found = connection.execute(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+                " AND datname = current_database() AND %s = ANY(pg_blocking_pids(pid))",
+                (holder,),
+            ).fetchone()
+        return int(found[0]) if found else 0
 
     def parent(connection: Any, task: Any, parent_id: Any) -> Any:
         if str(task.id) == subs[0] and not threads:
-            # the write holds its locks now; the job's step takes the trees' lock and waits for them
-            threads.append(threading.Thread(target=lambda: job.append(_run(desk))))
+            # the parent's move is sent now, while the write holds the audit lock and the sub-task's row
+            holder = connection.info.backend_pid
+            threads.append(threading.Thread(target=lambda: moved.append(fields(desk, story, {"topic_id": b}))))
             threads[0].start()
             deadline = time.monotonic() + 10
-            while _waiting(desk) == 0:
-                assert time.monotonic() < deadline, "the job's step never waited for the write"
+            while blocked_by(holder) == 0:
+                assert time.monotonic() < deadline, "the parent's move never waited for the write"
                 time.sleep(0.02)
+            # it waits for the write alone: nothing else holds what it waits for
+            assert _waiting(desk) == 1
         return real(connection, task, parent_id)
 
     monkeypatch.setattr(task_fields, "_parent", parent)
@@ -597,8 +610,12 @@ def test_a_plain_write_of_a_sub_task_never_waits_for_the_trees(desk: Desk, monke
     assert answer.status_code == 200, answer.text
     assert answer.json()["task"]["topic_id"] == a
     threads[0].join(30)
+    assert not threads[0].is_alive()
+    # the move committed once the write did, and the job's step then moved both sub-tasks: no failed step
+    assert len(moved) == 1, moved
+    assert moved[0].status_code == 200, moved[0].text
+    job = [_run(desk)]
     took = time.monotonic() - started
-    # the job's step took the sub-task once the write committed: both moved, no failed step
     assert job == [2]
     assert _state(desk, story) == ("done", 0, None, UUID(b))
     assert _topics(desk, subs) == {b}
