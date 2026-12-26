@@ -1,0 +1,72 @@
+{
+  "ceiling": 12,
+  "runner_device": {
+    "agent.antigravity-cli": {
+      "reads": "the host receipt of the ready golden image attests the program (`attested_runtimes`)",
+      "goes_to": "announced alike once every device has the golden image of the release; the judgement of a program belongs to the hub (E-76)",
+      "package": "ADR-2020 ML-11"
+    },
+    "agent.codex-app-server": {
+      "reads": "the host receipt of the ready golden image attests the program (`attested_runtimes`)",
+      "goes_to": "announced alike once every device has the golden image of the release; the judgement of a program belongs to the hub (E-76)",
+      "package": "ADR-2020 ML-11"
+    },
+    "ci.central_build": {
+      "reads": "the device has a CI area with a spool (`ci/area.json`, `_ci_area`)",
+      "goes_to": "the CI VM of an image build runs on any device, ordered by the hub",
+      "package": "ADR-538 P4, ADR-1316 P11b"
+    },
+    "ci.checks": {
+      "reads": "the device has a CI area with a spool (`ci/area.json`, `_ci_area`)",
+      "goes_to": "the CI controller runs at the hub; no choice reads this feature",
+      "package": "ADR-1316 P11a"
+    },
+    "ci.placed_check": {
+      "reads": "the device has a CI area with a spool (`ci/area.json`, `_ci_area`)",
+      "goes_to": "every device runs the CI VMs the hub places on it, from an order alone",
+      "package": "ADR-1316 P11b"
+    },
+    "github.device_flow": {
+      "reads": "the device's configuration names a client ID of a GitHub App or an OAuth App",
+      "goes_to": "the central executor runs the sign-in",
+      "package": "ADR-538 P4"
+    },
+    "github.oauth_app": {
+      "reads": "the device's configuration names the client ID of the OAuth App",
+      "goes_to": "the central executor runs the sign-in",
+      "package": "ADR-538 P4"
+    },
+    "github.operator": {
+      "reads": "the device's configuration names the token file of the operator's GitHub account",
+      "goes_to": "the central executor holds the operator's account",
+      "package": "ADR-538 P4, ADR-1316 P12"
+    },
+    "login.cli_missing": {
+      "reads": "the login program of the device resolves in the daemon's PATH (`login_ready`)",
+      "goes_to": "the central executor runs every login; a device has no login program",
+      "package": "ADR-538 P6"
+    },
+    "login.program": {
+      "reads": "the login command of the second agent program resolves on the host (`program_login_ready`)",
+      "goes_to": "the central executor runs every login; a device has no login program",
+      "package": "ADR-538 P6"
+    },
+    "subscriptions": {
+      "reads": "the login program of the device resolves in the daemon's PATH (`login_ready`)",
+      "goes_to": "the central executor runs every login; a device has no login program",
+      "package": "ADR-538 P6"
+    },
+    "subscriptions.parallel": {
+      "reads": "the login program of the device resolves in the daemon's PATH (`login_ready`)",
+      "goes_to": "the central executor runs every login; a device has no login program",
+      "package": "ADR-538 P6"
+    }
+  },
+  "central_executor": {
+    "central.builds": "the image builds are configured (`central.buildrun.configured`)",
+    "central.builds.socket": "the secrets socket of the image builds is ready (`central.buildrun.socket_ready`)",
+    "central.relay": "`RELAY_URL` and `RELAY_LISTEN` are set (`relay.tasks.configured`)",
+    "central.secrets": "`RELAY_URL` and `RELAY_LISTEN` are set (`relay.tasks.configured`)",
+    "host.central_executor": "the installation is the central executor's Linux host (`Config.container_host`)"
+  }
+}

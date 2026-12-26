@@ -4018,6 +4018,8 @@ row a reader does not see.
     `pause` of a device: null while it is open for new sessions, else `{at,by,reason}` (since when, which platform operator, the operator's reason; `online` stays the presence, the scheduler counts a closed device as offline, §4.6.2).
     For a device the platform closed for a production release, `by` is null and `release` names the release request (ADR-075 addendum 12).
     `runner_commit` of a device: the release commit its runner named on its last connection (header `Agent-Runner-Commit`, §6.2), null while it named none.
+    `feature_difference` of a device (rule E-78, contracts/changes/FEATURE-DIFFERENCE.md, `agent_hub.device.parity`): `{extra,missing}`, the features by which it differs from the common ones, those more than half of the listed active platform devices announced; null for a device that does not differ or is not compared (an organization's device, one that is not active, one that never connected).
+    While any device names a difference, the runner devices are not interchangeable; no placement reads it.
     Every read is bounded (ADR-086 §2).
     Assignments (contracts/changes/FLEET-ASSIGNMENT.md): a work, CI or test VM names its session's `task_id` (an ID) and its `assignment`; an agent or pool VM names neither.
     The `assignment` holds `role` as its runner reported it, `image` (the index of the work image's name in the answer's `images`), `activity` (`starting`, `executing`, `idle`, or `unknown` without a fresh sample and report within 60 s), `reported_at` (null when it is the time of the VM's newest sample) and `ci` (the check's name and ID while the report is fresh).

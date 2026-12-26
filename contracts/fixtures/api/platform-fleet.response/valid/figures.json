@@ -12,6 +12,15 @@
       "last_seen_at": "2026-12-04T12:00:00.000Z",
       "agent_version": "0.1.0",
       "runner_commit": "0123456789abcdef0123456789abcdef01234567",
+      "feature_difference": {
+        "extra": [
+          "ci.checks",
+          "github.operator"
+        ],
+        "missing": [
+          "agent.codex-app-server"
+        ]
+      },
       "pause": {
         "at": "2026-12-04T11:00:00.000Z",
         "by": null,

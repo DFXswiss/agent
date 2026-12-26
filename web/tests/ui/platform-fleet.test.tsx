@@ -3071,6 +3071,34 @@ describe('platform overview: the minimum runner version (KONZEPT E-89, ADR-1299)
     }
   });
 
+  it('names the features by which a device differs from the other runner devices (rule E-78)', async () => {
+    const w = await adminWorld();
+    w.client.on(GET, () =>
+      fleetBody(w, {
+        devices: [
+          deviceJson({ feature_difference: { extra: ['ci.checks', 'github.operator'], missing: ['vnc'] } }),
+          deviceJson({ device_id: GREATER, feature_difference: { extra: [], missing: ['vnc'] } }),
+          deviceJson({ device_id: UNKNOWN, feature_difference: null }),
+          deviceJson({ device_id: OLDER_HUB }),
+        ],
+        vms: [],
+        summary: { devices: 4, online: 4, paused: 0, vms: 0, memory_alarms: 0, active_vms: 0, active_sessions: 0 },
+      }),
+    );
+    mount(w, at, '/platform/fleet/all');
+    await waitFor(() => expect(devices()).toHaveLength(4));
+    const badge = (device: string) => within(row(device)).queryByTestId('platform-fleet.device.features-differ');
+    expect(badge(EQUAL)).toHaveTextContent(
+      /^Differs from the other devicesonly here: ci\.checks, github\.operator · missing here: vnc$/,
+    );
+    expect(within(row(EQUAL)).getByTestId('platform-fleet.device.features-differ.state')).toHaveAttribute(
+      'data-tone',
+      'warn',
+    );
+    expect(badge(GREATER)).toHaveTextContent(/^Differs from the other devicesmissing here: vnc$/);
+    for (const device of [UNKNOWN, OLDER_HUB]) expect(badge(device)).toBeNull();
+  });
+
   it('puts an outdated device among those that need attention and orders it first by its state', async () => {
     const w = await adminWorld();
     w.client.on(GET, () => versions(w));

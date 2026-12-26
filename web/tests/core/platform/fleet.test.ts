@@ -215,6 +215,30 @@ describe('parseFleet', () => {
     }
   });
 
+  it('reads the features by which a device differs (rule E-78) and drops none, an empty or a malformed value', () => {
+    const judged = (feature_difference: unknown) =>
+      parseFleet({ ...body(), devices: [deviceJson({ feature_difference })] }).devices[0]!;
+    for (const difference of [
+      { extra: ['ci.checks'], missing: [] },
+      { extra: [], missing: ['vnc'] },
+    ]) {
+      expect(judged(difference).feature_difference).toEqual(difference);
+    }
+    for (const bad of [
+      undefined,
+      null,
+      { extra: [], missing: [] },
+      { extra: ['ci.checks'] },
+      { extra: 'ci.checks', missing: [] },
+      { extra: [''], missing: [] },
+      { extra: [1], missing: [] },
+    ]) {
+      const device = judged(bad);
+      expect(device.device_id, JSON.stringify(bad)).toBe(DEVICE);
+      expect(device.feature_difference, JSON.stringify(bad)).toBeNull();
+    }
+  });
+
   it('reads the runner version the hub judged (KONZEPT E-89) and "not known" for none or a malformed one', () => {
     const judged = (runner_version: unknown) =>
       parseFleet({ ...body(), devices: [deviceJson({ runner_version })] }).devices[0]!;

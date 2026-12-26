@@ -23,6 +23,7 @@ from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.platform import fleet, fleet_store, routes
 from agent_hub.scheduler.core import LOAD_KEYS
 from agent_hub.scheduler.load import OCCUPYING
+from agent_runner.sync import ws as runner_ws
 from tests.platform.hub.fleet_beat import builds, built
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_stream import MEMORY
@@ -1175,6 +1176,34 @@ def test_a_device_named_after_its_hardware(watch: Watch) -> None:
     devices = {item["device_id"]: item for item in read(reader)["devices"]}
     assert devices[watch.own.id]["name_hint"] == "Mac Studio M5 Ultra"
     assert "name_hint" not in devices[watch.shared.id]
+
+
+def test_the_fleet_names_the_device_that_announces_other_features(watch: Watch) -> None:
+    """Rule E-78 (contracts/changes/FEATURE-DIFFERENCE.md): one platform device announces the CI features beside others
+    that do not, one lacks a common feature; an organization's device and one that never connected are not compared."""
+    common = (*runner_ws.FEATURES, *runner_ws.CENTRAL_FEATURES)
+    reader = admin(watch)
+    pool = [watch.world.device("platform").id for _ in range(3)]
+    silent = watch.world.device("platform").id
+
+    def announce(device: str, *features: str) -> None:
+        watch.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", list(features), device)
+
+    def shown() -> dict[str, Any]:
+        return {item["device_id"]: item["feature_difference"] for item in read(reader)["devices"]}
+
+    watch.desk.execute("UPDATE hub.device SET features = %s WHERE kind = 'platform'", list(common))
+    watch.desk.execute("UPDATE hub.device SET state = 'active' WHERE kind = 'platform'")
+    announce(silent)
+    announce(watch.own.id, "vnc")
+    assert set(shown().values()) == {None}
+    announce(pool[0], *common, runner_ws.CI_CHECKS)
+    announce(pool[1], *common[1:])
+    found = shown()
+    assert found.pop(pool[0]) == {"extra": [runner_ws.CI_CHECKS], "missing": []}
+    assert found.pop(pool[1]) == {"extra": [], "missing": [common[0]]}
+    assert {pool[2], silent, watch.own.id} <= set(found)
+    assert set(found.values()) == {None}
 
 
 def test_an_empty_platform(hub: Any) -> None:
