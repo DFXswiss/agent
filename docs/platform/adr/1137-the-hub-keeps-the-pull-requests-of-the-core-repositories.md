@@ -15,7 +15,7 @@ Since ADR-1316 P3 (2026-12-21, pull request #1968) the conflict watch takes the 
 The watching device names the link's pull request in the clear (as section 6's involvement rows do), and the hub keeps that join on the link's watch row (`hub.pr_link_watch.repo_id`, `number`).
 The hub serves its own state of the link from this reader only while `hub.core_pull_task` ties the pull request to the link's watching task.
 Amended by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) (2026-12-17): the reader also reads the repositories of the core organization's overview setting that `core_repos.json` does not list, with `coordinated` false, and only coordinated repositories take part in A38 coordination and in the summary of section 7.
-Amended by [ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md) (2026-12-26): the reader also keeps the lists of test runs and response times of these repositories (sections 3 and 4).
+Amended by [ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md) (2026-12-26): the reader also keeps the lists of test runs and response times of the core repositories (sections 3 and 4).
 
 - [KONZEPT](../KONZEPT.md): [E-83](../KONZEPT.md#e-83), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
 - Deviates from DESIGN.md: no (the legacy design's hub reads GitHub itself; the platform rules this changes are listed under "Rules this decision changes")
@@ -72,6 +72,7 @@ The design also needed the workgroup keys on that device to seal names, titles a
 - The document names two repositories without their names (the private API repository, the organization's internal repository); the file names them by an alias (`api`, `internal`), and the hub's environment maps each alias to its `owner/name` (`AGENT_HUB_CORE_REPO_ALIASES`, for example `api=DFXswiss/<name>`), so no private name enters this public repository.
 - At start and every 10 minutes the hub writes the file's list into `hub.core_repo`: a new repository gets a row (`listed_at`), a repository no longer in the file gets `unlisted_at` and is no longer read, and its rows stay (E-66).
 - An alias without a mapping, or a repository the App cannot read, is kept with its error (`read_error`: `alias_unmapped`, `not_installed`, `forbidden`) and shown in every answer; it is never skipped silently.
+  Amended by [ADR-2869](2869-a-core-repository-of-a-second-organization-counts-once-the-app-reaches-it.md) (2026-12-26): an entry with `when: reached` is no core repository while the App does not reach it, so it has no listed row and no error until then.
 - The repositories belong to the organization the environment names (`AGENT_HUB_CORE_REPOS_ORG`, the DFX organization's ID in each environment); there is no manual watch, and the routes `repo-watches` of ADR-1035 are retired.
 
 ### 2. Who reads GitHub: the hub, with a read-only GitHub App of its own
@@ -200,6 +201,7 @@ This list is the complete set of columns; section 8 and 04-crypto.md section 7 n
 - `hub.core_pull_task`: per pull request and source its task, session, operation, role, source (`operation`, `title`) and time (section 6).
 
 Not kept, because GitHub holds them and no answer needs them (E-67): the body of a pull request, the text of comments and reviews, diffs, file contents and the logs of check runs.
+The read values of the two lists of test runs and response times are the one exception, in the tables `core_list` and `core_list_row` of ADR-2784.
 
 ### 5. The review state, ready to merge and the classes
 

@@ -229,6 +229,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per device, token file, step length and step, kept as subscription_step"
             " (20261224091001_subscription_step)",
         ),
+        "subscription_step_gap": (
+            "retention",
+            "one row per record's sample whose steps a request wrote only near the sample; the job"
+            " subscriptions.fill_gaps writes the rest and deletes the row within seconds, and a pruned sample's row"
+            " goes with its next pass (20261226092037_subscription_step_gap)",
+        ),
+        "operator_step_gap": (
+            "retention",
+            "the same per device's sample of a token file (20261226092037_subscription_step_gap)",
+        ),
         "subscription_newest": (
             "entity",
             "one row per record and owner of its samples: the figures of the owner's newest sample; goes with the"
@@ -368,6 +378,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per workgroup and VM (or none) with open sessions: their folded number, written only by the job"
             " monitoring.session_counts, the row of a number that reaches 0 removed (V57,"
             " 20261222182519_session_active_order)",
+        ),
+        "session_figure": (
+            "latest",
+            "one row per session: the usage counters, charge, runtime and operation counts"
+            " (V54, 20261226123000_session_figures)",
+        ),
+        "session_figure_delta": (
+            "retention",
+            "the changes of the sessions' figures since the last fold; the job analysis.session_figures folds and"
+            " deletes them every 10 s (V54, 20261226123000_session_figures)",
         ),
         "session_open_delta": (
             "retention",
@@ -1176,8 +1196,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per placement of a work VM start on a device (ML-18, 20261222222426_work_placement), ended once"
             " (ended, refused, lost or cancelled) and never deleted (E-66); grows with the placed work VMs, at most one"
-            " live per ticket; readers load one ticket's placements or the live ones of one target (indexes"
-            " work_placement_live, work_placement_target)",
+            " live per ticket; readers load one ticket's placements, the live ones of one target or probe a session's"
+            " on one device (indexes work_placement_live, work_placement_target, work_placement_session)",
         ),
         "vm_image_build": (
             "record",
