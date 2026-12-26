@@ -9,8 +9,8 @@
 -- lock it is stored in `hub.audit_read_wait`, and a pass of the read log's sweeper appends it later. These routes write
 -- no row of their own (their records are `hub.work_start` and `hub.run_placement`), so only the write log clause widens:
 -- exactly the method `POST` with one of these three route templates.
--- The check replaces the one of 20261225094600_audit_wait_pieces and keeps everything that one admits. The clause is required
--- to be TRUE (`IS TRUE`), as there.
+-- The check replaces the one of 20261225094600_audit_wait_pieces and keeps everything that one admits. The
+-- clause is required to be TRUE (`IS TRUE`), as there.
 -- Additive: the check only widens, added NOT VALID like before; a previous hub neither writes nor appends such a row, so
 -- after a rollback such a row waits for a release that knows it.
 
