@@ -1,0 +1,10 @@
+{
+  "state": "accepted",
+  "note": {
+    "id": "0193002d-0000-7000-8000-00000000002d",
+    "class": "merge_blocker",
+    "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0",
+    "told": true,
+    "text": "never named by the hub"
+  }
+}

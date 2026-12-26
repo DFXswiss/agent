@@ -112,7 +112,7 @@ REFUSED_SENTENCES: Mapping[str, str] = {
     ),
     "not_kept": (
         "The update is done, but the hub keeps no row of this pull request yet, so no notice record was kept; say it"
-        " in a comment instead."
+        " with pull.note once the hub has read the pull request."
     ),
     "notice_facts": (
         "A notice records what the update carries out: github.update_issue a close (state closed alone),"

@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/pull-notes.response.json",
+  "title": "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes response",
+  "description": "The notes of tasks about a pull request the hub keeps (ADR-2925), newest first, members of the organization only: the clear facts of each. The text is sealed in the operation.params event with ref = id of the workgroup wg_id, which a member who reads that workgroup opens in the browser. next is the before of the older page, null on the last one.",
+  "type": "object",
+  "properties": {
+    "notes": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "$ref": "../ops/objects.json#/$defs/note_facts"
+      }
+    },
+    "next": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "notes",
+    "next"
+  ],
+  "additionalProperties": false
+}

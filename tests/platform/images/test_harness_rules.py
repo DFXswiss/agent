@@ -137,6 +137,9 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "task.todo_drop": ({"todo_id"}, set()),
     # ADR-2778
     "task.capture": ({"repo", "list", "entry"}, {"title", "text", "task_id", "number"}),
+    # ADR-2925
+    "pull.note": ({"repo", "number", "class", "text"}, {"head_sha"}),
+    "pull.note_list": ({"repo", "number"}, {"before"}),
 }
 MANDATORY = [
     "agent.dfx.swiss",

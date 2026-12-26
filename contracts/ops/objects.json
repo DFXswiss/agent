@@ -2465,6 +2465,12 @@
           "$ref": "#/$defs/result_task_capture"
         },
         {
+          "$ref": "#/$defs/result_pull_note"
+        },
+        {
+          "$ref": "#/$defs/result_pull_note_list"
+        },
+        {
           "$ref": "#/$defs/result_github_list_identities"
         },
         {
@@ -4279,6 +4285,210 @@
           "additionalProperties": false
         }
       ]
+    },
+    "note_class": {
+      "type": "string",
+      "description": "what a note says of a pull request (ADR-2925): the target branch would be worse after the merge (merge_blocker), work of the task is missing (task_todo), neither (hint), or a measured value (measurement); a note holds no merge, whatever its class",
+      "enum": [
+        "merge_blocker",
+        "task_todo",
+        "hint",
+        "measurement"
+      ]
+    },
+    "params_pull_note": {
+      "type": "object",
+      "description": "pull.note (ADR-2925): a session writes a note about a pull request the hub keeps - its own task's or another one's - to the hub instead of a comment on GitHub; the task responsible for the pull request gets a notice, and the pull request's page shows the note",
+      "properties": {
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "number": {
+          "$ref": "#/$defs/number"
+        },
+        "class": {
+          "$ref": "#/$defs/note_class"
+        },
+        "text": {
+          "type": "string",
+          "description": "the finding with its evidence, 1-4000 characters (line breaks allowed); sealed in operation.params, the hub never reads it",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "head_sha": {
+          "$ref": "#/$defs/sha",
+          "description": "the commit the note refers to; absent: the pull request's head the hub keeps"
+        }
+      },
+      "required": [
+        "repo",
+        "number",
+        "class",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "result_pull_note": {
+      "type": "object",
+      "description": "the stored note; told is true when another task is responsible for the pull request and gets a notice, false when it is the author's own or has none",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "class": {
+          "$ref": "#/$defs/note_class"
+        },
+        "head_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "told": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "class",
+        "head_sha",
+        "told"
+      ],
+      "additionalProperties": false
+    },
+    "params_pull_note_list": {
+      "type": "object",
+      "description": "pull.note_list (ADR-2925): the notes of tasks about a pull request the hub keeps, newest first, at most 10 a page",
+      "properties": {
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "number": {
+          "$ref": "#/$defs/number"
+        },
+        "before": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "next of the page before: the older notes"
+        }
+      },
+      "required": [
+        "repo",
+        "number"
+      ],
+      "additionalProperties": false
+    },
+    "note_facts": {
+      "type": "object",
+      "description": "the clear facts of a note about a pull request (ADR-2925): its ID is the ID of the operation pull.note that wrote it, whose operation.params event of the workgroup wg_id (ref = id) holds the text sealed",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "class": {
+          "$ref": "#/$defs/note_class"
+        },
+        "head_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "id",
+        "wg_id",
+        "class",
+        "head_sha",
+        "session_id",
+        "task_id",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    "result_pull_note_list": {
+      "type": "object",
+      "description": "a page of the notes, newest first; head_sha is the pull request's head the hub keeps, next the before of the older page, null on the last one",
+      "properties": {
+        "head_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "notes": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "wg_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "class": {
+                "$ref": "#/$defs/note_class"
+              },
+              "head_sha": {
+                "$ref": "#/$defs/sha"
+              },
+              "session_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "task_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "at": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "text": {
+                "description": "the note's text as the device opened it; null for a note of another workgroup, which the session does not read, or one that does not verify",
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "wg_id",
+              "class",
+              "head_sha",
+              "session_id",
+              "task_id",
+              "at",
+              "text"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "next": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "head_sha",
+        "notes",
+        "next"
+      ],
+      "additionalProperties": false
     },
     "result_task_capture": {
       "type": "object",

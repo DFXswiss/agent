@@ -8364,6 +8364,28 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes",
+      "name": "pull-notes",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "number": "pull_number"
+      },
+      "request_kind": "query",
+      "request": "api/pull-notes.request.json",
+      "response": "api/pull-notes.response.json",
+      "read_resource": "org.pull_notes",
+      "streaming": false,
+      "owner": "ADR-2925"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/records/{record}/findings",
       "name": "pull-record-findings",
       "section": "4.20",

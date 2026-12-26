@@ -1058,6 +1058,9 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "task.todo_drop": ("todo_id", "todo open_todos", "", None),
     # ADR-2778: the hub assigns the entry, or names its open target, when it accepts the registration
     "task.capture": ("repo list entry title text task_id number", "target existing", "", None),
+    # ADR-2925: the notes of tasks about a pull request, kept by the hub, their texts sealed
+    "pull.note": ("repo number class text head_sha", "id class head_sha told", "", None),
+    "pull.note_list": ("repo number before", "head_sha notes next", "", None),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).
@@ -1078,6 +1081,7 @@ SPEC_TEXT_LIMITS = [
     ("task.capture", "text", 4000),
     ("task.capture", "title", 120),
     ("task.capture", "entry", 200),
+    ("pull.note", "text", 4000),
     ("mail.find", "from", 200),
     ("mail.find", "subject", 200),
     ("mac.request", "purpose", 500),

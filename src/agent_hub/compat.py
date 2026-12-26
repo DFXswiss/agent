@@ -137,6 +137,9 @@ FACTS: dict[str, Fact] = {
     "release_record": Fact(OPTIONAL, "pull-request-records"),
     "visual_record": Fact(OPTIONAL, "pull-request-records"),
     "visual_comment": Fact(OPTIONAL, "pull-request-records"),
+    # ADR-2925: the note types carry it; without `plain_comment` a comment is posted as before
+    "pull_note": Fact(WITH_TYPE, "ADR-2925"),
+    "plain_comment": Fact(OPTIONAL, "ADR-2925"),
 }
 """The register of the module docstring, by field name; `error_code` names the runner's own refusal and comes exactly
 with `local_check: "rejected"` (the contract's `oneOf`). The `types` equal the modules' own (`labels.LABEL_TYPES`,

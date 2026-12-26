@@ -2313,6 +2313,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: duplicate protection, audit, limits, traceability
 - Data: Of an ignored entry of a core repository's list of test results or response times (ADR-2778, `hub.entry_repair`): the repository, the list, the entry's name (a test run or an endpoint) and who repairs it, a task ID or a pull request number; never the title or text of the task
   - Purpose: at most one open target per entry, the page that shows who repairs what
+- Data: Of a note of a task about a pull request the hub keeps (ADR-2925, `hub.pull_note`): the pull request, the class, the head, the author's session and task, the time, the task it is told to and its delivery; never its text
+  - Purpose: the page of the pull request, the notice to the responsible task
 - Data: The routing metadata of handed-over operations (ADR-538 §4b): the routes and the record of the transfer relay (no item, seal or size), and the URL of each central executor's archive channel, an operator's address the executor reports (`hub.central_channel`)
   - Purpose: naming the executor and its channel to the session's device
 - Data: Resource metrics, token counters, cost, context-window percentage, subscription quota percentages; anonymous UI health counters per day, web client version and view type (`ui_health_daily`, `ui_health_slot`, ADR-081: no user, org, device or object ID)

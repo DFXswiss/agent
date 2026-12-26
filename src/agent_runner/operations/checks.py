@@ -1015,6 +1015,18 @@ TYPES: Mapping[str, TypeRules] = {
         },
         ("repo", "list", "entry"),
     ),
+    # ADR-2925: the notes of tasks about a pull request, kept by the hub, the text sealed
+    "pull.note": TypeRules(
+        {
+            "repo": REPO,
+            "number": _number,
+            "class": _one_of("merge_blocker", "task_todo", "hint", "measurement"),
+            "text": QUESTION,
+            "head_sha": SHA,
+        },
+        ("repo", "number", "class", "text"),
+    ),
+    "pull.note_list": TypeRules({"repo": REPO, "number": _number, "before": UUID}, ("repo", "number")),
 }
 """Parameter rules per type (`contracts/ops/<type>.params.json`; a test compares the key sets with the contracts)."""
 

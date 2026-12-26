@@ -1,0 +1,10 @@
+{
+  "summary": "The results of pull.note and pull.note_list: a note about a pull request as the hub keeps it (ADR-2925).",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/note_class",
+    "contracts/ops/objects.json#/$defs/note_facts",
+    "contracts/ops/objects.json#/$defs/result",
+    "contracts/ops/objects.json#/$defs/result_pull_note",
+    "contracts/ops/objects.json#/$defs/result_pull_note_list"
+  ]
+}

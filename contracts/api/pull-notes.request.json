@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/pull-notes.request.json",
+  "title": "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes request",
+  "description": "query parameters: before, the next of the page before",
+  "type": "object",
+  "properties": {
+    "before": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "additionalProperties": false
+}

@@ -89,6 +89,8 @@ BOUNDS: dict[str, str] = {
     # pull request records: a page of `records.lists.PAGE` (50) records with its `next`, and the at most
     # `records.lists.MAX_FINDINGS` (50) findings of one record
     "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/records": "capped:50",
+    # ADR-2925: a page of `records.notes.PAGE` (50) notes of tasks with its `next`
+    "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes": "capped:50",
     # the to-dos of a pull request and of a task: a page of `records.lists.PAGE` (50) to-dos with its `next`
     "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos": "capped:50",
     "/v1/tasks/{task}/todos": "capped:50",

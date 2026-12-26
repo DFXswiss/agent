@@ -772,6 +772,53 @@
           ],
           "additionalProperties": false
         },
+        "plain_comment": {
+          "type": "object",
+          "description": "for a github.comment that passed the local checks and whose text is a note of the session and nothing the platform or a check reads (no A38 review comment, no local CI report, no visual review comment, no release_record, no command of the CI controller), only to a hub with limits.api >= 15 (ADR-2925): the issue or pull request it is posted on. For a pull request of a listed and coordinated core repository of the organization the registration is rejected with params_invalid and review_record {refused: note_instead}: the note goes to pull.note and no comment is posted; otherwise the hub ignores the field",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$",
+              "maxLength": 201
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          "required": [
+            "repo",
+            "number"
+          ],
+          "additionalProperties": false
+        },
+        "pull_note": {
+          "type": "object",
+          "description": "for pull.note and pull.note_list (ADR-2925), exactly then: the clear fields the hub answers from - the pull request, for pull.note the class and optionally the head the note refers to (absent: the head the hub keeps), for pull.note_list optionally the note before which the page ends (the last id of the page before). The text of a note stays sealed in params_event, and the note's ID is the operation's ID",
+          "properties": {
+            "repo": {
+              "$ref": "../ops/objects.json#/$defs/repo"
+            },
+            "number": {
+              "$ref": "../ops/objects.json#/$defs/number"
+            },
+            "class": {
+              "$ref": "../ops/objects.json#/$defs/note_class"
+            },
+            "head_sha": {
+              "$ref": "../ops/objects.json#/$defs/sha"
+            },
+            "before": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "repo",
+            "number"
+          ],
+          "additionalProperties": false
+        },
         "pull_page": {
           "type": "object",
           "description": "for a github.create_pull_request, and a github.update_pull_request that changes body, that passed the local checks, only to a hub with limits.api >= 11 whose device state publishes limits.pull_page_link exactly true; with the switch off, absent or of any other value the registration names nothing of it (PR-2279, the link at the top of the pull request text of docs/platform/pull-request-records.md): the repository (owner/name) as the session named it, in plaintext because the hub never sees the parameters. The hub answers the address prefix of the pull request page (pull_page of the answer) while its switch pull_page_link is on and the repository is a listed, coordinated repository of the task's organization; absent: the hub answers nothing of it and the device writes the text as before",

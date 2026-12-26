@@ -97,6 +97,13 @@ no visual review comment is posted where the record decides. Otherwise, or for a
 without the field and answers none. Every answer of H3f is the field `review_record`, whichever form the registration
 named.
 
+**A comment without a record** (ADR-2925). What a task finds about a pull request is a note the hub keeps
+(`agent_hub.records.notes`), no comment on GitHub. A `github.comment` whose text is no record, review or command has its
+runner name `plain_comment` (`PlainComment`: repository and number, only toward a hub of `limits.api` 15 or later); on a
+pull request of a listed coordinated core repository (`decide_plain`) it is `rejected` with `CODE` and the reason
+`note_instead`, and nothing is posted. A comment on an issue, or in a repository whose own workflows read comments, is
+decided as without the field.
+
 Outside the core repositories (switch `pull_records_all_repositories`, acting only with `pull_records`,
 `agent_hub.records.outside`): a repository the organization does not coordinate is decided against the row of
 `hub.pull_record_pull` the registrations of `github.create_pull_request`, `github.push` and `github.rebase` wrote, in
@@ -148,7 +155,7 @@ from agent_hub.errors import HubError, busy
 from agent_hub.features import PULL_RECORDS, Switches
 from agent_hub.pulls import frames
 from agent_hub.pulls import signals as pull_signals
-from agent_hub.records import hub_records, kinds, lists, outside, outside_light, review, store
+from agent_hub.records import hub_records, kinds, lists, notes, outside, outside_light, review, store
 from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
@@ -177,10 +184,12 @@ REASONS = (
     "review_recorded",
     "open_todos_limit",
     "visual_recorded",
+    "note_instead",
 )
 """Every reason H3f names (module docstring); the facts first, `finding` of a to-do to open again and
 `open_todos_limit` after `review_recorded` (module docstring, "To-dos from findings", only while findings open to-dos,
-`review.classes`); `visual_facts` only of a visual review record, `visual_recorded` only of a visual review comment."""
+`review.classes`); `visual_facts` only of a visual review record, `visual_recorded` only of a visual review comment,
+`note_instead` only of a plain comment (`decide_plain`)."""
 ACCEPTING = ("not_core", "not_kept")
 """The reasons that store no record and refuse nothing: the verdict is accepted (module docstring)."""
 REFUSING = tuple(reason for reason in REASONS if reason not in ACCEPTING)
@@ -300,6 +309,9 @@ VISUAL_FIELD = "visual_record"
 VISUAL_COMMENT_FIELD = "visual_comment"
 """The fields of a visual review record and of a visual review comment (H3f); both are answered and kept under
 `review_record` (`FIELD`), as #2353 defined."""
+PLAIN_COMMENT_FIELD = "plain_comment"
+"""The field of a comment that is no record of any kind (ADR-2925, `decide_plain`), answered and kept under
+`review_record` as well."""
 RECORD_TYPES: Mapping[str, frozenset[str]] = {
     FIELD: frozenset({TYPE}),
     LOCAL_CI_FIELD: frozenset({COMMENT_TYPE}),
@@ -307,6 +319,7 @@ RECORD_TYPES: Mapping[str, frozenset[str]] = {
     RELEASE_FIELD: frozenset({COMMENT_TYPE}),
     VISUAL_FIELD: frozenset({TYPE}),
     VISUAL_COMMENT_FIELD: frozenset({COMMENT_TYPE}),
+    PLAIN_COMMENT_FIELD: frozenset({COMMENT_TYPE}),
 }
 """The fields of a registration that name a record, each with the types that take it (`misplaced`); a registration
 names at most one of them."""
@@ -348,6 +361,14 @@ class VisualFacts(Strict):
 class VisualComment(Strict):
     """`visual_comment` of a registration of `github.comment` whose text is a visual review comment (module
     docstring): the pull request it is posted on."""
+
+    repo: _REPO_NAME
+    number: _NUMBER
+
+
+class PlainComment(Strict):
+    """`plain_comment` of a registration of `github.comment` whose text is no record, no review and no command
+    (module docstring, "A comment without a record"): the issue or pull request it is posted on."""
 
     repo: _REPO_NAME
     number: _NUMBER
@@ -486,6 +507,17 @@ def _comment(connection: Connection, facts: VisualComment, *, decides: bool, org
     if connection.execute(REPO, {"org": org, "repo": facts.repo}).fetchone() is None:
         return None
     return Decision(reason="visual_recorded")
+
+
+def decide_plain(
+    connection: Connection, operation_type: str, facts: PlainComment | None, *, org: UUID
+) -> Decision | None:
+    """The decision on a comment without a record (module docstring), None for every other type, for a registration
+    without `plain_comment` and for a number that is no pull request of a listed coordinated core repository
+    (`agent_hub.records.notes.kept`, one statement by key)."""
+    if operation_type != COMMENT_TYPE or facts is None or notes.kept(connection, org, facts.repo, facts.number) is None:
+        return None
+    return Decision(reason="note_instead")
 
 
 def _decide_visual(

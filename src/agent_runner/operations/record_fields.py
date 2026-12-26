@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from agent_runner.operations import local_ci_record, notice_record, release_record, review_record
+from agent_runner.operations import local_ci_record, notice_record, pull_note, release_record, review_record
 
 
 @dataclass(frozen=True)
@@ -93,6 +93,17 @@ KINDS: tuple[Kind, ...] = (
         kept=lambda decision: release_record.kept(decision.release_record),
         refused=lambda decision: None if decision.release_record is None else decision.release_record.get("refused"),
         message=release_record.message,
+    ),
+    # a plain comment on a pull request (ADR-2925): no record, but a comment `pull.note` replaces; the hub's refusal
+    # (`note_instead`) comes as `review_record` and is worded with it
+    Kind(
+        name="plain_comment",
+        types=frozenset({pull_note.COMMENT_TYPE}),
+        hub_takes=pull_note.hub_takes,
+        field=pull_note.comment_field,
+        kept=lambda decision: {},
+        refused=lambda decision: decision.record_refused,
+        message=review_record.message,
     ),
 )
 """Every kind of record a registration may name, in the order the hub decides them."""

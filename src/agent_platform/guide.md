@@ -634,8 +634,11 @@ agent-platform task overview --overview stalled    # idle tasks whose agent anno
 **Reaching another person** (a question, an agreement, a hand-over): capture a task for that person; the platform
 tells them at once (notification, "Waiting for me" on "Tasks") and they answer on the task's whiteboard or
 complete the task.
-Read the answer here; never use GitHub comments to reach a person – GitHub carries only review
-findings and decisions about the content of a pull request.
+Read the answer here; never use GitHub comments to reach a person.
+What a session found about a pull request is a note on that pull request's page of the platform (the operation
+`pull.note`, [ADR-2925](../../docs/platform/adr/2925-notes-about-a-pull-request-stay-on-the-platform.md)), not a comment
+on GitHub; `agent-platform api GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes` reads the clear facts of the notes,
+and `task prompt` tells the pull request's task what your user's own agent found.
 
 ```sh
 agent-platform task capture --wg <wg_id> --title "Which release window suits you?" --assignee <user_id> --description -

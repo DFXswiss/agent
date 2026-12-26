@@ -458,6 +458,32 @@ export const isPullRecordPull = (value: unknown): value is PullRecordPull =>
   isTime(value.created_at) &&
   isTime(value.updated_at);
 
+/** `hub.pull_note.class` (ADR-2925): the classes of a finding and a measurement. */
+export const NOTE_CLASSES = [...FINDING_CLASSES, 'measurement'] as const;
+export type NoteClass = (typeof NOTE_CLASSES)[number];
+
+/** A note of a task about a pull request by its clear facts (`note_facts` of `contracts/ops/objects.json`); its text is
+ *  the event with `ref` = `id` of the workgroup `wg_id`. */
+export interface PullNote {
+  readonly id: string;
+  readonly wg_id: string;
+  readonly class: NoteClass;
+  readonly head_sha: string;
+  readonly session_id: string;
+  readonly task_id: string;
+  readonly at: string;
+}
+
+export const isPullNote = (value: unknown): value is PullNote =>
+  isRecord(value) &&
+  isUuid(value.id) &&
+  isUuid(value.wg_id) &&
+  among(NOTE_CLASSES, value.class) &&
+  isSha(value.head_sha) &&
+  isUuid(value.session_id) &&
+  isUuid(value.task_id) &&
+  isTime(value.at);
+
 /** The findings in the page's order: merge blockers first, then the to-dos, then the hints; each class by position. */
 export function blockersFirst(findings: readonly Finding[]): Finding[] {
   return [...findings].sort(

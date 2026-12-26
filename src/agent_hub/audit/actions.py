@@ -258,6 +258,7 @@ AUDIT_ACTIONS = frozenset(
         "read.task.todos",
         "read.org.pull_todos",
         "read.org.repairs",  # ADR-2778
+        "read.org.pull_notes",  # ADR-2925
         "task.due",
         "read.org.topic.timeline",
         "task.model_consent",
@@ -427,6 +428,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.assignee",
         "pr.conflict",
         "pr.unattended",
+        "pr.note",  # ADR-2925
         "pr.linked",
         "pr.outcome",
         "pr.involved",

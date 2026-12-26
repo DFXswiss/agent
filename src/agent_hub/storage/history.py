@@ -781,6 +781,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # who repairs an ignored entry of a repository's lists (ADR-2778, 20261225111114_entry_repair): taken over by
         # the entry's next target once its target is closed or merged, never deleted
         "entry_repair": (Kept(ORG, ("repo_id", "list", "entry")),),
+        # the notes of tasks about a pull request (ADR-2925, 20261226153000_pull_note): only their delivery to the
+        # responsible task changes them, once, never deleted
+        "pull_note": (Kept(ORG, ("id",)),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted
         "wg_merge_constraints": (Kept(WG, ("wg_id",)),),

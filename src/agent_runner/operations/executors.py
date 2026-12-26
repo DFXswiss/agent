@@ -24,6 +24,10 @@ and the executor fails one a hub accepted anyway.
 (`register.task_capture`); the result is that answer, `{target}`, with `existing: true` when the target was open
 already, which the pipeline answers as `duplicate`. A subagent may ask as well: the operation asks nobody.
 
+`pull.note` and `pull.note_list` (ADR-2925): the hub stored the note, or read the notes of the pull request, when it
+accepted the registration (`pull_note.fields`). The result is that answer; the list's with the text of each note, which
+this device fetches and opens itself (`agent_runner.queries.notes`).
+
 `milestone.list`, `milestone.show`, `milestone.link_pr`, `milestone.link_task` (ADR-1049 section 8): the hub did the
 work when it accepted the registration (`register.milestone_fields` wrote its clear fields); the pipeline keeps the
 hub's answer in `checked`, and the result is that answer, or the operation fails with its error and reason.
@@ -40,8 +44,11 @@ from collections.abc import Callable
 from typing import Any
 
 from agent_runner.crypto.ids import uuid7
+from agent_runner.operations import pull_note
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.register import CAPTURE_ANSWER, MILESTONE_ANSWER, TODO_ANSWER
+from agent_runner.queries import notes
+from agent_runner.queries.rights import ReadRefused
 from agent_runner.sync.outbox import event_draft
 
 
@@ -103,6 +110,29 @@ async def capture_answer(ctx: OperationContext) -> dict[str, Any]:
     if not isinstance(found, dict):
         raise OperationFailed("upstream_error", message="The hub sent no answer for this entry.")
     return found
+
+
+def _note_answer(ctx: OperationContext) -> dict[str, Any]:
+    found = (ctx.operation.checked or {}).get(pull_note.ANSWER)
+    if not isinstance(found, dict):
+        raise OperationFailed("upstream_error", message="The hub sent no answer for this note.")
+    return found
+
+
+async def note_answer(ctx: OperationContext) -> dict[str, Any]:
+    """`pull.note` (ADR-2925): the note as the hub stored it. The executor decides nothing (E-76)."""
+    return _note_answer(ctx)
+
+
+async def notes_answer(ctx: OperationContext) -> dict[str, Any]:
+    """`pull.note_list` (ADR-2925): the notes the hub answered, each with the text this device fetches and opens
+    (`agent_runner.queries.notes`); a hub that does not answer fails the operation, never a note without its text."""
+    found, op = _note_answer(ctx), ctx.operation
+    try:
+        opened = await notes.texts(ctx.context, wg_id=op.wg_id, org_id=op.org_id, notes=found["notes"])
+    except ReadRefused as refused:
+        raise OperationFailed("hub_unreachable", message=refused.message, retryable=True) from None
+    return {**found, "notes": opened}
 
 
 MILESTONE_MESSAGES = {
@@ -183,4 +213,6 @@ EXECUTORS: dict[str, Callable[..., Any]] = {
     "task.todo_done": todo_answer,
     "task.todo_drop": drop_todo,
     "task.capture": capture_answer,
+    "pull.note": note_answer,
+    "pull.note_list": notes_answer,
 }

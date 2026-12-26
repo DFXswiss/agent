@@ -1,0 +1,43 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["pull_id", "uuid"],
+    ["number", "integer"],
+    ["class", "text"],
+    ["head_sha", "text"],
+    ["session_id", "uuid"],
+    ["task_id", "uuid"],
+    ["at", "timestamp with time zone"],
+    ["told_task_id", "uuid"],
+    ["delivered_at", "timestamp with time zone"],
+    ["delivered_by", "uuid"],
+    ["delivered_session", "uuid"]
+  ],
+  "primary_key": ["id"],
+  "indexes": [
+    "(repo_id, number, id)",
+    "(pull_id, id)",
+    "(told_task_id, id)"
+  ],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "ADR-2925, migration 20261226153000_pull_note: the notes of tasks about a pull request, the text sealed in the operation's event"
+    ],
+    "primary_key": [
+      "the ID of the operation that wrote the note (ADR-2925)"
+    ],
+    "writer": [
+      "marked delivered once, never deleted (E-66, migration 20261226153000_pull_note)"
+    ],
+    "plaintext_allowed": [
+      "the row ID of a listed core repository (`hub.core_repo`), as every table of ADR-1137"
+    ]
+  }
+}

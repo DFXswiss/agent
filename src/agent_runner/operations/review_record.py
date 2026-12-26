@@ -30,7 +30,8 @@ and their digest (`agent_cli.a38_visual.files_digest`; the paths stay sealed) - 
 visual review comment has `visual_comment` named (its repository and number), both only toward a hub of `limits.api`
 `HUB_VISUAL` (`hub_takes_visual`). The hub's answer `{accepted: true, decides: true}` says that the record alone
 counts (switches `records_decide` and `pull_records_visual_review`): the session posts no visual review comment, and
-the hub refuses one (`visual_recorded`).
+the hub refuses one (`visual_recorded`). A plain comment on a pull request the hub refuses (`note_instead`, ADR-2925,
+`agent_runner.operations.pull_note`) is worded here as well.
 """
 
 from __future__ import annotations
@@ -188,6 +189,10 @@ REFUSED_SENTENCES: Mapping[str, str] = {
     "visual_recorded": (
         "The visual review record decides for this repository: post no visual review comment, the verdict with visual"
         " is the visual review."
+    ),
+    "note_instead": (
+        "The notes about a pull request of this repository are kept in agent, not on GitHub: write it with pull.note"
+        " (repo, number, class, text); it reaches the responsible task and is shown on the pull request's page."
     ),
 }
 """The hub's reasons of H3f (`review_record: {refused}`) with their sentences: `not_core` and `not_kept` with an

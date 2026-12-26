@@ -96,6 +96,8 @@ OPERATION_TYPES = frozenset(
         "task.todo_done",
         "task.todo_drop",
         "task.capture",
+        "pull.note",
+        "pull.note_list",
     }
 )
 FEATURE_TYPES: Mapping[str, str] = MappingProxyType(
@@ -110,6 +112,8 @@ PERSON_REQUEST = "person.request"
 """A session reaches another person: the hub captures a task for that person (ADR-351)."""
 TASK_CAPTURE = "task.capture"
 """A session captures the task that repairs an ignored entry of a repository's lists (ADR-2778)."""
+PULL_NOTE, PULL_NOTE_LIST = "pull.note", "pull.note_list"
+"""A session writes a note about a pull request, or reads the notes of one (ADR-2925, `agent_hub.records.notes`)."""
 HUMAN_TYPES = frozenset({"human.question", "human.approval", PERSON_REQUEST})
 """Operations that ask a person (KOR-39, ADR-351): only a main session may request them (check H4)."""
 TASK_COMPLETE = "task.complete"

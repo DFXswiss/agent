@@ -76,9 +76,10 @@
         "not_reviewer",
         "review_recorded",
         "open_todos_limit",
-        "visual_recorded"
+        "visual_recorded",
+        "note_instead"
       ],
-      "description": "review.verdict rejected params_invalid by check H3f while the hub's switch pull_records is on (docs/platform/pull-request-records.md): the reason; a github.comment of a visual review comment rejected while the switches records_decide and pull_records_visual_review are on: visual_recorded; a repetition of the registration answers it; missing for every other registration, also one an earlier check refused"
+      "description": "review.verdict rejected params_invalid by check H3f while the hub's switch pull_records is on (docs/platform/pull-request-records.md): the reason; a github.comment of a visual review comment rejected while the switches records_decide and pull_records_visual_review are on: visual_recorded; a github.comment that is a note about a pull request of a coordinated core repository (ADR-2925): note_instead; a repetition of the registration answers it; missing for every other registration, also one an earlier check refused"
     },
     "local_ci_record": {
       "type": "string",
