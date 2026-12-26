@@ -27,7 +27,8 @@
     "(hook, listed_at) WHERE ((closed_at IS NULL) AND (reason = ANY (ARRAY['failed'::text, 'unstored'::text])))",
     "(hook, ask_at, id) WHERE ((closed_at IS NULL) AND (ask_at IS NOT NULL))",
     "(hook, delivered_at) WHERE ((closed_at IS NULL) AND (reason = 'signature'::text) AND (ask_at IS NULL) AND (attempt_id IS NOT NULL) AND (asks < 5))",
-    "(hook) WHERE ask_pending"
+    "(hook) WHERE ask_pending",
+    "(event, delivered_at) WHERE ((closed_by IS DISTINCT FROM 'stored'::text) AND (reason <> 'owner'::text))"
   ],
   "writer": ["SELECT", "INSERT"],
   "notes": {
@@ -42,7 +43,8 @@
     "indexes": [
       "the open gaps of one hook by reason, the failed ones by their listing, the due ones by when they are due, the",
       "signature ones still to be made due and the asks whose answer is not recorded: every read of the ledger's job and",
-      "route goes by hook (ADR-2032 S1a, S1c)"
+      "route goes by hook (ADR-2032 S1a, S1c); the newest delivery of an event the hub never stored, for the reads of a",
+      "session's operations (#3069, migration 20261226231500_github_mirror_lost_facts)"
     ],
     "writer": [
       "a gap is appended once and closed once, never deleted (E-66, ADR-2032 S1a): the writer updates only",
