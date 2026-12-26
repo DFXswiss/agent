@@ -831,6 +831,21 @@ def test_the_reasons_name_what_is_short(memory: dict[str, int], reasons: list[st
     assert measurement(capacity.json()) is None
 
 
+@pytest.mark.parametrize(
+    ("reported", "expected"),
+    [
+        ({"memory_free_mib": 9000}, 9000),
+        ({"memory_free_mib": 5000, "memory_measured_free_mib": 9000, "memory_queued_mib": 2000}, 7000),
+        ({"memory_free_mib": 1000, "memory_queued_mib": 2000}, 0),
+        ({}, 40000),  # no measurement: the free part of the VM memory budget
+        ({"vm_memory_used_mib": 70000}, 0),
+    ],
+)
+def test_the_free_ram_is_the_measured_one_and_else_the_free_budget(reported: dict[str, int], expected: int) -> None:
+    stored = {"vm_memory_budget_mib": 60000, "vm_memory_used_mib": 20000, "vm_slots_free": 0, **reported}
+    assert Capacity.of(stored).free_ram_mib == expected
+
+
 def test_the_contract_names_the_reasons_and_the_load_figures() -> None:
     """The reasons the hub names are the contract's enum, in its order, and the two figures of a measurement are
     counters of the contract's capacity with the hub's bound (contracts/common.json, contracts/changes/E-71.md)."""

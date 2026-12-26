@@ -14,6 +14,7 @@ import { prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../../src/core/
 import { epochKey, WG } from '../../src/core/log/state';
 import { viewOf } from '../../src/core/monitoring/views';
 import type { PullRef } from '../../src/core/pulls/address';
+import { pullPath } from '../../src/core/records/api';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import {
@@ -26,6 +27,8 @@ import { DEEP_LINK_ROUTE } from '../../src/core/pulls/deeplink';
 import { afterSignIn, loginTarget, needsUnlock } from '../../src/ui/shell/guard';
 import { idOf } from '../core/log/world';
 import { metPoints, treeAnswer } from '../core/merges/tree-answers';
+import { pullAnswer } from '../core/records/fixtures';
+import { answer } from '../core/release/reviews-hub';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import type { Responsible, ResponsibleTask } from '../../src/core/pulls/responsible';
@@ -194,6 +197,84 @@ describe('registration', () => {
 
   it('is reported as the view type `other`', () => {
     expect(viewOf(PATH, '')).toBe('other');
+  });
+});
+
+describe('the reviews of a release', () => {
+  const UNLINKED = { linked: false } as const;
+  const RECORDS_OFF = { records: false } as const;
+  const RELEASE = { base: 'main', head: 'staging' };
+
+  /** The page of the example, whose row the hub answers with `row` and its release reviews with `reviews`, and the calls
+   *  for them. */
+  async function page(
+    row: Record<string, unknown>,
+    reviews: (t: TaskWorld) => unknown,
+    { records = true, linked = true } = {},
+  ) {
+    const t = await taskWorld();
+    profile(t);
+    base(t, [t.wg]);
+    const features = { pull_records: records };
+    act(() => t.store.update('config', (config) => ({ ...config, config: { ...config.config, features } as never })));
+    oneRead(t, linked ? [[t.wg, await linkIn(t, t.wg, TASK, EXAMPLE)]] : []);
+    t.client.on(`GET ${pullPath(t.org, EXAMPLE)}`, () => pullAnswer({ number: EXAMPLE.number, ...row }));
+    const route = `GET /v1/orgs/${t.org}/release-reviews`;
+    t.client.on(route, () => reviews(t));
+    mount(t, SCREEN, PATH);
+    return () => t.client.of(route);
+  }
+  const kept = (t: TaskWorld) => answer(t.wg, { number: EXAMPLE.number });
+  const fails = (code: string, status: number) => () => {
+    throw new HubError(code, status);
+  };
+
+  it('stand with their buttons on a release no task links, and while the records are off', async () => {
+    for (const [options, shown] of [
+      [UNLINKED, 'deeplink.none'],
+      [RECORDS_OFF, 'deeplink.hit'],
+      [{}, 'deeplink.hit'],
+    ] as const) {
+      const calls = await page(RELEASE, kept, options);
+      expect(await screen.findAllByTestId('release.reviews.row')).toHaveLength(2);
+      expect(screen.getAllByTestId('release.reviews.start')).toHaveLength(2);
+      expect(screen.getByTestId(shown)).toBeInTheDocument();
+      expect(calls()).toHaveLength(1);
+      cleanup();
+    }
+  });
+
+  it('show nothing on every other pull request, which is asked for once', async () => {
+    for (const options of [{}, UNLINKED]) {
+      const calls = await page({ base: 'develop', head: 'fix-typo' }, fails('not_found', 404), options);
+      await waitFor(() => expect(calls()).toHaveLength(1));
+      act(() => void document.dispatchEvent(new Event('visibilitychange')));
+      await act(async () => undefined);
+      expect(calls()).toHaveLength(1);
+      expect(screen.queryByTestId('release.reviews')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('say a failed read only where the hub names staging -> main', async () => {
+    await page(RELEASE, fails('unavailable', 503));
+    expect(await screen.findByTestId('release.reviews.unread')).toHaveTextContent(
+      'The reviews of this release could not be read.',
+    );
+    cleanup();
+    for (const row of [{ base: 'staging', head: 'develop' }, { base: 'main', head: 'hotfix' }, { base: 'main' }]) {
+      const calls = await page(row, fails('unavailable', 503));
+      // the records have read the hub's row
+      await screen.findByTestId('records.unserved');
+      await waitFor(() => expect(calls()).toHaveLength(1));
+      await act(async () => undefined);
+      expect(screen.queryByTestId('release.reviews'), JSON.stringify(row)).toBeNull();
+      cleanup();
+    }
+    const calls = await page(RELEASE, fails('unavailable', 503), UNLINKED);
+    await waitFor(() => expect(calls()).toHaveLength(1));
+    await act(async () => undefined);
+    expect(screen.queryByTestId('release.reviews')).toBeNull();
   });
 });
 
