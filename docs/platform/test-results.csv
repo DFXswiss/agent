@@ -193,7 +193,7 @@ hub/records,2026-12-25T14:07:19Z,76.535,2,pass,
 
 hub/requests,2026-12-25T08:04:42Z,84.630,2,pass,
 
-hub/scheduler,2026-12-26T09:57:34Z,181.766,4,pass,
+hub/scheduler,2026-12-26T14:25:34Z,453.623,4,fail,2027-01-09T00:00:00Z
 
 hub/scheduler: occupancy,2026-12-25T03:45:44Z,77.904,4,pass,
 
