@@ -240,9 +240,12 @@ One row per distinct call site: one endpoint in one function.
 | H-98 | src/agent_hub/automerge/release_hold.py | `_blocked` | REST | `GET …/rules/branches/main?per_page=100&page=` | Facts build of the release pull request into `main` of DFXswiss/agent while GitHub answers `blocked` (#2486) | Once per such build × pages ≤ `RULE_PAGES` 10 | Reader, core bucket, 304 free (note 1) | Fact `review_hold`: whether the missing review alone holds the merge | Minutes |
 | H-99 | src/agent_hub/automerge/release_hold.py | `_blocked` | REST | `GET …/pulls/{n}/reviews?per_page=100&page=` | The same build, only once its approvals reach what the rules require (#2486) | Once per such build × pages ≤ 10 | Reader, core bucket, 304 free (note 1) | Fact `review_hold`: whether the newest approval is younger than `SETTLE_SECONDS` 120 s | Seconds after a review |
 | H-100 | src/agent_hub/pulls/reader.py | `read_lists` | GraphQL | `Lists`: the content of the changed lists of test runs and response times by blob ID (note 17, #2784) | `pulls.read` pass, once H-10 named another blob ID | ≤ 12 per hour per repository with a list (`LISTS_SECONDS` 300) | Reader guard, GraphQL points (note 1) | The rows of `hub.core_list_row` | Minutes |
-| H-101 | src/agent_hub/pulls/review_carry.py | `Reads.parents` | REST | `GET …/git/commits/{sha}` | Comparison of a new head with its reviewed head (ADR-2930), in the `pulls.read` pass | One per merge commit after the reviewed head, ≤ `MAX_STEPS` 20 | Reader, core bucket (note 1) | The parents of the branch's own commits | Per commit, immutable |
-| H-102 | src/agent_hub/pulls/review_carry.py | `Reads.compare` | REST | `GET …/compare/develop...{sha}` | The same comparison | One per merged commit and one per head compared | Reader, core bucket (note 1) | The merge base and the pull request's own patches at a head | Per head, fixed once `develop` was taken in |
-| H-103 | src/agent_hub/pulls/review_carry.py | `Reads._content` | REST | `GET …/contents/{path}?ref={sha}` | The same comparison, only for a list or a file without a patch | 4 per such file | Reader, core bucket (note 1) | The rows of a list, or the blob of a file | Per commit, immutable |
+| H-101 | src/agent_hub/automerge/rules/migrations.py | `_listing` | REST | `GET …/contents/{parent of a series directory}` at the base, then `GET …/git/trees/{sha}` | Facts build of a pull that changes a migration | 2 per declared series per build | Reader, core bucket, 304 free (note 1) | Fact `migrations`: the file names of the base | Minutes |
+| H-102 | src/agent_hub/automerge/rules/migrations.py | `_required` | REST | `GET …/git/blobs/{sha}` | The same build, for the new files of an ID series | Once per blob SHA, ≤ `MAX_NEW` 500, no ETag | Reader, core bucket, always counted (note 1) | The `-- requires:` lines per blob, kept without other content | Immutable |
+| H-103 | src/agent_hub/automerge/rules/migrations.py | `judge` | REST | `GET …/contents/{series directory}/released.txt` at the base | The same build, when the pull renames a migration of the base | 1 per series with a rename | Reader, core bucket, 304 free (note 1) | Whether a repair moves a released file | Minutes |
+| H-104 | src/agent_hub/pulls/review_carry.py | `Reads.parents` | REST | `GET …/git/commits/{sha}` | Comparison of a new head with its reviewed head (ADR-2930), in the `pulls.read` pass | One per merge commit after the reviewed head, ≤ `MAX_STEPS` 20 | Reader, core bucket (note 1) | The parents of the branch's own commits | Per commit, immutable |
+| H-105 | src/agent_hub/pulls/review_carry.py | `Reads.compare` | REST | `GET …/compare/develop...{sha}` | The same comparison | One per merged commit and one per head compared | Reader, core bucket (note 1) | The merge base and the pull request's own patches at a head | Per head, fixed once `develop` was taken in |
+| H-106 | src/agent_hub/pulls/review_carry.py | `Reads._content` | REST | `GET …/contents/{path}?ref={sha}` | The same comparison, only for a list or a file without a patch | 4 per such file | Reader, core bucket (note 1) | The rows of a list, or the blob of a file | Per commit, immutable |
 
 Notes:
 
@@ -283,7 +286,7 @@ Notes:
     Amended on 2026-12-24: #2531 sets `live.WRITER` at the hub's start while the switch `pull_records_outside_hub` is on and `hub_pr_live` is off, with a writer that writes H-73 alone (`prflow.ready_writer`, every other kind refused before a call); with the switch off nothing sets it.
     The switch is the default predicate of `ready_writer.register` (keyword `wanted`); a later caller may pass its own, and the other conditions stay.
 12. Every REST read of the reader client is a conditional request keyed by path and parameters (`ETAGS_MAX` 4096 addresses).
-    A `304` costs no budget, except for the reads with `keep=False`: H-42, H-58 and H-60.
+    A `304` costs no budget, except for the reads with `keep=False`: H-42, H-58, H-60 and H-102.
     Amended on 2026-12-22 (#2101): each client keeps at most 32 MiB of answers (`ETAGS_MAX_BYTES`) and no single answer over 1 MiB (`ETAGS_MAX_ANSWER_BYTES`).
     No answer that carries code - a comparison, a pull request's files, a commit with its files, a git blob (`github_app.carries_code`) - is kept or read with its ETag, so each such read costs budget; the configuration files at a ref stay kept.
 13. `agent_core` is the legacy hub with its own entry point `agent-core` (`pyproject.toml`).
@@ -451,7 +454,9 @@ A rebuild of a head that did not move sends none of the commit and comparison re
 | H-83 to H-92 | One per call of the named legacy route |
 | H-93 to H-96 | One per command |
 | H-100 | ≤ 12 per hour × repositories with a list, 0 while no list changes |
-| H-101 to H-103 | Once per head whose clean review names an earlier head, 0 while no head moves; ≤ 5 heads per pass (`PER_PASS`) |
+| H-101, H-103 | Builds of pulls that change a migration × (2 per series, plus 1 per series with a rename), mostly 304 |
+| H-102 | Once per blob SHA of a new migration |
+| H-104 to H-106 | Once per head whose clean review names an earlier head, 0 while no head moves; ≤ 5 heads per pass (`PER_PASS`) |
 
 Notes to the formulas:
 
@@ -640,9 +645,12 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-98 | `c-event` | `repository_ruleset`, `branch_protection_rule`, `branch_protection_configuration` | The kept read of H-53 | S6 |
 | H-99 | `a` | `pull_request_review` | The kept reviews of H-43 | S8 |
 | H-100 | `c-key` | No delivery carries a blob | Once per blob, its rows kept (#2784) | - |
-| H-101 | `c-key` | No delivery names a commit's parents for a merge the hub did not write | Once per commit | - |
-| H-102 | `c-key` | No delivery carries a comparison | Once per head, its result kept (ADR-2930) | - |
-| H-103 | `c-key` | No delivery carries a file | Once per head, its result kept (ADR-2930) | - |
+| H-101 | `c-event` | `push` to the base branch that names a path of a series directory | Once after such a push; the names are kept | S6 |
+| H-102 | `c-key` | No delivery carries a blob | Once per blob, only its requirements kept | S6 |
+| H-103 | `c-event` | `push` to the base branch that names the path | Once after such a push; the parsed result is kept | S6 |
+| H-104 | `c-key` | No delivery names a commit's parents for a merge the hub did not write | Once per commit | - |
+| H-105 | `c-key` | No delivery carries a comparison | Once per head, its result kept (ADR-2930) | - |
+| H-106 | `c-key` | No delivery carries a file | Once per head, its result kept (ADR-2930) | - |
 
 Notes to the verdicts:
 

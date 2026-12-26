@@ -475,8 +475,32 @@ def _fresh(connection: Connection, row: tuple[Any, ...]) -> tuple[Any, ...] | No
     )
 
 
+_BASE_MOVED = (
+    "UPDATE hub.core_pull SET changed_at = %(now)s WHERE (repo_id, number) IN (SELECT p.repo_id, p.number"
+    " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.state = 'open'"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND p.base = %(base)s AND p.number <> %(number)s"
+    " AND (p.changed_at IS NULL OR p.changed_at < %(now)s)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_facts f WHERE f.repo_id = p.repo_id AND f.number = p.number"
+    " AND f.head_sha = p.head_sha AND f.facts -> 'migration_files' = 'false'::jsonb)"
+    " ORDER BY p.repo_id, p.number FOR UPDATE OF p)"
+)
+"""The other open pull requests of a base that just moved, but those whose head changes no migration: their facts are
+older than their newest change now, so no decision takes them before the next build (`hubfacts.fresh`)."""
+
+
+def _base_moved(pool: Pool, now: datetime, row: tuple[Any, ...]) -> None:
+    """Make the judgement of every other migration of the merged request's base old (ADR-855, addendum of 2026-12-26):
+    two pull requests may add the same number, each sound on the base before the merge. It is kept before the request
+    ends, and a base runs one request at a time, so the next one never sees the older judgement, however late GitHub's
+    push event comes."""
+    keys = {"org": row[ORG], "repo": row[REPO], "base": row[BASE], "number": row[NUMBER], "now": now}
+    with pool.connection() as connection, connection.transaction():
+        connection.execute(_BASE_MOVED, keys)
+
+
 def _merged(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], sha: str) -> str:
     """End the claimed request `merged` with the merge commit `sha`."""
+    _base_moved(pool, clock(), row)
     with pool.connection() as connection, connection.transaction():
         now = clock()
         done = _update(
