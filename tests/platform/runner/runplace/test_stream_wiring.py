@@ -232,18 +232,110 @@ def test_the_end_of_the_socket_breaks_every_open_end() -> None:
 
 def test_a_fragment_of_another_form_or_beyond_the_record_bound_breaks_the_end() -> None:
     channel = stream.Channel()
-    end = stream.End(channel, PLACEMENT, "workspace", "target")
+
+    def paired() -> stream.End:
+        made = stream.End(channel, PLACEMENT, "workspace", "target")
+        made.take({"type": "run.paired"})
+        return made
+
+    end = paired()
     end.take({"type": "run.data", "data": "!!", "more": False})
     assert end.broken == "record_invalid"
-    big = stream.End(channel, PLACEMENT, "workspace", "target")
+    big = paired()
     big.partial = bytearray(stream.RECORD_MAX)
     big.take({"type": "run.data", "data": b64u_encode(b"z"), "more": True})
     assert big.broken == "record_too_large"
-    wide = stream.End(channel, PLACEMENT, "workspace", "target")
+    wide = paired()
     wide.take({"type": "run.credit", "n": stream.WINDOW + 1})
     wide.take({"type": "run.credit", "n": True})
     assert wide.credit == 0
     channel.deliver({"type": "run.data", "placement": "other", "phase": "workspace", "role": "target"})
+
+
+def test_an_end_ignores_the_frames_of_the_transfer_before_it_until_it_is_paired() -> None:
+    """Frames of the transfer this device left arrive under the key of the end that opened the phase again: before its
+    own `run.paired` it takes no fragment, no credit and no end of a paired transfer; afterwards it takes each."""
+    end = stream.End(stream.Channel(), PLACEMENT, "calls", "source")
+    end.take({"type": "run.data", "data": b64u_encode(b"late"), "more": False})
+    end.take({"type": "run.credit", "n": stream.WINDOW})
+    for reason in ("source_left", "target_left", "flow", "expired"):
+        end.take({"type": "run.closed", "reason": reason})
+    assert (end.paired.is_set(), end.hub_closed, end.broken) == (False, False, None)
+    assert (end.credit, end.owed, list(end.records)) == (0, 0, [])
+    end.take({"type": "run.paired"})
+    end.take({"type": "run.credit", "n": 2})
+    assert (end.paired.is_set(), end.broken, end.credit) == (True, None, 2)
+    end.take({"type": "run.closed", "reason": "target_left"})
+    assert (end.hub_closed, end.broken) == (True, "target_left")
+
+
+def test_a_credit_of_an_end_that_left_is_not_sent() -> None:
+    """An end leaves with a credit not sent yet and opens the phase again at once: the credit does not follow the new
+    `run.open`, where the hub would end the unpaired transfer (`flow`)."""
+    sent: list[str] = []
+
+    async def body() -> None:
+        channel = stream.Channel()
+
+        async def send(text: str) -> None:
+            frame = json.loads(text)
+            sent.append(frame["type"])
+            if frame["type"] == "run.open":
+                channel.deliver({**frame, "type": "run.paired"})
+
+        channel.attach(send)
+        for _ in range(2):
+            async with channel.connect(PLACEMENT, "calls", "source"):
+                pass  # left before the first grant was sent
+        async with channel.connect(PLACEMENT, "calls", "source"):
+            await asyncio.sleep(0.01)
+
+    run(body())
+    assert sent == ["run.open", "run.close"] * 2 + ["run.open", "run.credit", "run.close"]
+
+
+@pytest.mark.parametrize("credit", [0, 5], ids=["waiting-for-credit", "with-credit"])
+def test_an_end_that_left_sends_no_data_behind_the_next_opening(credit: int) -> None:
+    """A sender still holds an end that left while the phase is opened again: it breaks at once, also while it waits
+    for credit, and none of its data follows the new `run.open`, where the hub would end the transfer (`flow`)."""
+    sent: list[str] = []
+
+    async def body() -> None:
+        channel = stream.Channel()
+
+        async def send(text: str) -> None:
+            frame = json.loads(text)
+            sent.append(frame["type"])
+            if frame["type"] == "run.open":
+                channel.deliver({**frame, "type": "run.paired"})
+
+        channel.attach(send)
+        async with channel.connect(PLACEMENT, "calls", "source") as old:
+            waiting = asyncio.ensure_future(old.send(b"waits"))
+            await asyncio.sleep(0.01)
+            assert not waiting.done()
+            if credit:
+                waiting.cancel()
+                channel.deliver(
+                    {"type": "run.credit", "placement": PLACEMENT, "phase": "calls", "role": "source", "n": credit}
+                )
+        async with channel.connect(PLACEMENT, "calls", "source"):
+            if not credit:
+                with pytest.raises(stream.StreamBroken, match="left"):
+                    await asyncio.wait_for(waiting, 5.0)
+            with pytest.raises(stream.StreamBroken, match="left"):
+                await asyncio.wait_for(old.send(b"late"), 5.0)
+
+    run(body())
+    assert "run.data" not in sent
+    assert [kind for kind in sent if kind != "run.credit"] == ["run.open", "run.close"] * 2
+
+
+@pytest.mark.parametrize("reason", ["busy", "not_found", "role_taken", "unpaired"])
+def test_an_end_that_is_not_paired_takes_the_refusal_of_its_opening(reason: str) -> None:
+    end = stream.End(stream.Channel(), PLACEMENT, "calls", "source")
+    end.take({"type": "run.closed", "reason": reason})
+    assert (end.hub_closed, end.broken) == (True, reason)
 
 
 def test_the_bodies_of_the_records() -> None:

@@ -133,8 +133,9 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   Polls keep waiting tickets alive for thirty seconds, and every answer renews the lease.
   The disk decides like the RAM (WORK-DISK): a start whose disk does not fit the caller's device now gets no grant there, holds neither its grant nor its turn, and is weighed for a move to a device where it fits now.
   A start that no device the session may use can ever hold ends at once with `impossible` and a message that names the disk; a wait for the disk or for a move ends after 300 s with `impossible` and the reason `wait` (`starts.BACKSTOP`).
-  While neither ML-19 (`placed_test_runs`) nor ML-18 (`work_vm_anywhere`) is on, a test VM is bound to the device of its session: the message of a disk wait names that device and says when another device had room (`starts.waited`).
-  A waiting start of the kind `work` is kept while its session is working, idle, being prompted or resuming (`starts.LIVE`).
+  While neither ML-19 (`placed_test_runs`) nor ML-18 (`work_vm_anywhere`, for a device that announced `work.placed`) is on, a test VM is bound to the device of its session: the message of a disk wait names that device and says when another device had room (`starts.waited`).
+  A waiting start of the kind `work` ends once the task of its session is closed.
+  Until then it is kept while its session is working, idle, being prompted or resuming (`starts.LIVE`).
   In any other state that is no end of the session, such as suspended or `vm_assigning`, it is kept only while a `test.run` of the session runs on the asking device, and ends otherwise (`starts._live`).
   After a `busy` answer to the session's release the hub asks no new release for 60 s (`starts.BUSY_HOLD`).
   Where only the disk of the device's ready agent pool VMs lets the start fit and no device with headroom takes it, the hub grants it with the order to give that disk back (`grant_yield`); the runner claims only unassigned pool VMs, inside its admission lock together with the work VM's row.
@@ -508,12 +509,15 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   After each build only the
   newest `ready` image stays (`workvm.image.retire_superseded`): every older one loses its instance, its exported disk
   and the template an earlier version kept beside it and becomes `retired`; one that cannot be removed stays `ready` until the next build.
-  A start that read an image just before it was retired is made from the one that is ready now (`WorkVms._base`).
+  A start whose base or clone fails while another image has become ready is made once more, from that one (`WorkVms._replaced`); a clone that succeeds is kept, also when its image was retired meanwhile.
+  A start of the warm pool is not made again: its entry goes, and the next refill makes a new one.
   The
   daemon's orphan pass deletes each slot's clone base of a `retired` image, unless a live VM or pool entry still names
   that image.
   An exported image keeps no build instance: `workvm.image.drop_exported` deletes it once the image is registered.
   A slot has a clone base only while it has a VM: the base is made from the exported disk before the clone and deleted with the slot's last VM or pool entry (`WorkVms._end_bases`); the sweep repeats a deletion that failed.
+  A start creates its base and clones it under the slot's base lock, and a cancelled start gives that lock back only once the running `limactl` call ended (`lima.settled`), so no base is deleted under a clone.
+  The template of a base lies beside the exported disk only while the base is created; one that a crash of the daemon left goes at its next start (`service.Bases.clear_templates`).
 - Disks without flush requests (HOT-61, ADR-059 addendum 6): the udev rule
   `/etc/udev/rules.d/60-workvm-write-through.rules` sets `queue/write_cache` of every virtio disk (`vd*`, at boot and
   for every disk attached later) to `write through`, so the guest sends no flush requests.

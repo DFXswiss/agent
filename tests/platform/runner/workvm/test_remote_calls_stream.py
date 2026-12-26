@@ -20,10 +20,12 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import gc
 import json
+from collections import deque
 from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -32,10 +34,14 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_hub.runplace import stream as hub_stream
 from agent_hub.stream.ws import MAX_FRAME_BYTES
+from agent_hub.vault.store import MAX_VM_MINUTES
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.runplace import stream
 from agent_runner.runplace.source import Keys
 from agent_runner.workvm import calls, jobs, remote
+from tests.platform.forward_loop import forward
+from tests.platform.forward_loop import run as run_forward
+from tests.platform.runner.workvm.test_remote_processes import AGENT, ECHO, FLOOD, STREAM, Program, drive, until
 from tests.platform.runner.workvm.test_remote_shell import JOBS, SimVm, ran_once, tar_of, work
 
 PLACEMENT = "0193002d-0000-7000-8000-0000000000d1"
@@ -57,6 +63,9 @@ class Device:
         self.kem = X25519PrivateKey.generate()
         self.signing = Ed25519PrivateKey.generate()
         self.calls: calls.Calls | None = None
+        self.delay = 0.0
+        """How long a frame of the hub travels to this device; the frames keep their order (`offer_data`)."""
+        self.coming: deque[dict[str, Any]] = deque()
 
     @property
     def keys(self) -> Keys:
@@ -72,8 +81,16 @@ class Device:
     def offer_data(self, text: str) -> bool:
         """A frame of the hub to this device's socket, read by its runner in order."""
         assert len(text.encode()) <= MAX_FRAME_BYTES
-        asyncio.get_running_loop().call_soon(self.channel.deliver, json.loads(text))
+        self.coming.append(json.loads(text))
+        loop = asyncio.get_running_loop()
+        if self.delay:
+            loop.call_later(self.delay, self._arrive)
+        else:
+            loop.call_soon(self._arrive)
         return True
+
+    def _arrive(self) -> None:
+        self.channel.deliver(self.coming.popleft())
 
     async def socket_ended(self) -> None:
         """The device socket ends: the runner's ends break, the hub closes every transfer it has an end in, and the
@@ -91,16 +108,20 @@ class Hub:
         self.frames: list[dict[str, Any]] = []
         self.audited: list[tuple[str, Mapping[str, Any]]] = []
         self.hints = 0
+        self.targets = 0
+        """The checks of the target's end: at its opening and, while the stream is open, by the hub's timer."""
+        self.running = True
+        self.phase = hub_stream.CALLS
         self.source = Device(self, A)
         self.target = self.source if same else Device(self, B)
 
     async def admit(self, device: UUID, placement: UUID, phase: str, role: str) -> bool:
         expected = self.source if role == "source" else self.target
-        if phase != hub_stream.CALLS or device != expected.device_id or str(placement) != PLACEMENT:
+        self.targets += role == "target"
+        if (phase, device, str(placement)) != (self.phase, expected.device_id, PLACEMENT) or not self.running:
             return False
-        if role == "source":  # the hint `work.call` to the target, after the check
+        if role == "source" and self.target.calls is not None:  # the hint `work.call` to the target, after the check
             self.hints += 1
-            assert self.target.calls is not None
             asyncio.get_running_loop().call_soon(self.target.calls.join, str(placement))
         return True
 
@@ -115,7 +136,9 @@ class Hub:
             target=str(self.target.device_id),
         )
 
-    def placed(self, vm: SimVm, scratch: Path, *, idle: float | None = None) -> remote.RemoteShell:
+    def placed(
+        self, vm: SimVm, scratch: Path, *, idle: float | None = None, spawn: remote.Spawn | None = None
+    ) -> remote.RemoteShell:
         """The placement on both ends: the target serves `vm`, the source's shell reaches it over the stream."""
         source = self.source
 
@@ -123,7 +146,7 @@ class Hub:
             return source.keys if (device, org) == (str(source.device_id), ORG) else None
 
         self.target.calls = calls.Calls(self.target.channel, kem=self.target.kem, peer_keys=peer)
-        self.target.calls.add(self.fields(), org=ORG, shell=vm, scratch=scratch / "kept")
+        self.target.calls.add(self.fields(), org=ORG, shell=vm, scratch=scratch / "kept", spawn=spawn)
         key = remote.new_key()
         opener = calls.source_opener(
             source.channel, self.fields(), key, target_kem=self.target.keys.kem, signing=source.signing
@@ -249,6 +272,310 @@ def test_a_socket_that_ends_while_a_wait_is_open_runs_no_command_twice(tmp_path:
     assert [call[3] for call in vm.calls] == ["start", "wait"]
     assert vm.started[JOBS[0]] == 1
     assert hub.hints == 2
+
+
+@pytest.mark.parametrize("same", [False, True], ids=["two-devices", "one-device"])
+def test_a_long_lived_process_runs_over_the_device_sockets(tmp_path: Path, same: bool) -> None:
+    """A screencast nobody reads and the relay of a job on one stream, as on one device: the relay's bytes go both ways
+    and a call is answered while the screencast's window is full; every record of a process is one fragment. The
+    source's socket ends: both are lost, the target ends their processes, and none is started again."""
+    data = bytes(range(256)) * 1200
+
+    async def scene() -> None:
+        hub = Hub(same=same)
+        flood, echo = Program(FLOOD), Program(ECHO)
+
+        async def spawn(argv: Any) -> Any:
+            return await (flood if list(argv) == STREAM else echo)(argv)
+
+        shell = hub.placed(SimVm(tmp_path / "vm"), tmp_path, spawn=spawn)
+        screencast = await shell.spawn(STREAM)
+        await until(lambda: screencast._room == 0)
+        relay = await shell.spawn(AGENT)
+        assert await asyncio.wait_for(drive(relay, data), 20.0) == (data + b"total %d" % len(data), 3)
+        version = await asyncio.wait_for(shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64), 5.0)
+        assert jobs.helper_version(version) == jobs.HELPER_VERSION
+        assert not any(frame["more"] for frame in hub.data())
+        lost = await shell.spawn(AGENT)
+        await hub.source.socket_ended()
+        ended = await asyncio.wait_for(asyncio.gather(screencast.wait(), lost.wait()), 10.0)
+        assert list(ended) == [remote.LOST] * 2
+        assert hub.target.calls is not None
+        server = hub.target.calls.server(PLACEMENT)
+        assert server is not None
+        await until(lambda: server.processes == 0)
+        assert (len(flood.argvs), len(echo.argvs), hub.hints) == (1, 2, 1)
+        await shell.close()
+
+    asyncio.run(scene())
+
+
+@pytest.mark.parametrize("same", [False, True], ids=["two-devices", "one-device"])
+def test_relays_that_overlap_each_run_their_whole_time_on_one_stream(tmp_path: Path, same: bool) -> None:
+    """The longest release of a key (ADR-101) is 8 hours. A relay that starts 15 hours after the stream and one that
+    starts at hour 21, while the first still runs, both answer after their 8 hours on that one stream, beside a
+    screencast; the hub's own timer checks the placement every hour and ends the stream once it no longer runs."""
+    assert MAX_VM_MINUTES == 8 * 60
+
+    async def scene() -> None:
+        hub = Hub(same=same)
+        shell = hub.placed(SimVm(tmp_path / "vm"), tmp_path, spawn=Program(ECHO))
+
+        async def hours(count: int) -> None:
+            for _ in range(count):
+                await forward(hub_stream.STREAM_SECONDS)
+
+        screencast = await shell.spawn(STREAM)
+        [opened] = hub.channels.transfers.values()
+        await hours(15)
+        first = await shell.spawn(AGENT)
+        await hours(6)
+        second = await shell.spawn(AGENT)
+        await hours(2)
+        assert await asyncio.wait_for(drive(first, b"first"), 10.0) == (b"firsttotal 5", 3)
+        await hours(6)
+        assert await asyncio.wait_for(drive(second, b"second"), 10.0) == (b"secondtotal 6", 3)
+        assert list(hub.channels.transfers.values()) == [opened]
+        assert (hub.hints, hub.targets) == (1, 1 + 29)  # the target's opening, then one check an hour
+        assert screencast.returncode is None
+        hub.running = False
+        await hours(1)
+        assert await asyncio.wait_for(screencast.wait(), 10.0) == remote.LOST
+        assert hub.channels.transfers == {}
+        assert [detail.get("reason") for _, detail in hub.audited] == [None, "expired"]
+        assert hub.target.calls is not None
+        server = hub.target.calls.server(PLACEMENT)
+        assert server is not None
+        await until(lambda: server.processes == 0)
+        await shell.close()
+
+    run_forward(scene())
+
+
+@pytest.mark.parametrize("first", ["source", "target"])
+@pytest.mark.parametrize("phase", ["workspace", "result", hub_stream.CALLS])
+def test_ends_that_open_a_phase_again_at_once_take_no_late_frame(phase: str, first: str) -> None:
+    """Both ends leave and open the phase again at once, five times, while the hub's frames for each device are still on
+    their way (40 ms to the source, 5 ms to the target): the end of the transfer before, a fragment nobody read and
+    credit. Each new transfer pairs and carries its own record first."""
+
+    async def scene() -> Hub:
+        hub = Hub()
+        hub.phase = phase
+        hub.source.delay, hub.target.delay = 0.04, 0.005
+        both = asyncio.Barrier(2)
+
+        key = (UUID(PLACEMENT), phase)
+
+        async def end(device: Device, role: str) -> None:
+            for number in range(5):
+                async with device.channel.connect(PLACEMENT, phase, role) as socket:
+                    await socket.send(b"round %d" % number)
+                    assert await asyncio.wait_for(socket.recv(), 10.0) == b"round %d" % number
+                    opened = hub.channels.transfers[key]
+                    await both.wait()
+                    with contextlib.suppress(stream.StreamBroken):
+                        await socket.send(b"late")
+                    while role != first and hub.channels.transfers.get(key) is opened:
+                        await asyncio.sleep(0)  # until the other end left; the hub's `run.closed` is then on its way
+
+        await asyncio.wait_for(asyncio.gather(end(hub.source, "source"), end(hub.target, "target")), 30.0)
+        await asyncio.sleep(0.1)
+        return hub
+
+    hub = asyncio.run(scene())
+    assert [detail.get("reason") for _, detail in hub.audited] == [None, f"{first}_left"] * 5
+    assert hub.channels.transfers == {}
+
+
+def test_a_screencast_that_starts_again_at_once_is_read_without_a_break(tmp_path: Path) -> None:
+    """A screencast that is read ends with its stream, and the next one starts at once while output and credit of the
+    old stream are still on their way (40 ms to the source, 5 ms to the target): the new end grants its window once, so
+    the hub ends no transfer with `flow`, and several windows of the new screencast arrive."""
+
+    async def scene() -> Hub:
+        hub = Hub()
+        hub.source.delay, hub.target.delay = 0.04, 0.005
+        shell = hub.placed(SimVm(tmp_path / "vm"), tmp_path, spawn=Program(FLOOD))
+        for _ in range(5):
+            screencast = await shell.spawn(STREAM)
+            size = 4 * remote.WINDOW_BYTES
+            assert await asyncio.wait_for(screencast.stdout.readexactly(size), 20.0) == bytes(size)
+            await shell.close()
+            assert screencast.returncode == remote.LOST
+        await asyncio.sleep(0.1)
+        return hub
+
+    hub = asyncio.run(scene())
+    assert [detail.get("reason") for _, detail in hub.audited] == [None, "source_left"] * 5
+    assert hub.hints == 5
+
+
+def test_a_call_that_times_out_beside_an_upload_leaves_a_stream_that_opens_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A call gets no answer in time while another one uploads and waits for credit (50 ms to the target): the source
+    leaves the stream and opens the next one at once. The upload's old sender stops with its end, so both calls are
+    repeated there without waiting for a limit of the stream, and each reached the VM once."""
+    monkeypatch.setattr(remote, "MARGIN", 0.2)
+    big = {"big.bin": (0o640, bytes(8 << 20))}
+
+    async def scene() -> tuple[Hub, SimVm]:
+        hub = Hub()
+        hub.target.delay = 0.05
+        vm = SimVm(tmp_path / "vm")
+        asked, going = asyncio.Event(), asyncio.Event()
+
+        async def held(argv: Any, **options: Any) -> Any:
+            if argv[3] == "version":
+                monkeypatch.setattr(remote, "MARGIN", 30.0)  # the first attempt already waits with the short one
+                asked.set()
+                await going.wait()
+            return await vm(argv, **options)
+
+        shell = hub.placed(cast(SimVm, held), tmp_path)
+        version = asyncio.ensure_future(shell(jobs.version_argv(), stdin=None, timeout=0.1, limit=64))
+        await asyncio.wait_for(asked.wait(), 10.0)
+        upload = asyncio.ensure_future(
+            shell(["sudo", "-n", jobs.HELPER, "apply", "."], stdin=tar_of(big), timeout=60.0, limit=64)
+        )
+        await until(lambda: hub.hints == 2)
+        going.set()
+        answers = await asyncio.wait_for(asyncio.gather(version, upload), 20.0)
+        assert jobs.helper_version(answers[0]) == jobs.HELPER_VERSION
+        assert answers[1].returncode == 0
+        await shell.close()
+        await asyncio.sleep(0.1)
+        return hub, vm
+
+    hub, vm = asyncio.run(scene())
+    assert [detail.get("reason") for _, detail in hub.audited] == [None, "source_left"] * 2
+    assert sorted(call[3] for call in vm.calls) == ["apply", "version"]
+    assert (vm.root / "big.bin").read_bytes() == big["big.bin"][1]
+
+
+def test_an_answer_that_travels_longer_than_the_call_may_run_keeps_the_stream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `pack` whose output needs longer to the source (200 ms each window) than the call's timeout and `MARGIN`: the
+    time counts from its last record, so the stream stays, and the relay beside it runs on."""
+    monkeypatch.setattr(remote, "MARGIN", 0.9)
+    output = bytes(range(256)) * (32 << 10)
+
+    async def pack(_argv: Any, *, out: Path, **_options: Any) -> jobs.ShellResult:
+        out.write_bytes(output)
+        return jobs.ShellResult(0, b"", False)
+
+    async def scene() -> None:
+        hub = Hub()
+        hub.source.delay = 0.2
+        shell = hub.placed(cast(SimVm, pack), tmp_path, spawn=Program(ECHO))
+        relay = await shell.spawn(AGENT)
+        loop = asyncio.get_running_loop()
+        began = loop.time()
+        argv = ["sudo", "-n", jobs.HELPER, "pack", "."]
+        answer = await shell(argv, stdin=None, timeout=0.1, limit=len(output))
+        assert loop.time() - began > 0.1 + remote.MARGIN
+        assert (answer.returncode, answer.stdout == output, answer.truncated) == (0, True, False)
+        assert await asyncio.wait_for(drive(relay, b"on"), 10.0) == (b"ontotal 2", 3)
+        assert hub.hints == 1
+        await shell.close()
+
+    asyncio.run(scene())
+
+
+@pytest.mark.parametrize("broken", [False, True], ids=["stream-goes-on", "stream-ends"])
+def test_a_call_cancelled_within_a_record_breaks_no_stream(tmp_path: Path, broken: bool) -> None:
+    """An upload is cancelled after the first fragment of a record, while the second waits for credit: the record is
+    still sent whole, so the relay runs on and the next call is answered on the same stream. When the stream ends
+    instead, the rest of the record waits for nothing, its failure is no unhandled error, and the next call opens the
+    stream again."""
+
+    async def scene() -> None:
+        unhandled: list[dict[str, Any]] = []
+        asyncio.get_running_loop().set_exception_handler(lambda _loop, context: unhandled.append(context))
+        hub = Hub()
+        hub.target.delay = 0.05
+        shell = hub.placed(SimVm(tmp_path / "vm"), tmp_path, spawn=Program(ECHO))
+        relay = await shell.spawn(AGENT)
+        end = hub.source.channel.ends[(PLACEMENT, hub_stream.CALLS, "source")]
+        uploads: list[asyncio.Future[Any]] = []
+        cut = asyncio.Event()
+
+        async def watched(text: str) -> None:
+            frame = json.loads(text)
+            if frame["type"] == "run.data" and frame["more"] and end.credit == 0:
+                cut.set()
+                uploads[0].cancel()
+            await hub.source._send(text)
+
+        hub.source.channel.attach(watched)
+        argv = ["sudo", "-n", jobs.HELPER, "apply", "."]
+        uploads.append(asyncio.ensure_future(shell(argv, stdin=bytes(8 << 20), timeout=60.0, limit=64)))
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(uploads[0], 10.0)
+        assert cut.is_set()
+        if broken:
+            await hub.source.socket_ended()
+        version = await asyncio.wait_for(shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64), 5.0)
+        assert jobs.helper_version(version) == jobs.HELPER_VERSION
+        assert hub.hints == (2 if broken else 1)
+        if broken:
+            assert await asyncio.wait_for(relay.wait(), 10.0) == remote.LOST
+        else:
+            assert await asyncio.wait_for(drive(relay, b"on"), 10.0) == (b"ontotal 2", 3)
+        await shell.close()
+        gc.collect()
+        await asyncio.sleep(0.1)
+        assert unhandled == []
+
+    asyncio.run(scene())
+
+
+def test_calls_given_up_within_their_input_leave_nothing_at_the_target(tmp_path: Path) -> None:
+    """Uploads cancelled halfway, and one whose input cannot be read, beside a relay that keeps the stream open: the
+    target drops the partial input and waits for no more of it, no command runs, and the relay runs on. A call that is
+    cancelled after all of it was sent tells the target nothing."""
+
+    async def scene() -> None:
+        hub = Hub()
+        hub.target.delay = 0.01
+        vm = SimVm(tmp_path / "vm")
+        kept = tmp_path / "kept"
+        shell = hub.placed(vm, tmp_path, spawn=Program(ECHO))
+        relay = await shell.spawn(AGENT)
+
+        def collecting() -> int:
+            names = [getattr(task.get_coro(), "__name__", "") for task in asyncio.all_tasks()]
+            return names.count("_answered")
+
+        argv = ["sudo", "-n", jobs.HELPER, "apply", "."]
+        for _ in range(5):
+            upload = asyncio.ensure_future(shell(argv, stdin=bytes(8 << 20), timeout=60.0, limit=64))
+            await until(lambda: any(path.stat().st_size for path in kept.glob("*/in")))
+            assert collecting() == 1
+            upload.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await upload
+            await until(lambda: collecting() == 0)
+            assert list(kept.iterdir()) == []
+        with pytest.raises(FileNotFoundError):
+            await shell(argv, stdin=tmp_path / "absent", timeout=60.0, limit=64)
+        await asyncio.sleep(0.1)  # its opening and its end have reached the target
+        await until(lambda: collecting() == 0)
+        assert (list(kept.iterdir()), vm.calls, shell._given_up) == ([], [], set())
+        hub.source.delay = 0.1  # the answer is on its way when the call is cancelled
+        whole = asyncio.ensure_future(shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64))
+        await until(lambda: len(vm.calls) == 1)
+        whole.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await whole
+        assert not shell._given_up
+        assert await asyncio.wait_for(drive(relay, b"on"), 10.0) == (b"ontotal 2", 3)
+        assert hub.hints == 1
+        await shell.close()
+
+    asyncio.run(scene())
 
 
 def test_a_key_the_source_did_not_sign_reaches_no_vm(tmp_path: Path) -> None:
