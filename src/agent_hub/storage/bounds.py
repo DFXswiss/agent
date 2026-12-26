@@ -557,6 +557,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_repo": ("entity", "one per core repository of docs/a38.md and organization, an unlisted one kept (E-66)"),
         "installation_reach": ("entity", "one per organization with an installation of the hub (ADR-1316 D-2)"),
         "core_branch": ("entity", "one per listed branch of a core repository, an unlisted one kept (E-66)"),
+        "core_list": ("entity", "at most four per core repository: two lists on two branches (ADR-2784)"),
+        "core_list_row": ("entity", "one per row of such a list, a vanished one kept (E-66, ADR-2784)"),
         "core_pull": ("entity", "one per pull request of a core repository, its current state (ADR-1137)"),
         "core_check": ("record", "one per check run or commit status of a head of a core repository (ADR-1137)"),
         "core_pull_facts": (
@@ -830,6 +832,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per ignored entry of a core repository's lists, at most 50 open ones per asking task (ADR-2778)",
         ),
         "release_canary": ("entity", "at most one per release request: its canary task (ADR-1821 section 13)"),
+        "release_update": ("entity", "at most one per release request and platform device (ADR-1821 section 14)"),
         "release_overview": ("latest", "one per release pull request: what it brings, what GitHub requires (ADR-1821)"),
         "release_exception": (
             "record",

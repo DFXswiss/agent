@@ -539,6 +539,17 @@ class Estate:
                 (new_id(), org, core_repo, now, "a" * 40),
             ),
             (
+                # its list of response times on that branch with one ignored row (ADR-2784)
+                "INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, seen_sha, seen_at, blob_sha,"
+                " written_at) VALUES (%s, %s, 'develop', 'response-times', 'docs/response-times.csv', %s, %s, %s, %s)",
+                (org, core_repo, "c" * 40, now, "c" * 40, now),
+            ),
+            (
+                "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at, duration,"
+                " ignored_until) VALUES (%s, %s, 'develop', 'response-times', 'GET /v1/me', 'run', %s, 12.5, %s)",
+                (org, core_repo, now, now),
+            ),
+            (
                 "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base,"
                 " head, head_sha, created_at, updated_at, review_decision, mergeable, mergeable_head_sha, class,"
                 " counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 7, 'Fix a typo', 'someone',"
@@ -1169,6 +1180,14 @@ class Estate:
                 " 'no_commit', %s, repeat('e', 40), %s, repeat('f', 40), repeat('f', 40), ARRAY[repeat('d', 40)],"
                 " 'VALID', %s, 'http_502', %s, %s, %s, %s)",
                 (new_id(), release_id, org, wg, writer.id, new_id(), now, now, now, now, now, now),
+            ),
+            (
+                # a done update of a runner device in the rollout of that request (ADR-1821 section 14): `reason`
+                # belongs to a failed one alone
+                "INSERT INTO hub.release_update (release_id, device_id, org_id, wg_id, commit_sha, state, exit_status,"
+                " runner_sha, ordered_at, updated_at) VALUES (%s, %s, %s, %s, repeat('e', 40), 'done', 0,"
+                " repeat('e', 40), %s, %s)",
+                (release_id, new_id(), org, wg, now, now),
             ),
             (
                 # the merge constraints the hub keeps of the workgroup, every column filled (ADR-1316 D-7)
