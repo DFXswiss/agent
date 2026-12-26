@@ -1,0 +1,24 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["wg_id", "uuid"],
+    ["hour", "timestamp with time zone"],
+    ["type", "text"],
+    ["state", "text"],
+    ["error_code", "text"],
+    ["operations", "bigint"]
+  ],
+  "indexes": [
+    "(wg_id, hour)"
+  ],
+  "plaintext_allowed": ["error_code"],
+  "writer": ["SELECT"],
+  "owner_written": true,
+  "notes": {
+    "owner_written": [
+      "[AO] tables only the owner role writes: the numbers of the operations only through the owner's trigger function",
+      "`hub.operation_count_delta` and fold `hub.operation_count_fold`, migration 20261226102800_operation_counts: the",
+      "writer may read them, nothing else."
+    ]
+  }
+}

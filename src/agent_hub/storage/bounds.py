@@ -363,6 +363,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " changes; the job monitoring.session_counts folds and deletes them every 10 s (V57,"
             " 20261222182519_session_active_order)",
         ),
+        "operation_count": (
+            "latest",
+            "one row per workgroup, UTC hour and day, type, state and error code with operations: their folded number,"
+            " written only by the job analysis.operation_counts, the row of a number that reaches 0 removed (V54,"
+            " 20261226102800_operation_counts)",
+        ),
+        "operation_count_delta": (
+            "retention",
+            "the changes of the operations' numbers since the last fold, one row per number a statement changes; the"
+            " job analysis.operation_counts folds and deletes them every 10 s (V54, 20261226102800_operation_counts)",
+        ),
         "task_attention": ("latest", "one row per task: its attention state"),
         "deploy_attention": (
             "latest",

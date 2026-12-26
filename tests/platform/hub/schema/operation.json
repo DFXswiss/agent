@@ -35,6 +35,8 @@
     "(wg_id, created_at DESC, id DESC)",
     "(device_id, decided_at) WHERE (executor_id IS NOT NULL)",
     "(executor_id, decided_at) WHERE ((executor_id IS NOT NULL) AND (state = ANY (ARRAY['accepted'::text, 'executing'::text])))",
+    "(wg_id, type, state, created_at DESC, id DESC)",
+    "(wg_id, state, created_at DESC, id DESC)",
     "(handed_to) WHERE (handed_to IS NOT NULL)"
   ],
   "closed": [
@@ -49,6 +51,11 @@
     "handed_to"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "triggers": [
+    ["operation_count_delta", "A", ["insert"], "operation_count_delta"],
+    ["operation_count_delta_change", "A", ["update"], "operation_count_delta"],
+    ["operation_count_delta_delete", "A", ["delete"], "operation_count_delta"]
+  ],
   "notes": {
     "columns": [
       "2.5",
@@ -60,7 +67,12 @@
     "indexes": [
       "the open question of a task and the typed turns (ADR-076 addendum 2026-12-14, 20261214195512_open_questions)",
       "ADR-538 step P1, migration 20261210111730_central_executor: the routed operations the desired state reads",
-      "0105_handed_runs (ADR-631 section 8): the runs and checks booked on a device"
+      "0105_handed_runs (ADR-631 section 8): the runs and checks booked on a device",
+      "V54, migration 20261226102801_operation_filter_indexes: the operations of a workgroup by type and state"
+    ],
+    "triggers": [
+      "the delta rows of the operations' numbers after each statement that inserts, updates or deletes operations,",
+      "enabled always (V54, migration 20261226102800_operation_counts)"
     ]
   }
 }
