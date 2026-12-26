@@ -29,7 +29,7 @@ Measured `RUNS` times each, every run asserted below `BOUND_S`, never a percenti
   `readying.READIED_BEFORE`, `readying.REVERT_RECORDED` and `readying.SEEN_READY` (`revert`) - the set-based ones for
   the `REPORT_LINKS` heads of one report (`readying.Looks`, #1939), and the report's Ready reads as a whole;
 - the job's page of pending intents (`prflow.ready._PENDING`, with its cursor), its read of stuck claims
-  (`prflow.ready.STUCK`), the node ID it hands the writer
+  (`prflow.ready.WINDOW`, `prflow.ready.STUCK` of one full slice), the node ID it hands the writer
   (`prflow.ready.NODE`), the draft changes since a compensation was recorded (`prflow.ready.DRAFT_SINCE`), and the
   evidence reads of every compensation (`prflow.ready.RUN_TIMES`, `prflow.ready.OTHER_READY`,
   `prflow.ready.RECORDED_KEYS`, `prflow.ready.WRITTEN_BACK`);
@@ -430,6 +430,17 @@ def outdated_route(ops: Ops, session: str, hub_time: HubTime) -> None:
     print(f"route runner_outdated over {BOUND_S * 1000:.0f} ms: {len(over)} of {len(found['all_ms'])}")
 
 
+def stuck_slice(ops: Ops) -> tuple[tuple[Any, ...], list[list[Any]]]:
+    """The parameters of `ready_job.WINDOW` for the first slice of the window of stuck claims, and that slice, full at
+    this volume, as `ready._stuck` hands it to `ready_job.STUCK`."""
+    start = ops.hub.clock() - pull_store.LIVE_WINDOW - readying.CLAIM_WINDOW
+    window = (start, start, UUID(int=0), ready_job.SLICE)
+    with ops.hub.pool.connection() as connection:
+        rows = connection.execute(ready_job.WINDOW, window).fetchall()
+    assert len(rows) == ready_job.SLICE
+    return window, [list(column) for column in zip(*rows, strict=True)]
+
+
 @pytest.mark.timing
 def test_the_hubs_ready_holds_the_bound_at_production_volume(
     ops: Ops, seeded: tuple[str, str, UUID, str], monkeypatch: pytest.MonkeyPatch
@@ -441,6 +452,7 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
     assert ops.desk.rows("SELECT count(*) FROM hub.pr_link")[0][0] >= ROWS
     task, session, repo, wg = seeded
     since = ops.hub.clock() - timedelta(hours=SINCE_HOURS)
+    window, sliced = stuck_slice(ops)
     try:
         statements: dict[str, tuple[str, Any]] = {
             "OWN": (readying.OWN, {"org": UUID(ops.desk.org), "repo": REPO, "number": 7, "task": UUID(task)}),
@@ -500,14 +512,8 @@ def test_the_hubs_ready_holds_the_bound_at_production_volume(
                 ready_job.WRITTEN_BACK,
                 (since, repo, 7, since - pull_store.LIVE_WINDOW, ready_job.compensation(REPO, 7, HEAD, READIED_KEY)[0]),
             ),
-            "STUCK": (
-                ready_job.STUCK,
-                (
-                    ops.hub.clock() - pull_store.LIVE_WINDOW - readying.CLAIM_WINDOW,
-                    ops.hub.clock() - readying.CLAIM_WINDOW,
-                    ready_job.LIMIT,
-                ),
-            ),
+            "WINDOW": (ready_job.WINDOW, window),
+            "STUCK": (ready_job.STUCK, (*sliced, ops.hub.clock() - readying.CLAIM_WINDOW, ready_job.LIMIT)),
         }
         over: list[str] = []
         with ops.hub.pool.connection() as connection:

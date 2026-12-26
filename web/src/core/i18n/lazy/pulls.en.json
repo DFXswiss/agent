@@ -240,6 +240,8 @@
   "auto-merge.detail.remaining": "{count} points left",
   "auto-merge.detail.no-cause": "no cause named",
   "auto-merge.reason.closed": "the pull request is closed",
+  "auto-merge.reason.waits_for": "waiting for the person the label waits-for names, until the label is gone",
+  "auto-merge.reason.earlier_open": "waiting for an earlier pull request named in the line Merge order that is still open",
   "auto-merge.reason.draft": "the pull request is a draft",
   "auto-merge.reason.fork": "pull request from a fork, a person merges it",
   "auto-merge.reason.release_base": "release branch, a person merges it – or the hub could not load its approval rules",

@@ -799,7 +799,7 @@ def refusal(
 def session(connection: Connection, view: DeviceView, device: UUID, session_id: str, root_key: bytes) -> Task:
     """`device:session`: the task of a session that has not ended (`404 not_found`; module docstring). A session on a
     platform device is answered only to a valid central executor that serves its workgroup (rule E-62, the shape of
-    `tasks.completion._central_session`), never to the runner device it runs on; a session on a device of an
+    `tasks.completion._links`), never to the runner device it runs on; a session on a device of an
     organization only to that device (`own_session`, any depth; ADR-538 section 6, D-538-1)."""
     row = connection.execute(
         "SELECT s.state, t.owner_id, d.kind, s.org_id, s.wg_id, s.task_id FROM hub.session s"

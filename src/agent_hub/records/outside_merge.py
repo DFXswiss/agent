@@ -24,7 +24,9 @@ the one merge executor carries it out.
    `approval`) where the head has no guard status at all and the repository has no A38 guard - the hub's read found no
    trusted `.github/pr-guard.json` on its default branch (`guard_file` false) -, since there the records stand in for
    the comments a guard would count; a repository with the file waits for its guard's status as a core pull request
-   does. In such a repository the build found no file (`config` `{}`), so the profile of the trusted state would be
+   does. The label `waits-for:<login>` and an earlier pull request that is still open (`agent_hub.automerge.holds`) are
+   those of the hub's newest read and of the hub's rows now. In a repository without the A38 guard the build found no
+   file (`config` `{}`), so the profile of the trusted state would be
    `undeclared` or `main_direct` and no head a `feature`: there the assessment takes the profile the records stand in
    for (`stand_in`, `assess.Inputs.profile`, #2687), whose stage of a feature branch is `feature`, and the rules of
    auto-merge admit only an allowed base (`develop` without the file). A file that exists but does not read or judge,
@@ -77,7 +79,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from agent_hub import github_access
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import holds, hubfacts
 from agent_hub.automerge.conditions import Conditions, Facts
 from agent_hub.automerge.rules.read import is_holding
 from agent_hub.db.pool import transaction
@@ -157,7 +159,8 @@ BUILD_DUE: LiteralString = (
     " AND (p.facts ->> 'head_sha') = p.head_sha AND p.open_blockers = 0"
     " AND (p.merge_built_at IS NULL OR p.merge_built_at < p.updated_at OR (p.merge_built_at < %(stale)s"
     " AND NOT (p.merge_head IS NOT DISTINCT FROM p.head_sha AND (p.merge_asked IS NOT DISTINCT FROM p.head_sha"
-    " OR COALESCE(p.merge_failure, '') IN ('held:release_base', 'held:person', 'held:stage')))))"
+    " OR COALESCE(p.merge_failure, '') IN ('held:release_base', 'held:person', 'held:stage', 'held:waits_for')"
+    " OR (COALESCE(p.merge_failure, '') = 'held:earlier_open' AND " + holds.OUTSIDE + ")))))"
     " AND " + _BLOCKERS_1 + " = 0 AND " + _BLOCKERS_2 + " = 0"
     " ORDER BY p.merge_built_at NULLS FIRST, p.id LIMIT %(limit)s"
 )
@@ -166,11 +169,12 @@ build: one range of `pull_record_pull_merge_due` (made anew on `merge_built_at` 
 `20261224160514_pull_record_pull_merge_built`), each record one probe of `pull_record_outside_review`. A build of the
 row's head that is held for good (`HELD_FOR_GOOD`: its head asked already, a release base, a merge only a person
 gives or a pair of branches off the profile's path) is not rebuilt for its age, only once the row changed (the review
-findings of #2558 and #2665)."""
-HELD_FOR_GOOD = ("held:release_base", "held:person", "held:stage")
+findings of #2558 and #2665). One held for an earlier pull request (`held:earlier_open`) is rebuilt for its age once
+that one is no longer open (`holds.OUTSIDE`), so a long wait spends none of the hour's builds."""
+HELD_FOR_GOOD = ("held:release_base", "held:person", "held:stage", "held:waits_for")
 """The holds of a build `BUILD_DUE` rebuilds only once the row changed: none changes while the head and the read stay
-(the base of the build, the verdict `person` of a head in no class, and the stage of the profile the build's trusted
-state and the read decide)."""
+(the base of the build, the verdict `person` of a head in no class, the stage of the profile the build's trusted state
+and the read decide, and the label `waits-for:<login>`, whose end changes the read's facts and so the row)."""
 KEEP: LiteralString = (
     "UPDATE hub.pull_record_pull SET merge_head = COALESCE(%(head)s, merge_head),"
     " merge_base = COALESCE(%(base)s, merge_base), merge_facts = COALESCE(%(facts)s, merge_facts),"
@@ -179,11 +183,18 @@ KEEP: LiteralString = (
 """A build on the row by its primary key, or its failure beside the last build (as `hubfacts.keep` keeps it)."""
 ROW: LiteralString = (
     "SELECT p.state, p.head_sha, p.merge_head, p.merge_base, p.merge_facts, p.merge_failure, p.merge_built_at,"
-    " p.updated_at, p.id, p.number, p.facts, " + _BLOCKERS_1 + ", " + _BLOCKERS_2 + " FROM hub.pull_record_pull p"
+    " p.updated_at, p.id, p.number, p.facts, "
+    + _BLOCKERS_1
+    + ", "
+    + _BLOCKERS_2
+    + ", "
+    + holds.OUTSIDE
+    + " FROM hub.pull_record_pull p"
     " WHERE p.org_id = %s AND p.repo = %s AND p.number = %s"
 )
 """The row of a pull request (`pull_record_pull_key`) with its build, the hub's read and the merge blockers of its
-Review 1 and Review 2 record of its head (each one probe of `pull_record_outside_review`; null without a record)."""
+Review 1 and Review 2 record of its head (each one probe of `pull_record_outside_review`; null without a record), and
+whether an earlier pull request its text names is open (`holds.OUTSIDE`)."""
 CANDIDATES: LiteralString = (
     "SELECT id FROM hub.pull_record_pull WHERE merge_head IS NOT NULL AND merge_failure IS NULL AND state = 'open'"
     " AND merge_built_at >= %(fresh)s AND merge_head = head_sha AND merge_asked IS DISTINCT FROM head_sha"
@@ -259,6 +270,8 @@ def facts_of(row: Any, now: datetime) -> Facts | None:
         review1=_word(row[11]),
         review2=_word(row[12]),
         guard_source="approval" if guarded else found.guard_source,
+        waits_for=read.get(holds.WAITS_FOR) is True,
+        earlier_open=row[13] is True,
     )
 
 
