@@ -72,6 +72,8 @@ Nothing summed a task, and nothing survived the retention.
   sample its bucket's rollup took in is deleted without a copy; only the others move into the archive.
   The first pass
   after the update folds every rollup still kept (up to 90 days back); older history is gone and stays not measured.
+  Amended 2026-12-25 (#2752): a pass folds about 25,000 rollups at most (`rollup.FOLD_BATCH`), the oldest first, and
+  the next pass goes on from `folded_through`; the raw samples wait for it.
 - **Live.**
   A read adds the rollups after the cursor (the last hours) to the folded totals - cursor, totals and
   rollups in one statement, so one snapshot: a pass that commits meanwhile is wholly in one part - and the figures
@@ -304,6 +306,7 @@ clients (the web and the agent tool) into the hub:
   Nothing of these figures is stored: they are
   computed at every read and once per usage item, so no stored value keeps an older formula.
   Amendment of 2026-12-24 (#2517, ADR-1191): the `session` frames that carry `task_usage` after `usage` items are built once per session and push, after the push's commit and with its final figures, no longer after each item (`agent_hub.usage.outbox.publish_frames`).
+  Amendment of 2026-12-25 (#2742, ADR-1191): the notification worker builds them after the push was answered (`agent_hub.usage.frames.publish`); the counters themselves are committed before the answer, so a read shows them at once.
 
 ## Alternatives
 

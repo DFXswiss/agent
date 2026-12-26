@@ -182,9 +182,12 @@ FEATURES = (
     "review.once",
     "subagent.retry",
     "model.admin_private",
+    "model.program_records",
     "ready.hub",
     "review.ended",
+    "github.release_review",
     "wait.self_pull",
+    "mac.refusal",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -244,6 +247,10 @@ lists `retry_of` only for such a device; `model.admin_private` - it admits an or
 organization on a subscription released for an organization its owner is an active admin of, by its own verified logs,
 while the device state names `subscriptions.admin_private` (`model.hosted.admin_orgs`, ADR-1907), so the hub places
 such a session on such a subscription only on this device and an older runner never refuses (and bars) it;
+`model.program_records` - it keeps an organization's subscriptions of the second agent program by record ID, opens
+exactly the ordered one, renews each on its own, logs one in by its ID (`program.login` with `subscription_id`, `name`,
+`note`) and reports what each needs (`credentials.program_records`, `quota.program_renewal`, ADR-1882 as amended on
+2026-12-24), so the hub orders a further record of an organization only to such a device and sends it such a login;
 `ready.hub` - it decides no Ready and writes none, and names `ready_target` in every registration of
 `github.update_pull_request` towards a hub of `limits.api` 9 (WP-29b of ADR-1932, ADR-1939), so the hub decides Ready
 for such a device and refuses its registration without the target, while an older runner's passes as before from
@@ -251,9 +258,17 @@ version 7 and is refused `runner_outdated` below it (ADR-1932, the hub's `policy
 `review.ended` - it reads `review_ended` of a registration answer (contracts/changes/PULL-RECORDS-REVIEW-ENDED.md), so
 the hub names its end of a review comment while the switch `records_decide` is on only to such a device, whose
 session then reads the sentence that names `review.verdict` (`operations.failures.REVIEW_ENDED`);
+`github.release_review` - as a central executor it gives the GitHub approval of a release for the person who approved it
+(`github.release_review`, ADR-1821 section 7), so the hub releases that request only to a central executor that
+announced it;
 `wait.self_pull` - it asks for its own pull wherever it waits for one (`subagents.remote`, `_settled` and `_late`,
 ADR-1191), so the hub leaves out the `events` hint of a kind no device consumes only for such a device
-(`agent_hub.device.features.SELF_PULL`)."""
+(`agent_hub.device.features.SELF_PULL`);
+`mac.refusal` - it reads `mac_booking_refused` of a registration answer (contracts/changes/MAC-BOOKING-REFUSED.md), so
+the hub names which of its two refusals `workvm_unavailable` of a `mac.request` it is only to such a device, whose
+session then reads the sentence of that refusal (`operations.failures.MAC_REFUSALS`). The booking of a Mac in its
+`runtime` items needs no token: each item metered towards a hub of `billing.api >= 4` says so itself (`names_booking`,
+`billing.meter`, contracts/changes/MAC-BOOKING-RUNTIME.md)."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

@@ -47,6 +47,14 @@ under the rights profile `review`, which writes nothing on GitHub, so the subage
 session posts it (`REVIEW2_ANSWER`, `REVIEW2_LOOP`; for Review 1 the amendment of 2026-12-23 of ADR-1417 section 6:
 in the evidence run of #2149 the job told the subagent to post, which its profile refused). A Review 2 outside the
 policy keeps the job before it: its subagent posts its own comment (`REVIEW2_POSTING`, `REVIEW_LOOP`)."""
+IGNORED_ROWS = (
+    " A row of the list of test runs or of response times whose `ignored_until` lies ahead, at most 30 days, is no"
+    " finding and holds nothing, whatever it says; only a failure this pull request causes itself and ignores is a"
+    " merge blocker, with the harm regression. That the pull request's text does not name an ignored row's evidence or"
+    " who repairs it is a to-do."
+)
+"""How a review reads an ignored row (ADR-2777; the rule: images/harness/RULES.md, "What a pull request tests and
+measures"); a part of `CLASSES_PROMPT`."""
 CLASSES_PROMPT = (
     ' Finding classes (REVIEW.md, "Three classes of finding"): first read the task\'s to-do list with task.todo_list;'
     " what stands there as open is known and is not reported again. Check every to-do the pull request claims as done;"
@@ -55,7 +63,9 @@ CLASSES_PROMPT = (
     " what the task still needs, a missing test among it; hint for neither. Where you cannot decide between"
     " merge_blocker and task_todo, the harms security, data and money make it a merge blocker and every other case a"
     " to-do. A defect from before this pull request that it neither touches nor worsens is reported once, as a task"
-    " of its own, and is no finding. Here a defect is a merge blocker: to-dos and hints never hold the comment. Record"
+    " of its own, and is no finding."
+    + IGNORED_ROWS
+    + " Here a defect is a merge blocker: to-dos and hints never hold the comment. Record"
     " the result as the review record of this run, with the class of every finding and the harm of every merge"
     " blocker. In the machine block of a Review 2 comment, `merge_blockers` (the count of merge blockers, equal to"
     " `defects`) takes the place of `blocks_merge`, which the block no longer names."
@@ -155,13 +165,23 @@ def _short(sha: str) -> str:
     return sha[:SHA_SHOWN]
 
 
-def text(order: Order, repo: str | None, number: int | None, *, classes: bool = False, outside: bool = False) -> str:
+def text(
+    order: Order,
+    repo: str | None,
+    number: int | None,
+    *,
+    classes: bool = False,
+    outside: bool = False,
+    hub: bool = False,
+) -> str:
     """The prompt of the job `order` (module docstring); a `hand_back` names the pull request as far as the hub can
     (`hand_back`). `classes` is the switch `finding_classes` (ADR-2294): the review prompts then name the classes of
     finding (`CLASSES_PROMPT`). `outside` is `agent_hub.records.outside.on`: a hand-back then asks for the records of
-    a pull request outside the core repositories (`HAND_BACK_OUTSIDE`)."""
+    a pull request outside the core repositories (`HAND_BACK_OUTSIDE`). `hub` is `agent_hub.records.outside_read.acting`
+    (switch `pull_records_outside_hub`): that step then names the hub's own light checks, Ready and merge there
+    (`HAND_BACK_OUTSIDE_HUB`); off, the text is that of before, word for word."""
     if order.kind == machine.HAND_BACK:
-        return hand_back(order, repo, number, outside=outside)
+        return hand_back(order, repo, number, outside=outside, hub=hub)
     head = HEAD.format(kind=order.kind, repo=repo, number=number, head=_short(order.head), id=order.id)
     return "\n".join((head, *_steps(order, cast(str, repo), cast(int, number), classes), END))
 
@@ -220,14 +240,68 @@ HAND_BACK_OUTSIDE = (
 (`agent_hub.records.outside.on`, docs/platform/pull-request-records.md, "Light checks, Ready and the prompts outside
 the core repositories"); the session's rules say the same (images/harness/RULES.md, the block of
 `pull_records_all_repositories`)."""
+HAND_BACK_STEP_OUTSIDE_HUB = (
+    "2. Run its process yourself, as without the working mode coordinator: the repository's rules (CONTRIBUTING.md and"
+    " the documents it names), Review 1 until it finds no defect, the light checks and Review 2; where its repository"
+    " is a listed one, also the comment of Review 1, Ready and the merge only where your task's instructions ask"
+    " for it; where the organization does not list its repository at all, step 2a holds instead, without a review"
+    " comment or merge of yours."
+)
+"""Step 2 of a hand-back while the hub also acts outside the core repositories (`HAND_BACK_OUTSIDE_HUB`): a session
+asks for Ready there and the hub decides it, so only the review comment and the merge stay out."""
+HAND_BACK_OUTSIDE_HUB = (
+    "2a. Where its repository is one the organization does not list at all, its reviews are records only: give Review 1"
+    " and Review 2 as review.verdict with record at exactly the head and post no review comment. The hub acts for it"
+    " itself: once the Review 1 record of the head holds without a merge blocker it starts the light workflows the"
+    " repository's trusted .github/pr-guard.json names (it dispatches nothing for a head branch in a fork, without such"
+    " workflows or where the platform runs the light checks itself; there the checks run on their own triggers); once"
+    " both records of the head exist without a merge blocker and its checks are green, request"
+    " github.update_pull_request with draft false and the hub marks it ready itself."
+    " A refusal names its reason: fix the finding or conflict it names, or wait for the checks, and ask again; after"
+    " guard_sets_ready ask no more, the repository's A38 guard sets Ready itself; after hub_writer_unavailable ask with"
+    " human.question and the reason missing_access."
+    " Request no github.merge there: the hub may ask its merge executor for the merge itself, but only while that"
+    " executor runs, only into a base the trusted .github/pr-guard.json lists in auto_merge.bases (develop where it"
+    " lists none or the repository has no such file), never into a release base - a base main, master or staging"
+    " always stays with a person -, and only for a head the auto-merge rules let it merge without a person; a"
+    " repository with a trusted .github/pr-guard.json waits for its guard's status. In a repository without that file"
+    " the review records stand in for the guard, so the hub merges there into develop; a file that exists but cannot"
+    " be read or judged holds the head for a person. Unless"
+    " the hub merges by itself (hub_self_merge) it holds every head in no class for a person: a head is in a class"
+    " without a person only where a tests or markdown class of the default branch's .github/auto-merge.json takes every"
+    " changed path, and a declared class (bugfix, feature_off) is never confirmed outside the core repositories. Ready"
+    " does not wait for any of this, also not in a release base. No answer tells a session that the hub holds a merge,"
+    " so name the merge as an open point for a person when the base is not such a base, or when github.get_pull_request"
+    " still reads the pull request open an hour after it is ready with green checks and both records of its head"
+    " without a merge blocker (the hub builds the facts of at most 30 such pull requests an hour)."
+    " Only where Ready is refused with ready_rule=not_coordinated, ready_rule=no_checks or ready_rule=draft_hold (a"
+    " person set it back to draft, and only a person's Ready ends that hold) a person marks it ready: ask with"
+    " human.question and the reason reserved_approval once both records of the head exist without a merge blocker;"
+    " after not_coordinated or no_checks that person merges it as well."
+    " Where the platform answers review_record not_core - it keeps no row of the pull request, or your task is not the"
+    " task of its row -, the review stays a comment."
+    " Where it refuses review_record=stale_head, wait a few minutes and give the verdict once more, at most twice in"
+    " all; after the second refusal, as for a head pushed outside the platform, the review stays a comment."
+)
+"""The step a hand-back adds in place of `HAND_BACK_OUTSIDE` while the hub also acts outside the core repositories
+(`agent_hub.records.outside_read.acting`, switch `pull_records_outside_hub`; docs/platform/pull-request-records.md, "The
+hub acts outside the core repositories"): the hub starts the light checks, decides Ready and asks for the merge; the
+session's rules say the same (images/harness/RULES.md, the block of `pull_records_outside_hub`)."""
 ROLES_SHOWN = 6
 """The involvement rows a hand-back names at most: the first row of each working role, of which there are six."""
 
 
-def hand_back(order: Order, repo: str | None, number: int | None, *, outside: bool = False) -> str:
+def _outside_steps(hub: bool) -> tuple[str, str]:
+    """Steps 2 and 2a of a hand-back while the hub keeps pull requests outside the core repositories: with `hub`
+    (`text`) those of the hub's own light checks, Ready and merge there, else those of a person's."""
+    return (HAND_BACK_STEP_OUTSIDE_HUB, HAND_BACK_OUTSIDE_HUB) if hub else (HAND_BACK_STEP_OUTSIDE, HAND_BACK_OUTSIDE)
+
+
+def hand_back(order: Order, repo: str | None, number: int | None, *, outside: bool = False, hub: bool = False) -> str:
     """The prompt of a `hand_back` job: the pull request by its name where the hub ties it to a core repository, else
     by the task's involvement rows - the ID of a device's row is that of its operation - and the reason; with `outside`
-    (`text`) also the step of the records outside the core repositories."""
+    (`text`) also the step of the records outside the core repositories, with `hub` as well that of the hub's own
+    Ready and merge there (`HAND_BACK_OUTSIDE_HUB`); `hub` alone changes nothing."""
     if repo is not None and number is not None:
         what = f"pull request {repo}#{number}" + (f" at head {_short(order.head)}" if order.head else "")
     else:
@@ -237,7 +311,7 @@ def hand_back(order: Order, repo: str | None, number: int | None, *, outside: bo
     reason = cast(str, order.reason)
     first = HAND_BACK_STEPS[0].format(reason=reason, why=HAND_BACK_REASON.get(reason, reason))
     head = HAND_BACK_HEAD.format(what=what, id=order.id)
-    steps = (HAND_BACK_STEP_OUTSIDE, HAND_BACK_OUTSIDE, *HAND_BACK_STEPS[2:]) if outside else HAND_BACK_STEPS[1:]
+    steps = (*_outside_steps(hub), *HAND_BACK_STEPS[2:]) if outside else HAND_BACK_STEPS[1:]
     return "\n".join((head, first, *steps, HAND_BACK_END))
 
 
@@ -254,7 +328,9 @@ BASE_STEP = (
     "1b. Before you change anything, compare with the base branch: read its checks with github.get_checks (ref the"
     " base branch). When the same check is red there too, the failure is not this change's: fix nothing of it here;"
     " wait once for the base's checks with github.get_checks and wait_seconds 1800, and when they are green then, go"
-    " on as below; when the base stays red, say so and end your turn. When that check is green on the base now (the"
+    " on as below; when the base stays red, say so and end your turn. A run or an endpoint of the two lists is never"
+    " waited for: ignore its row through the script of the list as your rules say, name it in the pull request's text"
+    " and push. When that check is green on the base now (the"
     " base was red at this head's merge base and is green now), bring the base in with github.merge_base, commit with"
     " merge: true and push, so the checks run on the new head; fix in the change only a failure that remains."
 )
@@ -437,8 +513,9 @@ QUICK_STEPS = (
     " Markdown files needs none of them.",
     "2. Wait inside your turn until every run ended, and name each run and its result in your answer.",
     "3. When a check is red, compare it with the base branch: a failure the base has too is not this change's; name it"
-    " and leave it. Fix every other one, then commit and push all fixes in one push: the hub starts again with the new"
-    " head. When all are green, push nothing.",
+    " and leave it; a run or an endpoint of the two lists that fails so is ignored through the script of its list, as"
+    " your rules say, and holds nothing. Fix every other one, then commit and push all fixes in one push: the hub"
+    " starts again with the new head. When all are green, push nothing.",
     "4. Start no review and no light check: the hub orders both.",
 )
 """The job `quick_checks` (ADR-1417 addendum "The hub leads every pull request"): the results of the runs are sealed for

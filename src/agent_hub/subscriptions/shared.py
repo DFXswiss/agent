@@ -49,8 +49,8 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   access kind (`agent_hub.agents.defaults`) and the explanation of a decision (`agent_hub.models.explain`) ask it.
   `admin_orgs_by_device` is the reading with a device for many devices at once, in one statement
   (`ADMIN_ORGS_BY_DEVICE`, the same `ON_DEVICE`): the placement of a new session asks it for every candidate device
-  (`agent_hub.scheduler.reach.admin_subscriptions`), with the volume bound over each device's set (`withheld_sets`), so
-  it prefers a device on which the decision finds an access by the same rule (#2397).
+  (`agent_hub.scheduler.reach.admin_subscriptions`), with the volume bound counted once over the union of the devices'
+  sets (`withheld_sets`), so it prefers a device on which the decision finds an access by the same rule (#2397).
   `admin_orgs_of` reads the same as the reading without a device for several private organizations at once (the figure
   of `agent_hub.subscriptions.summary`, the job `urgency.sweep`, the occasions). The list
   (`usable_by`) needs no change: the owner is an active member of each of them, so the
@@ -146,14 +146,20 @@ class Release:
 
 
 def released_in(
-    connection: Connection, orgs: Sequence[str], platform: PlatformState | None, *, private: str | None = None
+    connection: Connection,
+    orgs: Sequence[str],
+    platform: PlatformState | None,
+    *,
+    private: str | None = None,
+    jit_off: bool = False,
 ) -> list[Release]:
     """The rule (module docstring): the further subscriptions sessions of `orgs` may use; the pool counts only with a
     verified platform state. `RELEASED` runs without JIT compilation (`SET LOCAL jit = off`, in a transaction of its
     own, or a savepoint of the caller's, whose rest then runs without it as well): at 1,000 released records the
     planner's estimate passes the JIT thresholds, and with JIT every call compiled and took 82-165 ms; without it a call
     takes 5 to 27 ms for 5 to 5,000 asked organizations (`test_release_statement_timing.py`;
-    `docs/platform/hub-call-inventory.md`, A11).
+    `docs/platform/hub-call-inventory.md`, A11). `jit_off`: the caller's transaction runs without it already (the
+    device state's, `agent_hub.device.routes.STATE_SNAPSHOT`), so the read needs no savepoint and no setting.
 
     `private`: the private organization whose sessions `orgs` - it and the organizations of its admin reading - serve
     (ADR-1907 section 7a). The volume bound was judged on an earlier statement; this read is the one whose records are
@@ -165,12 +171,15 @@ def released_in(
     granted = [] if platform is None else [org for org in asked if platform.operator_subscribed(org)]
     if private is not None and any(org != private for org in asked):
         return _released_bounded(connection, asked, granted, platform, private)
+    params = {"orgs": asked, "pooled": bool(granted)}
+    if jit_off:
+        return _releases(connection.execute(RELEASED, params).fetchall(), granted, platform)
     with connection.transaction():
         # no JIT: compiling costs more than this read takes, as `agent_hub.monitoring.capacity._no_jit` does it;
         # importing that module here closes an import cycle (its imports reach `agent_hub.notifications.rules`, whose
         # imports reach `agent_hub.agents.defaults` and this module)
         connection.execute("SET LOCAL jit = off")
-        rows = connection.execute(RELEASED, {"orgs": asked, "pooled": bool(granted)}).fetchall()
+        rows = connection.execute(RELEASED, params).fetchall()
     return _releases(rows, granted, platform)
 
 
@@ -623,6 +632,25 @@ def _closed(private: str, counted: int, read: str) -> None:
     )
 
 
+def admin_within_bound(connection: Connection, private: str, orgs: Sequence[str], *, served: int) -> bool:
+    """Whether a set of `served` releases, read already from the prepared lists of the private organization `private`
+    and of the organizations `orgs` it is served for (`agent_hub.models.candidate_rows.admin_read`, ADR-1963), may be
+    served under the volume bound (ADR-1907 section 7a): the set itself holds at most `ADMIN_PRIVATE_LIMIT` releases,
+    and the candidates over `private` and `orgs` counted after it was read (`CANDIDATES`, both programs) are within the
+    bound. A release committed between the reading of the rule's organizations and this count is either in the set and
+    counted, or not served. False is logged as a read that failed closed (`_closed`); the caller then serves only the
+    private organization's own releases. One statement, none when the set alone exceeds the bound."""
+    if served > ADMIN_PRIVATE_LIMIT:
+        _closed(private, served, "prepared")
+        return False
+    rows = pinned(connection, CANDIDATES, _bounded_names(private, sorted(set(orgs))))
+    counted = int(rows[0][1]) if rows else 0
+    if counted > ADMIN_PRIVATE_LIMIT:
+        _closed(private, counted, "prepared")
+        return False
+    return True
+
+
 def admin_records(
     connection: Connection, private: UUID | str, admin: Sequence[UUID | str], kind: str
 ) -> dict[str, UUID]:
@@ -804,10 +832,14 @@ def admin_orgs_by_device(
     """`admin_orgs` with `device` for every device of `devices` at once (the placement of a new session,
     `agent_hub.scheduler.reach.admin_subscriptions`): by device, the organizations the decision of a session of `org`
     of `owner` on that device would find (`ADMIN_ORGS_BY_DEVICE`, the one rule with `ON_DEVICE`, one statement); a
-    device that serves none is left out. The volume bound is judged as the decision judges it, over exactly the set of
-    each device (`withheld_sets`: one statement for every distinct set, only when the rule names an organization on
-    some device, never noted); a device whose set is withheld is left out as well, so it is judged with the private
-    organization's own accesses only. Empty while `on` is false (no statement) or without `devices`."""
+    device that serves none is left out. The volume bound is counted once, over the union of the devices' sets
+    (`withheld_sets` with that one set, only when the rule names an organization on some device, never noted): the
+    count grows with the organizations it is over, so a union within the bound holds every device's set within it,
+    and the verdict is the one the decision makes over each device's set. A union above the bound keeps every device
+    with the private organization's own accesses only (each with no organization): the reads of the served records
+    over the union fail closed then anyway (`released_in` with `private`, `admin_records`, `admin_further`), so one
+    count of a constant cost decides what a count per distinct set - one more per set, up to one per candidate -
+    decided (Review 2 of #2397 at 008f614). Empty while `on` is false (no statement) or without `devices`."""
     if not on or not devices:
         return {}
     names = {
@@ -821,8 +853,10 @@ def admin_orgs_by_device(
         found.setdefault(str(device), []).append(str(admin))
     if not found:
         return {}
-    over = withheld_sets(connection, str(org), [tuple(orgs) for orgs in found.values()])
-    return {device: tuple(orgs) for device, orgs in found.items() if tuple(orgs) not in over}
+    union = tuple(sorted({admin for orgs in found.values() for admin in orgs}))
+    if withheld_sets(connection, str(org), [union]):
+        return dict.fromkeys(found, ())
+    return {device: tuple(orgs) for device, orgs in found.items()}
 
 
 def withheld_sets(connection: Connection, private: str, sets: Sequence[tuple[str, ...]]) -> set[tuple[str, ...]]:

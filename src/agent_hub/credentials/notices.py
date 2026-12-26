@@ -32,10 +32,21 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.credentials.eligibility import holder_ids
+from agent_hub.credentials.eligibility import holder_ids, owners_held
 from agent_hub.stream.publish import hint
 
 Connection = psycopg.Connection[Any]
+
+NOTE = (
+    "INSERT INTO hub.credential_notice (device_id, owner_id, kind, changed_at)"
+    " SELECT d.device, %s, k.kind, %s FROM unnest(%s::uuid[]) WITH ORDINALITY AS d(device, n)"
+    " CROSS JOIN unnest(%s::text[]) WITH ORDINALITY AS k(kind, m) ORDER BY d.n, k.m"
+    " ON CONFLICT (device_id, owner_id, kind) DO UPDATE SET changed_at = EXCLUDED.changed_at"
+)
+"""Every notice of one change in one statement: one row per noticed device and changed kind, written in the order of
+the devices, then of the kinds, as one statement per row wrote them before (ADR-1191 section 4: in the login scenes of
+`tests/platform/hub/credentials/occupancy_logins.py` a write noticed about 300 holders of the owner's key with one
+statement each, about 24 ms of the request)."""
 
 
 def note_change(
@@ -47,16 +58,12 @@ def note_change(
     root_key: bytes,
     except_device: UUID | None = None,
 ) -> list[UUID]:
-    """Write the notices of a change of the owner's records of `kinds`; returns the noticed devices (sorted)."""
+    """Write the notices of a change of the owner's records of `kinds` (`NOTE`); returns the noticed devices
+    (sorted)."""
     changed = sorted(set(kinds))
     holders = sorted(holder_ids(connection, owner_id, root_key) - {except_device}, key=str) if changed else []
-    for device in holders:
-        for kind in changed:
-            connection.execute(
-                "INSERT INTO hub.credential_notice (device_id, owner_id, kind, changed_at) VALUES (%s, %s, %s, %s)"
-                " ON CONFLICT (device_id, owner_id, kind) DO UPDATE SET changed_at = EXCLUDED.changed_at",
-                (device, owner_id, kind, now),
-            )
+    if holders:
+        connection.execute(NOTE, (owner_id, now, holders, changed))
     return holders
 
 
@@ -75,11 +82,13 @@ def clear(connection: Connection, device_id: UUID, owner_id: UUID, kind: str, re
 
 
 def owners_for(connection: Connection, device_id: UUID, root_key: bytes) -> list[str]:
-    """The owners with a notice for the device for whom the device is still eligible, sorted."""
+    """The owners with a notice for the device for whom the device is still eligible (`holder_ids`, for all of them at
+    once: `owners_held`), sorted; read in the device state's repeatable-read snapshot."""
     rows = connection.execute(
         "SELECT DISTINCT owner_id FROM hub.credential_notice WHERE device_id = %s ORDER BY owner_id", (device_id,)
     ).fetchall()
-    return [str(owner) for (owner,) in rows if device_id in holder_ids(connection, owner, root_key)]
+    held = owners_held(connection, device_id, [owner for (owner,) in rows], root_key)
+    return [str(owner) for (owner,) in rows if owner in held]
 
 
 def prune(connection: Connection, root_key: bytes) -> int:

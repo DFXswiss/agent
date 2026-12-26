@@ -31,16 +31,18 @@ from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubError
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from tests.platform.runner.ci.kit import SHA
+from tests.platform.runner.ci.test_again import ONE_HEAVY
 from tests.platform.runner.ci.test_controller import (
+    HEAVY_DEFINITION,
     NEW,
     SINCE,
-    _by_hand,
     _controller,
     _head,
     _release_controller,
     _statuses,
     _tick,
 )
+from tests.platform.runner.ci.test_controller import _by_hand as _both_by_hand
 from tests.platform.runner.github.test_approval_gate import POLICY, FakeClient, comment, round_context, routes_of
 from tests.platform.runner.github.test_approval_gate import pull as gate_pull
 from tests.platform.runner.github.test_approval_gate import run as gate_run
@@ -391,6 +393,28 @@ def test_the_gate_judges_the_records_in_its_round_while_the_switch_is_on(
     assert not reasons or posted["conclusion"] != "success"
 
 
+@pytest.mark.parametrize(
+    ("follows", "reasons"),
+    [(True, ()), (False, (approval_gate.SECOND_REVIEW_MISSING,))],
+    ids=["review2-follows", "review2-holds"],
+)
+def test_the_gates_round_asks_whether_review_2_follows_the_merge_of_its_base(
+    monkeypatch: pytest.MonkeyPatch, follows: bool, reasons: tuple[str, ...]
+) -> None:
+    """ADR-1153, amendment of 2026-12-24: `read_facts` asks `review_records.follows` with the repository and the base
+    of the pull request and hands the answer to the records rule, so a clean Review 1 record alone passes only where
+    Review 2 follows the merge."""
+    asked: list[tuple[str, str]] = []
+
+    def follows_of(repo: str, base: str) -> bool:
+        asked.append((repo, base))
+        return follows
+
+    monkeypatch.setattr(review_records, "follows", follows_of)
+    facts, _hub, _comments, _client = gate_round(monkeypatch, {HEAD: record(5, review1=CLEAN_RUN)}, switch=True)
+    assert (facts.review_reasons, asked) == (reasons, [(GATE_REPO, facts.base_ref)])
+
+
 def test_the_gate_holds_on_review_threads_it_cannot_read_while_the_switch_is_on(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -531,6 +555,15 @@ def answer(link: Any, github: Any, source: str, found: str, sha: str) -> None:
     if source == COMMENT and found == UNREADABLE:
         link.fail["review"] = [LinkDown("x")] * 4
         github.fail["first_review"] = ["x"] * 4
+
+
+def _by_hand(control: Controller, github: Any) -> None:
+    """A person's manual command as in the controller's tests, with `unit` heavy and `lint` light (`ONE_HEAVY`): of two
+    heavy checks of a pull request one runs at a time, and here both start on the head's Review 1 alone."""
+    _both_by_hand(control, github)
+    for ref, raw in list(github.files.items()):
+        if raw == HEAVY_DEFINITION:
+            github.files[ref] = ONE_HEAVY
 
 
 def started(link: Any) -> list[str]:

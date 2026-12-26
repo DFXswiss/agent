@@ -106,6 +106,12 @@ FEATURE_FIELDS: Mapping[str, str] = {
 
 SOURCES: Mapping[str, tuple[str, str, str]] = {
     "closed": ("pull_request", "ADR-695", "The pull request is closed or merged."),
+    "waits_for": ("pull_request", "ADR-695", "A label waits-for:<login> names a person the pull request waits for."),
+    "earlier_open": (
+        "pull_request",
+        "ADR-695",
+        "An earlier pull request the line Merge order names is still open.",
+    ),
     "draft": ("pull_request", "ADR-1298", "The pull request is a draft."),
     "fork": ("pull_request", "ADR-695", "The head is a branch of a fork."),
     "release_base": (
@@ -210,6 +216,11 @@ class Inputs:
     """The merge blockers of the review records of Review 1 and Review 2 at exactly the assessed head, counted in the
     assessment's own statement (`engine.HEAD_BLOCKERS`); None when the hub did not read it or no review record of that
     head exists, both unknown."""
+    profile: Profile | None = None
+    """The profile the caller judges the head on in place of the one `profile_of` reads from `config`; None (every
+    caller but one) reads it as before. Only the hub's own merge outside the core list names one, for a repository
+    without a trusted `.github/pr-guard.json` whose review records stand in for the guard
+    (`agent_hub.records.outside_merge.stand_in`)."""
 
 
 def _outcome(code: str, facts: Facts, missing: bool) -> str:
@@ -405,7 +416,9 @@ def _provenance(inputs: Inputs, profile: Profile, facts: Facts | None) -> dict[s
 
 def assess(inputs: Inputs) -> Assessment:
     """The assessment of the head (module docstring)."""
-    profile = profile_of(inputs.config, inputs.default_branch, guard_removed=_guard_removed(inputs))
+    profile = inputs.profile
+    if profile is None:
+        profile = profile_of(inputs.config, inputs.default_branch, guard_removed=_guard_removed(inputs))
     facts = inputs.facts
     same_repo = facts is None or facts.fork is False
     stage = stage_of(profile, inputs.head_ref, inputs.base_ref, same_repo=same_repo)

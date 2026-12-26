@@ -40,10 +40,11 @@ from uuid import UUID
 import pytest
 
 from agent_hub.agents import review_child
-from agent_hub.credentials import records
 from agent_hub.crypto.ids import uuid7
+from agent_hub.features import ORG_PROGRAM_SUBSCRIPTIONS
 from agent_hub.http import timing
 from agent_hub.models import access
+from agent_hub.subscriptions import orgowned
 from tests.platform.hub.central.test_central import certificate, post
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, slowest, status
 from tests.platform.hub.credentials.test_device import LOGIN_BODY, PROGRAM_LOGIN, program_device
@@ -61,6 +62,7 @@ from tests.platform.hub.subscriptions.test_org_owned_timing import (
     _seed,
     slowest_once,
 )
+from tests.platform.hub.subscriptions.test_org_program_manage import _without
 from tests.platform.hub.subscriptions.test_org_program_subscription import KIND
 
 RECORDS = 100_000
@@ -164,8 +166,8 @@ def _statements(studio: Studio, executor: Actor, monkeypatch: pytest.MonkeyPatch
     found: dict[str, float] = {}
     with studio.hub.pool.connection() as connection:
         assert access.org_record(connection, org, KIND) is not None
-        found["GET /v1/orgs/{org}/subscriptions: records.org_program_records"] = _slowest_run(
-            lambda: records.org_program_records(connection, org)
+        found["GET /v1/orgs/{org}/subscriptions: orgowned.org_records"] = _slowest_run(
+            lambda: orgowned.org_records(connection, org)
         )
         found["access decision: ORG_RECORD (access.org_record)"] = _slowest_run(
             lambda: access.org_record(connection, org, KIND)
@@ -295,9 +297,10 @@ def _while_held(studio: Studio, person: str, call: Callable[[], Any]) -> tuple[f
 
 def _transfer(studio: Studio, owner: Any, record_id: str, epoch: int) -> dict[str, float]:
     """The move of the admin's own login of the second program (`agent-platform subscriptions transfer --program`) at
-    the volume: first refused while the organization holds its record (`409 conflict` `exists`, the probe
-    `orgowned._PRIMARY_HELD`), then - the organization's record removed by the owner connection, outside the measure -
-    the job, its item, the job back and its item, each a single request (a move is no repeat)."""
+    the volume: first refused while the organization holds its record and the switch `org_program_subscriptions` is off
+    (`409 conflict` `exists`, the probe `orgowned._PRIMARY_HELD`), then - the organization's record removed by the owner
+    connection, outside the measure - the job, its item, the job back and its item, each a single request (a move is no
+    repeat)."""
     admin = studio.scene.admin
     own = studio.desk.record(admin, KIND, body=PROGRAM_LOGIN)
     status(admin.browser.put(f"/v1/me/credentials/{KIND}", json={"record": own, "expected_version": 0}), 200)
@@ -313,9 +316,16 @@ def _transfer(studio: Studio, owner: Any, record_id: str, epoch: int) -> dict[st
         )
         return made
 
-    job("to_org", "program", 409, " exists")
+    with _without(studio.desk, ORG_PROGRAM_SUBSCRIPTIONS):
+        job("to_org", "program", 409, " exists")
     with owner.transaction():
         owner.execute("DELETE FROM hub.credential WHERE id = %s", (record_id,))
+        # the logins of the scene ended, as each device reports it after its answer: a login moves only once its former
+        # owner has no open one (`orgowned.LOGIN_OPEN`)
+        owner.execute(
+            "UPDATE hub.device_request SET state = 'answered' WHERE kind = 'program.login'"
+            " AND state IN ('pending', 'delivered')"
+        )
         # a long finished history of the same login (`HISTORY` jobs, each with its one done or failed item), which
         # the reservation's lookup never reads (`orgowned._PENDING_PROGRAM`, its partial index)
         owner.execute(

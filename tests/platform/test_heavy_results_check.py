@@ -1,9 +1,9 @@
 """The one definition of the heavy suites (`tests/platform/heavy-suites.json`) and the check that reads it.
 
-`scripts/heavy_results_check.py` passes only when every heavy test of the source passed within 72 hours; every other
-state of a row, and every test or row it cannot place, has its own message. `scripts/heavy_tests.py` finds the tests in
-the source. The last part holds the definition to the repository: every row, every test file and every other list of
-the heavy suites."""
+`scripts/heavy_results_check.py` passes only when every heavy test run passed within 72 hours; every other state of a
+row, and every test or row it cannot place, has its own message. `scripts/heavy_tests.py` finds the tests in the source
+and the commands of a run. The last part holds the definition to the repository: every row, every test file and every
+other list of the heavy suites."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -48,62 +48,71 @@ OLDEST = "2026-12-22T09:00:00Z"
 RESULTS = "docs/platform/test-results.csv"
 A, B = "tests/test_a.py::test_one", "tests/test_a.py::TestGroup::test_two"
 SKIPPED = "tests/test_a.py::test_device"
-PAGE = "web/e2e/page.spec.ts > page > opens in de"
 UNIT = "web/tests/unit.test.ts > adds"
-JOB = "job::platform-web-e2e/merge"
-LIGHT = "tests/test_light.py::test_quick"
+ONE, GROUP, UNITS, PAGES, MERGE = "unit/one", "unit/group", "web/units", "web e2e/pages", "web e2e/merge"
+NEVER_RAN = "0,0,,"
+RUN = "1.000,4,pass"
 ROWS = {
-    A: f"{OLDEST},1.000,4,pass",
-    B: f"{FRESH},1.000,4,pass",
-    SKIPPED: ",,,",
-    LIGHT: ",,,",
-    "launcher/a::TestA": ",,,",
-    PAGE: f"{FRESH},1.000,4,pass",
-    UNIT: f"{FRESH},1.000,4,pass",
-    JOB: f"{FRESH},1.000,4,pass",
+    ONE: f"{OLDEST},{RUN}",
+    GROUP: f"{FRESH},{RUN}",
+    UNITS: f"{FRESH},{RUN}",
+    PAGES: f"{FRESH},{RUN}",
+    MERGE: f"{FRESH},{RUN}",
 }
 FILES = {
     "tests/test_a.py": "def test_one(): ...\ndef test_device(): ...\nclass TestGroup:\n    def test_two(self): ...\n",
     "tests/test_light.py": "def test_quick(): ...\n",
     "web/tests/unit.test.ts": "it('adds', () => {});\n",
     "web/e2e/page.spec.ts": "test.describe('page', () => {\n  test(`opens in ${lang}`, async () => {});\n});\n",
-    "light.json": '{"platform": ["tests/test_light.py"], "web": ["tests/light.test.ts"]}',
+    "tests/light.json": '{"platform": ["tests/test_light.py"], "web": ["tests/light.test.ts"]}',
 }
 
 
-def suite(name: str, discovery: str, rows: str, called_by: str | None = None) -> dict[str, Any]:
-    texts = {"name": name, "workflow": f"{name}.yml", "called_by": called_by, "check": None, "discovery": discovery}
-    return {**texts, "rows": [rows], "jobs": ["merge"] if discovery == "playwright" else []}
+def suite(name: str, called_by: str | None = None) -> dict[str, Any]:
+    return {"name": name, "workflow": f"{name}.yml", "called_by": called_by, "check": None}
+
+
+def kind(name: str, in_suite: str, discovery: str | None, *commands: str, **more: Any) -> dict[str, Any]:
+    texts = {"name": name, "suite": in_suite, "discovery": discovery, "job": None, "directory": "", **more}
+    return {**texts, "commands": list(commands)}
 
 
 def definition() -> dict[str, Any]:
     return {
-        "schema": "heavy-suites/v1",
+        "schema": "heavy-suites/v2",
         "max_age_hours": 72,
-        "margin_minutes": 60,
-        "suites": [
-            suite("unit", "pytest", "tests/"),
-            suite("web", "vitest", "web/tests/", "unit"),
-            suite("platform-web-e2e", "playwright", "web/e2e/"),
+        "suites": [suite("unit"), suite("web", "unit"), suite("platform-web-e2e")],
+        "kinds": [
+            kind("pytest", "unit", "pytest", "pytest -n 4 {paths}", "pytest -m timing {paths}"),
+            kind("vitest", "web", "vitest", "npx vitest run {paths}", directory="web"),
+            kind("playwright", "platform-web-e2e", "playwright", "npx playwright test {paths}", directory="web"),
+            kind("merge", "platform-web-e2e", None, "make merge", job="merge"),
+        ],
+        "runs": [
+            {"name": ONE, "kind": "pytest", "paths": ["tests/"]},
+            {"name": GROUP, "kind": "pytest", "paths": ["tests/test_a.py::TestGroup"]},
+            {"name": UNITS, "kind": "vitest", "paths": ["web/tests/"]},
+            {"name": PAGES, "kind": "playwright", "paths": ["web/e2e/page*"]},
+            {"name": MERGE, "kind": "merge", "paths": []},
         ],
         "discovery": {
             "pytest": {"root": "tests/", "files": ["test_*.py"]},
             "vitest": {"root": "web/tests/", "files": ["*.test.ts"]},
             "playwright": {"root": "web/e2e/", "files": ["*.spec.ts"]},
         },
-        "light": {"rows": ["launcher/"], "list": "light.json"},
+        "light": {"rows": ["launcher/"], "list": "tests/light.json"},
         "outside": [{"rows": ["other/"], "reason": "of another repository"}],
         "skipped": [{"tests": [SKIPPED], "reason": "needs a device"}],
     }
 
 
 class Repository:
-    """A small repository whose heavy tests all passed; a test changes one thing."""
+    """A small repository whose heavy test runs all passed; a test changes one thing."""
 
     def __init__(self, root: Path, out: Path) -> None:
         self.root = root
         self.out = out
-        """Where the files of `--json` and `--list` go, outside of the repository as in the workflows."""
+        """Where the file of `--json` goes, outside of the repository as in the workflows."""
         self.rows = dict(ROWS)
         self.definition = definition()
         for name, text in FILES.items():
@@ -113,11 +122,27 @@ class Repository:
         (self.root / name).parent.mkdir(parents=True, exist_ok=True)
         (self.root / name).write_text(text, encoding="utf-8")
 
-    def check(self, *options: str) -> int:
+    def save(self) -> None:
         self.write("tests/platform/heavy-suites.json", json.dumps(self.definition))
         lines = [",".join(results.HEADER), *(f"{name},{run}" for name, run in sorted(self.rows.items()))]
         self.write(RESULTS, "\n".join(lines) + "\n")
+
+    def check(self, *options: str) -> int:
+        self.save()
         return int(check.main(options, self.root, NOW))
+
+    def git(self, *args: str) -> str:
+        who = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false")
+        done = subprocess.run(["git", "-C", str(self.root), *who, *args], check=True, capture_output=True, text=True)
+        return done.stdout.strip()
+
+    def commit(self) -> str:
+        """The SHA of a new commit of everything, which a check fetches from this directory."""
+        self.save()
+        self.git("init", "--quiet")
+        self.git("add", "--all")
+        self.git("commit", "--quiet", "--message", "state")
+        return self.git("rev-parse", "HEAD")
 
     def verdict(self, code: int) -> dict[str, Any]:
         assert self.check("--json", str(self.out / "verdict.json")) == code
@@ -132,27 +157,25 @@ def repository(tmp_path: Path) -> Repository:
 
 
 def test_everything_passed_and_fresh_is_green(repository: Repository, capsys: pytest.CaptureFixture[str]) -> None:
-    text = "All 5 heavy tests passed within 72 h; valid until 2026-12-25T09:00:00Z"
+    text = "All 5 heavy test runs passed within 72 h, 0 ignored; valid until 2026-12-25T09:00:00Z"
     assert repository.verdict(0) == {
         "schema": "heavy-results-check/v1",
         "verdict": "passed",
         "message": text,
         "now": "2026-12-24T12:00:00Z",
         "valid_until": "2026-12-25T09:00:00Z",
-        "heavy_tests": {"unit": 2, "web": 1, "platform-web-e2e": 2},
+        "runs": 5,
         "reasons": {},
-        "suites_to_run": [],
+        "to_run": [],
+        "ignored": {},
         "skipped": {SKIPPED: "needs a device"},
     }
     out = capsys.readouterr().out
     assert out.startswith(text + "\n\n# Heavy results check: passed\n")
+    assert "every run needs a pass younger than 72 hours.\n" in out
     assert "The verdict is valid until 2026-12-25T09:00:00Z." in out
-    assert f"## 1 listed skips, no result expected\n\n- `{SKIPPED}`: needs a device" in out
+    assert f"## 1 tests listed as skipped, no result expected\n\n- `{SKIPPED}`: needs a device" in out
     assert "- `other/`: of another repository" in out
-    assert "Suites to run" not in out
-
-
-RUN = "1.000,4,pass"
 
 
 @pytest.mark.parametrize(
@@ -160,12 +183,12 @@ RUN = "1.000,4,pass"
     [
         (f"{FRESH},1.000,4,fail", "failed", "1 failed"),
         (f",{RUN[:-4]}fail", "failed", "1 failed"),
+        # exactly 72 hours old is no longer younger than 72 hours
         (f"2026-12-21T12:00:00Z,{RUN}", "too_old", "1 too old"),
         (f"2026-12-20T12:00:00Z,{RUN}", "too_old", "1 too old"),
-        # fresh now, but too old within the margin until the merge
-        (f"2026-12-21T13:00:00Z,{RUN}", "too_old", "1 too old"),
-        (f"{FRESH},0.000,4,", "no_result", "1 without a result"),
-        (",,,", "never_ran", "1 never ran"),
+        (NEVER_RAN, "never_ran", "1 never ran"),
+        (f"{FRESH},0.000,4,", "unreadable", "1 unreadable"),
+        (",,,", "unreadable", "1 unreadable"),
         (f"2026-12-24T12:00:01Z,{RUN}", "future", "1 run in the future"),
         (f"yesterday,{RUN}", "unreadable", "1 unreadable"),
         (f"2026-12-24 09:00:00,{RUN}", "unreadable", "1 unreadable"),
@@ -177,181 +200,123 @@ RUN = "1.000,4,pass"
     ],
 )
 def test_a_row_that_is_no_fresh_pass_is_red(repository: Repository, run: str, reason: str, text: str) -> None:
-    repository.rows[A] = run
+    repository.rows[ONE] = run
     verdict = repository.verdict(1)
-    assert verdict["message"] == f"Heavy tests: {text}: test_one"
+    assert verdict["message"] == f"Heavy test runs: 0 ignored, {text}: {ONE}"
     assert verdict["valid_until"] is None
-    assert verdict["suites_to_run"] == ["unit"]
+    assert verdict["to_run"] == [ONE]
     words, remedy = check.REASONS[reason]
-    assert verdict["reasons"] == {reason: {"count": 1, "text": words, "remedy": remedy, "first": [A]}}
+    assert verdict["reasons"] == {reason: {"count": 1, "text": words, "remedy": remedy, "first": [ONE]}}
 
 
-def test_a_run_just_outside_of_the_margin_is_green(repository: Repository) -> None:
-    repository.rows[A] = f"2026-12-21T13:00:01Z,{RUN}"
-    assert repository.verdict(0)["valid_until"] == "2026-12-24T13:00:01Z"
+IN_30_DAYS = "2027-01-23T12:00:00Z"
+"""Exactly 30 days after `NOW`."""
 
 
-@pytest.mark.parametrize("row", [A, UNIT, PAGE, JOB])
-def test_a_test_without_a_row_is_red(repository: Repository, row: str) -> None:
-    del repository.rows[row]
-    shown = row.replace("de", "${lang}") if row == PAGE else row
-    verdict = repository.verdict(1)
-    assert verdict["reasons"]["no_row"]["first"] == [shown]
-    assert verdict["message"] == f"Heavy tests: 1 not in the file: {check.short(shown)}"
-
-
-def test_a_row_without_a_test_is_red_and_pruned_with_the_list(
-    repository: Repository, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("run", "result"),
+    [
+        (f"{FRESH},1.000,4,fail", "failed"),
+        (f"2026-12-20T12:00:00Z,{RUN}", "too old"),
+        (NEVER_RAN, "never ran"),
+        (f"{FRESH},{RUN}", "passed"),
+    ],
+)
+def test_an_ignored_row_holds_nothing_back_and_is_named(
+    repository: Repository, capsys: pytest.CaptureFixture[str], run: str, result: str
 ) -> None:
-    gone = "tests/test_a.py::test_gone"
-    repository.rows[gone] = f"{FRESH},{RUN}"
-    repository.rows["launcher/a::TestGone"] = f"{FRESH},{RUN}"
-    del repository.rows[B]
-    listed, table = repository.out / "tests.csv", repository.root / RESULTS
-    assert repository.check("--list", str(listed)) == 1
-    out = capsys.readouterr().out
-    assert out.startswith("Heavy tests: 1 not in the file, 1 rows without a test: test_two, test_gone\n")
-    assert "`scripts/last_test_results.py --prune <file>`" in out
-    assert "- `unit` (`unit.yml`)\n" in out
-    held = results.table(listed.read_text(encoding="utf-8"))
-    assert held == dict.fromkeys([*ROWS, "launcher/a::TestGone"], results.NEVER)
-    assert results.main(["--prune", "--file", str(table), str(listed)], repository.root) == 0
-    pruned = results.table(table.read_text(encoding="utf-8"))
-    assert pruned.keys() == held.keys()
-    assert pruned[A].result == "pass"
-
-
-def test_every_row_of_a_computed_title_is_judged(repository: Repository) -> None:
-    other = "web/e2e/page.spec.ts > page > opens in en"
-    repository.rows[other] = f"{FRESH},1.000,4,fail"
-    assert repository.verdict(1)["reasons"]["failed"]["first"] == [other]
-
-
-def test_the_name_of_a_variable_is_no_run_of_its_test(repository: Repository) -> None:
-    repository.write("web/tests/unit.test.ts", "for (const check of all) it(check.name, check.run);\n")
-    del repository.rows[UNIT]
-    stand_in = "web/tests/unit.test.ts > check"
-    repository.rows[stand_in] = f"{FRESH},{RUN}"
-    reasons = repository.verdict(1)["reasons"]
-    assert reasons["no_test"]["first"] == [stand_in]
-    assert reasons["no_row"]["first"] == ["web/tests/unit.test.ts > <check>"]
-    del repository.rows[stand_in]
-    repository.rows["web/tests/unit.test.ts > adds one"] = f"{FRESH},{RUN}"
-    assert repository.check() == 0
-
-
-def test_a_listed_skip_passes_only_without_a_result(repository: Repository) -> None:
-    repository.rows[SKIPPED] = "2026-12-01T09:00:00Z,0.000,4,"
+    repository.rows[ONE] = f"{run},{IN_30_DAYS}"
     verdict = repository.verdict(0)
-    assert (verdict["valid_until"], verdict["heavy_tests"]["unit"]) == ("2026-12-25T09:00:00Z", 2)
-    del repository.rows[SKIPPED]
-    assert repository.check() == 0
+    # the next run gets too old before the row counts again
+    text = "4 of 5 heavy test runs passed within 72 h, 1 ignored; valid until 2026-12-27T09:00:00Z"
+    assert (verdict["message"], verdict["valid_until"]) == (text, "2026-12-27T09:00:00Z")
+    assert verdict["ignored"] == {ONE: {"result": result, "until": IN_30_DAYS}}
+    assert verdict["to_run"] == []
+    assert f"\n## 1 ignored\n\n- `{ONE}`: {result}, ignored until {IN_30_DAYS}\n" in capsys.readouterr().out
+
+
+def test_a_green_verdict_ends_when_the_first_ignored_row_counts_again(repository: Repository) -> None:
+    repository.rows[ONE] = f"{FRESH},1.000,4,fail,2026-12-24T12:00:01Z"
+    assert repository.verdict(0)["valid_until"] == "2026-12-24T12:00:01Z"
+    repository.rows = dict.fromkeys(ROWS, f"{NEVER_RAN},{IN_30_DAYS}")
+    assert repository.verdict(0)["message"].startswith("0 of 5 heavy test runs passed within 72 h, 5 ignored; ")
+
+
+@pytest.mark.parametrize("until", ["", "2026-12-24T12:00:00Z", "2026-12-01T00:00:00Z"])
+def test_a_row_counts_again_once_its_time_has_come(repository: Repository, until: str) -> None:
+    repository.rows[ONE] = f"{FRESH},1.000,4,fail,{until}"
+    assert repository.verdict(1)["message"] == f"Heavy test runs: 0 ignored, 1 failed: {ONE}"
+    repository.rows[ONE] = f"{OLDEST},{RUN},{until}"
+    assert repository.verdict(0)["ignored"] == {}
 
 
 @pytest.mark.parametrize(
-    ("result", "reason"), [("fail", "failed"), ("pass", "skip_ran"), ("skipped", "unreadable"), (" ", "unreadable")]
+    ("until", "reason", "words"),
+    [
+        ("2027-01-23T12:00:01Z", "ignored_too_far", "ignored for over 30 days"),
+        ("2027-01-10", "ignored_unreadable", "with an unreadable ignored_until"),
+        ("2027-02-30T00:00:00Z", "ignored_unreadable", "with an unreadable ignored_until"),
+        ("soon", "ignored_unreadable", "with an unreadable ignored_until"),
+    ],
 )
-def test_a_listed_skip_with_a_result_is_red(repository: Repository, result: str, reason: str) -> None:
-    repository.rows[SKIPPED] = f"{FRESH},1.000,4,{result}"
+def test_a_time_too_far_ahead_or_unreadable_is_red_also_for_a_pass(
+    repository: Repository, until: str, reason: str, words: str
+) -> None:
+    repository.rows[ONE] = f"{FRESH},{RUN},{until}"
     verdict = repository.verdict(1)
-    assert {name: entry["first"] for name, entry in verdict["reasons"].items()} == {reason: [SKIPPED]}
-    assert verdict["suites_to_run"] == []
-
-
-@pytest.mark.parametrize(
-    ("run", "reason"), [(f"{FRESH},9.000,4,fail", "failed"), (f"{FRESH},9.000,4,", "no_result"), (",,,", "never_ran")]
-)
-def test_a_job_counts_like_a_test(repository: Repository, run: str, reason: str) -> None:
-    repository.rows[JOB] = run
+    assert verdict["message"] == f"Heavy test runs: 0 ignored, 1 {words}: {ONE}"
+    assert (list(verdict["reasons"]), verdict["to_run"]) == ([reason], [])
+    repository.rows[ONE] = f"{FRESH},1.000,4,fail,{until}"
     verdict = repository.verdict(1)
-    assert verdict["reasons"][reason]["first"] == [JOB]
-    assert verdict["suites_to_run"] == ["platform-web-e2e"]
+    assert (list(verdict["reasons"]), verdict["to_run"]) == (["failed", reason], [ONE])
 
 
-def test_a_job_the_definition_does_not_name_is_a_row_without_a_test(repository: Repository) -> None:
-    repository.rows["job::platform-web-e2e/old"] = f"{FRESH},{RUN}"
-    repository.rows["job::gone/merge"] = f"{FRESH},{RUN}"
-    reasons = repository.verdict(1)["reasons"]
-    assert reasons["no_test"]["first"] == ["job::platform-web-e2e/old"]
-    assert reasons["unclaimed"]["first"] == ["job::gone/merge"]
+def test_a_file_from_before_the_last_column_is_judged_as_it_is(repository: Repository) -> None:
+    repository.save()
+    table = repository.root / RESULTS
+    lines = [",".join(results.HEADER[:-1]), *(f"{name},{run}" for name, run in sorted(ROWS.items()))]
+    for text in ("\n".join(lines) + "\n", "\n".join([",".join(results.HEADER), *lines[1:]]) + "\n"):
+        table.write_text(text, encoding="utf-8")
+        assert check.main([], repository.root, NOW) == 0
+        table.write_text(text.replace("\n", "\r\n"), encoding="utf-8", newline="")
+        assert check.main([], repository.root, NOW) == 2
 
 
-def test_a_job_is_no_test_of_its_suite(repository: Repository) -> None:
-    repository.write("web/e2e/page.spec.ts", "")
-    del repository.rows[PAGE]
-    assert repository.verdict(1)["message"] == "Heavy tests: 1 suites without a test: platform-web-e2e"
+def test_a_run_a_second_younger_than_72_hours_is_green(repository: Repository) -> None:
+    """The owner's limit is judged exactly, without a reserve (ADR-2559 point 10)."""
+    repository.rows[ONE] = f"2026-12-21T12:00:01Z,{RUN}"
+    assert repository.verdict(0)["valid_until"] == "2026-12-24T12:00:01Z"
 
 
-OPENS = "test('opens', async () => {});\n"
+@pytest.mark.parametrize("name", ROWS)
+def test_a_run_without_a_row_is_red(repository: Repository, name: str) -> None:
+    del repository.rows[name]
+    verdict = repository.verdict(1)
+    assert verdict["reasons"]["no_row"]["first"] == verdict["to_run"] == [name]
+    assert verdict["message"] == f"Heavy test runs: 0 ignored, 1 not in the file: {name}"
 
 
-def test_a_row_of_a_test_no_heavy_suite_runs_is_kept_and_needs_no_fresh_pass(
+def test_a_row_without_a_run_is_red_until_the_script_writes_the_file(
     repository: Repository, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    row, listed = "other/a.spec.ts > opens", repository.out / "tests.csv"
-    repository.write("other/a.spec.ts", OPENS)
-    for run in (f"2026-12-01T09:00:00Z,{RUN}", ",,,", f"{FRESH},1.000,4,"):
-        repository.rows[row] = run
-        verdict = repository.verdict(0)
-        assert verdict["message"] == "All 5 heavy tests passed within 72 h; valid until 2026-12-25T09:00:00Z"
-    heading = "## Tests no heavy suite runs, no pass needed"
-    assert f"{heading}\n\n- `other/`: of another repository" in capsys.readouterr().out
-    assert repository.check("--list", str(listed)) == 0
-    assert row in results.table(listed.read_text(encoding="utf-8"))
+    repository.rows["unit/gone"] = f"{FRESH},{RUN}"
+    del repository.rows[GROUP]
+    assert repository.check() == 1
+    out = capsys.readouterr().out
+    assert out.startswith(f"Heavy test runs: 0 ignored, 1 not in the file, 1 rows without a run: {GROUP}, unit/gone\n")
+    assert "`python3 scripts/last_test_results.py`" in out
+    table = repository.root / RESULTS
+    assert results.main(["--file", str(table)], repository.root) == 0
+    written = results.table(table.read_text(encoding="utf-8"))
+    assert written.keys() == ROWS.keys()
+    assert (written[GROUP], written[ONE].result) == (results.EMPTY, "pass")
 
 
-@pytest.mark.parametrize(
-    ("result", "reason"), [("fail", "failed"), ("passed", "unreadable"), ("skipped", "unreadable"), (" ", "unreadable")]
-)
-def test_a_failed_or_unreadable_row_no_heavy_suite_runs_is_red_and_kept(
-    repository: Repository, result: str, reason: str
-) -> None:
-    row, listed = "other/a.spec.ts > opens", repository.out / "tests.csv"
-    repository.write("other/a.spec.ts", OPENS)
-    repository.rows[row] = f"{FRESH},1.000,4,{result}"
+def test_a_file_without_any_run_names_every_run(repository: Repository) -> None:
+    repository.rows = dict.fromkeys(ROWS, NEVER_RAN)
     verdict = repository.verdict(1)
-    assert {name: entry["first"] for name, entry in verdict["reasons"].items()} == {reason: [row]}
-    assert verdict["suites_to_run"] == []
-    assert repository.check("--list", str(listed)) == 1
-    assert row in results.table(listed.read_text(encoding="utf-8"))
-
-
-@pytest.mark.parametrize("source", [None, "", "test('opens now', async () => {});\n"])
-@pytest.mark.parametrize("result", ["fail", "pass", "", "skipped"])
-def test_a_row_no_heavy_suite_runs_is_pruned_once_its_test_is_gone(
-    repository: Repository, result: str, source: str | None
-) -> None:
-    row = "other/gone.spec.ts > opens"
-    if source is not None:
-        repository.write("other/gone.spec.ts", source)
-    repository.rows[row] = f"{FRESH},1.000,4,{result}"
-    verdict = repository.verdict(1)
-    assert {name: entry["first"] for name, entry in verdict["reasons"].items()} == {"no_test": [row]}
-    listed, table = repository.out / "tests.csv", repository.root / RESULTS
-    assert repository.check("--list", str(listed)) == 1
-    assert results.main(["--prune", "--file", str(table), str(listed)], repository.root) == 0
-    assert check.main([], repository.root, NOW) == 0
-
-
-def test_a_row_no_heavy_suite_runs_stays_while_its_test_cannot_be_told(repository: Repository) -> None:
-    sources = {
-        "other/a.spec.ts > opens": "it('open', () => {",
-        "other/b.spec.ts > opens in de": "test(`opens in ${lang}`, async () => {});",
-        "other/run.go::TestA": "package other",
-        "other/test_c.py::test_c": "def test_c(): ...",
-    }
-    for row, source in sources.items():
-        repository.write(heavy.file_of(row), source)
-        repository.rows[row] = f"{FRESH},1.000,4,fail"
-    assert repository.verdict(1)["reasons"]["failed"]["first"] == sorted(sources)
-
-
-def test_the_list_of_an_earlier_run_is_gone_when_nothing_is_judged(repository: Repository) -> None:
-    listed = repository.out / "tests.csv"
-    listed.write_text("of an earlier run", encoding="utf-8")
-    repository.definition["schema"] = "v0"
-    assert repository.check("--list", str(listed)) == 2
-    assert not listed.exists()
+    assert verdict["to_run"] == [ONE, GROUP, UNITS, PAGES, MERGE]
+    assert verdict["reasons"]["never_ran"]["count"] == 5
 
 
 def test_only_regular_files_and_links_to_them_are_deleted(repository: Repository) -> None:
@@ -362,55 +327,42 @@ def test_only_regular_files_and_links_to_them_are_deleted(repository: Repository
     link.symlink_to(file)
     assert repository.check("--json", str(device)) == 0
     assert device.is_symlink()
-    repository.definition["schema"] = "v0"  # so that nothing opens the pipe
-    assert repository.check("--list", str(pipe)) == 2
+    check.clear(pipe)
     assert pipe.is_fifo()
-    assert repository.check("--list", str(link)) == 2
+    assert repository.check("--json", str(link)) == 0
     assert not link.is_symlink()
     assert file.read_text(encoding="utf-8") == "of an earlier run"
 
 
-@pytest.mark.parametrize("option", ["--json", "--list"])
-def test_a_link_to_itself_is_not_judged(
-    repository: Repository, capsys: pytest.CaptureFixture[str], option: str
-) -> None:
+def test_a_link_to_itself_is_not_judged(repository: Repository, capsys: pytest.CaptureFixture[str]) -> None:
     loop = repository.out / "loop"
     loop.symlink_to(loop)
-    assert repository.check(option, str(loop)) == 2
+    assert repository.check("--json", str(loop)) == 2
     assert capsys.readouterr().out.startswith("Not judged: [Errno ")
-
-
-def test_a_skip_that_is_not_listed_is_red(repository: Repository) -> None:
-    repository.definition["skipped"] = []
-    assert repository.verdict(1)["message"] == "Heavy tests: 1 never ran: test_device"
 
 
 def test_a_listed_skip_without_a_test_is_red(repository: Repository) -> None:
     repository.definition["skipped"][0]["tests"].append("tests/test_a.py::test_old")
-    assert repository.verdict(1)["message"] == "Heavy tests: 1 listed skips without a test: test_old"
+    verdict = repository.verdict(1)
+    assert verdict["message"] == "Heavy test runs: 0 ignored, 1 listed skips without a test: tests/test_a.py::test_old"
 
 
-def test_a_suite_without_a_judged_test_is_red(repository: Repository) -> None:
+def test_a_run_without_a_test_to_run_is_red(repository: Repository) -> None:
+    text = f"Heavy test runs: 0 ignored, 1 runs without a test: {UNITS}"
     repository.write("web/tests/unit.test.ts", "")
-    del repository.rows[UNIT]
-    assert repository.verdict(1)["message"] == "Heavy tests: 1 suites without a test: web"
+    assert repository.verdict(1)["message"] == text
     repository.write("web/tests/unit.test.ts", "it('adds', () => {});\n")
     repository.definition["skipped"][0]["tests"].append(UNIT)
-    assert repository.verdict(1)["message"] == "Heavy tests: 1 suites without a test: web"
+    assert repository.verdict(1)["message"] == text
 
 
-def test_what_no_suite_claims_is_red(repository: Repository) -> None:
-    repository.definition["suites"][0]["rows"] = ["tests/platform/", "tests/test_b.py"]
+def test_a_test_in_no_run_is_red(repository: Repository) -> None:
+    repository.definition["runs"][0]["paths"] = ["tests/platform/", "tests/test_b.py"]
     repository.write("tests/test_b.py", "def test_b(): ...\n")
-    repository.rows["tests/test_b.py::test_b"] = f"{FRESH},{RUN}"
-    repository.rows["elsewhere/x::y"] = f"{FRESH},{RUN}"
-    repository.definition["skipped"] = []
-    verdict = repository.verdict(1)
-    assert verdict["reasons"]["unclaimed"]["first"] == ["elsewhere/x::y", B, SKIPPED, A]
-    assert verdict["heavy_tests"]["unit"] == 1
-    # a test of the source is never put aside without a suite
+    assert repository.verdict(1)["reasons"]["unclaimed"]["first"] == [SKIPPED, A]
+    # a test of the source is never put aside without a run
     repository.definition["outside"][0]["rows"] = ["tests/test_a.py"]
-    assert repository.verdict(1)["reasons"]["unclaimed"]["first"] == ["elsewhere/x::y", B, SKIPPED, A]
+    assert repository.verdict(1)["reasons"]["unclaimed"]["first"] == [SKIPPED, A]
 
 
 def test_a_source_that_cannot_be_read_is_red_and_says_why(
@@ -419,7 +371,7 @@ def test_a_source_that_cannot_be_read_is_red_and_says_why(
     repository.write("tests/test_broken.py", "def test_(:\n")
     assert repository.check() == 1
     out = capsys.readouterr().out
-    assert out.startswith("Heavy tests: 1 files not readable: tests/test_broken.py\n")
+    assert out.startswith("Heavy test runs: 0 ignored, 1 files not readable: tests/test_broken.py\n")
     assert "- `tests/test_broken.py` (SyntaxError: " in out
 
 
@@ -500,16 +452,10 @@ HIDDEN = {
 
 @pytest.mark.parametrize(("file", "form"), [(file, form) for file, forms in HIDDEN.items() for form in forms])
 def test_a_form_of_a_test_that_is_not_followed_turns_the_check_red(
-    repository: Repository, capsys: pytest.CaptureFixture[str], file: str, form: str
+    repository: Repository, file: str, form: str
 ) -> None:
     repository.write(file, f"{FILES[file]}{form}")
     assert list(repository.verdict(1)["reasons"]["source"]["first"]) == [file]
-    listed = repository.out / "tests.csv"
-    listed.write_text("of an earlier run", encoding="utf-8")
-    capsys.readouterr()
-    assert repository.check("--list", str(listed)) == 2
-    assert "tests.csv not written: 1 files not readable" in capsys.readouterr().err
-    assert not listed.exists()
 
 
 @pytest.mark.parametrize("name", ["tests/test_a.py", "web/tests/unit.test.ts"])
@@ -536,16 +482,17 @@ def test_a_class_that_inherits_one_of_its_own_name_is_not_judged(
     assert capsys.readouterr().out == f"{verdict['message']}\n"
 
 
-def test_the_message_fits_a_commit_status_and_the_summary_names_the_first_tests(
+def test_the_message_fits_a_commit_status_and_the_summary_names_the_first_rows(
     repository: Repository, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    names = [f"test_{number:02}_{'long' * 5}" for number in range(25)]
-    repository.write("tests/test_many.py", "".join(f"def {name}(): ...\n" for name in names))
+    names = [f"run {number:02} {'long' * 5}" for number in range(25)]
+    for name in names:
+        repository.rows[name] = f"{FRESH},{RUN}"
     verdict = repository.verdict(1)
-    assert verdict["message"] == f"Heavy tests: 25 not in the file: {', '.join(names[:4])}"[:140].rpartition(",")[0]
+    assert verdict["message"] == f"Heavy test runs: 0 ignored, 25 rows without a run: {', '.join(names[:3])}"
     assert len(verdict["message"]) <= 140
-    assert verdict["reasons"]["no_row"]["count"] == 25
-    assert len(verdict["reasons"]["no_row"]["first"]) == 20
+    assert verdict["reasons"]["no_run"]["count"] == 25
+    assert len(verdict["reasons"]["no_run"]["first"]) == 20
     out = capsys.readouterr().out
     assert names[19] in out
     assert names[20] not in out
@@ -555,28 +502,24 @@ def test_the_message_fits_a_commit_status_and_the_summary_names_the_first_tests(
 def test_many_reasons_become_one_number(repository: Repository) -> None:
     inventory = heavy.Inventory(ROOT, [], {})
     verdict = check.judge({}, heavy.load(ROOT), inventory, NOW)
-    crowded = verdict._replace(problems={reason: ["t::x"] for reason in check.REASONS})
+    crowded = verdict._replace(problems={reason: ["x"] for reason in check.REASONS})
     text = check.message(crowded)
-    assert text.startswith("Heavy tests: 13 problems, 1 failed: x, x")
+    assert text.startswith(f"Heavy test runs: 0 ignored, {len(check.REASONS)} problems, 1 failed: x, x")
     assert len(text) <= 140
 
 
-def test_the_summary_names_the_suite_that_runs_another_one(
-    repository: Repository, capsys: pytest.CaptureFixture[str]
-) -> None:
-    repository.rows[UNIT] = ",,,"
-    assert repository.check() == 1
-    assert "## Suites to run\n\n- `web` (`web.yml`, also part of `unit`)\n" in capsys.readouterr().out
+HEAD = ",".join(results.HEADER)
 
 
 @pytest.mark.parametrize(
     ("table", "text"),
     [
-        (f"test,result\n{A},pass\n", "the first line is not"),
-        (f"{','.join(results.HEADER)}\n{A},{FRESH},{RUN}\n{A},{FRESH},{RUN}\n", "a row twice"),
-        (f"{','.join(results.HEADER)}\n{A},{FRESH},{RUN},more\n", "line 2: 6 columns instead of 5"),
-        (f"{','.join(results.HEADER)}\n{A},{FRESH},{RUN}\n\n", "line 3: a blank line"),
-        (f"{','.join(results.HEADER)}\r\n{A},{FRESH},{RUN}\r\n", "the line ends"),
+        (f"run,result\n{ONE},pass\n", "the first line is not"),
+        (f"{HEAD}\n{ONE},{FRESH},{RUN}\n{ONE},{FRESH},{RUN}\n", "a row twice"),
+        (f"{HEAD}\n{ONE},{FRESH},{RUN},,more\n", "line 2: 7 columns instead of 6"),
+        (f"{HEAD}\n{ONE},{FRESH},{RUN}\n\n", "the blank lines"),
+        (f"{HEAD}\n{ONE},{FRESH},{RUN}\n\n\n{GROUP},{FRESH},{RUN}\n", "the blank lines"),
+        (f"{HEAD}\r\n{ONE},{FRESH},{RUN}\r\n", "the line ends"),
     ],
 )
 def test_a_result_file_out_of_its_form_is_not_judged(
@@ -596,49 +539,37 @@ def test_a_result_file_out_of_its_form_is_not_judged(
     assert len(verdict["message"]) <= 140
 
 
-@pytest.mark.parametrize("option", ["row", "--list", "--json"])
-def test_a_file_the_system_refuses_is_not_judged_and_leaves_no_earlier_verdict(
-    repository: Repository, capsys: pytest.CaptureFixture[str], option: str
+@pytest.mark.parametrize(("run", "code"), [(f"{FRESH},{RUN}", 0), (NEVER_RAN, 1)])
+def test_a_file_with_a_blank_line_between_its_rows_is_judged_as_one_without(
+    repository: Repository, capsys: pytest.CaptureFixture[str], run: str, code: int
 ) -> None:
-    target = repository.out / "verdict.json"
-    assert repository.check("--json", str(target)) == 0
-    options = ["--json", str(target)]
-    if option == "row":
-        (repository.root / "other").mkdir()
-        repository.rows[f"other/{'a' * 300}.spec.ts > x"] = ",,,"
-    else:
-        (repository.out / "directory").mkdir()
-        options += [option, str(repository.out / "directory")]
-    capsys.readouterr()
-    assert repository.check(*options) == 2
+    repository.rows[ONE] = run
+    assert repository.check() == code
+    dense = capsys.readouterr().out
+    head, *rows = (repository.root / RESULTS).read_text(encoding="utf-8").splitlines(keepends=True)
+    assert len(rows) == len(ROWS)
+    repository.write(RESULTS, head + "\n".join(rows))
+    assert check.main([], repository.root, NOW) == code
+    assert capsys.readouterr().out == dense
+
+
+def test_a_file_the_system_refuses_is_not_judged(repository: Repository, capsys: pytest.CaptureFixture[str]) -> None:
+    (repository.out / "directory").mkdir()
+    assert repository.check("--json", str(repository.out / "directory")) == 2
     shown = capsys.readouterr()
     assert shown.out.startswith("Not judged: [Errno ")
     assert shown.out.count("\n") == 1
-    if option == "--json":  # the last one counts, and no verdict can be written there
-        assert "directory not written: " in shown.err
-    else:
-        assert json.loads(target.read_text(encoding="utf-8"))["verdict"] == "error"
+    assert "directory not written: " in shown.err
 
 
-@pytest.mark.parametrize("option", ["--list", "--json"])
-def test_the_result_file_is_never_written_over(
-    repository: Repository, capsys: pytest.CaptureFixture[str], option: str
-) -> None:
-    target, table = repository.out / "verdict.json", repository.root / RESULTS
-    assert repository.check("--json", str(target)) == 0
+def test_the_result_file_is_never_written_over(repository: Repository, capsys: pytest.CaptureFixture[str]) -> None:
+    table = repository.root / RESULTS
+    repository.save()
     text = table.read_bytes()
-    capsys.readouterr()
-    other = repository.root / "docs" / ".." / RESULTS
-    assert check.main(["--json", str(target), option, str(other)], repository.root, NOW) == 2
-    assert capsys.readouterr().out.startswith("Not judged: --json and --list never write the result file itself: ")
-    assert table.read_bytes() == text
-    if option == "--list":
-        assert json.loads(target.read_text(encoding="utf-8"))["verdict"] == "error"
-    target.write_text("of an earlier run", encoding="utf-8")
-    earlier = "--list" if option == "--json" else "--json"
-    assert check.main([earlier, str(target), option, str(table)], repository.root, NOW) == 2
-    assert not target.exists() or "of an earlier run" not in target.read_text(encoding="utf-8")
-    assert table.read_bytes() == text
+    for target in (table, repository.root / "docs" / ".." / RESULTS):
+        assert check.main(["--json", str(target)], repository.root, NOW) == 2
+        assert capsys.readouterr().out.startswith("Not judged: --json never writes the result file itself: ")
+        assert table.read_bytes() == text
 
 
 def test_an_open_file_of_a_process_is_written_and_not_deleted(repository: Repository) -> None:
@@ -657,12 +588,11 @@ def files_of(root: Path) -> dict[str, bytes]:
     return {str(path): path.read_bytes() for path in root.rglob("*") if path.is_file()}
 
 
-@pytest.mark.parametrize("option", ["--json", "--list"])
 @pytest.mark.parametrize(
     ("name", "what"),
     [
         ("tests/platform/heavy-suites.json", "a file the check reads"),
-        ("light.json", "a file the check reads"),
+        ("tests/light.json", "a file the check reads"),
         ("tests/test_a.py", "a file the check reads"),
         ("web/tests/unit.test.ts", "a file the check reads"),
         ("notes/any.txt", "a file of the repository"),
@@ -670,33 +600,27 @@ def files_of(root: Path) -> dict[str, bytes]:
 )
 @pytest.mark.parametrize("linked", [False, True])
 def test_no_file_of_the_repository_is_deleted_or_written_over(
-    repository: Repository, capsys: pytest.CaptureFixture[str], *, option: str, name: str, what: str, linked: bool
+    repository: Repository, capsys: pytest.CaptureFixture[str], *, name: str, what: str, linked: bool
 ) -> None:
     repository.write("notes/any.txt", "text")
     repository.check()
-    target, earlier = repository.root / name, repository.out / "earlier"
+    target = repository.root / name
     if linked:
         target = repository.out / "link"
         target.symlink_to(repository.root / name)
-    earlier.write_text("of an earlier run", encoding="utf-8")
     before = files_of(repository.root)
     capsys.readouterr()
-    other = "--list" if option == "--json" else "--json"
-    assert check.main([option, str(target), other, str(earlier)], repository.root, NOW) == 2
-    line = f"Not judged: --json and --list never write {what}: {target}"
+    assert check.main(["--json", str(target)], repository.root, NOW) == 2
+    line = f"Not judged: --json never writes {what}: {target}"
     assert capsys.readouterr().out == f"{line[:140]}\n"
     assert files_of(repository.root) == before
     assert target.is_symlink() == linked
-    if other == "--json":
-        assert json.loads(earlier.read_text(encoding="utf-8"))["verdict"] == "error"
-    else:
-        assert not earlier.exists()
 
 
 def test_a_file_the_check_reads_through_a_link_and_a_broken_definition_stay(repository: Repository) -> None:
     light, definition = repository.out / "light.json", repository.root / "tests/platform/heavy-suites.json"
-    (repository.root / "light.json").rename(light)
-    (repository.root / "light.json").symlink_to(light)
+    (repository.root / "tests/light.json").rename(light)
+    (repository.root / "tests/light.json").symlink_to(light)
     text = light.read_bytes()
     assert repository.check("--json", str(light)) == 2
     assert light.read_bytes() == text
@@ -713,25 +637,107 @@ def test_a_new_file_in_the_repository_is_written(repository: Repository) -> None
     assert json.loads((repository.root / "new.json").read_text(encoding="utf-8"))["verdict"] == "passed"
 
 
-@pytest.mark.parametrize("form", ["x", "../out/x", "link"])
-@pytest.mark.parametrize("exists", [False, True])
-def test_json_and_list_never_name_the_same_file(
-    repository: Repository, capsys: pytest.CaptureFixture[str], form: str, *, exists: bool
+def test_the_option_is_held_against_the_own_repository_also_with_a_commit(
+    repository: Repository, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    target = repository.out / "x"
-    (repository.out / "link").symlink_to(target)
-    if exists:
-        target.write_text("of an earlier run", encoding="utf-8")
-    assert repository.check("--json", str(target), "--list", str(repository.out / form)) == 2
-    assert capsys.readouterr().out.startswith("Not judged: --json and --list name the same file: ")
-    assert target.exists() == exists
-    assert not exists or target.read_text(encoding="utf-8") == "of an earlier run"
+    """`--commit` judges other files, and the result file of the checkout is still never written over."""
+    options, table = ["--commit", repository.commit(), "--url", repository.root.as_uri()], repository.root / RESULTS
+    text, target = table.read_bytes(), repository.out / "verdict.json"
+    assert check.main([*options, "--json", str(table)], repository.root, NOW) == 2
+    assert capsys.readouterr().out.startswith("Not judged: --json never writes the result file itself: ")
+    assert table.read_bytes() == text
+    target.write_text("of an earlier run", encoding="utf-8")
+    assert check.main([*options, "--json", str(target)], repository.root, NOW) == 0
+    assert json.loads(target.read_text(encoding="utf-8"))["verdict"] == "passed"
 
 
 def test_a_missing_result_file_is_not_judged(repository: Repository) -> None:
     repository.check()
     (repository.root / RESULTS).unlink()
     assert check.main([], repository.root) == 2
+
+
+def test_a_commit_is_judged_by_its_own_files(repository: Repository, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """The gate and the manual check judge the head they name, whatever their own checkout holds."""
+    passed = repository.commit()
+    repository.rows[ONE] = f"{FRESH},{RUN[:-4]}fail"
+    failed = repository.commit()
+    elsewhere, url = tmp_path_factory.mktemp("elsewhere"), repository.root.as_uri()
+    for commit, code in ((passed, 0), (failed, 1)):
+        assert check.main(["--commit", commit, "--url", url], elsewhere, NOW) == code
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_all_calls_of_git_share_one_deadline(repository: Repository, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A second passes with every call, and each one gets only what the calls before it left."""
+    commit = repository.commit()
+    given: list[float] = []
+
+    def run(command: list[str], *, timeout: float, **options: Any) -> object:
+        given.append(timeout)
+        return subprocess.run(command, check=options.pop("check"), timeout=60, **options)
+
+    monkeypatch.setattr(check, "time", SimpleNamespace(monotonic=lambda: float(len(given))))
+    monkeypatch.setattr(check, "subprocess", SimpleNamespace(run=run, SubprocessError=subprocess.SubprocessError))
+    assert check.main(["--commit", commit, "--url", repository.root.as_uri()], repository.root, NOW) == 0
+    assert len(given) > 1
+    assert given == [check.GIT_SECONDS - number for number in range(len(given))]
+
+
+def test_a_link_in_a_commit_is_read_as_its_text(repository: Repository) -> None:
+    """A commit cannot point the check at a file of the machine that judges it."""
+    outside = repository.root.parent / f"{repository.root.name}-results.csv"
+    repository.save()
+    outside.write_text((repository.root / RESULTS).read_text(encoding="utf-8"), encoding="utf-8")
+    repository.commit()
+    (repository.root / RESULTS).unlink()
+    (repository.root / RESULTS).symlink_to(outside)
+    repository.git("add", "--all")
+    repository.git("commit", "--quiet", "--message", "link")
+    commit = repository.git("rev-parse", "HEAD")
+    assert check.main(["--commit", commit, "--url", repository.root.as_uri()], repository.root, NOW) == 2
+
+
+@pytest.mark.parametrize(
+    ("commit", "text"),
+    [
+        ("HEAD", "the commit is no full lower-case SHA"),
+        ("A" * 40, "the commit is no full lower-case SHA"),
+        ("a" * 39, "the commit is no full lower-case SHA"),
+        ("--upload-pack=touch x", "the commit is no full lower-case SHA"),
+        ("0" * 40, "commit 00000000 could not be fetched (CalledProcessError)"),
+    ],
+)
+def test_a_commit_that_cannot_be_read_is_not_judged(
+    repository: Repository, capsys: pytest.CaptureFixture[str], commit: str, text: str
+) -> None:
+    repository.commit()
+    target = repository.root.parent / f"{repository.root.name}.json"
+    options = [f"--commit={commit}", "--url", repository.root.as_uri(), "--json", str(target)]
+    assert check.main(options, repository.root, NOW) == 2
+    assert capsys.readouterr().out == f"Not judged: {text}\n"
+    assert json.loads(target.read_text(encoding="utf-8"))["verdict"] == "error"
+
+
+def test_a_fetch_without_an_end_is_not_judged(
+    repository: Repository, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit = repository.commit()
+    monkeypatch.setattr(check, "GIT_SECONDS", 0)
+    assert check.main(["--commit", commit, "--url", repository.root.as_uri()], repository.root, NOW) == 2
+    assert capsys.readouterr().out == f"Not judged: commit {commit[:8]} could not be fetched (TimeoutExpired)\n"
+
+
+def test_a_commit_without_the_definition_is_not_judged_and_names_no_directory(
+    repository: Repository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repository.commit()
+    repository.git("rm", "--quiet", "tests/platform/heavy-suites.json")
+    repository.git("commit", "--quiet", "--message", "no definition")
+    commit = repository.git("rev-parse", "HEAD")
+    assert check.main(["--commit", commit, "--url", repository.root.as_uri()], repository.root, NOW) == 2
+    out = capsys.readouterr().out
+    assert out.endswith("No such file or directory: 'tests/platform/heavy-suites.json'\n")
 
 
 Change = Callable[[dict[str, Any]], object]
@@ -746,28 +752,41 @@ Change = Callable[[dict[str, Any]], object]
         (lambda data: data["skipped"][0].update(reason=" "), "an entry of tests has no reason"),
         (lambda data: data["skipped"].append(data["skipped"][0]), "is named twice"),
         (lambda data: data["skipped"][0].update(tests=[]), "tests is no non-empty list"),
-        (lambda data: data["suites"][0].update(rows="tests/"), "rows of unit is no non-empty list"),
-        (lambda data: data["suites"][0].update(jobs="merge"), "jobs of unit is no non-empty list"),
-        (lambda data: data["suites"][0].pop("jobs"), "KeyError: 'jobs'"),
-        (lambda data: data.update(margin_minutes=72 * 60), "margin_minutes"),
-        (lambda data: data.update(margin_minutes=-1), "margin_minutes"),
-        (lambda data: data.update(suites=[]), "no names of their own"),
-        (lambda data: data["suites"].append(data["suites"][0]), "no names of their own"),
-        (lambda data: data["suites"][0].update(name="light"), "no names of their own"),
-        (lambda data: data["suites"][0].update(name="outside"), "no names of their own"),
-        (lambda data: data["discovery"].pop("pytest"), "unit: no discovery 'pytest'"),
-        (lambda data: data["suites"][0].update(discovery="go"), "unit: no discovery 'go'"),
-        (lambda data: data["suites"][2]["jobs"].append("merge"), "platform-web-e2e: a job is named twice"),
-        (lambda data: data["skipped"][0]["tests"].append(JOB), f"{JOB} is a job, and no job is a listed skip"),
+        (lambda data: data["runs"][0].update(paths="tests/"), "paths of unit/one is no non-empty list"),
+        (lambda data: data["runs"][0].update(paths=[]), "unit/one: a run has either paths or a job"),
+        (lambda data: data["runs"][4].update(paths=["x"]), "web e2e/merge: a run has either paths or a job"),
+        (lambda data: data["runs"][1].update(paths=["tests/"]), "tests/ is the path of two runs"),
+        (lambda data: data["runs"][0].update(kind="go"), "unit/one: no kind 'go'"),
+        (lambda data: data["runs"][0].pop("kind"), "KeyError: 'kind'"),
+        (lambda data: data.update(runs=[]), "the runs have no names of their own"),
+        (lambda data: data["runs"].append(data["runs"][4]), "the runs have no names of their own"),
+        (lambda data: data["runs"][0].update(name="light"), "the runs have no names of their own"),
+        (lambda data: data["runs"][0].update(name="outside"), "the runs have no names of their own"),
+        (lambda data: data["runs"].append({**data["runs"][4], "name": "again"}), "a job is two runs"),
+        (lambda data: data["kinds"].append(data["kinds"][0]), "two kinds have one name"),
+        (lambda data: data["kinds"][0].update(suite="gone"), "pytest: no suite 'gone'"),
+        (lambda data: data["kinds"][0].update(commands=[]), "commands of pytest is no non-empty list"),
+        (lambda data: data["kinds"][0].update(needs="A"), "needs of pytest is no non-empty list"),
+        (lambda data: data.update(code={"src/": []}), "code of src/ is no non-empty list"),
+        # a reserve would shorten the owner's limit
+        (lambda data: data.update(margin_minutes=720), "the definition has the unknown key 'margin_minutes'"),
+        (lambda data: data.update(max_age_hours=0), "max_age_hours is more than 8784 or less than 1"),
+        (lambda data: data.update(max_age_hours=-1), "max_age_hours is more than 8784 or less than 1"),
+        (lambda data: data["suites"].append(data["suites"][0]), "two suites have one name"),
+        (lambda data: data["discovery"].pop("pytest"), "pytest: no discovery 'pytest'"),
+        (lambda data: data["kinds"][0].update(discovery="go"), "pytest: no discovery 'go'"),
+        (lambda data: data["skipped"][0]["tests"].append("job::a/b"), "job::a/b is a job, and no job is a listed skip"),
         (lambda data: data.update(max_age=1), "the definition has the unknown key 'max_age'"),
         (lambda data: data["suites"][0].update(job=[]), "a suite has the unknown key 'job'"),
+        (lambda data: data["kinds"][0].update(job_name=""), "a kind has the unknown key 'job_name'"),
+        (lambda data: data["runs"][0].update(path=""), "a run has the unknown key 'path'"),
         (lambda data: data["discovery"]["pytest"].update(file=[]), "a discovery has the unknown key 'file'"),
         (lambda data: data["light"].update(row=[]), "light has the unknown key 'row'"),
         (lambda data: data["outside"][0].update(why=""), "outside has the unknown key 'why'"),
         (lambda data: data["skipped"][0].update(why=""), "skipped has the unknown key 'why'"),
         (lambda data: data.update(max_age_hours=10**9), "max_age_hours is more than 8784"),
         (lambda data: data.update(max_age_hours=1e9), "max_age_hours is no whole number"),
-        (lambda data: data.update(margin_minutes="60"), "margin_minutes is no whole number"),
+        (lambda data: data.update(max_age_hours="72"), "max_age_hours is no whole number"),
     ],
 )
 def test_a_definition_out_of_its_form_is_refused(repository: Repository, change: Change, text: str) -> None:
@@ -784,14 +803,14 @@ def test_a_definition_out_of_its_form_is_refused(repository: Repository, change:
         ("heavy-suites.json", '"check": null', '"check": null, "check": null', "check"),
         ("heavy-suites.json", '"root": "tests/"', '"root": "tests/", "root": "web/"', "root"),
         ("heavy-suites.json", '"reason": "needs', '"reason": "x", "reason": "needs', "reason"),
-        ("light.json", '"web": [', '"web": ["tests/a.test.ts"], "web": [', "web"),
+        ("tests/light.json", '"web": [', '"web": ["tests/a.test.ts"], "web": [', "web"),
     ],
 )
 def test_a_key_written_twice_is_not_judged(
     repository: Repository, capsys: pytest.CaptureFixture[str], *, name: str, old: str, new: str, key: str
 ) -> None:
     assert repository.check() == 0
-    path = repository.root / (name if name == "light.json" else f"tests/platform/{name}")
+    path = repository.root / (name if name == "tests/light.json" else f"tests/platform/{name}")
     text = path.read_text(encoding="utf-8")
     assert old in text
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
@@ -806,25 +825,105 @@ def test_a_definition_nested_too_deep_is_not_judged(repository: Repository) -> N
     assert check.main([], repository.root, NOW) == 2
 
 
-def test_a_row_belongs_to_the_longest_path_and_a_light_test_to_none(repository: Repository) -> None:
-    repository.definition["suites"][1]["rows"] = ["tests/deep/", "tests/test_a.py"]
-    repository.write("light.json", '{"platform": ["tests/test_a.py::TestGroup"], "web": ["tests/light.test.ts"]}')
-    repository.check()
+def test_a_test_belongs_to_the_run_with_the_longest_path_and_a_light_one_to_none(repository: Repository) -> None:
+    runs = repository.definition["runs"]
+    runs[2]["paths"] = ["tests/deep/", "tests/test_a*", "tests/test_a.py::test_one"]
+    runs[1]["paths"] = ["tests/test_a.py", "tests/test_ab*"]
+    repository.write("tests/light.json", '{"platform": ["tests/test_a.py::TestGroup"], "web": ["tests/light.test.ts"]}')
+    repository.save()
     loaded = heavy.load(repository.root)
-    rows = {
-        "tests/test_b.py::test_a": "unit",
-        "tests/deep/test_b.py::test_a": "web",
-        A: "web",
-        "tests/test_a.pyx::test_a": "unit",
+    tests = {
+        "tests/test_b.py::test_a": ONE,
+        "tests/deep/test_b.py::test_a": UNITS,
+        "tests/deeper.py::test_a": ONE,
+        A: UNITS,
+        "tests/test_a.py::test_other": GROUP,
+        "tests/test_a.pyx::test_a": UNITS,
+        "tests/test_a_b.py::test_a": UNITS,
+        "tests/test_abc.py::test_a": GROUP,
         B: "light",
         "web/tests/light.test.ts > a::b > c": "light",
         "web/tests/dark.test.ts > a": None,
+        "web/e2e/page.spec.ts > page": PAGES,
+        "web/e2e/other.spec.ts > page": None,
         "launcher/internal/a::TestA": "light",
-        "job::unit/any": "unit",
-        "job::other/any": None,
+        "job::platform-web-e2e/merge": MERGE,
+        "job::unit/any": None,
         "other/a.spec.ts > a": "outside",
     }
-    assert {row: loaded.suite_of(row) for row in rows} == rows
+    assert {test: loaded.run_of(test) for test in tests} == tests
+
+
+def test_the_commands_of_a_run_name_its_files_and_tests(
+    repository: Repository, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repository.write("tests/test_a b.py", "def test_b(): ...\n")
+    repository.save()
+    expected = {
+        ONE: [
+            "pytest -n 4 'tests/test_a b.py' tests/test_a.py",
+            "pytest -m timing 'tests/test_a b.py' tests/test_a.py",
+        ],
+        GROUP: ["pytest -n 4 tests/test_a.py::TestGroup", "pytest -m timing tests/test_a.py::TestGroup"],
+        UNITS: ["cd web && npx vitest run tests/unit.test.ts"],
+        PAGES: ["cd web && npx playwright test e2e/page.spec.ts"],
+        MERGE: ["make merge"],
+    }
+    for name, commands in expected.items():
+        assert heavy.main([name], repository.root) == 0
+        assert capsys.readouterr().out.splitlines() == commands
+    assert heavy.main([], repository.root) == 0
+    assert capsys.readouterr().out.splitlines() == list(expected)
+    assert heavy.main(["gone"], repository.root) == 1
+    assert capsys.readouterr().err == "no run 'gone' in tests/platform/heavy-suites.json\n"
+
+
+def test_the_reports_of_a_run_go_where_the_caller_says(repository: Repository) -> None:
+    repository.definition["kinds"][1]["commands"] = ["R={out}/r.json npx vitest run {paths}"]
+    repository.save()
+    loaded = heavy.load(repository.root)
+    inventory = heavy.tests_of(repository.root, loaded)
+    assert heavy.commands(loaded, inventory, UNITS) == ["cd web && R=./r.json npx vitest run tests/unit.test.ts"]
+    assert heavy.commands(loaded, inventory, UNITS, "/a b") == [
+        "cd web && R='/a b'/r.json npx vitest run tests/unit.test.ts"
+    ]
+
+
+def test_a_change_touches_the_runs_of_its_test_files_and_of_its_topics(repository: Repository) -> None:
+    repository.definition["runs"][0]["paths"] = ["tests/", "tests/deep/", "tests/sums/test_add*"]
+    repository.definition["runs"][2]["paths"] = ["web/tests/", "web/tests/board*"]
+    repository.definition["runs"][3]["paths"] = ["web/e2e/", "web/e2e/board*"]
+    repository.definition["code"] = {
+        "src/": ["tests/"],
+        "web/src/": ["web/tests/"],
+        "web/src/screens/": ["web/tests/", "web/e2e/"],
+        "src/shared.py": ["tests/test_a.py"],
+        "web/src/top.ts": ["web/tests/unit.test.ts", "web/e2e/page.spec.ts"],
+    }
+    repository.save()
+    loaded = heavy.load(repository.root)
+    for file, runs in {
+        "src/shared.py": {ONE, GROUP},  # an entry of its own, whose test file holds the tests of two runs
+        "web/src/top.ts": {UNITS, PAGES},
+        "tests/test_new.py": {ONE},
+        "tests/test_a.py": {ONE, GROUP},  # it holds the tests of two runs
+        "web/tests/unit.test.ts": {UNITS},
+        "tests/test_light.py": set(),
+        "src/deep/any.py": {ONE},
+        "src/sums/add_all.py": {ONE},
+        "web/src/BoardRow.tsx": {UNITS},
+        "web/src/screens/board/Row.tsx": {UNITS, PAGES},
+        "docs/any.txt": set(),
+        "src/deep/README.md": set(),
+        "NOTES.md": set(),
+    }.items():
+        found = heavy.touched(loaded, [file])
+        assert (set(found.runs), found.central) == (runs, []), file
+    # what only the directory of all tests would hold, and what no entry names
+    central = ["src/sums/test_helpers.txt", "src/any.py", "web/src/top.tsx", "tests/conftest.py", "pyproject.toml"]
+    assert heavy.touched(loaded, central) == ({}, central)
+    both = heavy.touched(loaded, ["src/deep/a.py", "tests/test_new.py"])
+    assert both == ({ONE: ["src/deep/a.py", "tests/test_new.py"]}, [])
 
 
 # The tests of the source.
@@ -960,7 +1059,7 @@ def test_a_title_the_source_does_not_spell_is_a_pattern() -> None:
 
 def test_the_definition_asks_for_a_run_of_the_last_72_hours(committed: Any) -> None:
     """The age is the owner's decision; another one is no edit of a file by the way."""
-    assert (committed.max_age_hours, committed.margin_minutes) == (72, 60)
+    assert committed.max_age_hours == 72
 
 
 @pytest.fixture(scope="module")
@@ -968,21 +1067,323 @@ def committed() -> Any:
     return heavy.load(ROOT)
 
 
-def test_every_row_and_every_test_file_has_a_suite(committed: Any) -> None:
+def files_found(committed: Any) -> dict[str, str]:
+    """Every test file of the repository with the kind of its discovery."""
+    return {path.relative_to(ROOT).as_posix(): kind for kind, path in heavy.sources(ROOT, committed)}
+
+
+def test_the_committed_file_has_one_row_per_run(committed: Any) -> None:
+    text = results.RESULTS.read_text(encoding="utf-8")
+    rows = results.table(text)
+    assert sorted(rows) == sorted(run.name for run in committed.runs)
+    assert results.text_of(rows, every=results.times.full(text, results.HEADER)) == text, (
+        "one blank line between two rows, none elsewhere"
+    )
+
+
+def test_every_test_file_belongs_to_a_run_of_its_kind_or_is_light(committed: Any) -> None:
     """The names inside of the pytest files stay unread here: the light job has no seconds for 2000 syntax trees."""
-    rows = results.table(results.RESULTS.read_text(encoding="utf-8"))
-    files = [
-        path.relative_to(ROOT).as_posix()
-        for place in committed.discovery.values()
-        for pattern in place.files
-        for path in (ROOT / place.root).rglob(pattern)
+    kinds = {run.name: committed.kinds[run.kind] for run in committed.runs}
+    files = files_found(committed)
+    claims = {file: committed.run_of(file) for file in files}
+    assert [file for file, name in claims.items() if name is None] == []
+    wrong = {file: name for file, name in claims.items() if name in kinds and kinds[name].discovery != files[file]}
+    assert wrong == {}
+
+
+def test_every_path_of_a_run_names_something(committed: Any) -> None:
+    """A path that a renamed directory left behind would move its tests to another run unseen."""
+    files = files_found(committed)
+    lost = [
+        path
+        for run in committed.runs
+        for path in run.paths
+        if not any(file.startswith(path.rstrip("*").partition("::")[0]) for file in files)
     ]
-    claims = {name: committed.suite_of(name) for name in (*rows, *files)}
-    assert [name for name, suite in claims.items() if suite is None] == []
-    assert {claims[file] for file in files} == {suite.name for suite in committed.suites} | {heavy.LIGHT}
-    for entry in committed.suites:
-        kinds = {kind for kind, place in committed.discovery.items() if entry.rows[0].startswith(place.root)}
-        assert kinds == {entry.discovery}, entry.name
+    assert lost == []
+
+
+def test_the_topics_of_the_code_name_directories_that_exist(committed: Any) -> None:
+    topics = {source: tests for source, tests in committed.code.items() if source.endswith("/")}
+    named = [path for source, tests in topics.items() for path in (source, *tests)]
+    assert [path for path in named if not path.endswith("/") or not (ROOT / path).is_dir()] == []
+    packages = {f"src/{path.name}/" for path in (ROOT / "src").glob("agent_*") if (path / "__init__.py").is_file()}
+    assert packages <= committed.code.keys()
+
+
+QUOTED = re.compile(r"""["'`]([^"'`\n]+)["'`]""")
+PYTHON_IMPORT = re.compile(
+    r"""(?:^|(?<!: )["';])[ \t]*"""
+    r"(?:from[ \t]+([\w.]+)[ \t]+import[ \t]+(\([^)]*\)|[^\n]*)|import[ \t]+([\w., \t]+))",
+    re.M,
+)
+"""Also at the start of a text, the code of a program a test starts, but not after `: `: that is the content of an
+example file (`{"src/agent_x/y.py": "import agent_x.z"}`)."""
+
+
+def named_modules(file: str, text: str) -> set[str]:
+    """What a test file names of other files, as paths without an ending: its imports, wherever they stand in it, and
+    its texts that spell a module (`monkeypatch.setattr("agent_x.y.LIMIT", ...)`, `vi.mock("../x")`). The path of
+    a source file in a text (`src/agent_guest/ogg.py`) is mostly an example of a changed file, so it does not count."""
+    here = file.rpartition("/")[0]
+    if not file.endswith(".py"):
+        paths = [path for path in QUOTED.findall(text) if path.startswith(".")]
+        return {re.sub(r"\.[jt]sx?$", "", os.path.normpath(f"{here}/{path}")) for path in paths}
+    found: set[str] = set()
+    for source, names, modules in PYTHON_IMPORT.findall(text):
+        for module in modules.split(","):
+            found.add(module.split(" as ")[0].strip().replace(".", "/"))
+        dots = len(source) - len(source.lstrip("."))
+        base = source.lstrip(".").replace(".", "/")
+        if dots:
+            base = "/".join(filter(None, [*here.split("/")[: len(here.split("/")) - dots + 1], base]))
+        found.add(base)
+        for name in re.sub(r"#[^\n]*|[()]", "", names).split(","):
+            if word := re.match(r"\s*(\w+)", name):
+                found.add(f"{base}/{word[1]}")
+    for spelled in re.findall(r"""(?<!== )"([^"\n]+)"|'([^'\n]+)'""", text):
+        for module in re.findall(r"^agent_\w+(?:\.\w+)+", "".join(spelled)):
+            parts = module.split(".")
+            found.update("/".join(parts[:end]) for end in range(2, len(parts) + 1))
+    return found
+
+
+SHARED = 5
+"""The most runs that import a source file with an entry of its own; a file of more is shared and central (ADR-2663)."""
+
+
+def without_topic(root: Path, definition: Any) -> list[str]:
+    """The central source files that have a test of the same path and name: it lies in a run by its directory alone."""
+    found = []
+    for top in (source for source in definition.code if source.endswith("/")):
+        for path in (root / top).rglob("*"):
+            file = path.relative_to(root).as_posix()
+            owner = max((other for other in definition.code if other[-1] == "/" and file.startswith(other)), key=len)
+            if path.suffix not in (".py", ".ts", ".tsx") or owner != top or file in definition.code:
+                continue
+            tests = [f"{tests}{heavy.mirrored(file.removeprefix(top))}" for tests in definition.code[top]]
+            if any((root / test).is_file() or (root / f"{test}x").is_file() for test in tests):
+                found.append(file)
+    central: list[str] = heavy.touched(definition, found).central
+    return central
+
+
+def misplaced(root: Path, definition: Any) -> list[str]:
+    """What the entries of `code` for single source files say other than the imports of the tests do, and the files that
+    lack an entry: those `without_topic` that at least one run imports and at most `SHARED` do.
+
+    A test file imports a source file itself, through a file beside the tests that it imports, or through a
+    `conftest.py` above it. That a source file imports another one does not count, as for a topic."""
+    entries = {source: tests for source, tests in definition.code.items() if not source.endswith("/")}
+    bare = without_topic(root, definition)
+    sources = {
+        source.removeprefix("src/").rpartition(".")[0].removesuffix("/__init__").removesuffix("/index"): source
+        for source in (*entries, *bare)
+    }
+    names: dict[str, set[str]] = {}
+    for top in ("tests", "web/tests", "web/e2e"):
+        for path in (root / top).rglob("*"):
+            if path.suffix in (".py", ".ts", ".tsx"):
+                file = path.relative_to(root).as_posix()
+                names[file] = named_modules(file, path.read_text(encoding="utf-8"))
+    helpers = {file.rpartition(".")[0].removesuffix("/__init__").removesuffix("/index"): file for file in names}
+    steps: dict[str, set[str]] = {}
+    for file, named in names.items():
+        # pytest puts the directory of a test file on the path, so a helper beside it has no package
+        beside = {f"{file.rpartition('/')[0]}/{name}" for name in named}
+        steps[file] = {helpers[name] for name in named | beside if name in helpers}
+    direct = {file: {sources[name] for name in named if name in sources} for file, named in names.items()}
+
+    def imported(test: str) -> set[str]:
+        above = [f"{folder.as_posix()}/conftest.py" for folder in Path(test).parents]
+        seen: set[str] = set()
+        left = [test, *(file for file in above if file in names)]
+        while left:
+            if (file := left.pop()) not in seen:
+                seen.add(file)
+                left.extend(steps[file])
+        return {source for file in seen for source in direct[file]}
+
+    patterns = [(place.root, pattern) for place in definition.discovery.values() for pattern in place.files]
+    tests = [file for file in names if any(file.startswith(top) and Path(file).match(name) for top, name in patterns)]
+    imports = {test: found for test in tests if (found := imported(test))}
+    wrong = [f"{source}: no such file" for source in entries if not (root / source).is_file()]
+    importers: dict[str, dict[str, str]] = {source: {} for source in (*entries, *bare)}
+    """By source file, the first test file of each run that imports it."""
+    for test in sorted(imports):
+        for source in imports[test]:
+            for name in heavy.runs_of_file(definition, test):
+                importers[source].setdefault(name, test)
+    for source, listed in entries.items():
+        wrong += [f"{source}: {test} does not import it" for test in listed if source not in imports.get(test, ())]
+        if len(importers[source]) > SHARED:
+            wrong.append(f"{source}: {len(importers[source])} runs import it, more than {SHARED}, so it has no entry")
+            continue
+        runs = {name for test in listed for name in heavy.runs_of_file(definition, test)}
+        missing = {name: test for name, test in importers[source].items() if name not in runs}
+        wrong += [f"{source}: the run {name} is missing, its {test} imports it" for name, test in missing.items()]
+    for source in bare:
+        if 1 <= len(importers[source]) <= SHARED:
+            wrong.append(f"{source}: no entry, for example {sorted(set(importers[source].values()))}")
+    return sorted(wrong)
+
+
+def test_a_source_file_with_an_entry_of_its_own_belongs_to_every_run_that_imports_it(committed: Any) -> None:
+    """A run that starts to import such a file gets one of its test files into the entry. A new source file whose test
+    lies in a run by its directory alone gets an entry; one that more than `SHARED` runs import has none."""
+    assert misplaced(ROOT, committed) == []
+
+
+def test_an_entry_other_than_the_imports_is_found(repository: Repository) -> None:
+    files = {
+        "src/agent_a/one.py": "",
+        "src/agent_a/two.py": "",
+        "web/src/top.ts": "",
+        "tests/helper.py": "from agent_a import (\n    one,  # used below\n)\n",
+        "tests/deep/conftest.py": "import agent_a.two as two\n",
+        "tests/deep/test_deep.py": "def test_deep(): ...\n",
+        "tests/test_a.py": FILES["tests/test_a.py"] + "from tests import helper\n",
+        "tests/test_light.py": FILES["tests/test_light.py"] + "from agent_a import one, two\n",
+        "web/tests/unit.test.ts": "import { top } from '../src/top';\n" + FILES["web/tests/unit.test.ts"],
+    }
+    for file, text in files.items():
+        repository.write(file, text)
+    repository.definition["runs"][0]["paths"] = ["tests/deep/"]
+    repository.definition["runs"][1]["paths"] = ["tests/test_a.py"]
+    right = {
+        "src/agent_a/one.py": ["tests/test_a.py"],
+        "src/agent_a/two.py": ["tests/deep/test_deep.py"],
+        "web/src/top.ts": ["web/tests/unit.test.ts"],
+    }
+
+    def wrong(**changes: list[str]) -> list[str]:
+        repository.definition["code"] = right | {f"src/agent_a/{name}.py": tests for name, tests in changes.items()}
+        repository.save()
+        return misplaced(repository.root, heavy.load(repository.root))
+
+    assert wrong() == []
+    assert wrong(one=["tests/deep/test_deep.py"]) == [
+        "src/agent_a/one.py: tests/deep/test_deep.py does not import it",
+        f"src/agent_a/one.py: the run {GROUP} is missing, its tests/test_a.py imports it",
+    ]
+    assert wrong(two=["tests/deep/test_deep.py", "tests/test_a.py"]) == [
+        "src/agent_a/two.py: tests/test_a.py does not import it"
+    ]
+    assert wrong(gone=["tests/test_a.py"]) == [
+        "src/agent_a/gone.py: no such file",
+        "src/agent_a/gone.py: tests/test_a.py does not import it",
+    ]
+    deep = 'def test_deep(monkeypatch):\n    monkeypatch.setattr("agent_a.one.LIMIT", 1)\n'
+    repository.write("tests/deep/test_deep.py", deep)
+    assert wrong() == [f"src/agent_a/one.py: the run {ONE} is missing, its tests/deep/test_deep.py imports it"]
+
+
+def test_a_missing_entry_and_one_of_a_shared_file_are_found(repository: Repository) -> None:
+    names = ["c", "d", "e", "f"]
+    repository.definition["runs"] += [
+        {"name": f"unit/{name}", "kind": "pytest", "paths": [f"tests/{name}/"]} for name in names
+    ]
+    repository.definition["discovery"]["vitest"]["files"].append("*.test.tsx")
+    topics = {"src/agent_a/": ["tests/"], "src/agent_a/c/": ["tests/c/"], "web/src/": ["web/tests/"]}
+    files = {
+        "src/agent_a/one.py": "",
+        "src/agent_a/unused.py": "",
+        "src/agent_a/untested.py": "",
+        "src/agent_a/c/__init__.py": "",
+        "src/agent_a/c/three.py": "",
+        "web/src/TopRow.tsx": "",
+        "tests/test_one.py": "from agent_a import one, untested\n",
+        "tests/test_unused.py": "",
+        "tests/c/test_three.py": "from agent_a.c import three\n",
+        "web/tests/top-row.test.tsx": "import { TopRow } from '../src/TopRow';\n",
+    }
+    for file, text in files.items():
+        repository.write(file, text)
+
+    def wrong(entries: dict[str, list[str]]) -> list[str]:
+        repository.definition["code"] = topics | entries
+        repository.save()
+        return misplaced(repository.root, heavy.load(repository.root))
+
+    one, three, row = ("src/agent_a/one.py", "src/agent_a/c/three.py", "web/src/TopRow.tsx")
+    right = {
+        one: ["tests/test_one.py"],
+        three: ["tests/c/test_three.py"],
+        row: ["web/tests/top-row.test.tsx"],
+    }
+    # no run imports `unused`, and `untested` has no test of its own name: both stay central
+    assert wrong(right) == []
+    assert wrong({}) == [
+        f"{three}: no entry, for example ['tests/c/test_three.py']",
+        f"{one}: no entry, for example ['tests/test_one.py']",
+        f"{row}: no entry, for example ['web/tests/top-row.test.tsx']",
+    ]
+    # with the run of `tests/`, five runs import it, then six
+    for name in names:
+        repository.write(f"tests/{name}/test_{name}.py", "from agent_a import one\n")
+    five = [f"tests/{name}/test_{name}.py" for name in names]
+    assert wrong(right | {one: [*right[one], *five]}) == []
+    assert wrong({name: tests for name, tests in right.items() if name != one}) == [
+        f"{one}: no entry, for example {sorted([*right[one], *five])}"
+    ]
+    repository.write("tests/test_a.py", FILES["tests/test_a.py"] + "from agent_a import one\n")
+    assert wrong(right | {one: [*right[one], *five]}) == [
+        f"{one}: 6 runs import it, more than {SHARED}, so it has no entry"
+    ]
+    assert wrong({name: tests for name, tests in right.items() if name != one}) == []
+
+
+@pytest.mark.parametrize(
+    ("file", "runs"),
+    [
+        ("src/agent_hub/tasks/query.py", {"hub/tasks: query"}),
+        ("src/agent_hub/config.py", set()),
+        ("src/agent_guest/ogg.py", {"guest/basics", "linux/guest"}),
+        ("src/agent_runner/registry.py", set()),
+        ("src/agent_runner/telegram/bot.py", {"runner/telegram"}),
+        ("web/src/core/tasks/store.ts", {"web core/tasks"}),
+        (
+            "web/src/ui/screens/home/Home.tsx",
+            {"web e2e devices/dashboard and home", "web e2e volume/home and overview"},
+        ),
+        ("pyproject.toml", set()),
+    ],
+)
+def test_a_file_of_a_topic_touches_its_runs(committed: Any, file: str, runs: set[str]) -> None:
+    found = heavy.touched(committed, [file])
+    assert set(found.runs) == runs
+    assert found.central == ([] if runs else [file])
+
+
+def marked(source: str, marker: str) -> Callable[[str], bool]:
+    """Whether a test of this pytest source, by its name without the file, has the marker."""
+    body = ast.parse(source).body
+    whole = any(isinstance(node, ast.Assign) and f"mark.{marker}" in ast.unparse(node) for node in body)
+    own: set[str] = set()
+    for node in body:
+        members = node.body if isinstance(node, ast.ClassDef) else []
+        for part in (node, *members):
+            decorators = getattr(part, "decorator_list", [])
+            if any(ast.unparse(decorator).startswith(f"pytest.mark.{marker}") for decorator in decorators):
+                own.add(part.name if part is node else f"{node.name}::{part.name}")  # type: ignore[attr-defined]
+    return lambda name: whole or name in own or name.partition("::")[0] in own
+
+
+def test_a_test_with_a_marker_of_its_own_job_lies_in_a_run_of_that_kind(committed: Any) -> None:
+    """The commands of the other kinds leave these markers out, so such a run would lack the test for ever."""
+    kinds = {run.name: run.kind for run in committed.runs}
+    for marker, kind_name in (("linux", "linux as root"), ("volume", "volume")):
+        found = 0
+        for file, discovery in files_found(committed).items():
+            text = (ROOT / file).read_text(encoding="utf-8") if discovery == "pytest" else ""
+            if f"pytest.mark.{marker}" not in text or committed.run_of(file) == heavy.LIGHT:
+                continue
+            has = marked(text, marker)
+            for test in heavy.pytest_tests(text, file):
+                expected = has(test.name.partition("::")[2])
+                found += expected
+                assert (kinds.get(committed.run_of(test.name)) == kind_name) == expected, test.name
+        assert found
 
 
 def test_every_web_test_file_is_readable(committed: Any) -> None:
@@ -990,7 +1391,9 @@ def test_every_web_test_file_is_readable(committed: Any) -> None:
     inventory = heavy.tests_of(ROOT, committed._replace(discovery=web))
     assert inventory.unreadable == {}
     tests = [test.name for test in inventory.tests if not test.name.startswith(heavy.JOB)]
-    assert {committed.suite_of(name) for name in tests} >= {"platform-web", "platform-web-e2e"}
+    assert {committed.run_of(name) for name in tests} >= {
+        run.name for run in committed.runs if run.paths and run.paths[0].startswith("web/")
+    }
 
 
 def test_the_fixtures_of_the_web_tests_are_named_test() -> None:
@@ -1005,7 +1408,7 @@ def test_every_listed_skip_is_a_heavy_test(committed: Any) -> None:
     files = sorted({heavy.file_of(test) for test in committed.skipped})
     found = {test.name for file in files for test in heavy.pytest_tests((ROOT / file).read_text("utf-8"), file)}
     assert committed.skipped.keys() - found == set()
-    assert heavy.LIGHT not in {committed.suite_of(test) for test in committed.skipped}
+    assert heavy.LIGHT not in {committed.run_of(test) for test in committed.skipped}
 
 
 def test_every_test_file_is_found_or_named_as_outside(committed: Any) -> None:
@@ -1025,20 +1428,20 @@ def test_every_test_file_is_found_or_named_as_outside(committed: Any) -> None:
     assert [name for name in lost if holds_a_test.search((ROOT / name).read_text(encoding="utf-8"))] == []
 
 
-NOT_ON_THE_RELEASE_HEAD = {"platform-hub-volume.yml"}
-"""Heavy suites that no release head needs today (ADR-1191 section 7: a hosted runner is no place for it)."""
-
-
 def workflow(name: str) -> dict[Any, Any]:
     loaded: dict[Any, Any] = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
     return loaded
 
 
+WITHOUT_A_STATUS = {"platform-hub-volume.yml"}
+"""Heavy suites whose dispatched run posts no commit status (ADR-2111) and that no newer commit cancels."""
+
+
 def literal(text: str, name: str) -> Any:
-    """The value of the constant `name` in Python source, also inside of a workflow."""
-    found = re.search(rf"^( *){name} = (?:frozenset\()?([({{].*?[)}}])", text, re.DOTALL | re.MULTILINE)
+    """The value of the constant `name` in Python source."""
+    found = re.search(rf"^{name} = (?:frozenset\()?([({{].*?[)}}])", text, re.DOTALL | re.MULTILINE)
     assert found is not None, name
-    return ast.literal_eval(found.group(2))
+    return ast.literal_eval(found.group(1))
 
 
 def test_the_workflows_of_the_definition(committed: Any) -> None:
@@ -1050,47 +1453,127 @@ def test_the_workflows_of_the_definition(committed: Any) -> None:
             assert f"./.github/workflows/{entry.workflow}" in uses
 
 
-WITHOUT_A_ROW = {
-    "test.yml": {"shard", "timing", "cancelled"},
-    "platform-runner.yml": {"plan", "runner", "realhub", "timing", "guest-linux", "cancelled"},
-    "platform-guest-linux.yml": {"guest-linux", "linux-root"},
-    "platform-hub-volume.yml": {"volume"},
-    "platform-web.yml": set(),
-    "platform-web-e2e.yml": {"vitest", "shard", "cancelled"},
+JOBS: dict[str, dict[str, tuple[str, ...]]] = {
+    "test.yml": {"shard": ("legacy",), "timing": ("legacy",)},
+    "platform-runner.yml": {"runner": ("platform",), "realhub": ("platform",), "timing": ("platform",)},
+    "platform-guest-linux.yml": {"guest-linux": ("linux as root",), "linux-root": ("linux as root",)},
+    "platform-hub-volume.yml": {"volume": ("volume",)},
+    "platform-web.yml": {
+        "web": ("web checks",),
+        "vitest": ("vitest coverage", "vitest"),
+        "e2e-static": ("e2e static checks",),
+    },
+    "platform-web-e2e.yml": {
+        "shard": ("playwright", "playwright devices", "playwright volume", "playwright performance"),
+    },
 }
-"""Jobs of the heavy suites that need no row: their tests have rows, or the suite's last job, which has one, fails with
-them (`plan`, and `vitest` of platform-web-e2e), or they only post a status (`cancelled`)."""
+"""The jobs of the heavy suites that test, each with the kinds of the runs that hold what it tests (ADR-2663, "What each
+job of a suite is now")."""
+
+WITHOUT_A_ROW = {
+    "test.yml": {"pytest", "cancelled"},
+    "platform-runner.yml": {"plan", "guest-linux", "combine", "cancelled"},
+    "platform-guest-linux.yml": set(),
+    "platform-hub-volume.yml": set(),
+    "platform-web.yml": set(),
+    "platform-web-e2e.yml": {"vitest", "merge", "cancelled"},
+}
+"""The other jobs: they prepare others (`plan`), call another suite (`guest-linux`), post a status (`cancelled`), or
+judge the data of the whole suite, which no single run has (`pytest`, `combine`, `merge`, and `vitest` of
+platform-web-e2e: the coverage gates)."""
 
 
-def test_every_job_of_a_heavy_suite_has_a_row_or_needs_none(committed: Any) -> None:
-    for entry in committed.suites:
-        jobs = workflow(entry.workflow)["jobs"]
-        named = {key: job.get("name", key) for key, job in jobs.items() if key not in WITHOUT_A_ROW[entry.workflow]}
-        assert sorted(named.values()) == sorted(entry.jobs), entry.name
-        assert not [key for key in named if "strategy" in jobs[key]], entry.name
+PROJECTS = {
+    "playwright": {"desktop", "mobile", "mobile-iphone"},
+    "playwright devices": {"devices", "attention-volume", "mobile-devices", "mobile-iphone-devices"},
+    "playwright volume": {"volume", "volume-mobile"},
+    "playwright performance": {"performance", "performance-mobile", "performance-mobile-iphone"},
+}
+"""The projects of the browser suite that open the specs of each kind (`web/playwright.config.ts`)."""
+
+
+def test_every_job_of_a_heavy_suite_is_in_runs_or_needs_no_row(committed: Any) -> None:
+    suites = {suite.name: suite.workflow for suite in committed.suites}
+    for file in suites.values():
+        assert sorted(workflow(file)["jobs"]) == sorted([*JOBS[file], *WITHOUT_A_ROW[file]]), file
+    held = {(file, kind) for file, jobs in JOBS.items() for kinds in jobs.values() for kind in kinds}
+    assert held == {(suites[committed.kinds[run.kind].suite], run.kind) for run in committed.runs}
+
+
+def commands_of(file: str, key: str) -> str:
+    """The commands of a job; a target of the Makefile stands for its recipe as well."""
+    text = "\n".join(step.get("run", "") for step in workflow(file)["jobs"][key]["steps"])
+    recipes = re.split(r"^([\w-]+):.*\n", (ROOT / "Makefile").read_text(encoding="utf-8"), flags=re.MULTILINE)
+    targets = dict(zip(recipes[1::2], recipes[2::2], strict=True))
+    return "\n".join([text, *(recipe for name, recipe in targets.items() if f"make {name}" in text)])
+
+
+def checks_of_job(file: str, key: str) -> list[str]:
+    """The commands of a job that check something: neither the report of its status nor an installation."""
+    steps = [step for step in workflow(file)["jobs"][key]["steps"] if "workflow_dispatch" not in str(step.get("if"))]
+    lines = [line for step in steps for line in step.get("run", "").splitlines()]
+    return [line for line in lines if not re.match(r"npm ci\b|python3 -m pip install\b", line)]
+
+
+def single(commands: list[str]) -> list[str]:
+    """The commands with each target of a `make` as one of its own, without its options and variables."""
+    found = []
+    for command in commands:
+        words = [word for word in command.split() if not word.startswith("-") and "=" not in word]
+        found += [f"make {target}" for target in words[1:]] if words[0] == "make" else [command]
+    return sorted(found)
+
+
+def selections(text: str) -> set[str]:
+    """The marker expressions with which pytest is started."""
+    return set(re.findall(r'-m "?((?:not )?\w+(?: and (?:not )?\w+)*)"? (?:--junitxml|-s\b)', text))
+
+
+def test_the_runs_select_the_tests_the_jobs_select(committed: Any) -> None:
+    """A job and the runs that hold its tests leave out the same markers, start the same checks and open the same
+    projects of the browser suite, so no test of a job is lost between two rows."""
+    for file, jobs in JOBS.items():
+        found: dict[str, set[str]] = {}
+        for key, names in jobs.items():
+            text = commands_of(file, key)
+            for name in names:
+                found[name] = found.get(name, set()) | selections(text)
+                kind = committed.kinds[name]
+                if kind.job:
+                    assert kind.job == workflow(file)["jobs"][key].get("name", key)
+                    assert single(kind.commands) == single(checks_of_job(file, key)), name
+        for name, chosen in found.items():
+            assert chosen == selections(" ".join(committed.kinds[name].commands)), name
+    for name in ("legacy", "platform", "linux as root", "volume"):
+        assert selections(" ".join(committed.kinds[name].commands)), name
+    plan = (ROOT / "web" / "e2e" / "shards" / "plan.ts").read_text(encoding="utf-8")
+    lists = re.findall(r"projects\(([^)]*)\)|PERFORMANCE = \[([^\]]*)\]", plan)
+    planned = set(re.findall(r"'([\w-]+)'", " ".join(part for pair in lists for part in pair)))
+    assert planned == set().union(*PROJECTS.values())
+    opened = {
+        name: set(re.findall(r"--project=([\w-]+)", " ".join(committed.kinds[name].commands)))
+        for name in JOBS["platform-web-e2e.yml"]["shard"]
+    }
+    assert opened == PROJECTS
 
 
 def test_every_other_list_of_the_heavy_suites_agrees(committed: Any) -> None:
-    started = {suite.workflow: suite.name for suite in committed.suites if not suite.called_by}
-    released = {file: name for file, name in started.items() if file not in NOT_ON_THE_RELEASE_HEAD}
-    assert released.keys() | NOT_ON_THE_RELEASE_HEAD == started.keys()
-    gate = (WORKFLOWS / "platform-release-gate.yml").read_text(encoding="utf-8")
-    assert literal(gate, "HEAVY") == released
-    calls = {job["uses"] for job in workflow("platform-release-suites.yml")["jobs"].values() if "uses" in job}
-    assert calls == {f"./.github/workflows/{file}" for file in released}
-    tests = ROOT / "tests" / "platform"
-    rule, release, hold, parity = (
-        (tests / f"test_{name}.py").read_text(encoding="utf-8")
-        for name in ("ci_start_rule", "release_gate", "review_hold", "staging_ci_parity")
-    )
-    assert literal(rule, "HEAVY_SUITES") == released.keys()
-    assert literal(release, "HEAVY") == released
-    assert sorted(literal(hold, "HEAVY")) == sorted(released)
-    by_hand = re.search(r'"name", (\[[^\]]*\])\)\ndef test_the_heavy_suites_start_by_hand_only', parity)
-    assert by_hand is not None
-    assert sorted(ast.literal_eval(by_hand.group(1))) == sorted(released)
+    """The run a person orders calls every suite that no other suite calls, so each required row can get a result."""
+    started = {suite.workflow for suite in committed.suites if not suite.called_by}
+    calls = [job["uses"] for job in workflow("heavy-results.yml")["jobs"].values() if "uses" in job]
+    assert sorted(calls) == sorted(f"./.github/workflows/{file}" for file in started)
     files = {suite.workflow for suite in committed.suites}
-    assert dispatch_status.HEAVY_STEPS.keys() == files - NOT_ON_THE_RELEASE_HEAD
+    tests = ROOT / "tests" / "platform"
+    rule, hold, parity = (
+        (tests / f"test_{name}.py").read_text(encoding="utf-8")
+        for name in ("ci_start_rule", "review_hold", "staging_ci_parity")
+    )
+    assert literal(rule, "HEAVY_SUITES") == started - WITHOUT_A_STATUS
+    assert set(literal(hold, "HEAVY")) == started - WITHOUT_A_STATUS
+    by_hand = re.search(r'"name",\s*(\[[^\]]*\]),?\s*\)\ndef test_the_heavy_suites_start_by_hand_only', parity)
+    assert by_hand is not None
+    assert files <= set(ast.literal_eval(by_hand.group(1)))
+    assert dispatch_status.HEAVY_STEPS.keys() == files - WITHOUT_A_STATUS
     for file in files:
         cells = ci_workflows.WORKFLOWS[file]
         assert {cells[branch] for branch in ci_workflows.BRANCHES} == {ci_workflows.NONE}, file
@@ -1104,25 +1587,19 @@ def test_every_other_list_of_the_heavy_suites_agrees(committed: Any) -> None:
 
 
 def test_the_documents_name_the_suites_of_the_definition(committed: Any) -> None:
-    names = [suite.name for suite in committed.suites]
+    names = sorted(suite.name for suite in committed.suites)
     contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
-    assert sorted(re.findall(r"^- Suite: `([^`]+)`$", contributing, re.MULTILINE)) == sorted(names)
+    assert sorted(re.findall(r"^- Suite: `([^`]+)`$", contributing, re.MULTILINE)) == names
     assert "missing in the hub's list of workflows started by hand (`src/agent_hub/prflow/triggers.py`)" in contributing
     protocol = (ROOT / "docs" / "a38.md").read_text(encoding="utf-8")
-    listed = re.search(r"The repository's heavy suites on GitHub Actions \(([^)]*)\)", protocol)
-    assert listed is not None
-    assert sorted(re.findall(r"`([^`]+)`", listed.group(1))) == sorted(names)
     spec = (ROOT / "docs" / "platform" / "spec" / "07-testing.md").read_text(encoding="utf-8")
-    released = [suite.name for suite in committed.suites if suite.workflow not in NOT_ON_THE_RELEASE_HEAD]
-    started = [suite.name for suite in committed.suites if suite.name in released and not suite.called_by]
-    for text, form, expected in (
-        (protocol, r"mandatory in stage 3\): ([^;]*);", released),
-        (protocol, r"itself the heavy suites on GitHub Actions \(([^)]*)\)", started),
-        (spec, r"heavy\s+suites \(([^)]*)\) run only", released),
+    for text, form in (
+        (protocol, r"The repository's heavy suites on GitHub Actions \(([^)]*)\)"),
+        (spec, r"The heavy\s+suites \(([^)]*)\) run only"),
     ):
         found = re.search(form, text)
         assert found is not None, form
-        assert sorted(re.findall(r"`([^`]+)`", found.group(1))) == sorted(expected)
+        assert sorted(re.findall(r"`([^`]+)`", found.group(1))) == names
 
 
 def test_the_check_runs_without_the_dependencies_of_the_project() -> None:

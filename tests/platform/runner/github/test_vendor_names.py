@@ -325,16 +325,31 @@ def _sample(path: str) -> str:
     return "/repos/o/r" + _PLACEHOLDER.sub("1", rest)
 
 
+HUB_PATHS = "/v1/device/"
+"""The hub's API of a device, which the GitHub writers report to as well (`ci/starts.py`: the state of a start of
+checks); GitHub has no path below it."""
+
+
 def _writes_to_github(source: Path, path: str) -> bool:
-    """A write of `agent_runner` goes to GitHub when it is below `/repos/` or comes from a GitHub writer (the other
-    packages also write to the hub)."""
-    return path.startswith("/repos/") or any(source.is_relative_to(package) for package in GITHUB_WRITERS)
+    """A write of `agent_runner` goes to GitHub when it is below `/repos/` or comes from a GitHub writer and is not
+    below `HUB_PATHS` (the other packages also write to the hub)."""
+    if path.startswith("/repos/"):
+        return True
+    return not path.startswith(HUB_PATHS) and any(source.is_relative_to(package) for package in GITHUB_WRITERS)
+
+
+def test_only_the_hub_paths_of_a_github_writer_are_no_write_to_github() -> None:
+    """A file that reports to the hub is still a GitHub writer: any other path written in it is judged."""
+    starts = SOURCES / "ci" / "starts.py"
+    assert not _writes_to_github(starts, "/v1/device/ci-starts/{start_id}")
+    for path in ("/repos/{repo}/issues/{number}/comments", "/graphql", "/app/installations/{id}", "/v1/other"):
+        assert _writes_to_github(starts, path), path
 
 
 def test_every_write_request_of_the_runner_is_judged_or_carries_no_text() -> None:
     """ADR-657: every `POST`/`PATCH`/`PUT`/`DELETE` to GitHub whose path is written in the call - below `/repos/` from
-    all of `agent_runner`, any path from the GitHub writers - is either in `vendor_names.OUTGOING` or in `NO_TEXT`; a
-    new write request with a text needs its fields in `OUTGOING`."""
+    all of `agent_runner`, any path but the hub's (`HUB_PATHS`) from the GitHub writers - is either in
+    `vendor_names.OUTGOING` or in `NO_TEXT`; a new write request with a text needs its fields in `OUTGOING`."""
     found: list[tuple[str, str, str]] = []
     for source in sorted(SOURCES.rglob("*.py")):
         for verb, path in _WRITE_CALL.findall(source.read_text(encoding="utf-8")):
@@ -361,6 +376,11 @@ VARIABLE_WRITES: dict[tuple[str, str], tuple[str, str] | None] = {
     ("watch.py", "automerge.SETTLED_TARGET"): None,  # the settled attempts, to the hub (ADR-695 step 8), not to GitHub
     ("budgets.py", "TARGET"): None,  # the report of the GitHub budgets to the hub (ADR-1051), not to GitHub
     ("central_build.py", "REPORTS"): None,  # a central build's report to the hub (ADR-538 section 4c), not to GitHub
+    ("release_review.py", "path"): None,  # the ask whether the release review may be written, to the hub, not to GitHub
+    # the placed checks (`ci-placements`): the room, the poll and the cancellation, and the report of a check, all to
+    # the hub, not to GitHub
+    ("placed.py", "target"): None,
+    ("placed.py", "REPORT"): None,
 }
 """Every write request of the GitHub writers whose path is held in a name, and the request it stands for: judged by
 `OUTGOING`, or None for one that carries no text."""

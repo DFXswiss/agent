@@ -8,6 +8,7 @@ import {
   NEWEST,
   OLD_SPAN,
   OLD_WINDOWS,
+  PAGE_CT,
   PAGE_MAX,
 } from '../../../src/core/net/pages';
 import { HubError } from '../../../src/core/net/signedFetch';
@@ -152,6 +153,47 @@ describe('eventsBefore', () => {
     };
     await eventsBefore(old, 'org', {});
     expect(lacksBefore(old)).toBe(true);
+  });
+
+  it('reads on behind a page the hub ended early (`short`) until it holds `limit` events', async () => {
+    const targets: string[] = [];
+    // a hub that serves at most three events a request, newest first (ADR-1191), of the seqs 1 to 20
+    const early = (ct: string) => ({
+      request: async (_method: string, target: string) => {
+        targets.push(target);
+        const params = new URL(target, 'https://hub.example').searchParams;
+        const limit = Number(params.get('limit'));
+        const newest = Math.min(Number(params.get('before')) - 1, 20);
+        const count = Math.min(limit, 3, newest);
+        const events = Array.from({ length: count }, (_, i) => ({
+          scope_seq: newest - i,
+          received_at: null,
+          event: { header: {}, ct },
+        }));
+        const last = newest - count + 1;
+        const further = last > 1;
+        const head = 20 + targets.length;
+        return { events, next_before: further ? last : null, head, ...(further && count < limit && { short: true }) };
+      },
+    });
+    const page = await eventsBefore(early('c'), 'wg', { kinds: ['prompt'] }, NEWEST, 8);
+    expect(seqsOf(page)).toEqual([13, 14, 15, 16, 17, 18, 19, 20]);
+    expect(page).toMatchObject({ nextBefore: 13, head: 21 });
+    expect(targets.map((target) => target.split('?')[1])).toEqual([
+      `before=${NEWEST}&limit=8&kinds=prompt`,
+      'before=18&limit=5&kinds=prompt',
+      'before=15&limit=2&kinds=prompt',
+    ]);
+    // to the start of the content: fewer than `limit`, nothing older
+    const whole = await eventsBefore(early('c'), 'wg', {}, NEWEST, 100);
+    expect(whole.events).toHaveLength(20);
+    expect(whole.nextBefore).toBeNull();
+    // large content: the page is not read on past `PAGE_CT`, the caller goes on behind it
+    targets.length = 0;
+    const large = await eventsBefore(early('c'.repeat(PAGE_CT / 4)), 'wg', {}, NEWEST, 100);
+    expect(seqsOf(large)).toEqual([15, 16, 17, 18, 19, 20]);
+    expect(large.nextBefore).toBe(15);
+    expect(targets).toHaveLength(2);
   });
 
   it('refuses a page that leads no further back', async () => {

@@ -1441,6 +1441,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-33
   - Ref: [E-33](../KONZEPT.md#e-33)
   - Rule (short): Independent work the platform does for a user runs at the same time, each in its own isolated environment – sessions, test runs and browsers as well as platform operations such as logging in several subscriptions; nothing forces them into a queue: what an operation needs belongs to it (every subscription has its own mailbox).
+    The heavy test runs of one pull request are not independent of each other in this sense (`images/harness/RULES.md`, "What a pull request tests and measures").
   - Status: offen
   - Where: KOR-73
 - ID: E-34
@@ -1584,8 +1585,8 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: inventory and plan in [frontend-logic-inventory.md](../frontend-logic-inventory.md), one pull request per area
 - ID: E-59
   - Ref: [E-59](../KONZEPT.md#e-59)
-  - Rule (short): The full test suite of a pull request (the A38 local CI run, a job of the A38 manifest, a CI script under any name, the pull request's CI checks) runs only after the Review 1 comment of the same head is posted and reports no defect; before it only targeted tests of the changed files; a new head needs a new Review 1 comment;
-    Review 2 may run in parallel to the full suite or after it; markdown-only pull requests run no suite; fork holds stay.
+  - Rule (short): What a pull request tests and measures says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
+    A full suite counts and the checks of a head start only after the defect-free Review 1 of the same head; a new head needs a new Review 1; markdown-only pull requests need no report; fork holds stay.
   - Status: gebaut
   - Where: [ADR-655](../adr/655-full-suite-after-review-1.md): the A38 guard refuses a local CI report whose run started before that comment, the runner holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run`, the CI controller holds the checks of a head (except the release pull request of a release rule, spec 16 §18.2, since 2026-12-06);
     [ADR-692](../adr/692-pull-request-ci-of-this-repository-after-review-1.md): this repository's own pull request suites on GitHub Actions wait for that comment as well.

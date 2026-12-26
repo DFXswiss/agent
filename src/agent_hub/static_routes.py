@@ -61,6 +61,9 @@ SPA_ROUTES = (
     # off
     "/o/{org}/t/{task}/watchers",
     "/o/{org}/t/{task}/worklogs",
+    # the full to-do list of a task (docs/platform/pull-request-records.md); the web client hides it while the feature
+    # is off
+    "/o/{org}/t/{task}/todos",
     # the full list of the runs of the rules on a task (ADR-906 section 10, WM-15b); the web client hides it while the
     # feature is off
     "/o/{org}/t/{task}/rule-runs",
@@ -78,6 +81,12 @@ SPA_ROUTES = (
     "/o/{org}/topics/{topic}/board",
     "/o/{org}/topics/{topic}/board/columns/{column}",
     "/o/{org}/topics/{topic}/board/lanes",
+    # a topic's view "Backlog" and the full lists of one sprint and of the backlog proper (ADR-906 sections 4 and 10,
+    # WM-21); the view is a child route of the topic shell (`web/src/ui/screens/backlog/topic-views.ts`), the lists
+    # routes of their own
+    "/o/{org}/topics/{topic}/backlog",
+    "/o/{org}/topics/{topic}/backlog/sprints/{sprint}",
+    "/o/{org}/topics/{topic}/backlog/tasks",
     # a topic's view "Settings" and the full list of the types it offers (ADR-906 section 10, WM-19b); the view is a
     # child route of the topic shell (`web/src/ui/screens/topic-settings/topic-views.ts`), the full list a route of
     # its own
@@ -182,6 +191,8 @@ SPA_ROUTES = (
     "/subscriptions/manage",
     "/subscriptions/manage/all",
     "/subscriptions/access",
+    # the full list of the organizations' KAS logins (ADR-418); the web client hides it while the feature is off
+    "/subscriptions/access/kas",
     "/platform/invites",
     "/platform/fleet",
     "/platform/fleet/all",

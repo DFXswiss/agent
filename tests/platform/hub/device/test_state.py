@@ -31,7 +31,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "credentials_changed": [],
     "quota_poll_owners": [],
     "platform_budget": None,
-    "billing": {"api": 3, "active": False, "orgs": {}},  # 3: runtime items without a size name (VM packages)
+    "billing": {"api": 4, "active": False, "orgs": {}},  # 4: the booking of a Mac on its runtime items (ADR-1106)
     "github_defaults": [],
     "github_enablement": [],
     # KOR-50, 3: session_wait cause (HOT-52), 4: cause model_retry (FIX-02), 5: record_version of a refusal (ADR-818
@@ -76,12 +76,14 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # the hub merges by itself (every feature on): the switch and the pairs whose Review 2 follows the merge
         "hub_self_merge": True,
         "review2_after": [{"repo": "dfxswiss/agent", "base": "develop"}],
+        # the hub's own light checks, Ready and merge outside the core repositories (every feature on)
+        "pull_records_outside_hub": True,
     },
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
     "remote_children": [],  # ADR-631 section 7
     # KOR-69 (ADR-090 sections 3 and 4), KOR-75 (ADR-103), HOT-39 (ADR-081 section 8); ADR-1907: the switch
     # `admin_private_accesses` (on in the tests' feature file)
-    "subscriptions": {"api": 8, "shared": [], "duplicates": [], "admin_private": True},
+    "subscriptions": {"api": 9, "shared": [], "duplicates": [], "admin_private": True},
     "vm_switch": [],  # KOR-70 (ADR-093 section 5)
     "vm_switch_at": {},  # HOT-24 (ADR-093 addendum)
     "vm_upgrade_version": 2,
@@ -195,6 +197,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
         "pull_records_all_repositories": True,
         "hub_self_merge": True,
         "review2_after": [{"repo": "dfxswiss/agent", "base": "develop"}],
+        "pull_records_outside_hub": True,
     }
 
 
@@ -278,6 +281,24 @@ def test_the_limits_name_no_pair_whose_review_2_follows_while_the_hub_does_not_m
     assert (limits["hub_self_merge"], limits["review2_after"]) == (False, [])
     on = fleet.client(device).get("/v1/device/state").json()["limits"]
     assert (on["hub_self_merge"], on["review2_after"]) == (True, [{"repo": "dfxswiss/agent", "base": "develop"}])
+
+
+def test_the_limits_name_the_switch_of_the_hub_s_own_work_outside_the_core_as_the_hub_runs_it(fleet: Fleet) -> None:
+    """`limits.pull_records_outside_hub` is the hub's switch, false while it alone is off, from the config alone; the
+    session rules state the hub's own Ready and merge outside the core repositories by it."""
+    device, _ = fleet.platform_device()
+    app_state = fleet.hub.app.state
+    original = app_state.hub
+    switches = original.config.features
+    off = features.Switches(switches.environment, switches.on - {features.PULL_RECORDS_OUTSIDE_HUB})
+    app_state.hub = replace(original, config=replace(original.config, features=off))
+    try:
+        limits = fleet.client(device).get("/v1/device/state").json()["limits"]
+    finally:
+        app_state.hub = original
+    assert limits["pull_records_outside_hub"] is False
+    assert limits["pull_records_all_repositories"] is True
+    assert fleet.client(device).get("/v1/device/state").json()["limits"]["pull_records_outside_hub"] is True
 
 
 def test_the_contexts_section_carries_the_object_limits(fleet: Fleet) -> None:

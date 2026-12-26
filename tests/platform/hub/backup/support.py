@@ -305,7 +305,7 @@ class Estate:
         repo_watch, repo_item, core_repo, core_pull = new_id(), new_id(), new_id(), new_id()
         pull_record, todo_item = new_id(), new_id()
         outside_pull, outside_record = new_id(), new_id()
-        merge_obligation, release_id = new_id(), new_id()
+        merge_obligation, release_id, approval_id = new_id(), new_id(), new_id()
         automation_rule, automation_run = new_id(), new_id()
         workflow, statuses, moved_topic = new_id(), (new_id(), new_id()), new_id()
         own_type, keyed_topic = new_id(), new_id()
@@ -521,6 +521,12 @@ class Estate:
                 "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, open_issues)"
                 " VALUES (%s, %s, 'dfxswiss/agent', %s, %s, 3)",
                 (core_repo, org, now, now),
+            ),
+            # who repairs an ignored entry of the repository's lists (ADR-2778)
+            (
+                "INSERT INTO hub.entry_repair (org_id, repo_id, list, entry, task_id, asking_task_id, operation_id,"
+                " assigned_at) VALUES (%s, %s, 'test-results', 'hub/tasks', %s, %s, %s, %s)",
+                (org, core_repo, self.task, self.task, new_id(), now),
             ),
             (
                 # the repositories its installation reaches as GitHub last answered (ADR-1316 D-2)
@@ -933,6 +939,14 @@ class Estate:
                 (new_id(), self.session, self.task, device.id, device.id, now, now, now, now, now, self.session),
             ),
             (
+                # what the VM of a CI check of the session carries, as the device's runner reported it last
+                # (FLEET-ASSIGNMENT, migration 20261221090000_workvm_assignment)
+                "INSERT INTO hub.workvm_assignment (vm_id, session_id, device_id, ts, role, image, executing, check_id,"
+                " check_name, head_sha) VALUES ('wvm-0000000a', %s, %s, %s, 'ci', 'work-2026.12.20', true,"
+                " 'ck-0123456789ab', 'light', %s)",
+                (self.session, device.id, now, "a" * 40),
+            ),
+            (
                 "INSERT INTO hub.dedupe_slot (wg_id, epoch, tag, operation_id, expires_at)"
                 " VALUES (%s, 1, 'tag-1', %s, %s)",
                 (wg, operation, now + timedelta(days=1)),
@@ -1107,13 +1121,54 @@ class Estate:
                 "INSERT INTO hub.release_approval (id, release_id, org_id, wg_id, person_id, credential_id,"
                 " fingerprint, signature, at) VALUES (%s, %s, %s, %s, %s, '\\x01'::bytea,"
                 " 'SHA256:' || repeat('A', 43), 'sig', %s)",
+                (approval_id, release_id, org, wg, writer.id, now),
+            ),
+            (
+                # the exception of that approval for one red check and what the release brings (ADR-1821 section 12,
+                # migration 20261224111936_release_page)
+                "INSERT INTO hub.release_exception (id, approval_id, release_id, org_id, wg_id, person_id, number,"
+                " head, checks, role, rules_read_at, at) VALUES (%s, %s, %s, %s, %s, %s, 1830, repeat('c', 40),"
+                ' \'[{"name": "unit", "state": "failed"}]\'::jsonb, \'admin\', %s, %s)',
+                (new_id(), approval_id, release_id, org, wg, writer.id, now, now),
+            ),
+            (
+                "INSERT INTO hub.release_overview (org_id, number, head_sha, base_sha, contained, contained_total,"
+                " migrations, switches, read_at, read_error, error_at, required, rules_read_at, rules_error,"
+                " rules_error_at) VALUES (%s, 1830, repeat('c', 40), repeat('b', 40),"
+                ' ARRAY[1829], 1, \'{"hub": ["20261224111936_release_page"], "runner": []}\'::jsonb,'
+                " ARRAY['merge_requests'], %s, 'moved', %s, ARRAY['static'], %s, 'forbidden', %s)",
+                (org, now, now, now, now),
+            ),
+            (
+                # the GitHub approval a release approval ordered (ADR-1821 section 7)
+                "INSERT INTO hub.release_review (release_id, org_id, wg_id, request_id, merge_request_id, person_id,"
+                " device_id, outcome, outcome_at, written_at, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s,"
+                " 'given', %s, %s, %s)",
+                (release_id, org, wg, new_id(), new_id(), writer.id, new_id(), now, now, now),
+            ),
+            (
+                # an approval given again with the same key
+                "INSERT INTO hub.release_approval_again (id, release_id, org_id, wg_id, person_id, credential_id,"
+                " fingerprint, signature, at) VALUES (%s, %s, %s, %s, %s, '\\x01'::bytea,"
+                " 'SHA256:' || repeat('A', 43), 'again', %s)",
                 (new_id(), release_id, org, wg, writer.id, now),
             ),
             (
                 "INSERT INTO hub.release_fact (org_id, number, head_sha, main_sha, merge_sha, parent_base, parent_head,"
-                " tree, read_at, read_error, error_at) VALUES (%s, 1830, repeat('c', 40), repeat('b', 40),"
-                " repeat('e', 40), repeat('b', 40), repeat('c', 40), repeat('d', 40), %s, 'http_502', %s)",
+                " tree, approved_by, approved_no_access, read_at, read_error, error_at) VALUES (%s, 1830,"
+                " repeat('c', 40), repeat('b', 40), repeat('e', 40), repeat('b', 40), repeat('c', 40),"
+                " repeat('d', 40), '{101}', '{102}', %s, 'http_502', %s)",
                 (org, now, now),
+            ),
+            (
+                # a failed canary of that request, every column filled that its state allows (ADR-1821 section 13):
+                # `head_sha` belongs to a passed one alone
+                "INSERT INTO hub.release_canary (task_id, release_id, org_id, wg_id, person_id, state, reason,"
+                " device_id, commit_sha, bound_at, base_sha, seen_sha, seen_parents, seen_signature, read_at,"
+                " read_error, error_at, stopped_at, created_at, updated_at) VALUES (%s, %s, %s, %s, %s, 'failed',"
+                " 'no_commit', %s, repeat('e', 40), %s, repeat('f', 40), repeat('f', 40), ARRAY[repeat('d', 40)],"
+                " 'VALID', %s, 'http_502', %s, %s, %s, %s)",
+                (new_id(), release_id, org, wg, writer.id, new_id(), now, now, now, now, now, now),
             ),
             (
                 # the merge constraints the hub keeps of the workgroup, every column filled (ADR-1316 D-7)

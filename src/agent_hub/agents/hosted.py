@@ -7,13 +7,14 @@ makes by hand; what is new here:
 - **Exactly one per user, always the same one** (ADR-763, the owner's decision of 2026-12-07; the rows in
   `hub.hosted_orchestrator_task`, read together with the table of 0053 through `hosted_rows.ROWS`): `POST /v1/tasks`
   with `orchestrator: true` creates the user's hosted orchestrator only while the user has none (`check_new` under the
-  user's lock before the insert, `mark` in the same transaction); a second one is `409 orchestrator_unavailable` with
-  reason `exists`, whatever the state of the first one's task, also under concurrent requests (the lock serialises the
-  creations of one user; the unique index on `user_id` of migration 0097_hosted_orchestrator_one_per_user holds it in
-  the database as well, and `mark` answers a row it meets with the same refusal). A repetition of the creating request
-  answers it again (`replayed`). The user's other orchestrators (local agents, ADR-432) are not touched. The table of
-  0053 (`hub.hosted_orchestrator`, one row per user) keeps naming it for the hub code of the previous release during a
-  rollout. Only in the user's private organization (private, founded by the user, the user its only active user
+  user's lock, which `lock_new` takes before the creation's events and audit lock, `mark` in the same transaction); a
+  second one is `409 orchestrator_unavailable` with reason `exists`, whatever the state of the first one's task, also
+  under concurrent requests (the lock serialises the creations of one user; the unique index on `user_id` of migration
+  0097_hosted_orchestrator_one_per_user holds it in the database as well, and `mark` answers a row it meets with the
+  same refusal). A repetition of the creating request answers it again (`replayed`). The user's other orchestrators
+  (local agents, ADR-432) are not touched. The table of 0053 (`hub.hosted_orchestrator`, one row per user) keeps naming
+  it for the hub code of the previous release during a rollout.
+  Only in the user's private organization (private, founded by the user, the user its only active user
   member; else `409 orchestrator_unavailable` with reason `not_private`), never together with an analysis or as a
   captured task (`400 request_invalid` `/orchestrator`). Closing it is closing its task: its session ends, its agent is
   revoked (`session_ended`); the task stays the user's hosted orchestrator, and the next prompt reopens it with a new
@@ -39,9 +40,9 @@ makes by hand; what is new here:
   as it is and derive nothing themselves, so a suspended session is never shown as starting (2026-12-04: the page said
   "Orchestrator wird gestartet" for two days while the session was paused for model quota). `orchestrators` names it
   once more while its task is not closed, for the web client of ADR-432 section 7 during a rollout.
-- **`newest_main`** and **`newest_main_device`**: the Telegram channel runs in the newest main session of the user's
-  hosted orchestrator - the row of `view` (`orchestrator`) - on its device (`agent_hub.telegram`, the
-  device request `telegram.link`).
+- **`channel`** and **`newest_main_device`**: the Telegram channel runs in the newest main session of the user's
+  hosted orchestrator - the row of `view` (`orchestrator`) - that has a device, on that device (`agent_hub.telegram`,
+  the device request `telegram.link`); **`newest_main`** is that row's newest main session, with a device or not yet.
 """
 
 from __future__ import annotations
@@ -95,6 +96,12 @@ _NEWEST_MAIN_SQL = (
 )
 """`newest_main`: the session and device of the row of `view` (`_view_sql`), built from the same parts, without the
 columns only `status` judges."""
+_CHANNEL_SQL = (
+    f"SELECT s.id, s.device_id{_HOSTED} LEFT JOIN LATERAL (SELECT s.id, s.device_id FROM hub.session s"
+    " WHERE s.task_id = t.id AND s.depth = 0 AND s.device_id IS NOT NULL ORDER BY s.created_at DESC, s.id DESC LIMIT 1)"
+    f" s ON true{_THE_ONE}"
+)
+"""`channel`: as `_NEWEST_MAIN_SQL`, of the main sessions that have a device."""
 
 
 def _view_sql() -> str:
@@ -124,13 +131,21 @@ def in_private_org(connection: Connection, user: UUID | str, wg_id: UUID | str) 
     return row is not None and bool(row[0])
 
 
+def lock_new(connection: Connection, user: UUID) -> None:
+    """The user's lock (the pairing lock, `store.lock_user`, held to the commit) for the creation of the user's hosted
+    orchestrator, taken before every other lock of the creating transaction: before `append_events` and so before the
+    global audit lock, the place of that lock in the one lock order (`store.lock_user`). Taken after the audit lock, a
+    creation waited for it while an orchestrator registration of the same user (`orchestrator.register`) held it and
+    waited for the audit lock."""
+    store.lock_user(connection, user)
+
+
 def check_new(connection: Connection, user: UUID, wg_id: UUID) -> None:
     """The user's hosted orchestrator may be created in the workgroup `wg_id` (module docstring): `409
     orchestrator_unavailable` with reason `not_private` outside the user's private organization, with reason `exists`
     while the user has one already (whatever the state of its task; also a row only the previous hub code wrote). The
-    creations of one user are serialised by the user's lock (the pairing lock, held to the commit), so of two
+    creations of one user are serialised by the user's lock, which the caller took first (`lock_new`), so of two
     concurrent creations the second one sees the first one's row and is refused."""
-    store.lock_user(connection, user)
     # the workgroup exists: the caller checked `wg:write` on it
     if not in_private_org(connection, user, wg_id):
         raise HubError(orchestrator.UNAVAILABLE, detail={"reason": "not_private"})
@@ -161,14 +176,23 @@ def mark(connection: Connection, user: UUID, task_id: UUID, now: datetime) -> No
 def newest_main(connection: Connection, user: UUID) -> tuple[UUID, UUID | None] | None:
     """`(session, device)` of the newest main session of the user's hosted orchestrator (the row of `view`, which
     `GET /v1/me/orchestrator` names as `orchestrator`, `THE_ONE_ORDER`; the device None before the session has one),
-    None without a hosted orchestrator or without a main session. The Telegram channel runs in
-    that session (its status, `agent_hub.telegram`). It reads only the session and its device (`_NEWEST_MAIN_SQL`, the
-    same parts as `_view_sql`), since every status report of a device asks it."""
+    None without a hosted orchestrator or without a main session. It reads only the session and its device
+    (`_NEWEST_MAIN_SQL`, the same parts as `_view_sql`)."""
     row = connection.execute(_NEWEST_MAIN_SQL, (user,)).fetchone()
     if row is None:
         return None
     session_id, device = row
     return None if session_id is None else (cast(UUID, session_id), cast(UUID | None, device))
+
+
+def channel(connection: Connection, user: UUID) -> tuple[UUID, UUID] | None:
+    """`(session, device)` the user's Telegram channel runs in (`agent_hub.telegram`, asked by every status report of a
+    device): the newest main session of the user's hosted orchestrator that has a device, None without one. While a new
+    main session waits for its device, or fails before it gets one, the device of the one before keeps the bot: it tells
+    the chat that its messages are kept (ADR-706 section 4), where with no device serving nobody would answer and
+    Telegram drops them after 24 hours. The new session's device takes the channel over as soon as it has one."""
+    row = connection.execute(_CHANNEL_SQL, (user,)).fetchone()
+    return None if row is None or row[0] is None else (cast(UUID, row[0]), cast(UUID, row[1]))
 
 
 _CONNECTED = (
@@ -189,9 +213,9 @@ def connected(connection: Connection, session_id: UUID, user: UUID) -> bool:
 
 
 def newest_main_device(connection: Connection, user: UUID) -> UUID | None:
-    """The device of `newest_main`, None without one: the Telegram channel runs there (also the link request
+    """The device of `channel`, None without one: the Telegram channel runs there (also the link request
     `telegram.link`, `agent_hub.requests.store`)."""
-    found = newest_main(connection, user)
+    found = channel(connection, user)
     return None if found is None else found[1]
 
 

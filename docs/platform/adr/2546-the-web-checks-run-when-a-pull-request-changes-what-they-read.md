@@ -40,6 +40,7 @@ Its amendment of 2026-12-24 (below) applies the same comparison to the launcher 
    It names develop by its full ref `refs/remotes/origin/develop`: git reads the short `origin/develop` as a tag or a local branch of that name first, so a head branch named `origin/develop` would be compared with itself and skip every web check.
 5. What a feature run leaves out still runs before the release: the jobs `web`, `vitest` and `e2e static` of `platform-web.yml` hold all of it.
    Today the release gate requires the three on the release head; this decision needs only that their results are required before the release, not where they run.
+   Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the release into `main` needs their fresh results.
 6. No limit changes.
 
 ## Consequences
@@ -82,6 +83,7 @@ Its amendment of 2026-12-24 (below) applies the same comparison to the launcher 
 2. The merge base is determined once, before the first of the three parts, and they share it.
    The one fetch of develop's history has a limit of 60 s; when it fails or the limit is over, all three parts run their checks.
    A part then compares two commits and needs no history, so a later fetch that makes the clone shallow again, as the UI tests do, changes no decision.
+   Changed by the amendment on runners of their own of [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md): no automatic job runs the launcher check any more, and the web checks and then the release build checks run in the part `web` on one runner, with one merge base for both.
 3. The web part also compares `.editorconfig` and `e2e/.editorconfig`, which Prettier would read from the parent directories; neither file exists today.
 4. A light test keeps the planned platform tests of `check` below a bound: the seconds of the listed files in `tests/platform/shard_seconds` are 304 today and at most 320.
 5. No limit changes: a feature pull request keeps 1, 7 and 2 minutes.

@@ -5,6 +5,7 @@ Every function takes the caller's connection; none keeps a token or a text.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -282,24 +283,58 @@ async def retire(conn: AsyncConnection[Any], sent: Poll, session_id: str) -> boo
 class Update:
     """The stored state of an update: `unknown` - a hand-over of it had an outcome nobody can tell; `event_id` - the
     event ID of its prompt, stored at its first hand-over and used by every later one; `owed` - the text a `/start`
-    kept for the bot's pause is owed (`OWED_NOTICE`, `OWED_LINK_FAILED`), decided when it was kept, None otherwise."""
+    kept for the bot's pause is owed (`OWED_NOTICE`, `OWED_LINK_FAILED`), decided when it was kept, None otherwise;
+    `kept` - the seconds since the update was first kept for an orchestrator that cannot take it (`park`), None while
+    it was not; `told` - the words of the texts its chat got for it meanwhile (`tell`)."""
 
     state: str
     attempts: int
     unknown: bool
     event_id: str | None
     owed: str | None = None
+    kept: float | None = None
+    told: tuple[str, ...] = ()
 
 
 async def update(conn: AsyncConnection[Any], owner: str, update_id: int) -> Update | None:
     """The stored state of an update, None when it was not seen before."""
     cur = await conn.execute(
-        "SELECT state, attempts, unknown, event_id::text, owed FROM runner.telegram_update"
-        " WHERE owner_id = %s AND update_id = %s",
+        "SELECT state, attempts, unknown, event_id::text, owed, EXTRACT(EPOCH FROM now() - kept_at)::float8, told"
+        " FROM runner.telegram_update WHERE owner_id = %s AND update_id = %s",
         (owner, update_id),
     )
     row = await cur.fetchone()
-    return None if row is None else Update(str(row[0]), int(row[1]), bool(row[2]), row[3], row[4])
+    if row is None:
+        return None
+    return Update(str(row[0]), int(row[1]), bool(row[2]), row[3], row[4], row[5], tuple(row[6]))
+
+
+async def park(
+    conn: AsyncConnection[Any], owner: str, update_id: int, *, unknown: bool = False, told: Sequence[str] = ()
+) -> None:
+    """Keep an update whose orchestrator cannot take it (`inbound._park`): `held` with its passes at 0 - they bound a
+    short hold, the message's age a kept update -, `kept_at` set once, `unknown` once set stays set, and `told` added
+    to the words its chat got, whose order stays (the newest last)."""
+    await conn.execute(
+        "INSERT INTO runner.telegram_update AS u (owner_id, update_id, state, attempts, unknown, kept_at, told)"
+        " VALUES (%s, %s, %s, 0, %s, now(), %s) ON CONFLICT (owner_id, update_id) DO UPDATE SET"
+        " state = EXCLUDED.state, attempts = 0, unknown = u.unknown OR EXCLUDED.unknown,"
+        " kept_at = COALESCE(u.kept_at, EXCLUDED.kept_at),"
+        " told = u.told || ARRAY(SELECT word FROM unnest(EXCLUDED.told) word WHERE word <> ALL (u.told)),"
+        " updated_at = now()",
+        (owner, update_id, HELD, unknown, list(told)),
+    )
+
+
+async def tell(conn: AsyncConnection[Any], owner: str, update_id: int, word: str, *, sent: bool = True) -> None:
+    """Record that the chat gets the text `word` for a kept update, before it is sent; `sent` false takes it back when
+    Telegram did not take the text (the bot's pause, a refused token), so a later pass sends it."""
+    change = "array_append(array_remove(told, %(word)s), %(word)s)" if sent else "array_remove(told, %(word)s)"
+    await conn.execute(
+        f"UPDATE runner.telegram_update SET told = {change}, updated_at = now()"
+        " WHERE owner_id = %(owner)s AND update_id = %(update)s",
+        {"word": word, "owner": owner, "update": update_id},
+    )
 
 
 async def mark(

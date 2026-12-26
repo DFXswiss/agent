@@ -14,11 +14,14 @@
 // cannot tell the dialog's own first change from another writer's, so the dialog says that the earlier save may have
 // arrived (`UNSURE`), never that nothing was saved; so is a save that sends nothing while an earlier change of the
 // dialog got no answer. When the settings of a stored board are saved and its name is not, the dialog says so and keeps
-// the name to save again, at the version the hub answered, and reads the section again when it closes; a new board
+// the name to save again, at the version the hub answered, and reads the section again when it closes, as it does when
+// it closes after a `PUT` whose answer was lost; a new board
 // saved again after a lost answer with other settings than the hub may hold is said as such (`ADDED_UNSURE`), never as
 // added. A name, column names and quick filters are written over the newest profile read at the save, and only when the
 // dialog changed them: a name or filters it already holds are not sealed again, and only the names and filters changed
-// in the dialog replace the newest ones, so another writer's since the dialog opened stay. "Name and mode" and the
+// in the dialog replace the newest ones, so another writer's since the dialog opened stay; the name counts as changed
+// only against the name the dialog opened with, and the notice names the board as the hub holds it, never with a typed
+// name the save did not seal. "Name and mode" and the
 // quick filters close without a notice when there is nothing to write; the columns' dialog sends its `PUT` with every
 // save.
 //
@@ -425,7 +428,9 @@ function SettingsDialog({
   const { app } = useAppEnv();
   const { t } = useI18n();
   const scope = useStore((state) => state.events[org], app.store);
-  const held = board === null ? ({ kind: 'none' } as const) : boardProfile(scope, board.id);
+  // the profile as the dialog opened it: the name field starts from it, and the name is written only when the field
+  // differs from it, so another writer's name since the dialog opened stays (as the columns' dialog keeps its profile)
+  const [held] = useState<HeldProfile>(() => (board === null ? { kind: 'none' } : boardProfile(scope, board.id)));
   const [name, setName] = useState(held.kind === 'set' ? held.profile.name : '');
   const [mode, setMode] = useState(board?.mode ?? 'kanban');
   const [swimlane, setSwimlane] = useState(board?.swimlane ?? 'none');
@@ -449,9 +454,11 @@ function SettingsDialog({
     setFailure({ code, key });
     setBusy(false);
   };
-  // settings stored in this dialog without its closing notice (the name failed): closing reads the section again, so
-  // the list and the next dialog hold the board and its version as the hub answered them
-  const close = () => (stored.current === board ? onClose() : onConflict());
+  // settings stored in this dialog without its closing notice (the name failed), or a `PUT` whose answer was lost and
+  // that the hub may hold: closing reads the section again, so the list and the next dialog hold the board and its
+  // version as the hub has them (as the backlog's dialogs read again when they close after a lost answer)
+  const close = () =>
+    stored.current === board && !lost.current && unanswered.current.length === 0 ? onClose() : onConflict();
   const save = async () => {
     const typed = checkedBoardName(name);
     // a new board is named; a stored one keeps its name when the field stays empty
@@ -475,9 +482,13 @@ function SettingsDialog({
       named.current = typed;
       return true;
     };
-    // a board without a readable name (none yet, or locked) is named by no stand-in text in the notice
-    const label = typed ?? before;
+    // the notice names the board as the hub holds it: the typed name only when it is sealed (this save or an earlier one
+    // of the dialog wrote it, or found it written), else the newest name read now; a board without a readable name
+    // (none yet, or locked) is named by no stand-in text
     const done = (added: boolean) => {
+      const newest = boardProfile(app.store.getState().events[org], id);
+      const label =
+        typed !== null && typed === named.current ? typed : newest.kind === 'set' ? newest.profile.name : null;
       if (label === null) onSaved('done', t('topicconfig.boards.saved-plain'));
       else onSaved('done', t(added ? 'topicconfig.boards.added' : 'topicconfig.boards.saved', { name: label }));
     };

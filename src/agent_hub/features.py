@@ -276,6 +276,20 @@ changes and removes the organization's subscriptions, sees their cases waiting f
 subscriptions to the organization (the routes of `agent_hub.subscriptions.orgowned`). Off, the hub stores no wrap of
 an organization's `cred` scope for a person, an organization's subscription is neither written nor listed, and the
 routes do not exist; records stored while it was on stay stored."""
+ORG_PROGRAM_SUBSCRIPTIONS = "org_program_subscriptions"
+"""An organization stores further subscriptions of the second agent program beside its primary one (ADR-1882, amendment
+of 2026-12-24). It guards the creation alone: off, no route stores a new further record - the browser's and the device's
+`PUT` of a record by its ID and a `program.login` for a new one refuse it -, while the records stored before are listed,
+renamed, logged in again, renewed, logged out and removed, and the primary record is created as before. It goes on only
+once every device that holds an organization's credential key announces `model.program_records`
+(`agent_hub.device.features.PROGRAM_RECORDS`): an older runner opens the primary record alone. Wherever it
+is on, an organization can reach 422 records, at which the rotation of its key in one request took up to 117.9 ms and
+the list right after a restart up to 125.7 ms (test run tr-935344490aab), until #2714 is in: the rotation in parts and
+the signature checks before the first request (ADR-1882, "Built: a limit per program" points 5 and 6). So it goes on in
+no staging or production environment before #2714 is in develop and both requests are proven within 100 ms with both
+programs full, nor before the list checks no signature in the request any more: today it still does for records beyond
+the 8,192 kept checks and right after an author's signing key changed. Where it was never on, an organization holds at
+most 222 records, so that volume cannot occur. No route is behind it."""
 FLEET_DEVICE_HARDWARE = "fleet_device_hardware"
 """The real hardware of every device in the table of the platform overview (contracts/changes/FLEET-HARDWARE.md): the
 column RAM with the physical RAM of the host and the RAM in use measured there, the column disk with the used share and
@@ -622,9 +636,9 @@ build on its device (`agent_hub.scheduler.occupancy.IMAGE_BUILDS`). Off, none of
 and writes nothing and the occupancy runs no statement of it; every device builds its images as before, and the rows
 stay stored. Switched on again, the job's loss check reaches every live build in turn and ends or places again what
 went stale. All twelve request paths that count the occupancy have their own timing scenes with it off and on, which
-`tests/platform/hub/images/occupancy_switch.py` lists with the jobs that count it and are no calls; the scenes run
-only in the heavy suite platform-runner, which the owner decided is not started, so they have not run and their values
-are not measured."""
+`tests/platform/hub/images/occupancy_switch.py` lists with the jobs that count it and are no calls; the scenes are
+marked `timing` and run only in the job `timing` of the heavy suite platform-runner, on a manual start or in an
+ordered run of all heavy suites, and their figures of a test VM with 1 core are no measurement at the hub."""
 HUB_LEADS_PULLS = "hub_leads_pulls"
 """The hub leads every open pull request of a task in the core repositories from publishing to merge (the owner's order
 of 2026-12-24; addendum "The hub leads every pull request" of ADR-1417, addendum of 2026-12-24 of ADR-098). On,
@@ -721,6 +735,7 @@ FEATURES = (
     CENTRAL_IMAGES,
     HUB_LEADS_PULLS,
     ORG_KAS,
+    ORG_PROGRAM_SUBSCRIPTIONS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

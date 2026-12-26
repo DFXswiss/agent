@@ -37,6 +37,7 @@ from tests.platform.hub.release.support import (
     configure_mailbox,
     enroll,
     fingerprint_of,
+    github_facts,
     release_text,
     scene_release,
     withdraw,
@@ -305,6 +306,7 @@ def test_a_change_of_the_trust_after_2_of_2_refuses_right_before_the_write(
 
 def test_the_unchanged_trust_writes_exactly_the_head(checkpoints: Checkpoints) -> None:
     _ordered(checkpoints)
+    github_facts(checkpoints)  # the head is approved at GitHub: the request does not wait (section 7)
     writer, states = _run(checkpoints)
     assert [head for _id, head, _method in writer.calls] == [HEAD]
     assert states == [("merged", None)]

@@ -4,9 +4,8 @@
 name: platform-guest-linux
 
 # A heavy suite (ADR-863): it runs only on an explicit manual start, through the manual run of platform-runner.yml
-# (workflow_call) or by itself (workflow_dispatch); never on a pull request, a label, a push or a comment. On the
-# newest staging head a person starts the release suites (platform-release-suites.yml, ADR-1065 section 11), which call
-# platform-runner.yml, which calls this one.
+# (workflow_call) or by itself (workflow_dispatch); never on a pull request, a label, a push or a comment. An ordered
+# run of all heavy suites (heavy-results.yml, ADR-2559) calls platform-runner.yml, which calls this one.
 on:
   workflow_call:
     inputs:
@@ -23,6 +22,9 @@ permissions:
 jobs:
   guest-linux:
     runs-on: ubuntu-24.04
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
@@ -149,6 +151,9 @@ jobs:
     # the hub (PostgreSQL, the OPAQUE binding) and the job above takes up to 6.4 of its 7 minutes. They measure time, so
     # they run one after the other and without coverage.
     runs-on: ubuntu-24.04
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write

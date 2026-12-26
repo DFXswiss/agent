@@ -423,6 +423,7 @@ The order: a live merge request; a pull request that may be finished by the read
 Before, the least recently built came first, about two builds a minute for 360 open pull requests: a finished pull request waited an hour and more for facts of its current state.
 Amendment of 2026-12-24 (#2576): every change comes before every rebuild of facts that merely aged, also those of a finished pull request, which had filled every pass while dozens of finished pull requests were open.
 The order is now: a live merge request; a finished or readied pull request whose facts are not current; any other change, also a pull request without a build; a finished one whose facts merely aged; aged facts; and last the aged facts of a pull request that cannot be merged and a build that failed after the last change.
+Amendment of 2026-12-24 (#2599): within the other changes a head without facts - no build yet, or a moved head - comes first, because a push to the base changes every open pull request at once and a new head must not wait behind those.
 Each pass builds the changes first, then up to 24 of all after its reads, four at once, and each build takes the next due pull request when it starts.
 A pull request that cannot be merged as it is is built again after eight minutes instead of five.
 A build that failed after the last change is not built again for a minute (`hubfacts.FAILED_RETRY_S`), so the second call of a pass does not read it again.
@@ -673,6 +674,38 @@ The settings of section 1 stay as they are, and `off` on the pull request still 
 Section 10 point 2 stays: only a link left `inherit` with its task's mode off carries `by_class`, so a link set `on` or of a task with the mode reports no class and waits `not_eligible` (`not_asked`) until the hub reads the class itself (ADR-1316, P5).
 Since ADR-1316 P5 (ADR-1276, addendum of 2026-12-16) the hub builds the class of every candidate's head itself, so a link set `on` or of a task with the mode is decided by its class as well; `by_class` only makes the order name the class for the device's merge comment, and `not_asked` stays only for kept facts without a class.
 Status of 2026-12-21 (WP-29a, RG-04): no device merges any more, so no order names the class and no merge comment is posted; `by_class` only marks that the link is decided by its class, and the class stays in the audit (`change_class`).
+
+## Addendum of 2026-12-25: a label `waits-for` and an open earlier pull request hold Ready and the merge
+
+The hub neither sets an open pull request Ready nor merges it while one of two marks stands on it (`agent_hub.automerge.holds`):
+
+- `waits_for`: it carries a label `waits-for:<login>`; a label without a login holds nothing.
+- `earlier_open`: the line `Merge order` of the section `Depends on` of its text names an earlier pull request that is still open, as `#N first` or `after #N`.
+  Several numbers may stand in one line (`after #1, #2 and #3`), and the repository or the address of the pull request may stand in front of the number, as may the words `PR` and `pull request`.
+  Only the numbers in a row right after the word `after` or right before the word `first` count, so a second order in the same line repeats the word (`after #1, then after #2`).
+  The answer may go on in the lines below its item, as GitHub shows a wrapped item.
+  An order denied with `not`, `never`, `does not come` or `not necessarily` right before the word, or with `not` or `never` before `#N first`, holds nothing.
+  At most 20 numbers count; the own number, a pull request of another repository and an answer that starts with `none` hold nothing.
+
+Both are conditions of section 3 for a pull request into a base the hub merges into, right after `closed` and before `draft`, so the card of a held draft names what it waits for.
+They hold every way the hub takes: its own merge, a person's merge order, a merge request of a person or a session to the hub, and every Ready the hub writes, also one a session asks for (`ready_rule=waits_for`, `ready_rule=earlier_open`).
+A merge on the release path and a direct merge into `main` keep their own rules and read no hold; a Ready a session asks for is refused there as well.
+No comment is read for them.
+
+**When the hold ends.**
+The statement that decides reads both from the hub's own rows, so a hold ends by itself: once the label is gone, and once no named pull request is open any more.
+An earlier pull request that was closed without a merge holds nothing: it may never be merged, and a hold on it would never end.
+Reopened, it holds again.
+A number the hub keeps no pull request of holds nothing.
+Two open pull requests that name each other hold both until one text changes; the hub breaks no such tie.
+
+**What follows from it.**
+The labels are those the hub's reader keeps, and the numbers are a kept fact of the text (`after_pulls`), so a change of either counts with the reader's next read of the pull request.
+Facts built before this change name no number; they are built again within ten minutes (`hubfacts.MAX_AGE_S`).
+While a hold stands, auto-merge starts no missing light checks of the head either; the start from a Review 1 record is unchanged.
+Outside the core repositories the same two marks count on the hub's own read of the pull request; there an earlier pull request holds only while the hub keeps a row of it, and a quiet pull request is read every half hour, so its hold may end that much later.
+For the same reason a new label may hold up to half an hour late there.
+There the hub asks for the merge of a head once: a hold that appears between that request and the write ends the request, and a person merges that head after the hold.
 
 ## Consequences
 

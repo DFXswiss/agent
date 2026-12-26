@@ -5664,7 +5664,7 @@
         "updated_at"
       ],
       "additionalProperties": false,
-      "description": "metadata of a Claude subscription (a claude_subscription credential record, ADR-090); never the token, address, name or note"
+      "description": "metadata of a subscription record (claude_subscription, ADR-090, or openai_subscription, ADR-1882); never the token, address, name or note"
     },
     "operator_subscription": {
       "type": "object",
@@ -6117,6 +6117,10 @@
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"
+        },
+        "provider": {
+          "$ref": "#/$defs/provider_family",
+          "description": "ADR-1882 (amendment of 2026-12-25): the provider family of the subscription's agent program, as in the summary; absent from an older hub"
         },
         "via": {
           "type": "object",
@@ -8025,6 +8029,8 @@
         "unread",
         "not_eligible",
         "closed",
+        "waits_for",
+        "earlier_open",
         "draft",
         "fork",
         "release_base",
@@ -12987,6 +12993,54 @@
             {
               "type": "string",
               "pattern": "^[a-z_]{1,40}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "github_approval": {
+          "description": "the GitHub approval that the approval which ordered the present merge request released (ADR-1821 section 7), null or absent when it released none: waiting until the central executor answered; given with the time of its answer, once the hub's facts or GitHub's answer named the review; refused with the reason - an outcome of release_review_outcome, or review_unanswered once its request ended without one (at is null)",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "waiting",
+                    "given",
+                    "refused"
+                  ]
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[a-z_]{1,40}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "at": {
+                  "anyOf": [
+                    {
+                      "$ref": "../common.json#/$defs/time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "state",
+                "reason",
+                "at"
+              ],
+              "additionalProperties": false
             },
             {
               "type": "null"

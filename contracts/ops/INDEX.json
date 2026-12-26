@@ -457,6 +457,12 @@
       "params": "ops/task.todo_drop.params.json",
       "result": "ops/task.todo_drop.result.json",
       "dedupe": false
+    },
+    {
+      "type": "task.capture",
+      "params": "ops/task.capture.params.json",
+      "result": "ops/task.capture.result.json",
+      "dedupe": false
     }
   ]
 }

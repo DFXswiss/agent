@@ -1,17 +1,19 @@
 # Legacy suite (src/agent_cli, src/agent_core; CONTRIBUTING.md "Complete test coverage is mandatory") on GitHub-hosted
-# runners only (ADR-552): the shards run in parallel, each with four xdist workers and line and branch coverage, and
+# runners only (ADR-552): the shards run in turn, each with four xdist workers and line and branch coverage, and
 # the job `pytest` combines their coverage and checks `fail_under`. Every job stays under ten minutes (shards and timing
 # 7, pytest 2).
 # ADR-863: this is a heavy suite and runs only on an explicit manual start, when a person asks for it: `gh workflow run
 # test.yml --ref <branch>`, or Actions -> test -> Run workflow. No pull request event, no label (also not the label
 # `CI`), no ready for review, no Review 1 comment and no push starts it, and none of them starts a gate job either. A
-# manual run always runs the whole suite with its coverage gate. On the newest staging head a person starts it through
-# the release suites (platform-release-suites.yml, ADR-1065 section 11).
+# manual run always runs the whole suite with its coverage gate. An ordered run of all heavy suites on develop calls
+# this one (heavy-results.yml, ADR-2559); what a pull request runs says
+# "What a pull request tests and measures":
+# https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures
 name: test
 
 on:
   workflow_dispatch:
-  # the release suites (platform-release-suites.yml) call it when a person starts them (ADR-1065 section 11)
+  # heavy-results.yml calls it when a person orders a run of the heavy suites (ADR-2559)
   workflow_call:
     inputs:
       commit:
@@ -26,7 +28,7 @@ permissions:
 # one group per branch: a newer manual run of the same branch cancels the older one
 concurrency:
   # the name is written out: in a called run `github.workflow` is the caller's name, which would put every suite
-  # of the release suites into the caller's group
+  # of heavy-results.yml into the caller's group
   group: test-${{ github.ref }}
   cancel-in-progress: true
 
@@ -36,14 +38,17 @@ jobs:
     # four keep every job well within its 7.
     name: pytest ${{ matrix.shard }}/4
     runs-on: ubuntu-latest
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
     timeout-minutes: 7
     strategy:
       fail-fast: false
-      # the limit of the hosted jobs at once (heavy-results.yml, test_results_workflow.py)
-      max-parallel: 4
+      # one job at a time, and so at most one of the matrix waits in the group
+      max-parallel: 1
       matrix:
         shard: [1, 2, 3, 4]
     services:
@@ -178,6 +183,9 @@ jobs:
   timing:
     # wall-clock bounds run without coverage tracing, which slows the measured code
     runs-on: ubuntu-latest
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
@@ -291,6 +299,9 @@ jobs:
     needs: [shard, timing]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write

@@ -108,6 +108,14 @@ def payload(stored: StoredEvent) -> str:
     return canonical(body).decode("ascii")
 
 
+def payload_around(stored: StoredEvent) -> tuple[str, str]:
+    """`payload` of an event whose `scope_seq` only the database knows yet (`agent_hub.events.store.send_events`): the
+    text before that number and the text after it. No value holds a quotation mark, so the key stands once."""
+    key = '"scope_seq":'
+    before, after = payload(stored).split(key)
+    return before + key, after.removeprefix(str(stored.scope_seq))
+
+
 def send(connection: psycopg.Connection[Any], stored: StoredEvent) -> None:
     """Queue the notification of a stored event in the current transaction (delivered at commit)."""
     connection.execute("SELECT pg_notify(%s, %s)", (CHANNEL, payload(stored)))

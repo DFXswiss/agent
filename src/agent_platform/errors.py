@@ -117,13 +117,13 @@ NEXT: dict[str, str] = {
         "The hub does not name this session as the running hosted orchestrator of this task (another session or "
         "task, none, or an orchestrator that is ended, stopping or closed): nothing was sent to the hub. A "
         "text sent while the orchestrator is starting or waiting is kept (`orchestrator_starting`), not refused: by "
-        "the device that serves its session for about five minutes, then the chat is told it was not delivered; while "
-        "no device serves the session, nothing reads the bot and Telegram keeps the text (up to 24 hours)."
+        "the device that serves its session for up to 23 hours, handed over by itself once the orchestrator runs; "
+        "while no device serves the session, nothing reads the bot and Telegram keeps the text (up to 24 hours)."
     ),
     "orchestrator_starting": (
         "The hub names this session as the hosted orchestrator of this task, but its main session is still starting "
         "(or continued after a device failure): nothing was sent; the device that serves the session hands the "
-        "message over again every few seconds for about five minutes, then the chat is told it was not delivered."
+        "message over by itself once it runs and keeps it for up to 23 hours, so it need not be sent again."
     ),
     "prompt_taken": (
         "The hub holds another prompt with this Telegram message's ID: the message was handed over before (by this "
@@ -345,6 +345,60 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "You hold no own subscription login of the second agent program to move (`agent-platform credentials list`); "
         "nothing was changed."
     ),
+    ("invalid_argument", "same_account"): (
+        "The organization already holds a subscription of this account (`subscription_id`), and two logins of one "
+        "account share one quota, so nothing was moved. Keep one of them: remove the organization's with "
+        "`agent-platform subscriptions remove --id <subscription_id>` and move yours again, or keep yours as it is."
+    ),
+    ("invalid_argument", "same_account_login"): (
+        "The organization already holds a login of this account (`subscription_id`), and two logins of one account "
+        "share one quota, so this login was taken back: its new record was removed, or one that existed was logged out "
+        "and kept its name and note. The other one is unchanged. Sign in with another account, and end this login at "
+        "`revoke_at` if you no longer need it."
+    ),
+    ("invalid_argument", "program_org"): (
+        "A new subscription of the second agent program beside your own one belongs to an organization: name it with "
+        "`--for-org <org_id>` (you are an admin of it). Your own one is logged in with `agent-platform program login`."
+    ),
+    ("invalid_argument", "program_options"): (
+        "The second agent program signs in with its own code in the browser, so the options of the first program's "
+        "login do not go with it (`--automatic`, `--email`, `--vnc`, `--org`, a mailbox, a registration): leave them "
+        "out. `--name`, `--note`, `--device` and `--wait` do."
+    ),
+    ("invalid_argument", "first_program_only"): (
+        "Only a subscription of the first agent program has a use and an own mailbox; this one is of the second "
+        "program and serves its organization. `rename`, `note`, `login`, `logout` and `remove` take it by its ID."
+    ),
+    ("hub_refused", "first_program_full"): (
+        "The new owner already holds the most further subscriptions of the first agent program; nothing was stored. "
+        "Remove one (`agent-platform subscriptions remove --id <subscription_id>`), then run the command again."
+    ),
+    ("hub_refused", "second_program_full"): (
+        "The organization already holds the most further subscriptions of the second agent program; nothing was "
+        "stored. Remove one (`agent-platform subscriptions org --org <org_id>` lists them, `agent-platform "
+        "subscriptions remove --id <subscription_id>`), then run the command again."
+    ),
+    ("hub_refused", "program_exists"): (
+        "The new owner already holds a subscription login of the second agent program, so nothing was moved. A person "
+        "holds one: to take one back, first move or delete your own (`agent-platform credentials list`). An "
+        "organization holds several only on a hub with `org_program_subscriptions` on, which the platform switches per "
+        "environment."
+    ),
+    ("hub_refused", "not_moved_by_you"): (
+        "The hub moves a subscription of an organization back only to the person whose move brought it there, so "
+        "nothing was moved: that person runs `agent-platform subscriptions transfer --org <org_id> --back --id <id>`. "
+        "`agent-platform subscriptions org --org <org_id>` lists what the organization holds."
+    ),
+    ("hub_refused", "program_further_off"): (
+        "The hub does not take a login for this subscription: it was removed, or a further subscription of the second "
+        "agent program is not possible here yet (`org_program_subscriptions` is off, which the platform switches per "
+        "environment). Nothing was sent; `agent-platform subscriptions org --org <org_id>` lists the ones there are."
+    ),
+    ("hub_refused", "program_device_outdated"): (
+        "The device's runner keeps only one subscription of the second agent program per organization, so nothing was "
+        "sent to it: name an updated device with `--device <device_id>` (`agent-platform device list`), or run the "
+        "command again once the device is updated."
+    ),
     ("invalid_argument", "provider_sign_in"): (
         "This mailbox signs in at its provider (no IMAP password), and the check signs in with a password: a "
         "session's `mail.find` checks it. Sign in again with `agent-platform mailbox signin --id <mailbox_id>` when it "
@@ -413,6 +467,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`--tz` names no time zone the query language takes: give `UTC` or the name of a region's zone as the zone "
         "database lists it today, such as `--tz Europe/Zurich` or `--tz Asia/Kolkata` - not an old name "
         "(`Asia/Calcutta`), an abbreviation (`CET`) or `localtime`."
+    ),
+    ("hub_refused", "course_changing"): (
+        "The subscriptions of the course changed between its pages several times in a row (a subscription was added, "
+        "removed or changed its use), so the hub started the course again each time; nothing is printed as complete. "
+        "Run `agent-platform subscriptions history` again shortly."
     ),
     ("hub_refused", "tz_invalid"): (
         "The hub does not list the time zone of this search, although this machine does: it is an old name of a zone "
@@ -599,6 +658,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "the organization's credential key without sealing that login again, so nobody could open it any more; nothing "
         "was stored. An admin who stays rotates the key first with `agent-platform subscriptions org-rotate --org "
         "<org_id>`, which seals the KAS login again under that admin's name; then run the command again."
+    ),
+    ("hub_refused", "rotation_too_large"): (
+        "The records of the organization hold more than 4 MiB together, the most one rotation of its credential key "
+        "takes; nothing was changed, and the key is still the one of before. Remove subscriptions or company GitHub "
+        "accounts the organization no longer needs, or shorten long notes of its subscriptions, then run "
+        "`agent-platform subscriptions org-rotate --org <org_id>` again."
     ),
     ("hub_refused", "kas_unverifiable"): (
         "Your own KAS login does not open on this computer (another agent of yours wrote it, or your credential key "

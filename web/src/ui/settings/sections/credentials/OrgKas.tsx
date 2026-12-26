@@ -1,5 +1,6 @@
 // The organization's KAS login of the mail provider in the section "Credentials" (ADR-418 and ADR-1892 as amended on
-// 2026-12-23, behind the hub's switch `org_kas`; `core/credentials/orgkas.ts`). For every organization the user is an
+// 2026-12-23, on while the hub has both `org_kas` and `org_subscriptions` on, `orgKasOn`;
+// `core/credentials/orgkas.ts`). For every organization the user is an
 // active admin of (`kasAdminOrgs`) one card: whether a login is stored (its login name and the time of its last change,
 // never the password), "Store" or "Replace" (a form of login and password), "Show password" and "Delete" with a
 // confirmation. Nobody but an active admin sees anything of it, and with the switch off nothing is shown. A key this
@@ -41,17 +42,14 @@ import { FullListPage } from '../../../calm/FullListPage';
 import { COPIED_MS } from '../../../calm/NameWithId';
 import { Overview, OverviewList } from '../../../calm/Overview';
 import { TimeSentence } from '../../../calm/TimeSentence';
-import { orgEntry } from '../../../../core/store/slices/orgs';
-import { PROFILE_KINDS, selectDirectory } from '../../../../core/tasks/directory';
-import { pullOnce } from '../../../../core/tasks/pull';
 import { CLOCK_MS } from '../../../calm/TimeLabel';
 import { useNow } from '../../../countdown/useNow';
 import { useFreshReload } from '../../../hooks/useFreshReload';
+import { useOrgLabel, useOrgNames } from '../../../subscriptions/orgNames';
 import { REFRESH_MS as SUBSCRIPTIONS_REFRESH_MS } from '../../../subscriptions/useSubscriptions';
 import { Picker } from '../../../lists/Picker';
 import { useReveal } from '../../../hooks/useReveal';
 import { useStore } from '../../../hooks/useStore';
-import { useDirectory } from '../../../screens/tasks/hooks';
 import { useI18n } from '../../../i18n';
 import { Dialog } from '../../../screens/members/Dialog';
 import { DialogActions } from '../../../responsive/Sheet';
@@ -596,24 +594,6 @@ interface OrgRow extends OrgItem {
   readonly alone: boolean;
 }
 
-/** Each of `orgs` with its name as the store's directories hold it (`selectDirectory`, '' while it is not known), in
- *  their order, as a stable value - for every one of them, not only the rows shown: the profiles of all of them are
- *  pulled once, as the task dashboard names all organizations (`useDirectories`), so a search reaches every one. */
-function useOrgNames(orgs: readonly string[]): readonly (readonly [string, string])[] {
-  const { app } = useAppEnv();
-  const key = orgs.join(',');
-  useEffect(() => {
-    for (const org of key === '' ? [] : key.split(',')) {
-      pullOnce(app.tasks, org, org, { kinds: PROFILE_KINDS }).catch(() => 0);
-    }
-  }, [app, key]);
-  const joined = useStore(
-    (state) => JSON.stringify(orgs.map((org) => [org, selectDirectory(org)(state).orgName ?? ''])),
-    app.store,
-  );
-  return useMemo(() => JSON.parse(joined) as [string, string][], [joined]);
-}
-
 const orgKey = (item: OrgItem): string => item.org;
 /** The text a search of the organizations matches: the organization's name, and "private" for the user's own. */
 const orgText = (item: OrgItem): string => (item.own ? `${item.name} ${item.privateWord}` : item.name);
@@ -737,16 +717,6 @@ export function OrgKasAllPage() {
       testId="orgkas.all"
     />
   );
-}
-
-/** The name of an organization from its verified log, marked when it is the user's private one. */
-function useOrgLabel(org: string, own: boolean): string {
-  const { app } = useAppEnv();
-  const { t } = useI18n();
-  const verified = useStore((state) => orgEntry(state.orgs, org).log !== null, app.store);
-  // never an ID as visible text (ADR-796 C9): an organization without a verified name yet is named by its kind
-  const name = useDirectory(org, verified).orgName ?? t('orgs.unnamed');
-  return own ? `${name} (${t('orgs.private')})` : name;
 }
 
 /** An organization of the choice of the move: one radio of the shared `Picker`. */

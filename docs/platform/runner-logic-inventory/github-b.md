@@ -324,6 +324,7 @@
 - kind: retry-policy, threshold
 - decides: that an open pull request whose `mergeable` is null is read again after 1 s and 2 s, then null is passed on.
 - since ADR-2032: `github.get_pull_request` reads once and passes a null `mergeable` on; only the conflict watch reads again.
+- since ADR-2032 (#2326): a read of the title and text (`text`) is also left to REST when GitHub had not settled `mergeable`, the answer lacks the title, the text or the changed file count (`pullbatch.textual`), or the author's kind is neither `User` nor `Bot` (`pullbatch.AUTHORS`).
 - inputs: GitHub's answer.
 - hub knows today: nothing.
 - two devices differ: negligible (three counted requests instead of one).
@@ -359,11 +360,11 @@
 - risk: low
 
 ### GB-26  Widening an App token by `workflows: write`
-- where: `src/agent_runner/github/push.py` `check`, `_workflows`, `workflows_between`, `app_widens`, `app_widens_new_ref`, `execute` (56-111, 256-262)
-- names: `agent_runner.github.push:workflows_between`, `agent_runner.github.push:_workflows`, `agent_runner.github.push:app_widens`, `agent_runner.github.push:app_widens_new_ref`, `agent_runner.github.push:execute`, `agent_runner.github.push:MAX_COMPARE_FILES`
+- where: `src/agent_runner/github/push.py` `check`, `_workflows`, `workflows_between`, `_beyond_default`, `_workflow_files`, `app_widens`, `app_widens_new_ref`, `execute` (61-179, 355-361)
+- names: `agent_runner.github.push:workflows_between`, `agent_runner.github.push:_workflows`, `agent_runner.github.push:app_widens`, `agent_runner.github.push:app_widens_new_ref`, `agent_runner.github.push:execute`, `agent_runner.github.push:MAX_COMPARE_FILES`, `agent_runner.github.push:_beyond_default`, `agent_runner.github.push:_workflow_files`, `agent_runner.github.push:MAX_DIRECTORY_FILES`
 - kind: choose, fallback, threshold
-- decides: whether a ref move by a company App asks for `workflows: write`; no base, an unanswerable compare or 300 listed files count as "yes".
-- inputs: GitHub's compare of base and target.
+- decides: whether a ref move by a company App asks for `workflows: write` (a changed workflow, or one that differs from the default branch's); no base, an unanswerable compare or 300 listed files count as "yes".
+- inputs: GitHub's compare of base and target, and its lists of `.github/workflows` at the target and at the default branch.
 - hub knows today: nothing.
 - two devices differ: versions grant a wider token for the same push (rights difference), or a push fails for a missing permission on one version.
 - verdict: moves

@@ -31,7 +31,7 @@ Every HTTP request to GitHub leaves through one of these functions.
 | E2 | `src/agent_hub/dfx_app/provider.py` | `DfxAppProvider._exchange` (via `_send`) | Every request of the one DFX Agent App, also all `ScopedClient` REST and GraphQL calls |
 | E3 | `src/agent_hub/github_access.py` | `_AppHttp._mint`, `InstalledRepositories.__call__` | Token exchange and `GET /installation/repositories` of the reader App's installation |
 | E4 | `src/agent_hub/merging/github_writer.py` | `AppWriter._call` | The merge executor's REST and GraphQL calls with a token from E2 or E3 |
-| E5 | `src/agent_hub/release/facts.py` | `Reader.read_one` | `POST /graphql` for the release facts with a token from E2 |
+| E5 | `src/agent_hub/release/facts.py` | `Reader._post` | `POST /graphql` for the release facts (`read_one`) and the head of the canary branch (`read_head`) with a token from E2 |
 | E6 | `src/agent_hub/prflow/live.py` | `GitHubWriter._call` (an injected `Call`) | The live writes of the pull request orchestration; no HTTP function is bound to it |
 | E7 | `src/agent_core/github.py` | `RealGitHub.login_for_code`, `search_open_prs`, `_send_with_deadline` | The legacy hub's OAuth exchange, user lookup, search and issue calls with a person's token |
 | E8 | `src/agent_platform/githubapp.py` | `_get` | The command line tool's App JWT reads when a person connects a GitHub App |
@@ -99,11 +99,17 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
 - Amended on 2026-12-24: #2549 adds one caller to E2, the job `records.outside_light` (`agent_hub.records.outside_light.Dispatches`, role `coordinator`, operation `actions.dispatch`), only while the switch `pull_records_outside_hub` acts; it sends H-77 for a pull request outside the core list.
   With the role `coordinator` and the existing operation `actions.dispatch` it sends H-77, `POST /repos/{o}/{r}/actions/workflows/{file}/dispatches`, once per light workflow of a marked intent `ci_dispatch` or `ci_recover`, and nothing else (`Dispatcher._call`); it reads nothing at GitHub.
   Each marked intent is sent at most once (`prflow.live` leaves it out), at most `LIMIT` 100 per page and `PAGES` 10 pages per pass every 30 s; no new exit.
+- Amended on 2026-12-24: #2490 adds one caller to the reader client (E1 and E2), the job `release.overview` (`agent_hub.release.overview.run_pass` → `read_one`), only while the switch `merge_requests` is on.
+  For an open release pull request of DFXswiss/agent it asks GraphQL once per pair of its head and the head of `main`: one query per 100 commits `main` does not have (`PAGES` 40 at most) and one for the names of the migrations and the feature switches at both commits.
+  The client's rate guard is asked before each read, every answer carries `rateLimit`, and a failed read is asked again after `RETRY` 60 seconds at the earliest.
+  While such a pull request is open, every pass (30 seconds) also reads over REST which checks GitHub requires on `main` (`agent_hub.release.rules.run_pass`): `GET /repos/{o}/{r}/rules/branches/main` (one page as a rule, `RULE_PAGES` 10 at most) and `GET /repos/{o}/{r}/branches/main`, both conditional on their ETag, so an unchanged answer costs no quota.
+  It writes nothing at GitHub; no new exit.
 - Amended on 2026-12-23 (#2187): package S1c adds to the same job `deliveryledger.compare`, with no new exit:
   - E2, the App's JWT: `DfxAppProvider.hook_redeliver` (`POST /app/hook/deliveries/{id}/attempts`) and `DfxAppProvider.hook_address` (`GET /app/hook/config`, at most once an hour per hook), sent like `hook_page` as requests of the ledger.
   - E3, the reader App's JWT: `AppHookDeliveries.redeliver` and `AppHookDeliveries.address`, the same two endpoints.
 - **E4:** job `merging.execute` → `executor.run_pass` → `_run` → `_look`, `_retried`, `_record`, `_out_of_queue` → `merged_at`, `queued`, `dequeue`, `merge`.
-- **E5:** job `release.facts` → `collect` → `read_facts`.
+- **E5:** job `release.facts` → `collect` → `read_facts` → `read_one`, and → `canary.read_heads` → `read_head`.
+  `read_head` is one GraphQL read of `ref(refs/heads/release-canary){oid signature parents}` per organization with a waiting canary task and pass of 30 s, at most 20 per pass (ADR-1821 section 13); while no canary waits it reads nothing.
 - **E6:** job `prflow.live` → `sweep` → `run_pass` → `_carried_out` → `OrgWriters.write`.
   Since WP-29b (#1939) also job `prflow.ready` (`INTERVAL_SECONDS` 10 s) → `sweep` → `run_pass` → `_held_write` → `OrgWriters.writer_of(org)` → `GitHubWriter._lifecycle` for the intents of the mode `hub` (`ready` and its `draft_hold` compensation), with the node ID the central reader keeps (`hub.core_pull.node_id`), so no H-72 read.
   Amended on 2026-12-24 (#2531): behind the switch `pull_records_outside_hub` the hub's start registers the Ready-only writer `prflow.ready_writer` for the organization of its installation (role `coordinator`, operation `pull.lifecycle`, over E2), so `prflow.ready` reaches H-73.
@@ -195,7 +201,7 @@ One row per distinct call site: one endpoint in one function.
 | H-58 | src/agent_hub/coordinator/carry.py | `diff` | REST | `GET …/compare/{base}...{sha}` without ETag | Same as H-57 | Per head of a judged run | Reader, core bucket, always counted (note 1) | Merge base and patch-id for the carry | Per head |
 | H-59 | src/agent_hub/coordinator/carry.py | `review2_counts` | REST | `GET …/issues/comments/{id}` | Same as H-57 | Once per carried Review 2 candidate | Reader, core bucket, 304 free (note 1) | Whether the older Review 2 comment counts | Per comment |
 | H-60 | src/agent_hub/coordinator/scope.py | `judge` | REST | `GET …/compare/` × 3 (interdiff, own, reviewed) without ETag | In the `pulls.read` pass, `scope.judge_due` | 3 per task; ≤ 5 tasks per 30 s | Reader, core bucket, always counted (note 1) | Scope of a later Review 1 in the driver state | Per head |
-| H-61 | src/agent_hub/release/facts.py | `read_one` | GraphQL | `pullRequest{state … potentialMergeCommit{oid tree parents}}`, `ref(main){oid}` | Timer `release.facts` `INTERVAL_SECONDS` 30 | Once per open release pull per 30 s, ≤ `PULLS_PER_PASS` 20 | DFX Agent App token `merge.read`; no guard, no `rateLimit` field | `hub.release_fact` | ≤ `MAX_AGE` 180 s, release approval |
+| H-61 | src/agent_hub/release/facts.py | `read_one` | GraphQL | `pullRequest{state … potentialMergeCommit{…} latestOpinionatedReviews}`, `ref(main){oid}` | Timer `release.facts` `INTERVAL_SECONDS` 30 | Once per open release pull per 30 s, ≤ `PULLS_PER_PASS` 20 | DFX Agent App token `merge.read`; no guard | `hub.release_fact` | ≤ `MAX_AGE` 180 s, release approval and its GitHub approval |
 | H-62 | src/agent_hub/merging/github_writer.py | `merged_at` | REST | `GET /repos/{o}/{r}/pulls/{n}` | `merging.execute` 10 s: look, retry, after refusal, after dequeue | Once per look of an enqueued request per `RECHECK_SECONDS` 60 | Writer identity, read scope; no guard (note 10) | Whether the pinned head is merged, and its commit | Seconds; prevents a second merge |
 | H-63 | src/agent_hub/merging/github_writer.py | `_pull` | GraphQL | `pullRequest{id mergeQueueEntry{id}}` | `queued`, `dequeue`, `_enqueue`, `_send` | Once per look per 60 s; 1 to 2 around each queue mutation | Writer identity, read or write scope; no guard (note 10) | Merge queue membership | Seconds |
 | H-64 | src/agent_hub/merging/github_writer.py | `_merge` | REST | `PUT /repos/{o}/{r}/pulls/{n}/merge` | `merging.execute`, a claimed merge request | Once per attempt, ≤ `MAX_ATTEMPTS` 3 | WRITE; writer identity, operation `merge` (note 10) | The merge; state of `hub.merge_request` | Not replaceable |
@@ -228,6 +234,8 @@ One row per distinct call site: one endpoint in one function.
 | H-95 | src/agent_platform/githubapp.py | `_installations` | REST | `GET /app/installations/{id}` or `GET /app/installations?per_page=100` | Same command | Once per named installation, else one list page | App JWT of the company App | Installations stored with the record | Immediate |
 | H-96 | src/agent_platform/prwho.py | `github_author` | REST | `GET /repos/{o}/{r}/pulls/{n}` | Person: command `pr who`, only when no platform session made the pull | Once per command | No credential, limit per address | Author login in the answer | Immediate |
 | H-97 | src/agent_hub/records/outside_read.py | `_read` | GraphQL | `outside_read.QUERY` (note 15) | `pulls.read` pass, switch `pull_records_outside_hub` | ≤ 5 rows per pass, ≤ 360 per hour (note 15) | Reader guard, GraphQL points (note 1) | The row's read in `hub.pull_record_pull` | 60 s busy, 30 min quiet |
+| H-98 | src/agent_hub/automerge/release_hold.py | `_blocked` | REST | `GET …/rules/branches/main?per_page=100&page=` | Facts build of the release pull request into `main` of DFXswiss/agent while GitHub answers `blocked` (#2486) | Once per such build × pages ≤ `RULE_PAGES` 10 | Reader, core bucket, 304 free (note 1) | Fact `review_hold`: whether the missing review alone holds the merge | Minutes |
+| H-99 | src/agent_hub/automerge/release_hold.py | `_blocked` | REST | `GET …/pulls/{n}/reviews?per_page=100&page=` | The same build, only once its approvals reach what the rules require (#2486) | Once per such build × pages ≤ 10 | Reader, core bucket, 304 free (note 1) | Fact `review_hold`: whether the newest approval is younger than `SETTLE_SECONDS` 120 s | Seconds after a review |
 
 Notes:
 
@@ -287,7 +295,7 @@ Notes:
     A row whose build of its head waits for the merge without a hold counts busy (#2598), so a retarget is read within a minute; it adds no request beyond the 360 an hour.
 16. The builds outside the core list (#2558): the reader's pass builds the facts of at most `outside_merge.PER_PASS` 1 pull request outside the core list, and at most `outside_merge.HOUR_MAX` 30 in any hour of the hub process.
     Only a row whose last read of H-97 names it open, no draft, green and mergeable, with a clean Review 1 and Review 2 record of its head, is built, again only once the row changed or its build is older than `hubfacts.MAX_AGE_S` 600 s.
-    A row never built goes first, then the oldest build; a build held for good (its head asked already, `held:release_base`, `held:person`) is built again only once the row changed, and a row out of scope spends no build (#2598).
+    A row never built goes first, then the oldest build; a build held for good (its head asked already, `held:release_base`, `held:person`, and since #2687 `held:stage`) is built again only once the row changed, and a row out of scope spends no build (#2598).
     Each build is the requests of H-14 to H-56 of one build of a core pull request, mostly conditional, so they add at most 30 builds an hour to B.
     `tests/platform/hub/contexts/test_merge_outside_hub.py` holds the hour's bound.
 
@@ -315,7 +323,7 @@ Notes:
 | `FILE_PAGES`, `CHECK_PAGES`, `WORKFLOW_PAGES`, `PAGE` | `automerge/hubfacts.py` | 30, 10, 10, 100 | Page bounds of H-16, H-22, H-24 |
 | `COMMENT_PAGES`, `FILE_PAGES` | `automerge/rules/guard.py` | 20, 30 | H-32 to H-34 |
 | `STATUS_PAGES`, `APPROVAL_PAGES` | `automerge/rules/policy.py` | 100, 10 | H-21, H-20 |
-| `RULE_PAGES` | `mergepolicy/inputs.py` | 10 | H-55 |
+| `RULE_PAGES` | `mergepolicy/inputs.py` | 10 | H-55, H-98 |
 | `READS`, `WORKFLOW_PAGES` | `coordinator/checks.py` | 10, 10 | H-25, H-26 |
 | `PASS_SECONDS`, `PER_PASS` | `coordinator/carry.py` | 30.0 s, 5 | H-57 to H-60 |
 | `PASS_SECONDS`, `TAKE`, `RECHECK`, `HORIZON` | `glance/check.py` | 150 s, 5, 30 min, 90 days | H-12 |
@@ -615,6 +623,8 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-95 | `b` | `installation`, `installation_target` | The read; not planned: a person's command | - |
 | H-96 | `a` | `pull_request` `opened` (the author) | The read; not planned: a person's command | - |
 | H-97 | `b` | `pull_request`, `check_suite`, `status`, `push` to the default branch | The read on its interval until the mirror serves those facts | S6 |
+| H-98 | `c-event` | `repository_ruleset`, `branch_protection_rule`, `branch_protection_configuration` | The kept read of H-53 | S6 |
+| H-99 | `a` | `pull_request_review` | The kept reviews of H-43 | S8 |
 
 Notes to the verdicts:
 

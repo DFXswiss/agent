@@ -28,6 +28,10 @@ the base's `review2_model` instead (`agent_hub.operations.register`). The reason
   judge the request; and a refused reviewer's next attempt that no device of the program takes now
   (`agent_hub.sessions.child_retry.start`) runs on the base's model as well.
 
+The next attempt of a reviewer a device refused for lack of capacity is judged again by the same access rule before a
+device is sought (`agent_hub.sessions.child_retry.usable`): with no usable access it falls back with `quota` or
+`credential`, as a request at that moment would.
+
 A fallback counts: every gate that judges the model of a Review 2 - the merge executor's and auto-merge's facts
 (`agent_hub.automerge.hubfacts`), the Ready rule, the hub's pull request rows (`agent_hub.pulls.store`), the
 coordinator, the guard of open pull requests and the merge obligations - accepts a Review 2 of the base's
@@ -235,11 +239,10 @@ def models_of_pulls(connection: Connection, pulls: Iterable[tuple[UUID, int]]) -
     wanted = sorted({(UUID(str(repo)), int(number)) for repo, number in pulls})
     if not wanted:
         return {}
-    rows = connection.execute(
-        FALLBACK_OF_PULLS, ([repo for repo, _ in wanted], [number for _, number in wanted])
-    ).fetchall()
+    # sent before the live read and taken after it: in a pipeline both cost one wait (ADR-1191)
+    sent = connection.execute(FALLBACK_OF_PULLS, ([repo for repo, _ in wanted], [number for _, number in wanted]))
     found = unstartable_pulls(connection, wanted)
-    found.update({(UUID(str(row[0])), int(row[1])): str(row[2]) for row in rows})
+    found.update({(UUID(str(row[0])), int(row[1])): str(row[2]) for row in sent.fetchall()})
     return found
 
 

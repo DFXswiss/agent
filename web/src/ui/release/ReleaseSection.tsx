@@ -15,19 +15,32 @@
 // - One button: the gesture of one registered approval key that has not approved this request, over
 //   exactly the shown text; the signature goes to the device's mailbox and to the hub, which verifies it again. The
 //   valid approval is the merge order: the card then says that the hub merges now, with the
-//   merge request's state. There is no second round for a request, the page never signs by itself, and a sign-in is
-//   never an approval. A key is "registered", never "ready", since nobody here confirms that it is allowlisted; a key
-//   the hub refused as not allowlisted gives way to the person's next registered key.
+//   merge request's state. There is no second round for a request, with one exception (section 7): when its merge
+//   request was refused for want of the GitHub approval or because the head did not pass the merge assessment, the
+//   person fixes the named cause and approves the same request again with one gesture ("Approve again") while it is
+//   valid, under the same locks and with its own exception. The page never signs by itself, and a sign-in is never an
+//   approval. Before the click the section shows what the release brings, and a locked button names the one reason that
+//   holds it (`ReleaseOverview.tsx`, `core/release/overview.ts`, ADR-1821 section 12); the missing GitHub approval locks
+//   nothing, since the approval gives it. A key is "registered", never "ready", since nobody here confirms that it is
+//   allowlisted; a key the hub refused as not allowlisted gives way to the person's next registered key.
+// - An ordered request stays approved, whatever its key's state or the count is later: its sentence follows the merge
+//   request (merging, merged, ended without a merge), or says that the hub will not merge with an approval that counts
+//   no more.
+// - Once the hub stored the person's approval, the page creates the canary task of the release (`CanaryStep.tsx`,
+//   section 13), a step of its own that never touches the approval; before the approval it warns when the person has
+//   no model access the canary could run on.
 // - Once a request is ordered, the steps of its rollout as the target reports them (`RolloutSteps`, section 11).
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CeremonyCancelled } from '../../core/account/ceremony';
 import { listTargets } from '../../core/deploy/targets';
 import { mergeErrorReason } from '../../core/merges/api';
-import { reasonKey } from '../../core/merges/model';
+import { isLive, reasonKey, reasonValues } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
 import { type ApprovalKey, loadApprovalKeys, releaseKeyCount, REQUIRED_KEYS } from '../../core/release/approvalKeys';
 import {
+  againKey,
   type ApprovalRequest,
+  type CanaryFacts,
   counted,
   findProposal,
   isReleasePull,
@@ -35,6 +48,7 @@ import {
   loadReleasePull,
   type Proposal,
   releaseTarget,
+  renewable,
   send,
   type SendFailed,
   sign,
@@ -42,6 +56,16 @@ import {
   UNDELIVERED,
   unusedKeys,
 } from '../../core/release/releaseApproval';
+import {
+  CHECK_LOCKS,
+  covers,
+  type ExceptedCheck,
+  type Exception,
+  EXCEPTION_REASONS,
+  lockOf,
+  openChecks,
+} from '../../core/release/overview';
+import { type GithubApproval, sealReview } from '../../core/release/releaseReview';
 import { HubError } from '../../core/net/signedFetch';
 import { RELEASE_REPOSITORY } from '../../core/release/releaseText';
 import type { DeepLinkHit } from '../../core/pulls/deeplink';
@@ -59,7 +83,15 @@ import { PersonName } from '../merges/parts';
 import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
 import { useAppEnv } from '../shell/context';
 import { ApprovalKeys, QUIET } from './ApprovalKeys';
+import { CanaryStep, useCanary } from './CanaryStep';
 import { useReleaseGrant } from './ReleaseCard';
+import {
+  LockedApproval,
+  type OverviewState,
+  ReleaseOverview,
+  RequiredChecks,
+  useReleaseOverview,
+} from './ReleaseOverview';
 import { RolloutSteps } from './RolloutSteps';
 import '../../core/i18n/lazy/merge';
 import '../../core/i18n/lazy/release';
@@ -93,9 +125,53 @@ const REASONS = [
   // a reason of the hub's answer, not a refusal: a stored approval whose key was retired no longer counts
   'key_retired',
 ];
+/** The reasons with a sentence of their own under `release.lock.*`: what locks the approval before the click, and the
+ *  hub's refusals with the same reasons (ADR-1821 section 12). */
+const LOCKS: readonly string[] = [
+  'overview_unread',
+  'overview_missing',
+  'checks_unread',
+  ...CHECK_LOCKS,
+  'checks_unclear',
+  'exception_mismatch',
+  ...EXCEPTION_REASONS,
+  'draft',
+  'not_mergeable',
+  'github_unclear',
+  'github_behind',
+  'github_blocked',
+  'changes_requested',
+  'migrations',
+  'release_reviews',
+  'release_head',
+  'fork',
+  'merge_method',
+  'release_blocked',
+  // the workgroup's own merge constraints, as the hub's merge executor judges them
+  'merge_criteria',
+  'branch_protected',
+  'merge_verdicts_unread',
+  'separate_duties_unread',
+  'facts_unread',
+  'checks_not_green',
+];
+/** The reasons why a stored approval no longer counts: the hub refuses the merge request of an ordered release then. */
+const LAPSED: readonly string[] = ['key_not_allowlisted', 'key_retired'];
+/** Those whose refusal says that a signed approval is kept, which a lock before the click has not: other words. */
+const LOCK_FIRST = ['facts_missing', 'frozen'];
 /** The hub's refusals that clear up by themselves (its trust readable again, its facts read, merges unfrozen, the
  *  entry in the mailbox): the signed approval is kept and sent again with the same bytes, never signed anew. */
-const PASSING: readonly string[] = ['trust_unavailable', 'facts_missing', 'frozen', UNDELIVERED];
+const PASSING: readonly string[] = [
+  'trust_unavailable',
+  'facts_missing',
+  'facts_unread',
+  'frozen',
+  'overview_missing',
+  'checks_unread',
+  'checks_running',
+  'github_rules_unread',
+  UNDELIVERED,
+];
 
 /** The release action once per workgroup that links the pull request (module comment). */
 export function ReleaseSections({ pull, hits }: { readonly pull: PullRef; readonly hits: readonly DeepLinkHit[] }) {
@@ -198,6 +274,8 @@ type View =
       readonly rpId: string;
       readonly proposal: Proposal;
       readonly approval: ApprovalRequest | null;
+      /** What the hub says of the canary tasks; null from an older hub. */
+      readonly canary: CanaryFacts | null;
     };
 
 /** Whether a failed send may have reached the hub (a lost or malformed answer, an outage): then the hub's own state
@@ -206,8 +284,37 @@ const unclear = (cause: unknown): boolean =>
   !(cause instanceof HubError) || cause.status >= 500 || cause.code === 'unavailable';
 
 type Notice =
-  | { readonly kind: 'done' | 'cancelled' | 'unclear' }
+  | { readonly kind: 'done' | 'unsealed' | 'cancelled' | 'unclear' }
   | { readonly kind: 'error'; readonly code: string; readonly reason: string | null };
+
+/** What decides the click of a shown request: `state` and `count` are the hub's as it answered them (a request it voided
+ *  counts 0, ADR-1821 section 6), and `lock` the one reason that locks an open one, or one that may be approved again
+ *  (`renews`, section 7), the same way (`lockOf`): what the page sees itself
+ *  - a closed pull request, a request past its not-after, another head -, then the hub's own; it never relabels the
+ *  hub's state or count. */
+function gateOf(
+  { proposal, approval }: Extract<View, { kind: 'ready' }>,
+  overview: OverviewState['overview'],
+  exception: Exception | null,
+  open: boolean,
+) {
+  const { head, base } = proposal.request;
+  const state = approval?.state ?? 'open';
+  const count = approval?.count ?? 0;
+  const renews = renewable(approval);
+  const asks = state === 'open' || renews;
+  const lock = !asks ? null : lockOf({ open, expired: proposal.expired, head, base, overview, exception });
+  // open with enough counting approvals but no merge order (a withdrawn key allowlisted again): the hub orders only
+  // with a new approval, so nothing more is asked of anyone here - only a fresh proposal of the device can be released
+  const stalled = state === 'open' && count >= REQUIRED_KEYS;
+  const wanted = asks && !stalled;
+  // the box only for a person who may tick it, while nothing but the open checks holds the release (or it is ticked)
+  const exceptable = wanted && overview?.exception?.reason === null && (lock === null || CHECK_LOCKS.includes(lock));
+  return { state, count, lock, stalled, wanted, renews, exceptable };
+}
+
+/** The views that say in words what is missing before anything can be approved. */
+const LOCKED_VIEWS: readonly string[] = ['keys', 'no_target', 'none', 'refused'];
 
 function Flow({
   org,
@@ -227,14 +334,30 @@ function Flow({
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const state = useReleaseOverview(wg, number);
+  const { reload } = state;
+  const [exception, setException] = useState<Exception | null>(null);
   const reread = useCallback(() => {
     setView({ kind: 'loading' });
     setAttempt((value) => value + 1);
-  }, []);
+    reload();
+  }, [reload]);
   // reads again with the page as it stands: the key area keeps its own notice
   const refresh = useCallback(() => setAttempt((value) => value + 1), []);
+  // how many approvals this page saw stored: a read that began before the last one knows nothing of it
+  const stored = useRef(0);
+  const show = useCallback((next: View) => {
+    stored.current += 1;
+    setView(next);
+  }, []);
   useEffect(() => {
     let live = true;
+    const before = stored.current;
+    const settle = (next: View) => {
+      if (!live) return;
+      if (before === stored.current) setView(next);
+      else refresh();
+    };
     const read = async (): Promise<View> => {
       const request = (method: string, target: string, options?: { body: unknown }) =>
         app.tasks.client.request(method, target, options);
@@ -246,18 +369,15 @@ function Flow({
       if (finding.kind === 'none') return { kind: 'none', cut: finding.cut };
       if (finding.kind === 'refused') return { kind: 'refused', reason: finding.reason };
       const { proposal } = finding;
-      const approvals = await listApprovals(app.tasks, wg, number);
-      const approval = approvals.find((item) => item.requestId === proposal.request.requestId) ?? null;
-      return { kind: 'ready', keys: keys.keys, rpId: keys.rpId, proposal, approval };
+      const { requests, canary } = await listApprovals(app.tasks, wg, number);
+      const approval = requests.find((item) => item.requestId === proposal.request.requestId) ?? null;
+      return { kind: 'ready', keys: keys.keys, rpId: keys.rpId, proposal, approval, canary };
     };
-    read().then(
-      (next) => live && setView(next),
-      (caught: unknown) => live && setView({ kind: 'failed', code: requestErrorCode(caught) }),
-    );
+    read().then(settle, (caught: unknown) => settle({ kind: 'failed', code: requestErrorCode(caught) }));
     return () => {
       live = false;
     };
-  }, [app, org, wg, number, attempt]);
+  }, [app, org, wg, number, attempt, refresh]);
   // the key step reports its count after every read: a registered key opens the approval
   const keyCount = useCallback(
     (count: number) => {
@@ -274,13 +394,30 @@ function Flow({
   // the approval signed by the person's gesture and not yet taken by the hub: kept in memory, sent again unchanged
   const [kept, setKept] = useState<Signed | null>(null);
 
+  const { made, create } = useCanary(org, wg);
+  /** The approval is stored: the canary task follows by itself, unless the request has one or the hub takes none. */
+  const follow = (ready: Extract<View, { kind: 'ready' }>, canary = ready.canary) => {
+    const { requestId } = ready.proposal.request;
+    if (canary !== null && !canary.created.includes(requestId)) void create(requestId);
+  };
+
   /** Sends a kept approval; after an unclear answer the hub's own state decides what the page shows. */
   const deliver = async (ready: Extract<View, { kind: 'ready' }>, signed: Signed) => {
+    let sealed = true;
     try {
-      const approval = await send(app.tasks, signed);
+      const approval = await send(
+        app.tasks,
+        signed,
+        (made) => sealReview(app.tasks, made),
+        () => {
+          sealed = false;
+        },
+      );
       setKept(null);
-      setView({ ...ready, approval });
-      setNotice({ kind: 'done' });
+      show({ ...ready, approval });
+      // only the approval that orders the merge gives the GitHub approval: before it nothing is missing
+      setNotice({ kind: sealed || approval.state !== 'ordered' ? 'done' : 'unsealed' });
+      follow(ready);
     } catch (caught) {
       const failed = caught as SendFailed;
       const cause = failed.failure;
@@ -303,17 +440,24 @@ function Flow({
       setKept(failed.signed);
       setNotice({ kind: 'unclear' });
       try {
-        const approvals = await listApprovals(app.tasks, wg, number);
-        const approval = approvals.find((item) => item.requestId === ready.proposal.request.requestId) ?? null;
-        setView({ ...ready, approval });
+        const { requests, canary } = await listApprovals(app.tasks, wg, number);
+        const approval = requests.find((item) => item.requestId === ready.proposal.request.requestId) ?? null;
+        show({ ...ready, approval, canary });
         if (counted(failed.signed, approval)) {
           setKept(null);
           setNotice({ kind: 'done' });
+          follow(ready, canary);
         }
       } catch {
         // the hub's state is unknown as well: the kept approval waits for "Send again"
       }
     }
+  };
+
+  /** The open checks, all of them ticked by the person; nothing while nothing but a green head is approved. */
+  const excepted = (): { readonly exception?: readonly ExceptedCheck[] } => {
+    const { overview } = state;
+    return overview !== null && covers(exception, overview) ? { exception: openChecks(overview) } : {};
   };
 
   const give = async (ready: Extract<View, { kind: 'ready' }>, key: ApprovalKey) => {
@@ -326,6 +470,7 @@ function Flow({
         key,
         rpId: ready.rpId,
         origin,
+        ...excepted(),
       });
       await deliver(ready, signed);
     } catch (caught) {
@@ -339,12 +484,18 @@ function Flow({
   const resend = async (ready: Extract<View, { kind: 'ready' }>, signed: Signed) => {
     setBusy(true);
     setNotice(null);
-    await deliver(ready, signed);
+    // the exception is no part of the signed bytes: a box ticked since the first send goes along
+    await deliver(ready, { ...signed, ...excepted() });
     setBusy(false);
   };
 
+  const exceptable = view.kind === 'ready' && gateOf(view, state.overview, exception, open).exceptable;
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="release.approve.flow" data-view={view.kind}>
+      <ReleaseOverview
+        state={state}
+        confirm={exceptable ? { exception, disabled: busy, onTick: setException } : null}
+      />
       {view.kind === 'loading' && (
         <p role="status" className="m-0 text-sm text-gray-600" data-testid="release.approve.loading">
           {t('release.approve.loading')}
@@ -384,9 +535,22 @@ function Flow({
           org={org}
           open={open}
           view={view}
+          state={state}
+          exception={exception}
           busy={busy}
           passed={passed}
           kept={kept !== null && kept.proposal.request.requestId === view.proposal.request.requestId ? kept : null}
+          canary={
+            <CanaryStep
+              requestId={view.proposal.request.requestId}
+              facts={view.canary}
+              approval={view.approval}
+              wanted={gateOf(view, state.overview, exception, open).wanted}
+              expired={view.proposal.expired}
+              made={made}
+              onCreate={() => void create(view.proposal.request.requestId)}
+            />
+          }
           onApprove={(key) => void give(view, key)}
           onPassOver={(key) => {
             setNotice(null);
@@ -395,6 +559,7 @@ function Flow({
           onResend={(signed) => void resend(view, signed)}
         />
       )}
+      {LOCKED_VIEWS.includes(view.kind) && <LockedApproval code={view.kind} />}
       {notice !== null && <NoticeLine notice={notice} />}
       <RolloutSteps
         org={org}
@@ -422,8 +587,9 @@ function Flow({
 function ReasonWords({ code }: { readonly code: string }) {
   const { t } = useI18n();
   if (REASONS.includes(code)) return <>{t(`release.approve.reason.${code}`)}</>;
+  if (LOCKS.includes(code)) return <>{t(`release.lock.${code}`)}</>;
   const key = reasonKey(code);
-  return <>{key === 'merge.reason.other' ? t('release.approve.reason.other', { code }) : t(key)}</>;
+  return <>{key === 'merge.reason.other' ? t('release.approve.reason.other', { code }) : t(key, reasonValues(code))}</>;
 }
 
 function NoticeLine({ notice }: { readonly notice: Notice }) {
@@ -445,7 +611,9 @@ function NoticeLine({ notice }: { readonly notice: Notice }) {
     reason !== null
       ? REASONS.includes(reason)
         ? t(`release.approve.reason.${reason}`)
-        : t('release.approve.reason.other', { code: reason })
+        : LOCKS.includes(reason)
+          ? t(`release.lock.${reason}`)
+          : t('release.approve.reason.other', { code: reason })
       : error(code).title;
   return (
     <div
@@ -498,13 +666,63 @@ function ApprovalRow({ item }: RowProps<Given>) {
   );
 }
 
+/** The GitHub approval of the ordered release (ADR-1821 section 7): waiting, given with its time, or not given with
+ *  what the person does; without a request for one the person approves at GitHub. */
+function GithubLine({
+  found,
+  pull,
+  shown,
+  merged,
+}: {
+  readonly found: GithubApproval | null;
+  readonly pull: number;
+  /** The reason the card shows already: never the same sentence twice. */
+  readonly shown: string | null;
+  readonly merged: boolean;
+}) {
+  const { t } = useI18n();
+  const state = found?.state ?? 'none';
+  const byHand = !merged && (state === 'none' || state === 'refused');
+  return (
+    <div className="flex min-w-0 flex-col gap-1" data-testid="release.approve.github" data-state={state}>
+      <p className="m-0 flex flex-wrap gap-x-2 text-sm text-gray-800">
+        <span>{t(`release.approve.github.${state}`)}</span>
+        {state === 'given' && <TimeLabel at={Date.parse(found!.at!)} testId="release.approve.github.at" />}
+      </p>
+      {byHand && found !== null && found.reason !== shown && (
+        <p
+          className="m-0 text-sm text-amber-900"
+          data-testid="release.approve.github.reason"
+          data-reason={found.reason}
+        >
+          <ReasonWords code={found.reason!} />
+        </p>
+      )}
+      {byHand && (
+        <a
+          className={LINK}
+          href={`https://github.com/${RELEASE_REPOSITORY}/pull/${pull}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="release.approve.github.open"
+        >
+          {t('release.approve.github.open')}
+        </a>
+      )}
+    </div>
+  );
+}
+
 function Ready({
   org,
   open,
   view,
+  state: read,
+  exception,
   busy,
   passed,
   kept,
+  canary,
   onApprove,
   onPassOver,
   onResend,
@@ -512,9 +730,14 @@ function Ready({
   readonly org: string;
   readonly open: boolean;
   readonly view: Extract<View, { kind: 'ready' }>;
+  /** What the hub holds of the release (`ReleaseOverview.tsx`). */
+  readonly state: OverviewState;
+  readonly exception: Exception | null;
   readonly busy: boolean;
   readonly passed: readonly string[];
   readonly kept: Signed | null;
+  /** The canary task of the release, right above the approval's button (`CanaryStep`). */
+  readonly canary: ReactNode;
   readonly onApprove: (key: ApprovalKey) => void;
   readonly onPassOver: (key: ApprovalKey) => void;
   readonly onResend: (signed: Signed) => void;
@@ -522,24 +745,29 @@ function Ready({
   const { t } = useI18n();
   const { proposal, approval, keys } = view;
   const { request } = proposal;
-  // state, count and reason are the hub's as it answered them (a request it voided counts 0, ADR-1821 section 6)
-  const state = approval?.state ?? 'open';
-  const count = approval?.count ?? 0;
-  const reason = approval?.reason ?? null;
-  // what the page sees itself while the hub still says open - a closed pull request, a request past its not-after -
-  // withholds the approval with its reason; it never relabels the hub's state or count
-  const withheld = state !== 'open' ? null : !open ? 'not_open' : proposal.expired ? 'expired' : null;
-  // open with enough counting approvals but no merge order (a withdrawn key allowlisted again): the hub orders only with a
-  // new approval, so nothing more is asked of anyone here - only a fresh proposal of the device can be released
-  const stalled = state === 'open' && count >= REQUIRED_KEYS;
-  const offered = state === 'open' && withheld === null && !stalled;
+  const { overview } = read;
+  const { state, count, lock, stalled, wanted, renews } = gateOf(view, overview, exception, open);
+  const merge = approval?.mergeRequest ?? null;
+  const ended = state === 'ordered' && merge !== null && !isLive(merge);
+  // an ordered request was approved, whatever happened to its key since: its sentence follows the merge request, and
+  // once that ended only the merge request's own reason is shown, not that a key no longer counts. While it is live
+  // and the approval counts no more, the sentence says so: the hub refuses that merge, it never "merges now"
+  const named = approval?.reason ?? null;
+  const lapsed = state === 'ordered' && !ended && named !== null && LAPSED.includes(named);
+  const settled = renews ? 'refused' : merge?.state === 'merged' ? 'merged' : 'unmerged';
+  const told = lapsed ? 'lapsed' : ended ? settled : state;
+  const reason = ended && named !== merge.reason ? null : named;
+  const offered = state === 'open' && wanted && lock === null;
+  // the merge was refused for a cause a person can fix: the same request takes one more approval, with a key not passed
+  // over yet, else the one passed over longest ago
+  const byPassed = (list: readonly ApprovalKey[]) =>
+    [...list].sort((a, b) => passed.indexOf(a.credentialId) - passed.indexOf(b.credentialId));
+  const fresh = keys.filter((key) => !passed.includes(key.credentialId));
+  const again = renews && lock === null ? (againKey(fresh, approval!) ?? byPassed(keys)[0] ?? null) : null;
   // the key to approve with: one not passed over yet, else the one passed over longest ago (an operator may have
   // allowlisted a refused one since)
-  const usable = [...unusedKeys(keys, approval)].sort(
-    (a, b) => passed.indexOf(a.credentialId) - passed.indexOf(b.credentialId),
-  );
+  const usable = byPassed(unusedKeys(keys, approval));
   const next = usable[0];
-  const merge = approval?.mergeRequest ?? null;
   // the approvals the hub stored for this request (at most the hub's bound): one row each of the shared list
   const given = (approval?.approvals ?? []).map((item): Given => ({ ...item, org }));
   return (
@@ -573,30 +801,38 @@ function Ready({
         data-state={state}
       >
         <StateLabel
-          label={t(count >= REQUIRED_KEYS ? 'release.approve.given' : 'release.approve.missing')}
+          label={t(state === 'ordered' || count >= REQUIRED_KEYS ? 'release.approve.given' : 'release.approve.missing')}
           ring={state === 'ordered' ? 'done' : state === 'void' ? 'cancel' : 'wait'}
           code={state}
           wrap
         />
         <p className="m-0 text-sm text-gray-800" data-testid="release.approve.state">
-          {t(stalled ? 'release.approve.state.stalled' : `release.approve.state.${state}`)}
+          {t(stalled ? 'release.approve.state.stalled' : `release.approve.state.${told}`)}
         </p>
         {reason !== null && (
           <p className="m-0 text-sm text-amber-900" data-testid="release.approve.reason" data-reason={reason}>
             <ReasonWords code={reason} />
           </p>
         )}
-        {withheld !== null && (
-          <p className="m-0 text-sm text-amber-900" data-testid="release.approve.withheld" data-reason={withheld}>
-            <ReasonWords code={withheld} />
+        {lock !== null && (
+          <p className="m-0 text-sm text-amber-900" data-testid="release.approve.withheld" data-reason={lock}>
+            {LOCK_FIRST.includes(lock) ? t(`release.lock.${lock}`) : <ReasonWords code={lock} />}
           </p>
         )}
-        {state === 'ordered' && (
+        {state === 'ordered' && !(lapsed && merge === null) && (
           <p className="m-0 text-sm text-gray-800" data-testid="release.approve.merge" data-state={merge?.state ?? ''}>
             {merge === null
               ? t('release.approve.merge.waiting')
               : t('release.approve.merge', { state: t(`merge.state.${merge.state}`) })}
           </p>
+        )}
+        {state === 'ordered' && (merge === null || isLive(merge) || approval!.githubApproval !== null) && (
+          <GithubLine
+            found={approval!.githubApproval}
+            pull={request.pull}
+            shown={reason}
+            merged={merge?.state === 'merged'}
+          />
         )}
         {given.length > 0 && (
           <OverviewList
@@ -610,7 +846,10 @@ function Ready({
           />
         )}
       </div>
-      {kept !== null && offered && (
+      {canary}
+      {lock === 'github_requires_checks' && <RequiredChecks names={overview?.exception?.checks ?? []} />}
+      {wanted && lock !== null && <LockedApproval code={lock} />}
+      {kept !== null && (offered || again !== null) && (
         // the kept approval: sent again with the same bytes, no new gesture
         <button
           type="button"
@@ -621,6 +860,18 @@ function Ready({
           data-credential={kept.key.credentialId}
         >
           {busy ? t('release.approve.working') : t('release.approve.resend')}
+        </button>
+      )}
+      {kept === null && again !== null && (
+        <button
+          type="button"
+          className={PRIMARY}
+          disabled={busy}
+          onClick={() => onApprove(again)}
+          data-testid="release.approve.again"
+          data-credential={again.credentialId}
+        >
+          {busy ? t('release.approve.working') : t('release.approve.again')}
         </button>
       )}
       {kept === null && offered && next !== undefined && (

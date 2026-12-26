@@ -50,7 +50,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, cast
@@ -119,15 +119,19 @@ TASK_PULL = (
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE ct.task_id = tm.task_id AND r.org_id = t.org_id"
     " AND (ct.role = 'created' OR ct.source = 'title') AND r.full_name IS NOT NULL"
-    " AND r.unlisted_at IS NULL AND r.coordinated" + store.UNHANDED + " ORDER BY p.number DESC, p.read_at DESC"
+    " AND r.unlisted_at IS NULL AND r.coordinated"
+    + store.UNHANDED
+    + store.SOLE
+    + " ORDER BY p.number DESC, p.read_at DESC"
     " LIMIT 1) x ON true"
     " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND x.state = 'open'"
     " AND tm.driver_state->>'head' = x.head_sha AND tm.task_id > %s"
 )
 """The tasks with the mode on whose driver state is at the open pull request's current head (the pull request of
 `store.facts`, of a repository the task's own organization lists: never a core pull request of another organization,
-ADR-1778, and never one the task handed back, `store.UNHANDED`), with the task's organization, after the task `%s`;
-the caller adds its own conditions and the order by the task's ID (`agent_hub.coordinator.scope` too)."""
+ADR-1778, never one the task handed back, `store.UNHANDED`, and never one another task drives, `store.SOLE`), with the
+task's organization, after the task `%s`; the caller adds its own conditions and the order by the task's ID
+(`agent_hub.coordinator.scope` too)."""
 _DUE = (
     TASK_PULL + " AND NOT x.private AND tm.driver_state->>'step' NOT IN ('done', 'closed')"
     " AND jsonb_array_length(coalesce(tm.driver_state->'carry', '[]'::jsonb)) < 2"
@@ -142,17 +146,33 @@ RECORD_DUE = (
 )
 """`_DUE` while `records_decide` is on: only judgements that name a review record count toward the two runs, so a head
 whose judgements name comments from before the activation is judged again from its records."""
-_CARRIED = (
-    "SELECT s.state->'carry' FROM hub.core_pull p JOIN hub.core_pull_task ct ON ct.repo_id = p.repo_id"
-    " AND ct.number = p.number JOIN hub.core_repo r ON r.id = p.repo_id"
-    " JOIN hub.task_mode tm ON tm.task_id = ct.task_id AND tm.mode = %s"
-    # the driver state's own pull request and every one kept under `others` (ADR-1417 addendum "Every open pull
-    # request"), each at its own head
-    " CROSS JOIN LATERAL (SELECT tm.driver_state AS state UNION ALL SELECT o.value FROM"
-    f" jsonb_each(coalesce(tm.driver_state->'{store.OTHERS}', '{{}}'::jsonb)) o) s"
-    " WHERE p.repo_id = %s AND p.number = %s AND s.state->>'head' = p.head_sha"
-    " AND s.state->>'number' = p.number::text AND s.state->>'repo' = r.full_name"
+
+
+def _carried(repo: str, number: str) -> str:
+    """SQL of the carried judgements of the core pull request the expressions `repo` and `number` name."""
+    return (
+        "SELECT s.state->'carry' AS carry FROM hub.core_pull p JOIN hub.core_pull_task ct ON ct.repo_id = p.repo_id"
+        " AND ct.number = p.number JOIN hub.core_repo r ON r.id = p.repo_id"
+        " JOIN hub.task_mode tm ON tm.task_id = ct.task_id AND tm.mode = %s"
+        # the driver state's own pull request and every one kept under `others` (ADR-1417 addendum "Every open pull
+        # request"), each at its own head
+        " CROSS JOIN LATERAL (SELECT tm.driver_state AS state UNION ALL SELECT o.value FROM"
+        f" jsonb_each(coalesce(tm.driver_state->'{store.OTHERS}', '{{}}'::jsonb)) o) s"
+        f" WHERE p.repo_id = {repo} AND p.number = {number} AND s.state->>'head' = p.head_sha"
+        " AND s.state->>'number' = p.number::text AND s.state->>'repo' = r.full_name"
+    )
+
+
+_CARRIED = _carried("%s", "%s")
+_CARRIED_NAMED = (
+    "SELECT k.n, c.carry FROM unnest(%s::uuid[], %s::text[], %s::int[]) WITH ORDINALITY"
+    " AS k(org_id, full_name, number, n) JOIN hub.core_repo l ON l.org_id = k.org_id AND l.full_name = k.full_name"
+    f" AND l.unlisted_at IS NULL AND l.coordinated CROSS JOIN LATERAL ({_carried('l.id', 'k.number')} OFFSET 0) c"
 )
+"""`_CARRIED` of several core pull requests, each named by its organization, repository and number as a report of
+merged pull requests names it, with its position (from 1); a name of no listed core repository has none. `OFFSET 0`
+keeps the lookup of one pull request a query of its own, so the planner neither joins nine relations at once nor reads
+the driver states of other tasks (ADR-1191)."""
 
 
 @dataclass(frozen=True)
@@ -450,23 +470,52 @@ def carried_runs(connection: Connection, repo_id: UUID, number: int) -> frozense
     """The review runs the hub carried over to the current head of a core pull request - for a merged one the merged
     head - in the driver state of a task with the mode that links it, its own pull request's or one kept under
     `others` (module docstring, "Counted")."""
-    runs: set[int] = set()
-    for (carry,) in connection.execute(_CARRIED, (store.MODE, repo_id, number)).fetchall():
-        for found in carry or ():
-            if isinstance(found, Mapping) and found.get("outcome") == CARRIED:
-                runs.add(int(found["run"]))
-    return frozenset(runs)
+    rows = connection.execute(_CARRIED, (store.MODE, repo_id, number)).fetchall()
+    return frozenset(run for (carry,) in rows for run in _runs(carry))
+
+
+def _runs(carry: Any) -> list[int]:
+    """The runs the `carry` of a driver state names as carried over."""
+    return [
+        int(found["run"]) for found in carry or () if isinstance(found, Mapping) and found.get("outcome") == CARRIED
+    ]
+
+
+def carried_runs_sent(
+    connection: Connection, names: tuple[Sequence[UUID], Sequence[str], Sequence[int]]
+) -> Callable[[], dict[int, frozenset[int]]]:
+    """`carried_runs` of the core pull requests `names` (their organizations, repositories and numbers) by position
+    (from 0), those without a carried run left out: one statement for all of them (`_CARRIED_NAMED`), sent now and read
+    by the returned function, so in the pipeline of a report it waits with the report's other reads (ADR-1191)."""
+    sent = connection.execute(_CARRIED_NAMED, (*names, store.MODE))
+
+    def read() -> dict[int, frozenset[int]]:
+        found: dict[int, set[int]] = {}
+        for position, carry in sent.fetchall():
+            for run in _runs(carry):
+                found.setdefault(int(position) - 1, set()).add(run)
+        return {position: frozenset(runs) for position, runs in found.items()}
+
+    return read
+
+
+UNCOVERED = ("missing", "stale")
+"""The words of a review fact a carried run replaces (`covered`)."""
 
 
 def covered(connection: Connection, pull: tuple[UUID, int], review1: str, review2: str) -> tuple[str, str]:
     """The review facts of a merged core pull request with its carried runs counted (module docstring, "Counted"): a
     Review 1 or Review 2 that is `missing` or `stale` at the merged head is `ok` / `clean` where the hub carried that
     run over to the head; every other word stays."""
-    if review1 not in ("missing", "stale") and review2 not in ("missing", "stale"):
+    if review1 not in UNCOVERED and review2 not in UNCOVERED:
         return review1, review2
-    runs = carried_runs(connection, *pull)
-    if 1 in runs and review1 in ("missing", "stale"):
+    return covered_by(carried_runs(connection, *pull), review1, review2)
+
+
+def covered_by(runs: Collection[int], review1: str, review2: str) -> tuple[str, str]:
+    """`covered` with the carried runs of the pull request already read (`carried_runs_sent`)."""
+    if 1 in runs and review1 in UNCOVERED:
         review1 = "ok"
-    if 2 in runs and review2 in ("missing", "stale"):
+    if 2 in runs and review2 in UNCOVERED:
         review2 = "clean"
     return review1, review2

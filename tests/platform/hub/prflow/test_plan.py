@@ -437,6 +437,13 @@ def test_planning_twice_is_idempotent() -> None:
     assert second.intents == ()
 
 
+@pytest.mark.parametrize("wait", ["waits_for", "earlier_open"])
+def test_the_status_names_what_a_finished_pull_request_waits_for(wait: str) -> None:
+    held = assessment(ready_allowed=False, merge_allowed=False, waits=wait)
+    for draft in (True, False):
+        assert plan(view(draft=draft), held, FULL, Done(), now=NOW, budget=10).explanation == wait
+
+
 def test_a_changed_explanation_is_a_new_status() -> None:
     first = plan(view(), assessment(review1="missing"), FULL, Done(), now=NOW, budget=10)
     done = Done(keys=frozenset(intent.key for intent in first.intents))

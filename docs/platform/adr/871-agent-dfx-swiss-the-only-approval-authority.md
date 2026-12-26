@@ -199,6 +199,8 @@ is a **required check from one App**:
   definition reserves the check name `approval` (`definition.RESERVED`), and the controller's client refuses the
   context `agent/approval` as status and as check run - a check of the pull request's code can never satisfy the
   required check;
+- one exception since 2026-12-24 (the owner's decision, [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 7): the person who clicks the release button gives an approving review with that click.
+  It is submitted only after that person's verified passkey approval of a release of DFXswiss/agent, through their own GitHub account and for exactly the released commit; only the central executor submits it, never a runner device (ADR-1821 section 7); an agent, a session, an App and the hub still submit none;
 - the review requirements stay as they are (`required_approving_review_count` unchanged): a person's approval keeps
   its meaning, and where a ruleset asks for one, a merge needs both the person's approval and `agent/approval`;
 - one bypass actor in those rulesets, the organization's admin role in "pull requests only" mode: what the gate leaves
@@ -215,6 +217,8 @@ is a **required check from one App**:
   from the default branch and none checks out or runs the pull request's code;
 - `main` stays human-only: its ruleset also restricts updates (the rule "Restrict updates"), so only that bypass
   actor merges into it, and the workgroup keeps `main` as a protected branch, so `github.merge` refuses it as well.
+  Amended on 2026-12-24 for the release of DFXswiss/agent by [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 12: an admin of the organization on the platform may release with named checks that did not pass, only where GitHub itself does not require them.
+  A required check, `agent/approval` among them where a ruleset of `main` requires it, is never excepted on the platform; merging past it stays with a bypass actor on GitHub's page.
 
 **Ruleset changes** (Settings → Rules → Rulesets of each repository, the owner's admin account; read on 2026-12-09
 from the public rulesets pages; the API repository's rulesets were not readable and get the same change on its

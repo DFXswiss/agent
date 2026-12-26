@@ -77,6 +77,8 @@ export const metPoints = (): RawEntry[] => [
     leaf('open', 'met', 'open', { link: { kind: 'pull' } }),
     leaf('no_draft', 'met', 'no_draft', { link: { kind: 'pull' } }),
     leaf('no_hold', 'met', 'not_held', { link: { kind: 'pull' } }),
+    leaf('no_person_wait', 'met', 'waits_for_nobody', { link: { kind: 'pull' } }),
+    leaf('earlier_done', 'met', 'none_earlier', { link: { kind: 'pull' } }),
   ]),
   group('target', [
     leaf('own_branch', 'met', 'own_branch', { link: { kind: 'pull' } }),
@@ -127,6 +129,7 @@ export const metPoints = (): RawEntry[] => [
     leaf('assessor', 'met', 'assessor_ready'),
     leaf('base_idle', 'met', 'base_idle'),
     leaf('last_attempt', 'met', 'no_failed_attempt'),
+    leaf('driver', 'not_needed', 'driver_none'),
   ]),
 ];
 

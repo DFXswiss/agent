@@ -1,0 +1,629 @@
+"""`scripts/due_tests.py`: it names the heavy test runs a change touches or a release needs, starts one run by itself
+and enters its row. The commands of these tests are real processes in a small repository of their own."""
+
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import shlex
+import sys
+import tempfile
+import threading
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+from tests.platform.test_heavy_results_check import GROUP, MERGE, ONE, PAGES, RESULTS, UNITS, Repository
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("due_tests_under_test", ROOT / "scripts" / "due_tests.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+due = load()
+NOW = datetime(2026, 12, 24, 12, tzinfo=UTC)
+PYTEST = f'{shlex.quote(sys.executable)} -m pytest -m "%s" --junitxml={{out}}/%s.xml {{paths}}'
+TESTS = """import pytest
+
+@pytest.mark.parametrize("value", [1, 2])
+def test_one(value): assert value
+def test_device(): pytest.skip("no device")
+class TestGroup:
+    def test_two(self): ...
+"""
+PAGE = "web/tests/unit.test.ts"
+NPX = """#!/usr/bin/env python3
+import json, os, sys, time
+file = os.path.abspath("tests/unit.test.ts")
+listed = next((word.split("=")[1] for word in sys.argv if word.startswith("--json=")), "")
+if listed:
+    json.dump([{"file": file, "name": "adds"}], open(listed, "w"))
+else:
+    test = {"ancestorTitles": [], "title": "adds", "status": "passed", "duration": 2}
+    entry = {"name": file, "status": "passed", "startTime": time.time() * 1000, "assertionResults": [test]}
+    json.dump({"success": True, "testResults": [entry]}, open(os.environ["VITEST_RESULTS"], "w"))
+"""
+
+
+@pytest.fixture
+def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Repository:
+    """The runs of the small repository, none of which ever ran, with commands that work."""
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    made = Repository(tmp_path / "repository", tmp_path)
+    made.write("tests/test_a.py", TESTS)
+    made.write("pytest.ini", "[pytest]\nmarkers =\n    timing: a time bound\n")
+    made.definition["kinds"][0]["commands"] = [PYTEST % ("not timing", "results"), PYTEST % ("timing", "timing")]
+    made.definition["kinds"][1]["commands"] = ["VITEST_RESULTS={out}/results.json npx vitest run {paths}"]
+    made.definition["kinds"][3]["commands"] = ["true", "true"]
+    made.definition["code"] = {"src/": ["tests/"]}
+    made.definition["runs"][1]["paths"].append("tests/group/")
+    made.rows = dict.fromkeys(made.rows, "0,0,,")
+    made.save()
+    return made
+
+
+def call(repository: Repository, *args: str, now: datetime | None = None, stdin: str = "") -> int:
+    return int(due.main(args, repository.root, now, io.StringIO(stdin)))
+
+
+def rows(repository: Repository) -> dict[str, Any]:
+    """The rows of the runs that ran."""
+    held = due.results.held(repository.root / RESULTS)
+    return {name: run for name, run in held.items() if run != due.results.EMPTY}
+
+
+def left(repository: Repository) -> list[str]:
+    """What a run left in the directory for temporary files."""
+    return [path.name for path in repository.out.iterdir() if path.name.startswith("heavy-run-")]
+
+
+def test_a_run_is_started_alone_and_entered(repository: Repository, capfd: pytest.CaptureFixture[str]) -> None:
+    before = datetime.now(UTC).replace(microsecond=0)
+    assert call(repository, "run", ONE) == 0
+    [(name, run)] = rows(repository).items()
+    assert (name, run.result, run.cores) == (ONE, "pass", str(len(os.sched_getaffinity(0))))
+    assert before <= due.check.time_of(run.last_run) <= datetime.now(UTC)
+    assert left(repository) == []
+    assert not list(repository.root.rglob("results.xml"))
+    assert not (repository.root / ".pytest_cache").exists()
+    out, err = capfd.readouterr()
+    assert json.loads(out) == dict(
+        zip(due.FIELDS, (due.SCHEMA, ONE, *run[:-1], json.loads(out)["sources"]), strict=True)
+    )
+    assert f"{ONE}: pass" in err
+
+
+def test_a_red_run_is_entered_red_and_the_others_still_run(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    repository.write("tests/test_a.py", TESTS.replace("assert value", "assert value == 1"))
+    assert call(repository, "run", ONE, GROUP) == 1
+    assert {name: run.result for name, run in rows(repository).items()} == {ONE: "fail", GROUP: "pass"}
+    assert len(capfd.readouterr().out.splitlines()) == 2
+
+
+def test_every_test_passed_and_the_command_failed_is_a_failure(
+    repository: Repository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    codes = iter([0, 1, 5])
+    shell = due.shell
+
+    def run(command: str, root: Path) -> int:
+        shell(command, root)
+        return next(codes)
+
+    monkeypatch.setattr(due, "shell", run)
+    assert call(repository, "run", GROUP) == 1
+    assert rows(repository)[GROUP].result == "fail"
+
+
+@pytest.mark.parametrize(
+    ("source", "why"),
+    [
+        (TESTS + "def test_skips(): pytest.skip('no')\n", "tests/test_a.py::test_skips is missing or skipped"),
+        (TESTS + "raise OSError\n", "its tests cannot be listed (exit code 2)"),
+        ("import pytest\npytestmark = pytest.mark.skip\ndef test_device(): ...\n", "no test of it ran"),
+    ],
+)
+def test_a_run_without_a_result_keeps_its_row(
+    repository: Repository, capfd: pytest.CaptureFixture[str], source: str, why: str
+) -> None:
+    repository.write("tests/test_a.py", source)
+    assert call(repository, "run", ONE) == 2
+    assert rows(repository) == {}
+    out, err = capfd.readouterr()
+    assert out == ""
+    assert f"{ONE}: no result, {why}" in err
+
+
+def test_a_run_that_cannot_start_here_is_named_and_the_next_one_runs(
+    repository: Repository, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repository.definition["kinds"][0]["needs"] = ["bash", "web/tests/", "A_SERVER"]
+    repository.definition["kinds"][2]["commands"] = ["no-such-program {paths}"]
+    repository.save()
+    monkeypatch.delenv("A_SERVER", raising=False)
+    assert call(repository, "run", ONE, "gone", PAGES, MERGE) == 2
+    assert {name: run.result for name, run in rows(repository).items()} == {MERGE: "pass"}
+    err = capfd.readouterr().err
+    assert f"{ONE}: no result, A_SERVER is not set; .github/workflows/ has the preparation of the suite unit" in err
+    assert "gone: no result, no such run in tests/platform/heavy-suites.json" in err
+    assert f"{PAGES}: no result, a program is missing here (exit code 127): cd web && no-such-program" in err
+    monkeypatch.setenv("A_SERVER", "here")
+    assert call(repository, "run", ONE) == 0
+    # a check without a report would be entered red for a program or a package that is not there
+    for need, why in (("web/node_modules/", "is not installed"), ("no-such-program", "the program no-such-program is")):
+        repository.definition["kinds"][3]["needs"] = [need]
+        repository.rows[MERGE] = "0,0,,"
+        repository.save()
+        assert call(repository, "run", MERGE) == 2
+        assert f"{MERGE}: no result, " in (err := capfd.readouterr().err)
+        assert why in err
+        assert MERGE not in rows(repository)
+
+
+def test_the_options_of_the_caller_reach_no_run(repository: Repository, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Such an option could leave a case out of both the list and the run."""
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--no-such-option")
+    assert call(repository, "run", ONE) == 0
+    assert rows(repository)[ONE].result == "pass"
+
+
+def test_a_command_that_wrote_no_report_gives_no_result(
+    repository: Repository, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shell = due.shell
+    monkeypatch.setattr(due, "shell", lambda command, root: shell(command, root) if "--collect-only" in command else 0)
+    assert call(repository, "run", GROUP) == 2
+    assert f"{GROUP}: no result, no test of it ran" in capfd.readouterr().err
+
+
+def test_a_report_that_is_cut_off_gives_no_result(
+    repository: Repository, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shell = due.shell
+
+    def run(command: str, root: Path) -> int:
+        code = int(shell(command, root))
+        if "--collect-only" not in command:
+            Path(command.partition("--junitxml=")[2].split()[0]).write_text("<testsuite>", encoding="utf-8")
+        return code
+
+    monkeypatch.setattr(due, "shell", run)
+    assert call(repository, "run", GROUP) == 2
+    assert f"{GROUP}: no result, cut off or not a whole report" in capfd.readouterr().err
+
+
+def test_a_check_without_a_report_passes_with_all_of_its_commands(repository: Repository) -> None:
+    repository.definition["kinds"][3]["commands"] = ["true", "false", "touch not-reached"]
+    repository.save()
+    assert call(repository, "run", MERGE) == 1
+    assert rows(repository)[MERGE].result == "fail"
+    assert not (repository.root / "not-reached").exists()
+
+
+def test_a_run_of_vitest_lists_its_tests_first(repository: Repository, monkeypatch: pytest.MonkeyPatch) -> None:
+    programs = repository.out / "bin"
+    programs.mkdir()
+    (programs / "npx").write_text(NPX, encoding="utf-8")
+    (programs / "npx").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{programs}:{os.environ['PATH']}")
+    assert call(repository, "run", UNITS) == 0
+    assert rows(repository)[UNITS].result == "pass"
+
+
+def test_the_list_of_each_kind_of_test() -> None:
+    out = Path("/a b")
+    assert due.listing("pytest", "pytest x", out) == (
+        "pytest x --collect-only -q > '/a b/list.txt'",
+        out / "list.txt",
+    )
+    assert due.listing("vitest", "R=r npx vitest run x", out) == (
+        "R=r npx vitest list --json='/a b/list.json' x",
+        out / "list.json",
+    )
+    command = "R='/a b'/results.json npx playwright test --reporter=json x"
+    assert due.listing("playwright", command, out) == (f"{command} --list > /dev/null", out / "results.json")
+
+
+def test_each_command_of_the_definition_has_a_list() -> None:
+    kinds = due.heavy.load(ROOT).kinds.values()
+    commands = [(kind, command) for kind in kinds for command in kind.commands if not kind.job]
+    assert {kind.discovery for kind, _command in commands} == {"pytest", "vitest", "playwright"}
+    for kind, command in commands:
+        assert "{out}/results" in command, kind.name
+        assert ("vitest run " in command) == (kind.discovery == "vitest"), kind.name
+
+
+def test_two_runs_that_share_something_wait_for_each_other(repository: Repository) -> None:
+    repository.definition["kinds"][3]["alone"] = "one address"
+    repository.save()
+    second = threading.Thread(target=call, args=(repository, "run", MERGE))
+    name = f"heavy-run-{hashlib.sha256(b'one address').hexdigest()[:16]}.lock"
+    with open(repository.out / name, "a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        second.start()
+        second.join(0.5)
+        assert second.is_alive()
+        assert rows(repository) == {}
+    second.join(20)
+    assert rows(repository)[MERGE].result == "pass"
+
+
+def test_another_checkout_enters_the_line_of_a_run(repository: Repository, capfd: pytest.CaptureFixture[str]) -> None:
+    assert call(repository, "run", ONE, MERGE) == 0
+    ran = rows(repository)
+    text = f"some output\n{capfd.readouterr().out}the end\n"
+    repository.save()
+    assert rows(repository) == {}
+    assert call(repository, "enter", stdin=text) == 0
+    assert rows(repository) == ran
+    # a line of other tests, and one of other commands
+    repository.write("tests/test_a.py", TESTS + "\n")
+    assert call(repository, "enter", stdin=text) == 1
+    assert "the line is of other test files or commands than the ones here" in capfd.readouterr().err
+
+
+def test_a_red_line_is_entered_and_named(repository: Repository, capfd: pytest.CaptureFixture[str]) -> None:
+    assert call(repository, "run", MERGE) == 0
+    line = capfd.readouterr().out.replace('"pass"', '"fail"')
+    repository.save()
+    assert call(repository, "enter", stdin=line) == 1
+    assert rows(repository)[MERGE].result == "fail"
+
+
+def test_a_line_older_than_the_row_is_not_reported_as_entered(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    assert call(repository, "run", MERGE) == 0
+    line = capfd.readouterr().out
+    newer = f"{datetime.now(UTC) + timedelta(minutes=1):%Y-%m-%dT%H:%M:%SZ}"
+    repository.rows[MERGE] = f"{newer},1.000,4,fail"
+    repository.save()
+    assert call(repository, "enter", stdin=line) == 1
+    assert f"{MERGE}: pass, not entered: the row of {newer} (fail) stays" in capfd.readouterr().err
+    assert rows(repository)[MERGE].last_run == newer
+
+
+@pytest.mark.parametrize(
+    ("change", "text"),
+    [
+        ({"test": "gone"}, "gone: no run of"),
+        ({"last_run": "yesterday"}, "out of its form"),
+        ({"last_run": "2999-12-24T09:00:00Z"}, "in the future"),
+        ({"duration_seconds": "-1.000"}, "out of its form"),
+        ({"cpu_cores": "0"}, "out of its form"),
+        ({"cpu_cores": 4}, "no line of a run"),
+        ({"result": ""}, "out of its form"),
+        ({"more": "x"}, "no line of a run"),
+        ({"schema": "heavy-run/v1", "sources": "0" * 64}, "other test files or commands"),
+    ],
+)
+def test_a_line_out_of_its_form_is_refused(
+    repository: Repository, capfd: pytest.CaptureFixture[str], change: dict[str, Any], text: str
+) -> None:
+    assert call(repository, "run", MERGE) == 0
+    line = json.dumps({**json.loads(capfd.readouterr().out), **change})
+    repository.save()
+    assert call(repository, "enter", stdin=line) == 1
+    assert text in capfd.readouterr().err
+    assert rows(repository) == {}
+
+
+@pytest.mark.parametrize(
+    ("text", "why"),
+    [("", "holds no line of a run"), ('{"schema": "heavy-run/v1", "te', "no line of a run")],
+)
+def test_input_without_a_whole_line_is_refused(
+    repository: Repository, capfd: pytest.CaptureFixture[str], text: str, why: str
+) -> None:
+    assert call(repository, "enter", stdin=text) == 1
+    assert why in capfd.readouterr().err
+
+
+def test_what_a_change_touches(repository: Repository, capfd: pytest.CaptureFixture[str]) -> None:
+    fresh = "2026-12-24T09:00:00Z,1.000,4,pass"
+    repository.rows[UNITS] = fresh
+    base = repository.commit()
+    assert call(repository, "list", "--base", base) == 0
+    assert capfd.readouterr().out == f"0 heavy test runs touched since {base[:12]}, 0 ignored\n"
+    repository.write("tests/test_a.py", TESTS + "\n")
+    repository.write("src/group/new.py", "")
+    repository.write("web/tests/unit.test.ts", "it('adds', () => {});\n\n")
+    repository.write("src/any.py", "")
+    repository.write("NOTES.md", "")
+    repository.rows[ONE] = fresh
+    repository.save()
+    assert call(repository, "list", "--base", base) == 0
+    assert capfd.readouterr().out.splitlines() == [
+        f"3 heavy test runs touched since {base[:12]}, 0 ignored",
+        f"- {GROUP}: not renewed (src/group/new.py and 1 more)",
+        f"- {ONE}: pass (tests/test_a.py)",
+        # a fresh row from before the change does not count
+        f"- {UNITS}: not renewed (web/tests/unit.test.ts)",
+        "",
+        "1 central files touch no run by themselves",
+        "- src/any.py",
+    ]
+
+
+def test_the_check_of_what_a_change_touches(repository: Repository, capfd: pytest.CaptureFixture[str]) -> None:
+    base = repository.commit()
+    repository.git("branch", "develop")
+    assert call(repository, "check", "--base", "develop") == 0
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    repository.commit()
+    capfd.readouterr()
+    assert call(repository, "check", "--base", "develop") == 1
+    assert capfd.readouterr().out.splitlines() == [
+        f"1 heavy test runs touched since {base[:12]}, 0 ignored",
+        f"- {UNITS}: not renewed ({PAGE})",
+        "",
+        "Start each one alone, enter the line it prints, commit the row (a red run needs its repair first):",
+        f"  python3 scripts/due_tests.py run {shlex.quote(UNITS)}",
+    ]
+    repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,fail"
+    repository.commit()
+    assert call(repository, "check", "--base", "develop") == 1
+    assert f"- {UNITS}: fail ({PAGE})" in capfd.readouterr().out
+    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,pass"
+    repository.save()  # entered, not committed yet
+    assert call(repository, "check", "--base", "develop") == 0
+    repository.commit()
+    assert call(repository, "check", "--base", "develop") == 0
+
+
+def test_an_ignored_run_holds_no_change_back(repository: Repository, capfd: pytest.CaptureFixture[str]) -> None:
+    until = "2027-01-10T00:00:00Z"
+    base = repository.commit()
+    repository.write(PAGE, "it('adds', () => {});\\n\\n")
+    for run, state in (("0,0,,", "not renewed"), ("2026-12-24T09:00:00Z,1.000,4,fail", "fail")):
+        repository.rows[UNITS] = f"{run},{until}"
+        repository.commit()
+        capfd.readouterr()
+        assert call(repository, "check", "--base", base, now=NOW) == 0
+        assert capfd.readouterr().out.splitlines() == [
+            f"1 heavy test runs touched since {base[:12]}, 1 ignored",
+            f"- {UNITS}: {state}, ignored until {until} ({PAGE})",
+        ]
+        assert (
+            call(repository, "check", "--base", base, now=datetime(2027, 1, 10, tzinfo=UTC)) == 1
+        )  # its time has come
+        assert f"- {UNITS}: {state} ({PAGE})" in capfd.readouterr().out
+    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,pass"
+    repository.rows[ONE] = "0,0,,,2027-01-23T12:00:01Z"  # no run the change touches, and never valid
+    repository.commit()
+    assert call(repository, "check", "--base", base, now=NOW) == 1
+    assert f"- {ONE}: ignored for over 30 days" in capfd.readouterr().out
+
+
+def test_a_change_of_the_ignored_time_alone_is_no_run(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Neither one of the branch, nor does it hide that develop held the run."""
+    run = "2026-12-24T09:00:00Z,1.000,4,pass"
+    repository.rows[UNITS] = run
+    base = repository.commit()
+    repository.write(PAGE, "it('adds', () => {});\\n\\n")
+    repository.rows[UNITS] = f"{run},2026-12-24T11:00:00Z"
+    repository.commit()
+    assert call(repository, "check", "--base", base, now=NOW) == 1
+    assert f"- {UNITS}: not renewed ({PAGE})" in capfd.readouterr().out
+    repository.git("checkout", "--quiet", "-b", "develop", base)
+    repository.rows[UNITS] = f"2026-12-24T10:00:00Z,1.000,4,pass,{'2027-01-10T00:00:00Z'}"
+    develop = repository.commit()
+    repository.git("checkout", "--quiet", "-")
+    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,pass"  # copied from develop, not run here
+    repository.commit()
+    assert call(repository, "check", "--base", develop, now=NOW) == 1
+
+
+def test_a_newer_row_of_develop_leaves_a_run_renewed(repository: Repository, capfd: pytest.CaptureFixture[str]) -> None:
+    repository.commit()
+    repository.git("branch", "topic")
+    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,pass"  # develop, after the run of the branch
+    develop = repository.commit()
+    repository.git("checkout", "--quiet", "topic")
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,pass"
+    repository.commit()
+    repository.git("merge", "--quiet", "--strategy-option", "theirs", "--message", "take develop", develop)
+    assert rows(repository)[UNITS].last_run == "2026-12-24T10:00:00Z"
+    assert call(repository, "check", "--base", develop) == 0
+    assert f"- {UNITS}: pass ({PAGE})" in capfd.readouterr().out
+    # a newer row of develop alone renews nothing for a branch that ran nothing
+    repository.git("checkout", "--quiet", "-b", "other", f"{develop}~1")
+    repository.write(PAGE, "it('adds', () => {});\n\n\n")
+    repository.git("commit", "--quiet", "--all", "--message", "a change without a run")
+    repository.git("merge", "--quiet", "--message", "take develop", develop)
+    assert call(repository, "check", "--base", develop) == 1
+
+
+def test_an_older_pass_hides_no_newer_failure(repository: Repository, capfd: pytest.CaptureFixture[str]) -> None:
+    repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,pass"
+    base = repository.commit()
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,fail"
+    repository.commit()
+    repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,pass"
+    repository.commit()
+    assert call(repository, "check", "--base", base) == 1
+    assert f"- {UNITS}: fail ({PAGE})" in capfd.readouterr().out
+    repository.rows[UNITS] = "2026-12-24T11:00:00Z,1.000,4,pass"
+    repository.commit()
+    assert call(repository, "check", "--base", base) == 0
+    repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,pass"
+    repository.commit()
+    assert call(repository, "check", "--base", base) == 1
+    assert f"- {UNITS}: older than the run of the branch ({PAGE})" in capfd.readouterr().out
+
+
+def test_a_newer_pass_of_develop_hides_no_failure_of_the_branch(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    repository.commit()
+    repository.git("branch", "topic")
+    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,pass"
+    develop = repository.commit()
+    repository.git("checkout", "--quiet", "topic")
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,fail"
+    repository.commit()
+    repository.git("merge", "--quiet", "--strategy-option", "theirs", "--message", "take develop", develop)
+    assert rows(repository)[UNITS].result == "pass"
+    assert call(repository, "check", "--base", develop) == 1
+    assert f"- {UNITS}: fail ({PAGE})" in capfd.readouterr().out
+    # nor when the merge keeps the failure and a later commit takes the row of develop
+    repository.git("reset", "--quiet", "--hard", "HEAD~1")
+    repository.git("merge", "--quiet", "--strategy-option", "ours", "--message", "keep the failure", develop)
+    assert rows(repository)[UNITS].result == "fail"
+    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,pass"
+    repository.commit()
+    assert call(repository, "check", "--base", develop) == 1
+    assert f"- {UNITS}: fail ({PAGE})" in capfd.readouterr().out
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_row_of_develop_is_no_run_of_the_branch_without_a_merge_either(
+    repository: Repository, capfd: pytest.CaptureFixture[str], moved: bool
+) -> None:
+    repository.commit()
+    repository.git("branch", "topic")
+    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,pass"
+    develop = repository.commit()
+    if moved:
+        repository.rows[UNITS] = "2026-12-24T12:00:00Z,1.000,4,pass"
+        develop = repository.commit()
+    repository.git("checkout", "--quiet", "topic")
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,pass"
+    assert call(repository, "check", "--base", develop) == 1  # not committed yet
+    repository.commit()
+    assert call(repository, "check", "--base", develop) == 1
+    assert capfd.readouterr().out.count(f"- {UNITS}: not renewed ({PAGE})") == 2
+
+
+def test_an_older_pass_in_place_of_a_failure_of_develop_is_no_run(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,fail"
+    base = repository.commit()
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,pass"
+    repository.commit()
+    assert call(repository, "check", "--base", base) == 1
+    assert f"- {UNITS}: not renewed ({PAGE})" in capfd.readouterr().out
+
+
+def test_a_row_entered_in_a_merge_is_one_of_the_branch(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    base = repository.commit()
+    repository.git("branch", "topic")
+    repository.rows[ONE] = "2026-12-24T08:00:00Z,1.000,4,pass"
+    develop = repository.commit()
+    repository.git("checkout", "--quiet", "topic")
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    repository.git("commit", "--quiet", "--all", "--message", "a change")
+    repository.git("merge", "--quiet", "--no-commit", develop)
+    assert call(repository, "check", "--base", develop) == 1
+    repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,pass"
+    repository.commit()
+    assert repository.git("rev-list", "--count", "--merges", f"{base}..HEAD") == "1"
+    assert call(repository, "check", "--base", develop) == 0
+    assert set(due.renewed(repository.root, base, develop)) == {UNITS}  # not the row of develop
+
+
+def test_a_row_that_cannot_be_compared_is_not_taken_as_renewed(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    base = repository.commit()
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,pass"
+    repository.commit()
+    held = repository.git("rev-parse", f"{base}:{RESULTS}")
+    (repository.root / ".git" / "objects" / held[:2] / held[2:]).unlink()
+    assert call(repository, "check", "--base", base) == 2
+    assert capfd.readouterr().err.startswith("git: ")
+
+
+def test_a_base_without_the_result_file_and_one_that_is_no_commit(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    repository.commit()
+    (repository.root / RESULTS).unlink()
+    repository.git("commit", "--quiet", "--all", "--message", "none")
+    base = repository.git("rev-parse", "HEAD")
+    repository.write("tests/group/test_b.py", "def test_b(): ...\n")
+    repository.save()
+    assert call(repository, "list", "--base", base) == 0
+    assert f"- {GROUP}: not renewed (tests/group/test_b.py)" in capfd.readouterr().out
+    assert call(repository, "list", "--base", "gone") == 2
+    assert capfd.readouterr().err.startswith("git: ")
+
+
+def test_what_a_release_needs(
+    repository: Repository, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repository.rows[ONE] = "2026-12-24T09:00:00Z,1.000,4,pass"
+    repository.rows[GROUP] = "2026-12-24T09:00:00Z,1.000,4,fail"
+    repository.rows[UNITS] = "2026-12-20T09:00:00Z,1.000,4,pass"
+    del repository.rows[MERGE]
+    repository.save()
+    at = due.times.times.written(NOW - timedelta(hours=1))
+    text = f"endpoint,duration_ms,measured_at\nGET /a,1.0,{at}\nGET /b,0,0\n"
+    repository.write("docs/platform/measurements/response-times.csv", text)
+    monkeypatch.setattr(due.times.times, "endpoints", lambda root: ["GET /a", "GET /b"])
+    assert call(repository, "list", now=NOW) == 0
+    assert capfd.readouterr().out.splitlines() == [
+        "4 of 5 heavy test runs are due, 0 ignored",
+        f"- {GROUP}: failed",
+        f"- {UNITS}: too old",
+        f"- {PAGES}: never ran",
+        f"- {MERGE}: not in the file",
+        "",
+        "1 of 2 endpoints are due, 0 ignored",
+        "- GET /b: not measured",
+    ]
+    until = "2027-01-10T00:00:00Z"
+    repository.rows |= {
+        GROUP: f"2026-12-24T09:00:00Z,1.000,4,fail,{until}",
+        UNITS: f"0,0,,,{until}",
+        PAGES: "0,0,,,soon",
+    }
+    repository.save()
+    repository.write("docs/platform/measurements/response-times.csv", text.replace("/b,0,0", f"/b,0,0,{until}"))
+    assert call(repository, "list", now=NOW) == 0
+    assert capfd.readouterr().out.splitlines() == [
+        "2 of 5 heavy test runs are due, 2 ignored",
+        f"- {PAGES}: with an unreadable ignored_until",
+        f"- {MERGE}: not in the file",
+        f"- {GROUP}: failed, ignored until {until}",
+        f"- {UNITS}: never ran, ignored until {until}",
+        "",
+        "0 of 2 endpoints are due, 1 ignored",
+        f"- GET /b: not measured, ignored until {until}",
+    ]
+    (repository.root / RESULTS).unlink()
+    assert call(repository, "list") == 2
+    assert "test-results.csv" in capfd.readouterr().err
+
+
+def test_the_lists_of_this_repository_are_read() -> None:
+    text = due.due_text(ROOT, datetime.now(UTC))
+    assert f"of {len(due.heavy.load(ROOT).runs)} heavy test runs are due" in text.splitlines()[0]

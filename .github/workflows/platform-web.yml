@@ -4,25 +4,27 @@
 # of CONTRIBUTING.md it is a heavy suite and runs only on an explicit manual start (`workflow_dispatch`), never on a
 # pull request, a label, ready for review, a push or a schedule. Start it with
 # `gh workflow run platform-web.yml --ref <branch>`, or on GitHub Actions -> platform-web -> Run workflow, when a
-# person asks for it; each of its jobs has a limit of 9 minutes. They run side by side: `web` (release checks,
+# person asks for it; each of its jobs has a limit of 9 minutes. They run one after the other: `web` (release checks,
 # lint, types, build), `vitest` (the Vitest suite with its coverage thresholds) and `e2e static` (below). In one
 # job the static steps took 1.5 to 2.5 minutes before Vitest, which leaves less than the runners' spread in speed:
 # run 50208265573 on staging (2026-12-18) was about 35 % slower in every step and was cancelled at 9 minutes after
 # all 9343 tests had passed in 406 s. The Playwright suite against the real hub with the merged browser
-# coverage gate is platform-web-e2e.yml, also only by hand. On the newest staging head a person starts both through the
-# release suites (platform-release-suites.yml, ADR-1065 section 11).
-# Since the owner decision of 2026-12-22 (ADR-1998) it is also where the release head gets the web and E2E static
-# checks, the web consistency and UI tests and the release build checks that no automatic push run of platform-static
-# or platform-pr-check runs any more: `web` runs `npm ci` and `npm run build:check` (the commands of
-# `make platform-web-check`), ESLint and Prettier (`npm run lint`) and tsc (`npm run typecheck`), `vitest` every Vitest
-# file of both projects, and the third job `e2e static` the static checks of the E2E harness. That job also runs the
-# check of the launcher (`make launcher-check`, ADR-2020), which no push run of platform-pr-check runs any more
-# (ADR-1998, amendment of 2026-12-24).
+# coverage gate is platform-web-e2e.yml, also only by hand. An ordered run of all heavy suites on develop calls both
+# (heavy-results.yml, ADR-2559); what a pull request runs says
+# "What a pull request tests and measures":
+# https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures
+# Since the owner decision of 2026-12-22 (ADR-1998) it is also where develop gets the web and E2E static checks, the
+# web consistency and UI tests and the release build checks that no automatic push run of platform-static or
+# platform-pr-check runs any more: `web` runs `npm ci` and `npm run build:check` (the commands of `make
+# platform-web-check`), ESLint and Prettier (`npm run lint`) and tsc (`npm run typecheck`), `vitest` every Vitest file
+# of both projects, and the third job `e2e static` the static checks of the E2E harness. That job also runs the check
+# of the launcher (`make launcher-check`, ADR-2020) and the guard of its build, which no automatic job runs (ADR-1998,
+# amendment on runners of their own).
 name: platform-web
 
 on:
   workflow_dispatch:
-  # the release suites (platform-release-suites.yml) call it when a person starts them (ADR-1065 section 11)
+  # heavy-results.yml calls it when a person orders a run of the heavy suites (ADR-2559)
   workflow_call:
     inputs:
       commit:
@@ -37,13 +39,16 @@ permissions:
 # one run per branch: a newer manual start on the same branch cancels the older one
 concurrency:
   # the name is written out: in a called run `github.workflow` is the caller's name, which would put every suite
-  # of the release suites into the caller's group
+  # of heavy-results.yml into the caller's group
   group: platform-web-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   web:
     runs-on: ubuntu-latest
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
@@ -136,6 +141,9 @@ jobs:
           exit 1
   vitest:
     runs-on: ubuntu-latest
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
@@ -237,10 +245,13 @@ jobs:
     # The static checks of the E2E harness (e2e/platform: ESLint, Prettier, tsc, Ruff, mypy --strict), the part of
     # `make platform-static-web` that the jobs `web` and `vitest` do not cover. Only light checks run automatically
     # (owner decision of 2026-12-22, ADR-1998): a feature pull request gets them in the job `check` of
-    # platform-pr-check.yml, the release head on staging here, through the release suites, and the release gate requires
-    # this job before main (REQUIRED_JOBS of platform-release-gate.yml).
+    # platform-pr-check.yml, develop here, in an ordered run of the heavy suites, and the release into main requires
+    # a fresh pass of this job (its row in docs/platform/test-results.csv, ADR-2559).
     name: e2e static
     runs-on: ubuntu-latest
+    concurrency:
+      group: heavy-runner-${{ github.ref_name }}
+      queue: max
     permissions:
       contents: read
       statuses: write
@@ -297,10 +308,14 @@ jobs:
       - run: npm ci --prefix web
       - run: make -j2 --output-sync=target PYTHON=python3 platform-static-e2e-js platform-static-e2e-py
       # The check of the launcher (ADR-2020; scripts/launcher/check.sh: format, vet, its Go tests and its darwin
-      # build with the pinned Go of scripts/launcher/go.sh, so no Go setup step). No push runs it (ADR-1998, amendment
-      # of 2026-12-24): a feature pull request gets it in the job `check` of platform-pr-check.yml, the release head
-      # here, in the job the release gate requires by name. It took 68 to 87 s as a step of `check`.
+      # build with the pinned Go of scripts/launcher/go.sh, so no Go setup step). No automatic job runs it (ADR-1998,
+      # amendment on runners of their own), so a broken launcher is not seen on a pull request: this job runs it when a
+      # person starts the suite or a run of all heavy suites, and its row `web/static checks of the end-to-end tests` of
+      # docs/platform/test-results.csv documents the result (ADR-2663). It took 68 to 120 s.
       - run: make launcher-check
+      # the one guard of tests/platform/launcher that reads the build the check just wrote (LAUNCHER_GUARD of
+      # scripts/light_consistency.py); the light platform tests skip it, since no light job builds the launcher
+      - run: python3 -I scripts/light_consistency.py launcher
       # the suite's result as its commit status (ADR-2111); a failed post fails the job
       - name: Report the result of the dispatched run as a commit status
         if: always() && github.event_name == 'workflow_dispatch'

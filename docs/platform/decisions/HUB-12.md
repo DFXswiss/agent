@@ -111,8 +111,10 @@ Decisions taken where `03-api.md` sections 4.7, 8.3, 9 and 12, `02-data-model.md
     (safety net: a registration is decided in its own transaction, so the hub never keeps `received`); `accepted`
     30 min after `decided_at` → `expired`/`timeout` (the outbox contract allows only these two codes for `expired`).
     Audit actor `hub`, result `failed`.
-    The job takes the audit lock first and skips locked rows, so it cannot deadlock
-    with outbox pushes.
+    The job searches without a lock and takes the audit lock only when an operation is due.
+    It only tries that lock, again every 10 ms, for at most 1 s since the pass began or last expired a batch.
+    A pass that still finds the lock held is counted (`agent_operations_expire_held_total`) and leaves the rest to the next pass.
+    It takes that lock before the operation rows, reads them again under it and skips locked rows, so it cannot deadlock with outbox pushes.
     A later runner `executing` for such an operation is rejected by the outbox state rules.
 
 ## Signals (inputs of HUB-15)

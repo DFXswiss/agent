@@ -375,6 +375,32 @@ def test_format(contracts: Contracts, name: str, value: object, valid: bool) -> 
     assert check(contracts, name, value) is valid
 
 
+@pytest.mark.parametrize(
+    ("code", "reason", "valid"),
+    [
+        ("not_found", "repo", True),
+        ("not_found", "pull", True),
+        ("conflict", "head", True),
+        ("conflict", "todo_state", True),
+        ("conflict", "todo_exists", True),
+        ("quota_exceeded", "open_todos_limit", True),
+        ("conflict", "todo_unknown", False),
+        ("size_exceeded", "first_program_full", True),
+        ("size_exceeded", "second_program_full", True),
+        ("size_exceeded", "rotation_in_parts", True),
+        ("size_exceeded", "rotation_too_large", True),
+        ("size_exceeded", "third_program_full", False),
+    ],
+)
+def test_the_refusals_of_the_todo_and_subscription_routes(
+    contracts: Contracts, code: str, reason: str, valid: bool
+) -> None:
+    """The reasons the routes of a task's to-dos (`contracts/changes/TASK-TODOS.md`) and the limit of further
+    subscriptions per agent program (`contracts/changes/org-program-subscriptions-limits.md`) refuse with are reasons
+    of the error contract; another one is not."""
+    assert check(contracts, "error", {"error": code, "detail": {"reason": reason}}) is valid
+
+
 def test_every_named_format_is_exercised(contracts: Contracts) -> None:
     tested = {name for name, _, _ in CASES}
     simple = {

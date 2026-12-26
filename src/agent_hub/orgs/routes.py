@@ -35,6 +35,7 @@ from agent_hub.features import STEP_CONFIRMATION
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.log.state import DEVICE
+from agent_hub.models import candidate_rows
 from agent_hub.notifications.rules import publish_rows, publish_rows_async
 from agent_hub.orgs import access, access_totals, logs, rights
 from agent_hub.orgs.append import (
@@ -117,6 +118,8 @@ async def publish_append_async(context: HubContext, result: AppendResult) -> Non
 
 def _publish_log(result: AppendResult) -> None:
     logs.remember(result.org_id, result.log)
+    # committed: the prepared candidate lists the entries moved are built right after the answer (ADR-1963)
+    candidate_rows.moved(org=result.org_id)
     head = result.head
     publish(Audience("org", result.org_id), "log", {"org_id": str(result.org_id), "head": head.to_json()})
     for device in sorted(result.devices):

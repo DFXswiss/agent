@@ -53,7 +53,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
 from agent_runner.config import PROGRAM_API_UPSTREAM, PROGRAM_SUBSCRIPTION_UPSTREAM
-from agent_runner.credentials import cache
+from agent_runner.credentials import cache, program_records
 from agent_runner.errors import RunnerError
 from agent_runner.loki import reads as log_reads
 from agent_runner.model import limits, operator, policy, provision, selection, uncounted
@@ -205,9 +205,10 @@ class Provisions:
     renewal never takes another session's lock), kept until each has taken its session's lock and decided."""
     purges: dict[str, set[tuple[str, str, str, str | None]]] = field(default_factory=dict)
     """Session ID -> the purges `(owner, family, credential kind, record)` whose task (`later`) failed before it decided
-    the session - `record` the one the installed stamp named when the purge was left (`Stamp.record`, None when none
-    was named): the cache deleted the record already, so no second purge calls the listener again; the next renewal of
-    all sessions decides each under the session's lock (`model.gateways.retry_purges`) and drops it once decided."""
+    the session - `record` the purged record, or without its ID the one the installed stamp named when the purge was
+    left (`Stamp.record`), None when none was named: the cache deleted the record already, so no second purge calls the
+    listener again; the next renewal of all sessions decides each under the session's lock
+    (`model.gateways.retry_purges`) and drops it once decided."""
     transitions: dict[str, tuple[str, str, bool]] = field(default_factory=dict)
     """Session ID -> `(access kind, cause, delivered)` of a withdrawal whose guest part went through
     (`model.gateways._withdraw`: the withdrawn credential put, its holder kept) but whose session transition - the
@@ -619,6 +620,13 @@ def owner_held(kept: str | None, owner: str) -> str | None:
     return None
 
 
+def record_held(kept: str | None) -> str | None:
+    """The record the guest holds by the holder the session's row keeps (`held`, `owner:<owner>:<record>`); None when
+    it names none."""
+    parts = [] if kept is None or not kept.startswith("owner:") else kept.split(":")
+    return parts[2] if len(parts) > 2 else None
+
+
 UNKNOWN_HOLDER = "?"
 """`owner_held` of a holder that is not known (`runner.session.held_holder` NULL): the guest may hold the session's
 owner's record or another owner's (the organization's of a further family); every decision treats it conservatively."""
@@ -634,7 +642,8 @@ async def record_present(env: Any, stamp: Stamp | None, program: str | None) -> 
     the record it opened from (`Stamp.opened`): exactly that record of the owner and kind is still cached - its purge
     leaves no row or, once another record of the kind was cached after it, another ID at any version, and the purge's
     listener skips a session whose installed holder is another one (a pool entry, an empty holder, another access kind),
-    so only this check sees it (Review 2 of #2349 and of #2365); such a stamp without that ID is never delivered. A
+    so only this check sees it (Review 2 of #2349 and of #2365); such a stamp without that ID is never delivered. An
+    organization's further record of the second program is looked up by its ID as well (`program_records.held`). A
     local read of the cache only: no fetch, no purge. False without a stamp; True for the pool's entries and the relay,
     which their own rules decide, and for an access kind without an owner's record (DFX access)."""
     if stamp is None:
@@ -647,9 +656,8 @@ async def record_present(env: Any, stamp: Stamp | None, program: str | None) -> 
     except KeyError:
         return True  # an access kind without an owner's record of the family names none
     async with store_session(env.context.pool) as conn:
-        found = await cache.cached(conn, stamp.owner_id, kind)
-    expected = stamp.record if stamp.record is not None else stamp.opened
-    return expected is not None and record_of(found) == expected
+        expected = stamp.record if stamp.record is not None else stamp.opened
+        return expected is not None and await program_records.held(conn, stamp.owner_id, kind, expected)
 
 
 async def stored_access(env: Any, session: records.LocalSession) -> tuple[str, str | None] | None:

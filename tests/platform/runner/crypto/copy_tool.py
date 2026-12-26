@@ -12,6 +12,7 @@
 | `src/agent_hub/methods/vectors.py` | `src/agent_runner/crypto/methods/vectors.py`  |
 | `src/agent_hub/vault/vectors.py` | `src/agent_runner/crypto/vaultitems/vectors.py` |
 | `src/agent_hub/central/{vectors,secretformat,buildrule}.py` | `src/agent_runner/crypto/centralsecrets/...` |
+| `src/agent_hub/deploy/sshsig.py` | `src/agent_runner/crypto/deploysig/sshsig.py` |
 | `src/agent_hub/directmessages/vectors.py` | `src/agent_runner/crypto/directmessages/vectors.py` |
 | `src/agent_hub/deploy/{approval,gate,mailbox,record,sshsig}.py` | `src/agent_runner/crypto/deploy/...` |
 | `tests/platform/hub/crypto/...`  | `tests/platform/runner/crypto/...`            |
@@ -71,6 +72,9 @@ SOURCE_FILES = (
     # ADR-538 section 4c: the format of the root-signed build rules, which the executor verifies before it builds
     ("src/agent_hub/central/buildrule.py", "src/agent_runner/crypto/centralsecrets/buildrule.py"),
     ("src/agent_hub/central/vectors.py", "src/agent_runner/crypto/centralsecrets/vectors.py"),
+    # ADR-1821 section 7: the SSHSIG form of a passkey approval, which the device verifies before it gives the person's
+    # GitHub approval of a release, in `deploysig`
+    ("src/agent_hub/deploy/sshsig.py", "src/agent_runner/crypto/deploysig/sshsig.py"),
     # ADR-1050: the vector section of the direct message (`direct-message.json`).
     ("src/agent_hub/directmessages/vectors.py", "src/agent_runner/crypto/directmessages/vectors.py"),
     # ADR-849 step 7: the reader's side of the deploy mailbox, which `agent-platform deploy pending` and `deploy sign`
@@ -107,6 +111,7 @@ MODULE_NAMES = (
     ("agent_hub.central.secretformat", "agent_runner.crypto.centralsecrets.secretformat"),
     ("agent_hub.central.buildrule", "agent_runner.crypto.centralsecrets.buildrule"),
     ("agent_hub.central.vectors", "agent_runner.crypto.centralsecrets.vectors"),
+    ("agent_hub.deploy.sshsig", "agent_runner.crypto.deploysig.sshsig"),
     ("agent_hub.vault.vectors", "agent_runner.crypto.vaultitems.vectors"),
     ("agent_hub.methods.vectors", "agent_runner.crypto.methods.vectors"),
     ("agent_hub.methods", "agent_runner.crypto.methods"),

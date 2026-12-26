@@ -217,6 +217,19 @@ def test_a_release_needs_its_gate() -> None:
     assert (unread.passes, unread.reasons) == (False, ("release_gate",))
 
 
+def test_a_release_the_approvals_ordered_passes_only_into_main() -> None:
+    """ADR-1821 section 5: the release approval is the person's order (origin `release`), so the verdict `person` of the
+    release stage passes. Red on the old state: only `api` passed, so every approved release ended
+    `assessment_failed`."""
+    facts = release_facts(APP)
+    found = assessor(row(stored(facts, "success"), origin="release", head_ref="staging")).assess(request("main"))
+    assert (found.passes, found.method) == (True, "merge")
+    held = assessor(row(stored(facts, "pending"), origin="release", head_ref="staging")).assess(request("main"))
+    assert (held.passes, held.reasons) == (False, ("release_gate",))
+    feature = assessor(row(stored(feature_facts(APP, change_class="none")), origin="release")).assess(request())
+    assert (feature.passes, feature.reasons) == (False, ("person",))
+
+
 def test_a_release_of_the_hubs_own_path_never_passes() -> None:
     facts = release_facts(APP)
     found = assessor(row(stored(facts, "success"), origin="auto_merge", head_ref="staging")).assess(request("main"))
@@ -328,10 +341,10 @@ def test_with_records_the_executor_takes_the_reviews_of_the_review_columns(recor
 
 def test_the_switched_statement_appends_the_review_columns_to_the_one_from_before() -> None:
     """Review 2 of #2296, defect 4: the executor's statement of the switch off is the one from before the switch."""
-    columns, rest = engine._ROW.split(" FROM ", 1)
+    columns, rest = engine._ROW.split(" FROM hub.", 1)
     assert "review" not in columns
     assert "open_blockers" not in engine._ROW + engine._ROW_RECORDED
-    assert columns + ", " + review_columns.COLUMNS + " FROM " + rest == engine._ROW_RECORDED
+    assert columns + ", " + review_columns.COLUMNS + " FROM hub." + rest == engine._ROW_RECORDED
     assert engine.row_statement(classes=False, records=False) == engine._ROW
     assert engine.row_statement(classes=False, records=True) == engine._ROW_RECORDED
     # #2383: the merge blockers are counted at the head the statement reads, never taken from `p.open_blockers`
@@ -340,9 +353,9 @@ def test_the_switched_statement_appends_the_review_columns_to_the_one_from_befor
         " AND b.head_sha = p.head_sha AND b.kind = 'review')"
     )
     assert counted == engine.HEAD_BLOCKERS
-    assert engine.row_statement(classes=True, records=False) == columns + ", " + counted + " FROM " + rest
+    assert engine.row_statement(classes=True, records=False) == columns + ", " + counted + " FROM hub." + rest
     assert engine.row_statement(classes=True, records=True) == (
-        columns + ", " + counted + ", " + review_columns.COLUMNS + " FROM " + rest
+        columns + ", " + counted + ", " + review_columns.COLUMNS + " FROM hub." + rest
     )
     assert "open_blockers" not in engine._ROW_BLOCKERS + engine._ROW_RECORDED_BLOCKERS
 
@@ -472,7 +485,7 @@ CASES = [
 """Heads of the feature stage (classed, unclassed, red) and of a release (its gate passed, held)."""
 
 
-@pytest.mark.parametrize("origin", ["api", "merge_order", "auto_merge", "coordinator"])
+@pytest.mark.parametrize("origin", ["api", "merge_order", "auto_merge", "coordinator", "release"])
 @pytest.mark.parametrize(("head_ref", "base", "facts", "gate"), CASES)
 def test_the_stored_decision_answers_as_the_executors_own_assessment(
     origin: str, head_ref: str, base: str, facts: Any, gate: str | None
@@ -516,6 +529,8 @@ def test_with_decided_a_merge_order_passes_a_person_verdict_only_in_the_feature_
     refused = engine.judged(release, request("main"), engine.ORDER, None)
     assert (refused.passes, refused.reasons, refused.blockers) == (False, ("person",), ("person",))
     assert engine.judged(release, request("main"), engine.PERSON, None).passes is True
+    assert engine.judged(release, request("main"), engine.RELEASE, None).passes is True
+    assert engine.judged(feature, request(), engine.RELEASE, None).passes is False
     assert engine.judged(feature, request(), "auto_merge", None).passes is False
     moved = engine.judged(feature, request(head="c" * 40), engine.PERSON, None)
     assert (moved.passes, moved.reasons) == (False, ("person",))

@@ -11,7 +11,7 @@ Owning document: 11-agent-access.md section 8.4 (`subscriptions mailbox --from-k
   and its password (1 to 1024 characters).
   Sealed under the user's `CK` like every credential body; one record per
   user, written and used only by the user's agent tool (`credentials set-kas`, `subscriptions mailbox --from-kas`).
-  Amended 2026-12-23 by ORG-KAS (ADR-418 as amended): with the switch `org_kas` on the record belongs to the organization, sealed under its credential key; a user's record stays only until it is moved.
+  Amended 2026-12-23 by ORG-KAS (ADR-418 as amended): with both switches `org_kas` and `org_subscriptions` on the record belongs to the organization, sealed under its credential key; a user's record stays only until it is moved.
 
 ## Audit (`audit/credential.put.json`, `audit/credential.delete.json`)
 - The detail `kind` takes `kas` (through `credential_kind`).

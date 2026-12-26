@@ -5,7 +5,8 @@ context whose org logs are verified by the real reconcile steps.
 `CredHub` extends the platform hub of the reconcile rig (signature gate, signed answers, contract validation of every
 answer) with `GET /v1/device/requests/{id}`, `POST /v1/device/requests/{id}/responses` (gapless `seq`, identical
 retries, `403 forbidden` once a final response arrived or the request was closed), `POST
-/v1/device/requests/{id}/picture` (the relayed picture of a check for humans, ADR-100 amendment of 2026-12-12), `GET|PUT
+/v1/device/requests/{id}/picture` (the relayed picture of a check for humans, ADR-100 amendment of 2026-12-12), `POST
+/v1/device/requests/{id}/release-review` (whether a release's GitHub approval may be written, `judge`), `GET|PUT
 /v1/device/credentials/{owner}/{kind}` (author signature with the device key, `expected_version`, the current `CK`
 epoch, an active request of the owner - or, for `renewal: true`, the rule the hub must keep for it: only kind
 `openai_subscription` and only for an owner the hub names this device for, `renewers`, else `403 forbidden`;
@@ -174,6 +175,8 @@ class CredHub(PlatformHub):
     """Per PUT, in order: `before` (connection lost before the hub stored), `after` (stored, answer lost), `""`."""
     bot_ids: dict[str, int]
     """The hub's mirror `hub.telegram_bot_use`: the stored `bot_id` of each owner's `telegram_bot` record."""
+    judge: Callable[[], tuple[int, dict[str, Any]]]
+    """What the hub answers a `github.release_review` that asks whether it may write."""
     renewers: set[str]
     """The owners whose subscription login this device renews (the hub names them in `quota_poll_owners`): the only
     owners a write with `renewal: true` is accepted for."""
@@ -182,6 +185,7 @@ class CredHub(PlatformHub):
         self.stored_requests, self.listed, self.records, self.changed = {}, None, {}, []
         self.ck_epoch, self.put_refusals, self.get_refusals, self.put_lost = 1, [], [], []
         self.bot_ids, self.renewers = {}, set()
+        self.judge = lambda: (403, {"error": "forbidden"})
 
     def add_request(self, envelope: Json) -> str:
         self.check("api/device-request-get.response.json", {"envelope": envelope})
@@ -207,6 +211,8 @@ class CredHub(PlatformHub):
             self.check("api/device-request-get.response.json", answer)
             return 200, answer
         if parts[:3] == ["v1", "device", "requests"] and len(parts) == 5 and method == "POST":
+            if parts[4] == "release-review":
+                return self.release_review(parts[3], body)
             return self.picture(parts[3], body) if parts[4] == "picture" else self.response(parts[3], body)
         if parts[:3] == ["v1", "device", "credentials"] and len(parts) == 5:
             owner, kind = parts[3], parts[4]
@@ -251,6 +257,17 @@ class CredHub(PlatformHub):
                 if other.envelope["header"]["id"] == root or other.envelope["header"]["follows"] == root:
                     other.closed = True
         return 200, {}
+
+    def release_review(self, request_id: str, body: Any) -> tuple[int, dict[str, Any]]:
+        """`POST /v1/device/requests/{id}/release-review` of an active request: `judge`, checked by the contract."""
+        self.check("api/device-request-release-review.request.json", body)
+        found = self.stored_requests.get(request_id)
+        if found is None or found.closed:
+            return 403, {"error": "forbidden"}
+        status, answer = self.judge()
+        if status == 200:
+            self.check("api/device-request-release-review.response.json", answer)
+        return status, answer
 
     def picture(self, request_id: str, body: Any) -> tuple[int, dict[str, Any]]:
         """`POST /v1/device/requests/{id}/picture` as the hub answers it (`agent_hub.requests.store.post_picture`):

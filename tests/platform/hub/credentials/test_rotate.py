@@ -7,11 +7,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub.credentials import records, routes
 from agent_hub.crypto.encoding import b64u_decode, canonical
+from agent_hub.models import candidate_rows
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor
@@ -146,8 +148,8 @@ def test_a_rotation_carries_a_primary_record_of_every_kind(desk: Desk) -> None:
         if kind == records.TELEGRAM_BOT:
             body["bot_id"] = BOT_ID
         if kind == records.KAS:
-            # while `org_kas` is on a user stores no `kas` record any more (`org_owned`, ADR-418 as amended on
-            # 2026-12-23); one stored before stays the user's and its rotation carries it
+            # while `org_kas` and `org_subscriptions` are on a user stores no `kas` record any more (`org_owned`,
+            # ADR-418 as amended on 2026-12-23); one stored before stays the user's and its rotation carries it
             _stored_before(desk, writer, record)
         else:
             assert writer.browser.put(f"/v1/me/credentials/{kind}", json=body).status_code == 200, kind
@@ -267,3 +269,18 @@ class Plan:
 
     def unauthorized_wrap(self) -> None:
         self.wraps.append(self.desk.wrap(self.writer, self.writer, 2, self.desk.scene.stranger))
+
+
+def test_a_committed_rotation_announces_the_owner_s_moved_candidate_lists(desk: Desk, monkeypatch: Any) -> None:
+    """ADR-1963 section 2 (the coordinator's decision (b) of 2026-12-22): a committed rotation announces the prepared
+    candidate lists with a record of its owner (`candidate_rows.moved`, owner the rotating user) after its commit; a
+    refused rotation, which changes nothing, announces nothing."""
+    moved: list[dict[str, Any]] = []
+    monkeypatch.setattr(candidate_rows, "moved", lambda **ids: moved.append(ids))
+    writer, stored = _setup(desk)
+    refused = _rotate(writer, 3, _wraps(desk, writer, 3), _rotated(desk, writer, stored, 3))
+    assert refused.status_code == 409, refused.text
+    assert moved == []
+    response = _rotate(writer, 2, _wraps(desk, writer), _rotated(desk, writer, stored))
+    assert response.status_code == 200, response.text
+    assert moved == [{"owner": UUID(writer.id)}]

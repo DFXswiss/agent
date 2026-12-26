@@ -10,6 +10,7 @@ from typing import Any
 
 from agent_hub.mergepolicy import assess
 from agent_hub.merging import executor, requests
+from agent_hub.release import exception, merge_word
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import Engine, Writer, ask, pull, requests_path, set_pull
 from tests.platform.hub.merging.test_executor import queued, run, state
@@ -59,6 +60,17 @@ def test_a_check_before_the_assessment_is_the_one_blocker(checkpoints: Checkpoin
     assert [item["code"] for item in listed(checkpoints, ident)["blockers"]] == ["stale_head"]
 
 
+def test_every_reason_of_a_release_has_its_own_sentence() -> None:
+    """Red without the change: the person read "See the hub's reason code."."""
+    codes = [exception.MISMATCH, exception.NOT_ADMIN, exception.RULES_UNREAD, exception.REQUIRED]
+    codes += [merge_word.UNCLEAR, merge_word.BLOCKED, merge_word.BEHIND, merge_word.REVIEW]
+    lines = requests.blocker_lines(codes)
+    assert lines is not None
+    texts = [line["text"] for line in lines]
+    assert requests.UNKNOWN_TEXT not in texts
+    assert len(set(texts)) == len(codes)
+
+
 def test_a_merged_request_names_its_commit_and_no_blocker(checkpoints: Checkpoints) -> None:
     engine, writer = Engine(), Writer()
     ident = queued(checkpoints, 64, engine)
@@ -85,6 +97,8 @@ def test_blockers_are_codes_of_their_form_and_bounded() -> None:
     assert executor.blockers_of("x", many) == list(many[: requests.BLOCKERS_MAX])
     assert requests.blocker_lines(None) is None
     assert requests.blocker_lines(["unknown_code"]) == [{"code": "unknown_code", "text": "See the hub's reason code."}]
+    [named] = requests.blocker_lines(["rule_required_signatures"]) or []
+    assert "(required_signatures)" in named["text"]
     assert requests.blocker_lines(["facts_pending"]) == [
         {"code": "facts_pending", "text": "The hub had no fresh facts of this head within 30 minutes."}
     ]

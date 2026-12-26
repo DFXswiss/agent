@@ -240,14 +240,18 @@ NOTICES_MAX = 50
 """The waiting notices one read hands out at most (of links read with their last report first, then the oldest)."""
 ITEMS_MAX = 100
 """The items of one report."""
-STARTS_PER_REPORT = 5
+STARTS_PER_REPORT = 2
 """The most tasks one report starts a main session for (`_lock`, ADR-2431): each start creates a session, its first
 transition, its audit and the routing of its prompts inside the request, so the report's cost grew with its starts up
-to `ITEMS_MAX`, also with every placement after the answer. Only a task the conditions of a start admit counts
-(`_startable`): a task they refuse takes no place, so refused tasks ahead in the items never keep a later one from its
-start. The notice of a task beyond the bound is kept, answered `waits` and started by one of the device's next
-reports, which name the conflict again while it is untold (as `automerge.store.HAND_OVERS_PER_REPORT` bounds the
-hand-overs of a report)."""
+to `ITEMS_MAX`, also with every placement after the answer. A start costs about 40 statements in the request (the
+checks of `_wake`, the item of its task read alone in `_one`, `create_main_session` with the task's state, frames and
+attention record), about 9 ms on a one-core test VM: with five starts a report of `ITEMS_MAX` notices made 238 to 241
+statements and took 87.5 to 97.5 ms at the hub, about half of its time in its starts; with two it made 114 to 115
+statements and took 59.9 to 73.1 ms (#2638, V17). So a report starts two, as it hands over two. Only a task
+the conditions of a start admit counts (`_startable`): a task they refuse takes no place, so refused tasks ahead in the
+items never keep a later one from its start. The notice of a task beyond the bound is kept, answered `waits` and
+started by one of the device's next reports, which name the conflict again while it is untold (as
+`automerge.store.HAND_OVERS_PER_REPORT` bounds the hand-overs of a report)."""
 STATES = ("clean", "conflict", "checking", "merged", "closed")
 ENDED_STATES = ("merged", "closed")
 """A pull request that ended (a closed one the watch reported may be reopened and stays assigned; a merged one is never
@@ -354,17 +358,12 @@ repository that the hub's records do not tie to the watching task, which no devi
 _PENDING = automerge.OUTCOME_PENDING.format(link="l")
 
 
-def _watcher(pending: str) -> str:
-    """`_WATCHER` with `pending` as the condition of a pending auto-merge outcome of the link `l`."""
-    return (
-        " LEFT JOIN LATERAL (SELECT i.task_id, i.sealed, i.session_id, i.user_id FROM hub.pr_involvement i"
-        " JOIN hub.task it ON it.id = i.task_id WHERE t.state = 'closed' AND l.outcome IS NULL"
-        f" AND NOT {pending} AND i.wg_id = l.wg_id AND i.epoch = l.epoch AND i.tag = l.tag AND it.state <> 'closed'"
-        " AND i.role IN ({roles}) ORDER BY i.at DESC, i.id DESC LIMIT 1) i ON true"
-    ).format(roles=", ".join(f"'{role}'" for role in WORKING_ROLES))
-
-
-_WATCHER = _watcher(_PENDING)
+_WATCHER = (
+    " LEFT JOIN LATERAL (SELECT i.task_id, i.sealed, i.session_id, i.user_id FROM hub.pr_involvement i"
+    " JOIN hub.task it ON it.id = i.task_id WHERE t.state = 'closed' AND l.outcome IS NULL"
+    f" AND NOT {_PENDING} AND i.wg_id = l.wg_id AND i.epoch = l.epoch AND i.tag = l.tag AND it.state <> 'closed'"
+    " AND i.role IN ({roles}) ORDER BY i.at DESC, i.id DESC LIMIT 1) i ON true"
+).format(roles=", ".join(f"'{role}'" for role in WORKING_ROLES))
 """The open task a link of a closed task is watched for (`i`, none for a link of an open task or with a pending
 auto-merge outcome): with `hub.pr_link l` and its `hub.task t`; the watching task is `_TASK`."""
 
@@ -410,13 +409,20 @@ watch settles"):a device's link whose session ran `github.merge_base` on the pul
 neither created nor adopted it - the link `involvement.register` made, which no device reports to
 `POST /v1/device/pr-outcomes` (a device reports only the links of its own `github.create_pull_request`). Kept in
 `agent_hub.tasks.obligations`, whose fix check leaves such a link out (its time is always the hub's)."""
-_PULL_STATE = (
-    " LEFT JOIN LATERAL (SELECT true AS tied FROM hub.core_pull_task x WHERE x.repo_id = w.repo_id"
-    f" AND x.number = w.number AND x.task_id = {_TASK} LIMIT 1) x ON true"
-    " LEFT JOIN hub.core_repo cr ON cr.id = w.repo_id AND x.tied AND cr.unlisted_at IS NULL AND cr.coordinated"
-    " AND cr.read_error IS NULL AND cr.read_failure IS NULL AND cr.reader = 'ok'"
-    " LEFT JOIN hub.core_pull cp ON cp.repo_id = cr.id AND cp.number = w.number"
-)
+
+
+def _pull_repo(task: str) -> str:
+    """The first part of `_PULL_STATE`: the repository `cr` of a pull request the hub's records tie to the watching
+    task, with `task` as the SQL expression of that task."""
+    return (
+        " LEFT JOIN LATERAL (SELECT true AS tied FROM hub.core_pull_task x WHERE x.repo_id = w.repo_id"
+        f" AND x.number = w.number AND x.task_id = {task} LIMIT 1) x ON true"
+        " LEFT JOIN hub.core_repo cr ON cr.id = w.repo_id AND x.tied AND cr.unlisted_at IS NULL AND cr.coordinated"
+        " AND cr.read_error IS NULL AND cr.read_failure IS NULL AND cr.reader = 'ok'"
+    )
+
+
+_PULL_STATE = f"{_pull_repo(_TASK)} LEFT JOIN hub.core_pull cp ON cp.repo_id = cr.id AND cp.number = w.number"
 """The reader's row of a link's core pull request (`hub.pr_link_watch.repo_id` and `number`, module docstring "The
 state from the hub's reader"): only of a pull request the hub's own records tie to the link's watching task
 (`hub.core_pull_task`, `x`: a device names a pull request in the clear, the hub never takes its word for the binding),
@@ -441,59 +447,80 @@ reader's row is (the newer of its read and the repository's last complete reconc
 
 
 _SCOPE = "l.wg_id = ANY(%(wgs)s) AND l.sealed IS NOT NULL"
-_CANDIDATE_COLUMNS = "l.wg_id, l.epoch, l.tag, l.task_id, l.session_id, l.linked_by, l.sealed, l.outcome, l.created_at"
 _SETTLED = (
-    " CROSS JOIN LATERAL (SELECT bool_or(r.role = 'resolved_conflicts') AS resolved,"
-    " bool_or(r.role IN ('created', 'adopted')) AS made FROM hub.pr_involvement r WHERE r.wg_id = l.wg_id"
-    " AND r.epoch = l.epoch AND r.tag = l.tag AND r.session_id = l.session_id"
-    " AND r.role IN ('resolved_conflicts', 'created', 'adopted')) h"
+    "(SELECT bool_or(r.role = 'resolved_conflicts') AND NOT bool_or(r.role IN ('created', 'adopted'))"
+    " FROM hub.pr_involvement r WHERE r.wg_id = l.wg_id AND r.epoch = l.epoch AND r.tag = l.tag"
+    " AND r.session_id = l.session_id AND r.role IN ('resolved_conflicts', 'created', 'adopted'))"
 )
 """`HUB_OUTCOME` of a link `l` as one read of its rows of `hub.pr_involvement` (`pr_involvement_pull`): the link's
-session resolved its conflicts (`h.resolved`) and neither created nor adopted it (`h.made`); a link without a session
-or without such rows reads null, which `_CANDIDATES` takes as false."""
-_CANDIDATES = (
-    f"(SELECT {_CANDIDATE_COLUMNS}, false AS settled FROM hub.pr_link l WHERE {_SCOPE} AND l.outcome IS NULL"
-    f" UNION ALL SELECT {_CANDIDATE_COLUMNS}, COALESCE(h.resolved AND NOT h.made, false) FROM hub.pr_link l{_SETTLED}"
-    f" WHERE {_SCOPE} AND l.outcome = 'closed'"
-    f" UNION ALL SELECT {_CANDIDATE_COLUMNS}, false FROM hub.pr_link l JOIN hub.auto_merge_state a"
-    " ON a.wg_id = l.wg_id AND a.epoch = l.epoch AND a.tag = l.tag AND a.state = 'merging'"
-    f" WHERE {_SCOPE} AND l.outcome = 'merged') l"
+session resolved its conflicts and neither created nor adopted it; null, which counts as false, for a link without a
+session or without such rows. As two `EXISTS` the planner read `hub.pr_involvement` whole, twice (before #2450)."""
+_FOUND_COLUMNS = "l.wg_id, l.epoch, l.tag, l.created_at, l.sealed, l.task_id, l.session_id, l.linked_by"
+_MINE = (
+    f"SELECT t.id, n.id AS main, n.state FROM hub.task t JOIN LATERAL ({NEWEST_MAIN.format(task='t.id')}) n ON true"
+    " WHERE t.wg_id = ANY(%(wgs)s) AND t.state <> 'closed' AND n.device_id = %(device)s"
 )
-"""The links of the read's workgroups with a sealed body that the assignment can take, as `l` (ADR-1191): those
-without an outcome, those `closed` with `settled` (`HUB_OUTCOME`, `_SETTLED`, read only for them), and those `merged`
-whose auto-merge outcome is pending (`automerge.OUTCOME_PENDING`). The three parts split the links by their outcome, so
-no link comes twice, and the planner estimates the links the per-link reads below run for by their outcome. Read as one
-condition over every link of the workgroups (before #2450), the plan was estimated for all of them (a cost of about
-217,000 in production, above `jit_above_cost`, so PostgreSQL compiled it: about 48 ms) and read `HUB_OUTCOME` as two
-scans of `hub.pr_involvement`."""
-_MERGING = (
-    " LEFT JOIN hub.auto_merge_state a ON a.wg_id = l.wg_id AND a.epoch = l.epoch AND a.tag = l.tag"
-    " AND a.state = 'merging'"
+"""The open tasks of the read's workgroups whose newest main session is on the reading device, with that session. The
+workgroups change no row, because a link is always of its task's workgroup (`contexts.store.new_link`, `link_by_user`)
+and `_FOUND` takes only links of these; without them the read looked up the newest main session of every open task of
+the hub."""
+_FOUND = (
+    f"SELECT {_FOUND_COLUMNS}, m.main, m.state AS main_state, true AS task_open, false AS pending"
+    f" FROM mine m JOIN hub.pr_link l ON l.task_id = m.id WHERE {_SCOPE} AND NOT {_PENDING}"
+    f" AND (l.outcome IS NULL OR (l.outcome = 'closed' AND {_SETTLED}))"
+    " UNION ALL SELECT l.wg_id, l.epoch, l.tag, l.created_at, i.sealed, i.task_id, i.session_id, i.user_id, n.id,"
+    f" n.state, true, false FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
+    f" JOIN LATERAL ({NEWEST_MAIN.format(task='i.task_id')}) n ON true"
+    f" WHERE {_SCOPE} AND l.outcome IS NULL AND t.state = 'closed' AND n.device_id = %(device)s"
+    f" UNION ALL SELECT {_FOUND_COLUMNS}, n.id, n.state, t.state <> 'closed', true FROM hub.auto_merge_state a"
+    " JOIN LATERAL (SELECT * FROM hub.pr_link l WHERE l.wg_id = a.wg_id AND l.epoch = a.epoch AND l.tag = a.tag"
+    " LIMIT 1) l ON true"
+    f" JOIN hub.task t ON t.id = l.task_id JOIN LATERAL ({NEWEST_MAIN.format(task='l.task_id')}) n ON true"
+    f" WHERE a.state = 'merging' AND {_SCOPE} AND n.device_id = %(device)s"
 )
-"""The link's pending auto-merge outcome (`automerge.OUTCOME_PENDING`) as a join of its row (`a`, at most one: the
-primary key), read once per candidate instead of once per condition."""
+"""The links the reading device watches, whatever their watch says (ADR-1191), in three parts no link is in twice: the
+links of its open tasks (`_MINE`) without an outcome, or `closed` with `HUB_OUTCOME` (`_SETTLED`); the links of closed
+tasks an open task of the device adopted (`_WATCHER`); and the links whose auto-merge outcome is pending
+(`automerge.OUTCOME_PENDING`), of an open task or a closed one. Found from the device, not by reading every open link of
+its workgroups and dropping those of the other devices at the end (before #2703), it reads what one device watches."""
+_WATCH_COLUMNS = (
+    "w.state, w.told_session_id, w.told_key, w.checked_at, w.conflict_key, w.conflict_at, w.conflict_since,"
+    " w.polled_at, w.repo_id, w.number, w.text_mark"
+)
+
+
+def _in_order(link: str) -> str:
+    """The order of the assignment's page: the links the reports read longest ago first; `link` the alias of the
+    link's own columns, `w` that of its watch."""
+    return (
+        f' ORDER BY w.polled_at ASC NULLS FIRST, {link}.created_at DESC, {link}.epoch DESC, {link}.tag COLLATE "C" DESC'
+    )
 
 
 def _assignment(columns: str) -> str:
-    """The assignment's one statement with the `pull` columns `columns` (module docstring, "Assignment"), over the
-    candidate links (`_CANDIDATES`) with the parameters `wgs`, `device` and `max`. It answers exactly what one condition
-    over every link of the workgroups answered: a link without an outcome, or `closed` with `HUB_OUTCOME`, of an open
-    task (or adopted by one) whose watch is not `merged`, or any link whose auto-merge outcome is pending."""
+    """The assignment's one statement with the `pull` columns `columns` (module docstring, "Assignment"), with the
+    parameters `wgs`, `device` and `max`: the page of the links the device watches (`_FOUND`) whose watch is not
+    `merged` or whose auto-merge outcome is pending, and only for the links of that page the told session, the waiting
+    notice and the reader's row of the pull request (`_PULL_STATE`). Each read of one row by its key is a `LATERAL` with
+    `LIMIT 1`, so the plan never reads a whole table for the page (every kept pull request, about 4 ms). It answers
+    exactly what one condition over every link of the workgroups answered (`test_pr_watch_assigned_volume.py`)."""
+    page = (
+        "SELECT f.wg_id, f.epoch, f.tag, f.created_at, f.sealed, f.task_id, f.session_id, f.linked_by, f.main,"
+        f" f.main_state, f.task_open, {_WATCH_COLUMNS} FROM found f"
+        " LEFT JOIN LATERAL (SELECT * FROM hub.pr_link_watch w"
+        " WHERE w.wg_id = f.wg_id AND w.epoch = f.epoch AND w.tag = f.tag LIMIT 1) w ON true"
+        f" WHERE f.pending OR w.state IS DISTINCT FROM 'merged'{_in_order('f')} LIMIT %(max)s"
+    )
     return (
-        f"SELECT l.wg_id, l.epoch, l.tag, COALESCE(i.sealed, l.sealed), {_TASK},"
-        " CASE WHEN i.task_id IS NULL THEN l.session_id ELSE i.session_id END,"
-        " CASE WHEN i.task_id IS NULL THEN l.linked_by ELSE i.user_id END, n.id, n.state,"
-        f" w.state, {_TOLD}, w.checked_at, w.conflict_key, {_CONFLICT_AT}, {_OPEN},"
-        " EXISTS (SELECT 1 FROM hub.pr_link_notice p WHERE p.wg_id = l.wg_id AND p.epoch = l.epoch AND p.tag = l.tag"
-        f" AND p.task_id = {_TASK}), {columns} FROM {_CANDIDATES} JOIN hub.task t ON t.id = l.task_id{_MERGING}"
-        f"{_watcher('a.wg_id IS NOT NULL')}"
-        f" JOIN LATERAL ({NEWEST_MAIN.format(task=_TASK)}) n ON true"
-        " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
-        f" LEFT JOIN hub.session ts ON ts.id = w.told_session_id{_PULL_STATE}"
-        f" WHERE (({_OPEN} AND (l.outcome IS NULL OR l.settled) AND w.state IS DISTINCT FROM 'merged')"
-        " OR a.wg_id IS NOT NULL)"
-        " AND n.device_id = %(device)s ORDER BY w.polled_at ASC NULLS FIRST, l.created_at DESC, l.epoch DESC,"
-        ' l.tag COLLATE "C" DESC LIMIT %(max)s'
+        f"WITH mine AS MATERIALIZED ({_MINE}), found AS ({_FOUND})"
+        " SELECT w.wg_id, w.epoch, w.tag, w.sealed, w.task_id, w.session_id, w.linked_by, w.main, w.main_state,"
+        " w.state, CASE WHEN ts.task_id = w.task_id THEN w.told_key END, w.checked_at, w.conflict_key,"
+        f" {_CONFLICT_AT}, w.task_open,"
+        " EXISTS (SELECT 1 FROM hub.pr_link_notice p WHERE p.wg_id = w.wg_id AND p.epoch = w.epoch AND p.tag = w.tag"
+        f" AND p.task_id = w.task_id), {columns} FROM ({page}) w"
+        " LEFT JOIN LATERAL (SELECT s.task_id FROM hub.session s WHERE s.id = w.told_session_id LIMIT 1) ts ON true"
+        f"{_pull_repo('w.task_id')} LEFT JOIN LATERAL (SELECT * FROM hub.core_pull cp WHERE cp.repo_id = cr.id"
+        f" AND cp.number = w.number LIMIT 1) cp ON true{_in_order('w')}"
     )
 
 

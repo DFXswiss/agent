@@ -847,7 +847,7 @@ names a person who left the organization is switched like any other; the rule ke
 ```sh
 agent-platform automation catalog --org <org_id>              # triggers, actions and the three ready rules
 agent-platform automation save --org <org_id> --template <template> --name "Done when merged"
-agent-platform automation save --org <org_id> --topic <topic_id> --trigger status_changed --action '{"kind":"notify","to":"watchers"}' --name "Tell the watchers"
+agent-platform automation save --org <org_id> --trigger status_changed --action '{"kind":"notify","to":"watchers"}' --name "Tell the watchers"
 agent-platform automation list --org <org_id> --topic <topic_id>   # --archived: the archived rules; figures: on, off, archived, live (not archived; null from an older hub); full_reason: live or stored
 agent-platform automation show --org <org_id> --rule <rule_id>
 agent-platform automation save --org <org_id> --rule <rule_id> --expected-version 2 --trigger task_created --action '{"kind":"offer"}'   # the version show answered
@@ -1235,7 +1235,8 @@ fresh VM), never in the work VM; the required checks of a public repository's pu
 (ADR-552).
 A test run, a check of `.agent/ci.json` and a central build rule may ask for at most 5280 seconds (`timeout_seconds`): their VM lives 90 minutes from its start, the last 2 minutes kept for the output and the deletion, so a larger value is refused with a message that names the limit, never cut (ADR-1849).
 While the switch `test_run_files` is on, a run can hand over named result files (`files`) and a later run of the same task gets them (`files_from`), for example to combine the coverage of a split suite; the files stay sealed on the session's device and the operation's result shows their counts (ADR-2488).
-The full test suite of a pull request (`agent a38 run`, `agent a38 job`, the platform's CI checks of a head) runs only after Review 1 of that head without a merge blocker; the platform holds it until then, and before it a session runs only targeted tests of the changed files (ADR-655).
+What a pull request tests and measures says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
+The platform holds `agent a38 run`, `agent a38 job` and its CI checks of a head until Review 1 of that head without a merge blocker (ADR-655).
 In a listed, coordinated core repository that Review 1 is the record of `review.verdict` the hub stored for the head, and a review comment is refused there; elsewhere, and for a review whose verdict stored no record because of `not_core`, it is the defect-free Review 1 comment of the head.
 The one exception are the CI checks of the release
 pull request a release rule of the repository names (for example `develop` -> `main` from the repository's own
@@ -1799,6 +1800,8 @@ agent-platform program login           # the second agent program's subscription
 agent-platform program login --org <org_id>  # admins: the organization's subscription of that program, stored under
                                              # the organization's key by a device that holds it (as `claude login` of
                                              # the organization), for every session; only its quota is read centrally
+agent-platform program login --request <request_id> --wait 120  # until done; a login of an account the organization
+                                             # has already is taken back (`same_account_login`)
 agent-platform github status
 agent-platform github connect --from-gh    # the GitHub CLI login of this computer: no browser, every repository
 agent-platform github connect              # opens GitHub's device page for your user; returns request_id, user_code
@@ -2490,7 +2493,7 @@ agent-platform vnc --task <task_id>   # or --session <session_id>: the screen of
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider
-agent-platform credentials show-kas   # with org_kas: the organization's KAS login (admins; --org <org_id> among several): login, version, last change (never the password; never a session)
+agent-platform credentials show-kas   # with org_kas and org_subscriptions on: the organization's KAS login (admins; --org <org_id> among several): login, version, last change (never the password; never a session)
 agent-platform credentials reveal-kas   # its password, for your user's own identity only (audited; never a session)
 agent-platform credentials move-kas   # your user's own KAS login from before moves to the organization (no password typed)
 agent-platform credentials delete-kas   # removes the organization's KAS login (never a session)
@@ -2505,6 +2508,8 @@ agent-platform subscriptions use --id <subscription_id> --measure      # only me
 agent-platform subscriptions logout --id <subscription_id>       # drops the token; revoke it at the provider too
 agent-platform subscriptions remove --id <subscription_id>
 agent-platform subscriptions org --org <org_id>                  # an organization's subscriptions (its admins, ADR-1892)
+agent-platform subscriptions transfer --org <org_id> --id <subscription_id>   # move one of your own, of either program
+agent-platform subscriptions transfer --org <org_id> --back --id <subscription_id>   # move one you moved back to you
 agent-platform subscriptions transfer --org <org_id> --domain example.com --dry-run   # which own ones would move
 agent-platform subscriptions transfer --org <org_id> --domain example.com   # move them to the organization, no new login
 agent-platform subscriptions transfer --org <org_id> --job <job_id>   # go on with an interrupted transfer
@@ -2542,6 +2547,7 @@ agent-platform passkey add                                       # opens the set
 agent-platform recovery new                                      # a new recovery code, printed once (secret_fields)
 agent-platform release keys                                      # your registered approval keys: fingerprint and allowlist line
 agent-platform release request --wg <wg_id> --pull <n>           # the release's newest proposal, checked, and the hub's approvals
+agent-platform release overview --wg <wg_id> --pull <n>          # what the release brings, its open checks, the one reason that locks it and whether you may except them
 agent-platform release rollout --wg <wg_id> --pull <n>           # the ordered release's rollout steps as the target signed them
 agent-platform deploy targets --wg=<wg>                          # deploy targets: fingerprints, reader line, people to ask
 agent-platform deploy target-add --wg=<wg> --label=<label> --repository=<owner/name> --target=<gate target> --device-sig="<ssh-ed25519 line>" --device-kem=<b64u> --check
@@ -2654,6 +2660,8 @@ login, its renewal, the check for humans and the subscription's own mailbox - an
 `@<domain>` to the organization without a new login: the tool seals each one again under the organization's key, one
 request per subscription, and the hub shows the job to every admin (`--dry-run` first; `--job` goes on after an
 interruption; `--back --job` moves them back to you).
+`subscriptions transfer --org <org> --id <subscription>` moves exactly one of your own subscriptions the same way, of
+either agent program, and `--back --id <subscription>` brings one back that you moved there, also from the web.
 `subscriptions transfer --org <org> --program` moves your own subscription login of the second agent program to the
 organization the same way (ADR-1882 as amended on 2026-12-23): one record, so never two copies of the login; a login
 whose renewal is due is not moved (`renewal_due` names when); one that became due during the move keeps its job
@@ -2662,6 +2670,10 @@ Every refusal after the job's start names its `transfer_id` (a lost answer to th
 it up with `--job`); a new transfer while an earlier job's item is pending is
 `transfer_pending` naming that job, until the item is an hour old, its starter is no admin any more or it moves the
 login to another organization - then a new transfer releases it.
+`not_compared` in the answer of `transfer --program` or of a `program login` of the organization names its
+subscriptions of that program whose records do not open here (`id`, and why in `unverifiable`): whether one of them is
+of the same account is unknown, so tell your user; an admin whose tool opens them sees it in `subscriptions org`
+(`same_account_as`).
 When `subscriptions org` answers `rotation_due` (an admin was removed or demoted), an admin runs
 `subscriptions org-rotate --org`.
 It seals every record of the organization again - its KAS login too, and then the answer counts them by kind
@@ -3002,14 +3014,14 @@ names the `devices` of the hosted orchestrator whose runner has no Telegram brid
 update, and until then the state stays `unchecked` (no device checks the bot).
 A Telegram text reaches the
 orchestrator only while it is running, connecting or paused; a paused one is resumed for it, except while the
-organization's credit is used up or a model pause holds it: then it stays paused, and the text is kept like the one of
-a starting orchestrator below.
-A text sent while it is `starting` or `waiting` is kept by
-the device that serves its session for about five minutes and handed over once it runs, after that the chat is told it
-was not delivered; while no device serves the session (for example before its main session is placed on one), nothing
+organization's credit is used up or a model pause holds it: then it stays paused, and the text is kept as below.
+A text it cannot take now - it is `starting`, `waiting`, paused as above, not running or not connected - is kept for up
+to 23 hours and handed over by itself, once and in order, as soon as it can take it.
+The chat is told once that the text is kept and what helps, so nobody sends it again; after 23 hours the chat is told
+that it was not passed on.
+While no device serves the session (for example before its main session is placed on one), nothing
 reads the bot and Telegram itself keeps the text (up to 24 hours) until a device serves it again.
-Otherwise the chat
-gets a fixed text that it is not running, and nothing restarts it: the hub itself refuses a Telegram prompt that would
+Nothing restarts an orchestrator that is not running for a kept text: the hub itself refuses a Telegram prompt that would
 start a new main session or reopen the closed task, also when the orchestrator ended just before the text came.
 The commands (the token on stdin: through the connector as the `stdin` of `run`, on a command line from a variable,
 never as an argument):

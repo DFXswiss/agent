@@ -40,25 +40,24 @@ def go_const(path: str, name: str) -> str:
 
 
 CHECK_SKIPPED = ("LAUNCHER_CHECK", "skipped")
-"""The environment variable and its value by which the job `check` of platform-pr-check.yml tells its platform tests
-not to read the launcher's build. Where that job runs the launcher check (its part `launcher`: a feature head that
-changes what the check reads, the merge queue, a dispatch on develop or main), the part runs the guard of the build
-itself, right after the build (`scripts/light_consistency.py launcher`, which runs it without this variable). Where
-it runs none (a push and a dispatch on staging, ADR-1998, amendment of 2026-12-24; a feature branch that changes
-nothing the check reads since its merge base with develop, ADR-2546), the release suites build and check the launcher
-on the release head."""
+"""The environment variable and its value by which the part `platform` (`platform tests`) of platform-pr-check.yml
+tells its platform tests not to read the launcher's build: no light job builds the launcher (ADR-1998, amendment on
+runners of their own). The job `e2e static` of platform-web.yml, a heavy suite started by hand, runs the guard of the
+build right after `make launcher-check` wrote it (`scripts/light_consistency.py launcher`, which runs it without this
+variable), and the platform suite runs it with a build of its own (`built_binary`)."""
 
 
 def check_skipped() -> bool:
-    """Whether the test that reads the launcher's build is skipped here (`CHECK_SKIPPED`): building it in the
-    platform tests of the job would fetch the Go toolchain and build beside every other part."""
+    """Whether the test that reads the launcher's build is skipped here (`CHECK_SKIPPED`): building it in the light
+    platform tests would fetch the Go toolchain and build there, which only the heavy suites do."""
     name, value = CHECK_SKIPPED
     return os.environ.get(name) == value
 
 
 def built_binary() -> Path:
-    """The darwin/arm64 build of the launcher: `make launcher-check` writes it (the launcher part of the job `check`
-    runs it right before the guard that reads the build); elsewhere it is built here with the pinned toolchain."""
+    """The darwin/arm64 build of the launcher: `make launcher-check` writes it (the job `e2e static` of
+    platform-web.yml runs it right before the guard that reads the build); elsewhere it is built here with the pinned
+    toolchain."""
     path = Path(os.environ.get("LAUNCHER_BINARY", BUILD))
     if not path.is_file():
         go = subprocess.run([str(ROOT / "scripts/launcher/go.sh")], check=True, capture_output=True, text=True)

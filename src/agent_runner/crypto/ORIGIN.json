@@ -144,12 +144,6 @@
       "source": "src/agent_hub/deploy/record.py"
     },
     {
-      "adaptations": [],
-      "copy": "src/agent_runner/crypto/deploy/sshsig.py",
-      "sha256": "865ce9e8677becc8c1cbad7599f08c20a905c78bf4afd3ae2a0ceaacf190462f",
-      "source": "src/agent_hub/deploy/sshsig.py"
-    },
-    {
       "adaptations": [
         {
           "copy": "from agent_hub.deploy import mailbox, sshsig\nfrom agent_hub.crypto.encoding import b64u_decode, b64u_encode, body_json, canonical\nfrom agent_hub.crypto.errors import CryptoError\nfrom agent_hub.crypto.keys import ed25519_private, ed25519_public_raw, x25519_private, x25519_public_raw\nfrom agent_hub.crypto.vectors import Section, fixed, fixed_id\n",
@@ -159,6 +153,18 @@
       "copy": "src/agent_runner/crypto/deploy/vectors.py",
       "sha256": "de7490eb53bc0841bd22959e22af1e8a284826ab01ab61c237c38687834d89cf",
       "source": "src/agent_hub/deploy/vectors.py"
+    },
+    {
+      "adaptations": [],
+      "copy": "src/agent_runner/crypto/deploysig/sshsig.py",
+      "sha256": "865ce9e8677becc8c1cbad7599f08c20a905c78bf4afd3ae2a0ceaacf190462f",
+      "source": "src/agent_hub/deploy/sshsig.py"
+    },
+    {
+      "adaptations": [],
+      "copy": "src/agent_runner/crypto/deploysig/sshsig.py",
+      "sha256": "865ce9e8677becc8c1cbad7599f08c20a905c78bf4afd3ae2a0ceaacf190462f",
+      "source": "src/agent_hub/deploy/sshsig.py"
     },
     {
       "adaptations": [],
@@ -175,7 +181,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/encoding.py",
-      "sha256": "b112415ff2f9befc2aa45f3cf21a82034bd3302b0e388368874df6c2c6b8420d",
+      "sha256": "c6d12bb9fb787326cbbf3108809d3a9ab3ecff2dd7b9f19252f4cb03aa0d4a2e",
       "source": "src/agent_hub/crypto/encoding.py"
     },
     {
@@ -265,7 +271,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/log/events.py",
-      "sha256": "c9faf5542eab6a9a2bedfddab86524e1b84d5cc15fa927e5dac3c139fefcabed",
+      "sha256": "89be7ece3b086be876c91c0e802d98cc1303c50c861d352d0b1beb99d7324bc5",
       "source": "src/agent_hub/log/events.py"
     },
     {
@@ -604,8 +610,8 @@
     },
     {
       "copy": "tests/platform/runner/crypto/test_primitives.py",
-      "copy_sha256": "aeb6c9220cc97a30417a40262e33f0408d7c0c4bacd8ccec95b416d8fe4325f7",
-      "sha256": "8e7c355459f5e676041d54dc0fb4ed2833d0159d748fc45ad562a15f26b69be1",
+      "copy_sha256": "b1fa5cb28a3a8e8a6ea97d325e7fd92e38e6e88532d18d26cce6d9657e745732",
+      "sha256": "c3289ee5531a2e101eafe745259e3bdcef2e399886b5052bb26442e4a2de538a",
       "source": "tests/platform/hub/crypto/test_primitives.py"
     },
     {

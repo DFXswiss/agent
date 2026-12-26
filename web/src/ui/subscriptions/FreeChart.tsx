@@ -5,9 +5,11 @@
 // `ahead` and `preview` of the summary, `core/subscriptions/summary.ts`, ADR-091 sections 3c and 3d) in the variant of
 // the switch "Fable" of the page; the page reads the summary with the window of the chosen range and its lead step,
 // again when the range changes and every `REFRESH_MS` (`useSummary`), and shows "loading" here until the course of the
-// chosen range is there.
+// chosen range is there. The hub sends the course in pages of subscriptions (SUB-COURSE-PAGED): until the last one is
+// read, the chart draws the course of the pages so far and says above it how many subscriptions it counts of how many.
 import '../../core/i18n/lazy/monitoring';
 import { useMemo } from 'react';
+import { formatNumber } from '../../core/i18n';
 import type { ChartData } from '../../core/monitoring/series';
 import { providerName } from '../../core/subscriptions/subscriptions';
 import {
@@ -149,11 +151,28 @@ export function FreeChart({
   /** The form of the start page of net free (`ChartWithPreview.compact`). */
   readonly compact?: boolean;
 }) {
-  const { t } = useTexts();
+  const { t, locale } = useTexts();
   const { data, ahead, axis } = course;
   const title = t(fable ? 'subscriptions.history.title.fable' : 'subscriptions.history.title');
+  const page = variant.historyPage;
+  // a course of only some pages so far (SUB-COURSE-PAGED) is drawn as far as it is read and named incomplete, never
+  // shown as the complete one
+  const incomplete = data !== null && page !== null && page.next !== null;
   return (
-    <section className="flex min-w-0 flex-col gap-2" data-testid="subscriptions.history" data-range={range.id}>
+    <section
+      className="flex min-w-0 flex-col gap-2"
+      data-testid="subscriptions.history"
+      data-range={range.id}
+      data-complete={incomplete ? 'false' : 'true'}
+    >
+      {incomplete && (
+        <p className="text-sm text-gray-600" role="status" data-testid="subscriptions.history.incomplete">
+          {t('subscriptions.history.incomplete', {
+            counted: formatNumber(page.counted, locale),
+            total: formatNumber(page.total, locale),
+          })}
+        </p>
+      )}
       {data === null ? (
         // the loading text of the monitoring charts (`EntityCharts`)
         <p className="text-sm text-gray-600" data-testid="subscriptions.history.loading">
