@@ -390,6 +390,8 @@ export interface RulesQuery {
   readonly topic?: string | undefined;
   readonly archived?: boolean;
   readonly before?: string;
+  /** The rules of the page (`PAGE_MAX` when absent): a landing page reads no more than it shows. */
+  readonly limit?: number;
 }
 
 /** One page of the rules of `org` (newest ID first, at most `PAGE_MAX`). */
@@ -398,7 +400,7 @@ export async function readRulesPage(
   org: string,
   query: RulesQuery = {},
 ): Promise<RulesPage> {
-  const params = new URLSearchParams({ limit: String(PAGE_MAX) });
+  const params = new URLSearchParams({ limit: String(query.limit ?? PAGE_MAX) });
   if (query.topic !== undefined) params.set('topic', query.topic);
   if (query.archived === true) params.set('archived', 'true');
   if (query.before !== undefined) params.set('before', query.before);

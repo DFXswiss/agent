@@ -328,6 +328,9 @@ describe('the reads of the rules', () => {
     expect((await readRulesPage(t.context, t.org, { topic: undefined })).items.map((found) => found.id)).toEqual([A]);
     expect(t.client.of(route)[1]!.target).not.toContain('archived');
     expect(t.client.of(route)[1]!.target).not.toContain('topic=');
+    // a landing page asks for no more rules than it shows
+    await readRulesPage(t.context, t.org, { limit: 10 });
+    expect(t.client.of(route)[2]!.target).toContain('limit=10');
     expect(t.client.of(route)[1]!.target).not.toContain('before=');
     t.client.on(route, () => ({ rules: 'no' }));
     await expect(readRulesPage(t.context, t.org)).rejects.toMatchObject({ code: 'unavailable' });

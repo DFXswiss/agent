@@ -98,6 +98,20 @@ describe('the overview', () => {
     expect(ended).toHaveAttribute('href', `/o/${t.org}/milestones/all?state=ended`);
   });
 
+  it('opens the full list with the search, the workgroup and the order of the page', async () => {
+    const t = await milestoneWorld();
+    const answer = await listAnswer(t, [milestoneRow(t)]);
+    const counts = { open: 9, at_risk: 2, overdue: 1, live: 12, ended: 0, all: 12 };
+    t.client.on(`GET ${listPath(t)}`, () => ({ ...answer, counts }));
+    // the state of a tile stays: the hub lists the open milestones alone, whose number the link names
+    open(t, `/o/${t.org}/milestones?wg=${t.wg}&sort=title&state=at_risk#q=pay`);
+    const href = (await screen.findByTestId('milestones.open.show-all')).getAttribute('href')!;
+    const to = new URL(href, 'https://hub');
+    expect(to.pathname).toBe(`/o/${t.org}/milestones/all`);
+    expect(Object.fromEntries(to.searchParams)).toEqual({ wg: t.wg, sort: 'title' });
+    expect(to.hash).toBe('#q=pay');
+  });
+
   it('says when no milestone is open, without tones for zero', async () => {
     const t = await milestoneWorld();
     t.client.on(`GET ${listPath(t)}`, () => ({

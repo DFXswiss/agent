@@ -54,13 +54,19 @@ export const selectListRows =
 
 /**
  * The request target of a page; `tz` the reader's time zone of the readers the page brings (`core/work/zone.ts`),
- * named only while the hub has work management on.
+ * named only while the hub has work management on; `size` the rows of the page.
  */
-export function listTarget(wg: string, filter: string | null, before: string | null, tz: string | null = null): string {
+export function listTarget(
+  wg: string,
+  filter: string | null,
+  before: string | null,
+  tz: string | null = null,
+  size = PAGE_SIZE,
+): string {
   const params = new URLSearchParams();
   filterParams(filter, params);
   if (before !== null) params.set('before', before);
-  params.set('limit', String(PAGE_SIZE));
+  params.set('limit', String(size));
   // the order of the key (ADR-108 section 2), else the latest activity (KOR-32)
   if (!params.has('order')) params.set('order', 'activity');
   if (tz !== null) params.set('tz', tz);
@@ -72,7 +78,8 @@ export function listTarget(wg: string, filter: string | null, before: string | n
  * page, is left alone. Failures are recorded in the list (`status: error`, `code`), never thrown. `refresh` (after a
  * reconnect or resync of the live channel, KOR-11) loads the first page again even while another load runs (that one
  * may have been answered before the lost frames) and keeps the further pages already loaded and the list's state: a
- * failure leaves the rows as they are for the next round.
+ * failure leaves the rows as they are for the next round. `size` is the rows of the page: a page that shows only the
+ * first rows of a list loads no more than these.
  */
 export async function loadTasks(
   context: TasksContext,
@@ -80,6 +87,7 @@ export async function loadTasks(
   filter: string | null,
   more = false,
   refresh = false,
+  size = PAGE_SIZE,
 ): Promise<readonly TaskRow[]> {
   const { store } = context;
   const list = taskList(store.getState().tasks, wg, filter);
@@ -89,7 +97,7 @@ export async function loadTasks(
   try {
     const before = more ? list.nextBefore : null;
     const body = await readWithZone(store.getState(), (tz) =>
-      context.client.request('GET', listTarget(wg, filter, before, tz)),
+      context.client.request('GET', listTarget(wg, filter, before, tz, size)),
     );
     const valid =
       isRecord(body) &&

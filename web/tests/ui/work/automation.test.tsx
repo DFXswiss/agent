@@ -212,7 +212,7 @@ function hub(
   } = {},
 ) {
   const state = { live: options.live ?? [], archived: options.archived ?? [], one: options.one ?? rule(t, RULE) };
-  const page = options.page ?? 200;
+  const most = options.page ?? 200;
   const told = {
     ...(options.figures !== undefined && { figures: options.figures }),
     ...(options.full !== undefined && { full: options.full }),
@@ -221,6 +221,7 @@ function hub(
   t.client.on(`GET /v1/orgs/${t.org}/rules`, (_body, target) => {
     const query = new URL(target, 'https://hub').searchParams;
     const list = query.get('archived') === 'true' ? state.archived : state.live;
+    const page = Math.min(Number(query.get('limit')), most);
     const before = query.get('before');
     const from = before === null ? 0 : list.findIndex((item) => (item as { rule_id: string }).rule_id === before) + 1;
     const items = list.slice(from, from + page);
@@ -334,7 +335,7 @@ describe('the registration of the automation pages', () => {
 });
 
 describe('the organization page of the rules', () => {
-  it('shows a member the figures and the first ten rules, enabled first, without actions', async () => {
+  it('shows a member the figures and the newest ten rules, all it reads, without actions', async () => {
     const t = await world({ member: true });
     const live = Array.from({ length: 12 }, (_, index) =>
       rule(t, id(index), index % 3 === 0 ? { state: 'disabled' } : index === 1 ? { topic_id: TOPIC } : {}),
@@ -352,13 +353,14 @@ describe('the organization page of the rules', () => {
     expect(screen.getByTestId('automation.org.overview.figure.disabled')).toHaveTextContent('56');
     const items = screen.getAllByTestId('automation.org.list.item');
     expect(items).toHaveLength(10);
-    // the enabled rules first: id(1) is the first enabled one
-    expect(within(items[0]!).getByTestId('automation.rule.link')).toHaveTextContent('Done when merged');
-    expect(within(items[0]!).getByTestId('automation.rule.facts')).toHaveTextContent(
+    // the order of the hub, whatever a rule's state: id(1) is the second one
+    expect(screen.getByTestId('automation.org.newest')).toHaveTextContent('The newest 10 rules');
+    expect(within(items[1]!).getByTestId('automation.rule.link')).toHaveTextContent('Done when merged');
+    expect(within(items[1]!).getByTestId('automation.rule.facts')).toHaveTextContent(
       'The topic Payments · Switched on',
     );
-    expect(within(items[1]!).getByTestId('automation.rule.link')).toHaveTextContent('Rule without a name');
-    expect(within(items[1]!).getByTestId('automation.rule.facts')).toHaveTextContent('The whole organization');
+    expect(within(items[2]!).getByTestId('automation.rule.link')).toHaveTextContent('Rule without a name');
+    expect(within(items[2]!).getByTestId('automation.rule.facts')).toHaveTextContent('The whole organization');
     // a hub of before the total (`figures.live`): the way to the full list names no number, and the page counts none of
     // its own (neither its rows nor the sum of the hub's figures)
     expect(screen.queryByTestId('automation.org.overview.show-all')).toBeNull();
@@ -369,6 +371,7 @@ describe('the organization page of the rules', () => {
     expect(screen.queryByTestId('automation.new.open')).toBeNull();
     expect(screen.getByTestId('automation.org.readonly')).toBeInTheDocument();
     expect(t.client.of(`GET /v1/orgs/${t.org}/rules`)[0]!.target).not.toContain('archived');
+    expect(t.client.of(`GET /v1/orgs/${t.org}/rules`).every((call) => call.target.includes('limit=10'))).toBe(true);
     expect(
       t.client.of(`GET /v1/scopes/${t.org}/events`).some((call) => call.target.includes('kinds=rule.profile')),
     ).toBe(true);
@@ -395,6 +398,7 @@ describe('the organization page of the rules', () => {
     mount(u, `/o/${u.org}/topics/${TOPIC}/automation`, 'de');
     await ready('automation.topic');
     expect(screen.queryByTestId('automation.topic.overview.show-all')).toBeNull();
+    expect(screen.queryByTestId('automation.topic.newest')).toBeNull();
     expect(screen.getByTestId('automation.topic.overview.remainder')).toHaveTextContent(
       'Alle Regeln, auch die archivierten',
     );

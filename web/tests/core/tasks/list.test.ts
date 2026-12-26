@@ -69,6 +69,17 @@ describe('loadTasks', () => {
     expect(taskList(t.store.getState().tasks, t.wg, null).ids).toEqual(['b']);
   });
 
+  it('asks for no more rows than a landing page shows, also when it reads them again', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => page([taskRow(t, { task_id: 'a' })]));
+    await loadTasks(t.context, t.wg, null, false, false, 10);
+    await loadTasks(t.context, t.wg, null, false, true, 10);
+    expect(t.client.calls.map((call) => new URL(call.target, 'https://hub').searchParams.get('limit'))).toEqual([
+      '10',
+      '10',
+    ]);
+  });
+
   it('takes the attention record each row carries into the attention store, never into the task row', async () => {
     const t = await taskWorld();
     const other = 'o2';
