@@ -1,13 +1,15 @@
-"""E-87 / ADR-1191 for the totals and first pages of #2893: `GET /v1/tasks/{task}/operations`, `GET /v1/whiteboards`
-(without a filter and by organization, workgroup, level and task), `GET /v1/orgs/{org}/topics/work` with `all=true`,
-`GET /v1/orgs/{org}/issue-types` and `GET /v1/orgs/{org}/resolutions` within 100 ms, each single request and each
-statement, at volume.
+"""E-87 / ADR-1191 for the totals and pages of #2893: `GET /v1/tasks/{task}/operations`, `GET /v1/whiteboards` (without
+a filter, by organization, workgroup, level and task, for a reader of many workgroups and one of a single workgroup),
+`GET /v1/orgs/{org}/topics/work` with `all=true`, `GET /v1/orgs/{org}/issue-types`, `GET /v1/orgs/{org}/resolutions`
+and `GET /v1/orgs/{org}/topics/{topic}/types` within 100 ms, each single request and each statement, at volume: the
+first, a later and the last page.
 
 The volume, seeded as marked fixture setup (`tests/platform/hub/statement_budget.py`): `TASKS` further tasks with
-`PER_TASK` operations each and `OWN` of the measured task, `ENTRIES` whiteboard entries of every level, a quarter of
-them of the measured task, `TOPICS` topics named by `NAMINGS` events each among as many other events of the
-organization, and the most own types and resolutions an organization stores. The figures go to the job summary and to
-the log.
+`PER_TASK` operations each and `OWN` of the measured task; `ENTRIES` whiteboard entries of every level, half of those
+below the org level in the measured workgroup and the others in `WORKGROUPS` further ones the reader reads, of which
+one holds only a few of the oldest; `TOPICS` topics named by `NAMINGS` events each among as many other events of the
+organization; and the most own types and resolutions an organization stores, every type in the list of one topic. The
+figures go to the job summary and to the log.
 
 Marked `timing`: CI runs it without the coverage tracer (CONTRIBUTING, "Tests marked `timing`")."""
 
@@ -18,11 +20,13 @@ from typing import Any
 
 import pytest
 
+from agent_hub.device.tasks import encode_cursor
 from agent_hub.http import timing
 from agent_hub.operations import read as operations
 from agent_hub.whiteboards import read as whiteboards
 from agent_hub.workflows import store
-from agent_hub.workitems.store import STORED_TYPES
+from agent_hub.workitems.codes import BUILT_IN
+from agent_hub.workitems.store import STORED_TYPES, TOPIC_TYPES_MAX
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.test_task_todos_timing import BOUND_MS, V7, Clock
@@ -36,12 +40,19 @@ WHITEBOARDS = "GET /v1/whiteboards"
 TOPICS_ALL = "GET /v1/orgs/{org}/topics/work"
 TYPES = "GET /v1/orgs/{org}/issue-types"
 RESOLUTIONS = "GET /v1/orgs/{org}/resolutions"
-OWNERS = frozenset({OPERATIONS, WHITEBOARDS, TOPICS_ALL, TYPES, RESOLUTIONS})
+TOPIC_TYPES = "GET /v1/orgs/{org}/topics/{topic}/types"
+OWNERS = frozenset({OPERATIONS, WHITEBOARDS, TOPICS_ALL, TYPES, RESOLUTIONS, TOPIC_TYPES})
 RUNS = 20
 TASKS, PER_TASK, OWN = 20_000, 5, 12_000
-ENTRIES = 60_000
-TOPICS, NAMINGS = 5_000, 2
-SEEDED = ("hub.task", "hub.operation", "hub.whiteboard_entry", "hub.event", "hub.issue_type", "hub.resolution")
+ENTRIES, WORKGROUPS, SPARSE = 100_000, 40, 100
+"""Of the last `SPARSE` entries, the oldest, those outside the measured workgroup are all of the first further one."""
+TOPICS, NAMINGS = 10_000, 6
+TOPIC = f"01940003-0000-7000-8000-{10:012d}"
+"""The topic with ten older ones; its list holds every type a list can hold."""
+SEEDED = (
+    *("hub.wg", "hub.wg_access", "hub.task", "hub.operation", "hub.whiteboard_entry", "hub.event"),
+    *("hub.issue_type", "hub.resolution", "hub.topic_type"),
+)
 """The tables the seed fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 _TASKS = (
     "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number)"
@@ -71,12 +82,28 @@ _ENTRY_EVENTS = _EVENT.format(
     ref=_ID.format(prefix="01940002", number="i"),
     source="generate_series(1, %(entries)s) i",
 )
+_WORKGROUPS = (
+    "INSERT INTO hub.wg (id, org_id, is_default, created_seq)"
+    f" SELECT {_ID.format(prefix='01940004', number='i')}::uuid, %(org)s, false, 1 FROM generate_series(1, %(wgs)s) i"
+)
+_ACCESS = (
+    "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq)"
+    f" SELECT {_ID.format(prefix='01940004', number='i')}::uuid, %(reader)s, 'read', 1"
+    " FROM generate_series(1, %(wgs)s) i"
+)
+_ELSEWHERE = _ID.format(
+    prefix="01940004", number="CASE WHEN i > %(entries)s - %(sparse)s THEN 1 ELSE 2 + i / 8 %% (%(wgs)s - 1) END"
+)
+"""The further workgroup of an entry."""
 _ENTRIES = (
     "INSERT INTO hub.whiteboard_entry (id, org_id, level, wg_id, task_id, author_id, created_event_id, latest_event_id,"
     f" created_at, updated_at) SELECT {_ID.format(prefix='01940002', number='i')}::uuid, %(org)s, l.level,"
-    " CASE WHEN l.level <> 'org' THEN %(wg)s::uuid END, CASE WHEN l.level = 'task' THEN %(task)s::uuid END, %(owner)s,"
+    f" CASE WHEN l.level = 'org' THEN NULL WHEN l.own THEN %(wg)s::uuid ELSE {_ELSEWHERE}::uuid END,"
+    " CASE WHEN l.level <> 'task' THEN NULL WHEN l.own THEN %(task)s::uuid"
+    f" ELSE {_ID.format(prefix='01940005', number='i %% 500')}::uuid END, %(owner)s,"
     f" e.id, e.id, %(t0)s::timestamptz - i * interval '1 second', %(t0)s FROM generate_series(1, %(entries)s) i"
-    " CROSS JOIN LATERAL (SELECT CASE i %% 4 WHEN 0 THEN 'org' WHEN 1 THEN 'task' ELSE 'workgroup' END AS level) l"
+    " CROSS JOIN LATERAL (SELECT CASE i %% 4 WHEN 0 THEN 'org' WHEN 1 THEN 'task' ELSE 'workgroup' END AS level,"
+    " i %% 8 < 4 AS own) l"
     f" CROSS JOIN LATERAL (SELECT {_ID.format(prefix='01940001', number='i')}::uuid AS id) e"
 )
 _TOPIC_EVENTS = _EVENT.format(
@@ -86,11 +113,17 @@ _TOPIC_EVENTS = _EVENT.format(
     wg="NULL",
     kind="CASE WHEN i %% 2 = 0 THEN 'topic.profile' ELSE 'label.profile' END",
     ref=_ID.format(prefix="01940003", number="(i / 2) %% %(topics)s"),
-    source="generate_series(1, %(topics)s * %(namings)s * 2) i",
+    source="generate_series(1, %(topics)s::integer * %(namings)s * 2) i",
 )
 _TYPES = (
     f"INSERT INTO hub.issue_type (id, org_id, level, icon, created_by, created_at) SELECT {V7}, %(org)s, 'standard',"
     " 'bug', %(owner)s, %(t0)s FROM generate_series(1, %(types)s)"
+)
+_TOPIC_TYPES = (
+    "INSERT INTO hub.topic_type (id, topic_id, org_id, issue_type, type_id, position)"
+    f" SELECT {V7}, %(topic)s, %(org)s, l.code, l.own, row_number() OVER () FROM"
+    " (SELECT unnest(%(built_in)s::text[]) AS code, NULL::uuid AS own UNION ALL"
+    " SELECT 'custom', id FROM hub.issue_type WHERE org_id = %(org)s) l"
 )
 _RESOLUTIONS = (
     f"INSERT INTO hub.resolution (id, org_id, position, created_by, created_at) SELECT {V7}, %(org)s, i / 3,"
@@ -106,18 +139,26 @@ def busy(desk: Desk, migrated_db: HubDatabase) -> str:
         "org": desk.org,
         "wg": desk.wg,
         "owner": desk.scene.writer.id,
+        "reader": desk.scene.reader.id,
         "task": task,
         "t0": desk.hub.clock(),
         "tasks": TASKS,
         "per": PER_TASK,
         "own": OWN,
         "entries": ENTRIES,
+        "wgs": WORKGROUPS,
+        "sparse": SPARSE,
         "topics": TOPICS,
         "namings": NAMINGS,
         "types": STORED_TYPES,
         "resolutions": store.STORED_RESOLUTIONS,
+        "topic": TOPIC,
+        "built_in": list(BUILT_IN),
     }
-    seeds = (_TASKS, _OPERATIONS, _ENTRY_EVENTS, _ENTRIES, _TOPIC_EVENTS, _TYPES, _RESOLUTIONS)
+    seeds = (
+        *(_WORKGROUPS, _ACCESS, _TASKS, _OPERATIONS, _ENTRY_EVENTS, _ENTRIES),
+        *(_TOPIC_EVENTS, _TYPES, _TOPIC_TYPES, _RESOLUTIONS),
+    )
     with statement_budget.fixture_setup("busy"), desk.hub.pool.connection() as connection, connection.transaction():
         for statement in seeds:
             connection.execute(statement, values)
@@ -125,39 +166,82 @@ def busy(desk: Desk, migrated_db: HubDatabase) -> str:
     return task
 
 
+def _last_cursor(desk: Desk, table: str, where: str, *params: object) -> str:
+    """The cursor of the page of the ten oldest rows `where` selects (both lists name a row by its time and its ID)."""
+    ((at, row),) = desk.rows(
+        f"SELECT created_at, id FROM hub.{table} WHERE {where} ORDER BY created_at, id OFFSET 10 LIMIT 1", *params
+    )
+    return encode_cursor(at, row)
+
+
 @pytest.mark.timing
-def test_the_totals_and_first_pages_answer_within_100_ms_at_volume(
+def test_the_totals_and_pages_answer_within_100_ms_at_volume(
     desk: Desk, busy: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    browser, org = desk.scene.reader.browser, desk.org
+    org, empty = desk.org, capture(desk)
+    # the reader reads every workgroup of the seed, the writer the measured one alone
+    many, single = desk.scene.reader.browser, desk.scene.writer.browser
+    sparse = f"01940004-0000-7000-8000-{1:012d}"
+    full = whiteboards.TOTAL_MAX
+    lists: dict[str, tuple[Any, dict[str, str], int]] = {
+        "no filter": (many, {}, full),
+        "an organization": (many, {"org": org}, full),
+        "the level org": (many, {"org": org, "level": "org"}, full),
+        "the level workgroup": (many, {"level": "workgroup"}, full),
+        "the level task": (many, {"level": "task"}, full),
+        "a workgroup": (many, {"wg": desk.wg}, full),
+        "a task": (many, {"task": busy}, full),
+        "one workgroup, no filter": (single, {}, full),
+        "one workgroup, the level workgroup": (single, {"level": "workgroup"}, full),
+        "one workgroup, the level task": (single, {"level": "task"}, full),
+    }
+    oldest = {
+        "no filter": _last_cursor(desk, "whiteboard_entry", "org_id = %s", org),
+        "the level workgroup": _last_cursor(desk, "whiteboard_entry", "level = 'workgroup'"),
+        "the level task": _last_cursor(desk, "whiteboard_entry", "level = 'task'"),
+        "a workgroup": _last_cursor(desk, "whiteboard_entry", "wg_id = %s", desk.wg),
+        "a task": _last_cursor(desk, "whiteboard_entry", "task_id = %s", busy),
+    }
+    oldest_operations = _last_cursor(desk, "operation", "task_id = %s", busy)
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
     clock = Clock()
 
-    def get(name: str, path: str, **params: str) -> dict[str, Any]:
+    def get(name: str, path: str, browser: Any = many, **params: str) -> dict[str, Any]:
         return clock(name, partial(browser.get, path, params={"limit": "10", **params}))
 
-    filters = {
-        "no filter": {},
-        "an organization": {"org": org},
-        "the level org": {"org": org, "level": "org"},
-        "a workgroup": {"wg": desk.wg},
-        "a task": {"task": busy},
-    }
     for _run in range(RUNS):
         path = f"/v1/tasks/{busy}/operations"
         first = get(f"{OPERATIONS} ten", path)
         assert (len(first["operations"]), first["total"]) == (10, operations.TOTAL_MAX)
         get(f"{OPERATIONS} next page", path, limit="200", before=first["next_before"])
-        for name, chosen in filters.items():
-            listed = get(f"{WHITEBOARDS} {name}", "/v1/whiteboards", **chosen)
-            assert (len(listed["entries"]), listed["total"]) == (10, whiteboards.TOTAL_MAX)
-        topics = get(f"{TOPICS_ALL} ten", f"/v1/orgs/{org}/topics/work", all="true")
-        assert (len(topics["topics"]), topics["total"]) == (10, TOPICS)
-        last = topics["topics"][-1]["topic_id"]
-        get(f"{TOPICS_ALL} next page", f"/v1/orgs/{org}/topics/work", all="true", limit="200", before=last)
+        last = get(f"{OPERATIONS} last page", path, before=oldest_operations)
+        assert (len(last["operations"]), last["next_before"]) == (10, None)
+        for name, (browser, chosen, total) in lists.items():
+            path = "/v1/whiteboards"
+            listed = get(f"{WHITEBOARDS} {name}", path, browser, **chosen)
+            assert (len(listed["entries"]), listed["total"]) == (10, total), name
+            after = {**chosen, "limit": "200", "before": listed["next_before"]}
+            later = get(f"{WHITEBOARDS} {name}, next page", path, browser, **after)
+            assert (len(later["entries"]), later["total"]) == (200, total), name
+            if name in oldest:
+                last = get(f"{WHITEBOARDS} {name}, last page", path, browser, **chosen, before=oldest[name])
+                assert (len(last["entries"]), last["next_before"], last["total"]) == (10, None, total), name
+        few = get(f"{WHITEBOARDS} a workgroup of few entries", "/v1/whiteboards", wg=sparse)
+        assert len(few["entries"]) == 10 < few["total"] < SPARSE
+        none = get(f"{WHITEBOARDS} a task without an entry", "/v1/whiteboards", task=empty)
+        assert none == {"entries": [], "next_before": None, "total": 0}
+        path = f"/v1/orgs/{org}/topics/work"
+        topics = get(f"{TOPICS_ALL} ten", path, all="true")
+        assert (len(topics["topics"]), topics["total"]) == (10, store.TOPICS_TOTAL_MAX)
+        after = {"all": "true", "limit": "200", "before": topics["topics"][-1]["topic_id"]}
+        assert len(get(f"{TOPICS_ALL} next page", path, **after)["topics"]) == 200
+        last = get(f"{TOPICS_ALL} last page", path, all="true", before=TOPIC)
+        assert (len(last["topics"]), last["total"]) == (10, store.TOPICS_TOTAL_MAX)
         assert get(f"{TYPES} ten", f"/v1/orgs/{org}/issue-types")["total"] == STORED_TYPES
         assert get(f"{RESOLUTIONS} ten", f"/v1/orgs/{org}/resolutions")["total"] == store.STORED_RESOLUTIONS
+        offered = get(f"{TOPIC_TYPES} ten", f"/v1/orgs/{org}/topics/{TOPIC}/types")["topic"]
+        assert (len(offered["types"]), offered["offered"]) == (10, TOPIC_TYPES_MAX)
     statements = [kept for kept in figures.snapshot().statements if kept.owner in OWNERS]
     assert {kept.owner for kept in statements} == OWNERS
     lines = [

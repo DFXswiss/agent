@@ -15,7 +15,7 @@
     },
     "total": {
       "$ref": "../common.json#/$defs/count",
-      "description": "the hub's number of the topics the filter selects, whatever the page"
+      "description": "the hub's number of the topics the filter selects, whatever the page; with all=true counted up to 1001, which means that many or more"
     }
   },
   "required": [

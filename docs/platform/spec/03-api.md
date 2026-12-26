@@ -2266,7 +2266,7 @@ Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2)
   - Right: org:member
   - Body / response: `?workflow=<id>&before=<topic_id>&limit=` (1-200, default 50) → `{topics:[topic_work], total}`: the topics that use an own workflow, newest first (`topic_id` descending), with `workflow` only those that use it; `total` is the hub's number of the topics the filter selects.
     A topic the list does not name uses the built-in default workflow.
-    With `all=true` (not beside `workflow`, `400 request_invalid` at `/all`) the list holds every topic of the organization, `workflow_id` null for the built-in default workflow (#2893)
+    With `all=true` (not beside `workflow`, `400 request_invalid` at `/all`) the list holds every topic of the organization, `workflow_id` null for the built-in default workflow, and `total` is counted up to 1001 (that many or more, #2893)
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/work`
   - Right: org:member
   - Body / response: → `{topic}`: `topic_work {topic_id, workflow_id|null, keys, move_state}`, what the hub holds about a topic (`404` for an unknown topic); `keys {started_by, started_at, adopted}|null` is the start of the topic's keys (§4.6.9, WM-03).

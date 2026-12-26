@@ -73,6 +73,10 @@ POSITION_MAX = 9999
 """The largest position of a resolution in its list."""
 TOPICS_DEFAULT, TOPICS_MAX = 50, 200
 """The topics one page of `GET /v1/orgs/{org}/topics/work` answers."""
+TOPICS_TOTAL_MAX = 1001
+"""The highest `total` of every topic of an organization (`all=true`): the count ends there, so its cost has an end as
+well. It is lower than that of the other lists, because a topic costs a probe of the index and, until the table is
+vacuumed, the read of a row (#2893)."""
 CONFIG_LOCK = 742180906
 """The advisory lock per organization under which its workflows and resolutions are counted against their bounds. A
 step of the job `workflows.moves` does not take it: it holds its topic's configuration rows `FOR SHARE`
@@ -851,24 +855,38 @@ def get_topic(connection: Connection, user: UUID, org: UUID, topic: UUID) -> dic
     }
 
 
-_TOPICS = (
-    "SELECT DISTINCT ref FROM hub.event WHERE scope_id = %(org)s AND kind = 'topic.profile'"
-    " AND ref ~ '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'"
-)
-"""The topics of the organization (`agent_hub.tasks.fields.topic_known`): the topic IDs its `topic.profile` events name.
-The hub accepts only a UUIDv7 there; the pattern keeps the cast to an ID safe whatever a stored row holds."""
+def _next_topic(below: str) -> str:
+    """The newest topic of the organization below `below` (an SQL text; empty: the newest one): the topic IDs its
+    `topic.profile` events name (`agent_hub.tasks.fields.topic_known`), one probe of the index `event_topics`. The hub
+    accepts only a UUIDv7 there; the pattern keeps the cast to an ID safe whatever a stored row holds. A topic ID in
+    its text form sorts like the ID."""
+    return (
+        "SELECT e.ref FROM hub.event e WHERE e.scope_id = %(org)s AND e.kind = 'topic.profile'"
+        " AND e.ref ~ '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'"
+        f"{below and f' AND e.ref < {below}'} ORDER BY e.ref DESC LIMIT 1"
+    )
+
+
+def _topics_below(name: str, below: str) -> str:
+    """The recursive query `name` of the topics below `below`, newest first and null after the last one. It steps from
+    topic to topic, so a topic costs one probe however often it was renamed, and it goes only as far as it is read."""
+    return (
+        f"{name}(ref) AS (({_next_topic(below)}) UNION ALL"
+        f" SELECT ({_next_topic(f'{name}.ref')}) FROM {name} WHERE {name}.ref IS NOT NULL)"
+    )
 
 
 def _every_topic(connection: Connection, org: UUID, *, before: UUID | None, limit: int) -> dict[str, Any]:
     """`list_topics` over every topic of the organization, whatever its workflow."""
     values = {"org": org, "before": None if before is None else str(before), "limit": limit}
-    page = "" if before is None else "WHERE t.ref < %(before)s"
-    # the topics are read once, for the total and the page; the total stands in every row, also in the only one of an
-    # empty page. A topic ID in its text form sorts like the ID
+    # one statement, so the total and the page are of one moment; the total stands in every row, also in the only one
+    # of an empty page
     found = connection.execute(
-        f"WITH t AS MATERIALIZED ({_TOPICS}) SELECT n.total, l.ref, w.workflow_id"
-        " FROM (SELECT count(*) AS total FROM t) n LEFT JOIN"
-        f" (SELECT t.ref FROM t {page} ORDER BY t.ref DESC LIMIT %(limit)s) l ON true"
+        f"WITH RECURSIVE {_topics_below('counted', '')},"
+        f" {_topics_below('page', '' if before is None else '%(before)s')}"
+        " SELECT n.total, l.ref, w.workflow_id FROM (SELECT count(*) AS total FROM"
+        f" (SELECT 1 FROM counted WHERE ref IS NOT NULL LIMIT {TOPICS_TOTAL_MAX}) c) n"
+        " LEFT JOIN (SELECT ref FROM page WHERE ref IS NOT NULL LIMIT %(limit)s) l ON true"
         " LEFT JOIN hub.topic_workflow w ON w.org_id = %(org)s AND w.topic_id = l.ref::uuid ORDER BY l.ref DESC",
         values,
     ).fetchall()
@@ -892,7 +910,8 @@ def list_topics(
     topic ID), `limit` after the topic `before`; with `workflow` only those that use that workflow. `total` is the
     hub's number of the topics the filter selects, whatever the page. A topic the list does not name uses the
     built-in default workflow. With `every` (`all=true`, not beside `workflow`) the list holds every topic of the
-    organization, those with the built-in default workflow as well."""
+    organization, those with the built-in default workflow as well, and `total` is counted up to `TOPICS_TOTAL_MAX`
+    (that figure means "that many or more")."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     if every:
         return _every_topic(connection, org, before=before, limit=limit)

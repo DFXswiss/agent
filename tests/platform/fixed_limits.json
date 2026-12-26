@@ -255,7 +255,8 @@
   },
   "src/agent_hub/workflows/store.py": {
    "POSITION_MAX": "integer",
-   "TOPICS_MAX": "page"
+   "TOPICS_MAX": "page",
+   "TOPICS_TOTAL_MAX": "page"
   },
   "src/agent_runner/loki/executors.py": {
    "MAX_MESSAGE": "size"

@@ -14,6 +14,7 @@ from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workitems.support import audited, capture, fields, offer, own_type, refusal, topic, typed
 
 OFF_CONTRACT: dict[str, Any] = {"extensions": {"contract": False}}
+LONG = "9" * 4400  # beyond the 4300 digits Python's int() converts
 
 
 def test_the_closed_lists_equal_the_migration_and_the_contract() -> None:
@@ -85,10 +86,12 @@ def test_the_own_types_in_pages_with_their_total(desk: Desk) -> None:
     assert admin.post(f"{path}/{second}/archive", json={}).status_code == 200
     assert reader.get(path, params={"limit": "1"}).json()["total"] == 2
     assert reader.get(path, params={"limit": "1", "archived": "true"}).json()["total"] == 3
-    malformed = reader.get(path, params={"before": "x"}, **OFF_CONTRACT)
-    assert refusal(malformed) == (400, "request_invalid", {"pointers": ["/before"]})
-    for limit in ("0", "101", "x"):
-        assert reader.get(path, params={"limit": limit}, **OFF_CONTRACT).status_code == 400, limit
+    for before in ("x", ""):
+        malformed = reader.get(path, params={"before": before}, **OFF_CONTRACT)
+        assert refusal(malformed) == (400, "request_invalid", {"pointers": ["/before"]}), before
+    for limit in ("0", "101", "x", "", LONG):
+        refused = reader.get(path, params={"limit": limit}, **OFF_CONTRACT)
+        assert refusal(refused)[:2] == (400, "request_invalid"), limit[:12]
 
 
 def test_the_first_types_of_a_topic(desk: Desk) -> None:
@@ -100,8 +103,9 @@ def test_the_first_types_of_a_topic(desk: Desk) -> None:
     assert offer(desk, subject, [{"issue_type": "bug"}, {"issue_type": "task", "hidden": True}]).status_code == 200
     listed = reader.get(path, params={"limit": "1"}).json()["topic"]
     assert (len(listed["types"]), listed["offered"], listed["hidden"]) == (1, 1, 1)
-    for limit in ("0", "101", "x"):
-        assert reader.get(path, params={"limit": limit}, **OFF_CONTRACT).status_code == 400, limit
+    for limit in ("0", "101", "x", "", LONG):
+        refused = reader.get(path, params={"limit": limit}, **OFF_CONTRACT)
+        assert refusal(refused)[:2] == (400, "request_invalid"), limit[:12]
 
 
 @pytest.mark.parametrize(

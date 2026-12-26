@@ -101,6 +101,15 @@ def _body_id(text: str, pointer: str) -> UUID:
         raise HubError("request_invalid", detail={"pointers": [pointer]}) from None
 
 
+def _count(text: str | None, default: int, minimum: int, maximum: int) -> int:
+    """A count of a query (`agent_hub.events.routes.parse_count`), with its length bounded first: a text longer than the
+    largest number it may name is `400 request_invalid` like any other number out of bounds, before the conversion,
+    which does not convert a text of thousands of digits."""
+    if text is not None and len(text) > len(str(maximum)):
+        raise HubError("request_invalid")
+    return parse_count(text, default, minimum, maximum)
+
+
 def _archived(text: str | None) -> bool:
     """The query parameter `archived`: absent or `true` (`400 request_invalid` otherwise)."""
     if text not in (None, "true"):
@@ -242,7 +251,7 @@ async def list_resolutions(
     options = {
         "archived": _archived(archived),
         "after": None if after is None else _body_id(after, "/after"),
-        "limit": parse_count(limit, store.STORED_RESOLUTIONS, 1, store.STORED_RESOLUTIONS),
+        "limit": _count(limit, store.STORED_RESOLUTIONS, 1, store.STORED_RESOLUTIONS),
     }
     return await asyncio.to_thread(_read, context, store.list_resolutions, _user(principal), path_id(org), **options)
 
@@ -305,7 +314,7 @@ async def list_topics(
         "every": _every(all, workflow),
         "workflow": None if workflow is None else _body_id(workflow, "/workflow"),
         "before": None if before is None else _body_id(before, "/before"),
-        "limit": parse_count(limit, store.TOPICS_DEFAULT, 1, store.TOPICS_MAX),
+        "limit": _count(limit, store.TOPICS_DEFAULT, 1, store.TOPICS_MAX),
     }
     return await asyncio.to_thread(_read, context, store.list_topics, _user(principal), path_id(org), **options)
 

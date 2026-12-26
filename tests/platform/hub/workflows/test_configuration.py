@@ -29,6 +29,7 @@ from tests.platform.hub.workflows.support import (
 )
 
 OFF_CONTRACT: dict[str, Any] = {"extensions": {"contract": False}}
+LONG = "9" * 4400  # beyond the 4300 digits Python's int() converts
 
 
 def _admin(desk: Desk) -> Any:
@@ -515,11 +516,15 @@ def test_the_resolutions_in_pages_with_their_total(desk: Desk) -> None:
     for after in (new_id(), last):
         refused = reader.get(path, params={"after": after})
         assert refusal(refused) == (400, "request_invalid", {"pointers": ["/after"]})
-    for query in ("after=x", "limit=0", "limit=101", "limit=x"):
-        assert reader.get(f"{path}?{query}", **OFF_CONTRACT).status_code == 400, query
+    for after in ("x", ""):
+        refused = reader.get(path, params={"after": after}, **OFF_CONTRACT)
+        assert refusal(refused) == (400, "request_invalid", {"pointers": ["/after"]}), after
+    for limit in ("0", "101", "x", "", LONG):
+        refused = reader.get(path, params={"limit": limit}, **OFF_CONTRACT)
+        assert refusal(refused)[:2] == (400, "request_invalid"), limit[:12]
 
 
-def test_every_topic_of_an_organization(desk: Desk) -> None:
+def test_every_topic_of_an_organization(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     """`all=true`: the topics without an own workflow as well, each once however often it was renamed."""
     path, reader = f"/v1/orgs/{desk.org}/topics/work", desk.scene.reader.browser
     assert reader.get(path, params={"all": "true"}).json() == {"topics": [], "total": 0}
@@ -540,6 +545,13 @@ def test_every_topic_of_an_organization(desk: Desk) -> None:
     beyond = {"all": "true", "before": rows[2]["topic_id"]}
     assert reader.get(path, params=beyond).json() == {"topics": [], "total": 3}
     assert reader.get(path).json()["total"] == 1  # without it only the topics with an own workflow
+    for limit in ("0", "201", "x", "", LONG):
+        refused = reader.get(path, params={"all": "true", "limit": limit}, **OFF_CONTRACT)
+        assert refusal(refused)[:2] == (400, "request_invalid"), limit[:12]
+    # the count ends at its bound, the pages go on
+    with monkeypatch.context() as bounded:
+        bounded.setattr(store, "TOPICS_TOTAL_MAX", 2)
+        assert reader.get(path, params=after).json() == {"topics": rows[2:], "total": 2}
     beside = reader.get(path, params={"all": "true", "workflow": flow.id})
     assert refusal(beside) == (400, "request_invalid", {"pointers": ["/all"]})
     assert reader.get(f"{path}?all=false", **OFF_CONTRACT).status_code == 400

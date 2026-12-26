@@ -30,7 +30,7 @@ import psycopg
 from agent_hub.device.tasks import decode_cursor, encode_cursor
 from agent_hub.events.read import stored_json
 from agent_hub.sessions.rows import as_json
-from agent_hub.whiteboards.projection import DELETE, EDIT, ORG
+from agent_hub.whiteboards.projection import DELETE, EDIT, ORG, TASK, WORKGROUP
 
 Connection = psycopg.Connection[Any]
 LIST_DEFAULT = 50
@@ -41,12 +41,17 @@ HISTORY_MAX = 10000
 MAX_SEQ = 10**16
 """Above every `scope_seq` (the paged history without `before` starts at the newest event)."""
 _FIELDS = ("entry_id", "org_id", "level", "wg_id", "task_id", "author_id", "created_at", "updated_at", "deleted")
-_VISIBLE = (
-    "w.org_id IN (SELECT org_id FROM hub.org_member WHERE principal_id = %(user)s AND kind = 'user'"
-    " AND removed_seq IS NULL) AND (w.level = 'org' OR w.wg_id IN (SELECT a.wg_id FROM hub.wg_access a"
-    " JOIN hub.wg g ON g.id = a.wg_id JOIN hub.org_member m ON m.org_id = g.org_id AND m.principal_id = a.user_id"
-    " AND m.removed_seq IS NULL WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL))"
+_ORGS = (
+    "SELECT m.org_id FROM hub.org_member m WHERE m.principal_id = %(user)s AND m.kind = 'user'"
+    " AND m.removed_seq IS NULL"
 )
+"""The organizations whose org level the user reads."""
+_WORKGROUPS = (
+    "SELECT g.org_id, g.id AS wg_id FROM hub.wg_access a JOIN hub.wg g ON g.id = a.wg_id"
+    " JOIN hub.org_member m ON m.org_id = g.org_id AND m.principal_id = a.user_id AND m.kind = 'user'"
+    " AND m.removed_seq IS NULL WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL"
+)
+"""The workgroups whose workgroup and task level the user reads."""
 
 
 @dataclass(frozen=True)
@@ -72,37 +77,63 @@ class Entry:
     latest_event_id: UUID
 
 
+def _places(filters: Filters) -> list[tuple[str, str, str]]:
+    """The places whose entries the filters select, per level: `(the places the user reads, the entries of one of them,
+    what the index orders them by before their time)`. A place is one range of an index that holds its entries newest
+    first - `whiteboard_entry_scope` for the org level, the workgroup level and one task, `whiteboard_entry_tasks` for
+    the task level of a workgroup -, so neither the page nor the count reads an entry the user does not see."""
+    found = []
+    orgs, workgroups = _ORGS, _WORKGROUPS
+    if filters.org is not None:
+        orgs += " AND m.org_id = %(org)s"
+        workgroups += " AND g.org_id = %(org)s"
+    if filters.wg is not None:
+        workgroups += " AND g.id = %(wg)s"
+    if filters.level in (None, ORG) and filters.wg is None and filters.task is None:
+        entries = "w.org_id = p.org_id AND w.level = 'org' AND w.wg_id IS NULL AND w.task_id IS NULL"
+        found.append((orgs, entries, "w.wg_id, w.task_id, "))
+    if filters.level in (None, WORKGROUP) and filters.task is None:
+        entries = "w.org_id = p.org_id AND w.level = 'workgroup' AND w.wg_id = p.wg_id AND w.task_id IS NULL"
+        found.append((workgroups, entries, "w.task_id, "))
+    if filters.level in (None, TASK) and filters.task is None:
+        found.append((workgroups, "w.level = 'task' AND w.wg_id = p.wg_id", ""))
+    if filters.level in (None, TASK) and filters.task is not None:
+        workgroups += " AND g.id = (SELECT t.wg_id FROM hub.task t WHERE t.id = %(task)s)"
+        entries = "w.org_id = p.org_id AND w.level = 'task' AND w.wg_id = p.wg_id AND w.task_id = %(task)s"
+        found.append((workgroups, entries, ""))
+    return found
+
+
 def list_entries(
     connection: Connection, user: UUID, filters: Filters, *, before: str | None, limit: int
 ) -> dict[str, Any]:
-    """A page of the visible entries (module docstring)."""
-    clauses = [_VISIBLE]
+    """A page of the visible entries (module docstring): the first entries of each place, merged."""
     params: dict[str, Any] = {"user": user, "limit": limit + 1}
-    for column, value in (("org_id", filters.org), ("wg_id", filters.wg), ("task_id", filters.task)):
-        if value is not None:
-            clauses.append(f"w.{column} = %({column})s")
-            params[column] = value
-    if filters.task is not None:
-        # a task's entries name its organization, its workgroup and the level `task`: with them the index
-        # `whiteboard_entry_scope` answers the page and the count, with the task alone every entry was examined
-        clauses.append(
-            "w.level = 'task' AND (w.org_id, w.wg_id) ="
-            " (SELECT t.org_id, t.wg_id FROM hub.task t WHERE t.id = %(task_id)s)"
-        )
-    if filters.level is not None:
-        clauses.append("w.level = %(level)s")
-        params["level"] = filters.level
-    counted = (
-        f"SELECT count(*) FROM (SELECT 1 FROM hub.whiteboard_entry w WHERE {' AND '.join(clauses)}"
-        f" LIMIT {TOTAL_MAX}) counted"
-    )
+    params.update(org=filters.org, wg=filters.wg, task=filters.task)
+    below = ""
     if before is not None:
         params["at"], params["last"] = decode_cursor(before)
-        clauses.append("(w.created_at, w.id) < (%(at)s, %(last)s)")
+        below = " AND (w.created_at, w.id) < (%(at)s, %(last)s)"
+    places = _places(filters)
+    if not places:  # the named filters exclude each other, for example a task and the level of the workgroups
+        return {"entries": [], "next_before": None, "total": 0}
+    firsts = " UNION ALL ".join(
+        f"SELECT f.created_at, f.id FROM ({place}) p CROSS JOIN LATERAL (SELECT w.created_at, w.id"
+        f" FROM hub.whiteboard_entry w WHERE {entries}{below}"
+        f" ORDER BY {order}w.created_at DESC, w.id DESC LIMIT %(limit)s) f"
+        for place, entries, order in places
+    )
+    every = " UNION ALL ".join(
+        f"SELECT 1 FROM ({place}) p CROSS JOIN LATERAL (SELECT 1 FROM hub.whiteboard_entry w WHERE {entries}"
+        f" LIMIT {TOTAL_MAX}) f"
+        for place, entries, _order in places
+    )
+    counted = f"SELECT count(*) FROM (SELECT 1 FROM ({every}) u LIMIT {TOTAL_MAX}) counted"
     found = connection.execute(
         "SELECT w.id, w.org_id, w.level, w.wg_id, w.task_id, w.author_id, w.created_at, w.updated_at, w.deleted,"
-        " e.scope_id, e.scope_seq FROM hub.whiteboard_entry w JOIN hub.event e ON e.id = w.latest_event_id"
-        f" WHERE {' AND '.join(clauses)} ORDER BY w.created_at DESC, w.id DESC LIMIT %(limit)s",
+        f" e.scope_id, e.scope_seq FROM (SELECT u.id FROM ({firsts}) u ORDER BY u.created_at DESC, u.id DESC"
+        " LIMIT %(limit)s) n JOIN hub.whiteboard_entry w ON w.id = n.id JOIN hub.event e ON e.id = w.latest_event_id"
+        " ORDER BY w.created_at DESC, w.id DESC",
         params,
     ).fetchall()
     page = found[:limit]

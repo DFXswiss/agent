@@ -77,6 +77,28 @@ def test_filters_narrow_the_list(board: Board) -> None:
     assert _ids(scene.writer, wg=scene.wg, level="workgroup") == [refs["wg"]]
     assert _ids(scene.writer, task=refs["task_id"]) == [refs["task"]]
     assert _ids(scene.writer, wg=board.other_wg) == [refs["other"]]
+    # a level over every workgroup the caller reads
+    assert _ids(scene.writer, level="workgroup") == [refs["other"], refs["wg"]]
+    assert _ids(scene.reader, level="workgroup") == [refs["wg"]]
+    assert _ids(scene.writer, level="task") == [refs["task"]]
+    # a workgroup has no entry of the org level
+    assert _list(scene.writer, wg=scene.wg, level="org") == {"entries": [], "next_before": None, "total": 0}
+
+
+def test_the_pages_merge_the_places_of_the_reader(board: Board) -> None:
+    """One order over the org level, two workgroups and a task, whatever the size of the page."""
+    scene = board.scene
+    refs = _setup(board)
+    whole = [refs["other"], refs["task"], refs["wg"], refs["org"]]
+    for limit in (1, 2, 3):
+        found, before = [], None
+        while True:
+            page = _list(scene.writer, limit=str(limit), **({} if before is None else {"before": before}))
+            found += [item["entry_id"] for item in page["entries"]]
+            before = page["next_before"]
+            if before is None:
+                break
+        assert found == whole, limit
 
 
 def test_the_total_counts_what_the_filters_select(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
