@@ -65,7 +65,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.mergepolicy import assess as merge_assess
 from agent_hub.mergepolicy import engine as merge_engine
-from agent_hub.merging import ENDED_SHOWN, REPO_NAME, freeze, grants, is_release, policy
+from agent_hub.merging import ENDED_SHOWN, REPO_NAME, freeze, grants, is_release, pages, policy
 from agent_hub.orgs import rights
 from agent_hub.release import text as release_text
 
@@ -136,13 +136,15 @@ BLOCKER_TEXTS: dict[str, str] = {
 }
 """Every code's sentence, built once when the module loads (no work per row a route answers)."""
 UNKNOWN_TEXT = "See the hub's reason code."
+_LINES = {code: {"code": code, "text": text} for code, text in BLOCKER_TEXTS.items()}
+"""The answered line of every known code, built once as well: a list of 100 refused requests names up to 2,000."""
 
 
 def blocker_lines(codes: object) -> list[dict[str, str]] | None:
     """`blockers` as the routes answer it: per code `{code, text}`, one line per blocker; None without blockers."""
     if not isinstance(codes, (list, tuple)) or not codes:
         return None
-    return [{"code": str(code), "text": _text(str(code))} for code in codes]
+    return [_LINES.get(code) or {"code": str(code), "text": _text(str(code))} for code in codes]
 
 
 def _text(code: str) -> str:
@@ -160,6 +162,13 @@ _LIST = (
     " AND state IN ('merged', 'refused', 'cancelled', 'failed') ORDER BY created_at DESC, id DESC LIMIT %(ended)s)"
     " ORDER BY created_at DESC, id DESC"
 )
+STATES = ("live", "ended")
+"""The values of `state`: the queued and running requests, and those that ended."""
+KIND = pages.Kind("hub.merge_request", COLUMNS, "wg_id", "created_at", "state IN ('queued', 'running')")
+_ONLY_PULL = (
+    " AND org_id = (SELECT w.org_id FROM hub.wg w WHERE w.id = %(scope)s) AND repo = %(repo)s AND number = %(number)s"
+)
+"""Only the requests of one pull request, by the index `merge_request_newest`."""
 _ONE = f"SELECT {COLUMNS} FROM hub.merge_request WHERE id = %s AND wg_id = %s"
 """One request of a workgroup; `cancel` reads it, then locks it `FOR UPDATE` (a module constant, so the row-lock scan of
 `tests/platform/hub/contexts/test_row_locks.py` sees the table it locks)."""
@@ -304,10 +313,19 @@ def audit(
     )
 
 
-def list_requests(connection: Connection, user: UUID, wg: UUID) -> dict[str, Any]:
+def only_pull(repo: str, number: int) -> tuple[str, dict[str, Any]]:
+    """The condition of `pages.Asked.only` for the requests of one pull request, and its parameters."""
+    return _ONLY_PULL, {"repo": repo.lower(), "number": number}
+
+
+def list_requests(connection: Connection, user: UUID, wg: UUID, page: pages.Asked | None = None) -> dict[str, Any]:
     """`GET /v1/workgroups/{wg}/merge-requests` (`wg:read`): the newest `LIVE_SHOWN` live requests and the newest
-    `ENDED_SHOWN` ended ones, newest first; `cut` when either list left older ones out."""
+    `ENDED_SHOWN` ended ones, newest first; `cut` when either list left older ones out. With `page` one page of the
+    requests it asks for (`pages`)."""
     rights.require(connection, user, rights.WG_READ, wg_id=wg)
+    if page is not None:
+        found, extra = pages.read(connection, KIND, wg, page)
+        return {"requests": [view(row) for row in found], **extra}
     rows = connection.execute(_LIST, {"wg": wg, "live": LIVE_SHOWN + 1, "ended": ENDED_SHOWN + 1}).fetchall()
     live = [row for row in rows if row[14] in ("queued", "running")]
     ended = [row for row in rows if row[14] not in ("queued", "running")]

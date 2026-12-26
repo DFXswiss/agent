@@ -2750,6 +2750,9 @@
   "src/agent_hub/merging/managers.py": {
    "MAX_LIVE": "open"
   },
+  "src/agent_hub/merging/pages.py": {
+   "TOTAL_MAX": "page"
+  },
   "src/agent_hub/mergepolicy/constraints.py": {
    "MAX_PATTERNS": "answer"
   },
@@ -5767,16 +5770,19 @@
    "/properties/count/maximum": "setting"
   },
   "contracts/api/workgroup-merge-grants.response.json": {
-   "/properties/grants/maxItems": "page"
+   "/properties/grants/maxItems": "page",
+   "/properties/total/maximum": "page"
   },
   "contracts/api/workgroup-merge-requests-post.request.json": {
    "/properties/number/maximum": "integer"
   },
   "contracts/api/workgroup-merge-requests.response.json": {
-   "/properties/requests/maxItems": "page"
+   "/properties/requests/maxItems": "page",
+   "/properties/total/maximum": "page"
   },
   "contracts/api/org-merge-managers.response.json": {
-   "/properties/managers/maxItems": "page"
+   "/properties/managers/maxItems": "page",
+   "/properties/total/maximum": "page"
   },
   "contracts/api/org-pr-intents.response.json": {
    "/properties/intents/maxItems": "page",

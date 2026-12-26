@@ -2,8 +2,23 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-merge-grants.request.json",
   "title": "GET /v1/workgroups/{wg}/merge-grants request",
-  "description": "GET /v1/workgroups/{wg}/merge-grants carries no body (03-api.md section 4.5, ADR-1660).",
+  "description": "Query of GET /v1/workgroups/{wg}/merge-grants (03-api.md section 4.5, ADR-1660, contracts/changes/LISTS-MERGES.md). Without a parameter the whole list as before; with any of them one page, newest first, and on the first page the total.",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
+    },
+    "state": {
+      "description": "`open`: only the open grants, also those whose end passed; `revoked`: only the revoked ones; the total counts the same rows",
+      "type": "string",
+      "enum": [
+        "open",
+        "revoked"
+      ]
+    }
+  },
   "additionalProperties": false
 }

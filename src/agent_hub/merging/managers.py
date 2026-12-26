@@ -22,7 +22,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.merging import ENDED_SHOWN
+from agent_hub.merging import ENDED_SHOWN, pages
 from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
@@ -37,12 +37,21 @@ _LIST = (
     f" UNION ALL (SELECT {_COLUMNS} FROM hub.merge_manager WHERE org_id = %(org)s AND ended_at IS NOT NULL"
     " ORDER BY set_at DESC, id DESC LIMIT %(ended)s) ORDER BY set_at DESC, id DESC"
 )
+STATES = ("live", "ended")
+"""The values of `state`: the live managers and the ended ones."""
+KIND = pages.Kind("hub.merge_manager", _COLUMNS, "org_id", "set_at", "ended_at IS NULL")
 IS_MANAGER = (
     "SELECT 1 FROM hub.merge_manager g JOIN hub.org_member m ON m.org_id = g.org_id AND m.principal_id = g.person_id"
     " AND m.kind = 'user' AND m.removed_seq IS NULL"
     " WHERE g.org_id = %s AND g.person_id = %s AND g.ended_at IS NULL"
 )
 """The person is a live merge manager of the organization and an active member of it."""
+MANAGES = (
+    "SELECT EXISTS (SELECT 1 FROM hub.merge_manager g JOIN hub.org_member m ON m.org_id = g.org_id"
+    " AND m.principal_id = g.person_id AND m.kind = 'user' AND m.removed_seq IS NULL"
+    " WHERE g.org_id = w.org_id AND g.person_id = %s AND g.ended_at IS NULL) FROM hub.wg w WHERE w.id = %s"
+)
+"""`IS_MANAGER` for the organization of a workgroup, in one statement."""
 
 
 def _view(row: tuple[Any, ...]) -> dict[str, Any]:
@@ -62,6 +71,12 @@ def is_manager(connection: Connection, org: UUID, person: UUID) -> bool:
     return connection.execute(IS_MANAGER, (org, person)).fetchone() is not None
 
 
+def manages(connection: Connection, wg: UUID, person: UUID) -> bool:
+    """`is_manager` for the organization of the workgroup `wg`; False for an unknown workgroup."""
+    row = connection.execute(MANAGES, (person, wg)).fetchone()
+    return row is not None and bool(row[0])
+
+
 def require(connection: Connection, user: UUID, org: UUID, *, session: bool) -> None:
     """The checks every change of a grant or of the freeze passes: an active member of the organization (`403` or
     `404` as `rights.require` answers a write), a person and no session (`403 mode_needs_instruction`), and a live merge
@@ -73,10 +88,14 @@ def require(connection: Connection, user: UUID, org: UUID, *, session: bool) -> 
         raise HubError("forbidden", detail=dict(NOT_MANAGER))
 
 
-def list_managers(connection: Connection, user: UUID, org: UUID) -> dict[str, Any]:
-    """`GET /v1/orgs/{org}/merge-managers` (`org:member`): every live manager and the newest ended ones, newest first;
-    `can_manage` says whether the caller is a live merge manager."""
+def list_managers(connection: Connection, user: UUID, org: UUID, page: pages.Asked | None = None) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/merge-managers` (`org:member`): every live manager and the newest ended ones, newest first,
+    or with `page` one page of the managers it asks for (`pages`); `can_manage` says whether the caller is a live merge
+    manager."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+    if page is not None:
+        found, extra = pages.read(connection, KIND, org, page)
+        return {"managers": [_view(row) for row in found], "can_manage": is_manager(connection, org, user), **extra}
     rows = connection.execute(_LIST, {"org": org, "ended": ENDED_SHOWN + 1}).fetchall()
     ended = [row for row in rows if row[-1] is not None]
     cut = len(ended) > ENDED_SHOWN

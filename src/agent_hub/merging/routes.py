@@ -1,5 +1,7 @@
 """Routes of merge grants, merge requests and the merge freeze (ADR-1660; feature `merge_requests`):
 
+- The lists of grants, requests and managers answer whole as before, or with `limit`, `before` or `state` one page with
+  the total (`pages`); the requests also with `repo` and `number`, those of one pull request.
 - `GET /v1/workgroups/{wg}/merge-grants` (`wg:read`), `POST /v1/workgroups/{wg}/merge-grants` and
   `POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke` (`org:member` and a live merge manager, never a session):
   `grants`.
@@ -35,7 +37,7 @@ from agent_hub.errors import HubError
 from agent_hub.features import HUB_PR_ORCHESTRATION, MERGE_REQUESTS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
-from agent_hub.merging import conditions, freeze, grants, managers, requests
+from agent_hub.merging import conditions, freeze, grants, managers, pages, requests
 from agent_hub.merging.models import FreezeRequest, GrantRequest, ManagerRequest, MergeRequestBody
 from agent_hub.modes.choice import session_agent
 from agent_hub.prflow import view
@@ -51,14 +53,22 @@ MANAGERS = "/v1/orgs/{org}/merge-managers"
 INTENTS = "/v1/orgs/{org}/pr-intents"
 
 
-def _grants(context: HubContext, user: UUID, wg: UUID) -> dict[str, Any]:
+def _grants(context: HubContext, user: UUID, wg: UUID, page: pages.Asked | None) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        return grants.list_grants(connection, user, wg)
+        return grants.list_grants(connection, user, wg, page)
 
 
 @router.get(GRANTS, auth="browser", right="wg:read", read_resource="workgroup.merge_grants", feature=MERGE_REQUESTS)
-async def get_merge_grants(context: Context, principal: CurrentPrincipal, wg: str) -> dict[str, Any]:
-    return await asyncio.to_thread(_grants, context, cast(UUID, principal.principal_id), path_id(wg))
+async def get_merge_grants(
+    context: Context,
+    principal: CurrentPrincipal,
+    wg: str,
+    before: str | None = None,
+    limit: str | None = None,
+    state: str | None = None,
+) -> dict[str, Any]:
+    page = pages.asked(before, limit, state, grants.STATES)
+    return await asyncio.to_thread(_grants, context, cast(UUID, principal.principal_id), path_id(wg), page)
 
 
 def _create_grant(context: HubContext, principal: Principal, wg: UUID, body: GrantRequest) -> dict[str, Any]:
@@ -97,14 +107,38 @@ async def post_merge_grant_revoke(context: Context, principal: CurrentPrincipal,
     return await asyncio.to_thread(_revoke_grant, context, principal, path_id(wg), path_id(grant))
 
 
-def _requests(context: HubContext, user: UUID, wg: UUID) -> dict[str, Any]:
+def _requests(context: HubContext, user: UUID, wg: UUID, page: pages.Asked | None) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        return requests.list_requests(connection, user, wg)
+        return requests.list_requests(connection, user, wg, page)
+
+
+def _only_pull(repo: str | None, number: str | None) -> tuple[str, dict[str, Any]] | None:
+    """The query's pull request, None without one; `400 request_invalid` at `/repo` or `/number` when only one of the
+    two is there or one has another form."""
+    if repo is None and number is None:
+        return None
+    owner, _, name = (repo or "").partition("/")
+    if not (OWNER_RE.fullmatch(owner) and NAME_RE.fullmatch(name)):
+        raise HubError("request_invalid", detail={"pointers": ["/repo"]})
+    if number is None or not NUMBER_RE.fullmatch(number) or int(number) > NUMBER_MAX:
+        raise HubError("request_invalid", detail={"pointers": ["/number"]})
+    return requests.only_pull(f"{owner}/{name}", int(number))
 
 
 @router.get(REQUESTS, auth="browser", right="wg:read", read_resource="workgroup.merge_requests", feature=MERGE_REQUESTS)
-async def get_merge_requests(context: Context, principal: CurrentPrincipal, wg: str) -> dict[str, Any]:
-    return await asyncio.to_thread(_requests, context, cast(UUID, principal.principal_id), path_id(wg))
+async def get_merge_requests(
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    wg: str,
+    before: str | None = None,
+    limit: str | None = None,
+    state: str | None = None,
+    repo: str | None = None,
+    number: str | None = None,
+) -> dict[str, Any]:
+    page = pages.asked(before, limit, state, requests.STATES, only=_only_pull(repo, number))
+    return await asyncio.to_thread(_requests, context, cast(UUID, principal.principal_id), path_id(wg), page)
 
 
 def _create_request(context: HubContext, principal: Principal, wg: UUID, body: MergeRequestBody) -> dict[str, Any]:
@@ -193,14 +227,22 @@ async def put_merge_freeze(
     return await asyncio.to_thread(_put_freeze, context, principal, path_id(org), body)
 
 
-def _managers(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
+def _managers(context: HubContext, user: UUID, org: UUID, page: pages.Asked | None) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        return managers.list_managers(connection, user, org)
+        return managers.list_managers(connection, user, org, page)
 
 
 @router.get(MANAGERS, auth="browser", right="org:member", read_resource="org.merge_managers", feature=MERGE_REQUESTS)
-async def get_merge_managers(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
-    return await asyncio.to_thread(_managers, context, cast(UUID, principal.principal_id), path_id(org))
+async def get_merge_managers(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    before: str | None = None,
+    limit: str | None = None,
+    state: str | None = None,
+) -> dict[str, Any]:
+    page = pages.asked(before, limit, state, managers.STATES)
+    return await asyncio.to_thread(_managers, context, cast(UUID, principal.principal_id), path_id(org), page)
 
 
 def _appoint(context: HubContext, principal: Principal, org: UUID, body: ManagerRequest) -> dict[str, Any]:
