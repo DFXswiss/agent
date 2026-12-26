@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # agent-resources: cpus=4 memory=8GiB
-"""What the small device calls wait for in front of and around their handlers, on the hub as it serves (P-PR3023).
+"""What the small device calls wait for in front of and around their handlers, on the hub as it serves (V-PR3023).
 
 A hub process of its own (`agent_hub.cli.serve`) on `CORES` cores and a database of its own gets the requests of
 `Scene.calls`, one after the other from one client, in four phases on the same hub:
@@ -41,6 +41,7 @@ import time
 from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
@@ -201,6 +202,8 @@ def build(database: Any, pushes: int) -> Scene:
     from agent_hub.crypto.ids import uuid7
     from agent_hub.db.pool import open_pool
     from tests.platform.hub import conftest
+    from tests.platform.hub.contexts import test_core_pull_read as pull_read
+    from tests.platform.hub.contexts import test_core_pull_task as pull_task
     from tests.platform.hub.contexts import test_pr_links as pr_links
     from tests.platform.hub.contexts.support import Checkpoints
     from tests.platform.hub.device.support import Fleet
@@ -258,6 +261,13 @@ def build(database: Any, pushes: int) -> Scene:
             piece = checkpoints.saved(task, session, [b"x" * PIECE])
             assert pr_links.post(checkpoints, session)[0] == 200
             platform = fleet.platform_device()[0]
+            known = SimpleNamespace(desk=desk, hub=hub, scene=scene)
+            # a repository of `core_repos.json`: the hub unlists every other one at its start
+            repo_id = pull_task.repo(known, "dfxswiss/agent")
+            pull_read.kept(known, repo_id)
+            # younger than any phase takes: the hub answers a state older than 120 s with `kept` false
+            fresh = started + timedelta(days=1)
+            desk.execute("UPDATE hub.core_repo SET reconciled_at = %s WHERE id = %s", fresh, repo_id)
 
             def signer(actor: Any) -> Any:
                 found = fleet.client(actor).auth
@@ -281,6 +291,7 @@ def build(database: Any, pushes: int) -> Scene:
                 (device, {"method": "POST", "url": "/v1/device/pr-links", "json": link}),
                 get("/v1/device/fix-orders"),
                 get("/v1/device/core-repos"),
+                get(pull_read.path(session, repo_name="dfxswiss/agent")),
                 get("/v1/device/github-events?after=0", signer(platform)),
                 (signer(platform), {"method": "POST", "url": "/v1/device/github-budgets", "json": {"budgets": []}}),
             ]
@@ -348,6 +359,8 @@ def drive(scene: Scene, rounds: int, *, load: bool) -> Counter[str]:
                     time.sleep(max(0.0, due - time.perf_counter()))
                     found = client.request(auth=auth, **request)
                     answers[f"{request['method']} {request['url'].split('?')[0][:24]} {found.status_code}"] += 1
+                    if "/core-pulls/" in request["url"] and not found.json()["kept"]:
+                        answers[f"core-pulls not kept: {found.json()['reason']}"] += 1
                     due += CALL_S
     finally:
         done.set()
@@ -403,7 +416,7 @@ def main() -> int:
     figures: Json = {}
     with base.fresh_database() as database, tempfile.TemporaryDirectory() as directory:
         folder = Path(directory)
-        scene = build(database, 4 * int(options.rounds * 8 * CALL_S / PUSH_S))
+        scene = build(database, 4 * int(options.rounds * 9 * CALL_S / PUSH_S))
         environ, log = folder / "environ.json", folder / "hub.log"
         named = {"AGENT_HUB_PORT": base.PORT, "AGENT_HUB_CORE_REPOS_ORG": scene.org}
         named["AGENT_HUB_SLOW_REQUEST_MS"] = f"{BUDGET_MS:g}"
