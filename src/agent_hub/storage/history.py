@@ -1124,10 +1124,26 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " monitoring.session_counts and removed at 0; every session is in hub.session"
             " (20261222182519_session_active_order)",
         ),
+        "session_figure": (
+            "3c",
+            "one row per session with the sums of its usage_counter, charge, session and operation rows, kept by their"
+            " triggers and the job analysis.session_figures (20261226123000_session_figures)",
+        ),
+        "session_figure_delta": (
+            "3c",
+            "the changes of the sessions' figures the triggers insert, deleted when the job analysis.session_figures"
+            " folds them into session_figure; their rows are in usage_counter, charge, session and operation",
+        ),
         "session_open_delta": (
             "3c",
             "the changes of the open sessions' numbers the triggers of hub.session insert, deleted when the job"
             " monitoring.session_counts folds them into session_open_count; every session is in hub.session",
+        ),
+        "fleet_answer": (
+            "3c",
+            "one row, the newest answer of GET /v1/platform/fleet the hub built, replaced by the next build"
+            " (platform.fleet_store, 20261226085904_fleet_answer); derived from the tables it reads, which keep their"
+            " own history",
         ),
         "metric_latest": (
             "3c",
