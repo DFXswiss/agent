@@ -892,7 +892,13 @@ def _facts(
     (`agent_hub.prflow.plan.record_dispatch`)."""
     state = replace(decision.state or State(WAITING), classed=link.by_class)
     if facts is None:
-        reason, detail = cast(tuple[str, dict[str, Any]], unread)  # `decide` reads it for every report without facts
+        reason, found = cast(tuple[str, dict[str, Any]], unread)  # `decide` reads it for every report without facts
+        if reason not in READ_REASONS:
+            # a condition the reader's own row names (`reads.missing`): shown until the facts are fresh, which decide
+            # it, audit it and tell it
+            decision.state = replace(state, state=WAITING, reason=reason, detail=None, class_reason=None)
+            return
+        detail = found
         if not (state.state == WAITING and state.reason == reason and state.detail == detail):
             # why the hub has no facts: audited with its detail whenever it changed, not on every report alike
             decision.events.append((WAITING_EVENT, None, reason, None))

@@ -37,9 +37,9 @@ public repository's issues are readable without it, so only private repositories
   in its own worker thread, one pass at a time; so no other loop waits for them, no extra thread is started, and none
   runs inside an Agent API request (ADR-1191).
 - Only the client of the job `pulls.ready` (`agent_hub.pulls.ready`, `parallel`) sends its calls on the threads of
-  `_threads`, at most `PARALLEL` at a time, so the reads of one build of the facts run beside each other: the provider is
-  thread-safe, and what this client keeps itself (the ETags, the guard's readings of a GraphQL answer) is still touched
-  on its own event loop alone.
+  `_threads`, at most `PARALLEL` at a time, so the reads of one build of the facts run beside each other: the provider
+  is thread-safe, and what this client keeps itself (the ETags, the guard's readings of a GraphQL answer) is still
+  touched on its own event loop alone.
 
 The reader App of ADR-1137 and this client are never configured together: the hub refuses to start with both
 (`agent_hub.dfx_app.credentials`, no parallel credentials).
@@ -166,9 +166,7 @@ class ReaderApp(GitHubApp):
 
         try:
             if self._parallel:
-                return await asyncio.get_running_loop().run_in_executor(
-                    _threads(), contextvars.copy_context().run, run
-                )
+                return await asyncio.get_running_loop().run_in_executor(_threads(), contextvars.copy_context().run, run)
             await asyncio.sleep(0)
             return run()
         except DfxAppError as error:

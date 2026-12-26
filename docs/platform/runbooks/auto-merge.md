@@ -11,6 +11,8 @@ Every other link whose conditions all hold waits with the reason why and is deci
 Since ADR-695 §10 point 9 (2026-12-22, #2083) the hub also decides a link whose pull request its own records show finished without a report: right after a facts build that finds it finished, and in its job `automerge.hub_decide` every few seconds (`agent_hub.automerge.hubdecide`).
 It keeps such a decision only when it handed an attempt to the executor; the wait reasons, the Ready of a draft (until WP-29b, #1939), the start of the light checks and the notices to the task stay with the device's report.
 Its audit rows `pr.auto_merge` name the actor `hub`.
+Since ADR-2939 (2026-12-26) the job `pulls.ready` builds the facts a merge waits for as soon as a delivery or a review record changed the pull request, and decides it right after the build.
+The jobs `prflow.ready` and `merging.execute` then begin at once, so the merge starts within 5 seconds after its last condition; the log line `pulls.ready built=…` names the builds of a pass.
 `executor_unavailable`: the hub hands nothing over or the writer cannot write for the organization (also while the provider is not ready: no key yet, a failed delivery, a refusal).
 `out_of_scope`: the repository is outside the organization's authorized scope.
 `constraints_unjudged`: the workgroup has no kept constraints, stale or disputed ones, or constraints that ask for passed verdicts or separate duties.

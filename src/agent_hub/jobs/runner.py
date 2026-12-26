@@ -33,10 +33,10 @@ each pass, so a one-second job starts within its first second and then runs abou
 durations move the loops against each other over time as before. Tests that need the first pass at once pass
 `start_offsets=no_offsets`.
 
-**Woken by an event** (`Job.wakeable`, `wake`): a wakeable job also begins its next pass at once when the code that wrote
-what it works on calls `wake` with its name after the commit, instead of waiting out its interval; its interval stays as
-the safety net. A wake while its pass runs is kept: the next pass follows right after it, since the pass may have read
-before the write. A wake is memory only and never waits; without a running loop of the job it does nothing.
+**Woken by an event** (`Job.wakeable`, `wake`): a wakeable job also begins its next pass at once when the code that
+wrote what it works on calls `wake` with its name after the commit, instead of waiting out its interval; its interval
+stays as the safety net. A wake while its pass runs is kept: the next pass follows right after it, since the pass may
+have read before the write. A wake is memory only and never waits; without a running loop of the job it does nothing.
 """
 
 from __future__ import annotations

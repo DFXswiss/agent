@@ -1,0 +1,475 @@
+"""The facts of auto-merge by the event (ADR-2939: `hubfacts.build_told`, `pulls.told`, `pulls.ready`).
+
+The owner's order of 2026-12-26: a change of the head, a review or a check leads to a new decision at once, and the
+merge starts within 5 seconds after its last condition.
+Red on the old state: the reader built one pull request after the other inside its pass, and a push to the base put
+every open pull request of it before the one whose last check had just passed (DFXswiss/app#2444: more than ten
+minutes).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+
+from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.automerge import hubdecide, hubfacts, reads, selfmerge
+from agent_hub.features import HUB_SELF_MERGE, Switches
+from agent_hub.jobs import runner as job_runner
+from agent_hub.merging import policy
+from agent_hub.merging import requests as merge_requests
+from agent_hub.pulls import handoff
+from agent_hub.pulls import reader as pull_reader
+from agent_hub.pulls import ready as ready_job
+from agent_hub.pulls.github_app import GitHubAppError, RestAnswer
+from agent_hub.pulls.queue import DirtyQueue, Key
+from agent_hub.pulls.told import KEYS_MAX, TOLD, Told
+from tests.platform.hub.automerge import support
+from tests.platform.hub.automerge.test_executor_handover import kept
+from tests.platform.hub.automerge.test_hubdecide import requests
+from tests.platform.hub.automerge.test_hubfacts_build import EXPECTED, NOW, NUMBER, REPO, Rules, rules
+from tests.platform.hub.automerge.test_hubfacts_lifecycle import HEAD, Scene, built
+from tests.platform.hub.automerge.test_hubfacts_memo import Clock, FakeApp, _app_of_world
+from tests.platform.hub.automerge.test_merge_inputs_lifecycle import FINISHED, _kept, _many, _row
+from tests.platform.hub.contexts.support import Checkpoints
+
+__all__ = ["rules"]
+
+PROTECTED = (".github/workflows/**",)
+MERGE_SECONDS = 5.0
+
+
+@pytest.fixture(autouse=True)
+def fresh_memory() -> Iterator[None]:
+    def clear() -> None:
+        TOLD.clear()
+        hubdecide.TRIED.clear()
+        hubfacts.reset()
+        policy.set_hand_over(False)
+        policy.configure()
+        selfmerge.bind(Switches("prd"))
+
+    clear()
+    yield
+    clear()
+
+
+@dataclass
+class SlowApp(FakeApp):
+    """GitHub as the build tests answer it, each answer after `pause` seconds; the most requests at once in `most`."""
+
+    pause: float = 0.02
+    flying: int = 0
+    most: int = 0
+    failing: set[str] = field(default_factory=set)
+
+    async def rest(self, path: str, params: Any = None, *, keep: bool = True) -> RestAnswer:
+        self.flying += 1
+        self.most = max(self.most, self.flying)
+        try:
+            await asyncio.sleep(self.pause)
+            if path in self.failing:
+                raise GitHubAppError("unreachable")
+            return await super().rest(path, params, keep=keep)
+        finally:
+            self.flying -= 1
+
+
+def slow_world() -> SlowApp:
+    return SlowApp(_app_of_world().answers)
+
+
+def build(app: Any) -> tuple[hubfacts.Built, dict[hubfacts.Ask, None], hubfacts.AppRead]:
+    """One build of the world's pull request with the reads it asked."""
+
+    async def run() -> tuple[hubfacts.Built, dict[hubfacts.Ask, None], hubfacts.AppRead]:
+        read = hubfacts.AppRead(app, Clock())
+        await hubfacts.warm(read, REPO, NUMBER)
+        warmed = read.asked
+        asks: dict[hubfacts.Ask, None] = {}
+        token = hubfacts.ASKS.set(asks)
+        try:
+            found = await hubfacts.build(read, REPO, NUMBER, protected=PROTECTED, now=NOW)
+        finally:
+            hubfacts.ASKS.reset(token)
+        hubfacts.learn(REPO, NUMBER, await read.get(f"/repos/{REPO}/pulls/{NUMBER}"), asks)
+        read.settled = warmed  # what `warm` asked, for the caller
+        return found, asks, read
+
+    return asyncio.run(run())
+
+
+def test_the_next_build_of_a_repository_asks_beside_each_other(rules: Rules) -> None:
+    """The first build of a repository asks one answer after the other; the next one asks what the first one asked all
+    at once, gives the same facts, asks nothing twice and leaves the build only its last look at the head."""
+    first = slow_world()
+    found, asks, alone = build(first)
+    assert found.facts == EXPECTED
+    assert first.most == 1
+    assert len(asks) > 10
+    second = slow_world()
+    again, _asks, warmed = build(second)
+    assert again == found
+    assert second.most > 5
+    assert warmed.asked == alone.asked  # no request more
+    assert warmed.asked - warmed.settled == 1  # `warmed.settled`: what `warm` asked
+
+
+def test_a_read_that_fails_beforehand_is_the_builds_own(rules: Rules) -> None:
+    build(slow_world())
+    app = slow_world()
+    app.failing = {f"/repos/{REPO}/pulls/{NUMBER}"}
+    with pytest.raises(GitHubAppError, match="unreachable"):
+        build(app)
+
+
+def test_the_shape_of_a_build_holds_for_another_pull_request() -> None:
+    head, merge, other = "a" * 40, "b" * 40, "d" * 40
+    pull = {"head": {"sha": head, "ref": "fix"}, "merge_commit_sha": merge}
+    asks = [
+        hubfacts.Ask("one", "/repos/o/r"),
+        hubfacts.Ask("list", "/repos/o/r/pulls/7/files", (), None, 30),
+        hubfacts.Ask("list", "/repos/o/r/issues/7/comments"),
+        hubfacts.Ask("one", f"/repos/o/r/commits/{head}/status", (("per_page", 100),)),
+        hubfacts.Ask("list", "/repos/o/r/actions/runs", (("head_sha", merge),), "workflow_runs", 10),
+        hubfacts.Ask("one", "/repos/o/r/activity", (("ref", "refs/heads/fix"),)),
+        hubfacts.Ask("one", f"/repos/o/r/commits/{other}"),  # a commit of this pull request alone
+        hubfacts.Ask("one", f"/repos/o/r/git/blobs/{head}"),  # never kept (E-67)
+    ]
+    hubfacts.learn("o/r", 7, pull, asks)
+    app = FakeApp({"/repos/o/r/pulls/8": {"mergeable": True, "head": {"sha": other, "ref": "next"}}})
+    asyncio.run(hubfacts.warm(hubfacts.AppRead(app, Clock()), "o/r", 8))  # type: ignore[arg-type]
+    paged = (("page", "1"), ("per_page", "100"))
+    # GitHub named no merge commit of #8: its runs are left to the build
+    assert sorted(app.calls) == sorted(
+        [
+            ("/repos/o/r/pulls/8", ()),
+            ("/repos/o/r", ()),
+            ("/repos/o/r/pulls/8/files", paged),
+            ("/repos/o/r/issues/8/comments", paged),
+            (f"/repos/o/r/commits/{other}/status", (("per_page", "100"),)),
+            ("/repos/o/r/activity", (("ref", "refs/heads/next"),)),
+        ]
+    )
+
+
+def test_an_answer_github_still_computes_is_asked_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """GitHub answers `mergeable` null until it computed it: the build then finds the computed answer."""
+    monkeypatch.setattr(hubfacts, "MERGEABLE_WAITS", (0.0, 0.0, 0.0))
+    path = "/repos/o/r/pulls/8"
+    app = FakeApp({path: {"state": "open", "mergeable": None, "head": {}}})
+    read = hubfacts.AppRead(app, Clock())  # type: ignore[arg-type]
+    asyncio.run(hubfacts.warm(read, "o/r", 8))
+    assert len(app.calls) == 4  # never more
+    asked = len(app.calls)
+
+    async def answered() -> Any:
+        app.answers[path] = {"state": "open", "mergeable": True, "head": {}}
+        await read.again(path)
+        return await read.get(path)
+
+    assert asyncio.run(answered())["mergeable"] is True
+    assert len(app.calls) == asked + 1
+
+
+# --------------------------------------------------------------------------------------------- the announcements
+
+
+def test_an_announcement_is_served_only_by_a_build_that_knew_it() -> None:
+    told, one, two = Told(), (uuid4(), 1), (uuid4(), 2)
+    told.tell([one, two])
+    known = told.known()
+    told.tell([one])
+    told.served(one, known[one])  # announced again since: it stays
+    told.served(two, known[two])
+    assert set(told.known()) == {one}
+    assert told.last == 3
+
+
+def test_the_announcements_are_bounded() -> None:
+    told, repo = Told(), uuid4()
+    told.tell((repo, number) for number in range(KEYS_MAX + 5))
+    assert len(told.known()) == KEYS_MAX
+    assert (repo, 0) not in told.known()
+
+
+def test_a_delivery_announces_the_pull_requests_it_changed_and_wakes_the_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    woken: list[str] = []
+    monkeypatch.setattr("agent_hub.pulls.told.wake", woken.append)
+    repo = UUID(int=5)
+    pulls = [
+        handoff.Read(Key.pull(repo, 1), "check", throttled=True),  # its read waits, its facts do not
+        handoff.Read(Key.pull(repo, 2), "base_moved"),
+        handoff.Read(Key.branch_of(repo, "develop"), "push"),
+    ]
+    handoff.enqueue(pulls, DirtyQueue())
+    assert set(TOLD.known()) == {(repo, 1)}
+    assert woken == ["pulls.ready"]
+    handoff.enqueue([handoff.Read(Key.repo(repo), "issues")], DirtyQueue())
+    assert woken == ["pulls.ready"]
+
+
+# ------------------------------------------------------------------------------------------------------ the builds
+
+
+def told_scene(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> Scene:
+    """The scene of the reader whose builds all find a finished pull request, with an App client `warm` may ask."""
+    scene = Scene(checkpoints, monkeypatch)
+    app: Any = scene.reader.app
+
+    async def rest(*_args: Any, **_named: Any) -> RestAnswer:
+        raise GitHubAppError("not_found", 404)
+
+    app.rest = rest
+    return scene
+
+
+def lane(scene: Scene, *builds: Any) -> int:
+    scene.builds = list(builds)
+    app: Any = scene.reader.app
+    return asyncio.run(hubfacts.build_told(scene.context, app, {scene.repo.id: scene.repo.org_id}))
+
+
+def test_the_event_of_the_last_check_merges_while_every_other_pull_request_changed_too(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DFXswiss/app#2444: a push to the base changed every reviewed pull request, then the last check of one passed.
+    Its facts are the first ones built, and the merge is handed over right after them, before the others."""
+    scene = told_scene(checkpoints, monkeypatch)
+    kept(checkpoints)
+    policy.set_hand_over(True)
+    _many(scene, 30)
+    clock = scene.desk.hub.clock
+    clock.advance(40 * 86400)  # after the seeded rows' times
+    now = clock()
+    scene.desk.execute(
+        "UPDATE hub.core_pull SET review1_on_head = true, review1_result = 'no_defect', review2_on_head = true,"
+        " review2_result = 'no_defect', ci = 'success', changed_at = %s WHERE repo_id = %s",
+        now,
+        str(scene.repo.id),
+    )
+    handed: list[int] = []
+    decide = hubdecide.decide_finished
+
+    def decided(*args: Any, **named: Any) -> int:
+        handed.append(decide(*args, **named))
+        return handed[-1]
+
+    monkeypatch.setattr(hubdecide, "decide_finished", decided)
+    monkeypatch.setattr(hubfacts, "CONCURRENT", 1)
+    TOLD.tell([(scene.repo.id, support.NUMBER)])  # as the delivery's hand-off does
+    started = time.monotonic()
+    assert lane(scene, *[built() for _ in range(40)]) > 1
+    assert scene.built[0][1] == support.NUMBER
+    assert handed[0] == 1
+    assert requests(checkpoints) == 1
+    assert TOLD.known() == {}
+    assert time.monotonic() - started < MERGE_SECONDS
+
+
+def test_only_what_a_merge_waits_for_is_built(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A mere change - here of a head without a review whose facts are of it - is left to the reader, also when an event
+    named it; with a clean Review 1 it is built here."""
+    scene = told_scene(checkpoints, monkeypatch)
+    now = scene.desk.hub.clock()
+    _kept(scene, support.NUMBER, built=now, changed=True)
+    TOLD.tell([(scene.repo.id, support.NUMBER)])
+    assert lane(scene) == 0
+    assert TOLD.known() == {}
+    _row(scene, support.NUMBER, **{**FINISHED, "review2_result": "defects"})
+    assert lane(scene, built()) == 1
+
+
+def test_a_pull_request_that_changes_while_it_is_built_is_built_once_more(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = told_scene(checkpoints, monkeypatch)
+    plain, key = hubfacts.build, (scene.repo.id, support.NUMBER)
+    changes = [True, False]
+
+    async def build(*args: Any, **named: Any) -> hubfacts.Built:
+        if changes.pop(0):
+            scene.later("UPDATE hub.core_pull SET changed_at = changed_at + interval '1 second' WHERE repo_id = %s")
+            TOLD.tell([key])
+        return await plain(*args, **named)
+
+    monkeypatch.setattr(hubfacts, "build", build)
+    _row(scene, support.NUMBER, **FINISHED)
+    TOLD.tell([key])
+    assert lane(scene, built(), built()) == 2
+    assert TOLD.known() == {}
+    assert set() == hubfacts._IN_LANE
+
+
+def test_the_reader_leaves_out_what_the_job_builds_right_now(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = told_scene(checkpoints, monkeypatch)
+    hubfacts._IN_LANE.add((scene.repo.id, support.NUMBER))
+    scene.run()
+    assert scene.built == []
+    hubfacts._IN_LANE.clear()
+    scene.run(built())
+    assert len(scene.built) == 1
+
+
+def test_a_build_of_an_older_state_never_replaces_a_newer_one(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = told_scene(checkpoints, monkeypatch)
+    with scene.desk.hub.pool.connection() as connection, connection.transaction():
+        now = scene.desk.hub.clock()
+        [old] = hubfacts.due(connection, now)
+        new = replace(old, source_read_at=scene.desk.hub.clock.advance(1))
+        later = scene.desk.hub.clock.advance(1)
+        org = scene.repo.org_id
+        assert hubfacts.keep(connection, org, new, later, built=built(), failure=None)
+        assert not hubfacts.keep(connection, org, old, later, built=built({"draft": True}), failure=None)
+        assert not hubfacts.keep(connection, org, new, now, built=None, failure="unreachable")
+    assert scene.row() == (HEAD, True, None, None, True)
+
+
+# ------------------------------------------------------------------------------------------------ what follows
+
+
+def test_a_patient_decision_waits_a_moment_for_the_audit_lock(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The decision after an event tries again while another transaction holds the audit lock; it wakes the executor."""
+    scene = told_scene(checkpoints, monkeypatch)
+    kept(checkpoints)
+    _row(scene, support.NUMBER, **FINISHED)
+    scene.run(built())
+    policy.set_hand_over(True)
+    woken: list[str] = []
+    monkeypatch.setattr(hubdecide, "wake", woken.append)
+    pool = scene.desk.hub.pool
+    with pool.connection() as holder:
+        transaction = holder.transaction()
+        transaction.__enter__()
+        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        waits: list[float] = []
+
+        def wait(seconds: float) -> None:
+            waits.append(seconds)
+            if len(waits) == 2:
+                transaction.__exit__(None, None, None)
+
+        monkeypatch.setattr("agent_hub.automerge.hubdecide.time.sleep", wait)
+        assert hubdecide.decide_finished(pool, scene.desk.hub.clock, patient=True) == 1
+    assert waits == list(hubdecide.PATIENCE[:2])
+    assert woken == ["merging.execute"]
+
+
+def test_a_request_that_waits_for_facts_is_due_once_they_are_kept(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = told_scene(checkpoints, monkeypatch)
+    desk = scene.desk
+    desk.execute(
+        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
+        " idempotency_key, state, reason, created_at, updated_at, looked_at) VALUES (gen_random_uuid(), %s, %s,"
+        " 'invented-org/invented-core', %s, 'develop', %s, 'hub', 'auto_merge', 'key-00001', 'queued', %s, now(),"
+        " now(), now())",
+        desk.org,
+        desk.wg,
+        support.NUMBER,
+        HEAD,
+        policy.FACTS_PENDING,
+    )
+    woken: list[str] = []
+    monkeypatch.setattr(hubfacts, "wake", woken.append)
+    assert lane(scene, built()) == 1
+    assert desk.rows("SELECT looked_at FROM hub.merge_request") == [(None,)]
+    assert woken == [merge_requests.EXECUTE_JOB]
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not merge_requests.facts_kept(
+            connection, scene.repo.org_id, "invented-org/invented-core", support.NUMBER
+        )
+
+
+# ------------------------------------------------------------------------------------------------------ the job
+
+
+def test_the_job_builds_with_the_readers_guard_and_repositories(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = told_scene(checkpoints, monkeypatch)
+    monkeypatch.setattr(ready_job, "GATHER_SECONDS", 0.0)
+    monkeypatch.setattr(ready_job._Lane, "app", None)
+    monkeypatch.setitem(pull_reader._state, "reader", None)
+    assert ready_job.run(scene.context) == 0  # no reader yet
+    monkeypatch.setitem(pull_reader._state, "reader", scene.reader)
+    monkeypatch.setattr("agent_hub.github_access.client_for", lambda _config, **_named: None)
+    assert ready_job.run(scene.context) == 0  # no client
+    reader_app: Any = scene.reader.app
+    own = SimpleNamespace(guard=None, rest=reader_app.rest)
+    monkeypatch.setattr("agent_hub.github_access.client_for", lambda _config, **_named: own)
+    scene.builds = [GitHubAppError("throttled")]
+    assert ready_job.run(scene.context) == 0  # the budget held the build
+    assert own.guard is reader_app.guard
+    scene.builds = [built()]
+    assert ready_job.run(scene.context) == 1
+    reader_app.guard.paused_until = lambda _at: 1.0
+    assert ready_job.run(scene.context) == 0
+    assert ready_job.JOB.wakeable
+    assert ready_job.JOB.interval_seconds <= MERGE_SECONDS
+
+
+def test_a_wake_begins_the_next_pass_at_once() -> None:
+    passes: list[float] = []
+
+    async def run() -> None:
+        job = job_runner.Job("test.woken", 3600, lambda _context: passes.append(time.monotonic()), wakeable=True)
+        jobs = job_runner.JobRunner([job], None, workers=1, start_offsets=job_runner.no_offsets)
+        assert not job_runner.wake("test.woken")
+        jobs.start()
+        while not passes:
+            await asyncio.sleep(0.01)
+        await asyncio.to_thread(job_runner.wake, "test.woken")
+        async with asyncio.timeout(MERGE_SECONDS):
+            while len(passes) < 2:
+                await asyncio.sleep(0.01)
+        await jobs.stop()
+        assert not job_runner.wake("test.woken")
+
+    asyncio.run(run())
+
+
+# --------------------------------------------------------------------------------------------- the waiting reason
+
+
+READ = reads.Read(
+    mapped=True, listed=True, reader="ok", pull_read=True, repo="DFXswiss/app", base="develop",
+    draft=False, review1=True, review2=True, ci="success", conflict=False,
+)  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        ({}, "not_read_yet"),
+        ({"draft": True, "review1": False}, "draft"),
+        ({"review1": False, "review2": False}, "review1"),
+        ({"review2": False, "ci": "pending"}, "review2"),
+        ({"review2": False, "repo": "DFXswiss/agent"}, "not_read_yet"),  # there Review 2 follows the merge
+        ({"ci": "pending"}, "checks"),
+        ({"ci": "failure"}, "checks"),
+        ({"conflict": True}, "not_mergeable"),
+        ({"build_failure": "config_invalid", "ci": "pending"}, "read_failed"),
+    ],
+)
+def test_without_fresh_facts_the_missing_condition_is_named(changes: dict[str, Any], reason: str) -> None:
+    selfmerge.bind(Switches("dev", frozenset({HUB_SELF_MERGE})))
+    assert reads.reason_of(replace(READ, **changes))[0] == reason
+
+
+def test_without_the_hubs_own_merge_the_reason_stays() -> None:
+    assert reads.reason_of(replace(READ, ci="pending")) == ("not_read_yet", {})
