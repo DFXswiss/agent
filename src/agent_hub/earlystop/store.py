@@ -289,7 +289,7 @@ instead of scanning the table where it expects many matching rows (ADR-1191; the
 `20261222232441_attention_inputs_open`)."""
 _REQUESTED = (
     "SELECT 1 FROM hub.task r JOIN hub.operation o ON o.id = r.request_operation_id"
-    " WHERE o.task_id = %s AND r.state <> 'closed' LIMIT 1"
+    " WHERE o.task_id = %s AND o.type = 'person.request' AND r.state <> 'closed' LIMIT 1"
 )
 """A task the case's task captured with `person.request` that is not closed (step 3; the read of
 `agent_hub.tasks.completion._asked`, which keeps the asking task open for it)."""

@@ -211,6 +211,11 @@ MAC_BOOKING = "mac.booking"
 """The runner carries out the hub's booking order of a dedicated Mac (`mac_booking` of the registration answer of
 `mac.request` and `mac.release`, the section `mac_bookings` of the device state, ADR-1106): the hub answers the order
 only to such a device, whose parser takes the field."""
+MAC_REFUSAL = "mac.refusal"
+"""The runner reads `mac_booking_refused` of a registration answer (contracts/changes/MAC-BOOKING-REFUSED.md): the hub
+names which of its two refusals `workvm_unavailable` of a `mac.request` it is (`pending` or `elsewhere`,
+`agent_hub.macbooking.registration.refused_field`) only to such a device, whose parser takes the field; an older
+runner's parser refuses it, so it reads the neutral reason of the code as before."""
 VM_CPUS = "vm.cpus"
 """The runner reads `child_vm_cpus` of the registration answer of `subagent.request` (ADR-1085): the hub answers the
 field only to such a device, whose parser takes it."""
@@ -305,7 +310,7 @@ so it needs no `events` hint of a kind it does not consume (ADR-1191): the hub l
 connection that announced it, read from the socket in memory (`agent_hub.stream.service`, `UNCONSUMED` of
 `agent_hub.stream.publish`); every other runner still gets them. The name sorts after every other token, so a hub of an
 older, smaller `MAX_FEATURES`, which never reads it, cuts this token before any other."""
-MAX_FEATURES = 56
+MAX_FEATURES = 60
 """Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
 `review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
@@ -355,7 +360,16 @@ executor: until that hub is updated it offers no screen of a login there.
 Since `model.program_records` (ADR-1882) `agent_runner.sync.ws.FEATURES` holds 39, so the largest valid announcement is
 55 tokens and 56 still leaves room for one. This token stays as well; a hub of 52 cuts `vm.cpus` too and a hub of 48
 `telegram` too, again only of a fully configured central executor: until that hub is updated it names no size of a
-child's VM there, and one of 48 refuses a Telegram request to it (`409 peer_outdated`)."""
+child's VM there, and one of 48 refuses a Telegram request to it (`409 peer_outdated`).
+
+60 since `mac.refusal` (ADR-1106, contracts/changes/MAC-BOOKING-REFUSED.md): `agent_runner.sync.ws.FEATURES` holds 40,
+so the largest valid announcement is 56 tokens (849 bytes of header value), the whole bound with no room left, as 48
+tokens once were under 48; 60 leaves room for four, at most 1,979 bytes of header value, and `devices[].features` of
+`GET /v1/me/devices` takes as many (`maxItems` 60). A hub of 56 keeps all 56 whole; a hub of 52 cuts the last four
+sorted tokens of a fully configured central executor and a hub of 48 the last eight, `task.model` beside the seven of
+before (`tests/platform/hub/device/test_features.py` names them). The booking a Mac's runtime item names needs no token:
+the item says itself that the runner metered it towards `billing.api >= 4` (`names_booking`,
+contracts/changes/MAC-BOOKING-RUNTIME.md)."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

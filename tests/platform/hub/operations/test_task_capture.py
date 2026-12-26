@@ -1,0 +1,382 @@
+"""U-HUB-operations: `task.capture` and its read (ADR-2778) - who repairs an ignored entry of a core repository's lists.
+The accepted registration assigns the entry to exactly one target: a task it captures, unassigned, for the owner of the
+asking task in that task's workgroup, or an open task or pull request of that workgroup it names. While the target is
+open - also for a registration of the same moment, or of another task - the answer names it and nothing is written; a
+closed task or a merged pull request gives way to the next one. `GET /v1/orgs/{org}/repairs/{owner}/{name}` answers the
+open assignments to a member of the organization."""
+
+from __future__ import annotations
+
+import threading
+from typing import Any
+
+import pytest
+
+from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.tasks import repairs
+from tests.platform.hub.events.support import Json
+from tests.platform.hub.lock_waits import until_waiting
+from tests.platform.hub.operations.support import NOT_CONTRACT, Ops
+from tests.platform.hub.operations.test_task_todos import NUMBER, REPO, _ours, _overview_only, _repo
+from tests.platform.hub.orgs.support import new_id
+
+TYPE = "task.capture"
+RUN = "hub/tasks"
+PULL = {"kind": "pull", "repo": REPO, "number": NUMBER}
+NOT_FOUND = {"state": "rejected", "error_code": "not_found"}
+INVALID = {"state": "rejected", "error_code": "params_invalid"}
+
+
+@pytest.fixture
+def repo(ops: Ops) -> str:
+    """The listed core repository `REPO` with the open pull request `NUMBER`."""
+    return _repo(ops)
+
+
+def _task(task: str | None) -> Json:
+    return {"kind": "task", "task_id": task}
+
+
+def _body(ops: Ops, session: str, entry: str = RUN, **target: Any) -> tuple[Json, str]:
+    """A registration for the entry with the target it names, else with a new task, and that task's ID."""
+    body, task = ops.request(session, TYPE), new_id()
+    if not target:
+        target = {"new": {"task_id": task, "meta_event": ops.scene.wg_event(ops.device, "task.meta", task=task)}}
+    body["task_capture"] = {"repo": REPO, "list": "test-results", "entry": entry} | target
+    return body, task
+
+
+def _capture(ops: Ops, session: str, entry: str = RUN, **target: Any) -> tuple[Json, str, Json]:
+    body, task = _body(ops, session, entry, **target)
+    response = ops.register(body)
+    assert response.status_code == 200, response.text
+    return body, task, dict(response.json())
+
+
+def _accepted(target: Json, **more: Any) -> Json:
+    return {"state": "accepted", "capture": {"target": target, **more}}
+
+
+def _child(ops: Ops, session: str) -> str:
+    child = new_id()
+    ops.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " created_at) SELECT %s::uuid, task_id, org_id, wg_id, owner_id, device_id, id, 1, 'working', now()"
+        " FROM hub.session WHERE id = %s",
+        child,
+        session,
+    )
+    ops.scene.sessions[child] = ops.scene.sessions[session]
+    return child
+
+
+def _close(ops: Ops, task: str) -> None:
+    done = ops.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"status": "completed"})
+    assert done.status_code == 200, done.text
+
+
+def _pull_state(ops: Ops, state: str) -> None:
+    """What the background read of GitHub writes when the pull request is merged or closed."""
+    ops.desk.execute("UPDATE hub.core_pull SET state = %s WHERE number = %s", state, NUMBER)
+
+
+def _exists(ops: Ops, task: str) -> bool:
+    return bool(ops.desk.rows("SELECT 1 FROM hub.task WHERE id = %s", task))
+
+
+def _rows(ops: Ops) -> list[tuple[Any, ...]]:
+    found = ops.desk.rows(
+        "SELECT list, entry, task_id::text, number, asking_task_id::text FROM hub.entry_repair ORDER BY list, entry"
+    )
+    return [tuple(row) for row in found]
+
+
+def _assigned(ops: Ops, repo: str, entry: str, task: str, asking: str | None = None) -> None:
+    """A row of `hub.entry_repair` of an earlier operation."""
+    ops.desk.execute(
+        "INSERT INTO hub.entry_repair (org_id, repo_id, list, entry, task_id, asking_task_id, operation_id,"
+        " assigned_at) VALUES (%s, %s, 'test-results', %s, %s, %s, %s, now())",
+        ops.desk.org,
+        repo,
+        entry,
+        task,
+        asking or task,
+        new_id(),
+    )
+
+
+def _read(ops: Ops, repo: str = REPO, *, status: int = 200, **params: str) -> Json:
+    response = ops.scene.writer.browser.get(f"/v1/orgs/{ops.desk.org}/repairs/{repo}", params=params)
+    assert response.status_code == status, response.text
+    return dict(response.json())
+
+
+def _listed(ops: Ops) -> dict[str, Json]:
+    return {row["entry"]: row["target"] for row in _read(ops)["repairs"]}
+
+
+# --------------------------------------------------------------------------------------------------- the assignment
+
+
+@pytest.mark.parametrize("subagent", [False, True])
+def test_a_session_captures_the_task_of_an_entry(ops: Ops, repo: str, subagent: bool) -> None:
+    """The task belongs to the owner of the asking task, in its workgroup, without an assignee; the audit names the
+    session on behalf of the owner. A subagent may ask as well: nobody is asked or told."""
+    asking, session = ops.session()
+    if subagent:
+        session = _child(ops, session)
+    body, task, answer = _capture(ops, session)
+    assert answer == _accepted(_task(task))
+    owner = ops.scene.writer.id
+    assert ops.desk.rows(
+        "SELECT owner_id::text, wg_id::text, assignee_id, status, state, urgency, handling,"
+        " request_operation_id::text FROM hub.task WHERE id = %s",
+        task,
+    ) == [(owner, ops.scene.wg, None, "todo", "idle", "normal", "todo", body["operation_id"])]
+    assert ops.desk.rows(
+        "SELECT actor_kind, actor_id::text, on_behalf_of::text, detail FROM hub.audit"
+        " WHERE action = 'task.create' AND task_id = %s",
+        task,
+    ) == [
+        (
+            "subagent" if subagent else "main_agent",
+            session,
+            owner,
+            {"origin": "device", "captured": True, "urgency": "normal", "assignee_id": None, "topic_id": None},
+        )
+    ]
+    assert _rows(ops) == [("test-results", RUN, task, None, asking)]
+    assert ops.desk.rows("SELECT repo_id::text, org_id::text FROM hub.entry_repair") == [(repo, ops.desk.org)]
+
+
+def test_an_existing_task_or_pull_request_is_assigned(ops: Ops, repo: str) -> None:
+    """Nothing is captured: the row names the target the request names, a pull request by its number."""
+    asking, session = ops.session()
+    _ours(ops, repo, asking)
+    named = ops.scene.new_task()
+    tasks = ops.desk.rows("SELECT count(*) FROM hub.task")
+    assert _capture(ops, session, "a", task_id=named)[2] == _accepted(_task(named))
+    assert _capture(ops, session, "b", number=NUMBER)[2] == _accepted(PULL)
+    assert _rows(ops) == [("test-results", "a", named, None, asking), ("test-results", "b", None, NUMBER, asking)]
+    assert ops.desk.rows("SELECT count(*) FROM hub.task") == tasks
+
+
+def test_while_its_target_is_open_every_request_answers_it(ops: Ops, repo: str) -> None:
+    """Also of another task, and whatever target it names, an unknown one too; a repetition answers the same. The other
+    list and another entry are entries of their own, the repository's case is not."""
+    first_task, first = ops.session()
+    _other_task, second = ops.session()
+    body, task, _answer = _capture(ops, first)
+    again, other, answer = _capture(ops, second)
+    assert answer == _accepted(_task(task), existing=True)
+    assert _capture(ops, second, task_id=new_id())[2] == answer
+    assert _capture(ops, second, number=NUMBER)[2] == answer
+    assert not _exists(ops, other)
+    assert _rows(ops) == [("test-results", RUN, task, None, first_task)]
+    assert ops.register(body).json() == _accepted(_task(task)) | {"replayed": True}
+    assert ops.register(again).json() == answer | {"replayed": True}
+    upper, _new = _body(ops, second)
+    upper["task_capture"]["repo"] = "Example-Org/Example-Repo"
+    assert ops.register(upper).json() == answer
+    listed, theirs = _body(ops, first)
+    listed["task_capture"]["list"] = "response-times"
+    assert ops.register(listed).json() == _accepted(_task(theirs))
+    _sent, third, answer = _capture(ops, first, "hub/agents")
+    assert answer == _accepted(_task(third))
+
+
+def test_two_requests_at_the_same_moment_make_one_assignment(ops: Ops, repo: str) -> None:
+    """Both registrations wait for the audit lock, under which the entry is read and assigned."""
+    sent = [_body(ops, ops.session()[1]) for _ in range(2)]
+    answers: list[Json] = []
+    threads = [
+        threading.Thread(target=lambda body=body: answers.append(dict(ops.register(body).json()))) for body, _ in sent
+    ]
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        for thread in threads:
+            thread.start()
+        until_waiting(ops.hub.pool, 2, what="both registrations")
+    for thread in threads:
+        thread.join(30)
+    captured = [task for _, task in sent if _exists(ops, task)]
+    assert len(captured) == 1
+    assert sorted(answers, key=lambda answer: len(answer["capture"])) == [
+        _accepted(_task(captured[0])),
+        _accepted(_task(captured[0]), existing=True),
+    ]
+    assert len(_rows(ops)) == 1
+
+
+def test_a_closed_task_gives_way_to_the_next_target(ops: Ops, repo: str) -> None:
+    """The row is taken over and keeps the target before it in the history (E-66). The repetition of a request answered
+    with the closed task names the entry's target of now; the one that captured it still names its own."""
+    _asking, session = ops.session()
+    captured, first, _answer = _capture(ops, session)
+    repeated = _capture(ops, session)[0]
+    _close(ops, first)
+    assert _listed(ops) == {}
+    _sent, second, answer = _capture(ops, session)
+    assert answer == _accepted(_task(second))
+    assert _listed(ops) == {RUN: _task(second)}
+    assert ops.register(repeated).json()["capture"] == {"target": _task(second), "existing": True}
+    assert ops.register(captured).json()["capture"] == {"target": _task(first)}
+    kept = ops.desk.rows("SELECT old_values->>'task_id' FROM hub.row_history WHERE table_name = 'entry_repair'")
+    assert kept == [(first,)]
+
+
+@pytest.mark.parametrize("state", ["merged", "closed"])
+def test_a_merged_or_closed_pull_request_gives_way(ops: Ops, repo: str, state: str) -> None:
+    asking, session = ops.session()
+    _ours(ops, repo, asking)
+    assigned = _capture(ops, session, number=NUMBER)[0]
+    assert _listed(ops) == {RUN: PULL}
+    _pull_state(ops, state)
+    assert _listed(ops) == {}
+    assert ops.register(assigned).json()["capture"] == {"target": PULL}
+    assert _capture(ops, session, number=NUMBER)[2] == NOT_FOUND  # and it cannot be named again
+    _sent, task, answer = _capture(ops, session)
+    assert answer == _accepted(_task(task))
+
+
+def test_a_target_the_owner_may_not_read_is_answered_without_its_id(ops: Ops, repo: str) -> None:
+    """The entry's assignment holds for the whole organization: a task of a workgroup the task's owner does not read
+    is answered as one, without its ID, and so it is listed; nothing is captured."""
+    _asking, session = ops.session()
+    _assigned(ops, repo, RUN, ops.scene.new_task(wg=new_id()))
+    _sent, task, answer = _capture(ops, session)
+    assert answer == _accepted(_task(None), existing=True)
+    assert not _exists(ops, task)
+    assert _listed(ops) == {RUN: _task(None)}
+
+
+# ----------------------------------------------------------------------------------------------------- the refusals
+
+
+def test_only_an_open_target_of_the_own_workgroup_may_be_named(ops: Ops, repo: str) -> None:
+    """A task or a pull request that is closed, unknown or of another workgroup, or a pull request no task is
+    responsible for: one answer for all of them, and no row."""
+    _asking, session = ops.session()
+    closed, elsewhere = ops.scene.new_task(), ops.scene.new_task(wg=new_id())
+    _close(ops, closed)
+    for task in (closed, elsewhere, new_id()):
+        assert _capture(ops, session, task_id=task)[2] == NOT_FOUND
+    assert _capture(ops, session, number=NUMBER)[2] == NOT_FOUND  # nobody is responsible for it
+    assert _capture(ops, session, number=NUMBER + 1)[2] == NOT_FOUND
+    _ours(ops, repo, elsewhere)
+    assert _capture(ops, session, number=NUMBER)[2] == NOT_FOUND
+    assert _rows(ops) == []
+
+
+def test_only_a_listed_and_coordinated_core_repository_has_entries(ops: Ops) -> None:
+    _asking, session = ops.session()
+    body, task, answer = _capture(ops, session)
+    assert answer == NOT_FOUND
+    assert ops.state(str(body["operation_id"])) == "rejected"
+    assert _read(ops, status=404)["detail"] == {"reason": "repo"}
+    _overview_only(ops, _repo(ops))
+    assert _capture(ops, session)[2] == NOT_FOUND
+    assert not _exists(ops, task)
+    _read(ops, status=404)
+
+
+def test_the_bound_of_open_assignments_of_one_task(ops: Ops, repo: str) -> None:
+    """At the bound an entry whose target is open is still answered, a new one is denied; a closed task makes room."""
+    asking, session = ops.session()
+    task = _capture(ops, session)[1]
+    for index in range(1, repairs.MAX_OPEN):
+        _assigned(ops, repo, f"run {index}", ops.scene.new_task(), asking)
+    assert _capture(ops, session)[2] == _accepted(_task(task), existing=True)
+    body, refused, answer = _capture(ops, session, "one more")
+    assert answer == {"state": "denied", "error_code": "limit_exceeded"}
+    assert ops.state(str(body["operation_id"])) == "denied"
+    assert not _exists(ops, refused)
+    assert _capture(ops, ops.session()[1], "one more")[2]["state"] == "accepted"  # another task has its own bound
+    _close(ops, task)
+    assert _capture(ops, session, "two more")[2]["state"] == "accepted"
+
+
+def test_a_registration_names_its_entry_and_one_target(ops: Ops, repo: str) -> None:
+    _asking, session = ops.session()
+    assert ops.decide(session, TYPE)[1] == INVALID
+    for target in ({"task_id": ops.scene.new_task(), "number": NUMBER}, {"number": None}):
+        body, _task_id = _body(ops, session, **target)
+        response = ops.register(body, extensions=NOT_CONTRACT)
+        assert (response.status_code, response.json()) == (200, INVALID)
+    assert _rows(ops) == []
+
+
+@pytest.mark.parametrize("change", [{"type": "task.set_title"}, {"local_check": "rejected", "error_code": "timeout"}])
+def test_the_field_belongs_to_a_checked_request_alone(ops: Ops, repo: str, change: Json) -> None:
+    _asking, session = ops.session()
+    body, task = _body(ops, session)
+    response = ops.register(body | change, extensions=NOT_CONTRACT)
+    assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/task_capture"]})
+    assert not _exists(ops, task)
+
+
+def test_a_meta_event_of_another_task_is_refused(ops: Ops, repo: str) -> None:
+    _asking, session = ops.session()
+    meta = ops.scene.wg_event(ops.device, "task.meta", task=new_id())
+    body, _task_id = _body(ops, session, new={"task_id": new_id(), "meta_event": meta})
+    response = ops.register(body, extensions=NOT_CONTRACT)
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"]["pointers"] == ["/task_capture/new/meta_event/header/task"]
+
+
+def test_the_asking_task_is_booked_while_the_captured_one_is_open(ops: Ops, repo: str) -> None:
+    """Nobody's answer comes back from such a task: the agent's `task.complete` books the asking task at the end of
+    its turn, as if it had captured none."""
+    asking, session = ops.session()
+    task = _capture(ops, session)[1]
+    done, _answer = ops.decide(session, "task.complete")
+    ops.finish(done)
+    ended = ops.outbox.transition(ops.outbox.position() + 1, session, "idle")
+    assert all(status == "ok" for _seq, status, _error in ops.outbox.statuses(ended))
+    states = dict(ops.desk.rows("SELECT id::text, state FROM hub.task WHERE id IN (%s, %s)", asking, task))
+    assert states == {asking: "closed", task: "idle"}
+
+
+# --------------------------------------------------------------------------------------------------------- the read
+
+
+def test_a_member_reads_the_open_assignments_page_by_page(ops: Ops, repo: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """By list and entry; a page reads `PAGE` rows and answers the open ones, so it may hold fewer or none."""
+    monkeypatch.setattr(repairs, "PAGE", 2)
+    asking, session = ops.session()
+    _ours(ops, repo, asking)
+    for entry in ("a", "b", "c d", "e"):
+        _assigned(ops, repo, entry, ops.scene.new_task(), asking)
+    for entry in ("a", "b"):
+        ops.desk.execute(
+            "UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id ="
+            " (SELECT task_id FROM hub.entry_repair WHERE entry = %s)",
+            entry,
+        )
+    slow, _task_id = _body(ops, session, "GET /v1/tasks/{task}", number=NUMBER)
+    slow["task_capture"]["list"] = "response-times"
+    assert ops.register(slow).json() == _accepted(PULL)
+    first = _read(ops)
+    assert [(row["list"], row["entry"], row["target"]) for row in first["repairs"]] == [
+        ("response-times", "GET /v1/tasks/{task}", PULL)
+    ]
+    assert first["next"] == "test-results,a"
+    second = _read(ops, after=first["next"])
+    assert [row["entry"] for row in second["repairs"]] == ["c d"]
+    assert second["next"] == "test-results,c d"
+    last = _read(ops, "Example-Org/Example-Repo", after=second["next"])
+    assert ([row["entry"] for row in last["repairs"]], last["next"]) == (["e"], None)
+
+
+def test_the_read_is_for_members_and_its_cursor_is_checked(ops: Ops, repo: str) -> None:
+    owner, name = REPO.split("/")
+    path = f"/v1/orgs/{ops.desk.org}/repairs/{owner}/{name}"  # the address `measure_response_time.py` looks for
+    _asking, session = ops.session()
+    task = _capture(ops, session)[1]
+    assert ops.scene.stranger.browser.get(path).status_code in {403, 404}
+    seen = ops.scene.reader.browser.get(path)
+    assert (seen.status_code, seen.json()["repairs"][0]["target"]) == (200, _task(task))
+    for after in ("a", "coverage,a", "test-results,", "test-results, a"):
+        refused = ops.scene.writer.browser.get(path, params={"after": after}, extensions=NOT_CONTRACT)
+        assert refused.status_code == 400, after
+        assert refused.json()["detail"]["pointers"] == ["/after"]

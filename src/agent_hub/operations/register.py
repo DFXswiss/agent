@@ -152,7 +152,9 @@ registration runs in one transaction:
    active member of the org, else of nobody; `device_id` the device, ADR-095 section 4; detail with the local check,
    `github_identity` and `triggered_by`). An accepted `person.request` captures the task for the person
    (`agent_hub.tasks.requests`, ADR-351; refused `params_invalid` before by H4a when its `person_request` is missing or
-   names nobody it may reach) and answers its ID (`request_task_id`). A `subagent.request` of a task pinned to a
+   names nobody it may reach) and answers its ID (`request_task_id`). An accepted `task.capture` answers the open
+   target of its ignored entry (`capture`), else assigns the one it names or a task it captures
+   (`agent_hub.tasks.repairs`, ADR-2778). A `subagent.request` of a task pinned to a
    combination (ADR-1027) whose `child_model` lies outside it is `rejected` `params_invalid` by H4b
    (`_combination_refusal`): the child runs the task's program, family and access kind; one of a task pinned to a
    further program is `rejected` `combination_unavailable` (detail `subagents`, ADR-1027 section 13: these programs run
@@ -208,7 +210,8 @@ registration runs in one transaction:
 5c. A `mac.request` or `mac.release` while the switch `mac_booking` is on and the device announced `mac.booking`
    (ADR-1106, `agent_hub.macbooking.registration`): an accepted `mac.request` of a workgroup whose booked box is in
    another device's stock, or whose booking still waits for the `mac.request` that created it, is `rejected`
-   (`workvm_unavailable`, asked again) before the decision is written; otherwise the accepted
+   (`workvm_unavailable`, asked again) before the decision is written, and the answer names which refusal it is
+   (`mac_booking_refused`, `pending` or `elsewhere`) to a device that announced `mac.refusal`; otherwise the accepted
    operation books the workgroup's Mac, takes it for the session or releases the session's hold, and the answer names
    the order (`mac_booking`), also on a repetition.
 
@@ -249,6 +252,7 @@ from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIM
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.device import decisions
 from agent_hub.device.features import (
+    MAC_REFUSAL,
     MODEL_ACCESS_ORDER,
     ORCHESTRATOR_LOOKUPS,
     PROFILE_TOOLS,
@@ -295,6 +299,7 @@ from agent_hub.operations.types import (
     OPERATION_TYPES,
     PERSON_REQUEST,
     SUBAGENT_REQUEST,
+    TASK_CAPTURE,
     window,
 )
 from agent_hub.orgs import rights
@@ -310,7 +315,7 @@ from agent_hub.scheduler import settings
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task, lock_tasks
-from agent_hub.tasks import requests
+from agent_hub.tasks import repairs, requests
 
 LOG = logging.getLogger("agent_hub.operations.register")
 Connection = psycopg.Connection[Any]
@@ -399,6 +404,9 @@ class RegistrationRequest(Strict):
     """For `subagent.request`: the model the request asked for (ADR-818 section 5); the hub decides the child's access
     for it as a required model."""
     person_request: requests.PersonRequest | None = None
+    task_capture: repairs.TaskCapture | None = None
+    """For a `task.capture` that passed the local checks: the ignored entry and who repairs it - a new task with its
+    sealed title and text, or an existing task or pull request (ADR-2778, `agent_hub.tasks.repairs`)."""
     milestone_query: milestone_ops.MilestoneQuery | None = None
     """For `milestone.list` and `milestone.show` (ADR-1049 section 8): the clear fields the hub answers from."""
     milestone_link: milestone_ops.MilestoneLink | None = None
@@ -461,8 +469,9 @@ class RegistrationRequest(Strict):
     def check_form(self) -> None:
         """The error code comes exactly with `local_check: "rejected"` (the contract's `oneOf`); `label_ci` and
         `review_once` only with `local_check: "passed"` (the contract's `oneOf`); `mac_booking` only with a
-        `mac.request` that passed; `dispatch_pull` only with a `github.workflow_dispatch` that passed; `handover`,
-        `boot_key` and `boot_sig` together, and only with `local_check: "passed"`."""
+        `mac.request` that passed; `dispatch_pull` only with a `github.workflow_dispatch` that passed; `task_capture`
+        only with a `task.capture` that passed; `handover`, `boot_key` and `boot_sig` together, and only with
+        `local_check: "passed"`."""
         if (self.local_check == "rejected") != (self.error_code is not None):
             raise HubError("request_invalid", detail={"pointers": ["/error_code"]})
         if self.label_ci is not None and self.local_check != "passed":
@@ -485,6 +494,8 @@ class RegistrationRequest(Strict):
         misplaced = review_records.misplaced(self.type, self.local_check, self.records())
         if misplaced is not None:
             raise HubError("request_invalid", detail={"pointers": [misplaced]})
+        if self.task_capture is not None and (self.local_check != "passed" or self.type != TASK_CAPTURE):
+            raise HubError("request_invalid", detail={"pointers": ["/task_capture"]})
         if self.pull_page is not None and (self.local_check != "passed" or self.type not in pullpage.TYPES):
             raise HubError("request_invalid", detail={"pointers": ["/pull_page"]})
         handed = (self.handover, self.boot_key, self.boot_sig)
@@ -523,6 +534,10 @@ class Outcome:
     effects: Effects = field(default_factory=Effects)
     notices: list[Notification] = field(default_factory=list)
     """Notification rows the registration wrote (a milestone's transition, ADR-1049), published after the commit."""
+
+
+CAPTURE = "capture"
+"""The field of the hub's answer to an accepted `task.capture` (`agent_hub.tasks.repairs`)."""
 
 
 @dataclass(frozen=True)
@@ -684,6 +699,21 @@ def _executor(connection: Connection, operation: UUID) -> UUID | None:
     return None if row is None else cast(UUID | None, row[0])
 
 
+def _captured_again(
+    connection: Connection, request: RegistrationRequest, session: _Session, *, accepted: bool
+) -> dict[str, Any]:
+    """`_replay`: the task a repeated `person.request` captured (`request_task_id`), or the target of a repeated
+    `task.capture` (`capture`, `agent_hub.tasks.repairs.replayed`); nothing for every other registration."""
+    operation = UUID(request.operation_id)
+    if request.type != TASK_CAPTURE:
+        captured = requests.request_task(connection, operation)
+        return {} if captured is None else {"request_task_id": str(captured)}
+    if not accepted or request.task_capture is None:
+        return {}
+    task = cast(TaskRow, lock_task(connection, session.task_id))
+    return {CAPTURE: repairs.replayed(connection, task, request.task_capture, operation=operation, owner=_asker(task))}
+
+
 def _one(connection: Connection, query: str, params: tuple[object, ...]) -> tuple[Any, ...]:
     """The one row of a query whose row exists (the registration that stored it committed as a whole)."""
     return cast(tuple[Any, ...], connection.execute(query, params).fetchone())
@@ -774,9 +804,7 @@ def _replay(
         request=request,
     )
     body.update(compat.refusal_field(decision[1], request, knows=knows))
-    captured = requests.request_task(connection, operation)
-    if captured is not None:
-        body["request_task_id"] = str(captured)
+    body.update(_captured_again(connection, request, session, accepted=decision[0] == "accepted"))
     executor = _executor(connection, operation)
     if executor is not None:
         body["executor_id"] = str(executor)
@@ -980,13 +1008,17 @@ def _person_refusal(connection: Connection, request: RegistrationRequest, task: 
     """H4a: a `person.request` without its request or for nobody it may reach is `rejected` (ADR-351); H4b: a
     `milestone.*` type without its clear field, or with one of another type, is `rejected` `params_invalid`
     (ADR-1049 section 8, `agent_hub.milestones.operations.refusal`); so is a `task.todo_*` type, and a `task.todo_drop`
-    is `denied` `rights_denied` - only a person drops a to-do (`agent_hub.records.operations.refusal`)."""
+    is `denied` `rights_denied` - only a person drops a to-do (`agent_hub.records.operations.refusal`); a `task.capture`
+    without its entry, for a target it may not name or beyond the bound of its task is refused by
+    `agent_hub.tasks.repairs.refusal`."""
     refused_milestone = milestone_ops.refusal(request.type, request.milestone_query, request.milestone_link)
     if refused_milestone is not None:
         return "rejected", refused_milestone
     refused_todo = todo_ops.refusal(request.type, request.task_todo)
     if refused_todo is not None:
         return refused_todo
+    if request.type == TASK_CAPTURE:
+        return repairs.refusal(connection, request.task_capture, task)
     if request.type != PERSON_REQUEST:
         return None
     refused = requests.refusal(connection, request.person_request, task, _asker(task))
@@ -1004,21 +1036,27 @@ def _answer_person_request(
     now: datetime,
     switches: Switches,
 ) -> None:
-    """An accepted `person.request` captures its task for the person (ADR-351) and answers its ID."""
-    if accepted and request.type == PERSON_REQUEST:
-        captured = requests.create(
-            connection,
-            task,
-            cast(requests.PersonRequest, request.person_request),  # the refusal checks required it
-            operation=UUID(request.operation_id),
-            session=parent.id,
-            device=parent.device_id,
-            owner=_asker(task),
-            now=now,
-            effects=outcome.effects,
-            switches=switches,
-        )
+    """An accepted `person.request` captures its task for the person (ADR-351) and answers its ID; an accepted
+    `task.capture` answers the entry's open target, else the one it assigns (ADR-2778)."""
+    if not accepted or request.type not in {PERSON_REQUEST, TASK_CAPTURE}:
+        return
+    by: dict[str, Any] = {
+        "operation": UUID(request.operation_id),
+        "session": parent.id,
+        "device": parent.device_id,
+        "owner": _asker(task),
+        "now": now,
+        "effects": outcome.effects,
+        "switches": switches,
+        "depth": parent.depth,
+    }
+    # the refusal checks required the field of the type
+    if request.type == PERSON_REQUEST:
+        captured = requests.create(connection, task, cast(requests.PersonRequest, request.person_request), **by)
         outcome.body["request_task_id"] = str(captured)
+    else:
+        capture = cast(repairs.TaskCapture, request.task_capture)
+        outcome.body[CAPTURE] = repairs.assign(connection, task, capture, **by)
 
 
 def _answer_milestone(
@@ -1710,19 +1748,22 @@ def _mac_decision(
     decision: tuple[str, str | None],
     switches: Switches,
     now: datetime,
-) -> tuple[str, str | None, mac_store.Session | None]:
+) -> tuple[str, str | None, mac_store.Session | None, str | None]:
     """Step 5c (ADR-1106, `agent_hub.macbooking.registration`): the decision, refused `workvm_unavailable` for a
     `mac.request` whose workgroup's booked box is in another device's stock or whose booking is pending on the request
-    that created it (`registration.refusal`), with the session whose registration
-    decides a booking (`registration.applies`); None for every other registration and every refused one."""
+    that created it (`registration.refusal`), with the session whose registration decides a booking
+    (`registration.applies`), None for every other registration and every refused one, and the reason of such a
+    refusal (`elsewhere` or `pending`, else None), which the answer names (`registration.refused_field`)."""
     state, error_code = decision
     if state != "accepted" or not mac_registration.applies(connection, request.type, device, switches):
-        return state, error_code, None
+        return state, error_code, None, None
     session = mac_store.Session(
         id=UUID(request.session_id), task_id=task.id, wg_id=task.wg_id, org_id=task.org_id, device_id=device
     )
     refused = mac_registration.refusal(connection, session, request.type, now)
-    return ("rejected", refused, None) if refused is not None else (state, error_code, session)
+    if refused is None:
+        return state, error_code, session, None
+    return "rejected", mac_registration.CODES[refused], None, refused
 
 
 @dataclass(frozen=True)
@@ -1755,10 +1796,10 @@ def _answer_work(
     switches: Switches,
     origin: str | None = None,
 ) -> None:
-    """The work an accepted operation does in its registration: a `person.request` captures its task, a `milestone.*`
-    answers its work, a `mac.request` or `mac.release` whose registration decides a booking (step 5c, ADR-1106)
-    answers its order (`mac_booking`), and a pull request write that named its repository answers the page address
-    (`pull_page`, PR-2279, with `origin` the hub's public address)."""
+    """The work an accepted operation does in its registration: a `person.request` captures its task, a `task.capture`
+    assigns its entry, a `milestone.*` answers its work, a `mac.request` or `mac.release` whose registration decides a
+    booking (step 5c, ADR-1106) answers its order (`mac_booking`), and a pull request write that named its repository
+    answers the page address (`pull_page`, PR-2279, with `origin` the hub's public address)."""
     _answer_person_request(
         connection,
         outcome,
@@ -2000,6 +2041,15 @@ def _audit_decision(
     return person, worked
 
 
+def _new_task(request: RegistrationRequest) -> requests.PersonRequest | requests.NewTask | None:
+    """The task the registration may capture, whose sealed `task.meta` it stores; None for every other one."""
+    if request.type == PERSON_REQUEST:
+        return request.person_request
+    if request.type == TASK_CAPTURE and request.task_capture is not None:
+        return request.task_capture.new
+    return None
+
+
 def _held_tasks(
     connection: Connection, request: RegistrationRequest, session: _Session, *, switches: Switches
 ) -> tuple[TaskRow, UUID | None]:
@@ -2041,10 +2091,11 @@ def register(
     session = _session(connection, UUID(request.session_id), device)
     events = [request.params_event]
     created: dict[str, str] = {}
-    if request.type == PERSON_REQUEST and request.person_request is not None and request.local_check == "passed":
-        requests.check_meta(request.person_request, session.wg_id)
-        events.append(request.person_request.meta_event)
-        created[request.person_request.task_id] = str(session.wg_id)
+    asked = _new_task(request)
+    if asked is not None and request.local_check == "passed":
+        requests.check_meta(asked, session.wg_id)
+        events.append(asked.meta_event)
+        created[asked.task_id] = str(session.wg_id)
     stored = append_events(connection, events, str(device), now=now, root_key=root_key, created_tasks=created)[0]
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     _check_header(request, stored)
@@ -2109,7 +2160,7 @@ def register(
     if ended:
         error_code = reviews.ENDED_CODE
     duplicate_of = None if held is None else held.operation_id
-    state, error_code, booking = _mac_decision(
+    state, error_code, booking, mac_refused = _mac_decision(
         connection, request, task, device, decision=(state, error_code), switches=switches, now=now
     )
     state, error_code, device_of_child = _child_placement(
@@ -2193,6 +2244,10 @@ def register(
         executor=executor,
         refused=(dispatched, readied, record_outcome),
         ended=ended,
+    )
+    # step 5c: which of the two refusals of the code `workvm_unavailable`, only to a device whose parser takes the field
+    outcome.body.update(
+        mac_registration.refused_field(mac_refused, (state, error_code), announced=MAC_REFUSAL in announced_now)
     )
     _answer_work(
         connection,
