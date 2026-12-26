@@ -105,6 +105,7 @@ def test_a_member_never_sees_a_workgroup_it_cannot_read(situation: Situation) ->
         "open_decision": 0,
         "open_stuck": 1,
         "open_paused": 0,
+        "open_pull": 0,
         "open_result": 0,
         "open_todo": 0,
         "open_total": 1,

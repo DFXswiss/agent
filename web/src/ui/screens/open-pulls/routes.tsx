@@ -7,9 +7,12 @@
 //
 // While the hub has the feature `pulls_one_page` on (the owner's order of 2026-12-21, ADR-1516 section 9),
 // `/o/:org/pulls` is the one complete page of every view of the pull requests (`OnePullsPage.tsx`), and
-// `/o/:org/pulls/repos` leads to its section `#repos`, query kept; one repository's page stays as it is.
+// `/o/:org/pulls/repos` leads to its section `#repos`, query kept and a filter it does not name set to `all`, because it
+// promises every repository's whole count and the page has defaults (`core/pulls/filters.ts`); one repository's page
+// stays as it is.
 import { Navigate, useLocation, useParams, type RouteObject } from 'react-router-dom';
-import { pullsOnePageOn } from '../../../core/work/features';
+import { withEverything } from '../../../core/pulls/filters';
+import { pullsAgeFilterActive, pullsOnePageOn } from '../../../core/work/features';
 import { useStore } from '../../hooks/useStore';
 import { lazyScreen } from '../../lazy/screen';
 import { useAppEnv } from '../../shell/context';
@@ -37,8 +40,10 @@ function PullsEntry() {
 function AllRepos() {
   const { org = '' } = useParams();
   const { search, hash } = useLocation();
+  const { app } = useAppEnv();
+  const aged = useStore(pullsAgeFilterActive, app.store);
   if (!useOnePage()) return <AllOpenPullsScreen />;
-  return <Navigate to={onePageAddress(org, null, search, hash, 'repos')} replace />;
+  return <Navigate to={onePageAddress(org, null, withEverything(search, aged), hash, 'repos')} replace />;
 }
 
 export const routes: RouteObject[] = [
