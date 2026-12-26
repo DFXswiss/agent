@@ -37,7 +37,7 @@ every watching session in every live state itself, and computes nothing of a con
    (`text_mark`); a skip of that identity, a low quota or no connection ends only that read. That read is named to
    the round's GraphQL batch for the identity's key alone once the identity is picked and its client exists
    (`pullbatch.want`, ADR-809 section 3) and taken from that key's query when the query holds it and what
-   `GET /pulls/{n}` gives the judgement - `mergeable` settled, the title, text and changed file count, an author who
+   `GET /pulls/{n}` gives the judgement - the title, text and changed file count, an author who
    is a user or a bot (`pullbatch.pull` with `text`) -, else read with REST as before; the base tip comes from the
    batch when the query holds it. A
    `pull` that names another pull request than the link opens to, or is out of form, is ignored. A link the reader
@@ -1430,6 +1430,16 @@ async def _text_round(
     key = _text_key(pull, digest)
     judged = kept.texts.get(link.candidate_key)
     now = datetime.now(UTC)
+    if (judged is None or judged[0] != key) and pull.get("changed_files", 0) is None:
+        # a new head, title, text or rule while GitHub has not counted the changed files (`pullbatch.pull`): the count
+        # is read before the text is judged; a text judged before under the same key needs none and costs no read
+        try:
+            pull = await pulls.read_counted(client, link.repo, link.number)
+        except GitHubError:
+            return None  # not judged this round: the hub keeps what it has
+        if ops.obj(pull.get("base")).get("ref") != base_ref:
+            return None  # retargeted meanwhile: the rule read above is another base's, the next round judges it
+        key = _text_key(pull, digest)
     if judged is None or judged[0] != key:
         try:
             facts = await pull_text.facts_of(client, link.repo, link.number, pull, rule=rule)
@@ -1968,6 +1978,12 @@ def covered_outcome(
     if found.state == CLOSED:
         return (found.state, found.ended_at) if found.ended_at is not None else (None, None)
     return ("open", None)
+
+
+def lists_core(context: Any, repo: str) -> bool:
+    """Whether the newest assignment listed `repo` as a core repository (`core_repos`): only a pull request of one is
+    named to the hub in the clear (`agent_runner.contexts.outcomes`)."""
+    return repo.lower() in (memory(context).core_repos or frozenset())
 
 
 def covered_pull(context: Any, link: tuple[str, int, str]) -> tuple[str, str] | None:

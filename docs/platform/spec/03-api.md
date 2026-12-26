@@ -6262,6 +6262,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     One pull request of a core repository as the hub's reader keeps it (`agent_hub.pulls.device_pull`), for a session of the core organization placed on a device assigned to a workgroup of that organization (a session of another organization gets `not_core`, as `pulls.tasks.check_pull`).
     `kept` only while the repository's reader is `ok`, the newer of the row's read and the repository's last complete reconciliation (`as_of`) is at most 120 s old, an open pull request has GitHub's merge state of its current head, and the session's task has no write running or finished after `as_of` less 5 s.
     `reason` `not_core`, `session`, `reader`, `not_kept`, `stale`, `mergeable` or `written` otherwise; the device then reads GitHub as before (a brief `github.get_pull_request`, `agent_runner.github.hubpull`).
+    With `operation=<id>` (switch `hub_pull_facts`) a kept answer carries `facts` instead of `pull`, without the merge state as a condition; its `ended_at` is GitHub's time of the merge or close, null while the pull request is open or when the hub keeps none (ADR-2032 S11, the device's outcome round).
     A malformed owner, name or number is `404 not_found`, a missing or malformed `session` `400 request_invalid`.
     Read audit `read.device.core_pull`
 - Endpoint: `GET /v1/device/core-reviews/{owner}/{name}/{head}?number=<n>` **(pull request records, switch `records_decide`)**

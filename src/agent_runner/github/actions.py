@@ -56,10 +56,9 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from typing import Any, cast
-from urllib.parse import quote
 
 from agent_runner import bulkio
-from agent_runner.github import access, joblogs, ops, reach
+from agent_runner.github import access, joblogs, objects, ops, reach
 from agent_runner.github.client import GitHubClient, GitHubError, log_allowed, refused_here
 from agent_runner.github.merge import GOOD_CONCLUSIONS, NAME_LENGTH, WORD_RE
 from agent_runner.operations import results
@@ -157,12 +156,11 @@ async def _head(github: GitHubClient, repo: str, params: Any) -> str:
         answer = await github.request("GET", f"/repos/{repo}/pulls/{int(params['number'])}")
         return ops.text(ops.obj(ops.obj(answer.data).get("head")).get("sha"), ops.SHA_RE)
     try:
-        answer = await github.request("GET", f"/repos/{repo}/commits/{quote(str(params['ref']), safe='/')}")
+        return await objects.commit_sha(github, repo, str(params["ref"]))
     except GitHubError as error:
         if error.kind in ("not_found", "unprocessable"):
             raise OperationFailed("not_found", message=NO_REF) from None
         raise
-    return ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
 
 
 async def _runs(github: GitHubClient, repo: str, params: Any) -> tuple[str, list[dict[str, Any]], bool]:

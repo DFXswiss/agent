@@ -32,13 +32,15 @@ pre-check runs once more with the identity that writes the repository, else it i
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping
 from typing import Any, cast
 from urllib.parse import quote
 
+from agent_runner import bulkio
 from agent_runner.contexts import gittree
-from agent_runner.github import access, app, fork, identity, merge_prep, ops
+from agent_runner.github import access, app, fork, identity, merge_base, merge_prep, objects, ops
 from agent_runner.github.client import GitHubClient, GitHubError, refused_here
 from agent_runner.operations import results
 from agent_runner.operations.extensions import OperationContext, OperationFailed, PrecheckRequest, PrecheckResult
@@ -120,9 +122,15 @@ async def workflows_between(
 
     No base, a compare GitHub cannot answer, or one that lists `MAX_COMPARE_FILES` files (GitHub leaves the rest out)
     counts as a change; a transient failure or a refused token is passed on. Every write of a ref by a company account's
-    App decides its widening with it (`github.push`, `github.create_branch`, `github.rebase`)."""
+    App decides its widening with it (`github.push`, `github.create_branch`, `github.rebase`). The compare is not asked
+    when `target` follows `base` by commits this client made and keeps the listings of both (`_made`, ADR-370 addendum
+    of 2026-12-26)."""
     if base is None:
         return True
+    if await _made(github, repo, base, target) is not None:  # `target` follows `base`: both listings tell the change
+        before, after = await _kept_entries(github, repo, base), await _kept_entries(github, repo, target)
+        if before is not None and after is not None:  # with the mode: a file made executable is a change as well
+            return before != after or await _beyond_default(github, repo, default, target)
     try:
         answer = await github.request("GET", f"/repos/{repo}/compare/{_ref(base)}...{target}")
     except GitHubError as error:
@@ -151,7 +159,11 @@ async def _beyond_default(github: GitHubClient, repo: str, default: str | None, 
 async def _workflow_files(github: GitHubClient, repo: str, ref: str) -> frozenset[tuple[str, str]] | None:
     """Name and object ID of every entry of `.github/workflows` at `ref` (`GET /repos/{r}/contents/{path}`; a directory
     in it is one entry, whose ID changes with its files); empty when there is none (`404`), None when GitHub cannot
-    list them all. A transient failure or a refused token is passed on."""
+    list them all. A transient failure or a refused token is passed on. A commit whose recursive listing the client
+    keeps - `github.commit` keeps the one of every commit it makes (#2452) - is answered from it without a request."""
+    found_here = await _kept_workflows(github, repo, ref)
+    if found_here is not None:
+        return found_here
     path = f"/repos/{repo}/contents/{app.WORKFLOWS.rstrip('/')}"
     try:
         answer = await github.request("GET", path, params={"ref": ref})
@@ -163,6 +175,39 @@ async def _workflow_files(github: GitHubClient, repo: str, ref: str) -> frozense
     if not isinstance(found, list) or len(found) >= MAX_DIRECTORY_FILES:
         return None
     return frozenset((str(member(item, "name")), str(member(item, "sha"))) for item in found)
+
+
+async def _kept_workflows(github: GitHubClient, repo: str, ref: str) -> frozenset[tuple[str, str]] | None:
+    """`_workflow_files` of the commit `ref` from its kept listing, without a request; None when none is kept or `ref`
+    is no full SHA."""
+    entries = await _kept_entries(github, repo, ref)
+    return None if entries is None else frozenset((name, sha) for name, sha, _ in entries)
+
+
+async def _kept_entries(github: GitHubClient, repo: str, ref: str) -> frozenset[tuple[str, str, str]] | None:
+    """Name, object ID and mode of every entry of `.github/workflows` of the commit `ref` from its kept listing,
+    without a request; None when none is kept or `ref` is no full SHA. Two commits compare by all three: GitHub's
+    comparison lists a file whose mode alone changed, so the kept listings have to tell it too."""
+    if ops.SHA_RE.fullmatch(ref) is None:
+        return None
+    kept = await github.kept(f"/repos/{repo}/git/trees/{ref}", merge_base.LISTING_QUERY)
+    return None if kept is None else await bulkio.run(_listed_workflows, kept)
+
+
+def _listed_workflows(raw: bytes) -> frozenset[tuple[str, str, str]] | None:
+    """The entries of `.github/workflows` in the recursive listing `raw`, by name, object ID and mode; None for a
+    listing GitHub cut or one in another form: the directory is read then. In the `bulkio` pool: a whole repository."""
+    try:
+        listing = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    items = member(listing, "tree")
+    if member(listing, "truncated") is not False or not isinstance(items, list):
+        return None
+    found = [(str(member(item, "path")), str(member(item, "sha")), str(member(item, "mode"))) for item in items]
+    found = [entry for entry in found if entry[0].startswith(app.WORKFLOWS)]
+    below = [(path.removeprefix(app.WORKFLOWS), sha, mode) for path, sha, mode in found]
+    return frozenset(entry for entry in below if "/" not in entry[0])
 
 
 async def app_widens(github: GitHubClient, repo: str, base: str | None, target: str) -> bool:
@@ -199,9 +244,32 @@ async def _settled(github: GitHubClient, repo: str, branch: str, sha: str) -> No
         raise OperationFailed("non_fast_forward", message=NOT_FAST_FORWARD)
 
 
+async def _made(github: GitHubClient, repo: str, old: str, sha: str) -> dict[str, Any] | None:
+    """The commits from `sha` back to `old` over first parents, in the form `listed` gives them, when this client made
+    every one of them: GitHub's answer to the creation of a commit (`commit.keep_made`) names its parents and its
+    verification, which a comparison would only repeat (ADR-370 addendum of 2026-12-26). None when `old` is not
+    reached that way or GitHub did not call a commit verified when it was made: the comparison is asked then."""
+    found: dict[str, Any] = {}
+    current: object = sha
+    while isinstance(current, str) and current != old and current not in found and len(found) < MAX_BROUGHT:
+        raw = await github.kept(objects.commit_path(repo, current), {})
+        made = None if raw is None else json.loads(raw)
+        parents = member(made, "parents")
+        checked = member(made, "verification")
+        if not isinstance(parents, list) or not parents or member(checked, "verified") is not True:
+            return None
+        found[current] = {"sha": current, "commit": {"verification": checked}, "parents": parents}
+        current = member(parents[0], "sha")
+    return found if current == old else None
+
+
 async def _fast_forward(github: GitHubClient, repo: str, current: str, sha: str) -> tuple[bool, dict[str, Any]]:
     """Whether `sha` is ahead of `current` (False when they are identical), with the commits GitHub's compare lists
-    between them by SHA (`listed`, for `brought`); `non_fast_forward` otherwise."""
+    between them by SHA (`listed`, for `brought`); `non_fast_forward` otherwise. Commits this client made itself need no
+    comparison (`_made`)."""
+    made = await _made(github, repo, current, sha)
+    if made is not None:
+        return True, made
     try:
         answer = await github.request("GET", f"/repos/{repo}/compare/{current}...{sha}")
     except GitHubError as error:

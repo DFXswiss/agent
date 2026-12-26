@@ -30,10 +30,17 @@ live hook; the split by the scope is measured on the hub with S11. Not there: a 
 sends without a `GitHubClient` - the anonymous Git fetch of an external build rule's remotes (`central.external.Git`),
 the installer's downloads and a session's `web.request`.
 
-**Response cache** (`ResponseCache`, one per daemon, at most `CACHE_BYTES`, least recently used out first): the answers
-of `GET` requests by token and URL. An answer of an object named by its SHA (`git/blobs`, `git/trees`, `git/commits`,
-`commits/<sha>`) never changes and is answered from the cache without a request; any other answer with an `ETag` is
-asked again with `If-None-Match`, and GitHub's `304` (not counted) is answered with the cached data. The key is a
+**Response cache** (`ResponseCache`, one per daemon, least recently used out first): the answers of `GET` requests by
+token and URL. An answer of an object named by its SHA (`git/blobs`, `git/trees`, `git/commits`, `commits/<sha>`, a
+comparison of two SHAs) never changes and is answered from the cache without a request; any other answer with an `ETag`
+is asked again with `If-None-Match`, and GitHub's `304` (not counted) is answered with the cached data. The two kinds
+have a bound of their own (`OBJECT_BYTES`, `CACHE_BYTES`), and the objects are kept compressed (`pack`): the recursive
+listing of a repository of 38 000 entries is 10 MB as GitHub sends it and 1.5 MB compressed. In one common bound of
+256 MiB, 25 such listings - every commit and every merge brings new ones - drove out every blob, comparison and `ETag`
+within minutes, and GitHub was asked and counted again for all of them (2026-12-26, ADR-370 addendum of that day). The
+cache lives in the daemon's memory, across operations and sessions, and never on the disk: a runner device keeps
+nothing of an ended VM (KONZEPT E-96). `commits` holds the commits the daemon has seen in GitHub's answers, so a full
+SHA of one of them needs no request to be resolved (`objects.commit_sha`). The key is a
 digest of the token, never the token, so an answer is only ever given to the token GitHub gave it to - except that the
 installation tokens of a GitHub App share one key per installation, repository and permission set
 (`installation_key`, ADR-809 section 1): GitHub renews them every hour, and each new token reaches exactly what the
@@ -120,10 +127,11 @@ import hashlib
 import json
 import math
 import re
+import zlib
 from collections import OrderedDict
 from collections.abc import Mapping
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from agent_runner.github import gitobj
@@ -216,7 +224,14 @@ CONTENT_WRITES = frozenset(
 issues or checks and none of the fields its own answer's readers take (module docstring, "Fresh answers"); every other
 write to the repository ends that answer."""
 CACHE_BYTES = 256 * 1024 * 1024
+"""The bound of the kept answers that may change (`ResponseCache.entries`)."""
+OBJECT_BYTES = 256 * 1024 * 1024
+"""The bound of the kept objects named by their SHA, as compressed (`ResponseCache.objects`)."""
 CACHE_ENTRY_BYTES = 32 * 1024 * 1024
+PACK_BYTES = 1024
+"""An object of fewer bytes is kept as it came (`pack`): compressing it saves nothing worth a step."""
+COMMITS_KEPT = 100_000
+"""The commits the response cache remembers by name (`ResponseCache.commits`)."""
 EVENT_KEYS = 100_000
 """Repositories and scopes whose event generation the response cache counts (`ResponseCache.touch`)."""
 SESSIONS_KEPT = 2000
@@ -873,7 +888,8 @@ def sample(meter: Meter, budgets: Mapping[str, Mapping[str, Budget]]) -> Sample:
 @dataclass(frozen=True)
 class Cached:
     """One kept answer: its status, body (parsed anew for every use, so no caller sees another's changes) and headers;
-    `etag` None marks an object named by its SHA (answered without a request)."""
+    `etag` None marks an object named by its SHA (answered without a request). `raw` is the body as GitHub sent it, or
+    compressed (`pack`): then `length` is the number of bytes of the body, else 0; readers take `body`."""
 
     status: int
     raw: bytes
@@ -889,21 +905,50 @@ class Cached:
     """What of the repository the answer is (`scope_of`) and the event generation of the repository and that scope at
     the time of the request (`ResponseCache.touched`, ADR-798 A1)."""
 
+    length: int = 0
+
+    @property
+    def body(self) -> bytes:
+        """The body as GitHub sent it."""
+        return zlib.decompress(self.raw) if self.length else self.raw
+
+    @property
+    def body_bytes(self) -> int:
+        """The bytes of `body`, without unpacking it."""
+        return self.length or len(self.raw)
+
     @property
     def size(self) -> int:
         return len(self.raw) + sum(len(name) + len(value) for name, value in self.headers)
 
 
+def pack(entry: Cached) -> Cached:
+    """An object named by its SHA as the cache keeps it: compressed (level 1: a listing of 10 MB takes about 30 ms)
+    unless it is small (`PACK_BYTES`), already compressed or does not shrink, and without GitHub's headers - about 2 KB
+    per answer, more than most blobs."""
+    if entry.length or len(entry.raw) < PACK_BYTES:
+        return replace(entry, headers=())
+    packed = zlib.compress(entry.raw, 1)
+    if len(packed) >= len(entry.raw):
+        return replace(entry, headers=())
+    return replace(entry, raw=packed, length=len(entry.raw), headers=())
+
+
 @dataclass
 class ResponseCache:
-    """`GET` answers by token digest and URL, at most `limit` bytes (module docstring), the write generation of every
-    repository this daemon wrote to (`generations`, "Fresh answers"), the event generations of GitHub's webhooks
-    (`events`, per repository and per scope of `scope_of`) and the GitHub owners whose webhooks are live until a time
-    (`live`, ADR-798 A1)."""
+    """`GET` answers by token digest and URL (module docstring): those that may change (`entries`, at most `limit`
+    bytes) and the objects named by their SHA (`objects`, at most `object_limit` bytes), the commits the daemon has seen
+    by repository and SHA (`commits`, at most `COMMITS_KEPT`), the write generation of every repository this daemon
+    wrote to (`generations`, "Fresh answers"), the event generations of GitHub's webhooks (`events`, per repository and
+    per scope of `scope_of`) and the GitHub owners whose webhooks are live until a time (`live`, ADR-798 A1)."""
 
     limit: int = CACHE_BYTES
     entries: OrderedDict[tuple[str, str], Cached] = field(default_factory=OrderedDict)
     size: int = 0
+    object_limit: int = OBJECT_BYTES
+    objects: OrderedDict[tuple[str, str], Cached] = field(default_factory=OrderedDict)
+    objects_size: int = 0
+    commits: OrderedDict[tuple[str, str], None] = field(default_factory=OrderedDict)
     generations: dict[str, int] = field(default_factory=dict)
     repo_events: dict[str, int] = field(default_factory=dict)
     events: OrderedDict[tuple[str, str], int] = field(default_factory=OrderedDict)
@@ -960,14 +1005,30 @@ class ResponseCache:
         return "yes" if self.live.get(owner.lower(), 0.0) > now else "no"
 
     def get(self, key: tuple[str, str]) -> Cached | None:
-        found = self.entries.get(key)
-        if found is not None:
-            self.entries.move_to_end(key)
-        return found
+        for shelf in (self.objects, self.entries):
+            found = shelf.get(key)
+            if found is not None:
+                shelf.move_to_end(key)
+                return found
+        return None
 
     def clear(self) -> None:
         self.entries.clear()
-        self.size = 0
+        self.objects.clear()
+        self.commits.clear()
+        self.size = self.objects_size = 0
+
+    def saw_commit(self, repo: str, sha: str) -> None:
+        """GitHub named `sha` as a commit of `repo`: a commit never becomes anything else (`objects.commit_sha`)."""
+        named = (repo.lower(), sha)
+        self.commits[named] = None
+        self.commits.move_to_end(named)
+        while len(self.commits) > COMMITS_KEPT:
+            self.commits.popitem(last=False)
+
+    def knows_commit(self, repo: str, sha: str) -> bool:
+        """Whether GitHub named the full SHA `sha` as a commit of `repo` before (`saw_commit`)."""
+        return (repo.lower(), sha) in self.commits
 
     def generation(self, repo: str | None, scope: str | None = None) -> int:
         """The write generation of `repo` (0 before the first write and outside a repository); of its own answer
@@ -1004,16 +1065,32 @@ class ResponseCache:
         )
 
     def put(self, key: tuple[str, str], entry: Cached) -> None:
-        old = self.entries.pop(key, None)
-        if old is not None:
-            self.size -= old.size
+        """Keep `entry` on the shelf of its kind; the least recently used of that shelf go beyond its bound, so no
+        object ever drives out an answer that may change, nor the other way round. One over `CACHE_ENTRY_BYTES`, or
+        over the shelf, is not kept."""
+        self._drop(key)
+        if entry.etag is None:
+            if entry.size > min(self.object_limit, CACHE_ENTRY_BYTES):
+                return
+            self.objects[key] = entry
+            self.objects_size += entry.size
+            while self.objects_size > self.object_limit:
+                self.objects_size -= self.objects.popitem(last=False)[1].size
+            return
         if entry.size > min(self.limit, CACHE_ENTRY_BYTES):
             return
         self.entries[key] = entry
         self.size += entry.size
         while self.size > self.limit:
-            _, dropped = self.entries.popitem(last=False)
-            self.size -= dropped.size
+            self.size -= self.entries.popitem(last=False)[1].size
+
+    def _drop(self, key: tuple[str, str]) -> None:
+        old = self.objects.pop(key, None)
+        if old is not None:
+            self.objects_size -= old.size
+        old = self.entries.pop(key, None)
+        if old is not None:
+            self.size -= old.size
 
 
 @dataclass
