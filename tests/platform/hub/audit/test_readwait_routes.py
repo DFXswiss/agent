@@ -2,17 +2,25 @@
 admits the write log row of each of them, so no request of one of them fails on the check while another transaction
 holds the global audit lock; and the first write log row of a work start and of a placed test run's report and cancel
 waits for its place instead of making the request wait (V23 and V66 of docs/platform/hub-call-inventory/, migration
-`20261226103900_audit_wait_work_start`)."""
+`20261226103900_audit_wait_work_start`).
+
+Every migration that widens the check writes it anew as a whole, so one built from an older version drops what the
+migrations between them added, and a request then fails on the check while the lock is held. So each version of the
+check, read from the migrations themselves, is compared with the one before it (`_versions`, `_admitted`): a later
+migration is compared without a change here."""
 
 from __future__ import annotations
 
+import re
 from concurrent.futures import ThreadPoolExecutor
+from itertools import pairwise
 
 import psycopg
 import pytest
 
 from agent_hub.audit import readwait
 from agent_hub.audit.generic_routes import GENERIC
+from agent_hub.db.migrate import compose, load_migrations
 from agent_hub.http.readlog import ReadLog
 from tests.platform.hub.core.test_read_log import stored
 from tests.platform.hub.core.test_read_log_wait import (
@@ -23,6 +31,87 @@ from tests.platform.hub.core.test_read_log_wait import (
     waiting_rows,
     write_row,
 )
+
+CHECK = "audit_read_wait_action_check"
+_CREATED = re.compile(r"CREATE TABLE hub\.audit_read_wait \(.*?\baction +text +NOT NULL CHECK \((.*?)\),\n", re.DOTALL)
+"""The check of the column as the table was created with it, which PostgreSQL named `CHECK`."""
+_ADDED = re.compile(rf"ADD CONSTRAINT {CHECK}\s+CHECK \((.*?)\)(?: NOT VALID)?;", re.DOTALL)
+_COMMENT = re.compile(r"--[^\n]*")
+_LITERAL = re.compile(r"'([^']*)'")
+Row = tuple[str, str, str]
+"""A waiting row as the check sees it: its action, and the method and route of its detail."""
+
+
+def _versions() -> list[tuple[str, str]]:
+    """Every version of the check in the order of the migrations, each with the stem of its migration. A migration that
+    names the check in a form not read here fails the test instead of being passed over."""
+    found: list[tuple[str, str]] = []
+    for migration in load_migrations():
+        text = _COMMENT.sub("", compose(migration, "d", "w").as_string(None))
+        checks = _CREATED.findall(text) + _ADDED.findall(text)
+        assert len(checks) == (CHECK in text or "CREATE TABLE hub.audit_read_wait " in text), migration.stem
+        found += [(migration.stem, check) for check in checks]
+    return found
+
+
+def _candidates(checks: list[str]) -> list[Row]:
+    """Every action any of the checks names, alone and with every method and route any of them names; a pattern
+    (`read.%`) stands for one action of its form."""
+    literals = {literal.replace("%", "x") for check in checks for literal in _LITERAL.findall(check)}
+    routes = sorted(literal for literal in literals if literal.startswith("/"))
+    methods = sorted(literal for literal in literals if literal.isupper())
+    actions = sorted(literals - {*routes, *methods, "method", "route"})
+    return [
+        (action, method, route)
+        for action in actions
+        for method, route in [("", ""), *((method, route) for method in methods for route in routes)]
+    ]
+
+
+def _admitted(connection: psycopg.Connection[tuple[object, ...]], check: str, rows: list[Row]) -> set[Row]:
+    """The rows of `rows` the check admits, judged by PostgreSQL (a check that is null admits the row)."""
+    judged = connection.execute(
+        (
+            "SELECT action, method, route FROM (SELECT action, method, route,"
+            " jsonb_build_object('method', method, 'route', route) AS detail"
+            " FROM unnest(%s::text[], %s::text[], %s::text[]) AS given(action, method, route)) AS waiting"
+            f" WHERE ({check.replace('%', '%%')}) IS NOT FALSE"
+        ).encode(),
+        ([row[0] for row in rows], [row[1] for row in rows], [row[2] for row in rows]),
+    ).fetchall()
+    return {(str(action), str(method), str(route)) for action, method, route in judged}
+
+
+def test_no_migration_drops_a_value_the_check_admitted_before_it(hub_pool: Pool) -> None:
+    versions = _versions()
+    assert len(versions) > 1
+    rows = _candidates([check for _stem, check in versions])
+    with hub_pool.connection() as connection:
+        admitted = [(stem, _admitted(connection, check, rows)) for stem, check in versions]
+        [(definition,)] = connection.execute(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint"
+            " WHERE conrelid = 'hub.audit_read_wait'::regclass AND conname = %s",
+            (CHECK,),
+        ).fetchall()
+        inside = re.fullmatch(r"CHECK \((.*)\)(?: NOT VALID)?", str(definition), re.DOTALL)
+        assert inside is not None, definition
+        # the versions read from the files end at the check the migrated table has
+        assert _admitted(connection, inside[1], rows) == admitted[-1][1]
+    dropped = {stem: sorted(before - after) for (_, before), (stem, after) in pairwise(admitted) if before - after}
+    assert dropped == {}, "a migration drops rows the check before it admitted: build it from the newest version"
+
+
+def test_a_check_built_from_an_older_version_is_found(hub_pool: Pool) -> None:
+    """The comparison above sees a dropped action and a dropped route: the newest check without one of its literals
+    admits less, whichever it is."""
+    _stem, newest = _versions()[-1]
+    rows = _candidates([newest])
+    dropped = [literal for literal in _LITERAL.findall(newest) if literal not in ("method", "route", "POST", "PUT")]
+    with hub_pool.connection() as connection:
+        full = _admitted(connection, newest, rows)
+        for literal in dropped:
+            less = _admitted(connection, newest.replace(f"'{literal}'", "'none'"), rows)
+            assert less < full, literal
 
 
 @pytest.mark.parametrize("action", readwait.WRITE_LOG)
