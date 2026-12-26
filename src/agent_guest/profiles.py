@@ -59,9 +59,9 @@ TOOL_TYPES: Mapping[str, str] = {
 `tools`); a tool needs every entry it starts with, so the browser tools that act in a page need the right
 `browser.input` next to `browser.open` (ADR-912)."""
 ORCHESTRATOR = "orchestrator"
-"""The profile of the hosted orchestrator (ADR-320 section 3, the owner's decision of 2026-12-01): it captures tasks and
-manages other sessions through the tools of its MCP server ``orchestrator`` and does no work itself; since ADR-912 (the
-owner's decision of 2026-12-10) it may look up code and web pages itself, read only."""
+"""The profile of the hosted orchestrator (ADR-320 section 3): it captures tasks and manages other sessions through the
+tools of its MCP server ``orchestrator`` and writes no code, documentation or review itself; it looks up code and web
+pages read only (ADR-912) and coordinates pull requests and issues with the types of the hub's profile (ADR-2807)."""
 NO_WEB_SEARCH = frozenset({"analysis"})
 """Profiles whose sessions are not offered the model's own web search (ADR-097 section 2). The orchestrator keeps it
 since ADR-912 (where its model access offers it)."""
@@ -74,8 +74,9 @@ reads a repository it checked out into its own workspace (ADR-912), within the w
 ORCHESTRATOR_READS = frozenset({"get_context", "get_notifications", "get_task", "get_task_messages", "list_tasks"})
 """The platform tools the orchestrator keeps for its own work: reading the state and messages of tasks."""
 ORCHESTRATOR_LOOKUPS = frozenset({"get_operation", "list_operations", "request_operation"})
-"""The platform tools of its read-only lookups (ADR-912): requesting one of the types the hub's profile allows it and
-reading their results; every other type is refused by hub, runner and guest."""
+"""The platform tools of its own operations - the read-only lookups (ADR-912) and the coordinating GitHub writes
+(ADR-2807): requesting one of the types the hub's profile allows it and reading their results; every other type is
+refused by hub, runner and guest."""
 ORCHESTRATOR_TOOLS = ORCHESTRATOR_READS | ORCHESTRATOR_LOOKUPS
 """The platform tools without a type of their own the orchestrator is offered; every other one is withheld. The tools
 that stand for a type or right (``TOOL_TYPES``: work VM, browser, ``dfx_debug``) follow the profile the hub sends, as

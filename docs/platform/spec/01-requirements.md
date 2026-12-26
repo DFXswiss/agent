@@ -1825,8 +1825,9 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-91
   - Ref: [E-91](../KONZEPT.md#e-91)
   - Rule (short): For the same user, every platform action on agent.dfx.swiss is available alike to a locally connected agent (Claude Code, Codex or another program) and to the hosted orchestrator, with the same capabilities, scope, approvals and results; the connection origin alone never grants or denies one, and personal confirmations and hardware-backed proofs stay required of both alike.
+    Both orchestrators of a user have the same mission, and the hosted one has every right it needs.
   - Status: offen
-  - Where: [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) (rule, scope, gaps G1 to G7 in section 4); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
+  - Where: [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) (rule, scope, gaps G1 to G7 in section 4); [ADR-2807](../adr/2807-both-orchestrators-of-a-user-have-the-same-mission.md) and [orchestrator-mission.md](../orchestrator-mission.md) (the mission); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
 - ID: E-92
   - Ref: [E-92](../KONZEPT.md#e-92)
   - Rule (short): Every VM is self-contained, and whether two VMs run on one device or on two makes no difference to interfaces, data, authorization, isolation, lifecycle or results; the hub places each VM on its own on the least loaded eligible device and reassigns only that VM, automatically, when the device cannot admit it, never by moving its session;

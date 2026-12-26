@@ -14,6 +14,7 @@ orchestrator may look up code and web pages itself, read only (GitHub reads, `gi
 `Glob`, the platform browser's read tools, web search); every write and every browser input stays refused.
 §3a point 2 amended by [ADR-989](989-orchestrator-decides-obvious-choices-itself.md) (2026-12-11, the owner's directive):
 obvious and professional choices are decided, recorded and reported; only real business decisions are asked.
+§3 amended by [ADR-2807](2807-both-orchestrators-of-a-user-have-the-same-mission.md) (2026-12-26): the hosted orchestrator has the same mission as the user's local orchestrator and the coordinating GitHub writes it needs; it still writes no code, documentation or review.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - from P4 the orchestrator's state is sealed between the guest and the central executor and the runner carries only ciphertext; a runner device of the platform no longer seals or opens it under `CK` (§2); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11)

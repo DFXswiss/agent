@@ -83,6 +83,7 @@ The release of production itself has no tool yet (CONTRIBUTING.md, one valid app
 ### 4. What does not change
 
 - The platform's operations of the orchestrator's session (`profiles.model.ORCHESTRATOR_OPERATIONS`) stay as ADR-320 and ADR-912 set them: it does no work itself (no GitHub writes, work VMs, tests or code), it captures that work as tasks.
+  Changed by [ADR-2807](2807-both-orchestrators-of-a-user-have-the-same-mission.md): it has the coordinating GitHub writes of its mission; work VMs, tests, code and reviews stay with tasks.
 - A user's hosted orchestrator stays one per user (ADR-763), its profile stays locked (`hosted.locked`), and its subscriptions stay those of its user's organizations.
 
 ## Consequences
