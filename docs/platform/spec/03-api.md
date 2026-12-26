@@ -929,7 +929,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
 
 - Endpoint: `POST /v1/tasks`
   - Right: wg:write
-  - Request → Response: `{task_id,wg_id,events:[task.meta,prompt],placement?:{device_id,vm_id?}|"automatic",github_identity?,model_id?}` → `{task,session:{session_id,state,device_id,estimate_ms},events:[…]}`;
+  - Request → Response: `{task_id,wg_id,events:[task.meta,prompt],placement?:{device_id,vm_id?}|"automatic",github_identity?,model_id?}` → `{task,session:{session_id,state,device_id,estimate_ms},events:[…]}`, the session waiting (`requested`, `device_id` and `estimate_ms` null) until the scheduler's worker places it right after the answer (§4.6.1, ADR-2431 decision 9 as amended);
     `model_id` (KONZEPT E-65, ADR-641 §1): the task's model, stored as `task.model_id` (also for a captured task, for its first start), a model the catalog allows for some access kind (`400 params_invalid` at `/model_id`; null is no model ID: `400 request_invalid`;
     a device without the feature `task.model` refuses nothing: the task's sessions go only to a device that announced it, else it waits `device_outdated`, §4.6.2, ADR-641 §2 as amended 2026-12-12), and a repetition names the same (`409 id_conflict`);
     without it the owner's default applies - else, while the feature `task_handling` is on, the organization's role model of the task's handling (§4.15a, ADR-1012 §4), and a repetition without `model_id` matches that stored role model; the task is always created – without a device it waits `scheduling` with a reason of §4.6.2 (ADR-075 §7; `409 no_device` is no longer answered).
@@ -1522,9 +1522,13 @@ records carry a ref (`operation` or `session`; none for `needs_decision/merge`, 
    own `CK` for the device in one `POST /v1/orgs/{org}/log` batch (admins only – in a private org the single member is the admin – and only if the org has platform access, ADR-026).
    If no candidate exists or the user is no admin, the task is created anyway and waits (`no_device` / `platform_access_required`, §4.6.2) with the follow-up in the task view.
 2. Browser: `POST /v1/tasks` with `task.meta` (title derived per `06-web.md` §4.2) and `prompt` events.
-3. Hub (one transaction): checks, stores events, creates `task(scheduling)` and `session(requested)`, runs the
-   scheduler, sets `session.device_id`, `estimate_ms`, task `starting`, writes audit; after commit: NOTIFY,
-   WebSocket hint `session.start` to the device, SSE frames to browsers.
+3. Hub, request (one transaction): checks, stores events, creates `task(scheduling)` and `session(requested)`
+   waiting without a device (`scheduler.core.AFTER_ANSWER`), records `sessions.waiting {wg_id}`, writes audit and
+   answers the session as waiting (`device_id` and `estimate_ms` null); after commit: NOTIFY, SSE frames to browsers.
+   Hub, scheduler worker right after the answer (ADR-2431 decision 9 as amended): places the waiting session in a
+   transaction of its own, sets `session.device_id`, `estimate_ms`, task `starting` (or the reason it waits, §4.6.2),
+   writes audit; after commit: WebSocket hint `session.start` to the device, SSE frames to browsers.
+   When the hub process ends before the worker ran, the job `scheduler.reschedule` places it within 15 s.
 4. Runner: reconciles (`GET /v1/device/state`), starts the session (`05-runner.md` §6), pushes transitions.
 5. Acceptance metric: `first_working_at − task.created_at` (both hub clock; `first_working_at` = hub receive
    time of the `working` transition) **< 10 s** (`07-testing.md` §5.3).
@@ -1908,7 +1912,9 @@ The prompt is routed to the main session.
 Main session `idle` → device delivers it; `suspended` → device
 resumes (`claude --resume`) then delivers (when the session's VM is gone, the runner restores it from its newest
 checkpoint on another VM first); `stopping`/`stopped`/`failed`, or a closed task (reopened) → the hub creates a new
-main session (depth 0, same task) on the scheduler's device, **on any device of the workgroup** - except while a move
+main session (depth 0, same task) waiting, and the scheduler's worker places it right after the answer (ADR-2431
+decision 9 as amended; only a follow-up within `MOVE_COOLDOWN` after the end of a session a move released keeps its
+placement on the move's target in the request, ADR-631 §4), **on any device of the workgroup** - except while a move
 releases the session: its mark is open, or it is `stopping` with
 `device_short` and no person asked to stop it (`session.control` `stop`).
 Then the prompt is
