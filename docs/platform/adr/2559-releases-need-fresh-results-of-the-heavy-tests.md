@@ -10,7 +10,7 @@ Its points 4 to 9 are amended by [ADR-2663](2663-one-row-per-heavy-test-run.md):
 Amended by [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md): a row that is ignored until a time holds no release back until then.
 Its points 1 and 2 are amended by [ADR-2852](2852-the-hub-measures-develop-every-night.md): the hub's measuring run starts the heavy test runs of `develop` by itself, in test VMs.
 Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-rule-stands-in-one-place): the working rule stands in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone, and the sentences of this decision that restated or contradicted it are replaced.
-Changed by the [amendment of 2026-12-26 in ADR-1065](1065-a38-test-and-review-protocol.md#12-amendment-of-2026-12-26-the-release-gate-is-an-ordinary-check): the release gate runs like an ordinary check and on no schedule; points 10, 13, 14, 16, 19 and 20 state that.
+Changed by the [amendment of 2026-12-26 in ADR-1065](1065-a38-test-and-review-protocol.md#13-amendment-of-2026-12-26-the-release-gate-is-an-ordinary-check): the release gate runs like an ordinary check and on no schedule; points 10, 13, 14, 16, 19 and 20 state that.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -81,7 +81,7 @@ Changed by the [amendment of 2026-12-26 in ADR-1065](1065-a38-test-and-review-pr
 13. The check is the item `heavy results` of the existing `release gate`, in place of its items per heavy suite.
     The item `response times` beside it judges the measurements of the endpoints the same way.
     The gate judges on the events of the release pull request, so no workflow and no new status is added.
-14. The gate judges when the release pull request `staging` -> `main` is opened, reopened or gets a new head, and when a person re-runs its newest run ([amendment of 2026-12-26 in ADR-1065](1065-a38-test-and-review-protocol.md#12-amendment-of-2026-12-26-the-release-gate-is-an-ordinary-check)).
+14. The gate judges when the release pull request `staging` -> `main` is opened, reopened or gets a new head, and when a person re-runs its newest run ([amendment of 2026-12-26 in ADR-1065](1065-a38-test-and-review-protocol.md#13-amendment-of-2026-12-26-the-release-gate-is-an-ordinary-check)).
     A run after the 72 hours ended is `failure`; without a new run nothing ends a green status, so it can outlive the 72 hours.
     So whoever merges re-runs the check before the merge, at the latest once both reviews are recorded.
     A check that is not done in time turns the status to `pending`: the gate ends it before the limit of its job, because a run that limit kills posts nothing.

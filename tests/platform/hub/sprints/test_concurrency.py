@@ -149,9 +149,9 @@ def test_a_write_of_the_type_takes_the_lock_of_the_sprints(desk: Desk) -> None:
 
 
 def test_a_task_reopened_while_its_sprint_is_completed_leaves_the_sprint(desk: Desk) -> None:
-    """A completion holds the sprint's row and then every task of the sprint (`FOR UPDATE`, in the order of their
-    IDs): a reopen of one of them that holds its row first makes the completion wait, and the completion then sees the
-    task open and moves it; no open task stays in the closed sprint."""
+    """A completion takes the audit lock before the tasks of its sprint, as every writer of a task does
+    (`agent_hub.sessions.taskstate`): a reopen of one of them, whose state change holds that lock, makes the completion
+    wait, and the completion then sees the task open and moves it; no open task stays in the closed sprint."""
     board, topic_id = scrum(desk)
     sprint = active(desk, board)
     (task,) = in_topic(desk, topic_id, 1)
@@ -168,8 +168,8 @@ def test_a_task_reopened_while_its_sprint_is_completed_leaves_the_sprint(desk: D
             thread = threading.Thread(target=lambda: out.setdefault("answer", act(desk, sprint, "complete")))
             thread.start()
             deadline = time.monotonic() + 10
-            while not {"transactionid", "tuple"} & set(_waiting(desk)):
-                assert time.monotonic() < deadline, "the completion never waited for the task's row"
+            while "advisory" not in _waiting(desk):
+                assert time.monotonic() < deadline, "the completion never waited for the reopen"
                 time.sleep(0.02)
         thread.join(10)
     assert not thread.is_alive()

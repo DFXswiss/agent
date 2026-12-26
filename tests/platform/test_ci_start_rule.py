@@ -628,7 +628,7 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
         "workflow_dispatch": {"inputs": ["pr"]},
     },
     # an ordinary check of the release pull request: no schedule, no comment, no other run and no dispatch starts it
-    # (owner's order of 2026-12-26, ADR-1065 section 12)
+    # (owner's order of 2026-12-26, ADR-1065 section 13)
     RELEASE_GATE_FILE: {"pull_request": {"branches": ["main"], "types": ["opened", "reopened", "synchronize"]}},
     # by hand only: the heavy results check of the release pull request develop -> staging (ADR-2559)
     HEAVY_CHECK_FILE: {"workflow_dispatch": {}},

@@ -1,5 +1,8 @@
 # DISK-MEASURED – contract changes
 
+Amended by [DISK-FREE](DISK-FREE.md) (ADR-2928): the free space with a reserve decides, no longer the growth, and what a
+start would take back or the pool would give back is no room.
+
 Owner order of 2026-12-19 (#1855): the runners report every usable disk to the hub, measured; the hub alone allocates.
 The aggregate disk quota of the work VMs (`WORKVM_DISK_QUOTA_GIB`, the APFS quota of the work volume) and every disk
 model of the device's own (`workvm_disk_room_mib` with its host reserve of 40 GiB) are retired; the runner keeps only
