@@ -79,7 +79,11 @@ export function ReleaseLines(props: {
   const found = release.holds.flatMap((hold) => lines(owner, org, repo, release.base, hold));
   return (
     <div className="flex min-w-0 flex-col gap-1" data-testid="github-owner.release" data-number={release.number}>
-      <Link className={`${LINK} ${TOUCH} -mt-3 self-start text-sm md:mt-0 font-medium`} to={pullPath} title={release.title}>
+      <Link
+        className={`${LINK} ${TOUCH} -mt-3 self-start text-sm md:mt-0 font-medium`}
+        to={pullPath}
+        title={release.title}
+      >
         {t('github-owner.release.pull', { number: String(release.number), head: release.head, base: release.base })}
       </Link>
       {found.length === 0 ? (

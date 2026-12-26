@@ -70,7 +70,9 @@ function EntryLine({ item }: RowProps<Item>) {
         {item.reason === null ? (
           <span>{result.text}</span>
         ) : (
-          <span data-testid="github-owner.entry.reason">{t(`github-owner.reason.${wordOf(item.reason, item.list)}`)}</span>
+          <span data-testid="github-owner.entry.reason">
+            {t(`github-owner.reason.${wordOf(item.reason, item.list)}`)}
+          </span>
         )}
         {item.slow && <StateLabel label={t('github-owner.entry.slow')} tone="bad" />}
         {item.invalid && <StateLabel label={t('github-owner.entry.invalid')} tone="bad" />}

@@ -19,6 +19,14 @@ GET /deploy/{target}/{request}/keys,0.5,2026-12-26T09:30:36.616Z,
 
 GET /downloads/runner/{name},0.5,2026-12-26T11:10:25.840Z,
 
+GET /github/{owner},0,0,
+
+GET /github/{owner}/endpoints,0,0,
+
+GET /github/{owner}/ignored,0,0,
+
+GET /github/{owner}/tests,0,0,
+
 GET /github/{owner}/{repo}/pull/{number},0.6,2026-12-26T10:52:53.562Z,
 
 GET /github/{owner}/{repo}/pull/{number}/all,0.5,2026-12-26T09:30:36.613Z,

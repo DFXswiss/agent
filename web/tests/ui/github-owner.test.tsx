@@ -239,7 +239,7 @@ describe('the lists', () => {
     await waitFor(() => expect(screen.getAllByTestId('github-owner.entry')).toHaveLength(2));
     // the whole list is there: it names its number itself, and the page does not say it a second time
     expect(screen.queryByTestId('github-owner.entries.total')).toBeNull();
-    expect(screen.getByText('2 entries')).toBeInTheDocument();
+    expect(screen.getByTestId('github-owner.entries.count')).toHaveAttribute('data-count', '2');
     expect(screen.getByTestId('github-owner.entry.reason')).toHaveTextContent('older than 72 hours');
   });
 
