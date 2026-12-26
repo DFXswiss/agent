@@ -388,7 +388,7 @@ def test_an_idle_vm_stops_starts_at_the_next_call_and_goes_after_its_keep_time(w
         assert await vms.idle_pass() == [vm.id]
         assert await state() == "stopped"
         opened = len(world.volumes)
-        versions = await asyncio.gather(version(shell), version(shell))  # side by side: one start
+        versions = list(await asyncio.gather(version(shell), version(shell)))  # side by side: one start
         assert versions == [jobs.HELPER_VERSION] * 2
         assert await state() == "running"
         assert world.volumes[opened:] == [world.volumes[0]]  # the task volume again, with the same key
@@ -670,7 +670,8 @@ def test_a_device_without_placements_is_left_as_it_is(monkeypatch: pytest.Monkey
 
     async def body() -> None:
         ctx = device_context(monkeypatch, enrolled=False)
-        for desired in ({}, {"work_placements": []}, {"work_placements": None}, {"work_placements": [order()]}):
+        sections: list[dict[str, Any]] = [{}, *({"work_placements": orders} for orders in ([], None, [order()]))]
+        for desired in sections:
             await reconcile.placements_step(cast(Any, SimpleNamespace(desired=desired, context=ctx)))
             assert placed_target.existing_placed_target(ctx) is None
 

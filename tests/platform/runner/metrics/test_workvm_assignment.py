@@ -78,6 +78,33 @@ def test_each_work_vm_names_its_assignment_while_the_hub_takes_it(world: World) 
     assert after[check]["executing"] is False
 
 
+def holding(plain: Any, asked: asyncio.Event, release: asyncio.Event) -> Any:
+    """The kit's shells `plain`, in which a `version` call sets `asked` and runs until `release`."""
+
+    def shell_for(found: WorkVm) -> Any:
+        async def call(argv: Sequence[str], **kwargs: Any) -> jobs.ShellResult:
+            if "version" in argv:
+                asked.set()
+                await release.wait()
+            if "start" in argv:  # the calls' server hands the input over as a file, the kit's helper reads bytes
+                kwargs["stdin"] = kwargs["stdin"].read_bytes()
+            answer: jobs.ShellResult = await plain(found)(argv, **kwargs)
+            return answer
+
+        return call
+
+    return shell_for
+
+
+async def placed_executing(context: Any, vm: WorkVm) -> bool:
+    """`executing` of the one sampled VM, a placed one."""
+    (entry,) = await entries(context, None, START, print)  # type: ignore[arg-type]
+    found = dict(entry.assignment or {})
+    now = found.pop("executing")
+    assert found == {"role": "session", "image": vm.image}
+    return bool(now)
+
+
 def test_a_placed_work_vm_is_its_sessions_own_and_executes_with_its_calls_and_jobs(world: World) -> None:
     """A work VM the hub placed here (ML-18, scope `placed`) carries the role `session`, one the hub knows. It executes
     while a call of its session's device runs in it, and while a job does: from the call that started the job until a
@@ -90,27 +117,11 @@ def test_a_placed_work_vm_is_its_sessions_own_and_executes_with_its_calls_and_jo
         link, reports = Hub(), Reports()
         target = carrier(vms, reports, link)
         vm = await started(target, reports)
-        plain, asked, release = vms.deps.shell_for, asyncio.Event(), asyncio.Event()
-
-        def holding(found: WorkVm) -> Any:
-            async def call(argv: Sequence[str], **kwargs: Any) -> jobs.ShellResult:
-                if "version" in argv:
-                    asked.set()
-                    await release.wait()
-                if "start" in argv:  # the calls' server hands the input over as a file, the kit's helper reads bytes
-                    kwargs["stdin"] = kwargs["stdin"].read_bytes()
-                return await plain(found)(argv, **kwargs)
-
-            return call
-
-        vms.deps.shell_for = holding
+        asked, release = asyncio.Event(), asyncio.Event()
+        vms.deps.shell_for = holding(vms.deps.shell_for, asked, release)
 
         async def executing() -> bool:
-            (entry,) = await entries(context, None, START, print)  # type: ignore[arg-type]
-            found = dict(entry.assignment or {})
-            now = found.pop("executing")
-            assert found == {"role": "session", "image": vm.image}
-            return bool(now)
+            return await placed_executing(context, vm)
 
         shell = source_shell(link)
         assert await executing() is False

@@ -1,5 +1,5 @@
-"""WebSocket hints of the work VM area (`<area>/hints.py:HANDLERS`; 03-api.md section 6.2). Neither carries content or is
-ever trusted; a malformed one is ignored.
+"""WebSocket hints of the work VM area (`<area>/hints.py:HANDLERS`; 03-api.md section 6.2). Neither carries content or
+is ever trusted; a malformed one is ignored.
 
 - `browser {session_id}` (docs/platform/spec/13-work-vm.md section 13.6): someone watches the session's platform
   browser, so the runner starts its live picture (`browser_live.LiveStreams.start`) unless it already streams it. A

@@ -1152,8 +1152,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per placement of a work VM start on a device (ML-18, 20261222222426_work_placement), ended once"
             " (ended, refused, lost or cancelled) and never deleted (E-66); grows with the placed work VMs, at most one"
-            " live per ticket; readers load one ticket's placements, the live ones of one target or probe a session's on"
-            " one device (indexes work_placement_live, work_placement_target, work_placement_session)",
+            " live per ticket; readers load one ticket's placements, the live ones of one target or probe a session's"
+            " on one device (indexes work_placement_live, work_placement_target, work_placement_session)",
         ),
         "vm_image_build": (
             "record",

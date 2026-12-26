@@ -23,9 +23,9 @@ placement `placed` or `accepted` and leaves this device out for a while, `agent_
 `started` was sent the hub may count the placement as running, so the last report is `ended`. It is `ended` as well for
 a placement the hub itself ended.
 
-**No VM without an owner**: `owned` names what each carried placement holds. Before the last report of a placement and in
-every pass every other VM of scope `placed` is deleted (`_clear`), so one whose deletion failed, or whose start failed
-after it ran, goes at the next pass at the latest; the last report is sent in any case.
+**No VM without an owner**: `owned` names what each carried placement holds. Before the last report of a placement and
+in every pass every other VM of scope `placed` is deleted (`_clear`), so one whose start failed after it ran goes before
+that report, and one whose deletion failed is tried again at every pass; the last report is sent in any case.
 
 **A missing section** while placements live (a hub that sends none any more) ends every one of them like a list that
 names none. Without live placements it changes nothing.
@@ -194,8 +194,8 @@ class PlacedTarget:
         return UNKNOWN
 
     async def _close(self, placement: str, event: str, reason: str, alive: asyncio.Task[None] | None = None) -> None:
-        """The placement's last report, after what it left is deleted (`_clear`; `alive` keeps its lease until then); one
-        the hub did not answer is kept for the next desired state (`over`)."""
+        """The placement's last report, after what it left is deleted (`_clear`; `alive` keeps its lease until then);
+        one the hub did not answer is kept for the next desired state (`over`)."""
         self.over[placement] = (event, reason)
         await self.workvms._step("placed_end", f"placement_id={placement}", self._clear())
         if alive is not None:
