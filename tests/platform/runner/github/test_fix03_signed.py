@@ -331,7 +331,7 @@ def test_an_odd_parent_ends_the_walk_of_the_push_without_failing_it() -> None:
     first, second = "a" * 40, "b" * 40
     answers = {first: {"commit": {"verification": {"verified": True, "reason": "valid"}}, "parents": ["odd"]}}
 
-    class Client:
+    class Client(NoGit):
         async def request(self, _method: str, path: str) -> Any:
             return SimpleNamespace(data=answers[path.rsplit("/", 1)[1]])
 

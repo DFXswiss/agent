@@ -1311,7 +1311,16 @@
   },
   "src/agent_runner/github/archives.py": {
    "ARCHIVE_LIMIT": "page",
-   "CONTENT_LIMITS": "size"
+   "CONTENT_LIMITS": "size",
+   "UNPACKED_LIMIT": "size"
+  },
+  "src/agent_runner/github/gitdata.py": {
+   "REFS_LIMIT": "size"
+  },
+  "src/agent_runner/github/gitsend.py": {
+   "OFFER_LIMIT": "size",
+   "REPORT_LIMIT": "size",
+   "STALE_MAX": "answer"
   },
   "src/agent_runner/github/bundle.py": {
    "LIMIT": "page"

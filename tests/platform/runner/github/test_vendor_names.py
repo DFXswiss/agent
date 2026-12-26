@@ -369,7 +369,7 @@ _NAMED_WRITE = re.compile(r"""request\(\s*"(POST|PATCH|PUT|DELETE)",\s*([A-Za-z_
 VARIABLE_WRITES: dict[tuple[str, str], tuple[str, str] | None] = {
     ("pull_update.py", "path"): ("PATCH", "/repos/o/r/pulls/1"),  # title and text of a pull request
     ("commit.py", "path"): ("POST", "/repos/o/r/git/commits"),  # a commit and its message
-    ("rebase.py", "path"): None,  # the ref of the rebased branch
+    ("push.py", "path"): None,  # the ref of the pushed branch
     ("device_flow.py", "SIGNING_PATH"): None,  # the account's signing key, titled by the platform
     ("revoke.py", "PATH"): None,  # the revocation of a token
     ("watch.py", "TARGET"): None,  # the report of the watched pull requests to the hub (ADR-608), not to GitHub

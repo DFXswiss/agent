@@ -122,7 +122,26 @@ def _read(pack: bytes, wanted: frozenset[str], fmt: str) -> dict[str, bytes]:
 
 
 async def received(
-    github: GitHubClient, repo: str, wants: Sequence[str], *, filtered: str | None = None, depth: int | None = None
+    github: GitHubClient,
+    repo: str,
+    wants: Sequence[str],
+    *,
+    filtered: str | None = None,
+    depth: int | None = None,
+    source: str | None = None,
+) -> bytes | None:
+    """The pack of `wants` (`_received`) from `source`, the repository of the fork network that holds them, when it is
+    another one than `repo`; from `repo` when that fails: an App's token may not reach the other one, and the
+    repositories of a fork network share their objects."""
+    for name in dict.fromkeys([source or repo, repo]):
+        pack = await _received(github, name, wants, filtered=filtered, depth=depth)
+        if pack is not None:
+            return pack
+    return None
+
+
+async def _received(
+    github: GitHubClient, repo: str, wants: Sequence[str], *, filtered: str | None, depth: int | None
 ) -> bytes | None:
     """The pack of one Git fetch of `wants` (`gitwire.fetch_request`), checked as a whole (`gitwire.Answer`); None when
     it fails, whatever the reason - GitHub refuses it, the answer is not valid or larger than `PACK_LIMIT` -, without a
@@ -154,7 +173,7 @@ async def fetch(github: GitHubClient, repo: str, shas: Collection[str], *, sourc
     missing = sorted({sha for sha in shas if not github.holds(blob_path(repo, sha), {})})[:WANTS_MAX]
     if not missing or len({len(sha) for sha in missing}) != 1:
         return 0
-    raw = await received(github, source or repo, missing)
+    raw = await received(github, repo, missing, source=source)
     if raw is None:
         return 0
     try:

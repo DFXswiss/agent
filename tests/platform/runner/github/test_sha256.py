@@ -264,7 +264,7 @@ def test_a_replayed_text_merge_is_checked_in_the_repository_s_format() -> None:
     def files(text: bytes) -> dict[str, tuple[str, str]]:
         return {"f": ("100644", blob256(text))}
 
-    reads = rebase._Reads(cast(Any, BlobStore(contents, gitobj.blob_sha)), REPO)
+    reads = rebase._Reads(cast(Any, BlobStore(contents, gitobj.blob_sha)), REPO, REPO)
     run = asyncio.run(rebase._merged(reads, labels, files(base), files(ours), files(theirs), fmt=gitobj.SHA256))
     result, conflicts, texts = run
     merged = b"ONE\n2\n3\n4\nFIVE\n"

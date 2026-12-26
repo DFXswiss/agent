@@ -330,7 +330,8 @@ In the hour from 20:00 UTC of that day, 2402 of the 4277 counted requests of the
 GitHub counts such a request over its REST API; it does not count the requests of Git's own smart HTTP protocol.
 The owner's target is a tenth of the requests ("Wir müssen 90% einsparen, wir brauchen mindestens Faktor 10.").
 
-This decision (#3055) replaces "`git` over HTTPS [...] stay not taken" of stage 2 and the judgement of ADR-798 on it; the `git` binary is still not used.
+This decision (#3055) replaces "`git` over HTTPS [...] stay not taken" of stage 2 and the judgement of [ADR-798](798-github-limit-never-holds-up-work.md) on it; the `git` binary is still not used.
+ADR-798 found the gain small, because a commit of text files costs two writes; the meter shows now that the reads before and after those writes are the larger part.
 
 Decided:
 
@@ -348,6 +349,7 @@ Decided:
    The ref is deleted when the request is done, also when it failed; one a daemon left behind is deleted with the next one after an hour.
 6. **A branch is created and moved with a push of the ref alone** (`gitsend.move`), from exactly the commit the operation saw.
    GitHub compares that commit under its lock, so a branch that moved meanwhile is refused and never overwritten.
+   The rules of the repository for a branch hold for a push as for the REST request, and the operation's own checks before it do not change.
 7. **The way over REST stays as the way back.**
    When the Git protocol does not answer, for whatever reason, the operation sends the requests of before, whose answers and refusals the session sees.
    So nothing here depends on a behaviour GitHub does not document.

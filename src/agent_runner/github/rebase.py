@@ -230,6 +230,13 @@ async def _told_line(github: GitHubClient, repo: str, base: str, head: str) -> l
     return line[::-1]
 
 
+def _message(told: Mapping[str, Any]) -> object:
+    """The message of a commit as REST gives it, without the line ends at its end (`gitdata.Told`): every attempt writes
+    the same commit whichever way it read the line."""
+    message = told.get("message")
+    return message.rstrip("\n") if isinstance(message, str) else message
+
+
 def _line(data: Mapping[str, Any], base: str) -> list[dict[str, Any]]:
     """The commits after the merge base as one line (module docstring, executor step 1)."""
     items = data.get("commits")
@@ -245,8 +252,8 @@ def _line(data: Mapping[str, Any], base: str) -> list[dict[str, Any]]:
         parents = found.get("parents")
         if not isinstance(parents, list) or len(parents) != 1 or ops.obj(parents[0]).get("sha") != previous:
             raise OperationFailed("merge_unsupported", message=NOT_LINEAR)
-        sha = ops.text(found.get("sha"), ops.SHA_RE)
-        line.append({"sha": sha, "parent": previous, "commit": ops.obj(found.get("commit"))})
+        sha, told = ops.text(found.get("sha"), ops.SHA_RE), ops.obj(found.get("commit"))
+        line.append({"sha": sha, "parent": previous, "commit": {**told, "message": _message(told)}})
         previous = sha
     return line
 
@@ -381,7 +388,7 @@ async def written_before(
             break
         parent = ops.text(ops.obj(parents[0]).get("sha"), ops.SHA_RE)
         tree = ops.text(ops.obj(data.get("tree")).get("sha"), ops.SHA_RE)
-        found[(parent, tree, message)] = current
+        found[(parent, tree, message.rstrip("\n"))] = current
         if parent == tip:
             break
         current = parent

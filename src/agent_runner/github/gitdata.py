@@ -165,10 +165,13 @@ def _commits(pack: bytes, fmt: str) -> Graph:
     return {sha: commit for sha, commit in found.items() if commit is not None}
 
 
-async def _learn(github: GitHubClient, repo: str, known: Graph, wants: Iterable[str], depth: int | None) -> bool:
-    """Add the last `depth` commits of the histories of `wants` to `known`; whether GitHub answered."""
+async def _learn(
+    github: GitHubClient, repo: str, known: Graph, wants: Iterable[str], depth: int | None, source: str | None = None
+) -> bool:
+    """Add the last `depth` commits of the histories of `wants` to `known`, the graph of `repo`; whether GitHub answered
+    (`objects.received`, also for `source`)."""
     named = sorted(set(wants))
-    raw = await objects.received(github, repo, named, filtered=gitwire.COMMITS_ONLY, depth=depth)
+    raw = await objects.received(github, repo, named, filtered=gitwire.COMMITS_ONLY, depth=depth, source=source)
     if raw is None:
         return False
     try:
@@ -196,7 +199,7 @@ async def _asked[T](
         try:
             return await bulkio.run(question, known)
         except _Open:
-            if not all([await _learn(github, source, known, wants, depth) for source, wants in heads.items()]):
+            if not all([await _learn(github, repo, known, wants, depth, source) for source, wants in heads.items()]):
                 break
     try:
         return await bulkio.run(question, known)
@@ -398,7 +401,7 @@ async def listings(github: GitHubClient, repo: str, commits: Iterable[str], *, s
     missing = sorted({sha for sha in commits if not _holds(github, repo, sha)})
     if not missing or len({len(sha) for sha in missing}) != 1:
         return
-    raw = await objects.received(github, source or repo, missing, filtered=gitwire.NO_BLOBS, depth=1)
+    raw = await objects.received(github, repo, missing, filtered=gitwire.NO_BLOBS, depth=1, source=source)
     if raw is None:
         return
     try:
