@@ -480,6 +480,9 @@ CORE_REPO_REFERRERS = (
     # docs/platform/pull-request-records.md, "Releases" (migration `20261224090000_release_todos_due`): the queue of the
     # count of open to-dos of a release, one row per listed core repository of one organization, no pull request state
     "release_todos_due",
+    # ADR-2778 (migration `20261225111114_entry_repair`): who repairs an ignored entry of a core repository's lists - a
+    # task, or a pull request of that repository by its number - with the entry's name in the clear
+    "entry_repair",
 )
 """The tables outside `CORE_PULL_TABLES` that reference `hub.core_repo`: no pull request table, but each names a core
 pull request only of a listed core repository of one organization (`org_id`)."""

@@ -775,6 +775,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # ended once, never deleted; the job `release.facts` overwrites the branch head it read, whose read time alone
         # keeps nothing
         "release_canary": (Kept(WG, ("task_id",), bumped=("read_at", "error_at")),),
+        # who repairs an ignored entry of a repository's lists (ADR-2778, 20261225111114_entry_repair): taken over by
+        # the entry's next target once its target is closed or merged, never deleted
+        "entry_repair": (Kept(ORG, ("repo_id", "list", "entry")),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted
         "wg_merge_constraints": (Kept(WG, ("wg_id",)),),
