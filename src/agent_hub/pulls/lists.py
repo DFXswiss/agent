@@ -62,7 +62,7 @@ MAX_ENTRY_BYTES = 1024
 MAX_DURATION = 1e12
 MAX_CORES = 100_000
 BATCH = 250
-"""The rows one statement writes, so that each stays far below 100 ms."""
+"""The rows one statement writes or marks as gone, so that each stays far below 100 ms: the history keeps every one."""
 RUN, NEVER, UNREADABLE = "run", "never", "unreadable"
 RESULTS = frozenset({"pass", "fail"})
 REFUSALS = frozenset({"unreadable", "too_large"})
@@ -266,11 +266,16 @@ def write(connection: Any, repo: Any, wanted: Wanted, rows: Sequence[Row], now: 
                 [row.ignored_unreadable for row in part],
             ),
         )
-    connection.execute(
-        "UPDATE hub.core_list_row SET gone_at = %s WHERE repo_id = %s AND branch = %s AND list = %s"
-        " AND gone_at IS NULL AND entry NOT IN (SELECT unnest(%s::text[]))",
-        (now, *key, [row.entry for row in rows]),
-    )
+    held = connection.execute(
+        "SELECT entry FROM hub.core_list_row WHERE repo_id = %s AND branch = %s AND list = %s AND gone_at IS NULL", key
+    ).fetchall()
+    gone = sorted({row[0] for row in held} - {row.entry for row in rows})
+    for start in range(0, len(gone), BATCH):
+        connection.execute(
+            "UPDATE hub.core_list_row SET gone_at = %s WHERE repo_id = %s AND branch = %s AND list = %s"
+            " AND entry = ANY(%s)",
+            (now, *key, gone[start : start + BATCH]),
+        )
     connection.execute(
         "UPDATE hub.core_list SET blob_sha = %s, written_at = %s, refused_sha = NULL, refused = NULL"
         " WHERE repo_id = %s AND branch = %s AND list = %s",
