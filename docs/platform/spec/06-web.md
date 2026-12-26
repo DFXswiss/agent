@@ -3758,6 +3758,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - Head: the owner with "On GitHub" and seven figures, each a link to the rows it counts: maintained repositories, open pull requests, ignored entries, red and due test runs, due endpoints and endpoints over 100 ms.
   The whole tile is the link; where two tiles stand in a row, the third one takes its row alone, so no spot stays empty.
 - Ignored test runs and endpoints: at most ten, the soonest expiry first, then "Show all {n}" to `/github/:owner/ignored`; each with its repository, result, expiry and the task or pull request that repairs it, or the mark "Assigned to nobody".
+  The time of an ignored endpoint has a neutral mark, because the hub does not judge it.
 - One card per repository: its open pull requests, each counted in one state (conflict, red, ready, in review, in progress), the CI of its branches, its open release pull requests, and the test runs and endpoints of `develop` by state with those that expire within 12 hours.
   What holds a release stands in plain words (`holds.tsx`), each number a link to its rows on the branch the release is judged on; an item of the gate the client does not know is shown with its name and state.
   From 1181 px two cards stand side by side, below one under the other; a single card takes the whole width.

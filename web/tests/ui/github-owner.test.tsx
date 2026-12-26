@@ -118,6 +118,15 @@ describe('the overview', () => {
     expect(within(card).getByRole('link', { name: /12/ })).toHaveAttribute('href', `${PATH}/ignored?org=${t.org}`);
   });
 
+  it('calls the time of an ignored endpoint neither good nor bad, as the hub does not judge it', async () => {
+    const slow = entry({ list: 'response-times', state: 'ignored', duration: 185.5, result: null, slow: false });
+    mount(await world(page({ ignored: [slow] })), SCREEN, PATH);
+    const card = await screen.findByTestId('github-owner.ignored');
+    const labels = within(card).getAllByText('185.5 ms');
+    expect(labels.length).toBeGreaterThan(0);
+    for (const label of labels) expect(label.closest('[data-tone]')).toHaveAttribute('data-tone', 'neutral');
+  });
+
   it('shows a repository with what holds its release, each number a link to its rows on staging', async () => {
     const holds = [
       { kind: 'conflict' },

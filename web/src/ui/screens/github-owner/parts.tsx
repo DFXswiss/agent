@@ -177,7 +177,9 @@ export function useResult(): (entry: Entry) => { readonly text: string; readonly
     }
     if (entry.list !== TESTS && entry.duration !== null) {
       const value = formatNumber(Math.round(entry.duration * 10) / 10, locale);
-      return { text: t('github-owner.result.ms', { value }), tone: entry.slow ? 'bad' : 'good' };
+      // the hub does not judge the time of an ignored endpoint (`slow` is false then), so the page calls it neither
+      const tone = entry.slow ? 'bad' : entry.state === 'ignored' ? 'neutral' : 'good';
+      return { text: t('github-owner.result.ms', { value }), tone };
     }
     if (entry.result === null) return { text: t('github-owner.unknown'), tone: 'neutral' };
     return { text: t(`github-owner.result.${entry.result}`), tone: entry.result === 'pass' ? 'good' : 'bad' };
