@@ -611,6 +611,30 @@ def test_the_target_ends_a_stream_that_breaks_the_rules(tmp_path: Path, records:
 @pytest.mark.parametrize(
     "records",
     [
+        [(remote.END, {}, b"", 2)],
+        [(remote.END, {}, b"", 1), (remote.END, {}, b"", 2)],
+        [(remote.DATA, {"more": False, "count": 1}, b"", 1), (remote.END, {}, b"", 2)],
+    ],
+    ids=["gap", "given-up-twice", "after-the-input"],
+)
+def test_the_target_ends_a_stream_that_gives_up_a_call_out_of_place(tmp_path: Path, records: list[Record]) -> None:
+    async def body() -> None:
+        server = remote.RemoteServer(SimVm(tmp_path / "vm"), seal(), scratch=tmp_path / "kept")
+        to_target: asyncio.Queue[bytes | str | None] = asyncio.Queue()
+        argv = ["sudo", "-n", jobs.HELPER, "collect", "20", "1024"]
+        fields = {"kind": "collect", "argv": argv, "timeout": 5.0, "limit": 64, "input": True}
+        opening: Record = (remote.OPEN, fields, b"", 0)
+        for kind, header, content, number in [opening, *records]:
+            named = {"call": CALL, **header}
+            to_target.put_nowait(remote.sealed(server.seal, "source", number, kind, named, body=content))
+        await asyncio.wait_for(server.serve(Pipe(to_target, asyncio.Queue())), 10.0)  # it left the stream by itself
+
+    asyncio.run(body())
+
+
+@pytest.mark.parametrize(
+    "records",
+    [
         [(remote.STARTED, {}, b"", 1)],
         [(remote.OUT, {"more": True}, b"x", 0)],
         [STARTED, (remote.STARTED, {}, b"", 1)],

@@ -21,6 +21,8 @@ body:
 - `o` call.open (source to target): `{call, kind, argv, timeout, limit, input}`; `input` tells whether input follows.
 - `i` call.data (source to target): `{call, more}` and up to `CHUNK` bytes of the call's input; the last one
   (`more` false) closes the input with `count`, the number of its call.data records.
+- `k` call.end (source to target): `{call}` in place of the rest of the input, the call's last record: its caller was
+  cancelled or could not read the input. The target drops what came of it, and the call never runs.
 - `u` call.out (target to source): `{call, more}` and up to `CHUNK` bytes of the call's output.
 - `c` call.close (target to source): `{call, returncode, truncated, count}` after the last `call.out`; `count` is the
   number of its call.out records.
@@ -132,7 +134,8 @@ CHUNK = 64 * 1024
 """The most bytes of input or output in one record: a sealed record stays far below the stream's record bound."""
 OPEN, DATA, OUT, CLOSE, REFUSED = b"o", b"i", b"u", b"c", b"x"
 STARTED, GRANT, END = b"s", b"g", b"k"
-"""The further records of a long-lived process (module docstring, "Long-lived processes")."""
+"""The further records of a long-lived process (module docstring, "Long-lived processes"); `END` also gives up a call
+whose input goes on ("Records")."""
 PIECE_BYTES = 32 * 1024
 """The most bytes of a process's input or output in one record: sealed, it is one fragment of the stream (40 KiB), so a
 record of another call waits for at most one fragment of a process ahead of it."""
@@ -409,6 +412,10 @@ class _Pending:
     """How many call.out records this attempt received (its `call.close` names their count)."""
     heard: float = 0.0
     """When the last record of the answer came, at first when the input was sent (the loop's clock; `MARGIN`)."""
+    begun: int = 0
+    """The number of the source's next record: every one before it was begun, so it is sent whole (`_put`)."""
+    last: int | None = None
+    """The number of the source's last record, None while the call's input goes on (`RemoteShell._give_up`)."""
 
 
 class _Reading(asyncio.ReadTransport):
@@ -656,6 +663,8 @@ class RemoteShell:
         self._send = asyncio.Lock()
         self._sending: asyncio.Future[None] | None = None
         """The record on its way, held so that it is sent whole also when its call was cancelled (`_put`)."""
+        self._given_up: set[asyncio.Task[None]] = set()
+        """The `call.end` records of calls given up that are still to be sent (`_give_up`)."""
 
     async def __call__(
         self,
@@ -687,7 +696,7 @@ class RemoteShell:
             if attempt > 1 and start is not None and out is not None and not isinstance(out, Path):
                 out.seek(start)  # the repetition answers the whole output again: what the broken one wrote goes
                 out.truncate()
-            pending = self._pending[call] = _Pending(out, limit)
+            pending = self._pending[call] = _Pending(out, limit, last=0 if stdin is None else None)
             pending.done = asyncio.get_running_loop().create_future()
             link: Link | None = None
             try:
@@ -702,6 +711,9 @@ class RemoteShell:
                     await self._drop(link)
                 if attempt >= ATTEMPTS:
                     raise
+            except BaseException:
+                self._give_up(pending, call)
+                raise
             finally:
                 found = self._pending.pop(call, None)
                 if found is not None and found.sink is not None:
@@ -709,6 +721,21 @@ class RemoteShell:
                 if found is not None and found.done is not None and found.done.done() and not found.done.cancelled():
                     found.done.exception()  # retrieved: a failure that ended this attempt is no unhandled error
                 self._arm()
+
+    def _give_up(self, pending: _Pending, call: str) -> None:
+        """The call ends here before its whole input was sent (cancelled, or the input cannot be read): tell the target,
+        which would wait for the rest as long as the stream lasts. A stream that ends tells it as well."""
+        link, number = pending.link, pending.begun
+        if link is None or number == 0 or number - 1 == pending.last:
+            return  # the target knows nothing of the call, or has all of it
+
+        async def send() -> None:
+            with contextlib.suppress(LinkBroken):
+                await self._put(link, call, number, record(END, {"call": call}))
+
+        task = asyncio.ensure_future(send())
+        self._given_up.add(task)
+        task.add_done_callback(self._given_up.discard)
 
     async def _answer_of(self, pending: _Pending, done: asyncio.Future[ShellResult], seconds: float) -> ShellResult:
         """The call's answer; `TimeoutError` once no record of it came for `seconds` (`MARGIN`)."""
@@ -832,6 +859,9 @@ class RemoteShell:
         next record waits for it; it ends at the latest when the stream does (`link.send` then raises)."""
         sealed = self.seal.seal("source", call, number, plain)
         await self._send.acquire()
+        pending = self._pending.get(call)
+        if pending is not None:
+            pending.begun = number + 1
         sending = self._sending = asyncio.ensure_future(link.send(sealed))
         sending.add_done_callback(self._sent)
         try:
@@ -854,7 +884,7 @@ class RemoteShell:
             number += 1
             header: dict[str, Any] = {"call": call, "more": more}
             if not more:
-                header["count"] = number
+                header["count"] = self._pending[call].last = number
             await self._put(link, call, number, record(DATA, header, piece))
 
     async def _read(self, link: Link) -> None:
@@ -976,24 +1006,30 @@ Spawn = Callable[[Sequence[str]], Awaitable[Any]]
 `agent_runner.spawner` with stdin and stdout pipes."""
 
 
+Input = asyncio.Queue[tuple[bytes, bool] | None]
+"""The input of a call as it comes, `(piece, more)`; None: the source gave the call up."""
+
+
 def _fed(
     expected: dict[str, int | None],
-    inputs: dict[str, asyncio.Queue[tuple[bytes, bool]]],
+    inputs: dict[str, Input],
+    kind: bytes,
     header: dict[str, Any],
     body: bytes,
     number: int,
 ) -> bool:
-    """Hand a call.data record to its call; False when it ends the stream (`RemoteServer.serve`)."""
+    """Hand a call.data record, or the call.end in its place, to its call; False when it ends the stream
+    (`RemoteServer.serve`)."""
     call = str(header["call"])
     if expected.get(call) is None or number != expected[call]:
         return False  # an unknown call, a closed input, a record dropped, repeated or out of order
-    more = header.get("more") is True
-    if not more and _count(header) != number:
+    more = kind == DATA and header.get("more") is True
+    if kind == DATA and not more and _count(header) != number:
         return False  # the count of its call.data records closes the input
     expected[call] = number + 1 if more else None
     queue = inputs.get(call)
     if queue is not None:
-        queue.put_nowait((body, more))
+        queue.put_nowait((body, more) if kind == DATA else None)
     return True
 
 
@@ -1165,7 +1201,7 @@ def _late(ended: dict[str, int | None], call: str, kind: bytes, number: int) -> 
     return True
 
 
-def _leave(tasks:Iterable[asyncio.Task[None]], processes: Iterable[_Served]) -> None:
+def _leave(tasks: Iterable[asyncio.Task[None]], processes: Iterable[_Served]) -> None:
     """A stream ended: its answers are given up (a call that runs goes on) and its long-lived processes end."""
     for task in tasks:
         task.cancel()
@@ -1225,7 +1261,7 @@ class RemoteServer:
         record that does not open or read, or that is out of its call's numbers (module docstring, "Numbered
         records": a gap, a repeat, a reordering, a record after the input closed, a wrong count) ends the stream; the
         source opens a new one and repeats its open calls."""
-        inputs: dict[str, asyncio.Queue[tuple[bytes, bool]]] = {}
+        inputs: dict[str, Input] = {}
         expected: dict[str, int | None] = {}
         """Per call seen on this stream the number of its next call.data record, None once its input is closed."""
         processes: dict[str, _Served] = {}
@@ -1253,8 +1289,8 @@ class RemoteServer:
                     if not (served.take(kind, header, body, number) if served else _late(ended, call, kind, number)):
                         return
                     continue
-                if kind == DATA:
-                    if not _fed(expected, inputs, header, body, number):
+                if kind in (DATA, END):
+                    if not _fed(expected, inputs, kind, header, body, number):
                         return
                     continue
                 if kind != OPEN or call in expected or number != 0:
@@ -1300,7 +1336,7 @@ class RemoteServer:
     async def _answered(
         self,
         header: dict[str, Any],
-        queue: asyncio.Queue[tuple[bytes, bool]],
+        queue: Input,
         put: Put,
     ) -> None:
         """`_call` as a task of one stream: a stream that ends while it answers ends only this answer (the call itself
@@ -1311,7 +1347,7 @@ class RemoteServer:
     async def _call(
         self,
         header: dict[str, Any],
-        queue: asyncio.Queue[tuple[bytes, bool]],
+        queue: Input,
         put: Put,
     ) -> None:
         call = str(header["call"])
@@ -1343,19 +1379,21 @@ class RemoteServer:
             found = await asyncio.shield(task)
         await self._answer(call, found, put)
 
-    async def _collect(self, queue: asyncio.Queue[tuple[bytes, bool]]) -> Path:
-        """The call's whole input in a scratch file of its own. A stream that ends while the input comes cancels this:
-        the partial input and its scratch directory go with it, so a repetition that never comes leaves nothing."""
+    async def _collect(self, queue: Input) -> Path:
+        """The call's whole input in a scratch file of its own. A stream that ends while the input comes cancels this,
+        and a call the source gave up raises `EOFError`: the partial input and its scratch directory go with it, so a
+        repetition that never comes leaves nothing."""
         self.scratch.mkdir(parents=True, exist_ok=True)
         directory = Path(await asyncio.to_thread(tempfile.mkdtemp, dir=self.scratch))
         path = directory / "in"
         try:
             with path.open("wb") as handle:
-                while True:
-                    piece, more = await queue.get()
+                while (found := await queue.get()) is not None:
+                    piece, more = found
                     handle.write(piece)
                     if not more:
                         return path
+            raise EOFError("call_end")
         except BaseException:
             path.unlink(missing_ok=True)
             with contextlib.suppress(OSError):

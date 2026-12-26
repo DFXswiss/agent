@@ -532,6 +532,52 @@ def test_a_call_cancelled_within_a_record_breaks_no_stream(tmp_path: Path, broke
     asyncio.run(scene())
 
 
+def test_calls_given_up_within_their_input_leave_nothing_at_the_target(tmp_path: Path) -> None:
+    """Uploads cancelled halfway, and one whose input cannot be read, beside a relay that keeps the stream open: the
+    target drops the partial input and waits for no more of it, no command runs, and the relay runs on. A call that is
+    cancelled after all of it was sent tells the target nothing."""
+
+    async def scene() -> None:
+        hub = Hub()
+        hub.target.delay = 0.01
+        vm = SimVm(tmp_path / "vm")
+        kept = tmp_path / "kept"
+        shell = hub.placed(vm, tmp_path, spawn=Program(ECHO))
+        relay = await shell.spawn(AGENT)
+
+        def collecting() -> int:
+            names = [getattr(task.get_coro(), "__name__", "") for task in asyncio.all_tasks()]
+            return names.count("_answered")
+
+        argv = ["sudo", "-n", jobs.HELPER, "apply", "."]
+        for _ in range(5):
+            upload = asyncio.ensure_future(shell(argv, stdin=bytes(8 << 20), timeout=60.0, limit=64))
+            await until(lambda: any(path.stat().st_size for path in kept.glob("*/in")))
+            assert collecting() == 1
+            upload.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await upload
+            await until(lambda: collecting() == 0)
+            assert list(kept.iterdir()) == []
+        with pytest.raises(FileNotFoundError):
+            await shell(argv, stdin=tmp_path / "absent", timeout=60.0, limit=64)
+        await asyncio.sleep(0.1)  # its opening and its end have reached the target
+        await until(lambda: collecting() == 0)
+        assert (list(kept.iterdir()), vm.calls, shell._given_up) == ([], [], set())
+        hub.source.delay = 0.1  # the answer is on its way when the call is cancelled
+        whole = asyncio.ensure_future(shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64))
+        await until(lambda: len(vm.calls) == 1)
+        whole.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await whole
+        assert not shell._given_up
+        assert await asyncio.wait_for(drive(relay, b"on"), 10.0) == (b"ontotal 2", 3)
+        assert hub.hints == 1
+        await shell.close()
+
+    asyncio.run(scene())
+
+
 def test_a_key_the_source_did_not_sign_reaches_no_vm(tmp_path: Path) -> None:
     """The target reads the source's keys from its own verified logs: a key record signed by another device ends the
     stream before any call, and the source's call fails after its attempts; the VM sees nothing."""
