@@ -1240,7 +1240,8 @@ A VM being started is charged what a start is expected to take: its nominal disk
 That is every clone and pool VM in flight, every restart until it ended (`Pool.disk_reserved`), and every VM whose row still says that it is being made (`workvm.records.disk_starting`).
 The hub and the runner compute this room with the same formula and the same constants (`agent_hub.scheduler.diskroom`; a test compares them), so the runner's last check refuses nothing the hub's figures allow.
 What the disks may still grow to (`disk_container_growth_mib`, `disk_work_growth_mib`, still reported) and how many VMs there are decide nothing.
-The reserve takes what running VMs write further, and a disk that runs short gives space back before the reserve is used up: while the room holds no further start of 16 GiB, the pass `space_pass` of the task `workvm` gives one unused VM back per round (a warm work VM, a warm workgroup VM, then the oldest stopped work VM; `runner.workvm space_given_back`), and no warm VM is filled until two starts fit.
+The reserve takes what running VMs write further, and a disk that runs short gives space back before the reserve is used up.
+While the room holds no further start of 16 GiB, the pass `space_pass` of the task `workvm` gives one unused VM back per round (a warm work VM, a warm workgroup VM, then the oldest stopped work VM; `runner.workvm space_given_back`), and no warm VM is filled until two starts fit.
 Running work is never ended for space.
 A clone or a restart that does not fit is refused `capacity_exhausted` with the reason `disk` (`vm.slot_refused ... disk_room_mib= need_mib=`), the warm pool fills only what the room holds, and a work VM waits (`disk`, §3.8).
 The resume of a stopped work VM is not checked: its data lies there already.
