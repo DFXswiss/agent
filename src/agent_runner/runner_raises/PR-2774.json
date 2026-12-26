@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner does not fetch the approved release for the device's own update service, so a rollout cannot update it"}

@@ -20,6 +20,12 @@ alias has no mapping (`read_error` `alias_unmapped`: kept, never skipped). A pas
 4. lists the branches of each entry the same way in `hub.core_branch`: new ones `listed_at`, removed ones
    `unlisted_at`, returning ones listed again.
 
+An entry with `when: reached` (ADR-2869) takes part in a pass only while the App reaches its repository: while
+`hub.installation_reach` of the organization names it, GitHub's last answer that the job `pulls.linked` keeps. A
+failed ask keeps that answer, so it unlists nothing; an answer without the repository unlists it. Until the App
+reaches it, no rule of a core repository holds for its pull requests, and the overview setting may name it like any
+other repository.
+
 Without `AGENT_HUB_CORE_REPOS_ORG` nothing is written. No GitHub call: the reader (ADR-1137 sections 2 and 3) fills
 the GitHub facts of these rows.
 
@@ -95,6 +101,18 @@ def targets(entries: Sequence[CoreRepo], aliases: Mapping[str, str]) -> list[tup
             taken.add(mapped)
         found.append((entry, (entry.alias, mapped)))
     return found
+
+
+_REACHED = "SELECT repos FROM hub.installation_reach WHERE org_id = %s"
+
+
+def in_reach(connection: Any, org_id: str, entries: Sequence[CoreRepo]) -> list[CoreRepo]:
+    """`entries` without those that wait for the App to reach their repository (module docstring)."""
+    if not any(entry.when_reached for entry in entries):
+        return list(entries)
+    row = connection.execute(_REACHED, (org_id,)).fetchone()
+    reached = frozenset() if row is None else frozenset(row[0])
+    return [entry for entry in entries if not entry.when_reached or entry.key in reached]
 
 
 def overview_entries(names: Sequence[str], wanted: Sequence[tuple[CoreRepo, Pair]]) -> list[CoreRepo]:
@@ -202,7 +220,7 @@ def write_list(
     """Write `entries` and the repositories of the overview setting `overview_names` for `org_id` (module docstring) in
     the caller's transaction."""
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_KEY,))
-    core = targets(entries, aliases)
+    core = targets(in_reach(connection, org_id, entries), aliases)
     extra = [(entry, (None, str(entry.repo))) for entry in overview_entries(overview_names, core)]
     wanted = [*core, *extra]
     coordinated = {pair: True for _, pair in core} | {pair: False for _, pair in extra}
