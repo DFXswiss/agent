@@ -578,11 +578,14 @@ def _canary_of(
     return canary.require(connection, cast(UUID, principal.principal_id), wg_id, given.release_request)
 
 
-def _check_review(principal: Principal | None, given: Given, *, captured: bool, handling: str, modes: bool) -> None:
+def _check_review(
+    principal: Principal | None, given: Given, *, captured: bool, handling: str, modes: bool, todos: bool
+) -> None:
     """The form of a task that is a review of a release (`review_page`), nothing for every other one: an ordinary task
     with its prompt like a canary (`_canary_of`), which is no canary itself and takes no working mode, whose driver
-    would write into it (`400 request_invalid` with the pointer). Only a person's own click starts one: every agent - of
-    a platform session, the hosted orchestrator, one connected by a person - is refused (`403 mode_needs_instruction`)."""
+    would write into it, and no to-dos, whose texts its session reads (`400 request_invalid` with the pointer). Only a
+    person's own click starts one: every agent - of a platform session, the hosted orchestrator, one connected by a
+    person - is refused (`403 mode_needs_instruction`)."""
     if given.release_review is None:
         return
     special = given.start or given.analysis is not None or given.orchestrator or given.release_request is not None
@@ -591,6 +594,7 @@ def _check_review(principal: Principal | None, given: Given, *, captured: bool, 
         "/placement": given.requested is not None and not isinstance(given.requested, str),
         "/handling": handling == handling_settings.ORCHESTRATOR,
         "/modes": modes,
+        "/todos": todos,
     }
     pointers = [pointer for pointer, holds in refused.items() if holds]
     if pointers:
@@ -654,8 +658,8 @@ def create_task(
     `409 conflict` with the reason `todo_exists` and nothing is created; the answer names their event results as
     `todos`. `release_request`: the task is the canary of this release request (`agent_hub.release.canary`,
     `_canary_of`) and waits without a device. `release_review`: the task is this review of a release pull request
-    (`agent_hub.release.review_page.start`, `_check_review`), placed like every task, without a working mode
-    and without a link of the pull request."""
+    (`agent_hub.release.review_page.start`, `_check_review`), placed like every task, without a working mode,
+    to-dos or a link of the pull request."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(
@@ -721,7 +725,9 @@ def create_task(
         _require_named(connection, user, wg_id, given, context.config.platform_root_key)
         _lock_and_check_fields(connection, org_id, fields_given)
         release = _canary_of(connection, principal, wg_id, given, captured=captured, handling=stored_handling)
-        _check_review(principal, given, captured=captured, handling=stored_handling, modes=bool(modes))
+        _check_review(
+            principal, given, captured=captured, handling=stored_handling, modes=bool(modes), todos=bool(todos)
+        )
         stored = append_events(
             connection,
             [*events, *todos],

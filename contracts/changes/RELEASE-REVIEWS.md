@@ -7,6 +7,8 @@ pull-request-records.md ("How a release is recorded"), 02-data-model.md section 
 - `api/tasks-create.request.json`: optional `release_review {repo, number, type, head_sha, base_sha, from_sha, builds_on}`.
   The new task is that review.
   Only a person with a live grant to merge the repository into `main` in the workgroup starts one.
+  It takes no `modes` and no `todos`.
+- A pull request of a fork is no release, whatever its branch is called: the read is `404 not_found`, the start `409 conflict` (`not_open`).
 - `409 conflict` with the reason `release_review_running` for a prompt into the task of a running review (`POST /v1/tasks/{task}/prompts`, `POST /v1/events`) and for switching a working mode on; a terminal of its sessions only reads.
 - `api/device-operations.response.json` and `audit/operation.rejected.json`: the refusal of `release_record` takes `not_started` and `record_required`.
   A release record is stored only as the result of a review a person started; before, every task with a link of the pull request could give one, and also for a release into another branch.

@@ -18,6 +18,7 @@ from typing import Any, cast
 from uuid import UUID
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub import features
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
@@ -66,7 +67,8 @@ class Page:
         """`granted`: the scene's writer has a live release grant of the repository into `main`."""
         page = cls(checkpoints)
         release_pull(checkpoints)
-        page.main(BASE)
+        page.branch("main", BASE)
+        page.branch("staging", HEAD)
         if granted:
             page.grant(checkpoints.scene.writer)
         return page
@@ -88,17 +90,27 @@ class Page:
         assert status == 200, made
         return str(made["id"])
 
-    def main(self, sha: str) -> None:
-        """The tip of `main` as the reader keeps it."""
+    def branch(self, name: str, sha: str) -> None:
+        """The tip of a branch of the repository as the reader keeps it."""
         self.desk.execute(
             "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha)"
-            " VALUES (%s, %s, %s, 'main', now(), %s)"
+            " VALUES (%s, %s, %s, %s, now(), %s)"
             " ON CONFLICT (repo_id, name) DO UPDATE SET head_sha = EXCLUDED.head_sha",
-            *(new_id(), self.desk.org, repo_id(self.checkpoints), sha),
+            *(new_id(), self.desk.org, repo_id(self.checkpoints), name, sha),
         )
 
     def head(self, sha: str) -> None:
+        """A push to `staging`."""
+        self.branch("staging", sha)
         set_pull(self.checkpoints, NUMBER, head_sha=sha)
+
+    def fork(self, found: bool, *, head: str = HEAD) -> None:
+        """The kept facts of the pull request, built at `head`, say whether it is a fork's."""
+        self.desk.execute(
+            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
+            " built_at, source_read_at) VALUES (%s, %s, %s, %s, 'main', %s, true, now(), now())",
+            *(repo_id(self.checkpoints), NUMBER, self.desk.org, head, Jsonb({"fork": found})),
+        )
 
     # --- the page ---
 
@@ -509,6 +521,15 @@ def test_a_review_is_no_special_task(page: Page, kind: str) -> None:
         assert body["detail"]["pointers"] == [pointer], extra
 
 
+def test_a_review_takes_no_todos(page: Page) -> None:
+    """Its session would read their texts: words from outside, like a prompt."""
+    body = page.body(page.asked())
+    todo = page.desk.scene.wg_event(page.writer, "task.todo", task=body["task_id"], ref=new_id())
+    status, answer = page.refused({**body, "todos": [todo]})
+    assert (status, answer["error"], answer["detail"]["pointers"]) == (400, "request_invalid", ["/todos"])
+    assert page.desk.rows("SELECT count(*) FROM hub.event WHERE kind = 'task.todo'") == [(0,)]
+
+
 # -------------------------------------------------------------------------------------------- what the person started
 
 
@@ -523,7 +544,7 @@ def test_a_start_names_exactly_what_the_page_shows(page: Page, change: dict[str,
 
 def test_a_click_on_a_page_that_is_behind_starts_nothing(page: Page) -> None:
     asked = page.asked()
-    page.main(MOVED)
+    page.branch("main", MOVED)
     assert page.refused(page.body(asked)) == conflict("stale_head")
     assert page.read()["base_sha"] == MOVED
     asked = page.asked()
@@ -544,7 +565,7 @@ def test_a_closed_pull_request_takes_no_review(page: Page) -> None:
 def test_the_tip_of_main_is_the_one_the_hub_keeps(page: Page) -> None:
     """Without a row of the branch the base GitHub's current merge answer was computed for; without that no start."""
     asked = page.asked()
-    page.desk.execute("UPDATE hub.core_branch SET unlisted_at = now()")
+    page.desk.execute("UPDATE hub.core_branch SET unlisted_at = now() WHERE name = 'main'")
     unknown = page.read()
     assert (unknown["base_sha"], [item["can_start"] for item in unknown["reviews"]]) == (None, [False, False])
     assert [item["from_sha"] for item in unknown["reviews"]] == [None, None]
@@ -568,6 +589,27 @@ def test_only_a_release_into_main_of_a_core_repository_has_reviews(page: Page) -
     set_pull(page.checkpoints, NUMBER, release=True)
     page.desk.execute("UPDATE hub.core_repo SET coordinated = false")
     assert page.get()[0] == 404
+
+
+def test_a_fork_whose_branch_is_named_staging_is_no_release(page: Page) -> None:
+    """Whatever the facts were built for: the head repository of a pull request never changes. Also while its head is
+    the very commit of the repository's own `staging`."""
+    asked = page.asked()
+    page.fork(True, head=NEXT)
+    assert page.get()[0] == 404
+    assert page.refused(page.body(asked)) == conflict("not_open")
+
+
+def test_a_head_the_hub_does_not_know_as_the_repositorys_own_takes_no_review(page: Page) -> None:
+    """Without facts the head must be the tip of the repository's own `staging`; facts of any head that call it the
+    repository's own are enough without it."""
+    asked = page.asked()
+    page.branch("staging", NEXT)
+    assert [(item["state"], item["can_start"]) for item in page.read()["reviews"]] == [("not_started", False)] * 2
+    assert page.refused(page.body(asked)) == conflict("not_open")
+    page.fork(False, head=LATER)
+    assert page.shown()["can_start"] is True
+    page.start()
 
 
 @pytest.mark.parametrize("switches", [RECORDS_OFF], ids=["release-records-off"])

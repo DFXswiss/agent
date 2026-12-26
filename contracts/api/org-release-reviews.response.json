@@ -69,7 +69,7 @@
           },
           "can_start": {
             "type": "boolean",
-            "description": "whether the state allows a start (every one but running and passed), the pull request is open, base_sha is known and the hub takes release records; says nothing about the caller's grant (start_in)"
+            "description": "whether the state allows a start (every one but running and passed), the pull request is open, its head is known to be the repository's own (no fork's), base_sha is known and the hub takes release records; says nothing about the caller's grant (start_in)"
           },
           "findings": {
             "anyOf": [

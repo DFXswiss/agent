@@ -16,11 +16,18 @@ finished security review of this pull request at another head (`builds_on`), els
 what the hub keeps of the branch, else the base GitHub's current merge answer was computed for. Nothing asks GitHub
 (rule E-93).
 
+**No fork.** `hub.core_pull.release` says only that the head branch is named like one of the release branches. A pull
+request whose kept facts of any head call it a fork's is no release: GitHub fixes the head repository when a pull
+request is opened. The hub builds these facts only once a task, a merge request or a review record names the pull
+request, so a new release has none; until then a review starts only while the head is the kept tip of the repository's
+own `staging` (`_Pull.own`).
+
 **The start** (`start`): the person has a live grant to merge the repository into `main` in the task's workgroup (`403
-forbidden`, `no_grant`), the pull request is open (`409 conflict`, `not_open`), the request names exactly what `view`
-answers now (`stale_head`), no review of the type runs or passed at the head (`exists`), and the hub takes release
-records (`records_off`: without them the session could only post its text). An unfinished review is ended and its task
-closed. Who may ask at all - a person, never an agent - is the caller's check (`agent_hub.tasks.service`).
+forbidden`, `no_grant`), the pull request is open and known to be the repository's own (`409 conflict`, `not_open`), the
+request names exactly what `view` answers now (`stale_head`), no review of the type runs or passed at the head
+(`exists`), and the hub takes release records (`records_off`: without them the session could only post its text). An
+unfinished review is ended and its task closed. Who may ask at all - a person, never an agent - is the caller's check
+(`agent_hub.tasks.service`).
 
 **Lock order** as everywhere: the global audit lock, the replaced review's task, the pull request's row, the reviews.
 All starts hold the audit lock, so of two at once the second finds the first; the index `release_review_running` says
@@ -67,14 +74,18 @@ START_IN_MAX = 10
 
 _PULL = (
     "SELECT p.repo_id, r.full_name, p.number, p.state = 'open', p.head_sha,"
-    " coalesce(b.head_sha, CASE WHEN p.mergeable_current THEN p.mergeable_base_sha END)"
+    " coalesce(b.head_sha, CASE WHEN p.mergeable_current THEN p.mergeable_base_sha END),"
+    " coalesce(f.facts ->> 'fork' = 'false', false) OR coalesce(o.head_sha = p.head_sha, false)"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s AND p.org_id = r.org_id"
     " LEFT JOIN hub.core_branch b ON b.repo_id = r.id AND b.name = p.base AND b.unlisted_at IS NULL"
+    " LEFT JOIN hub.core_branch o ON o.repo_id = r.id AND o.name = p.head AND o.unlisted_at IS NULL"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE r.org_id = %(org)s AND r.full_name = lower(%(repo)s) AND r.unlisted_at IS NULL AND r.coordinated"
-    " AND p.release AND p.head = 'staging' AND p.base = 'main'"
+    " AND p.release AND p.head = 'staging' AND p.base = 'main' AND f.facts ->> 'fork' IS DISTINCT FROM 'true'"
 )
 """The release pull request by the repository's name and its number (`core_repo_listed_name`,
-`core_pull_repo_id_number_key`) with the tip of its base."""
+`core_pull_repo_id_number_key`) with the tip of its base and whether its head is known to be the repository's own; none
+for a fork's (module docstring)."""
 _PULL_HELD = _PULL + " FOR NO KEY UPDATE OF p"
 _COLUMNS = "v.task_id, v.wg_id, v.state, v.findings, v.record_id, v.head_sha, v.created_at, v.updated_at"
 _NEWEST = (
@@ -147,6 +158,8 @@ class _Pull:
     open: bool
     head: str
     base_sha: str | None
+    own: bool
+    """The head is known to be the repository's own, no fork's (module docstring)."""
 
 
 @dataclass(frozen=True)
@@ -226,7 +239,7 @@ def view(
     found = _reviews(connection, pull, now)
     shown = list({item.shown.wg for item in found if item.shown is not None})
     readable = rights.readable_wgs(connection, user, shown) if shown else {}
-    startable = pull.open and pull.base_sha is not None and kinds.stored(switches, "release")
+    startable = pull.open and pull.own and pull.base_sha is not None and kinds.stored(switches, "release")
     return {
         "repo": pull.full_name,
         "number": pull.number,
@@ -313,7 +326,7 @@ def start(
     if replaced is not None:
         lock_task(connection, replaced.task)  # before the pull request's row (module docstring, lock order)
     pull = _pull(connection, org, asked.repo, asked.number, held=True)
-    if pull is None or not pull.open:
+    if pull is None or not pull.open or not pull.own:
         raise _refuse("not_open")
     review = _reviews(connection, pull, now)[place]
     built = None if review.builds_on is None else review.builds_on.task

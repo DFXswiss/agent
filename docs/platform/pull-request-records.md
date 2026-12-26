@@ -288,11 +288,13 @@ A person starts both reviews, the release review and the security review, on the
 - The button creates one ordinary task with `release_review` (`POST /v1/tasks`): the repository, the pull request, the type, the head, the tip of `main` and the start of the reviewed range, exactly as the page showed them.
   A release review reads from the tip of `main`; a security review builds on the newest finished security review of the pull request at another head and reads from that head, else from the tip of `main`.
 - Only a person with a live grant to merge the repository into `main` starts one, never an agent of any kind, and nothing starts by itself.
+- A pull request of a fork is no release, also when its branch is named `staging`.
+  The hub knows it from the facts it kept of any head; before it has any, a review starts only while the head is the tip of the repository's own `staging`.
 - One review of a type runs per head: a second click, a second person or a reload finds the first (`release_review_running`).
   After a failed one a person may start another at the same head, and the newest counts.
 - A review without a result whose task was closed, whose main session failed or was stopped, or in which nothing happened for 15 minutes is `unfinished`, never passed.
   Starting it again ends it and closes its task.
-- Nobody talks a running review into a result: a prompt into its task and a working mode are refused (`409 conflict`, `release_review_running`), and a terminal of its sessions only reads.
+- Nobody talks a running review into a result: its creation takes no to-dos, a prompt into its task and a working mode are refused (`409 conflict`, `release_review_running`), and a terminal of its sessions only reads.
 
 The result is the release record its main session gives:
 
