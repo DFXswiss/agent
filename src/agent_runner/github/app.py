@@ -38,7 +38,7 @@ never written, logged or passed on):
   waits, so a mint for one repository never holds up another.
 - every token of one key keeps its answers under that key (`Grant.cache_key`, `quota.installation_key`; ADR-809
   section 1): the token renewed after an hour, or minted again after a `401`, finds what the one before kept without
-  a request (objects named by their SHA, fresh answers, kept archives); its first conditional read is counted, because
+  a request (objects named by their SHA, fresh answers); its first conditional read is counted, because
   GitHub's `ETag` follows the token.
 
 **Read token** (ADR-1052 section 1; `AppTokens.reader`, `READER_TYPE`): every client of an App for a repository reads
