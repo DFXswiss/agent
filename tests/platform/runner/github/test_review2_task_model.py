@@ -61,7 +61,8 @@ def _state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 def _named(session: Any, params: dict[str, Any]) -> Any:
     ctx: Any = SimpleNamespace(session=session, params={"repo": REPO, "number": 1, **params})
-    return asyncio.run(pulls.get_pull_request(ctx, None)).get("review2_model")  # type: ignore[arg-type]
+    client: Any = SimpleNamespace(saw_commit=lambda _repo, _sha: None)  # the brief read notes the head it was given
+    return asyncio.run(pulls.get_pull_request(ctx, client)).get("review2_model")
 
 
 @pytest.mark.parametrize("params", [{}, {"body_offset": 1}], ids=["brief", "full"])
