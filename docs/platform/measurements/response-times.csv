@@ -729,7 +729,7 @@ POST /v1/me/step-confirmations/{confirmation_id}/decline,2.0,2026-12-26T09:30:05
 
 GET /v1/me/subscriptions,4.0,2026-12-25T07:40:06.900Z,
 
-GET /v1/me/subscriptions/summary,22.7,2026-12-25T11:32:27.842Z,
+GET /v1/me/subscriptions/summary,35.2,2026-12-26T12:28:19.309Z,
 
 GET /v1/me/subscriptions/usage,4.0,2026-12-25T07:40:27.345Z,
 
@@ -866,6 +866,12 @@ POST /v1/orgs/{org}/log,8.8,2026-12-26T11:12:26.092Z,
 GET /v1/orgs/{org}/main-agents,3.6,2026-12-26T09:30:16.387Z,
 
 GET /v1/orgs/{org}/market-prices,3.0,2026-12-26T10:17:41.700Z,
+
+GET /v1/orgs/{org}/measuring-runs,5.4,2026-12-26T13:45:07.989Z,
+
+POST /v1/orgs/{org}/measuring-runs,6.8,2026-12-26T13:45:23.093Z,
+
+POST /v1/orgs/{org}/measuring-runs/{id}/stop,8.4,2026-12-26T13:54:00.932Z,
 
 GET /v1/orgs/{org}/merge-freeze,1.3,2026-12-26T09:28:46.658Z,
 

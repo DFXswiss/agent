@@ -723,6 +723,9 @@ CI_START_AUDIT = "pr.ci_start"
 WORKFLOW_RUN_AUDIT = "pr.workflow_run"
 """A step of a user's start or re-run of a permitted workflow (contracts/changes/WORKFLOW-RUNS.md); the reads come from
 INDEX.json."""
+ADR2852_AUDIT = "measuring_run.start measuring_run.stop"
+"""An admin of the organization started or stopped a measuring run of develop by hand (ADR-2852,
+contracts/changes/ADR-2852.md); the read comes from INDEX.json."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 
