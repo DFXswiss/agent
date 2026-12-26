@@ -620,6 +620,53 @@ describe('which account writes (ADR-113)', () => {
     );
   });
 
+  it('chooses none for an account every workgroup uses, says a refused save and closes with Escape', async () => {
+    const { t, hub } = await setup();
+    company(hub, COMPANY);
+    // the simulated hub serves this route itself: refuse it in front of the hub
+    t.client.request = (
+      (original) =>
+      async (method: string, target: string, options: { body?: unknown } = {}) => {
+        if (method === 'PUT' && target.endsWith('/workgroups')) throw new HubError('identity_forbidden', 403);
+        return original(method, target, options);
+      }
+    )(t.client.request);
+    companyPage(t);
+    const item = await screen.findByTestId('company-github.item');
+    expect(within(item).getByTestId('company-github.workgroups')).toHaveTextContent('Every workgroup');
+    fireEvent.click(within(menu(item)).getByTestId('company-github.workgroups.edit'));
+    for (const option of screen.getAllByTestId('company-github.workgroups.option')) expect(option).not.toBeChecked();
+    fireEvent.click(screen.getByTestId('company-github.workgroups.save'));
+    const form = screen.getByTestId('company-github.workgroups.form');
+    expect(await within(form).findByTestId('company-github.failed')).toHaveAttribute('data-code', 'identity_forbidden');
+    fireEvent.keyDown(form, { key: 'Escape' });
+    expect(screen.queryByTestId('company-github.workgroups.form')).toBeNull();
+  });
+
+  it('orders the company accounts by name, status and workgroups', async () => {
+    const { t, hub } = await setup();
+    company(hub, COMPANY, { app: { app_id: 4242, slug: 'acme-agent' } });
+    company(hub, SECOND);
+    hub.defaults = [{ scope: 'org', scope_id: t.org, identity_id: SECOND, set_by: t.me.id, set_at: TS }];
+    // the workgroup has no name here: its ID stands before "Not enabled for any workgroup"
+    hub.enablement = [{ identity_id: SECOND, wg_id: t.wg }];
+    companyPage(t);
+    await waitFor(() => expect(screen.getAllByTestId('company-github.item')).toHaveLength(2));
+    const order = () => screen.getAllByTestId('company-github.item').map((row) => row.dataset.identity);
+    const sortBy = (column: string) =>
+      fireEvent.click(
+        screen.getAllByTestId('company-github.list.sort').find((button) => button.dataset.column === column)!,
+      );
+    sortBy('name'); // "Company account …" before "GitHub App …"
+    expect(order()).toEqual([SECOND, COMPANY]);
+    sortBy('status'); // "connected" before "default"
+    expect(order()).toEqual([COMPANY, SECOND]);
+    sortBy('workgroups');
+    expect(order()).toEqual([SECOND, COMPANY]);
+    sortBy('workgroups');
+    expect(order()).toEqual([COMPANY, SECOND]);
+  });
+
   it('orders workgroups of the same name by their ID', async () => {
     const { t, hub } = await setup();
     company(hub, COMPANY);

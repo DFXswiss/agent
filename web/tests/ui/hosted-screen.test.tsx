@@ -488,7 +488,7 @@ describe('OrchestratorScreen', () => {
       }
       // the same keys in both languages, and no word of a list or of several hosted orchestrators
       expect(Object.keys(texts).sort()).toEqual(Object.keys(catalog('en')).sort());
-      expect(texts.about).not.toMatch(/mehrere gleichzeitig|several at once/);
+      expect(Object.values(texts).join('\n')).not.toMatch(/mehrere gleichzeitig|several at once/);
     }
   });
 
