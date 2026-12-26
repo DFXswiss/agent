@@ -2875,6 +2875,27 @@
   "src/agent_hub/release/trust.py": {
    "MAX_BYTES": "size"
   },
+  "src/agent_hub/deploy/gate.py": {
+   "MAX_REQUEST_BYTES": "size",
+   "MAX_SKEW": "time",
+   "MAX_VALIDITY": "time"
+  },
+  "src/agent_runner/crypto/deploy/gate.py": {
+   "MAX_REQUEST_BYTES": "size",
+   "MAX_SKEW": "time",
+   "MAX_VALIDITY": "time"
+  },
+  "src/agent_runner/crypto/deploy/mailbox.py": {
+   "MAX_BODY_BYTES": "size",
+   "MAX_SKEW": "time",
+   "MAX_TEXT": "size",
+   "MAX_VALIDITY": "time"
+  },
+  "src/agent_runner/crypto/deploy/record.py": {
+   "MAX_CT_BYTES": "size",
+   "MAX_EPOCH": "integer",
+   "MAX_LABEL": "size"
+  },
   "src/agent_hub/release/update.py": {
    "END_MAX": "time",
    "RETURN_MAX": "time",
@@ -3216,6 +3237,9 @@
   "src/agent_hub/device/rehearsal.py": {
    "LIMIT 21": "answer",
    "LIMIT 50": "answer"
+  },
+  "src/agent_hub/coordinator/store.py": {
+   "LIMIT 1000": "answer"
   },
   "src/agent_hub/merging/conditions.py": {
    "LIMIT 10": "answer"
