@@ -3573,6 +3573,7 @@
    "/oneOf/1/properties/session_vm_order/additionalProperties/properties/withheld/maxItems": "answer",
    "/oneOf/1/properties/session_vm_order/maxProperties": "answer",
    "/oneOf/1/properties/sessions/items/properties/child_prompts/maxItems": "answer",
+   "/oneOf/1/properties/sessions/items/properties/orchestrator_gate/properties/hold_s/maximum": "time",
    "/oneOf/1/properties/sessions/items/properties/overflowed_sessions/maxItems": "answer",
    "/oneOf/1/properties/sessions/items/properties/pull_repos/maxItems": "answer",
    "/oneOf/1/properties/sessions/items/properties/program/properties/disabled_tools/maxItems": "answer",
