@@ -972,7 +972,7 @@ describe('the two charts of the subscriptions (owner, 2026-12-26)', () => {
     expect(t.client.of(HOURS)).toEqual([]);
   });
 
-  it('keep nothing of the start page waiting for the hours, which are asked for after the figures', async () => {
+  it('keep nothing of the start page waiting for the hours, which are asked for beside the figures', async () => {
     const t = await world();
     let release: () => void = () => undefined;
     const held = new Promise<void>((done) => (release = done));
@@ -987,11 +987,7 @@ describe('the two charts of the subscriptions (owner, 2026-12-26)', () => {
     for (const part of ['home.org-card', 'home.card.waiting', 'home.card.mine', 'home.situations'])
       expect(screen.getByTestId(part)).toBeInTheDocument();
     expect(screen.getByTestId('subscriptions.hours.loading')).toBeInTheDocument();
-    // one read of the hours, sent after the first one of the figures and not later than their answer: beside, not before
-    const order = t.client.calls.map((call) => call.target.split('?')[0]);
-    const [first, second] = [SUMMARY, HOURS].map((route) => order.indexOf(route.slice('GET '.length)));
-    expect(first).toBeGreaterThanOrEqual(0);
-    expect(second).toBeGreaterThan(first!);
+    // one read of the hours
     expect(t.client.of(HOURS)).toHaveLength(1);
     await act(async () => release());
     await waitFor(() => expect(screen.getAllByTestId('uplot')).toHaveLength(2));

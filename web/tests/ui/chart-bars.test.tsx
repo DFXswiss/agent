@@ -96,6 +96,16 @@ const props = (overrides: Partial<ChartProps> = {}): ChartProps => ({
   ...overrides,
 });
 
+/** Three hours of two lines: the workspace's and the user's own use of other subscriptions. */
+const TWO: ChartData = {
+  x: [0, 3600, 7200],
+  series: [
+    { metric: 'workspace:claude', values: [1000, 0, 30] },
+    { metric: 'other:claude', values: [250, 5, 7] },
+  ],
+};
+const two = () => props({ data: TWO, labels: ['DFX Workspace · Claude', 'Other subscriptions (your use) · Claude'] });
+
 describe('the parts of a bar chart', () => {
   it('spans the axis to the end of the last bar and finds the bar under the cursor', () => {
     expect(barRange(0, 7200, 3600)).toEqual([0, 10_800]);
@@ -182,16 +192,6 @@ describe('the parts of a bar chart', () => {
 });
 
 describe('the bars of several series', () => {
-  /** Three hours of two lines: the workspace's and the user's own use of other subscriptions. */
-  const TWO: ChartData = {
-    x: [0, 3600, 7200],
-    series: [
-      { metric: 'workspace:claude', values: [1000, 0, 30] },
-      { metric: 'other:claude', values: [250, 5, 7] },
-    ],
-  };
-  const two = () => props({ data: TWO, labels: ['DFX Workspace · Claude', 'Other subscriptions (your use) · Claude'] });
-
   it('are stacked in uPlot, the tooltip with the value of each series', () => {
     plots.length = 0;
     render(<UPlotChart {...two()} />);

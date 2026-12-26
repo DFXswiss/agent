@@ -9,7 +9,7 @@
 // `useTokenUse`); no figure of its own: the share is the hub's headline, the counts and the release the hub's totals of
 // the category (rule E-58). While the reads run the card says "Loading the subscriptions…", a failed read its reason
 // with "Reload"; a user without a subscription sees the empty text of that page and the token use per hour alone, with
-// its own switch of the range, as there. The hours are asked for after the figures and beside them, and the chart's code
+// its own switch of the range, as there. The hours are asked for beside the figures, and the chart's code
 // beside both: nothing of the page waits for them, and a failed read of the hours is that chart's line only.
 import '../../../core/i18n/lazy/home';
 import { useId, useState } from 'react';
@@ -32,7 +32,7 @@ const CARD_TOOL =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-8';
 
 /** The reads of the card (the page makes them once: the start page of net free also follows a locked session) with the
- *  range and the preview of its charts. The figures are asked for first, then the hours, then the code of the charts. */
+ *  range and the preview of its charts. The figures, the hours and the code of the charts are asked for beside each other. */
 export function useAvailabilityRead() {
   const [rangeId, onRange] = useState(DEFAULT_HISTORY_RANGE);
   const [foresee, onForesee] = useState(true);

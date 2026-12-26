@@ -29,7 +29,7 @@ test.describe('with the switch on', () => {
     // no course of net free without a subscription; the token use per hour with a range switch of its own
     await expect(page.getByTestId('subscriptions.history')).toHaveCount(0);
     await expect(page.getByTestId('home.availability.charts').getByTestId('subscriptions.hours')).toBeVisible();
-    await expect(page.getByTestId('subscriptions.hours.range')).toBeVisible();
+    await expect(page.getByTestId('subscriptions.hours.range.24h')).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByTestId('home.card.waiting')).toBeVisible();
     await expect(page.getByTestId('home.card.mine')).toBeVisible();
     // nothing of the situation view: no situation tiles, no composer, no list of a situation

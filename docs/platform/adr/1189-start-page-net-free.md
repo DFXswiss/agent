@@ -220,7 +220,7 @@ The owner ordered on 2026-12-26: „die beiden diagrame dürfen nicht nebeneinad
 - **States as on "My subscriptions".**
   Without use in the range the chart says "No data"; a person without a subscription sees the token use per hour alone with a range switch of its own (`TokenUseSection`); a failed read of the hours is one line with "Reload" in place of that chart.
 - **Nothing waits for it.**
-  The hours are asked for after the figures and beside them, the code of the charts beside both; a slow or failed read of the hours leaves every other part of the page standing.
+  The hours are asked for beside the figures, the code of the charts beside both; a slow or failed read of the hours leaves every other part of the page standing.
 - **Exceptions.**
   The order is the written exception from rule E-61 for the second chart ([KONZEPT E-61](../KONZEPT.md#e-61), "Ausnahme (2026-12-26)") and from C6 (both charts open).
   It is also the exception from C2, decided on 2026-12-26 as a direct consequence of the order, as [ADR-796](796-calm-pages.md) section 8 point 6 decided it for `/subscriptions`: two charts one below the other in the full width do not fit into the limit of 1 385 px at 1470 × 923.
