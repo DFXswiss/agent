@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["credential_id", "uuid"],
+    ["bucket", "timestamp with time zone"]
+  ],
+  "primary_key": ["credential_id", "bucket"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the key of a record's sample whose steps a request wrote only near it (20261226092037_subscription_step_gap)"
+    ],
+    "primary_key": [
+      "migration 20261226092037_subscription_step_gap"
+    ],
+    "writer": [
+      "derived, written by the sample-insert transaction, deleted by the job subscriptions.fill_gaps",
+      "(20261226092037_subscription_step_gap)"
+    ]
+  }
+}
