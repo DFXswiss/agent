@@ -304,6 +304,9 @@ def test_contents_serve_a_file_or_a_directory_at_a_ref(github: Any) -> None:
     ]
     root = github.api("GET", f"{REPO}/contents/src/").json()
     assert [item["name"] for item in root] == ["app.py"]
+    top = github.get(f"{REPO}/contents?ref=main")
+    assert {"README.md", "src"} <= {item["name"] for item in top}
+    assert github.api("GET", f"{REPO}/contents?ref=nope").status == 404
     for missing in (f"{REPO}/contents/nope", f"{REPO}/contents/README.md?ref=nope", f"{REPO}/contents/READ"):
         assert github.api("GET", missing).status == 404
     assert github.state()["ok"] is True
