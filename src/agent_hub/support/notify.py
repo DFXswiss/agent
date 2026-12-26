@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -67,16 +67,31 @@ def release_notices(
     return written
 
 
-def first_access(connection: Connection, org: UUID, wg: UUID, person: UUID, at: datetime) -> list[Notification]:
-    """`support.access` for the first access of `person` under the current release of `wg`."""
-    releaser = connection.execute(
-        "SELECT m.principal_id FROM hub.membership_entry e JOIN hub.support_release r ON r.org_id = e.org_id"
-        " AND r.granted_seq = e.seq JOIN hub.org_member m ON m.org_id = e.org_id AND m.principal_id = e.by_id"
-        " AND m.removed_seq IS NULL WHERE r.wg_id = %s",
-        (wg,),
-    ).fetchone()
-    recipients = _admins(connection, org) + ([] if releaser is None else [UUID(str(releaser[0]))])
-    return _write(connection, recipients, ACCESS, at, org=org, wg=wg, ref=str(person))
+_ID = (
+    "encode(set_bit(set_bit(overlay(uuid_send(gen_random_uuid()) PLACING substring(int8send(%(ms)s::bigint) FROM 3)"
+    " FROM 1 FOR 6), 52, 1), 53, 1), 'hex')::uuid"
+)
+"""A UUIDv7 with the milliseconds `%(ms)s`, as `new_id` makes one: the time in the first 48 bits of a random UUID and
+its version 4 raised to 7."""
+_ACCESS = (
+    "WITH w AS MATERIALIZED (SELECT id, org_id FROM hub.wg WHERE id = ANY(%(wgs)s::uuid[])),"
+    " admins AS MATERIALIZED (SELECT org_id, principal_id FROM hub.org_member WHERE role = 'admin'"
+    " AND removed_seq IS NULL AND org_id IN (SELECT org_id FROM w)),"
+    " told AS MATERIALIZED (SELECT w.id, w.org_id, a.principal_id FROM w JOIN admins a ON a.org_id = w.org_id"
+    " UNION SELECT w.id, w.org_id, m.principal_id FROM w JOIN hub.support_release r ON r.wg_id = w.id"
+    " JOIN hub.membership_entry e ON e.org_id = r.org_id AND e.seq = r.granted_seq"
+    " JOIN hub.org_member m ON m.org_id = e.org_id AND m.principal_id = e.by_id AND m.removed_seq IS NULL)"
+    " INSERT INTO hub.notification (id, recipient_id, kind, org_id, wg_id, task_id, ref, created_at)"
+    f" SELECT {_ID}, t.principal_id, %(kind)s, t.org_id, t.id, NULL, %(person)s, %(at)s FROM told t"
+)
+"""Told of a first access in a workgroup: the org's admins and the active member that released it, each once."""
+
+
+def first_access(connection: Connection, wgs: Sequence[UUID], person: UUID, at: datetime) -> int:
+    """`support.access` for the first access of `person` under the current release of each of `wgs`, in one statement
+    however many they are; the number of notifications."""
+    values = {"wgs": list(wgs), "kind": ACCESS, "person": str(person), "at": at, "ms": int(at.timestamp() * 1000)}
+    return connection.execute(_ACCESS, values).rowcount
 
 
 def people_notices(

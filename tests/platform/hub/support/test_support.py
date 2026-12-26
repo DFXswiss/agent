@@ -9,6 +9,8 @@ from typing import Any
 
 import pytest
 
+from agent_hub.crypto.ids import is_uuid7
+from agent_hub.monitor import routes as monitor_routes
 from agent_hub.orgs import rights
 from agent_hub.support import notify, projections, store
 from agent_hub.support import routes as support_routes
@@ -249,12 +251,140 @@ def test_the_rights_of_many_workgroups_keep_the_support_release(desk: Desk, root
     assert read.json()["unread"] == sorted(str(wg) for wg in wgs[1:])
 
 
+class Counted:
+    """A connection that counts its statements."""
+
+    def __init__(self, connection: Any) -> None:
+        self.connection, self.statements = connection, 0
+
+    def execute(self, *args: Any) -> Any:
+        self.statements += 1
+        return self.connection.execute(*args)
+
+
+def _also_released(desk: Desk, count: int) -> list[uuid.UUID]:
+    """`count` more workgroups of the org released to support, written as the projection of the log writes them."""
+    wgs = sorted(uuid.UUID(new_id()) for _ in range(count))
+    for wg in wgs:
+        desk.execute("INSERT INTO hub.wg SELECT %s, %s, false, 1, NULL, 1", wg, desk.org)
+        desk.execute("INSERT INTO hub.support_release VALUES (%s, %s, 'read', 1, %s)", wg, desk.org, desk.hub.clock())
+    return wgs
+
+
+def test_the_workgroups_of_a_list_are_read_together(desk: Desk, roots: Roots, world: Any) -> None:
+    """`rights.readable_holding` (`GET /v1/monitors`) answers like `can(wg:read)` per workgroup: the user's own
+    workgroups, the released ones the condition names and no other; the first accesses are recorded and noticed once
+    per workgroup, by a fixed number of statements."""
+    person, scene = world.user(), desk.scene
+    roots.support(person, "Sam")
+    assert release(desk, scene.admin, "read", [person]).status_code == 200
+    *held, left_out = [uuid.UUID(desk.wg), *_also_released(desk, 4)]
+    holds = f"r.wg_id <> '{left_out}'"
+
+    def read(user: str) -> tuple[list[uuid.UUID], int]:
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            counted: Any = Counted(connection)
+            text = rights.readable_holding(counted, user, holds)
+            row = connection.execute("SELECT %s::uuid[]", (text,)).fetchone()
+        return sorted((row or ([],))[0]), counted.statements
+
+    # the first call records the accesses together: the read, the record, the notices
+    assert read(person.id) == (sorted(held), 3)
+    assert read(person.id) == (sorted(held), 1)
+    noted = desk.rows("SELECT wg_id FROM hub.support_access WHERE user_id = %s ORDER BY wg_id", person.id)
+    assert noted == [(wg,) for wg in sorted(held)]
+    assert sorted(kinds(desk, scene.admin, "support.access")) == [(person.id, wg) for wg in sorted(held)]
+    # a workgroup released anew is a first access again, the others are not
+    desk.execute("UPDATE hub.support_release SET granted_seq = granted_seq + 1 WHERE wg_id = %s", held[1])
+    assert read(person.id) == (sorted(held), 3)
+    assert len(kinds(desk, scene.admin, "support.access")) == len(held) + 1
+    for user in (person, scene.reader, scene.writer, world.user()):
+        everything = [wg for (wg,) in desk.rows("SELECT id FROM hub.wg")]
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            expected = [wg for wg in everything if rights.can(connection, user.id, rights.WG_READ, wg_id=wg)]
+        assert read(user.id)[0] == sorted(wg for wg in expected if wg != left_out)
+    # an own access of a removed member opens nothing, and who left support reads no release
+    desk.execute("UPDATE hub.org_member SET removed_seq = 99 WHERE principal_id = %s", scene.reader.id)
+    assert read(scene.reader.id) == ([], 1)
+    roots.leave(person)
+    assert read(person.id) == ([], 1)
+
+
+def test_an_own_access_under_a_release_is_no_first_access(desk: Desk, roots: Roots) -> None:
+    writer = desk.scene.writer
+    roots.support(writer, "Sam")
+    assert release(desk, desk.scene.admin, "read", [writer]).status_code == 200
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        text = rights.readable_holding(connection, writer.id, "true")
+    assert text.count(desk.wg) == 1
+    assert desk.rows("SELECT count(*) FROM hub.support_access") == [(0,)]
+
+
+def test_a_support_person_lists_the_monitors_of_released_workgroups(desk: Desk, roots: Roots, world: Any) -> None:
+    """Items and figures of `GET /v1/monitors` hold the released workgroups; one without a monitor counts as not
+    read."""
+    person = world.user()
+    roots.support(person, "Sam")
+    assert release(desk, desk.scene.admin, "read", [person]).status_code == 200
+    (empty,) = _also_released(desk, 1)
+    task = desk.scene.new_task(desk.wg)
+    now = desk.hub.clock()
+    desk.execute(
+        "INSERT INTO hub.monitor (task_id, org_id, wg_id, state, interval_s, wakes_per_hour, daily_cost_cap_micro_usd,"
+        " state_at, created_at, updated_at) SELECT id, org_id, wg_id, 'running', 180, 6, 10000000, %s, %s, %s"
+        " FROM hub.task WHERE id = %s",
+        now,
+        now,
+        now,
+        task,
+    )
+    for _ in range(2):
+        body = person.browser.get("/v1/monitors").json()
+        assert ([item["task_id"] for item in body["monitors"]], body["total"]) == ([task], 1)
+    noted = desk.rows("SELECT wg_id FROM hub.support_access WHERE user_id = %s", person.id)
+    assert noted == [(uuid.UUID(desk.wg),)]
+    assert empty not in [wg for _ref, wg in kinds(desk, desk.scene.admin, "support.access")]
+    assert len(kinds(desk, desk.scene.admin, "support.access")) == 1
+
+
+def test_a_first_access_recorded_by_another_call_meanwhile_is_read_anew(
+    desk: Desk, roots: Roots, world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two first calls of one support person at once: the later one's snapshot does not see the access the other
+    recorded, so PostgreSQL refuses its record; the call answers from a new snapshot instead of failing."""
+    person = world.user()
+    roots.support(person, "Sam")
+    assert release(desk, desk.scene.admin, "read", [person]).status_code == 200
+    monkeypatch.setattr(monitor_routes, "HOLDS_SQL", "true")
+    real = store.note_access
+    calls: list[Any] = []
+
+    def raced(connection: Any, wgs: Any, user: Any) -> None:
+        calls.append(wgs)
+        with desk.hub.pool.connection() as other, other.transaction():
+            real(other, wgs, user)
+        real(connection, wgs, user)
+
+    monkeypatch.setattr(store, "note_access", raced)
+    assert person.browser.get("/v1/monitors").status_code == 200
+    assert len(calls) == 1
+    assert len(kinds(desk, desk.scene.admin, "support.access")) == 1
+
+
 def test_first_access_without_a_member_releaser_and_pending_of_an_unknown_org(desk: Desk) -> None:
     with desk.hub.pool.connection() as connection, connection.transaction():
-        written = notify.first_access(
-            connection, uuid.UUID(desk.org), uuid.UUID(desk.wg), uuid.UUID(new_id()), desk.hub.clock()
-        )
-        assert [item.recipient_id for item in written] == [uuid.UUID(desk.scene.admin.id)]
+        person, at = uuid.UUID(new_id()), desk.hub.clock()
+        assert notify.first_access(connection, [uuid.UUID(desk.wg)], person, at) == 1
+        told = connection.execute(
+            "SELECT id, recipient_id, org_id, wg_id, task_id, created_at FROM hub.notification WHERE ref = %s",
+            (str(person),),
+        ).fetchall()
+        assert [row[1:] for row in told] == [
+            (uuid.UUID(desk.scene.admin.id), uuid.UUID(desk.org), uuid.UUID(desk.wg), None, at)
+        ]
+        # the ID is a UUIDv7 of that time, as `notifications.rules.new_id` makes it
+        assert is_uuid7(str(told[0][0]))
+        assert told[0][0].int >> 80 == int(at.timestamp() * 1000)
         store.merge_pending(connection, uuid.UUID(new_id()), [("wg", desk.wg)])
         assert notify.people_notices(connection, [], [], desk.hub.clock()) == []
 

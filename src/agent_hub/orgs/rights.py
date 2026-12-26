@@ -114,7 +114,7 @@ def _wg_right(connection: Connection, principal: UUID | str, right: str, wg: UUI
     released = support.release_access(connection, wg, principal) if reading or support_write else None
     granted = released is not None and (reading or (released == WRITE and not wg_archived(connection, wg)))
     if granted:
-        support.note_access(connection, wg, principal)
+        support.note_access(connection, [wg], principal)
     return granted
 
 
@@ -156,6 +156,34 @@ def readable_wgs(connection: Connection, user_id: UUID | str, wg_ids: list[UUID]
         if own or can(connection, user_id, WG_READ, wg_id=wg):
             found[UUID(str(wg))] = UUID(str(org))
     return found
+
+
+def _holding(holds: str) -> str:
+    """The statement of `readable_holding`."""
+    return (
+        "WITH own AS MATERIALIZED (SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
+        " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.user_id AND m.removed_seq IS NULL"
+        " WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL),"
+        " released AS MATERIALIZED (SELECT r.wg_id, EXISTS (SELECT 1 FROM hub.support_access s WHERE s.wg_id = r.wg_id"
+        " AND s.user_id = %(user)s AND s.granted_seq = r.granted_seq) AS noted"
+        " FROM hub.support_release r JOIN hub.wg w ON w.id = r.wg_id"
+        " WHERE EXISTS (SELECT 1 FROM hub.support_person p WHERE p.user_id = %(user)s AND p.active)"
+        f" AND r.wg_id NOT IN (SELECT o.wg_id FROM own o) AND ({holds}))"
+        " SELECT (SELECT array_agg(f.wg_id) FROM (SELECT o.wg_id FROM own o UNION ALL SELECT r.wg_id FROM released r)"
+        " AS f)::text, (SELECT array_agg(r.wg_id) FROM released r WHERE NOT r.noted)"
+    )
+
+
+def readable_holding(connection: Connection, user_id: UUID | str, holds: str) -> str:
+    """Every workgroup on which the user holds `wg:read`, as `can(WG_READ)` answers it, in one statement however many
+    they are: those of the user's own access and, for an active support person, the released ones for which `holds` is
+    true (fixed SQL over the release `r`). Only those are read under the release, so only for them the first access is
+    recorded, together and only while one is missing (`support.note_access`). The answer is the text of a PostgreSQL
+    `uuid[]` for the statements that follow, so thousands of IDs are never parsed here."""
+    readable, first = connection.execute(_holding(holds), {"user": user_id}).fetchone() or (None, None)
+    if first:
+        support.note_access(connection, first, user_id)
+    return "{}" if readable is None else str(readable)
 
 
 def _known(connection: Connection, org_id: UUID | str | None, wg_id: UUID | str | None) -> bool:

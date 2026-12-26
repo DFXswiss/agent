@@ -9,7 +9,8 @@
   noticed once per release;
 - `release_access` / `in_org` answer the rights questions of `agent_hub.orgs.rights` for a support person: an active
   person and an active release of the workgroup (of some workgroup of the org);
-- `note_access` records the first access of a person per release and notifies the organization once;
+- `note_access` records the first access of a person per release and notifies the organization once, for one workgroup
+  or many at once;
 - `owed` gives the rotations a release owes after a person left support: a stored wrap of the **current** epoch of a
   released workgroup to a recipient that is neither a reader of the org log nor in the roster (derived from the
   stored data, never a flag); `mark_pending` adds them to `org.rotation_pending` of every org with a release after a
@@ -20,7 +21,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -113,20 +114,21 @@ def in_org(connection: Connection, org: UUID | str, user: UUID | str) -> bool:
     return row is not None
 
 
-def note_access(connection: Connection, wg: UUID | str, user: UUID | str) -> None:
-    """The first access of the person under the current release of the workgroup: one `support_access` row and one
-    notification `support.access` to the org's admins (ADR-096 section 5); later accesses change nothing."""
-    row = connection.execute(
+def note_access(connection: Connection, wgs: Sequence[UUID | str], user: UUID | str) -> None:
+    """The first access of the person under the current release of each of the workgroups: one `support_access` row and
+    one notification `support.access` to the org's admins (ADR-096 section 5); later accesses change nothing. The
+    workgroups are taken in one order, so two first accesses at once never wait for each other in a circle."""
+    rows = connection.execute(
         "INSERT INTO hub.support_access (wg_id, user_id, granted_seq, first_at)"
-        " SELECT r.wg_id, %s, r.granted_seq, now() FROM hub.support_release r WHERE r.wg_id = %s"
-        " ON CONFLICT DO NOTHING RETURNING first_at, (SELECT org_id FROM hub.support_release WHERE wg_id = %s)",
-        (user, wg, wg),
-    ).fetchone()
-    if row is None:
+        " SELECT r.wg_id, %s, r.granted_seq, now() FROM hub.support_release r WHERE r.wg_id = ANY(%s::uuid[])"
+        " ORDER BY r.wg_id ON CONFLICT DO NOTHING RETURNING wg_id, first_at",
+        (user, [str(wg) for wg in wgs]),
+    ).fetchall()
+    if not rows:
         return
     from agent_hub.support import notify  # noqa: PLC0415 - rights -> notify -> rules would import in a cycle
 
-    notify.first_access(connection, UUID(str(row[1])), UUID(str(wg)), UUID(str(user)), cast(datetime, row[0]))
+    notify.first_access(connection, [wg for wg, _at in rows], UUID(str(user)), cast(datetime, rows[0][1]))
 
 
 def released(connection: Connection, org: UUID | str) -> list[tuple[str, str]]:

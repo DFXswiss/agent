@@ -26,6 +26,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
+import psycopg
 from pydantic import Field, StrictBool, StrictInt
 
 from agent_hub.auth.fields import B64u32, Empty, Strict, b64u_text, decode
@@ -233,15 +234,12 @@ MAY_NOT_RUN = "mo.task_id NOT IN (SELECT l.task_id FROM live l WHERE NOT l.close
 """SQL over a record `mo`: its monitor may not run (not `store.ACTIVE`), so it is `off`."""
 STATE = "coalesce(mo.state, 'running')"
 """The state of a monitor of `READABLE_ON` that may run (`agent_hub.sessions.rows.MONITOR_STATE`)."""
-CANDIDATES_SQL = (
-    "SELECT wg_id FROM hub.wg_access WHERE user_id = %(user)s AND revoked_seq IS NULL"
-    " UNION SELECT r.wg_id FROM hub.support_release r"
-    " WHERE EXISTS (SELECT 1 FROM hub.support_person p WHERE p.user_id = %(user)s AND p.active)"
-    " AND (EXISTS (SELECT 1 FROM hub.monitor mo WHERE mo.wg_id = r.wg_id)"
-    f" OR r.wg_id IN (SELECT t.wg_id FROM {SWITCHED_ON}))"
+HOLDS_SQL = (
+    "EXISTS (SELECT 1 FROM hub.monitor mo WHERE mo.wg_id = r.wg_id)"
+    f" OR r.wg_id IN (SELECT t.wg_id FROM {SWITCHED_ON})"
 )
-"""The workgroups the user may read: those of the user's own access and, for an active support person, the released
-ones that hold a monitor (a release without one is not asked, so no first access is recorded for it)."""
+"""The released workgroup `r` holds a monitor (`rights.readable_holding`: a release without one is not read, so no first
+access is recorded for it)."""
 COUNTS_SQL = (
     f"{ON_SQL} SELECT c.state, least(count(*), %(bound)s) FROM (SELECT {STATE} AS state FROM {READABLE_ON}"
     " AND NOT live.closed) AS c GROUP BY c.state"
@@ -310,14 +308,13 @@ def listed(connection: Any, user: UUID, now: datetime, window: paging.Window, st
     under the same filter, the number per state without it (`by_state`, the state of the task row's `monitor_state`),
     the total and each state counted up to `TOTAL_MAX` + 1, and `truncated` when more follow - all from the database at
     request time, with one readability rule for the items and the figures (`task:read` on the task's workgroup,
-    `rights.readable_wgs`). A task with the mode on and no record yet is listed with the defaults (`read`,
-    `store.virtual`). The number of statements does not grow with the list; for a user without support releases it is
-    fixed, for a support person `rights.readable_wgs` asks for each released workgroup that holds a monitor. The caller
+    `rights.readable_holding`). A task with the mode on and no record yet is listed with the defaults (`read`,
+    `store.virtual`). The number of statements grows neither with the list nor with the workgroups the user reads,
+    their own or released ones; two more record the first accesses of a support person together. The caller
     reads it in one `REPEATABLE READ` transaction, so the figures and the items come from one snapshot. It runs without
     JIT: compiling costs more than these reads take (`agent_hub.monitoring.capacity._no_jit`)."""
     connection.execute("SET LOCAL jit = off")
-    found = connection.execute(CANDIDATES_SQL, {"user": user}).fetchall()
-    values: dict[str, Any] = {"wgs": list(rights.readable_wgs(connection, user, [wg for (wg,) in found]))}
+    values: dict[str, Any] = {"wgs": rights.readable_holding(connection, user, HOLDS_SQL)}
     by_state = dict.fromkeys(STATES, 0)
     for name, count in connection.execute(COUNTS_SQL, {**values, "bound": TOTAL_MAX + 1}).fetchall():
         by_state[name] += count
@@ -358,7 +355,14 @@ async def list_monitors(
             connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             return listed(connection, user, now, window, state)
 
-    return await asyncio.to_thread(run)
+    def settled() -> dict[str, Any]:
+        try:
+            return run()
+        except psycopg.errors.SerializationFailure:
+            # another call recorded the first access of the same support person meanwhile: a new snapshot sees it
+            return run()
+
+    return await asyncio.to_thread(settled)
 
 
 def _device_task(connection: Any, context: HubContext, device: UUID, task_id: UUID) -> TaskRow:
