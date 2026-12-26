@@ -160,6 +160,7 @@ SPA_ROUTES = (
     "/o/{org}/settings/task-handling",
     # the setting of the open pull request overview (ADR-1516)
     "/o/{org}/settings/pull-overview",
+    "/o/{org}/settings/merge-rules",
     # the pages of milestones (ADR-1049 section 9); the web client hides them while the feature is off
     "/o/{org}/milestones",
     "/o/{org}/milestones/all",

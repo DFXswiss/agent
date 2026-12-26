@@ -137,7 +137,16 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import check_details, declared, holds, release_hold, review_columns, selfmerge, visual_carry
+from agent_hub.automerge import (
+    check_details,
+    declared,
+    holds,
+    mergerules,
+    release_hold,
+    review_columns,
+    selfmerge,
+    visual_carry,
+)
 from agent_hub.automerge.conditions import Conditions, Facts
 from agent_hub.automerge.rules import checks, guard_config, methods, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
@@ -1163,10 +1172,11 @@ builds them anyway, and the changes keep every build. One that cannot be merged 
 `REBUILD_UNMERGEABLE_S`: two minutes before."""
 _RENEWABLE = (
     "(p.review1_on_head AND p.review1_result = 'no_defect' AND ((p.review2_on_head AND p.review2_result = 'no_defect')"
-    " OR (lower(r.full_name) || ' ' || p.base) = ANY(%(review2_after)s::text[])) AND f.built_at < %(renew)s)"
+    " OR (%(self_merge)s AND " + mergerules.NAMED + ")) AND f.built_at < %(renew)s)"
 )
 """A pull request whose reviews of its current head are clean and whose facts expire soon or did (`RENEW_S`): both, or
-Review 1 alone where Review 2 follows the merge (`selfmerge.REVIEW2_AFTER`, `_params`). Whatever its checks say and
+Review 1 alone where the setting of the repository and the base names it (`mergerules.NAMED`, whoever's pull request
+it is; `_params`: only while the hub merges by itself). Whatever its checks say and
 whether it changed since, so its decision always names what holds it."""
 _RENEWAL_RANK = _RANK.replace(f" WHEN {_CHANGED} THEN 3", f" WHEN {_RENEWABLE} THEN 2.5 WHEN {_CHANGED} THEN 3", 1)
 """`_RANK` with the renewals (`_RENEWABLE`) right before the mere changes (rank 3), for a build on a renewal's turn
@@ -1277,10 +1287,10 @@ class Due:
 
 
 def _params(now: datetime) -> dict[str, Any]:
-    """The times of `_STALE`, `_FAILED`, `_RETRYING` and `_RENEWABLE`, and the repositories and bases whose Review 2
-    follows the merge (`selfmerge.review2_after`), none while its switch is off."""
+    """The times of `_STALE`, `_FAILED`, `_RETRYING` and `_RENEWABLE`, and whether the hub merges by itself, without
+    which no Review 2 follows a merge (`selfmerge.on`)."""
     return {
-        "review2_after": [f"{repo} {base}" for repo, base in sorted(selfmerge.REVIEW2_AFTER)] if selfmerge.on() else [],
+        "self_merge": selfmerge.on(),
         "stale": now - timedelta(seconds=REBUILD_S),
         "stale_unmergeable": now - timedelta(seconds=REBUILD_UNMERGEABLE_S),
         "retry": now - timedelta(seconds=FAILED_RETRY_S),
@@ -1889,9 +1899,10 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     newer than it (`review_columns.released`), and the facts key follows them."""
     facts = dict(found.facts)
     alone = (REVIEW2_MODEL_READ, READY_HOLD, LIGHT_UNREAD, release_hold.KEY, check_details.KEY)
-    for name in (*alone, checks.LIFECYCLE_OPEN, checks.IGNORED, GITHUB_MERGE, holds.AFTER_PULLS):
+    for name in (*alone, checks.LIFECYCLE_OPEN, checks.IGNORED, GITHUB_MERGE, holds.AFTER_PULLS, mergerules.KEY):
         # the Ready rule's, the light start's, the release executor's, the tree's or the release page's alone: never
-        # part of auto-merge's key or decision; of the named earlier pull requests only `earlier_open` is
+        # part of auto-merge's key or decision; of the named earlier pull requests only `earlier_open` is, and the
+        # setting of the merge is a condition, no fact (`selfmerge.review2_after`)
         facts.pop(name, None)
     if records:
         reviewed = review_columns.words(found.reviews) if found.reviews is not None else ("missing", "missing")

@@ -87,8 +87,9 @@ reasons of its review evaluation of the comments (`_without_reviews`); the rest 
 local CI report to Review 1 takes the time of the clean, counting Review 1 record of the head instead of the first
 defect-free Review 1 comment's (`Reviews.review1_at`, the guard's `review_at`): without such a record no report counts
 (`a38_guard.REVIEW1_UNRECORDED`, fail closed). While the hub answers that the comments decide, everything is read as
-above. Where Review 2 follows the hub's merge (`review_records.follows`, named by the hub only while its switch
-`hub_self_merge` is on; ADR-1153, amendment of 2026-12-24), the records' rule judges the Review 1 record alone: a
+above. Where Review 2 follows the hub's merge (`review_records.follows` for every pull request of the repository and
+base, `Reviews.follows` for the read one; named by the hub from its setting only while its switch `hub_self_merge` is
+on; ADR-1153, amendments of 2026-12-24 and 2026-12-26), the records' rule judges the Review 1 record alone: a
 missing or unclean Review 2 holds no merge there.
 """
 
@@ -153,7 +154,7 @@ ReviewFacts = Callable[[str, str, int], Awaitable[review_records.Reviews]]
 def record_reasons(found: review_records.Reviews, *, after: bool = False) -> tuple[str, ...]:
     """The reasons of the review rule while the review records decide (module docstring, "Review records"); a missing
     Review 2 is `SECOND_REVIEW_MISSING`, which the owner's waiver lifts. With `after` Review 2 follows the hub's merge
-    of the pull request (`review_records.follows`) and holds nothing: only Review 1 is judged."""
+    of the pull request (`review_records.follows`, `Reviews.follows`) and holds nothing: only Review 1 is judged."""
     if found.unread is not None:
         return (f"{RECORDS_UNREAD}: {found.unread}",)
     reasons = [] if found.clean(1) else [RECORD1_MISSING]
@@ -495,7 +496,7 @@ async def _review_facts(
     repo, number, head_sha = pull
     found = review_records.COMMENTS if reviews is None else await reviews(repo, head_sha, number)
     if found.records:
-        reasons, waiver = await _record_review(client, rule, pull, found, after=after)
+        reasons, waiver = await _record_review(client, rule, pull, found, after=after or found.follows)
         return reasons, waiver, found.review1_at()
     api = GateApi(client, asyncio.get_running_loop())
     try:

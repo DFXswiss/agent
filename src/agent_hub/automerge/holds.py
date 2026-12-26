@@ -28,6 +28,7 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any, LiteralString
 
+from agent_hub.automerge import mergerules
 from agent_hub.automerge.rules import text
 
 LABEL = "waits-for:"
@@ -105,11 +106,13 @@ _EARLIER: LiteralString = (
     " AND e.number = n::integer WHERE e.state = 'open')"
 )
 FACTS: LiteralString = (
-    "f.facts || jsonb_build_object('waits_for', " + _WAITS + ", 'earlier_open', " + _EARLIER + ") AS facts"
+    "f.facts || jsonb_build_object('waits_for', " + _WAITS + ", 'earlier_open', " + _EARLIER + ","
+    " 'review2_after', " + mergerules.FACT + ") AS facts"
 )
-"""The kept facts of a pull request (`p` its row of `hub.core_pull`, `f` its kept facts) with the two holds as they are
-now, for every statement that decides Ready or a merge; null without kept facts. The labels are a column of the row the
-statement reads anyway, each number one probe of the unique key `(repo_id, number)`, at most `NUMBERS_MAX`."""
+"""The kept facts of a pull request (`p` its row of `hub.core_pull`, `f` its kept facts) with the two holds and the
+setting of the merge (`mergerules.KEY`, no hold) as they are now, for every statement that decides Ready or a merge;
+null without kept facts. The labels are a column of the row the statement reads anyway, each number one probe of the
+unique key `(repo_id, number)`, at most `NUMBERS_MAX`, and the setting two probes of primary keys."""
 OUTSIDE: LiteralString = (
     "(CASE WHEN jsonb_typeof(p.facts -> 'after_pulls') = 'array' THEN EXISTS (SELECT 1 FROM"
     " jsonb_array_elements_text(p.facts -> 'after_pulls') n JOIN hub.pull_record_pull e ON e.org_id = p.org_id"

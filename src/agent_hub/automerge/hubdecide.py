@@ -57,7 +57,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AuditHeld, try_audit_lock
-from agent_hub.automerge import hubfacts, metrics, selfmerge, store
+from agent_hub.automerge import admins, hubfacts, metrics, selfmerge, store
 from agent_hub.merging import policy as merging_policy
 
 LOG = logging.getLogger("agent_hub.automerge")
@@ -110,15 +110,24 @@ _FINISHED_DRAFTS = _FINISHED_PULLS.replace("NOT p.draft", "p.draft", 1).replace(
 )
 """The same for the drafts nobody works on (`selfmerge.WORKED_ON`), read only while the switch `hub_self_merge` is on,
 through the partial index `core_pull_finished_draft`."""
-_REVIEWED_ONCE = _FINISHED_PULLS.replace("NOT p.draft AND ", "", 1).replace(
-    hubfacts.FINISHED,
-    "p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure' AND (lower(r.full_name), p.base) IN ("
-    + ", ".join(f"('{repo}', '{base}')" for repo, base in sorted(selfmerge.REVIEW2_AFTER))
-    + ")",
-    1,
+_REVIEWED_ONCE = (
+    "SELECT p.repo_id, p.number, p.built_at FROM ("
+    "SELECT p.org_id, p.repo_id, p.number, f.built_at, mr.pulls FROM hub.core_pull p"
+    " JOIN hub.core_repo r ON r.id = p.repo_id"
+    " JOIN hub.core_merge_rule mr ON mr.org_id = r.org_id AND mr.repo = lower(r.full_name) AND mr.base = p.base"
+    " JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
+    " WHERE p.state = 'open' AND p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure'"
+    " AND mr.merge_after = 'review1' AND r.unlisted_at IS NULL AND r.coordinated"
+    " AND f.head_sha = p.head_sha AND f.failure IS NULL AND f.built_at >= %(fresh)s"
+    " AND (p.changed_at IS NULL OR p.changed_at <= f.source_read_at){pulls}"
+    " ORDER BY f.built_at DESC, p.repo_id, p.number OFFSET 0) p"
+    f" WHERE p.pulls = 'all' OR {admins.CORE}"
+    " ORDER BY p.built_at DESC, p.repo_id, p.number LIMIT %(limit)s"
 )
-"""The same for the pull requests, drafts or not, whose Review 2 follows the merge (`selfmerge.REVIEW2_AFTER`): a clean
-Review 1 is enough. Read only while the switch `hub_self_merge` is on, through the partial index
+"""The same for the pull requests, drafts or not, whose Review 2 follows the merge by the setting of their repository
+and base (`agent_hub.automerge.mergerules`): a clean Review 1 is enough. Whose pull request it is (a rule for `admins`)
+is asked from the newest build on until the limit is full (`OFFSET 0` keeps that question out of the inner read), so a
+member's takes no place of an admin's. Read only while the switch `hub_self_merge` is on, through the partial index
 `core_pull_review1_clean`."""
 _LINKS_OF = (
     "SELECT i.wg_id, i.epoch, i.tag, max(d.built) AS built"
@@ -166,7 +175,7 @@ def finished_of(built: hubfacts.Built, *, records: bool = False) -> bool:
     checks every condition again, the reviews only while a review record of the head carries them
     (`review_columns.COLUMNS` through `hubfacts.kept_many`). While the switch `hub_self_merge` is on a draft is
     selected as well (`_FINISHED_DRAFTS`). Without `records` a pull request whose Review 2 follows the merge
-    (`selfmerge.REVIEW2_AFTER`) is not decided right after its build on a clean Review 1 alone: the next sweep takes it
+    (`mergerules`) is not decided right after its build on a clean Review 1 alone: the next sweep takes it
     (`_REVIEWED_ONCE`, within `SWEEP_SECONDS`)."""
     facts = built.facts
     draft = facts.get("draft")

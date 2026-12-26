@@ -4,9 +4,10 @@ The job `evaluation.decide` keeps one decision per open pull request (`hub.core_
 replaced stays in `hub.row_history` (E-66). This module puts the versions of the last days together again and asks of
 each one whether the hub merging every finished pull request into the default branch by itself would have merged that
 head: the decision is of exactly the pull request's head, and no rule fails but the ones that rule lifts (`LIFTED`: a
-finished draft leaves draft by itself; where Review 2 follows the merge, `selfmerge.REVIEW2_AFTER`, a missing Review 2
-and its merge blockers hold nothing, whatever the switch says now). A head whose decision only waited for a
-person's order (`person`) has no failing rule, so its class of ADR-1276 holds nothing back here.
+finished draft leaves draft by itself; where Review 2 follows the merge by the setting as it is now,
+`agent_hub.automerge.mergerules`, a missing Review 2 and its merge blockers hold nothing, whatever the switch says). A
+head whose decision only waited for a person's order (`person`) has no failing rule, so its class of ADR-1276 holds
+nothing back here.
 
 It compares each such head with what happened and with the review records of that head:
 
@@ -35,7 +36,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from agent_hub.automerge import selfmerge
+from agent_hub.automerge import mergerules
 from agent_hub.crypto.encoding import format_time
 
 LIFTED = frozenset({"draft"})
@@ -53,7 +54,7 @@ HISTORY = (
 """The replaced versions after a position, the oldest first (`row_history_table`)."""
 DECISIONS = (
     "SELECT d.repo_id, d.number, r.full_name, d.head_sha, d.assessed_sha, d.verdict, d.blockers,"
-    " p.state, p.head_sha, p.merged_at, p.base"
+    " p.state, p.head_sha, p.merged_at, " + mergerules.FACT + " IS NOT NULL"
     " FROM hub.core_pull_decision d JOIN hub.core_repo r ON r.id = d.repo_id"
     " JOIN hub.core_pull p ON p.repo_id = d.repo_id AND p.number = d.number"
     " WHERE (d.repo_id, d.number) > (%(repo)s, %(number)s) AND p.base = r.default_branch"
@@ -61,8 +62,8 @@ DECISIONS = (
     " AND (p.state = 'open' OR COALESCE(p.merged_at, p.closed_at) >= %(since)s)"
     " ORDER BY d.repo_id, d.number LIMIT %(limit)s"
 )
-"""The newest decision and the state of the pull requests into the default branch that are open or ended in the period,
-after a key (the primary key of `hub.core_pull_decision`)."""
+"""The newest decision, the state and whether Review 2 follows the merge (`mergerules.FACT`) of the pull requests into
+the default branch that are open or ended in the period, after a key (the primary key of `hub.core_pull_decision`)."""
 RECORDS = (
     "SELECT repo_id, number, head_sha, run, blockers FROM hub.pull_record WHERE kind = 'review'"
     " AND (repo_id, number, head_sha) IN"
@@ -99,12 +100,8 @@ class Pull:
     state: str
     head: str
     merged_at: datetime | None
-    base: str
-
-    @property
-    def review2_after(self) -> bool:
-        """Review 2 follows the merge of this pull request once the switch is on."""
-        return (self.repo.lower(), self.base) in selfmerge.REVIEW2_AFTER
+    review2_after: bool
+    """Review 2 follows the merge of this pull request by the setting once the switch is on."""
 
     @property
     def lifted(self) -> frozenset[str]:
@@ -209,7 +206,7 @@ def _pulls(connection: Any, since: datetime, page: int) -> Iterator[Pull]:
         rows = connection.execute(DECISIONS, params).fetchall()
         for row in rows:
             newest = {"head_sha": row[3], "assessed_sha": row[4], "verdict": row[5], "blockers": row[6]}
-            yield Pull((row[0], int(row[1])), str(row[2]), newest, str(row[7]), str(row[8]), row[9], str(row[10]))
+            yield Pull((row[0], int(row[1])), str(row[2]), newest, str(row[7]), str(row[8]), row[9], bool(row[10]))
         if len(rows) < page:
             return
         repo, number = rows[-1][0], int(rows[-1][1])
