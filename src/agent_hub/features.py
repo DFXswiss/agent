@@ -286,9 +286,9 @@ once every device that holds an organization's credential key announces `model.p
 (`agent_hub.device.features.PROGRAM_RECORDS`): an older runner opens the primary record alone. Wherever it
 is on, an organization can reach 422 records. At that volume its key is rotated in parts, the hub checks the signatures
 before its first request, and the list checks none in its request (`agent_hub.subscriptions.checks`): ADR-1882, "Built:
-a limit per program" points 5 to 7. It is on in staging and production since #2800, before point 7, whose condition the
-owner lifted for that activation (the same section). Where it was never on, an organization holds at most 222 records,
-so that volume cannot occur. No route is behind it."""
+a limit per program" points 5 to 7. The owner lifted the condition of point 7 for the activation of #2800 (the same
+section); `features.json` holds the current values. Where it was never on, an organization holds at most 222 records, so
+that volume cannot occur. No route is behind it."""
 FLEET_DEVICE_HARDWARE = "fleet_device_hardware"
 """The real hardware of every device in the table of the platform overview (contracts/changes/FLEET-HARDWARE.md): the
 column RAM with the physical RAM of the host and the RAM in use measured there, the column disk with the used share and
