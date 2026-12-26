@@ -927,6 +927,19 @@ def test_the_reason_of_a_title_reaches_the_rows_of_summary_and_history(monkeypat
     titles = subsummary.program_titles(object(), answer, {POOL: outside})  # type: ignore[arg-type]
     assert titles == {POOL: outside, program: subaddresses.program_title(None, program)}
     assert titles[program]["address_missing"] == "unloaded"
+    # Review 2 of #2748: the reason of a stored address reaches the row and, where only a line names it, the line
+    monkeypatch.setattr(
+        subaddresses, "own_program", lambda _account: (program, "kept@example.com", subaddresses.TOKEN_UNREADABLE)
+    )
+    titles = subsummary.program_titles(object(), answer, None)  # type: ignore[arg-type]
+    by_id = subsummary._titled({}, titles)
+    item = {"key": program, "source": "program", "verdict": "verified"}
+    row = {"name": "kept@example.com", "title": "kept@example.com", "address_fallback": "token_unreadable"}
+    assert subsummary._named_fields(item, by_id) == row
+    line = "kept@example.com [address_fallback: token_unreadable]"
+    assert subsummary._asking_line({"count": 1, "subscriptions": [row]}) == f"Action needed: 1 ({line})"
+    held = {"reason": "blocked", "count": 1, "subscriptions": [row]}
+    assert subsummary._held_text(held) == f"1 refused by the provider (a new login: {line})"
 
 
 def test_the_second_programs_own_login_is_named_by_the_address_of_its_opened_record() -> None:

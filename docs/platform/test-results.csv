@@ -31,11 +31,11 @@ hub/audit,2026-12-26T17:29:46Z,231.523,4,pass,
 
 hub/auth,2026-12-26T10:15:06Z,128.827,2,pass,
 
-hub/autofix,2026-12-25T01:25:15Z,109.350,4,pass,
+hub/autofix,2026-12-26T17:39:46Z,204.916,4,fail,2027-01-10T00:00:00Z
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass,
 
-hub/automerge,2026-12-26T18:36:49Z,332.201,2,fail,2027-01-05T00:00:00Z
+hub/automerge,2026-12-26T18:39:02Z,348.534,4,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
@@ -307,7 +307,7 @@ runner/github,2026-12-26T14:07:25Z,314.435,4,pass,
 
 runner/github: a38 and approvals,2026-12-25T00:05:19Z,52.843,4,pass,
 
-runner/github: app and connection,2026-12-26T16:00:08Z,241.299,2,fail,2027-01-09T00:00:00Z
+runner/github: app and connection,2026-12-26T19:17:34Z,199.045,2,pass,
 
 runner/github: commits and checkouts,2026-12-26T10:29:57Z,161.411,4,pass,
 
@@ -397,7 +397,7 @@ tool/sessions,2026-12-25T04:36:35Z,156.246,4,pass,
 
 tool/setup,2026-12-25T00:03:43Z,156.046,4,pass,
 
-tool/subscriptions,2026-12-26T18:44:39Z,332.497,4,pass,
+tool/subscriptions,2026-12-26T18:49:53Z,343.280,2,pass,
 
 tool/tasks,2026-12-25T04:38:13Z,122.001,4,pass,
 
