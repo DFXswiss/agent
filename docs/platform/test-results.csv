@@ -277,7 +277,7 @@ realhub/work logs and workflows,2026-12-25T05:34:26Z,51.796,4,pass,
 
 repository/attacks,2026-12-24T13:34:27Z,22.574,4,pass,
 
-repository/basics,2026-12-26T10:25:18Z,67.779,4,pass,
+repository/basics,2026-12-26T11:06:41Z,72.896,4,pass,
 
 repository/ci rules,2026-12-25T12:15:27Z,257.309,4,pass,
 
@@ -363,11 +363,11 @@ runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
 runner/vm: pool and placement,2026-12-24T13:45:26Z,97.112,4,pass,
 
-runner/workvm,2026-12-26T10:39:30Z,245.489,4,pass,
+runner/workvm,2026-12-26T11:07:32Z,322.363,4,pass,
 
 runner/workvm: browser,2026-12-24T14:46:20Z,36.014,4,pass,
 
-runner/workvm: manager and remote shell,2026-12-26T10:41:40Z,167.131,4,pass,
+runner/workvm: manager and remote shell,2026-12-26T11:10:21Z,177.137,4,pass,
 
 "runner/workvm: slots, sizing and start",2026-12-24T13:53:44Z,113.655,4,pass,
 
