@@ -5,9 +5,12 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import pytest
+
 from agent_runner.inbox import pull
 from agent_runner.inbox.pull import Inbox
 from agent_runner.reconcile import connect, hints, tasks
+from agent_runner.reconcile import engine as engine_module
 from agent_runner.reconcile.engine import PERIOD_S, Engine, Run, describe, engine_for
 from agent_runner.reconcile.reconcile import STEPS
 from agent_runner.registry import ReconcileStep
@@ -96,6 +99,145 @@ def test_runs_never_overlap(rig: Rig) -> None:
             await asyncio.gather(engine.run_once(), engine.run_once(), engine.run_once())
             assert max(peak) == 1
             assert engine.runs == 3
+
+    asyncio.run(body())
+
+
+def test_the_start_part_holds_every_step_a_start_builds_on_and_no_step_that_waits_for_a_vm(rig: Rig) -> None:
+    """ADR-2928: the state, the logs, the keys and what a session starts with come before the sessions; the steps that
+    hand over prompts, work for the hub, transfer or delete come after them in the rest of the run."""
+
+    async def body() -> None:
+        async with rig.env() as env:
+            engine = engine_for(env.context)
+            assert engine is not None
+            starts = [step.name for step in engine.starts]
+            assert starts[0] == "revoked"
+            assert starts[-2:] == ["sessions", "subagents"]
+            assert {"state", "logs", "wraps", "assignments", "task_modes", "agent_profiles", "dfx_keys"} < set(starts)
+            later = {step.name for step in engine.later}
+            assert {"workvm", "mac", "prompts", "central_operations", "model", "catchup", "task_wipe"} < later
+            assert len(engine.starts) + len(engine.later) == len(engine.steps)
+
+    asyncio.run(body())
+
+
+class Split:
+    """An engine whose rest waits for `gate`: `seen` holds the runs whose start part ran, `rests` those of the rest."""
+
+    def __init__(self, env: Env) -> None:
+        self.gate = asyncio.Event()
+        self.seen: list[Run] = []
+        self.rests: list[Run] = []
+        self.engine = Engine(
+            env.context, [ReconcileStep(50, "sessions", self.start), ReconcileStep(60, "prompts", self.rest)]
+        )
+        env.context.reconcile_engine = self.engine
+
+    async def start(self, run: Run) -> None:
+        self.seen.append(run)
+
+    async def rest(self, run: Run) -> None:
+        self.rests.append(run)
+        await self.gate.wait()
+
+    async def until(self, starts: int, rests: int) -> None:
+        async def reached() -> None:
+            while (len(self.seen), len(self.rests)) != (starts, rests):
+                await asyncio.sleep(0)
+
+        await asyncio.wait_for(reached(), 5)
+
+
+def test_a_start_never_waits_for_the_rest_of_the_run_before_it(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """intern#800: while a run hands over prompts, transfers or asks a provider, a session placed now is picked up at
+    once; the rests follow one after the other, only the newest one is kept."""
+
+    async def body() -> None:
+        async with rig.env() as env:
+            monkeypatch.setattr(env.context.host, "sleep", lambda _seconds: asyncio.Event().wait())
+            split = Split(env)
+            loop = asyncio.ensure_future(split.engine.loop(env.context.stopping))
+            await split.until(1, 1)
+            for starts in (2, 3):
+                await hints.HANDLERS["session.start"](env.context, {"type": "session.start"})
+                await split.until(starts, 1)
+            split.engine.request()  # no start is announced: it waits for the rest
+            await asyncio.sleep(0.05)
+            assert (len(split.seen), split.engine.runs) == (3, 0)
+            split.gate.set()
+            await split.until(4, 3)
+            assert [run.number for run in split.rests] == [1, 3, 4]  # the rest of 2 was replaced by the one of 3
+            env.context.stopping.set()
+            await asyncio.wait_for(loop, 5)
+            assert split.engine.last is split.seen[-1]
+
+    asyncio.run(body())
+
+
+def test_a_long_rest_does_not_hold_the_period(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A lost hint costs a period, not the length of the running rest."""
+
+    async def body() -> None:
+        async with rig.env() as env:
+            asked: list[float] = []
+            passed = asyncio.Event()
+
+            async def sleep(seconds: float) -> None:
+                asked.append(seconds)
+                await passed.wait()
+
+            monkeypatch.setattr(env.context.host, "sleep", sleep)
+            monkeypatch.setattr(engine_module, "REST_S", 0.01)
+            split = Split(env)
+            loop = asyncio.ensure_future(split.engine.loop(env.context.stopping))
+            await split.until(1, 1)
+            await asyncio.sleep(0.1)
+            assert (asked, len(split.seen)) == ([PERIOD_S], 1)
+            passed.set()
+            while len(split.seen) < 2:
+                await asyncio.sleep(0)
+            loop.cancel()  # the daemon ends hard: the rest goes with the loop
+            await asyncio.gather(loop, return_exceptions=True)
+            assert split.engine.runs == 0
+            assert not split.engine.lock.locked()
+
+    asyncio.run(body())
+
+
+def test_the_daemon_waits_for_a_rest_when_it_stops(rig: Rig) -> None:
+    async def body() -> None:
+        async with rig.env() as env:
+            split = Split(env)
+            loop = asyncio.ensure_future(split.engine.loop(env.context.stopping))
+            await split.until(1, 1)
+            env.context.stopping.set()
+            await asyncio.sleep(0.05)
+            assert not loop.done()
+            split.gate.set()
+            await asyncio.wait_for(loop, 5)
+            assert split.engine.runs == 1
+
+    asyncio.run(body())
+
+
+def test_the_rest_of_an_older_run_is_left_out_and_exclusive_keeps_every_part_out(rig: Rig) -> None:
+    async def body() -> None:
+        async with rig.env() as env:
+            split = Split(env)
+            split.gate.set()
+            older, newer = await split.engine.begin(), await split.engine.begin()
+            assert older is not None
+            assert newer is not None
+            await split.engine.finish(newer)
+            await split.engine.finish(older)
+            assert (split.rests, split.engine.runs, split.engine.last) == ([newer], 1, newer)
+            async with split.engine.exclusive():
+                run = asyncio.ensure_future(split.engine.run_once())
+                await asyncio.sleep(0.05)
+                assert len(split.seen) == 2
+            await run
+            assert (len(split.seen), split.engine.runs) == (3, 2)
 
     asyncio.run(body())
 
@@ -190,6 +332,8 @@ def test_hints_and_connect_hook_drive_the_engine(rig: Rig) -> None:
                 engine.trigger.clear()
                 await hints.HANDLERS[kind](env.context, {"type": kind})
                 assert engine.trigger.is_set()
+                assert engine.start.is_set() is (kind in ("reconcile", "session.start"))
+                engine.start.clear()
             engine.trigger.clear()
             await hints.HANDLERS["decertified"](env.context, {"type": "decertified"})
             assert engine.trigger.is_set()
