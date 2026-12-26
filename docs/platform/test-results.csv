@@ -59,7 +59,7 @@ hub/boards: room and unseen,2026-12-25T00:45:21Z,106.364,4,pass,
 
 hub/calls,2026-12-25T09:15:04Z,58.436,2,pass,
 
-hub/capacity,2026-12-26T18:17:02Z,547.745,4,pass,
+hub/capacity,2026-12-26T20:32:39Z,129.006,4,pass,
 
 hub/capacity: rebalance and run placement,2026-12-26T16:54:22Z,257.827,4,pass,
 
@@ -193,7 +193,7 @@ hub/records,2026-12-26T18:14:37Z,86.393,2,pass,
 
 hub/requests,2026-12-25T08:04:42Z,84.630,2,pass,
 
-hub/scheduler,2026-12-26T18:35:47Z,292.608,2,pass,
+hub/scheduler,2026-12-26T20:29:45Z,194.181,4,pass,
 
 hub/scheduler: occupancy,2026-12-25T03:45:44Z,77.904,4,pass,
 
@@ -207,7 +207,7 @@ hub/sessions: routing,2026-12-24T13:34:17Z,376.495,4,pass,
 
 hub/sprints,2026-12-26T11:59:55Z,128.254,4,pass,
 
-hub/storage,2026-12-26T18:11:06Z,137.811,4,fail,2027-01-10T00:00:00Z
+hub/storage,2026-12-26T20:33:55Z,113.610,4,pass,
 
 hub/stream,2026-12-26T18:12:29Z,165.177,4,fail,2027-01-10T00:00:00Z
 
@@ -325,7 +325,7 @@ runner/install and metrics,2026-12-26T19:25:49Z,86.587,2,pass,
 
 runner/login,2026-12-25T02:58:33Z,215.116,2,pass,
 
-runner/logs and mail,2026-12-26T13:49:12Z,98.551,2,pass,
+runner/logs and mail,2026-12-26T18:21:38Z,124.218,1,pass,
 
 runner/mac,2026-12-26T10:43:59Z,22.206,2,pass,
 
@@ -441,7 +441,7 @@ web e2e devices/dashboard and home,2026-12-26T16:12:20Z,131.222,4,pass,
 
 web e2e devices/github and pulls,2026-12-26T19:18:36Z,67.605,4,pass,
 
-web e2e devices/models and subscriptions,2026-12-24T16:09:31Z,339.423,4,fail,2027-01-24T00:00:00Z
+web e2e devices/models and subscriptions,2026-12-26T19:37:02Z,456.059,4,fail,2027-01-24T00:00:00Z
 
 web e2e devices/orchestrator,2026-12-19T07:28:29Z,81.572,4,pass,2027-01-24T00:00:00Z
 

@@ -211,6 +211,7 @@ SPEC_RULES = {
     "agent-runner-task-wipe-failed": "0m",  # ADR-776: the runner retries at least hourly; the window is two hours
     "agent-runner-hub-unreachable": "0m",  # c92f3ca0: the runner counts the seconds itself
     "agent-hub-device-start-failing": "0m",  # E-78 point 6: the hub counts the window itself
+    "agent-hub-device-prompts-late": "2m",  # 2026-12-26: a delayed runner on a free machine
     "agent-hub-restarts-unclean": "0m",  # task 01a29f27: the hub counts the 24 hours of its starts itself
     "agent-hub-github-budget-low": "0m",  # ADR-1051: the hub's view across the executors
     # ADR-1914: every wait for a GitHub quota is a defect, one is enough (replaces agent-hub-github-budget-person-held)
@@ -622,6 +623,7 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-runner-github-identity-foreign",
         "agent-runner-task-wipe-failed",
         "agent-hub-device-start-failing",
+        "agent-hub-device-prompts-late",
         "agent-hub-restarts-unclean",
         "agent-hub-github-budget-low",
         "agent-hub-github-quota-wait",
