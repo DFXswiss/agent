@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from agent_hub.automerge import hubfacts, standing
-from agent_hub.pulls.github_app import GitHubAppError, KeptAnswers
+from agent_hub.pulls.github_app import GitHubAppError, KeptAnswers, RestAnswer
 from agent_hub.webhooks import deliveries, relay
 from tests.platform.hub.automerge import test_hubfacts_device_parity as parity
 from tests.platform.hub.automerge.test_hubfacts_requests import (
@@ -351,3 +351,44 @@ def test_what_is_kept_of_a_commit_and_of_an_odd_answer() -> None:
     assert hubfacts._bare(path, whole)["parents"] == []
     assert hubfacts._bare(path, []) == []
     assert hubfacts._bare(COMPARE, {"files": [1]}) == {"files": [None]}
+
+
+class Odd:
+    """An App client whose answers are out of form (`RestAnswer` with `data`), or GitHub's failure `error`."""
+
+    def __init__(self, data: Any, error: GitHubAppError | None = None) -> None:
+        self.data, self.error, self.asked = data, error, 0
+
+    async def rest(self, _path: str, _params: Any = None, *, keep: bool = True) -> RestAnswer:
+        self.asked += 1
+        if self.error is not None:
+            raise self.error
+        return RestAnswer(self.data)
+
+
+def test_an_empty_answer_and_a_failure_are_never_kept() -> None:
+    clock, stands, cache = Clock(), standing.Standing(), KeptAnswers()
+    empty: Any = Odd([])
+    for path in (f"/repos/{STORED}/commits/{HEAD}", f"/repos/{STORED}/check-runs/1/annotations"):
+        for _ in range(2):
+            assert get(reader(empty, clock, stands, cache), path) == []
+    assert empty.asked == 4
+    nothing: Any = Odd(None)
+    for _ in range(2):
+        assert get(reader(nothing, clock, stands), f"/repos/{STORED}") is None
+    assert nothing.asked == 2
+    failing: Any = Odd(None, GitHubAppError("unavailable", 502))
+    for _ in range(2):
+        with pytest.raises(GitHubAppError, match="unavailable"):
+            get(reader(failing, clock, stands, cache), CONFIG, "develop", tips=TIPS)
+    assert failing.asked == 2
+    assert not cache
+
+
+def test_without_a_cache_nothing_is_derived_or_kept() -> None:
+    app: Any = Odd({})
+    read = hubfacts.AppRead(app, Clock())
+    asyncio.run(read._moved_base(f"/repos/{STORED}", BASE, HEAD))
+    read._settle("one", CONFIG, (), {}, link="", now=parity.NOW)
+    assert app.asked == 0
+    assert hubfacts._bare(COMPARE, {"status": "ahead"}) == {"status": "ahead"}
