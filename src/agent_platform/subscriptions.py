@@ -2222,8 +2222,8 @@ def _register_mailbox(tree: Tree, group: Any) -> None:
     sub.add_argument("--dry-run", action="store_true", help="with --from-kas: only list what would change")
     sub.add_argument(
         "--org",
-        help="with --from-kas: the organization whose KAS login and subscriptions it takes (default: your only team "
-        "organization; only on a hub with org_kas and org_subscriptions on)",
+        help="with --from-kas: the organization whose KAS login and subscriptions it takes (default: the only team "
+        "organization you joined yourself; only on a hub with org_kas and org_subscriptions on)",
     )
     sub.add_argument("--device", help="the platform device of the check (default: an online one that can do it)")
     sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the check (0-600)")

@@ -684,7 +684,7 @@ Clear columns only; every text is a sealed event.
 | `GET …/pulls/{owner}/{name}/{number}/notes` | the notes of tasks, newest first, at most 50 per page, with their number up to 1000 (section "The notes of tasks") | the repository and the pull request by key, then two bounded reads of one index range |
 | `GET …/pulls/{owner}/{name}/{number}/todos` | the to-dos this pull request left, with their state, 50 per page | the repository's organization by key, then one index range |
 | `GET /v1/orgs/{org}/records/{record}/findings` | the record and its findings, at most 50 | one row by key, its repository and organization by key, then one index range |
-| `GET /v1/tasks/{task}/todos` | the to-dos of a task, 50 per page | the task's organization by key, then one index range |
+| `GET /v1/tasks/{task}/todos` | the to-dos of a task, at most `limit` (1 to 50, 50 without one) per page, and their number over all pages (`total`) | the task's organization by key, then one index range, and the highest position of the task by the same index |
 | `POST /v1/tasks/{task}/todos/{todo}/reopen` | a done or dropped to-do open again, and the task's count | the task, its count and the to-do, each by key |
 
 - The indexes of these ranges do not name the organization, so each read first compares the organization of the row that owns the range, read by key, and reads no range of another organization: that read answers nothing after one row by key.
