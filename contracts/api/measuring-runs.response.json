@@ -182,12 +182,39 @@
         "additionalProperties": false
       },
       "maxItems": 100
+    },
+    "setting": {
+      "description": "the task the VMs of the runs belong to and the percentage of every device's VM memory they leave free; null until an administrator set it, and until then no run starts",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "free_percent": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 90
+            }
+          },
+          "required": [
+            "task_id",
+            "free_percent"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
     "runs",
     "next_before",
-    "repositories"
+    "repositories",
+    "setting"
   ],
   "additionalProperties": false,
   "$defs": {
