@@ -39,9 +39,11 @@ tool's.
 - `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]`: the course of "net x% free" per category
   and provider (the chart of the page, ADR-091 section 3c) in the steps of the web (1, 5, 24 h in 5 min, 7 days in 30
   min, 30 days in 2 h, 90 days in 6 h; the window ends with the step that holds now), `null` for a step without a
-  measurement; with `--preview` also the next 7 days without further use and when each line is 50, 75 and 100 % free
-  (ADR-091 section 3d), with the subscriptions that do not recover without an action per reason (`held`, named as
-  `not_recovering` of `summary` names them; in `summary` each category's `not_recovering` and the end of its line).
+  measurement; `since`, `until` and `step` are those of the hub's course; with `note` while the hub still prepares the
+  course (SUB-COURSE-PREPARED, ADR-2721: a step may miss its value); with `--preview` also the next 7 days without
+  further use and when each line is 50, 75 and 100 % free (ADR-091 section 3d), with the subscriptions that do not
+  recover without an action per reason (`held`, named as `not_recovering` of `summary` names them;
+  in `summary` each category's `not_recovering` and the end of its line).
 - A subscription of another owner the user's sessions may use (ADR-703; the hub's source `shared`) counts in "DFX
   Workspace" as on the page: it is named by its address as `subscriptions list` names it (the address the hub returns
   with its row, opened with the organization's member key, `agent_platform.subaddresses`), else by why there is none
@@ -155,6 +157,8 @@ def read(account: Account, entries: list[dict[str, Any]], span: dict[str, str] |
     return answer
 
 
+UNPREPARED = "the hub still prepares this course: some of its values may be missing"
+"""`note` of `subscriptions history` while `history_page.prepared` is false (SUB-COURSE-PREPARED)."""
 RESTARTS = 3
 """How often the course may start again (`history_page.restarted`: the subscriptions changed between two pages) before
 the tool reports it instead of the course."""
@@ -171,7 +175,11 @@ def whole_course(account: Account, entries: list[dict[str, Any]], span: dict[str
         page = answer.get("history_page")
         if page is None:
             return answer  # an older hub: one answer holds the whole course
-        if not isinstance(page, dict) or not isinstance(page.get("restarted"), bool):
+        if (
+            not isinstance(page, dict)
+            or not isinstance(page.get("restarted"), bool)
+            or not isinstance(page.get("prepared", True), bool)
+        ):
             raise unverified("response_invalid")
         restarts += page["restarted"]
         if restarts > RESTARTS:
@@ -239,17 +247,27 @@ def _naming(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[st
 
 
 def naming_of(found: dict[str, Any]) -> dict[str, Any]:
-    """The naming of a title (`agent_platform.subaddresses`): `title` and `address_missing` when it names a reason, so
-    the reason reaches every row of the summary and of the history as a field of its own, never only inside a text."""
+    """The naming of a title (`agent_platform.subaddresses`): `title` and `address_missing` or `address_fallback` when
+    it names a reason, so the reason reaches every row of the summary and of the history as a field of its own, never
+    only inside a text."""
     naming = {"title": str(found["title"])}
-    if isinstance(found.get("address_missing"), str):
-        naming["address_missing"] = found["address_missing"]
+    for reason in ("address_missing", "address_fallback"):
+        if isinstance(found.get(reason), str):
+            naming[reason] = found[reason]
     return naming
+
+
+def _line_name(part: dict[str, Any]) -> str:
+    """The name of a subscription inside a line, with the reason of a stored address behind it: a line has no field for
+    it, and `subscriptions list` gives the lines alone."""
+    fallback = part.get("address_fallback")
+    return str(part["name"]) if fallback is None else f"{part['name']} [address_fallback: {fallback}]"
 
 
 def _named_fields(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """What a summary row says of its naming (11-agent-access.md, ADR-1892 section 6c): `title`, `address_missing` when
-    no address can be shown, and `name`, the same text as `title`, which earlier answers carried."""
+    no address can be shown, `address_fallback` when it is the stored one of an undecodable token, and `name`,
+    the same text as `title`, which earlier answers carried."""
     naming = naming_of(_naming(item, entries))
     return {"name": naming["title"], **naming}
 
@@ -416,7 +434,7 @@ def _owner_requests(
 def _asking_line(found: Json) -> str:
     """The line of the figure "Action needed": the hub's count and in brackets the names of the subscriptions behind
     it in the hub's order, e.g. "Action needed: 2 (seat-a, Team)"; "Action needed: 0" when none asks."""
-    names = ", ".join(part["name"] for part in found["subscriptions"])
+    names = ", ".join(_line_name(part) for part in found["subscriptions"])
     return f"{ASKING_TEXT}: {found['count']}" + (f" ({names})" if names else "")
 
 
@@ -425,7 +443,7 @@ def _held_text(item: dict[str, Any]) -> str:
     subscriptions behind it, e.g. "3 refused by the provider (a new login: Zeta, seat-b, shared-0000b0b0)"; a reason the
     tool does not know as the hub names it."""
     text, action = HELD_TEXTS.get(item["reason"], (item["reason"], None))
-    names = ", ".join(part["name"] for part in item.get("subscriptions", []))
+    names = ", ".join(_line_name(part) for part in item.get("subscriptions", []))
     details = [part for part in (action, names) if part]
     return f"{item['count']} {text}" + (f" ({': '.join(details)})" if details else "")
 
@@ -625,7 +643,10 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
     if not isinstance(course, dict):
         raise unverified("response_invalid")
     lines = [{**_line(line), "points": _points(course["x"], line["values"])} for line in course["lines"]]
-    result: dict[str, Any] = {"range": range_id, **span, "step": step, "fable": fable, "lines": lines}
+    held = {name: course[name] for name in ("since", "until", "step")}
+    result: dict[str, Any] = {"range": range_id, **held, "fable": fable, "lines": lines}
+    if not (answer.get("history_page") or {}).get("prepared", True):
+        result["note"] = UNPREPARED
     if ahead:
         items, by_id = {item["key"]: item for item in variant["subscriptions"]}, _titled(_named(entries), titles)
         # the 7 days of the milestones, whatever the range: the answer has no axis to centre, unlike the page's chart

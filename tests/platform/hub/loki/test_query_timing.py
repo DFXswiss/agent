@@ -11,7 +11,11 @@ inside it, and the hub's line of each request (`agent_hub.http.timing`) is print
 
 The figures before #2271 are taken by this file on the merge base's source with `AGENT_HUB_E87_BEFORE=1`: there a
 session of a task pinned to the second program is refused (`rights_denied`, the rule before 2026-12-23), so only the
-time is compared. CI never sets it."""
+time is compared. CI never sets it.
+
+A device that announced `loki.pending` waits for the store in no request (contracts/changes/LOKI-PENDING.md): with a
+store that works 0.4 s on each query, every request of it - the one that accepts the query and each one that asks for
+its answer - is within the same bound."""
 
 from __future__ import annotations
 
@@ -24,6 +28,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.device.features import LOKI_PENDING
 from agent_hub.http import timing
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
@@ -131,3 +136,30 @@ def test_a_log_query_answers_within_100_ms_at_production_volume(
     assert len(hub) == 2 * TRIES
     assert all(item[0] < BOUND * 1000 for item in hub), hub
     assert all(max(found) < BOUND for found in figures.values()), figures
+
+
+def test_no_request_of_an_accepted_query_waits_for_the_store(
+    logs: Logs, store: LogStore, estate: tuple[str, str], caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger=timing.LOGGER)
+    _task, session = estate
+    logs.announce(LOKI_PENDING)
+    store.seconds = 0.4
+    asked = 0
+    for _ in range(TRIES):
+        logs.ops.hub.clock.advance(APART)
+        operation = logs.accepted(session)
+        answer = {"outcome": "pending"}
+        while answer == {"outcome": "pending"}:
+            with contracts_after():
+                answer = logs.answer(operation, session)
+            asked += 1
+            time.sleep(0.05)
+        assert answer["outcome"] == "ok"
+    found = [
+        float(line.group(1)) for record in caplog.records if (line := HUB_LINE.search(record.getMessage())) is not None
+    ]
+    print(f"\nE-87 hub POST /v1/device/loki/query, accepted: {max(found):.1f} ms the slowest of {len(found)} requests")
+    assert len(store.requests) == TRIES
+    assert len(found) == asked > 2 * TRIES
+    assert max(found) < BOUND * 1000, found

@@ -77,10 +77,8 @@ UPDATE hub.device SET vm_class = 'M6',
   load_score = 30, load_measured_at = %(now)s,
   free_milli = (abs(hashtext(id::text)) %% 1000), free_binding = 'disk'
 """
-"""Every device of the estate: class M6, a stored free figure, and room for a new session VM beside the work VMs its
-placed sessions let expect. The estate's 20,000 resting sessions have no session VM (`vm_id` NULL), so each of them
-counts one expected work VM on its device (about 66 per device, `Reserved.sessions`): with the room of a real device
-every device would be full and no placement would be measured."""
+"""Every device of the estate: class M6, a stored free figure, and room for a new session VM, so every
+device is judged to the end."""
 _ENDED = "UPDATE hub.session SET state = 'stopped', ended_at = %s WHERE task_id = %s AND state <> 'stopped'"
 
 
@@ -150,13 +148,13 @@ def _measured(
     with hub.pool.connection() as connection:
         found = load.candidates(connection, desk.wg, now, online)
         assert len(found) >= DEVICES
-        assert all((item.free_milli is not None and item.work_disk_mib > 0) == on for item in found)
+        assert all((item.free_milli is not None) == on for item in found)
         ids = [item.device_id for item in found]
         figures["load.candidates"] = [
             run(lambda: load.candidates(connection, desk.wg, now, online)) for _ in range(TRIES)
         ]
         figures["diskroom.reservations"] = [
-            run(lambda: diskroom.reservations(connection, ids, now, sessions=on)) for _ in range(TRIES)
+            run(lambda: diskroom.reservations(connection, ids, now)) for _ in range(TRIES)
         ]
         connection.rollback()
     if waiting:

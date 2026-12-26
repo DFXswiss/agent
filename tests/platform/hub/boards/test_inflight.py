@@ -7,14 +7,21 @@ above it (`agent_hub.boards.rank.limit`); a spread re-ranks only moved tasks str
 that form. So a new task - committed or still in flight - stands after every task that stood before it when it took
 its value, and a move "to the end" (after the last task the mover sees) stands before a create that commits later.
 
-Each case holds an insert open in a transaction (the previous hub code's insert, ranked by the trigger), runs the move
-through the route, then commits the insert; the model test interleaves random moves with creates, some held open, and
-compares the final order with a model of the rule."""
+Each case holds an insert open in a transaction (the previous hub code's insert, ranked by the trigger) and starts the
+move through the route in a thread. The insert holds the global audit lock (the trigger `task_core_pull_titles`), which
+a move takes after the lock of the ranks and before its rows and its gap (`agent_hub.boards.ranks`, module docstring):
+the move is seen waiting for that lock, then the insert commits and the move reads its gap after it (`_beside`). The
+model test interleaves random moves with creates, some held open, and compares the final order with a model of the
+rule."""
 
 from __future__ import annotations
 
 import random
+import threading
+import time
+from collections.abc import Callable
 from contextlib import ExitStack
+from functools import partial
 from typing import Any
 
 import pytest
@@ -36,12 +43,51 @@ class Held:
     """An insert of a task, ranked by the trigger, in a transaction that is not committed yet."""
 
     def __init__(self, desk: Desk, stack: ExitStack, template: str) -> None:
+        self.stack = stack
         self.connection = stack.enter_context(desk.hub.pool.connection())
         self.transaction = stack.enter_context(self.connection.transaction())
         self.task = new_id()
         found = self.connection.execute(INSERT, (self.task, template)).fetchone()
         assert found is not None
         self.rank = str(found[0])
+
+    def commit(self) -> None:
+        """Commit the insert (its stack closed; closing it again changes nothing)."""
+        self.stack.close()
+
+
+def _waiting(desk: Desk) -> bool:
+    """Whether a session waits for an advisory lock (the move, for the audit lock the insert holds)."""
+    found = desk.rows(
+        "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'advisory'"
+    )
+    return int(found[0][0]) > 0
+
+
+def _beside(desk: Desk, held: Held, request: Callable[[], Any]) -> Any:
+    """`request` (a move through the route) in a thread while `held` is in flight: it is seen waiting for the global
+    audit lock the insert holds, then the insert commits and the move goes on; the move's answer. A move never runs
+    while a create holds its rank uncommitted - both take the audit lock - so it reads the committed create."""
+    out: dict[str, Any] = {}
+
+    def run() -> None:
+        try:
+            out["result"] = request()
+        except BaseException as error:
+            out["error"] = error
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not _waiting(desk):
+        assert time.monotonic() < deadline, "the move never waited for the audit lock of the insert"
+        time.sleep(0.02)
+    held.commit()
+    thread.join(30)
+    assert not thread.is_alive(), "the move did not end after the insert committed"
+    if "error" in out:
+        raise out["error"]
+    return out["result"]
 
 
 def _ordered(desk: Desk) -> list[str]:
@@ -56,7 +102,7 @@ def test_a_move_to_the_end_stands_before_a_create_in_flight(desk: Desk) -> None:
     first, last = capture(desk), capture(desk)
     with ExitStack() as stack:
         held = Held(desk, stack, last)
-        _ok(move(desk, first, after=last))
+        _ok(_beside(desk, held, lambda: move(desk, first, after=last)))
         assert rank_of(desk, first) < held.rank
     assert _ordered(desk) == [last, first, held.task]
 
@@ -67,7 +113,7 @@ def test_a_move_after_a_moved_last_task_stands_before_a_create_in_flight(desk: D
     _ok(move(desk, t1, after=x))
     with ExitStack() as stack:
         held = Held(desk, stack, t1)
-        _ok(move(desk, x, after=t1))
+        _ok(_beside(desk, held, lambda: move(desk, x, after=t1)))
         assert rank_of(desk, x) < held.rank
     assert _ordered(desk) == [t2, t1, x, held.task]
 
@@ -76,14 +122,14 @@ def test_a_move_of_many_to_the_end_stands_before_a_create_in_flight(desk: Desk) 
     one, two, three = capture(desk), capture(desk), capture(desk)
     with ExitStack() as stack:
         held = Held(desk, stack, three)
-        _ok(rank_many(desk, [one, two], after=three))
+        _ok(_beside(desk, held, lambda: rank_many(desk, [one, two], after=three)))
     assert _ordered(desk) == [three, one, two, held.task]
 
 
 def test_a_spread_of_the_tail_stays_before_a_create_in_flight(desk: Desk) -> None:
     """The second reproduction of the review: tasks packed at the end so that a move into their gap needs a spread; a
-    create in flight; the spread re-ranks only tasks below the next rank of a new task's form, so the create commits
-    after all of them."""
+    create in flight, which the move waits for; the spread re-ranks only tasks below the next rank of a new task's
+    form, so the create stands after all of them."""
     lower = capture(desk)
     base = capture(desk)
     packed = [capture(desk) for _ in range(6)]
@@ -96,7 +142,8 @@ def test_a_spread_of_the_tail_stays_before_a_create_in_flight(desk: Desk) -> Non
     fixed = {task: rank_of(desk, task) for task in (lower, base, upper)}
     with ExitStack() as stack:
         held = Held(desk, stack, base)
-        _ok(move(desk, mover, before=packed[1]))  # between two neighbours 40 characters long: a spread
+        # between two neighbours 40 characters long: a spread
+        _ok(_beside(desk, held, lambda: move(desk, mover, before=packed[1])))
         assert all(rank_of(desk, task) < held.rank for task in packed)
     assert len(rank_of(desk, mover)) <= rank.MAX
     assert _ordered(desk)[-1] == held.task
@@ -107,7 +154,7 @@ def test_a_spread_of_the_tail_stays_before_a_create_in_flight(desk: Desk) -> Non
 
 def test_a_spread_packed_against_the_next_head_shifts_down_below_a_create_in_flight(desk: Desk) -> None:
     """The tail packed right below the next head, which a create in flight holds: a move to the end finds no room
-    above, so the spread shifts the tail down; the create commits after every task. (The base's head is written ahead
+    above, so the spread shifts the tail down; the create stands after every task. (The base's head is written ahead
     of the clock, so the create takes the very next value.)"""
     base = capture(desk)
     packed = [capture(desk) for _ in range(6)]
@@ -121,7 +168,7 @@ def test_a_spread_packed_against_the_next_head_shifts_down_below_a_create_in_fli
     with ExitStack() as stack:
         held = Held(desk, stack, base)
         assert held.rank == rank.head(FUTURE + 1)
-        _ok(move(desk, mover, after=packed[-1]))
+        _ok(_beside(desk, held, lambda: move(desk, mover, after=packed[-1])))
         assert rank_of(desk, mover) < held.rank
         assert [rank.value(rank_of(desk, task)) for task in packed] == [rank.value(text) - rank.SHIFT for text in texts]
     assert _ordered(desk)[-9:] == [base, *packed, mover, held.task]
@@ -173,6 +220,17 @@ class Model:
         band[index:index] = tasks
 
 
+def _moved(desk: Desk, model: Model, held: list[tuple[Held, ExitStack]], request: Callable[[], Any]) -> Any:
+    """A move of the model test, beside the insert in flight when there is one (`_beside`: the move waits for it, so it
+    commits first and the model sees it before the move), else at once; the move's answer."""
+    if not held:
+        return request()
+    one, _stack = held.pop()
+    answer = _beside(desk, one, request)
+    model.visible.add(one.task)
+    return answer
+
+
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_random_moves_beside_creates_in_flight_follow_the_model(desk: Desk, seed: int) -> None:
     chooser = random.Random(seed)
@@ -203,12 +261,18 @@ def test_random_moves_beside_creates_in_flight_follow_the_model(desk: Desk, seed
                 anchor = chooser.choice(seen)
                 moved = chooser.sample([task for task in seen if task != anchor], 2)
                 after = chooser.random() < 0.5
-                _ok(rank_many(desk, moved, after=anchor) if after else rank_many(desk, moved, before=anchor))
+                many = (
+                    partial(rank_many, desk, moved, after=anchor)
+                    if after
+                    else partial(rank_many, desk, moved, before=anchor)
+                )
+                _ok(_moved(desk, model, held, many))
                 model.moved(moved, anchor, after=after)
             else:
                 task, anchor = chooser.sample(seen, 2)
                 after = chooser.random() < 0.5
-                _ok(move(desk, task, after=anchor) if after else move(desk, task, before=anchor))
+                single = partial(move, desk, task, after=anchor) if after else partial(move, desk, task, before=anchor)
+                _ok(_moved(desk, model, held, single))
                 model.moved([task], anchor, after=after)
             assert [task for task in _ordered(desk) if task in model.visible] == model.order()
         for one, stack in held:

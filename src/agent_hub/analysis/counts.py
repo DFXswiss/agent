@@ -1,4 +1,4 @@
-"""The kept counts of a workgroup's operations (V54, ADR-1191; migration `20261226102800_operation_counts`).
+"""The kept counts of a workgroup's operations (V54, ADR-1191; migration `20261226160742_operation_counts`).
 
 `hub.operation_count` holds the number of operations per workgroup, type, state and error code (`''`: none) of each
 UTC hour (`hours` 1) and each UTC day (`hours` 24) of their creation; `hub.operation_count_delta` the changes that the
@@ -20,9 +20,10 @@ import psycopg
 Connection = psycopg.Connection[Any]
 FOLD_SECONDS = 10.0
 """The interval of the job `analysis.operation_counts` (`run_fold`)."""
-FOLD_ROWS = 5_000
-"""At most this many delta rows per step of the fold (`hub.operation_count_fold`)."""
-FOLD_STEPS = 200
+FOLD_ROWS = 1_000
+"""At most this many delta rows per step of the fold (`hub.operation_count_fold`), so neither the step nor its commit
+writes much at once (ADR-1191)."""
+FOLD_STEPS = 1_000
 """At most this many steps per pass of the job, each its own transaction: a million delta rows, so the hub catches up
 after a restore or a standstill of the job."""
 _ORIGIN = datetime(2000, 1, 1, tzinfo=UTC)

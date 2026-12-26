@@ -1,4 +1,4 @@
-"""U-HUB-analysis (kept counts, V54, migration `20261226102800_operation_counts`): the counts of
+"""U-HUB-analysis (kept counts, V54, migration `20261226160742_operation_counts`): the counts of
 `GET /v1/device/workgroups/{wg}/operations?group_by=type` come from `hub.operation_count` and
 `hub.operation_count_delta` and never drift from `hub.operation`: every kind of write, before and after the fold of the
 job `analysis.operation_counts`, and every cut of a period at hours and days."""

@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-release-update-report.response.json",
+  "title": "POST /v1/device/release-update/report response",
+  "description": "the empty object",
+  "$ref": "../common.json#/$defs/empty"
+}

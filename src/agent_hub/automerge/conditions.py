@@ -10,6 +10,12 @@ It fails closed: a value it does not know never passes. Every flag must be exact
 state exactly one of the passing words; anything else - an unknown word, a missing fact, a count of the wrong type - is
 the condition's reason.
 
+- `not_admin` (`agent_hub.automerge.admins`, the owner's decision of 2026-12-26): the pull request comes from no admin
+  of the organization (`from_admin` not exactly `True`), so the hub neither merges it nor takes it out of draft by
+  itself, whatever its setting, its task's mode or its class say. An admin's merge order lifts it, and a person's own
+  request never asks it (`agent_hub.mergepolicy.engine`). It comes first of the conditions on the facts, so everybody
+  sees at once that a person merges it; what else the head misses (`beside_author`) still decides the start of its light
+  checks and what its task is told.
 - `waits_for`, `earlier_open` (`agent_hub.automerge.holds`): the pull request carries a label `waits-for:<login>`, or
   its line `Merge order` names an earlier pull request that is still open. They come before `draft`, so a held draft
   shows what it waits for, and hold Ready as well as the merge, whoever asked for it (`ready_wanted`,
@@ -41,9 +47,10 @@ the condition's reason.
   whatever their conclusion), for a run without a check suite the cancellers' skipped `nothing to run` job, and the
   unexpanded matrix placeholder (`agent_hub.automerge.rules.checks.documented_skip`); workflow runs that do not read
   are `failure`.
-- `migrations`: `success` and `undeclared` (a repository without `.agent/migrations.json`) pass; a `missing` status
-  passes only when the head changes no file of a migration series (`migration_files` exactly `False`; the attempt runs
-  the migration check against the base's tip right before the merge call anyway).
+- `migrations`: `success` and `undeclared` (a repository without `.agent/migrations.json`) pass. The hub judges the
+  migrations of the head against the base's tip itself (`rules.migrations.state`), so `success` needs no status of a
+  device; `missing` - no status and no judgement - passes only when the head changes no file of a migration series
+  (`migration_files` exactly `False`).
 - `pr_text`: the title and text keep CONTRIBUTING.md "Pull request text" (`wording` exactly `True`; the device folds a
   broken text into `criteria` as well, so a device that does not report `wording` still never passes).
 - `merge_method`: `method_of` finds a method GitHub allows on the base (`merge_methods`); none, or a device that did not
@@ -63,15 +70,16 @@ never merge shows why at once (`class_reason`, with the reason of a declared cla
 
 A **merge order** (ADR-1433, `agent_hub.automerge.orders`) is the exception: a person's central order to merge every
 pull request of a person in a repository into an allowed base. A link it covers (`Conditions.merge_order`) needs no
-class - in the owner's words of 2026-12-16, "der hub hat keine inteligenz, der kann nicht die art von einem pr
-erkennen" - and merges once every mechanical condition after `not_eligible` holds: both reviews clean at the head, the
-checks green, no conflict, no protected path, no release, no draft, not set off.
+admin behind it (`not_admin`), since an admin set the order, and no class - in the owner's words of 2026-12-16, "der hub
+hat keine inteligenz, der kann nicht die art von einem pr erkennen" - and merges once every mechanical condition after
+`not_eligible` holds: both reviews clean at the head, the checks green, no conflict, no protected path, no release, no
+draft, not set off.
 
 With the switch `hub_self_merge` (`agent_hub.automerge.selfmerge`) no head needs a class (`Conditions.self_merge`): the
-hub merges every finished pull request into an allowed base once every condition after `not_eligible` holds, as under a
-merge order; the class stays recorded information. In a repository and base of `selfmerge.REVIEW2_AFTER` Review 2 then
-follows the merge (`Conditions.review2_after`): Review 1 and the checks decide, and a draft leaves draft only once its
-checks passed (`ready_wanted`), since nothing but them is left to wait for.
+hub merges every finished pull request of an admin into an allowed base once every condition after `not_eligible` holds,
+as under a merge order; the class stays recorded information. In a repository and base of `selfmerge.REVIEW2_AFTER`
+Review 2 then follows the merge (`Conditions.review2_after`): Review 1 and the checks decide, and a draft leaves draft
+only once its checks passed (`ready_wanted`), since nothing but them is left to wait for.
 
 `dispatch_wanted` is the hub's decision to have the light checks of ADR-902 started for a head that has none: the
 first missing condition is `guard`, `review2` or `checks` (`DISPATCH_AFTER`), Review 1 of the head is clean, no check
@@ -83,7 +91,7 @@ the head at all (`light_missing` exactly `True`). `ready_wanted` judges red chec
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 REASONS = (
@@ -95,6 +103,7 @@ REASONS = (
     "not_core",
     "not_read_yet",
     "unread",
+    "not_admin",
     "not_eligible",
     "closed",
     "waits_for",
@@ -146,6 +155,8 @@ CLASS_REASONS = (
 )
 """Why a head is in no class (`class_reason`, contracts/changes/ADR-1276.md), shown after `not_eligible`: the last six
 name why the class the pull request declares does not hold (`declared.REASONS`)."""
+NOT_ADMIN = "not_admin"
+"""The pull request comes from no admin of the organization (module docstring)."""
 METHODS = ("merge", "squash")
 """The merge methods the hub orders, in the order it prefers them (`method_of`): a merge commit keeps the reviewed,
 signed commits; a squash commit holds exactly the reviewed tree. A rebase is never ordered: it writes new commits that
@@ -220,6 +231,9 @@ class Facts:
     """A label `waits-for:<login>` as the deciding statement read it (`agent_hub.automerge.holds.FACTS`)."""
     earlier_open: bool = False
     """An earlier pull request the line `Merge order` names is open, read by the same statement."""
+    from_admin: bool = False
+    """An admin's task created the pull request (`agent_hub.automerge.admins`), read by the same statement; false
+    wherever nobody read it."""
 
 
 def classed(facts: Facts) -> bool:
@@ -272,9 +286,9 @@ class Conditions:
     hub never judges the kind of a pull request - and every other condition holds as for any link. Never stored with
     the link's conditions (`store.conditions_json`); the hub sets it from the orders when it reads the link."""
     self_merge: bool = False
-    """The hub merges every finished pull request by itself (switch `hub_self_merge`, `agent_hub.automerge.selfmerge`):
-    the head needs no class, every other condition holds. Never stored with the link's conditions; the hub sets it from
-    the switch when it reads the link or the request."""
+    """The hub merges every finished pull request of an admin by itself (switch `hub_self_merge`,
+    `agent_hub.automerge.selfmerge`): the head needs no class, every other condition holds. Never stored with the
+    link's conditions; the hub sets it from the switch when it reads the link or the request."""
     review2_after: bool = False
     """Review 2 follows the merge of this pull request and does not hold it (`selfmerge.review2_after`, ADR-1153
     amendment of 2026-12-24). Never stored with the link's conditions, as `self_merge`."""
@@ -284,6 +298,11 @@ def _unclassed(facts: Facts, conditions: Conditions) -> bool:
     """`not_eligible` (module docstring): the head is in no class, no merge order covers the link and the hub does not
     merge every finished pull request by itself."""
     return conditions.merge_order is not True and conditions.self_merge is not True and not classed(facts)
+
+
+def _not_admin(facts: Facts, conditions: Conditions) -> bool:
+    """`not_admin` (module docstring): no admin's pull request, and no admin's merge order covers it."""
+    return conditions.merge_order is not True and facts.from_admin is not True
 
 
 def _release(facts: Facts) -> bool:
@@ -311,6 +330,7 @@ def _quiet(facts: Facts, conditions: Conditions, now: datetime) -> bool:
 
 Missing = Callable[[Facts, Conditions, datetime], bool]
 CHECKS: tuple[tuple[str, Missing], ...] = (
+    (NOT_ADMIN, lambda facts, conditions, _now: _not_admin(facts, conditions)),
     ("not_eligible", lambda facts, conditions, _now: _unclassed(facts, conditions)),
     ("closed", lambda facts, _conditions, _now: facts.open is not True),
     ("waits_for", lambda facts, _conditions, _now: facts.waits_for is not False),
@@ -361,11 +381,19 @@ def first_missing(
     return next((reason for reason, missing in CHECKS if missing(facts, conditions, now)), None)
 
 
+def beside_author(facts: Facts, conditions: Conditions, now: datetime, missing: str | None) -> str | None:
+    """`missing`, the first missing condition of the head, or what it misses besides `not_admin` when that is the first
+    one: the start of its light checks (`dispatch_wanted`) and what its task is told do not depend on who wrote it."""
+    if missing != NOT_ADMIN:
+        return missing
+    return next((reason for reason, test in CHECKS if reason != NOT_ADMIN and test(facts, conditions, now)), None)
+
+
 DISPATCH_AFTER = ("guard", "review2", "checks")
 """The first missing conditions under which the light checks may be started (`dispatch_wanted`): every condition
-before them holds - the pull request is open, waits for nobody and for no earlier one (`waits`), is no draft, no fork,
-into an allowed base and not held as a draft. The
-gate's verdict (`guard`) stays red while a check the ruleset requires is missing, so it does not stop the start."""
+before them holds, but `not_admin` - the pull request is open, waits for nobody and for no earlier one (`waits`), is no
+draft, no fork, into an allowed base and not held as a draft. The gate's verdict (`guard`) stays red while a check the
+ruleset requires is missing, so it does not stop the start."""
 
 
 READY_WAITS = frozenset(
@@ -399,8 +427,16 @@ def ready_wanted(facts: Facts, conditions: Conditions, now: datetime, missing: s
     return not any(test(facts, conditions, now) for reason, test in CHECKS if reason not in READY_WAITS)
 
 
+def author_alone(facts: Facts, conditions: Conditions, now: datetime) -> bool:
+    """Only `not_admin` keeps the hub from the next step of the head: an admin's would be merged now, or taken out of
+    draft (`ready_wanted`)."""
+    beside = beside_author(facts, conditions, now, NOT_ADMIN)
+    return beside is None or ready_wanted(facts, replace(conditions, merge_order=True), now, beside)
+
+
 def dispatch_wanted(facts: Facts, missing: str | None) -> bool:
-    """The light checks of the head should be started (module docstring): every condition before `DISPATCH_AFTER`
+    """The light checks of the head should be started (module docstring); `missing` is its first missing condition
+    besides `not_admin` (`beside_author`): every condition before `DISPATCH_AFTER`
     holds, Review 1 of the head is clean (ADR-902 starts no CI before it), no check failed but the verdicts on A38
     (`red_checks`), and a required workflow has no run at all."""
     if missing not in DISPATCH_AFTER or facts.review1 != "clean":

@@ -16,7 +16,8 @@ and not revoked, `agent_hub.platform.fleet.is_admin` with `OPERATOR_ROLES`); `in
   names the release request it replaced. `{paused: false}` opens it like any other.
 
 The answer is `{device_id, changed, pause}` (`pause` as in the platform overview, `fleet.pause_json`). The device row is
-locked while it changes, so two operators at the same time get one change and one `changed: false`.
+locked while it changes (`DEVICE_ROW_LOCK`, before the audit lock), so two operators at the same time get one change and
+one `changed: false`.
 
 What the switch does lies with the readers of the column, which read it on every placement (two hubs, restarts): the
 scheduler counts a closed device as offline (`agent_hub.scheduler.load`), and a new choice of it as a task's or a
@@ -46,6 +47,17 @@ REASON_MAX = 200
 every row of that list (the database refuses more, migration `0091_device_placement_pause`)."""
 PAUSE = "device.pause"
 RESUME = "device.resume"
+DEVICE_ROW_LOCK = "FOR NO KEY UPDATE"
+"""The row lock of every writer of a device row that audits after it (the pause, the class, a decision, the retirement,
+a release's pause): `FOR NO KEY UPDATE`, never `FOR UPDATE`, since none of them changes a key of the row. Device rows
+come before the global audit lock - the order of the presence writers (`agent_hub.stream.presence`: connect, heartbeat,
+disconnect and expiry hold the device row and then audit), so the audit lock first would close a cycle with them. A
+writer under the audit lock never locks a device row to write it, but it inserts rows that name the device (a work
+start's ticket, `agent_hub.capacity.starts`, under the placement lock, which is the audit lock): the foreign key's check
+takes `FOR KEY SHARE` on the device row, which `FOR UPDATE` blocks. A pause that held `FOR UPDATE` and waited for the
+audit lock while a work start of that device held the audit lock and waited for the share closed a cycle (Review 2 of
+#2562: of 12 concurrent pauses 8 answered `503` after `DeadlockDetected`); `FOR NO KEY UPDATE` never conflicts with the
+share (`tests/platform/hub/contexts/test_row_locks.py` keeps the rule)."""
 
 
 def set_pause(
@@ -59,7 +71,7 @@ def set_pause(
         raise HubError("request_invalid", detail={"pointers": ["/reason"]})
     row = connection.execute(
         "SELECT placement_paused_at, placement_paused_by, placement_pause_reason, placement_paused_release"
-        " FROM hub.device WHERE id = %s AND state <> 'removed' FOR UPDATE",
+        f" FROM hub.device WHERE id = %s AND state <> 'removed' {DEVICE_ROW_LOCK}",
         (device,),
     ).fetchone()
     if row is None:

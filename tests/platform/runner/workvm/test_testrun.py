@@ -1032,6 +1032,38 @@ def test_a_session_end_and_a_closed_task_cancel_their_runs(world: World) -> None
     assert sorted(row["delete_reason"] for row in vm_rows(world)) == ["session_ended", "task_closed"]
 
 
+def test_the_run_of_a_session_the_runner_failed_is_cancelled_by_the_pass(world: World) -> None:
+    """A session the runner itself fails writes no guest record, so the observer cancels nothing: the pass does, and
+    the run VM is released. The run of a session that has not ended goes on."""
+    world.scripts["forever"] = (b"", "running", None)
+
+    def state(value: str) -> None:
+        with psycopg.connect(world.dsn, autocommit=True) as conn:
+            conn.execute(
+                "INSERT INTO runner.session (id, task_id, org_id, wg_id, state, depth, created_at)"
+                " VALUES (%s, %s, %s, %s, %s, 0, %s) ON CONFLICT (id) DO UPDATE SET state = excluded.state",
+                (SESSION, TASK, ORG, WG, value, START),
+            )
+
+    async def body(vms: WorkVms) -> tuple[list[str], list[str], int, list[str], dict[str, Any]]:
+        runs = runs_for(vms)
+        none = await runs.ended_pass()  # no run: nothing asked
+        task = asyncio.ensure_future(runs.execute(ctx({"cpus": 4, "kind": "unit", "command": "forever"})))
+        while not runs.active:
+            await asyncio.sleep(0)
+        state("suspended")
+        kept = await runs.ended_pass()
+        state("failed")
+        cancelled = await runs.ended_pass()
+        again = await runs.ended_pass()  # asked once
+        return none, kept, len(cancelled), again, await task
+
+    none, kept, cancelled, again, result = world.run(body)
+    assert (none, kept, cancelled, again) == ([], [], 1, [])
+    assert result["state"] == "cancelled"
+    assert [(row["state"], row["delete_reason"]) for row in vm_rows(world)] == [("deleted", "session_ended")]
+
+
 def test_after_a_restart_a_running_run_ends_error(world: World) -> None:
     world.scripts["forever"] = (b"", "running", None)
 

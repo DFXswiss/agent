@@ -37,6 +37,7 @@ import { SAME_RETURN_MS } from '../../src/ui/hooks/useFreshReload';
 import { PullOverviewScreen } from '../../src/ui/screens/pull-overview/PullOverviewScreen';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { explained } from './explained';
 import { withoutLazyScreens } from './lazy-screens';
 
 // the screens are imported and mounted directly (`PAGES`), and the routes read here are redirects: no lazy screen
@@ -588,6 +589,20 @@ describe('the page "Open pull request overview"', () => {
     expect(screen.getByTestId('pull-overview.screen')).not.toHaveTextContent('keeps their counts current');
   });
 
+  it('leads to every pull request of the list: the link names both filters of the one page as all', async () => {
+    const t = await page();
+    act(() =>
+      t.store.update('config', (config) => ({
+        ...config,
+        config: { ...config.config, features: { pulls_one_page: true, pulls_age_filter: true } } as never,
+      })),
+    );
+    expect(await screen.findByTestId('pull-overview.page')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/pulls?person=all&age=all`,
+    );
+  });
+
   it('names the lines the hub refuses', async () => {
     await page({
       save: () => {
@@ -992,7 +1007,7 @@ describe('the filter by responsible person', () => {
     expect(select).toHaveFocus();
     expect(router.state.location.search).toBe(`?person=${ada}`);
     expect(reads.at(-1)).toBe(ada);
-    expect(screen.getByTestId('open-pulls.person.hint')).toHaveTextContent('responsible task');
+    expect(explained('open-pulls.person.info')).toContain('responsible task');
     // the repository links and "Show all" keep the choice
     expect(within(screen.getByTestId('open-pulls.table')).getAllByRole('link')[0]).toHaveAttribute(
       'href',
@@ -1018,7 +1033,8 @@ describe('the filter by responsible person', () => {
     await waitFor(() => expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('8'));
     expect(router.state.location.search).toBe('');
     expect(reads.at(-1)).toBe(null);
-    expect(screen.queryByTestId('open-pulls.person.hint')).toBeNull();
+    // what the filter counts stays behind its (i), also without a choice
+    expect(explained('open-pulls.person.info')).toContain('responsible task');
   });
 
   it("filters a repository's page by the person of the address and keeps it in its pages and the way back", async () => {

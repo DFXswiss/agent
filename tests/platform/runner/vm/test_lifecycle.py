@@ -19,7 +19,7 @@ from agent_runner import admission as admission_module
 from agent_runner import vm_size
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
-from agent_runner.vm import capacity, lifecycle, records
+from agent_runner.vm import capacity, diskfit, lifecycle, records
 from agent_runner.vm.capacity import Usage
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.pool import VmSettings
@@ -338,8 +338,9 @@ def test_a_start_after_a_golden_build_waits_for_a_passing_refusal(harness: Harne
 
     async def body(manager: VmManager) -> Any:
         slept = short_disk(manager, 3)
-        # the clone's own disk (#1855): its cores' 15 GiB each, never the pool's size
-        return await manager.ensure_vm(ORG, WG_A), slept, vm_size.disk_gib(SETTINGS.cpus) * 1024
+        # what a start takes of the clone's disk of 60 GiB (ADR-2928), never the pool's size
+        need = diskfit.start_gib(vm_size.disk_gib(SETTINGS.cpus)) * 1024
+        return await manager.ensure_vm(ORG, WG_A), slept, need
 
     row, slept, need = harness.run(body)
     assert (row.golden_version, slept) == ("g2", [lifecycle.SLOT_WAIT_STEP_S] * 3)
@@ -405,32 +406,30 @@ def free_gib(manager: VmManager, gib: int) -> None:
 
 
 def test_a_new_vm_whose_disk_the_device_cannot_hold_is_refused(harness: Harness) -> None:
-    """#1855: a clone is refused `disk` with its numbers while the measured free space does not hold its disk beside
-    what every running disk may still take; with the room for it the same start goes through. A stopped VM takes
-    nothing more while it is stopped: what it wrote is out of the free space already."""
+    """#1855, ADR-2928: a clone is refused `disk` with its numbers while the measured free space does not hold what a
+    start takes (16 GiB, whatever its disk could grow to) beside the reserve and the VMs being started; with the room
+    for it the same start goes through."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     stop_vm_of(harness)
-    disk = vm_size.disk_gib(SETTINGS.cpus)
 
     async def body(manager: VmManager) -> Any:
         short_disk(manager, 0)  # `sleep` records the waits
-        # the free space holds the clone's disk (no passing refusal), but 1 GiB of it is in flight elsewhere: the
-        # measured room is 1 GiB short, a lasting refusal
-        free_gib(manager, disk)
+        # the reserve of 20 GiB and one start fit, but 1 GiB is in flight elsewhere: a lasting refusal, at once
+        free_gib(manager, 20 + 16)
         manager.pool.disk_reserved = 1
         with pytest.raises(RunnerError) as caught:
             await manager.ensure_vm(ORG, WG_B)
         manager.pool.disk_reserved = 0
         row = await manager.ensure_vm(ORG, WG_B)
-        return caught.value, row, await manager.pool.disk_room_gib(), manager.pool.disk_reserved
+        return caught.value, row, await manager.pool.disk_room_mib(), manager.pool.disk_reserved
 
     error, row, room, reserved = harness.run(body)
     assert (error.code, error.name) == ("capacity_exhausted", "disk")
     refused = [fields for name, fields in harness.logs if name == "vm.slot_refused"]
-    assert {"wg_id": WG_B, "reason": "disk", "disk_room_gib": disk - 1, "need_gib": disk} in refused
+    assert {"wg_id": WG_B, "reason": "disk", "disk_room_mib": 15 * 1024, "need_mib": 16 * 1024} in refused
     assert row.state == "running"
-    assert (room, reserved) == (0, 0)  # the running VM may take its whole disk; nothing stays reserved
+    assert (room, reserved) == (16 * 1024, 0)  # what the VM writes shows in the free space; nothing stays reserved
 
 
 @pytest.mark.parametrize("vm_class", ["M6", "M5"])
@@ -472,29 +471,27 @@ MINI_FREE_GIB = 119
 def test_a_stopped_vm_of_an_old_guest_does_not_block_the_disk(harness: Harness) -> None:
     """Production of 2026-12-15: stopped VMs of an unsupported guest held 180 GiB of nominal disk and blocked every
     new VM on a Mac mini with 119 GiB really free. A stopped VM takes nothing more while it is stopped, so the start
-    goes through on the measured free space, and the new VM then counts with its whole disk."""
+    goes through on the measured free space, and no running VM counts with what it could still take (ADR-2928)."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     stop_vm_of(harness)
     harness.sql("UPDATE runner.vm SET disk_gib = 180")
-    need = vm_size.disk_gib(SETTINGS.cpus)
 
     async def body(manager: VmManager) -> Any:
         short_disk(manager, 0)
         free_gib(manager, MINI_FREE_GIB)
-        before = await manager.pool.disk_room_gib()
+        before = await manager.pool.disk_room_mib()
         row = await manager.ensure_vm(ORG, WG_B)
-        return before, row, await manager.pool.disk_room_gib()
+        return before, row, await manager.pool.disk_room_mib()
 
     before, row, after = harness.run(body)
-    assert before == MINI_FREE_GIB
     assert row.state == "running"
-    assert after == MINI_FREE_GIB - need
+    assert before == after == (MINI_FREE_GIB - 20) * 1024
 
 
-def test_the_restart_of_a_stopped_vm_books_its_whole_disk(harness: Harness) -> None:
-    """A stopped VM may grow by its whole disk once it runs again (the blocks it holds may be shared, APFS): its restart
-    books that disk against the measured room, refused `disk` one GiB short, and nothing stays reserved after."""
+def test_the_restart_of_a_stopped_vm_is_charged_like_every_start(harness: Harness) -> None:
+    """A restart is charged 16 GiB of its 180 against the measured room (ADR-2928), refused `disk` one GiB short, and
+    nothing stays reserved after."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     stopped = stop_vm_of(harness)
@@ -502,25 +499,25 @@ def test_the_restart_of_a_stopped_vm_books_its_whole_disk(harness: Harness) -> N
 
     async def body(manager: VmManager) -> Any:
         short_disk(manager, 0)
-        free_gib(manager, 180)  # the free space holds the disk; 1 GiB in flight elsewhere leaves the room 1 GiB short
+        free_gib(manager, 20 + 16)  # the reserve and one start; 1 GiB in flight elsewhere leaves it 1 GiB short
         manager.pool.disk_reserved = 1
         with pytest.raises(RunnerError) as caught:
             await manager._restart(stopped)
         manager.pool.disk_reserved = 0
         running = await manager._restart(stopped)
-        return caught.value, running, manager.pool.disk_reserved, await manager.pool.disk_room_gib()
+        return caught.value, running, manager.pool.disk_reserved, await manager.pool.disk_room_mib()
 
     error, running, reserved, room = harness.run(body)
     assert (error.code, error.name) == ("capacity_exhausted", "disk")
     refused = [fields for name, fields in harness.logs if name == "vm.slot_refused"]
-    assert {"wg_id": WG_A, "reason": "disk", "disk_room_gib": 179, "need_gib": 180} in refused
+    assert {"wg_id": WG_A, "reason": "disk", "disk_room_mib": 15 * 1024, "need_mib": 16 * 1024} in refused
     assert running.state == "running"
-    assert (reserved, room) == (0, 0)  # the running VM counts with its whole disk, nothing stays reserved
+    assert (reserved, room) == (0, 16 * 1024)
 
 
-def test_a_restart_of_a_stopping_row_books_its_whole_disk(harness: Harness) -> None:
-    """The store's row is `stopping` when the restart takes the slot lock: it books the whole disk (its stop may end
-    before the VM runs again) on top of its own count, on the safe side; refused one GiB short."""
+def test_a_restart_of_a_stopping_row_is_charged_as_well(harness: Harness) -> None:
+    """The store's row is `stopping` when the restart takes the slot lock: it is charged like a stopped one (its stop
+    may end before the VM runs again); refused one GiB short."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     stopped = stop_vm_of(harness)
@@ -528,7 +525,7 @@ def test_a_restart_of_a_stopping_row_books_its_whole_disk(harness: Harness) -> N
 
     async def body(manager: VmManager) -> Any:
         short_disk(manager, 0)
-        free_gib(manager, 180 + 179)  # the stopping row's 180 and the restart's 180: one GiB short
+        free_gib(manager, 20 + 15)
         with pytest.raises(RunnerError) as caught:
             await manager._restart(stopped)
         return caught.value, manager.pool.disk_reserved
@@ -536,7 +533,7 @@ def test_a_restart_of_a_stopping_row_books_its_whole_disk(harness: Harness) -> N
     error, reserved = harness.run(body, reconcile=False)
     assert (error.code, error.name) == ("capacity_exhausted", "disk")
     refused = [fields for name, fields in harness.logs if name == "vm.slot_refused"]
-    assert {"wg_id": WG_A, "reason": "disk", "disk_room_gib": 179, "need_gib": 180} in refused
+    assert {"wg_id": WG_A, "reason": "disk", "disk_room_mib": 15 * 1024, "need_mib": 16 * 1024} in refused
     assert reserved == 0
 
 
@@ -561,7 +558,7 @@ def test_a_restart_of_a_row_that_is_no_longer_stopped_books_nothing(harness: Har
 
     outcome, reserved = harness.run(body, reconcile=False)
     assert outcome != "capacity_exhausted"
-    assert not [fields for name, fields in harness.logs if name == "vm.slot_refused" and fields.get("need_gib")]
+    assert not [fields for name, fields in harness.logs if name == "vm.slot_refused" and fields.get("need_mib")]
     assert reserved == 0
 
 
@@ -575,7 +572,7 @@ def test_a_work_vm_sees_the_growth_a_restart_holds(harness: Harness, monkeypatch
     harness.settings = settings(pool_size=0)
     stopped = stop_vm_of(harness)
     harness.sql("UPDATE runner.vm SET disk_gib = 180")
-    free = 180 + 60  # room for the restart's disk and one work VM of 60 GiB
+    free = 240  # 140 GiB beside the reserve of a container of 1000 GiB
 
     def usage(_path: str) -> Any:
         return SimpleNamespace(total=1000 * 1024**3, free=free * 1024**3)
@@ -601,7 +598,7 @@ def test_a_work_vm_sees_the_growth_a_restart_holds(harness: Harness, monkeypatch
         async def room() -> int:
             found = await measured(0)
             assert found is not None
-            return (found.container_free_mib - found.container_growth_mib) // 1024
+            return found.room_mib() // 1024
 
         async def booting(row: Any) -> None:
             seen.append((manager.env.admission.pending_disk(), await room()))
@@ -612,24 +609,26 @@ def test_a_work_vm_sees_the_growth_a_restart_holds(harness: Harness, monkeypatch
         return seen, manager.env.admission.pending_disk(), await room()
 
     seen, after, room_after = harness.run(body)
-    # during the boot the restart's 180 GiB count as in flight: 60 GiB are left for a work VM
-    assert seen == [(180, 60)]
-    # after the restart the row runs and counts with its whole disk; nothing stays in flight
-    assert (after, room_after) == (0, 60)
+    assert seen == [(16, 124)]  # during the boot the restart is charged as in flight
+    assert (after, room_after) == (0, 140)
 
 
 def test_the_pool_fills_only_what_the_disk_holds(harness: Harness) -> None:
-    """A warm VM's disk is promised like any other: the refill starts no clone the measured disk cannot hold."""
+    """ADR-2928: a warm VM is charged like every start (16 GiB), and it is made only where one more start fits beside
+    it and the reserve (20 GiB), so what the space pass gives back is never filled again at once."""
     harness.add_golden()
     harness.settings = settings(pool_size=2)
 
-    async def body(manager: VmManager) -> tuple[int, int]:
-        # room for exactly one clone of the pool's cores (#1858: the disk the clone really gets, not the setting)
-        free_gib(manager, manager.env.settings.disk_of(manager.env.settings.cpus))
+    async def body(manager: VmManager) -> tuple[int, int, int]:
+        free_gib(manager, 20 + 31)
+        none = await manager.refill()
+        golden = len(harness.fake.instances)
+        # every clone made is measured from then on: it wrote its 16 GiB
+        manager.env.disk_free_mib = lambda: (20 + 32 - 16 * (len(harness.fake.instances) - golden)) * 1024
         added = await manager.refill()
-        return added, len(await records.live(manager.env.db, "pool"))
+        return none, added, len(await records.live(manager.env.db, "pool"))
 
-    assert harness.run(body) == (1, 1)
+    assert harness.run(body) == (0, 1, 1)
 
 
 def test_suspended_session_keeps_the_old_golden(harness: Harness) -> None:
@@ -1736,16 +1735,21 @@ def test_the_vm_state_item_names_the_row_s_own_disk(harness: Harness) -> None:
 
 
 def test_the_pool_reads_the_container_figures_the_work_vm_area_measured(harness: Harness) -> None:
-    """Review 1 of #1855: a device with work VMs reports the container's figures itself - every disk less what it
-    wrote on its own, the disk in flight included -, and the session pool's last check reads exactly those, as the hub
-    does, so a work VM's written blocks never count twice there either."""
+    """Review 1 of #1855, ADR-2928: a device with work VMs reports the container's figures itself, and the session
+    pool's last check reads exactly those, as the hub does: the free space less the reserve of the container's size -
+    never what its disks may still take - less the work VMs being started (`Usage.disk_starting_gib`)."""
     harness.add_golden()
 
     async def body(manager: VmManager) -> Any:
         async def measured() -> dict[str, int]:
-            return {"disk_container_free_mib": 100 * 1024, "disk_container_growth_mib": 40 * 1024 + 1}
+            return {
+                "disk_container_free_mib": 100 * 1024 + 1,
+                "disk_container_growth_mib": 900 * 1024,
+                "disk_container_size_mib": 500 * 1024,
+            }
 
         manager.env.figures = measured
-        return await manager.pool.disk_room_gib()
+        return await manager.pool.disk_room_mib()
 
-    assert harness.run(body) == 59
+    harness.other = Usage(vms=1, memory_mib=8192, disk_starting_gib=16)
+    assert harness.run(body) == 34 * 1024 + 1

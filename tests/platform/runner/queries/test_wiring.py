@@ -20,8 +20,8 @@ def _enum(name: str) -> set[str]:
 
 
 def test_every_forwarded_read_has_a_provider() -> None:
-    # get_subagent_result belongs to RUN-11, get_notifications is answered in the guest (RUN-14)
-    assert set(TOOLS) == READ_TOOLS - {"get_subagent_result", "get_notifications"}
+    # get_subagent_result belongs to RUN-11; get_notifications (RUN-14) and read_skill (ADR-433) are the guest's
+    assert set(TOOLS) == READ_TOOLS - {"get_subagent_result", "get_notifications", "read_skill"}
     found = query_tools()
     assert all(found[name] is tool for name, tool in TOOLS.items())
 

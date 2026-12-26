@@ -155,9 +155,9 @@ export function FreeChart({
   const { data, ahead, axis } = course;
   const title = t(fable ? 'subscriptions.history.title.fable' : 'subscriptions.history.title');
   const page = variant.historyPage;
-  // a course of only some pages so far (SUB-COURSE-PAGED) is drawn as far as it is read and named incomplete, never
-  // shown as the complete one
-  const incomplete = data !== null && page !== null && page.next !== null;
+  // a course of only some pages so far (SUB-COURSE-PAGED), or one the hub still prepares (SUB-COURSE-PREPARED), is drawn
+  // as far as it is read and named incomplete, never shown as the complete one
+  const incomplete = data !== null && page !== null && (page.next !== null || !page.prepared);
   return (
     <section
       className="flex min-w-0 flex-col gap-2"
@@ -167,10 +167,12 @@ export function FreeChart({
     >
       {incomplete && (
         <p className="text-sm text-gray-600" role="status" data-testid="subscriptions.history.incomplete">
-          {t('subscriptions.history.incomplete', {
-            counted: formatNumber(page.counted, locale),
-            total: formatNumber(page.total, locale),
-          })}
+          {page.next === null
+            ? t('subscriptions.history.unprepared')
+            : t('subscriptions.history.incomplete', {
+                counted: formatNumber(page.counted, locale),
+                total: formatNumber(page.total, locale),
+              })}
         </p>
       )}
       {data === null ? (

@@ -88,9 +88,13 @@ DUE_SQL = (
 def void_bookings(context: Any) -> int:
     """Void every `pending` booking whose creating `mac.request` ended `expired` or `failed`, and end every open hold
     a `mac.request` took that ended so (module docstring); the larger of the two counts, so the caller repeats while
-    either filled its batch. A transaction of its own without the audit lock: it writes no audit row and waits for no
-    lock, since booking rows another transaction holds (every other writer holds the audit lock before such a row,
-    "Lock order" of `agent_hub.macbooking.store`) are skipped and found by the next pass."""
+    either filled its batch. A transaction of its own without the audit lock: it writes no audit row and never waits
+    for a booking row, since booking rows another transaction holds (every other writer holds the audit lock before such
+    a row, "Lock order" of `agent_hub.macbooking.store`) are skipped and found by the next pass; the holds it reads
+    itself are skipped the same way. `store.void` of a booking it locked may still wait for the open holder row of that
+    booking while another transaction changes it (a member's write or a `mac.request` that holds the audit lock and
+    then the holder row, `store.end_holds` of a session or task end): such a wait is short and can form no cycle, since
+    that writer either took the booking row before this pass (then this pass skipped the booking) or never takes it."""
     now = context.clock()
     with context.pool.connection() as connection, connection.transaction():
         rows = connection.execute(

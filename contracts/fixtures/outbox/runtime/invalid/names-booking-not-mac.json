@@ -1,0 +1,11 @@
+{
+  "bearer_kind": "session",
+  "session_id": "01930028-0000-7000-8000-000000000028",
+  "vm_id": "vm-0a1b2c3d",
+  "vm_kind": "session",
+  "size": "session",
+  "from": "2026-12-25T10:00:00.000Z",
+  "to": "2026-12-25T10:05:00.000Z",
+  "runtime_ms": 300000,
+  "names_booking": true
+}

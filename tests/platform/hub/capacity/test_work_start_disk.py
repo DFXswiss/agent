@@ -582,17 +582,19 @@ def test_targets_booked_full_are_weighed_up_to_the_bound(scene: Moves, monkeypat
     assert scene.mark(session).requested_at is None
 
 
+RESERVE = diskroom.reserve_mib()
+"""What stays free of a volume whose size is not reported (ADR-2928)."""
 LEGACY_BASE = {
     **ROOM,
-    disk.CONTAINER_FREE: 70 * GIB,
+    disk.CONTAINER_FREE: RESERVE + 20 * GIB,
     disk.CONTAINER_GROWTH: 0,
     disk.RECLAIM: 0,
     disk.POOL: 0,
     disk.BASE: 50 * GIB,
     disk.MAX: 188 * GIB,
 }
-"""The release review of #1895: 70 GiB of measured container room, nothing growing, reclaimed, pooled or reserved,
-and a work image whose clone base is 50 GiB - larger than the 15 GiB of one core in the class table."""
+"""The release review of #1895: a work image whose clone base is 50 GiB - larger than the 15 GiB of one
+core in the class table -, on a device with 20 GiB of measured container room: one start (`START_MIB`), not two."""
 
 
 def _settled(scene: Moves, *sessions: str) -> None:
@@ -629,19 +631,19 @@ HEARTBEAT = "UPDATE hub.device SET capacity = capacity || %s::jsonb, updated_at 
 
 
 def measured_free(scene: Moves, free_mib: int) -> None:
-    """A heartbeat of the caller `short` that measured `free_mib` free in the container now, nothing growing."""
-    _measured(scene, {**UNBASED, disk.CONTAINER_FREE: free_mib})
+    """A heartbeat of the caller `short` that measured `free_mib` above the reserve in the container now."""
+    _measured(scene, {**UNBASED, disk.CONTAINER_FREE: RESERVE + free_mib})
 
 
 def image_race(scene: Moves, monkeypatch: pytest.MonkeyPatch, session: str) -> list[bool]:
     """The scene of a heartbeat between the reads of the caller's figures and of its reservations, with the switch
     `central_images` on (`occupancy.counting_images`): `session` named its session VM long ago, the caller `short`
-    measured 20 GiB free, and a build of a VM image started on it now holds 10 GiB of them in the hub's reservations,
-    so a work VM of one core (15 GiB) fits by no figure. A minute and more later the device's next heartbeat - another
-    connection, really committed - measures the build VM's disk: 10 GiB free, the build's promise held by the
-    measurement. It commits right before the first read of the reservations that follows (`armed` is empty once it
-    did), so the figures read before still name the 20 GiB from before the build VM took them, beside reservations
-    without its promise: 20 GiB less nothing would fit.
+    measured 20 GiB free above the reserve, and a build of a VM image started on it now holds 10 GiB of them in the
+    hub's reservations, so a work VM of one core (15 GiB) fits by no figure. A minute and more later the device's next
+    heartbeat - another connection, really committed - measures the build VM's disk: 10 GiB free, the build's promise
+    held by the measurement. It commits right before the first read of the reservations that follows (`armed` is empty
+    once it did), so the figures read before still name the 20 GiB from before the build VM took them, beside
+    reservations without its promise: 20 GiB less nothing would fit.
 
     Before it is armed, the device's presence and load measurement are renewed at the advanced clock while its stored
     capacity - the old disk measurement and its time - and the time the hub received it stay as they were: the caller
@@ -651,7 +653,7 @@ def image_race(scene: Moves, monkeypatch: pytest.MonkeyPatch, session: str) -> l
     _settled(scene, session)
     measured_free(scene, 20 * GIB)
     now = scene.now()
-    figures = {**UNBASED, disk.CONTAINER_FREE: 20 * GIB, diskroom.MEASURED_AT: int(now.timestamp())}
+    figures = {**UNBASED, disk.CONTAINER_FREE: RESERVE + 20 * GIB, diskroom.MEASURED_AT: int(now.timestamp())}
     scene.desk.execute(IMAGE_BUILD, new_id(), "a" * 40, new_id(), scene.short.id, new_id(), now, now, 10 * GIB, now)
     assert _reserved(scene).work_mib == 10 * GIB
     stored = "SELECT capacity, updated_at FROM hub.device WHERE id = %s"
@@ -671,7 +673,7 @@ def image_race(scene: Moves, monkeypatch: pytest.MonkeyPatch, session: str) -> l
         if armed:  # the device's next heartbeat, measured after the build VM's start
             armed.clear()
             at = scene.now()
-            moved = json.dumps({disk.CONTAINER_FREE: 10 * GIB, diskroom.MEASURED_AT: int(at.timestamp())})
+            moved = json.dumps({disk.CONTAINER_FREE: RESERVE + 10 * GIB, diskroom.MEASURED_AT: int(at.timestamp())})
             scene.desk.execute(HEARTBEAT, moved, at, scene.short.id)
         return real(connection, devices, now, **values)
 
@@ -744,18 +746,18 @@ def test_a_heartbeat_without_measured_figures_after_an_image_placement_grants_no
     [
         dict(ROOM),
         {**ROOM, disk.ROOM: 150 * GIB},
-        {**ROOM, disk.CONTAINER_FREE: 40 * GIB},
-        {**UNBASED, disk.CONTAINER_FREE: 40 * GIB, disk.WORK_FREE: 40 * GIB},
+        {**ROOM, disk.CONTAINER_GROWTH: 0},
+        {**ROOM, disk.WORK_FREE: 40 * GIB, disk.WORK_GROWTH: 0},
     ],
-    ids=["no_disk_figure", "legacy_room", "container_without_growth", "work_without_growth"],
+    ids=["no_disk_figure", "legacy_room", "growth_alone", "work_volume_alone"],
 )
 def test_a_measurement_time_without_complete_figures_keeps_a_started_builds_promise(
     scene: Moves, monkeypatch: pytest.MonkeyPatch, figures: dict[str, int]
 ) -> None:
     """Review 2 of #2231 at 0c4c085: a started image build's promise was released by any capacity whose measurement
     time (`disk_measured_s`) lies after the start, also one without measured disk figures. A heartbeat measured beyond
-    `SKEW` after the start that carries no measured figure (none, or only the legacy room) or a cut pair (a volume's
-    free space without its growth) cannot hold the build VM's disk, so `IMAGE_RESERVED_SQL` keeps the promise whole
+    `SKEW` after the start that carries no measured figure (none, or only the legacy room) or none of the
+    container's free space cannot hold the build VM's disk, so `IMAGE_RESERVED_SQL` keeps the promise whole
     (`Reserved.image_mib`) and the work start waits for the disk, where the legacy judgement would admit with the
     promise dropped. The next complete measurement after the start releases it, and the start is granted."""
     monkeypatch.setitem(occupancy._bound, "central_images", True)
@@ -779,9 +781,9 @@ def test_a_measurement_time_without_complete_figures_keeps_a_started_builds_prom
 
 
 def test_a_grant_reserves_the_clone_base_its_vm_really_takes(scene: Moves) -> None:
-    """Release review of #1895: the hub admitted a 1-core start on the 50 GiB clone base but stored 15 GiB, so after
-    the grant 55 GiB looked free and a second 50 GiB clone was granted on the same figures. The grant now stores the
-    disk the clone takes (`disk.clone_mib`), also after its ticket closed, until a measurement holds it."""
+    """Release review of #1895: the grant of a 1-core start on a 50 GiB clone base stores the disk the clone has
+    (`disk.clone_mib`), not the 15 GiB of its class row, and is charged with what such a VM takes at its start
+    (`start_mib`), also after its ticket closed, until a measurement holds it."""
     first, second = (scene.task(state="working")[1] for _ in range(2))
     scene.desk.offline(scene.room)
     _settled(scene, first, second)
@@ -790,20 +792,20 @@ def test_a_grant_reserves_the_clone_base_its_vm_really_takes(scene: Moves) -> No
     client = scene.fleet.client(scene.short)
     assert client.post(PATH, json=sized(first, 1, 1)).json() == {"state": "grant"}
     assert ticket(scene, first) == [(UUID(scene.short.id), None, 50 * GIB, False)]
-    assert _reserved(scene) == diskroom.Reserved(work_mib=50 * GIB)
+    assert _reserved(scene) == diskroom.Reserved(work_mib=diskroom.START_MIB, work_memory_mib=2048)
     # the renewal keeps the stored grant; the close keeps its grant time, so it still counts before a new measurement
     scene.desk.hub.clock.advance(5)
     assert client.post(PATH, json=sized(first, 1, 1)).json() == {"state": "grant"}
     assert client.post(PATH, json=sized(first, 1, 1, action="close")).json() == {"state": "closed"}
     assert ticket(scene, first) == [(None, None, 50 * GIB, True)]
-    assert _reserved(scene) == diskroom.Reserved(work_mib=50 * GIB)
-    # an equivalent local start on the same figures: 70 - 50 = 20 GiB < 50 GiB, it waits for the disk
+    assert _reserved(scene) == diskroom.Reserved(work_mib=diskroom.START_MIB, work_memory_mib=2048)
+    # an equivalent local start on the same figures: 20 - 16 = 4 GiB of room, it waits for the disk
     assert waits(client.post(PATH, json=sized(second, 2, 1)).json()) == ("waiting", "disk")
     assert ticket(scene, second) == [(None, "disk", 15 * GIB, False)]
-    # a fresh measurement holds the clone's 50 GiB as growth (and more free space came meanwhile): the grant is no
-    # longer reserved on top, so 120 - 50 = 70 GiB fit the next clone - counted twice, only 20 would be left
+    # a fresh measurement holds what the clone took: the grant is no longer reserved on top, so 16 GiB of room fit the
+    # next clone - counted twice, nothing would be left - and what the clone could still grow to decides nothing
     scene.desk.hub.clock.advance(int(diskroom.SKEW.total_seconds()) + 5)
-    _measured(scene, {**LEGACY_BASE, disk.CONTAINER_FREE: 120 * GIB, disk.CONTAINER_GROWTH: 50 * GIB})
+    _measured(scene, {**LEGACY_BASE, disk.CONTAINER_FREE: RESERVE + 16 * GIB, disk.CONTAINER_GROWTH: 50 * GIB})
     assert _reserved(scene) == diskroom.NONE
     assert client.post(PATH, json=sized(second, 2, 1)).json() == {"state": "grant"}
     assert ticket(scene, second) == [(UUID(scene.short.id), None, 50 * GIB, False)]
@@ -820,19 +822,22 @@ def test_a_grant_stores_the_class_disk_unless_the_base_is_larger(scene: Moves, b
     client = scene.fleet.client(scene.short)
     assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "grant"}
     assert ticket(scene, session) == [(UUID(scene.short.id), None, stored * GIB, False)]
-    assert _reserved(scene) == diskroom.Reserved(work_mib=stored * GIB)
+    charged = diskroom.start_mib(stored * GIB)
+    assert _reserved(scene) == diskroom.Reserved(work_mib=charged, work_memory_mib=2048)
 
 
 def test_a_legacy_work_volume_is_charged_the_clone_base_too(scene: Moves) -> None:
-    """A work VM lands on the legacy work volume and in the container: both rooms lose the clone's 50 GiB."""
+    """A work VM lands on the legacy work volume and in the container: both rooms lose the clone's start."""
     first, second = (scene.task(state="working")[1] for _ in range(2))
     scene.desk.offline(scene.room)
     _settled(scene, first, second)
-    _measured(scene, {**LEGACY_BASE, disk.CONTAINER_FREE: 200 * GIB, disk.WORK_FREE: 70 * GIB, disk.WORK_GROWTH: 0})
+    _measured(
+        scene, {**LEGACY_BASE, disk.CONTAINER_FREE: 200 * GIB, disk.WORK_FREE: RESERVE + 20 * GIB, disk.WORK_GROWTH: 0}
+    )
     client = scene.fleet.client(scene.short)
     assert client.post(PATH, json=sized(first, 1, 1)).json() == {"state": "grant"}
     assert client.post(PATH, json=sized(first, 1, 1, action="close")).json() == {"state": "closed"}
-    # the container has 150 GiB left, the work volume 20: the work volume binds
+    # the container has room left, the work volume 4 GiB: the work volume binds
     assert waits(client.post(PATH, json=sized(second, 2, 1)).json()) == ("waiting", "disk")
     assert ticket(scene, second)[0][1] == "disk"
 

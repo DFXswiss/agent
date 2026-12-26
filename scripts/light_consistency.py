@@ -83,8 +83,10 @@ LAUNCHER_GUARD = (
 the build (the job `e2e static` of platform-web.yml); the part `platform` skips it in its tests (`LAUNCHER_CHECK`)."""
 LAUNCHER_SKIP = "LAUNCHER_CHECK"
 """The variable by which the job tells its platform tests to skip that guard; `launcher` runs the guard without it."""
-INSTALL = 'python3 -m pip install -e ".[platform,platform-test]"'
-"""The install step of the job `check` (`tests/platform/test_light_consistency.py` keeps both equal)."""
+INSTALL = 'python3 -m pip install -e ".[platform,platform-test,login]"'
+"""The install step of the parts of platform-pr-check (`tests/platform/test_light_consistency.py` keeps both equal);
+`login`, since the part `platform` also runs the static checks, whose mypy checks the tests of the login automation
+(ADR-2775)."""
 
 
 def listed() -> dict[str, list[str]]:

@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/v1/orgs/{org}/workflows` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/workflows` | browser | plain | partly measured [P-PR2900](../P-PR2900.md) |

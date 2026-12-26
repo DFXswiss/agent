@@ -15,7 +15,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from agent_runner.github import archives
 from agent_runner.reconcile.engine import Run
 from agent_runner.registry import ReconcileStep
 from agent_runner.sessions.service import service_for
@@ -62,7 +61,6 @@ def wiper_for(run: Run) -> Wiper:
             context.config.contexts_dir,
             resultfiles.directory(context.config.tmp_dir),
         ),
-        archives=archives.root(context),
         blobs=Path(context.config.contexts_dir) / "blobs",  # `ContextEnv.blobs`
         purge=purge,
         wall=run.sync.wall,

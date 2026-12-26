@@ -100,7 +100,8 @@
    ends `failed` `size_exceeded`. A result with `existing:true` (an open pull request found by the executor) is
    answered `status:"duplicate"` without `duplicate_of`.
 6. **Duplicates** (`_duplicate`): the original's outcome from its local row or its verified `operation.result` event
-   (`results.original_outcome`, an inbox pull per poll while the original is not local), counted only when the
+   (`results.original_outcome`; while the original is not local each poll asks for its result by name,
+   `results.fetch_named`, so it waits for no other event of the inbox), counted only when the
    original carries this operation's dedupe tag (any other original the hub names stays unanswered), polled every second
    within the MCP wait (20 s from the request): `duplicate` with `duplicate_of` and the original's result; an original
    that failed gives `failed` with its error; nothing final in time gives `pending` with `duplicate_of`.
@@ -369,13 +370,6 @@ HOLD_LATE = "late"
 HOLD_FULL = "full"
 ERROR_KEYS = frozenset({"code", "message", "pointers", "retryable"})
 
-Refresh = Callable[[], Awaitable[object]]
-
-
-async def _no_refresh() -> None:
-    return None
-
-
 PRECHECK_FAILED = "A pre-check of the operation failed"
 
 
@@ -437,7 +431,6 @@ class Pipeline:
         executors: Mapping[str, Executor],
         prechecks: Mapping[str, Precheck] | None = None,
         notify: Notify | None = None,
-        refresh: Refresh = _no_refresh,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         random: Callable[[], float] = _random.random,
     ) -> None:
@@ -456,7 +449,6 @@ class Pipeline:
         self._reported: dict[str, float] = {}
         """Session ID -> the GitHub quota wait last reported to the hub (`_report_wait`)."""
         self.notify = notify
-        self.refresh = refresh
         self.sleep = sleep
         self.registrar = register.Registrar(client, clock=env.clock, sleep=sleep, random=random, log=env.log)
         self.trigger = asyncio.Event()
@@ -1472,21 +1464,16 @@ class Pipeline:
         assert op.duplicate_of is not None
         deadline = self.env.clock() + max(0.0, MCP_WAIT_S - self.elapsed(op))
         local = await self._original_is_local(op.duplicate_of)
-        if not local:
-            # a device that began the workgroup's scope at its present position keeps no older result (ADR-538
-            # section 6a): the original's result is fetched as named; nothing for a scope pulled from its start
-            await results.fetch_named(self.env.context, self.env.db, op.wg_id, {op.duplicate_of: None})
         while True:
+            if not local:
+                # by its name, wherever it lies: below the position the device began the workgroup's scope at (ADR-538
+                # section 6a) or above what the pull has reached; nothing once the device keeps it
+                await results.fetch_named(self.env.context, self.env.db, op.wg_id, {op.duplicate_of: None})
             async with store_session(self.env.db) as conn:
                 outcome = await self._original(conn, op)
             remaining = deadline - self.env.clock()
             if outcome is not None or remaining <= 0:
                 break
-            if not local:
-                try:
-                    await self.refresh()
-                except Exception as exc:
-                    self.line(f"refresh_failed operation_id={op.id} error={type(exc).__name__}")
             await self.sleep(min(DUPLICATE_POLL_S, remaining))
         answer = self.duplicate_answer(op, outcome)
         key = await records.task_key(op.task_id)
@@ -1642,7 +1629,6 @@ def pipeline_for(context: Any) -> Pipeline | None:
     found = existing(context)
     if found is not None:
         return found
-    from agent_runner.inbox.pull import inbox_for  # noqa: PLC0415 - the inbox imports the consumers of this area
     from agent_runner.sessions.service import service_for  # noqa: PLC0415 - the service imports the extension points
     from agent_runner.sync.runtime import runtime  # noqa: PLC0415
 
@@ -1651,11 +1637,6 @@ def pipeline_for(context: Any) -> Pipeline | None:
     if service is None or sync is None:
         return None
     package = context.host.package
-    inbox = inbox_for(context)
-
-    async def refresh() -> object:
-        return None if inbox is None else await inbox.pull_all()
-
     built = Pipeline(
         service.env,
         client=sync.client,
@@ -1663,7 +1644,6 @@ def pipeline_for(context: Any) -> Pipeline | None:
         executors=registry.executors(package),
         prechecks=prechecks(package),
         notify=finished_notifier(package),
-        refresh=refresh,
         sleep=context.host.sleep,
     )
     return install(context, built)

@@ -129,7 +129,10 @@ describe('the overview of the AI value', () => {
     await loaded();
     expect(screen.queryByTestId('value.costs.link')).toBeNull();
     act(() => costMonitoring(store));
-    expect(screen.getByTestId('value.costs.link')).toHaveAttribute('href', `/o/${ORG}/costs?period=7d`);
+    // a page that has just appeared reads the store again only once its effects ran, which `act` does not wait for
+    await waitFor(() =>
+      expect(screen.getByTestId('value.costs.link')).toHaveAttribute('href', `/o/${ORG}/costs?period=7d`),
+    );
     expect(text('value.costs.link')).toBe("The API value's token costs on the page Costs");
   });
 
@@ -199,7 +202,10 @@ describe('the overview of the AI value', () => {
     ).toEqual(['claude-fable-5-2', 'Model not known']);
     expect(within(models).getAllByTestId('value.models.list.item')[1]).toHaveAttribute('data-model', '');
     expect(within(models).getAllByTestId('value.row.share')).toHaveLength(2);
-    expect(screen.getByTestId('uplot')).toHaveTextContent('Subscription value per day: Subscription value; axis 1.2');
+    // the chart is loaded on its own, after the page
+    await waitFor(() =>
+      expect(screen.getByTestId('uplot')).toHaveTextContent('Subscription value per day: Subscription value; axis 1.2'),
+    );
     expect(screen.getByTestId('uplot')).toHaveAttribute('data-palette', 'chart-series-2');
     // the data table names every bucket in the answer's time zone
     fireEvent.click(screen.getByTestId('monitoring.chart.table-toggle'));
@@ -441,7 +447,9 @@ describe('the full lists', () => {
     await waitFor(() => expect(screen.getAllByTestId('value.model.row')).toHaveLength(2));
     expect(screen.queryByTestId('value.costs.models')).toBeNull();
     act(() => costMonitoring(store));
-    expect(screen.getByTestId('value.costs.models')).toHaveAttribute('href', `/o/${ORG}/costs/models?period=30d`);
+    await waitFor(() =>
+      expect(screen.getByTestId('value.costs.models')).toHaveAttribute('href', `/o/${ORG}/costs/models?period=30d`),
+    );
     expect(text('value.costs.models')).toBe('The token costs per model on the page Costs');
     // the lists of tasks and people have no such page of the same figure
     cleanup();

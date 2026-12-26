@@ -15,6 +15,8 @@
   queries and the parsing of GitHub's answers), `rules` (the reader's own facts for `derive`: the newest review per
   run and GitHub's rollup state `ci_of`), `store` (the writes and change rows) and
   `a38_reviews` (the hub's copy of the A38 review parser, section 5).
+- `lists`: the lists of test runs and response times of the core repositories, read by the reader (ADR-2784).
 
-The tables are those of migration `20261214110324_core_pulls` (section 4).
+The tables are those of migration `20261214110324_core_pulls` (section 4) and, for `lists`, those of migration
+`20261226090000_core_lists`.
 """

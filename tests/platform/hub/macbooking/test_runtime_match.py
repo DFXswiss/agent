@@ -155,6 +155,46 @@ def test_a_booking_cancelled_between_the_two_reads_is_not_started(bill: Bill, mo
     assert all(not quantity.get("minimum") for _amount, quantity in mac_charges(bill))
 
 
+def test_a_booking_cancelled_before_any_box_reached_its_holder_costs_nothing(bill: Bill) -> None:
+    """ADR-1106 section 2: a member's cancel of a booking that waits for its box charges nothing while no box reached
+    its holder - the runner books none for a booking the device state no longer lists, so no item names it."""
+    _session, booking_id = booked_by_member(bill)
+    path = f"/v1/workgroups/{bill.meter.desk.wg}/mac-booking"
+    assert bill.scene.writer.browser.post(f"{path}/end", json={"booking_id": booking_id}).status_code == 200
+    bill.hub.clock.advance(3600)
+    assert bookings(bill)[0][0] == "void"
+    assert mac_charges(bill) == []
+
+
+def test_the_box_of_a_cancelled_booking_that_reached_its_holder_is_charged(bill: Bill) -> None:
+    """Review 2 of #2796: the runner booked the box and handed it to the holder before the cancel reached it - an actual
+    allocation, which the runner keeps for its minimum period (E-86). Its items name the void booking, match no booking
+    and are charged at the Mac hour like every Mac of no booking, never free; the cancel stays a cancel (no minimum
+    charge, the booking stays void), and another Mac of the workgroup is charged the same."""
+    session, booking_id = booked_by_member(bill)
+    path = f"/v1/workgroups/{bill.meter.desk.wg}/mac-booking"
+    assert bill.scene.writer.browser.post(f"{path}/end", json={"booking_id": booking_id}).status_code == 200
+    for _hour in range(2):
+        bill.hub.clock.advance(3600)
+        assert marked(bill, session, 3_600_000, booking_id) == ("ok", None)
+    assert [amount for amount, _quantity in mac_charges(bill)] == [HOUR, HOUR]
+    assert all(not quantity.get("minimum") for _amount, quantity in mac_charges(bill))
+    assert bookings(bill)[0][0] == "void"
+    now = bill.hub.clock()
+    wg, device = UUID(bill.meter.desk.wg), UUID(bill.device.id)
+    with bill.hub.pool.connection() as connection:
+        found = mac.uncovered_ms(
+            connection,
+            wg,
+            device,
+            start=now - mac.MICROSECOND * 3_600_000_000,
+            end=now,
+            runtime_ms=3_600_000,
+            named=(True, UUID(booking_id)),
+        )
+    assert found == (3_600_000, None)
+
+
 def test_the_store_finds_only_the_named_booking(bill: Bill, ops: Ops) -> None:
     scene(bill)
     _task, session = bill.meter.session()

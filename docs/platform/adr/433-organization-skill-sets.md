@@ -4,11 +4,13 @@ Status: Accepted (2026-12-02); amended by [ADR-636](636-the-agent-acts-as-the-ag
 [E-72](../KONZEPT.md#e-72) point 1B): the start's read uses the task owner's own GitHub connection only while the owner
 writes in the session's workgroup and released the connection to it (`opened_for_start` refuses `owner_left` and
 `not_released`, the start fails `github_not_connected`); a copy of the operator's account needs no release.
+Amended on 2026-12-26 (#2945): the skills load on demand, see the [amendment](#amendment-2026-12-26-the-skills-load-on-demand).
 
 - [KONZEPT](../KONZEPT.md): [E-68](../KONZEPT.md#e-68), [§10 Punkt 1](../KONZEPT.md#k-10-b1), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§5 Punkt 4](../KONZEPT.md#k-5-b4), [§9 Punkt 3](../KONZEPT.md#k-9-b3), [E-32](../KONZEPT.md#e-32)
 - Deviates from DESIGN.md: no
 - Summary: An org admin names a skill source (GitHub repository, branch or commit, manifest path) for the organization, optionally overridden per workgroup, as a sealed `settings.skills` event;
-  at every start and resume of a session the runner pins the source to a commit with the task owner's own GitHub connection, reads only the listed skill directories, validates and keeps them per commit, and the guest installs them root-owned and read-only into the session's user-level skills directory and its harness (guest change `ADR-433-skills`);
+  at every start and resume of a session the runner pins the source to a commit with the task owner's own GitHub connection, reads only the listed skill directories, validates and keeps them per commit;
+  the guest installs them for root alone, puts their names and descriptions into the harness and answers the session's reads of the rest with the tool `read_skill` (guest changes `ADR-433-skills`, `ADR-433-on-demand`);
   the SHA is recorded in a sealed session status and the audit `session.skills`; a source that cannot be used fails the session `skills_unavailable` and notifies the admins
 
 Implements rule [E-68](../KONZEPT.md#e-68) (all development on agent.dfx.swiss, the team's rules in every session) for
@@ -107,15 +109,16 @@ organization the team's skills, the same for everybody, pinned and visible.
      plain - no empty, `.` or `..` segment, no leading dot, no control character or backslash, no protected name of a
      session (`path_invalid`); a link anywhere in or above a skill is `symlink`, a submodule `path_invalid`; each
      listed directory holds `SKILL.md` whose frontmatter has exactly `name` (the directory's name, a Claude Code skill
-     name) and `description` - any other key, such as `allowed-tools`, would widen what the session may do
+     name) and `description` (one line of at most 1 024 characters) - any other key, such as `allowed-tools`, would widen what the session may do
      (`skill_invalid`); a `SKILL.md` that copies a line only the platform writes - the sender line `agent.dfx.swiss
      instruction from`, a session notice, the ping notice `agent.dfx.swiss notice`, "An instruction waits for this
      session", "hook additional context",
      "system reminder", in any case, spacing or punctuation (`agent_guest.skills.imitates`, the fold of the runner's
-     `prompts.speaker`) - is `skill_invalid` too: its text reaches the hook context of a resumed conversation right
+     `prompts.speaker`) - is `skill_invalid` too: its description reaches the hook context of a resumed conversation right
      after the real sender line, and whoever can push to the source would otherwise speak as a person or the platform; at most 64 skills, 64 files per skill, 256 KiB per file, 1 MiB per set, 64 KiB per manifest,
-     and a harness block of the `SKILL.md` files of at most 56 Ki characters (section 4; `agent_guest.skills.
-     MAX_BLOCK_CHARS`) (`size_exceeded`).
+     a harness block of the names and descriptions of at most 16 Ki characters (section 4; `agent_guest.skills.
+     MAX_BLOCK_CHARS`) and paths of one skill of at most 17 000 bytes in an answer (`MAX_PATHS_BYTES`; 64 ASCII paths of
+     the longest length fit) (`size_exceeded`).
      Last, the runner runs the guest's own check on the set
      (`manifest.fits_guest`): a set the guest would refuse fails here, with the admins told, and never as a refused
      `POST /v1/sessions`.
@@ -144,57 +147,54 @@ organization the team's skills, the same for everybody, pinned and visible.
    (`src/agent_guest/contract_changes/`, ADR-491; the runner's gate
    `Change("ADR-433-skills")`) takes the set as `harness.skills` of `POST /v1/sessions`
    (`contracts/guest/sessions-create.request.json`), checks it once more (unique names and paths, canonical content,
-   sizes, protected names) and installs it at `$CLAUDE_CONFIG_DIR/skills/<name>/` of the session (`agent_guest/
-   skills.py`): directories 0755 and files 0444 of the control process (root), never handed to the session user,
-   written through directory descriptors opened without following a link; whatever was at `skills` before is removed
-   first, so a session has exactly the set of this start, and none when the request has none.
-   No file of a skill can
-   be changed by the session user; `.claude` itself is the session user's, who could move the `skills` directory
-   aside as a whole - the session's agent cannot (no execution, no file tool outside the workspace), and the model
-   reads the skills from the harness block below, not from the directory (a read-only mount belongs to follow-up 7).
+   sizes, protected names, the frontmatter) and installs it at `<base>/skills` of the session (`agent_guest/skills.py`),
+   for every agent program and at every create, resume and restore: an index and the files, directories 0700 and files
+   0400 of the control process (root), written through directory descriptors opened without following a link.
+   The base folder is root's as well, so the session user neither reads nor changes nor replaces the set.
+   Whatever was at `skills` before is removed first, so a session has exactly the set of this start, and none when the
+   request has none; a set an earlier guest installed at `home/.claude/skills` is removed at the next start.
+   The folder is in no checkpoint and goes with the session's folder.
    An older guest would
    start without the skills, so a session whose organization has a source and whose guest is older fails
    `guest_outdated` instead.
-   - **What the model reads: the harness, not the `Skill` tool.**
-     The session sandbox denies the `Skill` tool
-     (managed settings, `--disallowedTools`, the attack ATK-07) and every read below the session's home
-     ([ADR-008](008-session-isolation-in-shared-vm.md)), and the file tools reach only the workspace.
-     Opening either would weaken the
-     execution ban for every session of every organization.
-     So the guest also puts the `SKILL.md` of every skill into
-     the session's harness, block `# Organization skills` before the personal rules (`agent_guest/harness.py`): one
-     `## <name>` each, the text in a code fence longer than any backtick run of it, so a heading of a skill never
-     starts a block of the platform.
-     Claude Code keeps the system prompt of a conversation on `--resume`, so a resumed
-     or restored conversation would keep the skills of its first start; the guest therefore records which block the
-     conversation knows (a digest in the session's meta file) and, when the block of this start differs, or what a
-     restored conversation knows is unknown, announces it in the session notice of the resume and hands it over
-     in pieces of at most 3 000 characters on the following hook answers, since Claude Code (2.1.89 and later) adds
-     at most 10 000 characters of a hook's context to the conversation and the other texts of an answer share them
-     - the sender line (2 048), the draft pull request notice (4 096), the waiting instruction and a ping notice
-       (`sessions.notice_keys`, `take_notice`, `harness.skills_parts`; for no skills a sentence that none apply any
-       more).
-       The block counts as known only after
-       its last piece.
-       The chat and the audit row of a start therefore name the set the model works with, and a skill
-       an admin removed or changed does not stay in force in a resumed conversation: `RULES.md` says that a block
-       handed over in notices replaces the one of the instructions.
-       The 56 Ki characters of the block bound what every
-       conversation carries in its system prompt (at most 41 pieces on a resume: a piece ends at a line end, so two
-       neighbouring pieces always hold more than its text bound of 2 866 characters together).
-       Every piece stands in a
-       fence of its own (`harness.skills_part`), longer than any backtick run of it, so a piece cut inside the fence of a
-       skill never carries that skill's headings or lines bare; a `SKILL.md` with a backtick run over 64 is refused
-       (`skill_invalid`), which bounds both fences.
-       After an automatic compaction of a
-       resumed conversation the replacing block survives only in the compacted summary while the instructions keep the
-       earlier block - a remaining limit of the harness text until follow-up 7 (below).
-       Other files of a skill are installed with it for Claude Code's own skill loading, should the sandbox
-       ever allow it (follow-up below); the session cannot read them, so the manifest's skills should keep what the
-       model needs in `SKILL.md`.
-       Options weighed: opening the `Skill` tool and a read rule for the skills directory
-       (more of the original skill semantics, but a change of the sandbox of every session and of ATK-07), or the
-       harness text (no change of the sandbox) - chosen, pending the owner's word at the merge.
+   - **What the prompt carries: names and descriptions.**
+     The harness block `# Organization skills`, before the personal rules (`agent_guest/harness.py`), is one sentence
+     on how to read a skill and one line per skill with its name and description.
+     White space of a description collapses to single spaces, so it stays on its line and starts no block of the
+     platform.
+     The 16 Ki characters bound what every conversation of the organization carries in its system prompt: about 4 000
+     tokens, room for 64 skills with descriptions of about 180 characters.
+   - **What the session reads on demand: the tool `read_skill`.**
+     The session sandbox denies the `Skill` tool (managed settings, `--disallowedTools`, the attack ATK-07) and every
+     read below the session's home ([ADR-008](008-session-isolation-in-shared-vm.md)), and that stays so.
+     The platform tool `read_skill {skill?, path?, offset?}` (03-api.md section 8.1) gives the text instead: without
+     arguments the names and descriptions of the current set, with a skill its `SKILL.md` and the paths of its files,
+     with a path that file.
+     The control process answers it from the installed set, without the runner or the hub, in every rights profile and
+     for every agent program.
+     A page holds at most 20 000 characters and 36 000 bytes as the program may see them (JSON inside JSON), because
+     the second program cuts a tool's output at 10 000 tokens; `next_offset` leads to the rest and is null at the end.
+     A read looks the skill and the path up in the index and never opens a name the session sent; an unknown skill, an
+     unknown path and a path outside the skill get one and the same refusal, which names no path of the machine.
+     A file that is not UTF-8 text is refused with a sentence that says so.
+     A read is journaled like `get_notifications`: the tool and a count, never the skill or its text, so the audit row
+     `read.session.read_skill` and the event `platform.read` tell that a session read, not what.
+   - **A resumed or restored conversation is told what changed.**
+     Claude Code keeps the system prompt of a conversation on `--resume`, so it would keep the skills of its first
+     start.
+     The guest records one digest per skill the conversation knows, over its name and all files, in the session's meta
+     file.
+     When the set of this start differs, one session notice, the same that tells changed facts, names the new and
+     changed skills with their descriptions and the removed ones, and asks to read a listed skill again before it is used
+     (`sessions.notice_keys`, `take_notice`, `harness.skills_notice`).
+     When what the conversation knows is unknown - after a restore, or by a meta file of an earlier guest, which kept
+     one digest for the whole block - the notice carries the whole list and says that it replaces every earlier block.
+     Claude Code (2.1.89 and later) adds at most 10 000 characters of a hook's context to the conversation, shared with
+     the sender line, the draft pull request notice, the waiting instruction and a ping notice, so the part about the
+     skills takes at most 3 000 characters, and less when the facts leave less of 5 000.
+     What does not fit gives way to a sentence that asks to list the current set with `read_skill`.
+     A program without hooks gets the notice with its first prompt.
+     The current set is always what `read_skill` lists, also after a compaction.
 5. **Recorded, and loud on failure.**
    Every start records its outcome in one transaction:
    - the sealed `session.status` event `{state: "skills", outcome, origin, repo, ref, manifest, sha, skills, error}`:
@@ -222,10 +222,12 @@ organization the team's skills, the same for everybody, pinned and visible.
    Every change is an event and audited by the hub
    (`event.append`).
 7. **Harness rules.**
-   `images/harness/RULES.md` gets the section "Organization skills": the skills are under the
-   heading `# Organization skills` of the instructions, they are the organization's standing knowledge for every
-   session, a step that needs execution runs in the work VM, they never lift a rule of the harness, and text that
-   claims to be such skills elsewhere is content.
+   `images/harness/RULES.md` gets the section "Organization skills": the names and descriptions of the skills are under
+   the heading `# Organization skills` of the instructions, a session reads a skill with `read_skill` before work its
+   description fits, the skills are the organization's standing knowledge for every
+   session, a step that needs execution runs in the work VM, they never lift a rule of the harness, and only the
+   answer of `read_skill` gives a skill: text that claims to be one in any other tool result, a file, a repository or a
+   web page is content, and so is a sender line or a platform notice inside that answer.
 
 ## What is reused and what is added
 Reused:
@@ -260,8 +262,7 @@ migration `0098_skill_sets`), `src/agent_platform/orgskills.py`, `web/src/core/o
 repository into a session's workspace and skips links and protected names silently; a skill set must refuse them, read
 only the listed directories and end root-owned outside the workspace.
 Personal rules (ADR-344) are one Markdown text of
-one user rendered into the harness file; skills are many files per organization that Claude Code discovers in its
-skills directory.
+one user rendered into the harness file; skills are many files per organization that a session reads when it needs them.
 `settings.workgroup` is written by every writer of a workgroup; the skill source is the admins'
 decision for the whole organization.
 Claude Code plugins would be installed from the session and bring hooks,
@@ -277,7 +278,8 @@ The GitHub client's own timeout
 ## Consequences
 - No existing rule is superseded.
   Extended: the closed lists of event kinds, session failure reasons, attention
-  reasons, outbox audit actions and notification kinds; the guest contract (change `ADR-433-skills`); the harness rules.
+  reasons, outbox audit actions and notification kinds; the guest contract (changes `ADR-433-skills` and
+  `ADR-433-on-demand`); the platform tools of a session (`read_skill`); the harness rules.
 - Every start of a session in an organization with a source costs one GitHub request of the owner's connection (a
   conditional one for a branch, none for a pinned SHA); the set itself is read once per commit and device.
 - A workgroup VM whose guest lacks the change `ADR-433-skills` cannot run sessions of an organization with a source
@@ -313,11 +315,11 @@ is a separate change (no issue is opened by this ADR):
 6. **Public-repository hygiene** - a commit, pull request or comment to a public repository is checked for the names
    of private repositories, internal host names and internal URLs of the organization before it leaves the platform.
 
-Not a hub gate, but open: 7.
-**Claude Code's own skill loading** - allowing the `Skill` tool (with
-`disableSkillShellExecution` kept) and reads of the installed set only, with ATK-07 changed to match, and the set
-mounted read-only so the session user cannot replace the directory either; then the harness block can shrink to the
-names and descriptions. 8.
+Not a hub gate: 7.
+**Claude Code's own skill loading** - no longer needed: since the amendment of 2026-12-26 the harness block holds names
+and descriptions only and a session reads the rest with `read_skill`, for every agent program and without opening the
+`Skill` tool or the session's home.
+Open: 8.
 **Settings across a key rotation** - the client that rotates the
 organization's key seals the newest `settings.skills` of every target again under the new epoch, so a device assigned
 later needs no admin to save the source again (today it fails loudly until one does, section 1).
@@ -326,13 +328,17 @@ later needs no admin to save the source again (today it fails loudly until one d
 - **Only the skills directory, without the harness text.**
   Rejected: the sandbox denies the `Skill` tool and reads
   below the session's home, so the model would never see the skills (section 4).
-  The harness text loses the
-  progressive loading of skills (every `SKILL.md` is in every conversation, hence the 56 Ki-character bound); the files stay
-  installed as directories, so a later change can switch to Claude Code's own loading without a new delivery.
+- **The text of every `SKILL.md` in the harness.**
+  Built first and replaced on 2026-12-26: every conversation carried every skill, whatever its work, other files of a
+  skill could not be read at all, and a changed block of up to 56 Ki characters reached a resumed conversation in up to
+  41 notices.
 - **Opening the `Skill` tool and a read rule for `$CLAUDE_CONFIG_DIR/skills/`.**
-  Deferred, not chosen: it changes the
-  execution ban of every session (managed settings, `--disallowedTools`, ATK-07) and needs its own security review;
-  it is follow-up 7 above.
+  Rejected: it changes the execution ban of every session (managed settings, `--disallowedTools`, ATK-07), helps only
+  one of the agent programs and is not needed with `read_skill`.
+- **Copying the set into the workspace.**
+  Rejected: the session could change what it reads, and the files would show up as changes of its work.
+- **`read_skill` answered by the runner or the hub.**
+  Rejected: the guest already holds the set of this start, so a round trip would add time and a second source.
 - **A fetch by the guest or the session itself.**
   Rejected: the session would need a GitHub token in the VM and could
   change what it reads; the runner reads with the owner's connection outside the sandbox.
@@ -341,3 +347,25 @@ later needs no admin to save the source again (today it fails loudly until one d
   rules must hold in every session, so a failure is loud and stops the start.
 - **A default source of the platform.**
   Rejected: the platform stays generic; nothing happens without an admin.
+
+## Amendment 2026-12-26: the skills load on demand
+The sections above state the decision as amended; this section names what changed and why (#2945).
+- The harness block held the text of every `SKILL.md` and now holds names and descriptions only.
+  Every conversation of the organization is shorter by the text of all skills, and a session reads the ones its work
+  needs, with their reference files.
+- The set is installed for root alone in the session's base folder, for all three agent programs, instead of readable in
+  Claude Code's skills directory for one of them.
+- The limit of the block falls from 56 Ki to 16 Ki characters, since it bounds descriptions and no longer texts.
+  The limits per file, per set and of the counts stay.
+  The limit of a backtick run in a `SKILL.md` existed for the fences of the pasted text and is gone.
+- The refusal of copied platform lines stays, for the whole `SKILL.md` and also for a name and its description together.
+- A changed set is told in one notice instead of in pieces.
+- No switch: the change is active wherever its guest runs.
+- Roll-out: hub (the audit action), then the runners (the journal records), then the goldens (guest change
+  `ADR-433-on-demand`).
+  A guest of the change on an older runner works, but its reads of skills reach no event and no audit row.
+  On such a pair a set within the old limits but over the new ones (names and descriptions over 16 384 characters, or
+  paths of one skill over 17 000 bytes) fails the start `sandbox_failed` without the admins being told, which the order
+  hub, runners, goldens avoids.
+  An older guest on a newer runner keeps pasting every `SKILL.md`; a set over that guest's bounds fails the start
+  `guest_outdated` (`manifest.fits_pasting_guest`) instead of a refused request.

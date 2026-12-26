@@ -159,6 +159,11 @@ _TASK: ContextVar[str | None] = ContextVar("admission_task", default=None)
 """The task whose VM start the current asyncio task requests (`requesting`), for the holds of `refused`."""
 
 
+def central_start() -> bool:
+    """The hub places the start of the current asyncio task again when it is refused here (`requesting`)."""
+    return _CENTRAL.get()
+
+
 @contextlib.contextmanager
 def requesting(task_id: str | None, *, central: bool = False) -> Iterator[None]:
     """Name the task whose VM start runs inside: a hold `refused` creates meanwhile carries it (VM-QUEUE)."""
@@ -282,8 +287,9 @@ class Admission:
         """MiB admitted for workgroup VMs that are not in the store yet (clones in flight; set by the VM manager)."""
         self.pending_disk: Callable[[], int] = _nothing
         """GiB of disk booked for workgroup VMs that the store's rows do not show yet (set by the VM manager,
-        `Pool.disk_in_flight`): the growth of a restarting VM whose row is still `stopped`, a clone before its row and
-        the pool VMs being filled. Every area's disk room counts it (`workvm.service.disk_room_of`, ADR-1085 D3)."""
+        `Pool.disk_in_flight`): the restarts and clones until they ended and the pool VMs being filled, each charged
+        what a start takes (`diskfit.start_gib`). Every area's disk room counts it (`workvm.service.disk_room_of`,
+        ADR-2928)."""
         self.store: Any = None
         """The store for the mirror of the waiting requests (set by the VM area); None: no mirror."""
 

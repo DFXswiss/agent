@@ -28,6 +28,31 @@
           "type": "null"
         }
       ]
+    },
+    "further": {
+      "description": "the whole list of further installations of the same App on other GitHub accounts, through which the hub acts for the repositories of those accounts (ADR-2842); absent, the kept list stays, and clearing the choice empties it. An installation or account named twice, the chosen one again, or a list beside a cleared choice is 400 request_invalid.",
+      "type": "array",
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "properties": {
+          "installation_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "account_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "installation_id",
+          "account_id"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [

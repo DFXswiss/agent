@@ -6,7 +6,9 @@ The real hub on a uvicorn server with device sockets of `websockets` clients (`G
 `B`, which accepts and boots it. Then `A` opens the source's end of the phase `calls`, the hub hints `B` (`work.call`
 with the placement's ID only), `B` joins, and the frames pass between the two sockets; the audit names the work
 placement. An end of a device the placement does not name in that role, of a placement that does not run (before its
-start, after its cancel, past its lease) and of the phase of a run is `not_found`. The phase exists only while the
+start, after its cancel, past its lease) and of the phase of a run is `not_found`. An open stream lasts as long as the
+placement runs: the hub repeats the check of the target's end and ends the stream `expired` after a cancel or a lease
+that ran out. The phase exists only while the
 switch `work_vm_anywhere` is on: off, a frame of it closes the socket as an invalid frame, as before the phase existed,
 without a statement or a hint - also for a running placement, whose calls the switch thus ends. Every HTTP call made
 while the ends wait answers within 100 ms.
@@ -170,6 +172,46 @@ def test_a_placement_that_ended_takes_no_end(hub: HubHarness, live: LiveHub, sce
     assert cancelled.json()["state"] == "cancelled"
     _send(source, "run.open", placement, "source", phase=PHASE)
     assert _next(source, "run.")["reason"] == "not_found"
+
+
+@pytest.mark.parametrize("ended", ["cancelled", "lease"])
+def test_an_open_stream_ends_with_its_placement(
+    hub: HubHarness, live: LiveHub, scene: Moves, monkeypatch: pytest.MonkeyPatch, ended: str
+) -> None:
+    """The hub repeats the check of the target's end while the stream is open (here every 200 ms instead of hourly):
+    it survives every check while the placement runs, and the target is hinted only once, by the source's opening. The
+    first check after the placement was cancelled, or after its lease ran out, ends it `expired` at both ends."""
+    checks: list[str] = []
+    admitted = workstream.admitted
+
+    def counted(connection: Any, device: UUID, placement: UUID, *, phase: str, role: str, now: datetime) -> UUID:
+        checks.append(role)
+        return admitted(connection, device, placement, phase=phase, role=role, now=now)
+
+    monkeypatch.setattr(workstream, "admitted", counted)
+    monkeypatch.setattr(stream, "STREAM_SECONDS", 0.2)
+    placement = _running(scene)
+    source = _socket(live, _key(scene, scene.short))
+    target = _socket(live, _key(scene, scene.room))
+    _send(source, "run.open", placement, "source", phase=PHASE)
+    assert _next(target, workstream.HINT)["placement_id"] == placement
+    _send(target, "run.open", placement, "target", phase=PHASE)
+    assert [_next(socket, "run.")["type"] for socket in (source, target)] == ["run.paired"] * 2
+    seen = _types_within(target, 1.5)
+    assert workstream.HINT not in seen
+    assert "run.closed" not in seen
+    assert len(checks) >= 4
+    assert checks == ["source"] + ["target"] * (len(checks) - 1)
+    if ended == "cancelled":
+        body = {"placement_id": placement, "reason": "released"}
+        assert scene.fleet.client(scene.short).post(CANCEL, json=body).json()["state"] == "cancelled"
+    else:
+        hub.clock.advance(int(runplace.ATTEMPT_LEASE.total_seconds()) + 1)
+    for socket in (source, target):
+        frame = _next(socket, "run.")
+        assert (frame["type"], frame["reason"]) == ("run.closed", "expired")
+    assert (UUID(placement), PHASE) not in stream.CHANNELS.transfers
+    assert [row[0] for row in _audited(scene, placement, 2)][-2:] == ["run_stream.connect", "run_stream.close"]
 
 
 def _closed_code(socket: ClientConnection, timeout: float = 10) -> int | None:

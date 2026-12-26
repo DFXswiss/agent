@@ -116,15 +116,18 @@ GUARD_REMOVED = (
     "DFXswiss/wdk-protocol-fiat-dfx",
     "DFXswiss/agent-core",
     "DFXswiss/tools",
+    "21gifts/app",
+    "21gifts/api",
 )
 """The repositories the runner's file names in `a38.inline` and `a38.guard_removed` (hub-only merge, 2026-12-18; the
-last three since their guard workflows were retired, ADR-871 addendum of 2026-12-24)."""
+three after the first seven since their guard workflows were retired, ADR-871 addendum of 2026-12-24; those of
+21gifts since their guard workflow ends before its first job, ADR-871 addendum of 2026-12-26)."""
 
 SHIPPED: Mapping[str, Any] = {
     "schema": "approval-policy/v1",
     "check_name": "agent/approval",
     "check_app_id": 6080269,
-    "repositories": ["DFXswiss/*"],
+    "repositories": ["DFXswiss/*", "21gifts/app", "21gifts/api"],
     "a38": {
         "inline": list(GUARD_REMOVED),
         "guard_removed": list(GUARD_REMOVED),
