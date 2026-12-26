@@ -392,8 +392,9 @@ def test_the_deltas_of_the_real_git_are_read(tmp_path: Path) -> None:
 # -- the workflow files of a pushed commit ---------------------------------------------------------------------------
 
 
-def listing(*entries: tuple[str, str], truncated: object = False) -> bytes:
-    tree = [{"path": path, "sha": sha, "type": "blob", "mode": "100644"} for path, sha in entries]
+def listing(*entries: tuple[str, ...], truncated: object = False) -> bytes:
+    """A recursive listing of `(path, sha)` or `(path, sha, mode)` entries."""
+    tree = [{"path": e[0], "sha": e[1], "type": "blob", "mode": e[2] if len(e) > 2 else "100644"} for e in entries]
     return json.dumps({"sha": A, "tree": tree, "truncated": truncated}).encode()
 
 
@@ -474,13 +475,14 @@ def test_commits_the_daemon_made_need_no_comparison() -> None:
         ([("ci.yml", B)], [("ci.yml", B)], False),
         ([("ci.yml", B)], [("ci.yml", A)], True),
         ([("ci.yml", B)], [], True),
+        ([("ci.yml", B)], [("ci.yml", B, "100755")], True),  # GitHub's comparison lists a change of the mode alone
         ([("old.yml", B)], [("old.yml", B)], True),  # the default branch holds another file
         ([], [], False),
     ],
-    ids=["unchanged", "changed", "removed", "beyond-default", "none"],
+    ids=["unchanged", "changed", "removed", "mode", "beyond-default", "none"],
 )
 def test_the_listings_of_made_commits_tell_a_workflow_change(
-    before: list[tuple[str, str]], after: list[tuple[str, str]], widens: bool
+    before: list[tuple[str, ...]], after: list[tuple[str, ...]], widens: bool
 ) -> None:
     """Row R-078 (`push.workflows_between`): only the default branch's directory is still asked."""
     asked: list[str] = []
@@ -495,7 +497,7 @@ def test_the_listings_of_made_commits_tell_a_workflow_change(
         async with client(handle) as github:
             await github.keep(objects.commit_path("o/r", B), {}, made([{"sha": A}]))
             for sha, files in ((A, before), (B, after)):
-                kept = listing(("README.md", B), *((f".github/workflows/{name}", blob) for name, blob in files))
+                kept = listing(("README.md", B), *((f".github/workflows/{e[0]}", *e[1:]) for e in files))
                 await github.keep(f"/repos/o/r/git/trees/{sha}", merge_base.LISTING_QUERY, kept)
             assert await push.workflows_between(github, "o/r", A, B, "main") is widens
             assert not [path for path in asked if "/compare/" in path]
