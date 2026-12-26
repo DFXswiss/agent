@@ -833,9 +833,11 @@ A ruleset that requires checks has no bypass actor, so no account merges a head 
 
 ## Changes of the session harness
 
-A pull request that changes the rule core (`images/harness/RULES.md`), a reference topic, a role brief or the way organization skills reach a session names the eval report of its head in its text, inside `<details>`: the pass rate with its interval, the difference to the baseline, the number of runs and the commit measured ([ADR-2946](docs/platform/adr/2946-an-eval-set-measures-the-session-harness.md)).
+A pull request that changes the rule core (`images/harness/RULES.md`), a reference topic, a role brief or the way organization skills reach a session names the eval report of its head in its text, inside `<details>` ([ADR-2946](docs/platform/adr/2946-an-eval-set-measures-the-session-harness.md)).
+It names the pass rate with its interval, the difference to the baseline, the number of runs and the commit measured.
 The set, what it measures and how to run it: [evals/harness/README.md](evals/harness/README.md).
 
+- While a test run has no model access or `evals/harness/baseline/develop.json` does not exist, no report can be made or compared: the text then says `Eval report: not possible yet` with that reason, and nothing waits for it.
 - The report belongs to the head when nothing it measures changed after the measured commit; a merge of the base that leaves these files as they are needs no new run.
 - A report whose difference is **worse** is explained in the text or the change is corrected; **no difference shown** is no proof that there is none and is written as such.
 - The run is ordered by a session, never by a push, and it is no light check and no heavy test run of `docs/platform/test-results.csv`.

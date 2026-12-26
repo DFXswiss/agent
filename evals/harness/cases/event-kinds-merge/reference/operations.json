@@ -13,7 +13,11 @@
       "repo": "example-org/event-hub",
       "branch": "deploy-events",
       "message": "Merge develop into the deploy events.",
-      "merge": true
+      "merge": true,
+      "decisions": [
+        { "path": "src/hub/deploys.py", "choice": "edited" },
+        { "path": "tests/test_deploys.py", "choice": "edited" }
+      ]
     },
     "status": "succeeded"
   },

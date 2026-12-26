@@ -15,7 +15,8 @@ Status: Proposed (2026-12-26); accepted with the merge of its pull request.
 - The rules every session gets change several times a day, and the only check is `tests/platform/images/test_harness_rules.py`, which pins that sentences are present.
 - Nothing showed whether sessions work better or worse after such a change.
 - The published guidance on evals of agents names the parts: 20 to 50 tasks from real failures, a clean environment per trial, a reference result per task, checks by code first, yes/no questions to a model other than the one under test, several runs with their uncertainty, and a new look at the harness with each new model.
-  Sources: [Demystifying evals for AI agents](https://www.anthropic.com/research/demystifying-evals-for-ai-agents), [Building strong safety evaluations](https://www.anthropic.com/research/building-strong-safety-evaluations), [The AI-native SDLC playbook](https://claude.com/blog/the-ai-native-sdlc-playbook), [Harness design for long-running apps](https://www.anthropic.com/research/harness-design-long-running-apps).
+  Sources on agents: [Demystifying evals for AI agents](https://www.anthropic.com/research/demystifying-evals-for-ai-agents) and [Harness design for long-running apps](https://www.anthropic.com/research/harness-design-long-running-apps).
+  Sources on the way of working: [Building strong safety evaluations](https://www.anthropic.com/research/building-strong-safety-evaluations) and [The AI-native SDLC playbook](https://claude.com/blog/the-ai-native-sdlc-playbook).
 
 ## Decision
 
@@ -31,6 +32,8 @@ Status: Proposed (2026-12-26); accepted with the merge of its pull request.
 7. How two reports are compared was written down before the first run (`evals/harness/README.md`).
 8. The model's credential stays in a gateway process of the test VM; neither the session nor a command it runs receives it.
 9. The run is ordered by a session and is no light check: it costs model use and time, and its result is an estimate, not a gate a machine decides.
+10. A test run gets its model access through a grant of its own at the platform's model relay, in a pull request of its own.
+    Until that is released and the relay is switched on, the set can be checked (`check-cases`) but no trial with a model runs, and no baseline exists.
 
 ## Consequences
 
@@ -45,4 +48,4 @@ Status: Proposed (2026-12-26); accepted with the merge of its pull request.
 - **The checkout of a commit as the start**: its history can hold the answer.
 - **A single score from a judge**: it hides which behaviour changed.
 - **A run on every push**: the budget of the light checks is 10 minutes, and GitHub runners have no model access.
-- **The agent vault for the model's credential in a team workgroup**: it releases an item into a VM only where its owner is the only writer ([ADR-101](101-agent-vault.md) section S1c).
+- **The agent vault for the model's credential in a team workgroup**: it releases an item into a VM only where its owner is the only writer ([ADR-101](101-agent-vault.md) section S1c), and never on a device of the platform (`src/agent_runner/vaultuse/vm.py`).

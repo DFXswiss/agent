@@ -54,7 +54,7 @@ automatically: the auto-updater is off in the golden (`DISABLE_AUTOUPDATER`, man
 - Step: PERF-01 time to working
   - Command: `e2e/platform/run.sh --topology t1 --only PERF-01` with `E2E_PERF_RUNS=20 E2E_PERF_SHORT_RUNS=10`
   - Pass: every run and p95 < 10 s (07 §5.3); compare with the previous version's numbers
-- Step: Eval set of the session harness ([evals/harness/README.md](../../../evals/harness/README.md), [ADR-2946](../adr/2946-an-eval-set-measures-the-session-harness.md)); it runs in test VMs, not on the runner device
+- Step: Eval set of the session harness (`evals/harness/README.md`, [ADR-2946](../adr/2946-an-eval-set-measures-the-session-harness.md)); it runs in test VMs, not on the runner device
   - Command: the run of the README on the change's head with the new version, compared with the baseline of `develop`
   - Pass: the difference is not **worse**; the report is named in the acceptance file
 - Step: Live mini turn (optional, owner decision)

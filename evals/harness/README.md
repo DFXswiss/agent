@@ -39,6 +39,21 @@ Exit code 0 is pass; exit code 1 with at least one printed line is fail; everyth
 It is run in its place, because it reads the shared helper `graders/checklib.py`.
 
 An entry of `operations` with the type `get_subagent_result` and the parameter `session_id` scripts the answer of a subagent.
+An entry with `after` applies only once the session requested an operation of that type that was not refused, for example a new head that appears after the order to repair it.
+
+## How it is run
+
+Every command runs with `test.run` from the root of a checkout, after `pip install -e '.[platform,platform-test,login]'` in a virtual environment.
+`run` needs root and an arm64 test VM, because the pinned agent program exists only for that.
+
+- `python scripts/harness_eval.py check-cases`: every reference passes and every unchanged start fails; needs no model.
+- `python scripts/harness_eval.py run --model <model> --judge-model <other model> --shard I/N --commit <sha> --out <dir>`: the trials of one part; `--cases <id>` runs single cases, `--repetitions` sets the runs per case.
+- `python scripts/harness_eval.py merge <report.json>... --out <dir>`: joins the reports of the parts.
+- `python scripts/harness_eval.py compare <report.json>`: the difference to the baseline.
+- `python scripts/harness_eval.py validate-judge --judge-model <model>`: the judge against the labelled sample.
+
+`run` and `validate-judge` read the model access from `HARNESS_EVAL_MODEL_URL`, `HARNESS_EVAL_MODEL_TOKEN` and `HARNESS_EVAL_MODEL_KIND`.
+A test run of the platform has no such access yet, so no baseline is stored and the judge is not validated yet ([ADR-2946](../../docs/platform/adr/2946-an-eval-set-measures-the-session-harness.md), point 10).
 
 ## What is measured
 
