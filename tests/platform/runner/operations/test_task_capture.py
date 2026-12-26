@@ -10,7 +10,9 @@ import pytest
 
 from agent_runner.crypto.encoding import b64u_decode, parse_json
 from agent_runner.crypto.event import open_event
+from agent_runner.operations import checks, rules
 from agent_runner.operations.executors import EXECUTORS
+from agent_runner.operations.extensions import CheckFailed
 
 from ..reconcile.rig import Rig, device_keys, scope_key
 from .kit import WG, run, setup
@@ -84,6 +86,48 @@ def test_the_open_target_of_the_entry_is_answered_as_existing(rig: Rig, target: 
         assert (op.state, op.result) == ("succeeded", {"target": target, "existing": True})
 
     run(rig, body)
+
+
+@pytest.mark.parametrize(
+    "entry", [ENTRY, {"repo": f"{'o' * 39}/{'r' * 100}", "list": "response-times", "entry": "e" * 200}]
+)
+def test_the_text_and_the_entry_fit_the_description(rig: Rig, entry: dict[str, Any]) -> None:
+    """The bound of `task.meta` holds the text with the line that names the entry: up to it the task is sealed, one
+    character more is refused with the length this entry leaves."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env, executors=EXECUTORS)
+        kit_.hub.decider = _captured
+        sid = await kit_.session()
+        room = min(4000, 4096 - len(rules.entry_line(entry)))
+        op = await kit_.run(sid, TYPE, entry | {"title": "Repair", "text": "x" * room})
+        assert op.state == "succeeded"
+        meta = kit_.hub.requests[-1]["task_capture"]["new"]["meta_event"]
+        key = scope_key("wg", WG, meta["header"]["epoch"])
+        opened = parse_json(open_event(key, meta, b64u_decode(device_keys().sig_public)))
+        assert opened["description"] == "x" * room + rules.entry_line(entry)
+        assert len(opened["description"]) == min(4096, 4000 + len(rules.entry_line(entry)))
+        kit_.hub.decider = None
+        kit_.hub.decisions.append({"state": "rejected", "error_code": "params_invalid"})
+        op = await kit_.run(sid, TYPE, entry | {"title": "Repair", "text": "x" * (room + 1)})
+        assert (op.state, op.error_code) == ("rejected", "params_invalid")
+        assert "task_capture" not in kit_.hub.requests[-1]
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("text", [3705, 3706])
+def test_a_long_entry_names_the_length_it_leaves(text: int) -> None:
+    """4096 less the 391 characters of the longest line."""
+    entry = {"repo": f"{'o' * 39}/{'r' * 100}", "list": "response-times", "entry": "e" * 200}
+    params = entry | {"title": "Repair", "text": "x" * text}
+    if text == 3705:
+        checks._capture_check(params)
+        return
+    with pytest.raises(CheckFailed) as refused:
+        checks._capture_check(params)
+    assert refused.value.pointers == ["/params/text"]
+    assert "at most 3705 characters" in str(refused.value.message)
 
 
 def test_an_accepted_answer_without_a_target_fails(rig: Rig) -> None:

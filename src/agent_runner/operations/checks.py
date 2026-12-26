@@ -1190,13 +1190,23 @@ def _job_logs_check(params: Mapping[str, Any]) -> None:
 
 def _capture_check(params: Mapping[str, Any]) -> None:
     """`task.capture` names who repairs the entry: a new task by `title` and `text`, or exactly one of `task_id` and
-    `number` (ADR-2778)."""
+    `number` (ADR-2778). The text and the line that names the entry make the description of the new task
+    (`rules.entry_line`), so a long name of the entry leaves less than 4000 characters for the text."""
     named = {name for name in ("title", "text", "task_id", "number") if name in params}
     if named not in ({"title", "text"}, {"task_id"}, {"number"}):
         raise CheckFailed(
             "params_invalid",
             pointers=sorted(_pointer(name) for name in ("title", "text", "task_id", "number")),
             message="Name title and text for a new task, or only task_id, or only number for an existing target.",
+        )
+    allowed = rules.DESCRIPTION_MAX - len(rules.entry_line(params))
+    if len(str(params.get("text", ""))) > allowed:
+        raise CheckFailed(
+            "params_invalid",
+            pointers=[_pointer("text")],
+            message=(
+                f"The text for this entry has at most {allowed} characters: the task's description also names the entry."
+            ),
         )
 
 

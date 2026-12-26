@@ -161,6 +161,7 @@ from agent_runner.operations import (
     records,
     release_record,
     review_record,
+    rules,
 )
 from agent_runner.operations.dedupe import WINDOWS, dedupe_slot
 from agent_runner.operations.extensions import CheckFailed, known_code
@@ -645,18 +646,14 @@ async def new_task(
     return {"task_id": task_id, "meta_event": meta}
 
 
-ENTRY_LINE = "\n\nIgnored entry: `{entry}` in the {list} list of {repo}."
-"""The end of the description of a task that repairs an ignored entry: whoever works on it reads what it is about."""
-
-
 async def task_capture(
     conn: AsyncConnection[Any], sealer: Sealer, op: Operation, *, at: str, params: Mapping[str, Any]
 ) -> dict[str, Any]:
     """The `task_capture` of a checked `task.capture` (module docstring, ADR-2778): the entry and the target the request
-    names, else a new task (`new_task`; the description ends with the entry, `ENTRY_LINE`)."""
+    names, else a new task (`new_task`; the description ends with the entry, `rules.entry_line`)."""
     found = {name: params[name] for name in ("repo", "list", "entry", "task_id", "number") if name in params}
     if "title" in params:
-        described_entry = str(params["text"]) + ENTRY_LINE.format_map(params)
+        described_entry = str(params["text"]) + rules.entry_line(params)
         found["new"] = await new_task(conn, sealer, op, at=at, title=params["title"], description=described_entry)
     return found
 

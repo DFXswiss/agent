@@ -15,15 +15,19 @@ exactly one target: a task, or a pull request of the same repository. One operat
 
 A target is open while its task is not `closed` or its pull request is `open`; the hub reads that from `hub.task` and
 `hub.core_pull` and keeps no second state, and asks GitHub nothing. While the entry's target is open, every request
-answers it (`existing`) and writes nothing, whatever it names; once it is closed or merged the entry counts as assigned
-to nobody and the next request takes the row over. All of it runs under the audit lock of the registration, and the
-primary key of `hub.entry_repair` holds the one row of an entry.
+answers it (`existing`), captures no task and assigns nothing, whatever it names; once it is closed or merged the entry
+counts as assigned to nobody and the next request takes the row over. All of it runs under the audit lock of the
+registration, and the primary key of `hub.entry_repair` holds the one row of an entry.
 
-`refusal` decides before anything is written: `params_invalid` without the field or with none or several targets,
-`not_found` for a repository that is no listed and coordinated core repository of the organization and for a named
-target that is no open task or pull request of the asking task's own workgroup (a pull request belongs to the workgroup
-of its responsible task, `core_pull.responsible_task`), `limit_exceeded` for a new assignment while the asking task's
-sessions made `MAX_OPEN` open ones.
+A registration reads its entry once (`read`), and `refusal` and `assign` both judge that one read: a target closes
+without the audit lock (a pull request by the background read of GitHub), and a second read that found it closed would
+assign a target `refusal` never checked.
+
+`refusal` decides before a task is captured or a target assigned: `params_invalid` without the field or with none or
+several targets, `not_found` for a repository that is no listed and coordinated core repository of the organization and
+for a named target that is no open task or pull request of the asking task's own workgroup (a pull request belongs to
+the workgroup of its responsible task, `core_pull.responsible_task`), `limit_exceeded` for a new assignment while the
+asking task's sessions made `MAX_OPEN` open ones.
 
 An entry's assignment holds for the whole organization, so its target may be a task of a workgroup the reader does not
 read: the answer then says `task_id` null, as the list of pull requests hides such a task
@@ -73,6 +77,13 @@ _TARGETS = (
 )
 ENTRY = f"SELECT {_COLUMNS} FROM hub.entry_repair r{_TARGETS} WHERE r.repo_id = %s AND r.list = %s AND r.entry = %s"
 """The entry's row with its target's state: three rows by key."""
+REPLAYED = (
+    f"SELECT {_COLUMNS} FROM hub.core_repo c JOIN hub.entry_repair r ON r.repo_id = c.id{_TARGETS}"
+    " WHERE c.org_id = %s AND c.full_name = %s AND r.list = %s AND r.entry = %s"
+    " ORDER BY r.operation_id = %s DESC, r.assigned_at DESC LIMIT 1"
+)
+"""The entry's row whether its repository is still listed or not, for a repetition (`replayed`). A repository listed
+again is a new row of `hub.core_repo`: the row the operation wrote comes first, else the newest."""
 OPEN_OF_TASK = (
     f"SELECT count(*) FROM hub.entry_repair r{_TARGETS} WHERE r.asking_task_id = %s"
     " AND CASE WHEN r.task_id IS NULL THEN p.state = 'open' ELSE t.state <> 'closed' END"
@@ -131,28 +142,48 @@ class Assignment:
         return {"kind": "task", "task_id": str(self.task_id) if self.wg_id in readable else None}
 
 
-def _assignment(connection: Connection, repo: UUID, request: TaskCapture) -> Assignment | None:
+@dataclass(frozen=True)
+class Entry:
+    """The entry a registration names, as `read` found it: its listed repository and its row, if it has one."""
+
+    repo: UUID
+    row: Assignment | None
+
+    @property
+    def held(self) -> Assignment | None:
+        """The assignment whose target was open at the read."""
+        return self.row if self.row is not None and self.row.open else None
+
+
+def read(connection: Connection, request: TaskCapture | None, task: TaskRow) -> Entry | None:
+    """The entry of a `task.capture`, read once per registration (module docstring); None without the field and for a
+    repository that is no listed and coordinated core repository of the organization."""
+    if request is None:
+        return None
+    try:
+        repo = listed_repo(connection, task.org_id, request.repo)
+    except HubError:
+        return None
     row = connection.execute(ENTRY, (repo, request.list, request.entry)).fetchone()
-    return None if row is None else Assignment(*row)
+    return Entry(repo, None if row is None else Assignment(*row))
 
 
-def refusal(connection: Connection, request: TaskCapture | None, task: TaskRow) -> tuple[str, str] | None:
+def refusal(
+    connection: Connection, request: TaskCapture | None, entry: Entry | None, task: TaskRow
+) -> tuple[str, str] | None:
     """The refusal of a `task.capture` (module docstring), None for one the hub accepts: a request for an entry whose
     target is open is answered also at the bound and whatever target it names."""
     if request is None or not request.one_target():
         return "rejected", "params_invalid"
-    try:
-        repo = listed_repo(connection, task.org_id, request.repo)
-    except HubError:
+    if entry is None:
         return "rejected", "not_found"
-    found = _assignment(connection, repo, request)
-    if found is not None and found.open:
+    if entry.held is not None:
         return None
     named: tuple[Any, ...] | None = (1,)
     if request.task_id is not None:
         named = connection.execute(OWN_TASK, (request.task_id, task.wg_id)).fetchone()
     elif request.number is not None:
-        named = connection.execute(OWN_PULL, (repo, request.number, task.wg_id)).fetchone()
+        named = connection.execute(OWN_PULL, (entry.repo, request.number, task.wg_id)).fetchone()
     if named is None:
         return "rejected", "not_found"
     count = cast(tuple[int], connection.execute(OPEN_OF_TASK, (task.id,)).fetchone())[0]
@@ -163,6 +194,7 @@ def assign(
     connection: Connection,
     task: TaskRow,
     request: TaskCapture,
+    entry: Entry,
     *,
     operation: UUID,
     session: UUID,
@@ -173,12 +205,10 @@ def assign(
     switches: Switches,
     depth: int,
 ) -> dict[str, Any]:
-    """The answer of an accepted `task.capture` (module docstring; `refusal` passed before): the entry's open target
-    with `existing`, else the target it assigns, captured before when the request names none."""
-    repo = listed_repo(connection, task.org_id, request.repo)
-    found = _assignment(connection, repo, request)
-    if found is not None and found.open:
-        return {"target": _shown(connection, found, request, task, owner), "existing": True}
+    """The answer of an accepted `task.capture` (module docstring; `refusal` passed `entry`): the entry's open
+    target with `existing`, else the target it assigns, captured before when the request names none."""
+    if entry.held is not None:
+        return {"target": _shown(connection, entry.held, request, task, owner), "existing": True}
     target = None if request.task_id is None else UUID(request.task_id)
     if request.new is not None:
         target = requests.create(
@@ -196,7 +226,7 @@ def assign(
         )
     connection.execute(
         ASSIGN,
-        (task.org_id, repo, request.list, request.entry, target, request.number, task.id, operation, now),
+        (task.org_id, entry.repo, request.list, request.entry, target, request.number, task.id, operation, now),
     )
     made = Assignment(request.list, request.entry, target, request.number, operation, now, task.wg_id, open=True)
     return {"target": made.target(request.repo.lower(), {task.wg_id})}
@@ -206,14 +236,17 @@ def replayed(
     connection: Connection, task: TaskRow, request: TaskCapture, *, operation: UUID, owner: UUID
 ) -> dict[str, Any]:
     """The answer of a repeated registration of an accepted `task.capture`, writing nothing: the task this operation
-    captured or the target it assigned, else the entry's target as of now with `existing` - an accepted request leaves
-    a row for its entry, and no row is deleted."""
+    captured - also for a repetition that names another entry, since the operation ID alone finds it - or the target it
+    assigned, else the entry's target as of now with `existing`. An accepted request leaves a row for its entry and no
+    row is deleted, so the answer stays the same once the repository is no longer listed (`REPLAYED`)."""
     captured = requests.request_task(connection, operation)
     if captured is not None:
         return {"target": {"kind": "task", "task_id": str(captured)}}
-    found = _assignment(connection, listed_repo(connection, task.org_id, request.repo), request)
-    if found is None:
+    values = (task.org_id, request.repo.lower(), request.list, request.entry, operation)
+    row = connection.execute(REPLAYED, values).fetchone()
+    if row is None:
         raise HubError("id_conflict")  # another entry than the one the first registration named
+    found = Assignment(*row)
     target = {"target": _shown(connection, found, request, task, owner)}
     return target if found.operation_id == operation else {**target, "existing": True}
 

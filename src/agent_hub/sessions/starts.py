@@ -21,9 +21,9 @@ and the pins of a person (a pinned task is listed first).
   session of the listed tasks, the cut ones included (owner rule 2026-12-10: the client counts nothing): the number of
   sessions and per model (`model` null: none known) its number, most used first, then by model. An uncut read counts
   them from the sessions it took; only a cut read asks the database for them (one statement more).
-- The creator of a task: a task a session captured with `person.request` (`task.request_operation_id`,
-  `agent_hub.tasks.requests`) was created by that session for the person it acts for, the task's owner - `kind`
-  `user`, the owner's ID, and the asking session (`hub.operation.session_id`) as `session`. Every other task's
+- The creator of a task: a task a session captured with `person.request` or `task.capture`
+  (`task.request_operation_id`, `agent_hub.tasks.requests`) was created by that session for the person it acts for,
+  the task's owner - `kind` `user`, the owner's ID, and the asking session (`hub.operation.session_id`) as `session`. Every other task's
   creator is the author of its first `task.meta` a user or an agent wrote in the task's workgroup (by the hub's
   receipt order of that scope, `scope_seq`; `author_kind` `user` or `agent`, a device's is skipped - the rule of the
   clients' task owner): a person (`kind` `user`) or an agent account of a person (`kind` `agent`, a row of
@@ -83,7 +83,7 @@ GROUP_OF_STATE = {
 the row's ring) and "Finished"."""
 _SESSION_COLUMNS = "s.id, s.task_id, s.parent_session_id, s.model_id, s.created_at"
 _REQUEST = "LEFT JOIN hub.operation o ON o.id = t.request_operation_id"
-"""The `person.request` that captured a task, with the asking session (module docstring)."""
+"""The `person.request` or `task.capture` that captured a task, with the asking session (module docstring)."""
 _CREATOR = (
     "LEFT JOIN LATERAL (SELECT e.author_id, e.author_kind FROM hub.event e WHERE o.id IS NULL AND e.task_id = t.id"
     " AND e.scope_id = t.wg_id AND e.kind = 'task.meta' AND e.author_kind IN ('user', 'agent')"

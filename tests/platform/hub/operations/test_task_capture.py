@@ -19,6 +19,7 @@ from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops
 from tests.platform.hub.operations.test_task_todos import NUMBER, REPO, _ours, _overview_only, _repo
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.tasks.test_tickets import _second_wg
 
 TYPE = "task.capture"
 RUN = "hub/tasks"
@@ -250,6 +251,84 @@ def test_a_target_the_owner_may_not_read_is_answered_without_its_id(ops: Ops, re
     assert _listed(ops) == {RUN: _task(None)}
 
 
+def test_a_target_of_another_workgroup_the_owner_reads_is_named(ops: Ops, repo: str) -> None:
+    """The answer and its repetition name the task; a member who does not read its workgroup gets no ID."""
+    _asking, session = ops.session()
+    theirs = ops.scene.new_task(wg=_second_wg(ops, ops.scene.writer))
+    _assigned(ops, repo, RUN, theirs)
+    body, _new, answer = _capture(ops, session)
+    assert answer == _accepted(_task(theirs), existing=True)
+    assert ops.register(body).json() == answer | {"replayed": True}
+    assert _listed(ops) == {RUN: _task(theirs)}
+    seen = ops.scene.reader.browser.get(f"/v1/orgs/{ops.desk.org}/repairs/{REPO}")
+    assert [row["target"] for row in seen.json()["repairs"]] == [_task(None)]
+
+
+@pytest.mark.parametrize("target", [{"task_id": new_id()}, {"number": NUMBER + 1}])
+def test_a_target_that_closes_during_the_registration_gives_way_only_to_the_next(
+    ops: Ops, repo: str, monkeypatch: pytest.MonkeyPatch, target: Json
+) -> None:
+    """The background read of GitHub takes no audit lock, so the entry's pull request may close between the checks and
+    the assignment. The checks passed because it was open and never looked at the target this request names: the answer
+    is the pull request they found, and only the next request is judged as one for an entry without a target."""
+    asking, session = ops.session()
+    _ours(ops, repo, asking)
+    _capture(ops, session, number=NUMBER)
+    checked = repairs.refusal
+
+    def then_merged(*args: Any) -> tuple[str, str] | None:
+        found = checked(*args)
+        _pull_state(ops, "merged")
+        return found
+
+    monkeypatch.setattr(repairs, "refusal", then_merged)
+    assert _capture(ops, session, **target)[2] == _accepted(PULL, existing=True)
+    assert _rows(ops) == [("test-results", RUN, None, NUMBER, asking)]
+    assert _capture(ops, session, **target)[2] == NOT_FOUND
+
+
+# ------------------------------------------------------------------------------------------------- the repetition
+
+
+def test_a_repetition_is_answered_after_the_repository_left_the_list(ops: Ops, repo: str) -> None:
+    """Nothing is decided again, so the answers stay: of the operation that captured the task, of the one that assigned
+    a pull request and of the one that found it. Listed again the repository is a new row without entries: the
+    repetitions still find theirs, a new request assigns anew."""
+    asking, session = ops.session()
+    _ours(ops, repo, asking)
+    sent = [
+        _capture(ops, session, "a"),
+        _capture(ops, session, "b", number=NUMBER),
+        _capture(ops, session, "b"),
+    ]
+    ops.desk.execute("UPDATE hub.core_repo SET unlisted_at = %s WHERE id = %s", ops.hub.clock(), repo)
+    assert _capture(ops, session, "b")[2] == NOT_FOUND
+    for body, _task_id, answer in sent:
+        assert ops.register(body).json() == answer | {"replayed": True}
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at) VALUES (%s, %s, %s, %s)",
+        new_id(),
+        ops.desk.org,
+        REPO,
+        ops.hub.clock(),
+    )
+    _sent, task, answer = _capture(ops, session, "b")
+    assert answer == _accepted(_task(task))
+    assert ops.register(sent[1][0]).json() == _accepted(PULL) | {"replayed": True}
+
+
+def test_a_repetition_for_another_entry_is_a_conflict(ops: Ops, repo: str) -> None:
+    """An operation that assigned an existing target is found by its entry; one that captured a task by its ID alone."""
+    _asking, session = ops.session()
+    named, _new, _answer = _capture(ops, session, "a", task_id=ops.scene.new_task())
+    named["task_capture"]["entry"] = "b"
+    response = ops.register(named)
+    assert (response.status_code, response.json()["error"]) == (409, "id_conflict")
+    captured, _task_id, answer = _capture(ops, session, "c")
+    captured["task_capture"]["entry"] = "d"
+    assert ops.register(captured).json() == answer | {"replayed": True}
+
+
 # ----------------------------------------------------------------------------------------------------- the refusals
 
 
@@ -376,6 +455,9 @@ def test_the_read_is_for_members_and_its_cursor_is_checked(ops: Ops, repo: str) 
     assert ops.scene.stranger.browser.get(path).status_code in {403, 404}
     seen = ops.scene.reader.browser.get(path)
     assert (seen.status_code, seen.json()["repairs"][0]["target"]) == (200, _task(task))
+    for unknown in (f"-{owner}/{name}", f"{owner}/{name}%20x", f"{owner}/other"):
+        response = ops.scene.writer.browser.get(f"/v1/orgs/{ops.desk.org}/repairs/{unknown}", extensions=NOT_CONTRACT)
+        assert (response.status_code, response.json()["error"]) == (404, "not_found"), unknown
     for after in ("a", "coverage,a", "test-results,", "test-results, a"):
         refused = ops.scene.writer.browser.get(path, params={"after": after}, extensions=NOT_CONTRACT)
         assert refused.status_code == 400, after
