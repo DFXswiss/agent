@@ -16,6 +16,8 @@ The match is decided per item, not per device: an item keeps the rules of the ru
   - Both absent from an older runner and from an item metered before the runner read `billing.api` 4; never null.
 - Contract: `api/device-state.response.json`, section `billing`: `api` 4 means the hub takes `names_booking` and `booking_id`.
 - Fixtures: `outbox/runtime` `valid/booked-mac.json`, `valid/mac-of-no-booking.json` and `invalid/names-booking-false.json`.
+- Tightened by #2796: `body_runtime` says the two rules itself, as two variants by `vm_kind` (`oneOf`), since the keyword list of the contracts has no `if`/`then` or `dependentRequired`: an item of `session`, `work` or `ci` names neither field, and an item of `mac` may carry `names_booking`, and `booking_id` only together with it (`anyOf`).
+  The fixtures `invalid/booking-id-without-names-booking.json`, `invalid/names-booking-not-mac.json` and `invalid/booking-id-not-mac.json` are refused by the contract now, as the hub refused them before.
 
 ## Hub
 

@@ -93,8 +93,8 @@ def booking_of(body: RuntimeBody) -> tuple[bool, UUID | None]:
 
 def cancelled(connection: Connection, booking_id: UUID, wg_id: UUID, device_id: UUID) -> bool:
     """The booking is one a member cancelled while it waited for its box (`void` with `ended_by`,
-    `agent_hub.macbooking.store.end`): it never started, so the runtime of its Mac is charged nothing (module docstring).
-    One read by the primary key, only for a named item that matched no booking."""
+    `agent_hub.macbooking.store.end`): it never started, so the runtime of its Mac is charged nothing (module
+    docstring). One read by the primary key, only for a named item that matched no booking."""
     return (
         connection.execute(
             "SELECT 1 FROM hub.mac_booking WHERE id = %s AND wg_id = %s AND device_id = %s AND state = 'void'"
@@ -127,7 +127,7 @@ def uncovered_ms(
     strict, booking_id = named
     if strict and booking_id is None:
         return runtime_ms, None
-    if strict:
+    if booking_id is not None:  # strict: the item names this booking
         row = connection.execute(
             "SELECT id, created_at, minimum_until FROM hub.mac_booking WHERE id = %s AND wg_id = %s AND device_id = %s"
             + _OVERLAP,

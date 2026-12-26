@@ -810,8 +810,8 @@ def _use(macs: Macs, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_a_cancelled_booking_ends_its_box_at_once(world: MacWorld, monkeypatch: pytest.MonkeyPatch) -> None:
     """The device booked the box of a member's booking before the member's cancel reached it: the device state names
-    the booking `cancelled`, and the reconcile step ends the box at once (`expired`) and erases it, not at the end of its
-    own minimum period - the booking never started, and the hub charges its runtime nothing (ADR-1106 section 2)."""
+    the booking `cancelled`, and the reconcile step ends the box at once (`expired`) and erases it, not at the end of
+    its own minimum period - the booking never started, and the hub charges its runtime nothing (ADR-1106 section 2)."""
     world.add("mini-01")
     world.session_row(SESSION, TASK)
 
