@@ -2526,7 +2526,7 @@ names its own in `combination_detail` (below).
   A session keeps the usable record it runs on, unless it waits on it or got a `429` there; a record that is deferred, on probation or refused the session lately serves only while no other one is free.
   Equal figures go to the record with the fewest placements, then to the lower ID.
   A reviewer of ADR-1882 starts on a further record only on such a device, also after a refusal for lack of capacity.
-  Its next attempt after such a refusal judges the access again: with none usable it falls back to the base's model with the reason `quota` or `credential`, with a usable one no device takes with `no_device`.
+  Its next attempt after such a refusal judges the access again: with none usable it falls back to the base's model with the reason `quota` or `credential`, with a usable one no other device could ever start with `no_device`; while such a device is only closed for new sessions, offline or full, it waits on its own model (ADR-1882, amendment of 2026-12-26).
   A session of an admin's private organization, while the switch `admin_private_accesses` is on, then takes the record of each organization its owner is an active admin of in which its device acts (`access.admin_served`), the first free one, judged and released exactly as for a session of that organization (ADR-1907).
   Its fallback - and the access of the API key kind - is the owner's own record of the pinned kind,
   `openai_api_key` or `openai_subscription`, an owner record under `CK` exactly like `anthropic_api_key` and
