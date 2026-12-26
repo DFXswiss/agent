@@ -36,7 +36,7 @@
   recorded `stale` or expired unrun, releases the transition, so the planner records the next attempt under a new key.
   `transition_shown`: the reader showed the result of that newest holding `ready` or `draft_hold` of the head - the view
   is a draft after a hold or Ready after a Ready, or the reader recorded that `draft` change after the intent
-  (`hub.core_pull_change`), so a person's next Ready click on a held head is held back again. `light_seen`: the reader
+  (`hub.core_pull_change`), so a held head a bot or app takes out of draft is held back again. `light_seen`: the reader
   keeps a run of a light check of the head (`hub.core_check`): a check run of one of the repository's light workflows
   (`light.runs_of`, by the workflow name the reader keeps) that was not skipped, in any other state. Any other check run
   is none - above all the canceller's skipped `cancel older runs / ... / nothing to run` that lies on every head of

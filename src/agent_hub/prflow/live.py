@@ -3,9 +3,10 @@
 Every `LIVE_INTERVAL_SECONDS` while the switches `hub_pr_orchestration` and `hub_pr_live` are on and the hub's writer
 is available (`WRITER`), one pass takes the recorded intents that are a GitHub write of this job (`KINDS`: `status`,
 `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun`, `ci_cancel`, `ci_approve`), recorded in the mode `live` within
-`LIVE_WINDOW` and without any row in `hub.core_pull_intent_run`, oldest first, in pages of `LIVE_LIMIT` after the last
-one it read: it reads the next page while the page was full and fewer than `LIVE_LIMIT` intents got an outcome, at most
-`PAGES` pages, so intents deferred for want of data (step 1) never starve newer ones. An intent recorded in the mode
+`LIVE_WINDOW` and without any row in `hub.core_pull_intent_run`: first every kind but the status, then the statuses
+(`ORDER`), each oldest first, in pages of `LIVE_LIMIT` after the last one it read. It reads the next page while the page
+was full and fewer than `LIVE_LIMIT` intents got an outcome, at most `PAGES` pages, so intents deferred for want of data
+(step 1) never starve newer ones. An intent recorded in the mode
 `shadow` is never carried out: the shadow job records `live` only while `hub_pr_live` is on and the pull request's own
 organization has a registered writer (`jobs.sweep`, `OrgWriters.registered`), so a head planned before keeps its shadow
 record and is written from its next change.
@@ -31,6 +32,12 @@ can write for every organization. No organization has a writer until the start r
 configuration names none - DEV and STG, which never receive a real DFX credential - writes nothing, and a writer never
 writes for another organization than its own.
 
+**Pace.** GitHub documents secondary limits of about 80 content-creating requests a minute and 500 an hour, and does not
+say which writes count. The job therefore sends at most `PACE_BURST` requests at once and one more every
+`PACE_SECONDS` (`Pace`): at most 20 + 3600 / 10 = 380 in any hour of a hub process, plus what the last write sends
+beyond its first request, which the next ones wait for. A write that finds no room keeps no record and waits. A
+`status` is sent only while its text is the newest planned one of its head (`NEWEST`), an older one is `stale`.
+
 Each intent is carried out at most once:
 
 1. In a first transaction the job takes the hub's advisory lock of its key without waiting (another hub process that
@@ -42,16 +49,17 @@ Each intent is carried out at most once:
    exactly a head the pull request left or a closed pull request, is `stale` the other way round, once the pull request
    is open at that head again. A `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun` or `ci_approve` is decided on the
    assessment of the head, so the job asks the assessor (`jobs.ASSESSOR`, the hub's own facts) again (`RECHECK`): a
-   draft hold needs a hold, a dispatch or recovery a clean Review 1 and missing light checks (the second start after a
-   time limit, a recovery with the detail `reason` = `plan.TIME_LIMIT`, needs light checks that only their time limit
-   ended instead, `_time_limited`), a re-run failed light checks, the approval of a fork's held runs
-   `fork_approval_allowed`. An assessment of exactly the head that refuses makes the intent `stale`; without one (the
-   facts are not fresh, the assessor failed or answered another head) nothing is recorded and the intent is tried again
-   by the next pass, until `LIVE_WINDOW` ends (`deferred`). The write then gets what it names from kept data only
-   (`_filled`): the node ID the central reader keeps, and the runs `runs.py` picks from the mirror
-   (`agent_hub.ghmirror.runs`). While either is missing or not current the intent is `deferred` as well, never guessed.
-   An approval nothing kept proves is claimed and refused with the reason. A stale intent is recorded at once; any other
-   is claimed (`claimed`), and the transaction commits.
+   draft hold needs a person's hold as the Ready rule reads it (`_sent_back`), a dispatch or recovery a clean Review 1
+   and missing light checks (the second start after a time limit, a recovery with the detail `reason` =
+   `plan.TIME_LIMIT`, needs light checks that only their time limit ended instead, `_time_limited`), a re-run failed
+   light checks, the approval of a fork's held runs `fork_approval_allowed`. An assessment of exactly the head that
+   refuses makes the intent `stale`; without one (the facts are not fresh, the assessor failed or answered another head)
+   nothing is recorded and the intent is tried again by the next pass, until `LIVE_WINDOW` ends (`deferred`). The write
+   then gets what it names from kept data only (`_filled`): the node ID the central reader keeps, and the runs `runs.py`
+   picks from the mirror (`agent_hub.ghmirror.runs`). While either is missing or not current the intent is `deferred` as
+   well, never guessed. A write that needs the repository's light workflows (`LIGHT_KINDS`) while the hub knows none is
+   held without a record, counted as `held:no_light_workflows`. An approval nothing kept proves is claimed and refused
+   with the reason. A stale intent is recorded at once; any other is claimed (`claimed`), and the transaction commits.
 2. The job hands the claimed write to the writer outside every database transaction, so a call to GitHub holds no row
    and no lock a request waits for (ADR-1191 section 3).
 3. In a second transaction it records the outcome: `done`, `refused:<code>` (`WriteRefused`) or `failed` (any other
@@ -62,9 +70,11 @@ or a second transaction that failed, leaves the claim, which counts as carried o
 So a write happens at most once, never twice; the next head is planned and recorded anew.
 
 **A writer that is registered but not ready** - right after a start, before the provider's first verification, or while
-GitHub does not answer - loses no write: this job leaves the intents of its organization without a record (`waits`), and
-the shadow job records no new write of it but a cancellation, so the planner plans it again in every pass until the
-writer is ready (`jobs.decide`). An organization without a registered writer is refused as before (`ORG_REFUSED`).
+GitHub does not answer - and one whose provider waits out a rate limit (`FullWriter.paused`) lose no write: this job
+leaves the intents of its organization without a record (`waits`), and the shadow job records no new write of it but a
+cancellation, so the planner plans it again in every pass until the writer is ready (`jobs.decide`). Only the write
+GitHub answered with its rate limit is spent, since its claim stands: at most once goes before a retry. An organization
+without a registered writer is refused as before (`ORG_REFUSED`).
 
 **No write reads GitHub** (KONZEPT E-93), before, during or after the call. GitHub's `403` to an approval, which it also
 answers for a run another approver released meanwhile, is therefore recorded as that refusal and not looked into.
@@ -97,6 +107,7 @@ from datetime import datetime, timedelta
 from typing import Any, Protocol, cast
 from uuid import UUID
 
+from agent_hub.automerge.rules.draft_hold import hold_for
 from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -126,8 +137,19 @@ KINDS: frozenset[IntentKind] = WRITES - {"ready"}
 """The writes this job carries out; the hub's Ready has its own job (module docstring, `prflow.ready`)."""
 RUN_KINDS = frozenset({"ci_cancel", "ci_rerun", "ci_approve"})
 """The writes that name workflow runs (`runs`)."""
-START_KINDS = frozenset({"ci_dispatch", "ci_recover", "ci_rerun"})
-"""The writes that need the light workflows of the repository."""
+LIGHT_KINDS = frozenset({"ci_dispatch", "ci_recover", "ci_rerun", "ci_cancel"})
+"""The writes that need the light workflows of the repository (`_light_files`)."""
+ORDER: tuple[tuple[str, ...], ...] = (tuple(sorted(KINDS - {"status"})), ("status",))
+"""The kinds of a pass in their order: what moves a pull request goes before what only explains it."""
+PACE_BURST = 20
+PACE_SECONDS = 10.0
+"""The requests the job may send at once, and the time after which it may send one more (module docstring, "Pace")."""
+HELD = "held:"
+"""The start of the count of an intent left for the next pass because the hub cannot name what it would write."""
+NO_LIGHT = "no_light_workflows"
+"""Why a write is held while neither the trusted file nor `light.LIGHT` names the repository's light workflows."""
+PACED = "paced"
+"""The count of the pending intents of a page left for a later pass because the pace had no room."""
 GATE_SECONDS = 120
 """How long an unmarked `ci_dispatch` waits for the CI gate's own start of the light checks (module docstring)."""
 STATUS_STATE = "success"
@@ -182,6 +204,17 @@ _PENDING = (
 """The next page of pending intents after a position (`recorded_at`, `id`) of the pass; never a start of the light
 checks marked while the review records decide (`plan.RECORDS`), which only `prflow.dispatch` carries out, so this job
 cannot claim it first with its own writer (Review 2 of #2441)."""
+NEWEST = (
+    "SELECT i.key FROM hub.core_pull_intent i WHERE i.repo_id = %s AND i.number = %s AND i.head_sha = %s"
+    " AND i.org_id = %s AND i.kind = 'status' AND i.mode = 'live' ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1"
+)
+"""The newest status planned for the head, by the index `core_pull_intent_pull`: any older one is outdated."""
+ACTOR = (
+    "SELECT i.detail ->> 'actor' FROM hub.core_pull_intent i WHERE i.repo_id = %s AND i.number = %s"
+    " AND i.kind = 'ready' AND i.mode = 'hub' ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1"
+)
+"""The account the session of the hub's newest Ready of the pull request acts as (`readying.record`), whose own drafts
+hold nothing (ADR-1905 section 1); null for auto-merge's Ready. By the index `core_pull_intent_pull`."""
 NODE = "SELECT node_id FROM hub.core_pull WHERE repo_id = %s AND number = %s"
 """GitHub's node ID of the pull request as the central reader keeps it (`agent_hub.pulls.graphql.Pull.node_id`, E-93;
 the primary key of the reader's row)."""
@@ -212,8 +245,8 @@ class Write:
     organization the repository belongs to (None: no organization, which no `OrgWriters` writes for) and the base the
     reader's row names at the revalidation (`base`; an approval reads it, and the dispatch of a light workflow that
     takes it, `_inputs`). `runs` are the IDs of the workflow runs a cancellation, a re-run or an approval names,
-    `unproven` why an approval left a held run out (`runs.Selection`), and `workflows` the light workflows the
-    repository's trusted file names, for a repository `light.LIGHT` does not name."""
+    `unproven` why an approval or a cancellation left a run out (`runs.Selection`), and `workflows` the light workflows
+    of the repository (`_light_files`)."""
 
     repo: str
     number: int
@@ -268,8 +301,12 @@ class OrgWriters:
         return org in self._writers
 
     def waits(self, org: UUID) -> bool:
-        """`org` has a registered writer that is not ready now: its writes wait (module docstring)."""
-        return self.registered(org) and self.writer_of(org) is None
+        """`org` has a registered writer that is not ready now, or that waits out a rate limit (`paused`): its writes
+        wait (module docstring)."""
+        if not self.registered(org):
+            return False
+        paused = getattr(self._writers[org], "paused", None)
+        return self.writer_of(org) is None or (paused is not None and bool(paused()))
 
     def available(self) -> bool:
         return any(writer.available() for writer in self._writers.values())
@@ -337,9 +374,9 @@ class GitHubWriter:
     re-run and an approval the IDs of their runs (`Write.runs`). `light` names the light workflow files of each
     repository (`owner/name` in lower case) that a dispatch starts with the inputs `head` and `pr` (and `base` where the
     workflow takes it, `_inputs`), as the CI gate of ADR-902 dispatches them; a repository it does not name refuses it
-    (`no_light_workflows`). An approval posts the runs that were proven and then raises why a held one was left out
-    (`Write.unproven`). A write of several runs or workflows goes on over all of them after a refusal, takes GitHub's
-    `409` (the run already ended) as done, and raises the first other refusal after the last one."""
+    (`no_light_workflows`). An approval or a cancellation posts the runs that were proven and then raises why another
+    one was left out (`Write.unproven`). A write of several runs or workflows goes on over all of them after a refusal,
+    takes GitHub's `409` (the run already ended) as done, and raises the first other refusal after the last one."""
 
     def __init__(self, call: Call, light: Mapping[str, Sequence[str]]) -> None:
         self._call = call
@@ -373,7 +410,7 @@ class GitHubWriter:
             "ci_rerun": lambda found: self._posted(found, "rerun-failed-jobs"),
             "ci_dispatch": self._dispatch,
             "ci_recover": self._dispatch,
-            "ci_approve": self._approve,
+            "ci_approve": lambda found: self._posted(found, "approve"),
         }
         # The planner no longer emits these intents for a manual retry. Refuse older queued writes too.
         # The one retry that is the hub's: the second start of a run that only its time limit ended (`TIME_LIMIT`).
@@ -405,17 +442,14 @@ class GitHubWriter:
 
     def _posted(self, write: Write, verb: str) -> None:
         self._each((f"/repos/{write.repo}/actions/runs/{ident}/{verb}", None) for ident in write.runs)
+        if write.unproven is not None:
+            raise WriteRefused(write.unproven)
 
     def _files(self, write: Write) -> tuple[str, ...]:
         files = self._light.get(write.repo.lower())
         if not files:
-            raise WriteRefused("no_light_workflows")
+            raise WriteRefused(NO_LIGHT)
         return files
-
-    def _approve(self, write: Write) -> None:
-        self._posted(write, "approve")
-        if write.unproven is not None:
-            raise WriteRefused(write.unproven)
 
     def _dispatch(self, write: Write) -> None:
         files = self._files(write)
@@ -432,11 +466,62 @@ def _inputs(write: Write, name: str) -> dict[str, Any]:
     return {"ref": write.head_ref, "inputs": inputs}
 
 
-def _allowed(
-    connection: Any, pull: store.Pull, kind: str, detail: Mapping[str, Any], assessor: Assessor
-) -> bool | None:
-    """The assessment of the head still allows a write decided on it (`RECHECK`); any other write is allowed. None
+class Pace:
+    """The room of the job for requests to GitHub (module docstring, "Pace"), a fact of this process: `burst` at once,
+    one more every `seconds`. A write starts only with room for one request; what it sends beyond is owed."""
+
+    def __init__(self, burst: int = PACE_BURST, seconds: float = PACE_SECONDS) -> None:
+        self._step = timedelta(seconds=seconds)
+        self._most = self._left = burst * self._step  # the room as the time that earned it, so nothing is rounded
+        self._at: datetime | None = None
+
+    def room(self, now: datetime) -> bool:
+        if self._at is not None and now > self._at:
+            self._left = min(self._most, self._left + (now - self._at))
+        self._at = now if self._at is None else max(self._at, now)
+        return self._left >= self._step
+
+    def spend(self, requests: int) -> None:
+        self._left -= requests * self._step
+
+
+PACE: list[Pace] = [Pace()]
+"""The pace of the job's passes in this process."""
+
+
+def requests_of(write: Write) -> int:
+    """The most requests the write sends: one per run or light workflow it names, else one."""
+    if write.kind in RUN_KINDS:
+        return len(write.runs)
+    return max(1, len(write.workflows)) if write.kind in LIGHT_KINDS else 1
+
+
+def _sent_back(connection: Any, pull: store.Pull, assessment: Assessment) -> bool | None:
+    """A held pull request that left draft goes back to it: a person's hold stands as the Ready rule reads it
+    (`readying.refusal_of`: only a person's Ready ends it) although a bot or app - the hub's own App among them - took
+    the pull request out of draft. A pull request a person made ready is never sent back, nor one the hub made ready
+    for the session of the account that set the draft (`ACTOR`). None while the facts do not say who made it ready."""
+    fact = assessment.ready_hold
+    state = hold_for(fact)
+    if state == "none":
+        return False
+    ready = fact.get("ready") if isinstance(fact, Mapping) else None
+    by = ready.get("by") if isinstance(ready, Mapping) else None
+    if state != "held" or by not in {"hub", "other"}:
+        return None
+    found = connection.execute(ACTOR, (pull.repo_id, pull.view.number)).fetchone() if by == "hub" else None
+    actor = int(found[0]) if found is not None and str(found[0]).isdigit() else None
+    return hold_for(fact, actor) == "held"
+
+
+def _allowed(connection: Any, pull: store.Pull, row: Sequence[Any], assessor: Assessor) -> bool | None:
+    """The pending row may still be written: a status while it is the newest planned one of its head (`NEWEST`), a write
+    decided on the assessment while the assessment allows it (`RECHECK`, `_sent_back`), any other write always. None
     without an assessment of exactly the head: the assessor answered none or another head, or failed."""
+    kind, detail = str(row[4]), dict(row[6])
+    if kind == "status":
+        newest = connection.execute(NEWEST, (pull.repo_id, pull.view.number, row[3], row[0])).fetchone()
+        return newest is not None and newest[0] == row[5]
     check = _time_limited if restarts(kind, detail) else RECHECK.get(kind)
     if check is None:
         return True
@@ -449,14 +534,18 @@ def _allowed(
         return None
     if assessment is None or assessment.head_sha != pull.view.head_sha:
         return None
-    return check(assessment)
+    allowed = check(assessment)
+    return _sent_back(connection, pull, assessment) if allowed and kind == "draft_hold" else allowed
 
 
-def _light_files(connection: Any, repo: str, repo_id: UUID, number: int) -> tuple[str, ...]:
-    """The light workflows the repository's trusted file names, for a repository `light.LIGHT` does not name."""
+def _light_files(connection: Any, write: Write, repo_id: UUID) -> tuple[str, ...]:
+    """The light workflows of the write's repository, none when the hub knows none. For a cancellation or a re-run those
+    its trusted file names, as the hub keeps them (`dispatch.trusted_in`), else those of `light.LIGHT`; a start asks in
+    the order of `prflow.dispatch`, whose inputs belong to the workflows of `light.LIGHT`."""
     from .dispatch import trusted_in  # noqa: PLC0415 - `dispatch` imports this module
 
-    return () if light.workflows_of(repo) else trusted_in(connection, repo_id, number)[1]
+    listed, trusted = light.workflows_of(write.repo), trusted_in(connection, repo_id, write.number)[1]
+    return (trusted or listed) if write.kind in RUN_KINDS else (listed or trusted)
 
 
 def _picked(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirror: bool) -> Write | str:
@@ -466,12 +555,12 @@ def _picked(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirr
     if found is None:
         return DEFERRED
     if write.kind == "ci_cancel":
-        return replace(write, runs=runs.cancelled(found, write.number).ids)
+        going = runs.cancelled(found, write.number, write.workflows)
+        return replace(write, runs=going.ids, unproven=going.refused)
     if not found.runs:
         return DEFERRED
     if write.kind == "ci_rerun":
-        files = light.workflows_of(write.repo) or write.workflows
-        return replace(write, runs=runs.rerun(found, write.number, files).ids)
+        return replace(write, runs=runs.rerun(found, write.number, write.workflows).ids)
     since, apart = connection.execute(LINEAR, (repo_id, write.base)).fetchone() or (None, False)
     target = runs.Target(write.number, write.head_sha, write.head_ref, write.base)
     chosen = runs.approved(found, target, None if apart else since)
@@ -483,14 +572,17 @@ def _picked(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirr
 
 def _filled(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirror: bool) -> Write | str:
     """The write with everything its request names, from kept data only (module docstring, step 1); `DEFERRED` while
-    something is missing or not current. A marked start is `prflow.dispatch`'s, which names its workflows itself."""
+    something is missing or not current, `HELD` with a reason while the hub knows no light workflow. A marked start is
+    `prflow.dispatch`'s, which names its workflows itself."""
     if write.kind == "draft_hold":
         row = connection.execute(NODE, (repo_id, write.number)).fetchone()
         if row is None or not isinstance(row[0], str):
             return DEFERRED
         return replace(write, detail={**write.detail, "node_id": row[0]})
-    if write.kind in START_KINDS and write.detail.get(RECORDS) != "true":
-        write = replace(write, workflows=_light_files(connection, write.repo, repo_id, write.number))
+    if write.kind in LIGHT_KINDS and write.detail.get(RECORDS) != "true":
+        write = replace(write, workflows=_light_files(connection, write, repo_id))
+        if not write.workflows:
+            return f"{HELD}{NO_LIGHT}"
     return _picked(connection, write, repo_id, now, mirror=mirror) if write.kind in RUN_KINDS else write
 
 
@@ -514,7 +606,8 @@ def _revalidated(
     connection: Any, row: Sequence[Any], assessor: Assessor, now: datetime, *, mirror: bool = False
 ) -> Write | str:
     """The write of a pending row against the reader's newest row (module docstring, step 1); `stale` when it is
-    stale, `DEFERRED` when the head has no assessment now or the write needs data that is missing, `FOREIGN` when the
+    stale, `DEFERRED` when the head has no assessment now or the write needs data that is missing, `HELD` with a reason
+    when the hub cannot name what it would write, `FOREIGN` when the
     repository belongs to another organization than the intent. `mirror`: the mirror's switches are on."""
     org, repo_id, number, head_sha, kind, _, detail = row[:7]
     pull = store.read_pull(connection, cast(UUID, repo_id), int(number))
@@ -526,7 +619,7 @@ def _revalidated(
     left = _left(row, view, now)
     if left is not None:
         return left
-    allowed = _allowed(connection, pull, str(kind), dict(detail), assessor)
+    allowed = _allowed(connection, pull, row, assessor)
     if allowed is None:
         return DEFERRED
     if not allowed:
@@ -548,8 +641,8 @@ def _claim(
     connection: Any, row: Sequence[Any], now: datetime, assessor: Assessor, *, mirror: bool = False
 ) -> tuple[str | None, Write | None]:
     """Step 1 of the module docstring: (`stale`, None) for an intent recorded stale, (`FOREIGN`, None) for one recorded
-    refused because its repository belongs to another organization, (`DEFERRED`, None) for one left
-    for the next pass without a record, (`claimed`, its write) for one claimed, (None, None) when another process
+    refused because its repository belongs to another organization, (`DEFERRED` or `HELD` with a reason, None) for one
+    left for the next pass without a record, (`claimed`, its write) for one claimed, (None, None) when another process
     holds its lock or claimed it first."""
     org, key = cast(UUID, row[0]), str(row[5])
     locked = connection.execute("SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", (LOCK, key)).fetchone()
@@ -559,8 +652,8 @@ def _claim(
     if connection.execute(_RAN, (org, key)).fetchone() is not None:
         return None, None
     found = _revalidated(connection, row, assessor, now, mirror=mirror)
-    if found == DEFERRED:
-        return DEFERRED, None
+    if isinstance(found, str) and (found == DEFERRED or found.startswith(HELD)):
+        return found, None
     write = found if isinstance(found, Write) else None
     outcome = found if isinstance(found, str) else CLAIMED
     connection.execute(_RUN, (uuid7(), org, key, outcome, now))
@@ -580,15 +673,25 @@ def _carried_out(row: Sequence[Any], write: Write, writer: Writer) -> str:
 
 
 def _one(
-    pool: Any, row: Sequence[Any], now: datetime, writer: Writer, assessor: Assessor, *, mirror: bool = False
+    pool: Any,
+    row: Sequence[Any],
+    now: datetime,
+    writer: Writer,
+    assessor: Assessor,
+    *,
+    mirror: bool = False,
+    pace: Pace | None = None,
 ) -> str:
-    """Steps 1 to 3 of the module docstring for one pending intent; the name it is counted by."""
+    """Steps 1 to 3 of the module docstring for one pending intent, whose requests `pace` counts; the name it is counted
+    by."""
     if isinstance(writer, OrgWriters) and writer.waits(cast(UUID, row[0])):
-        return DEFERRED  # registered but not ready: the write waits without a record
+        return DEFERRED  # registered but not ready, or held by a rate limit: the write waits without a record
     try:
         with transaction(pool) as connection:
             outcome, write = _claim(connection, row, now, assessor, mirror=mirror)
         if write is not None:
+            if pace is not None:
+                pace.spend(requests_of(write))
             outcome = _carried_out(row, write, writer)
             with transaction(pool) as connection:
                 connection.execute(_RUN, (uuid7(), cast(UUID, row[0]), row[5], outcome, now))
@@ -598,31 +701,62 @@ def _one(
     return "locked" if outcome is None else outcome
 
 
+def _kinds_pass(
+    pool: Any,
+    now: datetime,
+    writer: OrgWriters,
+    kinds: tuple[str, ...],
+    assessor: Assessor,
+    *,
+    counted: dict[str, int],
+    mirror: bool,
+    pace: Pace,
+) -> bool:
+    """The pending intents of `kinds` in their pages (module docstring), counted into `counted`; False once the pace has
+    no room or `LIVE_LIMIT` intents of these kinds got an outcome, which ends the pass."""
+    start = now - LIVE_WINDOW
+    after: tuple[Any, Any] = (start, UUID(int=0))
+    handled = 0
+    for _ in range(PAGES):
+        with transaction(pool) as connection:
+            rows = connection.execute(_PENDING, (start, after[0], after[1], list(kinds), LIVE_LIMIT)).fetchall()
+        for index, row in enumerate(rows):
+            if not pace.room(now):
+                counted[PACED] = len(rows) - index
+                return False
+            name = _one(pool, row, now, writer, assessor, mirror=mirror, pace=pace)
+            counted[name] = counted.get(name, 0) + 1
+            handled += name not in (DEFERRED, "locked") and not name.startswith(HELD)
+        if handled >= LIVE_LIMIT:
+            return False
+        if len(rows) < LIVE_LIMIT:
+            break
+        after = (rows[-1][7], rows[-1][8])
+    return True
+
+
 def run_pass(
-    pool: Any, now: datetime, writer: OrgWriters, assessor: Assessor | None = None, *, mirror: bool = False
+    pool: Any,
+    now: datetime,
+    writer: OrgWriters,
+    assessor: Assessor | None = None,
+    *,
+    mirror: bool = False,
+    pace: Pace | None = None,
 ) -> dict[str, int]:
     """One pass of the live job (module docstring); the count of each outcome (`locked` for an intent another process
-    holds, `deferred` for one left for the next pass, `error` for one whose transaction failed). Only an `OrgWriters`
+    holds, `deferred` and `held:<code>` for one left for the next pass, `paced` for the rest of a page the pace had no
+    room for, `error` for one whose transaction failed). `pace` None is a fresh one. Only an `OrgWriters`
     carries writes out, so every write goes through its own organization's writer; any other writer passes nothing.
     `mirror`: the mirror's switches are on (`ghmirror.ci.enabled_in`); off, a write that names runs is deferred."""
     if not isinstance(writer, OrgWriters) or not writer.available():
         return {}
     deciding = FactsAssessor() if assessor is None else assessor
     counted: dict[str, int] = {}
-    start = now - LIVE_WINDOW
-    after: tuple[Any, Any] = (start, UUID(int=0))
-    handled = 0
-    for _ in range(PAGES):
-        with transaction(pool) as connection:
-            params = (start, after[0], after[1], sorted(KINDS), LIVE_LIMIT)
-            rows = connection.execute(_PENDING, params).fetchall()
-        for row in rows:
-            name = _one(pool, row, now, writer, deciding, mirror=mirror)
-            counted[name] = counted.get(name, 0) + 1
-            handled += name not in (DEFERRED, "locked")
-        if len(rows) < LIVE_LIMIT or handled >= LIVE_LIMIT:
+    room = Pace() if pace is None else pace
+    for kinds in ORDER:
+        if not _kinds_pass(pool, now, writer, kinds, deciding, counted=counted, mirror=mirror, pace=room):
             break
-        after = (rows[-1][7], rows[-1][8])
     if counted:
         LOG.info("prflow.live %s", " ".join(f"{name}={count}" for name, count in sorted(counted.items())))
     return counted
@@ -637,7 +771,7 @@ def sweep(context: Any) -> dict[str, int]:
     if not (switches.enabled(HUB_PR_ORCHESTRATION) and switches.enabled(HUB_PR_LIVE)):
         return {}
     mirror = mirror_ci.enabled_in(switches)
-    return run_pass(context.pool, context.clock(), WRITER[0], ASSESSOR[0], mirror=mirror)
+    return run_pass(context.pool, context.clock(), WRITER[0], ASSESSOR[0], mirror=mirror, pace=PACE[0])
 
 
 JOBS = (Job("prflow.live", LIVE_INTERVAL_SECONDS, sweep),)

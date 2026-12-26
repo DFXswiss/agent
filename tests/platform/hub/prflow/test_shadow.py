@@ -918,7 +918,16 @@ class Kept:
         self.writes.append(write)
 
 
-HELD = {"holds": ("draft_hold:held",)}
+HELD = {
+    "holds": ("draft_hold:held",),
+    "ready_hold": {
+        "state": "held",
+        "holder": 5,
+        "else": "none",
+        "ready": {"by": "other", "at": "2026-11-21T10:00:00Z"},
+    },
+}
+"""A person's hold that stands although a bot took the pull request out of draft (`live._sent_back`)."""
 
 
 def _live(pool: Pool, repo: UUID, now: datetime, assessor: Any, waits: bool = False) -> None:

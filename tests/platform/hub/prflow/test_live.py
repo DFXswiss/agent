@@ -292,6 +292,7 @@ ALLOWING = Assessment(
     ready_allowed=True,
     merge_allowed=False,
     holds=("draft_hold:held",),
+    ready_hold={"state": "held", "holder": 5, "else": "none", "ready": {"by": "other", "at": "2026-11-21T10:00:00Z"}},
 )
 """An assessment that allows every write decided on it except a re-run (`light` is `missing`)."""
 
@@ -378,6 +379,7 @@ def _kept(monkeypatch: pytest.MonkeyPatch, *runs: mirror_runs.Run, **changes: An
         created_at=RUN_AT - timedelta(hours=1),
         changed_at=None,
         shared=False,
+        beside=False,
         runs=runs,
     )._replace(**changes)
     monkeypatch.setattr(mirror_runs, "pull_runs", lambda *_args, **_kwargs: found)
@@ -444,7 +446,7 @@ def test_a_pass_carries_out_each_write_once(hub_pool: Pool, owner: psycopg.Conne
     assert sorted(write.kind for write in writer.writes) == ["draft_hold", "status"]
     assert _runs(owner) == {status: "done", hold: "done"}
     assert _claims(owner) == {status, hold}  # each claimed before its call
-    assert [write.detail.get("node_id") for write in writer.writes] == [None, NODE]
+    assert [write.detail.get("node_id") for write in writer.writes] == [NODE, None]  # the status goes last
     assert ready not in _runs(owner)
     assert review not in _runs(owner)
     assert old not in _runs(owner)
@@ -460,6 +462,7 @@ def test_a_write_whose_outcome_could_not_be_recorded_is_never_written_again(
     claim committed before the call keeps the write from being repeated by every later pass of the window, and counts
     as carried out at its time."""
     repo = _seed(owner)
+    _trusted(owner, repo, "pr-check.yml")
     key = _intent(owner, repo, "ci_dispatch", clock() - EARLIER)
     table = sql.SQL("hub.core_pull_intent_run")
     role = sql.Identifier(migrated_db.writer_role)
@@ -486,6 +489,7 @@ def test_a_moved_or_closed_pull_request_makes_its_writes_stale_but_cancels_its_o
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo = _seed(owner, head=NEXT)
+    _trusted(owner, repo, "pr-check.yml")
     _kept(monkeypatch, _run(1, "in_progress"), _run(2, "completed", "success"), _run(3, "queued"), head_sha=NEXT)
     status = _intent(owner, repo, "status", clock())
     cancel = _intent(owner, repo, "ci_cancel", clock())
@@ -571,6 +575,7 @@ def test_a_recovery_the_assessment_still_allows_is_written(
 ) -> None:
     """A `ci_recover` is rechecked like the dispatch it repeats: a clean Review 1 and still no light check run."""
     repo = _seed(owner)
+    _trusted(owner, repo, "pr-check.yml")
     key = _intent(owner, repo, "ci_recover", clock())
     writer = Recording()
     assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"done": 1}
@@ -586,6 +591,7 @@ def test_the_second_start_after_a_time_limit_and_the_recovery_of_a_lost_start_ne
 ) -> None:
     """Both wait for one head: each is written only for its own reason, so the head gets exactly one start."""
     repo = _seed(owner)
+    _trusted(owner, repo, "pr-check.yml")
     keys = {reason: _intent(owner, repo, "ci_recover", clock(), reason=reason) for reason in (None, "time_limit")}
     writer = Recording()
     assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(assessment)) == {"done": 1, "stale": 1}
@@ -629,6 +635,7 @@ def test_deferred_intents_never_starve_a_newer_write_of_the_same_pass(
     """A full page of `draft_hold` intents without an assessment (a reader throttled for the whole repository) is read
     past in the same pass: the newer cancellation behind it is written at once."""
     repo = _seed(owner, head=NEXT, draft=False)
+    _trusted(owner, repo, "pr-check.yml")
     _kept(monkeypatch, _run(1, "queued"), head_sha=NEXT)
     for minutes in range(live.LIVE_LIMIT):
         _intent(owner, repo, "draft_hold", clock() - timedelta(minutes=50) + timedelta(seconds=minutes), head=NEXT)
@@ -642,7 +649,9 @@ def test_a_pass_ends_after_its_limit_of_outcomes_or_of_pages(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo = _seed(owner, draft=False)
-    statuses = [_intent(owner, repo, "status", clock() - timedelta(seconds=10 - n)) for n in range(3)]
+    names = (REPO, "invented-org/second", "invented-org/third")
+    seeded = [repo, *(_seed(owner, name=name) for name in names[1:])]
+    statuses = [_intent(owner, one, "status", clock() - timedelta(seconds=10 - n)) for n, one in enumerate(seeded)]
     monkeypatch.setattr(live, "LIVE_LIMIT", 2)
     writer = Recording()
     # a full page that got its outcomes ends the pass; the rest is the next pass's
@@ -770,6 +779,7 @@ def test_nothing_runs_without_a_writer_or_with_a_switch_off(
     assert _runs(owner) == {}
     writer = Recording()
     monkeypatch.setattr(live, "WRITER", [_org(writer)])
+    monkeypatch.setattr(live, "PACE", [live.Pace()])
     assessor = Assessing()
     monkeypatch.setattr(jobs, "ASSESSOR", [assessor])
     for switches in (
@@ -889,6 +899,7 @@ def test_a_write_of_runs_waits_while_the_mirror_does_not_answer(
 ) -> None:
     """With the mirror's switches off, or without its row of the pull request, nothing is guessed."""
     repo = _seed(owner, head=NEXT if kind == "ci_cancel" else HEAD)
+    _trusted(owner, repo, "pr-check.yml")
     _intent(owner, repo, kind, clock())
     writer = Recording()
     for mirror in (False, True):
@@ -902,6 +913,7 @@ def test_a_write_of_runs_waits_while_the_mirror_holds_none_of_the_head(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     repo = _seed(owner)
+    _trusted(owner, repo, "pr-check.yml")
     _kept(monkeypatch)
     _intent(owner, repo, kind, clock())
     assessor = Assessing(dataclasses.replace(ALLOWING, light="failed", fork_approval_allowed=True))
@@ -1015,3 +1027,183 @@ def test_a_recorded_write_waits_unclaimed_for_its_registered_writer(
     resting.ready = True
     assert live.run_pass(hub_pool, clock(), writers, Assessing()) == {"done": 1}
     assert _runs(owner) == {theirs: "done", key: "done"}
+
+
+# --- a hold never undoes a person's Ready ----------------------------------------------------------------------------
+
+
+def _ready(state: str, by: str | None, holder: int | None = 5, other: str = "none") -> dict[str, Any]:
+    """The kept fact `ready_hold` (`rules.draft_hold.ready_hold`) with who took the pull request out of draft."""
+    ready = None if by is None else {"by": by, "at": "2026-11-21T10:00:00Z"}
+    return {"state": state, "holder": holder, "else": other, "ready": ready}
+
+
+@pytest.mark.parametrize(
+    ("fact", "outcome"),
+    [
+        (_ready("held", "other"), "done"),
+        (_ready("held", "hub"), "done"),
+        (_ready("none", "person"), "stale"),  # a person's Ready ends every older hold
+        (_ready("held", "person"), "deferred"),  # the timeline is behind the reader
+        (_ready("held", None), "deferred"),
+        (_ready("unavailable", "other"), "deferred"),
+        (None, "deferred"),
+    ],
+)
+def test_a_hold_sends_back_only_what_no_person_made_ready(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, fact: Any, outcome: str
+) -> None:
+    repo = _seed(owner, draft=False)
+    _intent(owner, repo, "draft_hold", clock())
+    writer = Recording()
+    assessor = Assessing(dataclasses.replace(ALLOWING, ready_hold=fact))
+    assert live.run_pass(hub_pool, clock(), _org(writer), assessor) == {outcome: 1}
+    assert len(writer.writes) == (outcome == "done")
+
+
+@pytest.mark.parametrize(("actor", "outcome"), [(5, "stale"), (6, "done"), (None, "done")])
+def test_a_ready_of_the_hub_for_the_session_of_the_account_that_drafted_is_not_undone(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, actor: int | None, outcome: str
+) -> None:
+    """ADR-1905 section 1: the drafts of the account a session acts as hold nothing for its own Ready."""
+    repo = _seed(owner, draft=False)
+    key = _intent(owner, repo, "ready", clock() - timedelta(minutes=5), mode="hub")
+    detail = {"origin": "session", **({} if actor is None else {"actor": actor})}
+    owner.execute("UPDATE hub.core_pull_intent SET detail = %s WHERE key = %s", (json.dumps(detail), key))
+    _intent(owner, repo, "draft_hold", clock())
+    assessor = Assessing(dataclasses.replace(ALLOWING, ready_hold=_ready("held", "hub")))
+    assert live.run_pass(hub_pool, clock(), _org(Recording()), assessor) == {outcome: 1}
+
+
+# --- the light workflows a write names --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", ["ci_cancel", "ci_rerun", "ci_dispatch", "ci_recover"])
+def test_a_write_waits_visibly_while_the_hub_knows_no_light_workflow(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    repo = _seed(owner, head=NEXT if kind == "ci_cancel" else HEAD)
+    _kept(monkeypatch, _run(1, "in_progress"), _run(2, "completed", "failure"))
+    _intent(owner, repo, kind, clock() - EARLIER)
+    light = "failed" if kind == "ci_rerun" else "missing"
+    assessor = Assessing(dataclasses.replace(ALLOWING, light=light))  # type: ignore[arg-type]
+    writer = Recording()
+    assert live.run_pass(hub_pool, clock(), _org(writer), assessor) == {"held:no_light_workflows": 1}
+    assert (_runs(owner), _claims(owner), writer.writes) == ({}, set(), [])
+    _trusted(owner, repo, "pr-check.yml")
+    assert live.run_pass(hub_pool, clock(), _org(writer), assessor) == {"done": 1}
+    assert writer.writes[0].workflows == ("pr-check.yml",)
+
+
+def test_the_trusted_file_goes_before_the_hub_s_own_list_for_a_rerun(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _seed(owner, name="dfxswiss/app")
+    own = _run(1, "completed", "failure", workflow_file=".github/workflows/pr.yml")
+    _kept(monkeypatch, own, _run(2, "completed", "failure"))
+    assessor = Assessing(dataclasses.replace(ALLOWING, light="failed"))
+    writer = Recording()
+    _intent(owner, repo, "ci_rerun", clock() - timedelta(minutes=1))
+    live.run_pass(hub_pool, clock(), _org(writer), assessor)
+    _trusted(owner, repo, "pr-check.yml")
+    _intent(owner, repo, "ci_rerun", clock())
+    live.run_pass(hub_pool, clock(), _org(writer), assessor)
+    assert [write.runs for write in writer.writes] == [(1,), (2,)]
+
+
+def test_a_cancellation_beside_another_pull_request_of_the_commit_is_refused_with_its_reason(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _seed(owner, head=NEXT)
+    _trusted(owner, repo, "pr-check.yml")
+    _kept(monkeypatch, _run(1, "in_progress"), head_sha=NEXT, beside=True)
+    _intent(owner, repo, "ci_cancel", clock())
+    fake = Fake()
+    assert live.run_pass(hub_pool, clock(), _org(GitHubWriter(fake, {})), Assessing()) == {"refused:head_shared": 1}
+    assert fake.calls == []
+
+
+# --- the pace ---------------------------------------------------------------------------------------------------------
+
+
+def test_the_pace_gives_a_burst_and_then_one_request_per_step_and_a_write_s_rest_is_owed() -> None:
+    pace = live.Pace(burst=3, seconds=10)
+    assert pace.room(RUN_AT)
+    pace.spend(5)  # a write that starts may send all its requests
+    assert not pace.room(RUN_AT + timedelta(seconds=29))
+    assert pace.room(RUN_AT + timedelta(seconds=30))
+    pace.spend(1)
+    assert not pace.room(RUN_AT + timedelta(seconds=20))  # a clock that steps back earns nothing
+    assert pace.room(RUN_AT + timedelta(hours=1))
+    pace.spend(3)
+    assert not pace.room(RUN_AT + timedelta(hours=1))  # never more than the burst at once
+
+
+def test_the_named_bound_of_an_hour_holds() -> None:
+    """The figure of the module docstring and ADR-1661: 380 requests in any hour, one request each."""
+    pace, sent = live.Pace(), 0
+    for second in range(0, 3600, 30):
+        while pace.room(RUN_AT + timedelta(seconds=second)):
+            pace.spend(1)
+            sent += 1
+    assert live.PACE_BURST <= sent <= 380
+    assert live.PACE_BURST + 3600 / live.PACE_SECONDS == 380
+
+
+def test_a_write_is_paced_by_what_it_names() -> None:
+    assert live.requests_of(_write("status")) == 1
+    assert live.requests_of(dataclasses.replace(_write("ci_cancel"), runs=(1, 2, 3))) == 3
+    assert live.requests_of(_write("ci_cancel")) == 0
+    assert live.requests_of(dataclasses.replace(_write("ci_dispatch"), workflows=("a.yml", "b.yml"))) == 2
+
+
+def test_the_status_goes_last_and_what_finds_no_room_waits_without_a_record(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    repos = [_seed(owner, name=f"invented-org/paced-{n}", draft=False) for n in range(4)]
+    for repo in repos:
+        _intent(owner, repo, "status", clock() - timedelta(minutes=1))
+    _intent(owner, repos[3], "draft_hold", clock())
+    pace, writer = live.Pace(burst=2, seconds=10), Recording()
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(), pace=pace) == {"done": 2, "paced": 3}
+    assert [write.kind for write in writer.writes] == ["draft_hold", "status"]
+    assert len(_claims(owner)) == 2
+    later = clock() + timedelta(seconds=20)
+    assert live.run_pass(hub_pool, later, _org(writer), Assessing(), pace=pace) == {"done": 2, "paced": 1}
+
+
+def test_an_outdated_status_is_never_posted(hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock) -> None:
+    repo = _seed(owner)
+    older = _intent(owner, repo, "status", clock() - timedelta(minutes=2))
+    newest = _intent(owner, repo, "status", clock() - timedelta(minutes=1))
+    _intent(owner, repo, "status", clock(), mode="shadow")
+    _intent(owner, repo, "status", clock(), head=NEXT)
+    writer = Recording()
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"done": 1, "stale": 2}
+    assert (_runs(owner)[older], _runs(owner)[newest], len(writer.writes)) == ("stale", "done", 1)
+
+
+class Limited(Recording):
+    """A writer whose provider holds every request once GitHub answered a rate limit."""
+
+    limited = False
+
+    def paused(self) -> bool:
+        return self.limited
+
+    def write(self, write: Write) -> None:
+        self.limited = True
+        raise WriteRefused("github_429")
+
+
+def test_after_a_rate_limit_only_the_write_it_answered_is_spent(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    first, second = _seed(owner), _seed(owner, name="invented-org/second")
+    spent = _intent(owner, first, "status", clock() - timedelta(minutes=1))
+    waiting = _intent(owner, second, "status", clock())
+    writer = Limited()
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"deferred": 1, "refused:github_429": 1}
+    assert _claims(owner) == {spent}
+    assert live.run_pass(hub_pool, clock(), _org(Recording()), Assessing()) == {"done": 1}
+    assert _runs(owner) == {spent: "refused:github_429", waiting: "done"}

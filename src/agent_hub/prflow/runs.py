@@ -4,7 +4,9 @@ The hub reads no run from GitHub for a write (KONZEPT E-93). `agent_hub.ghmirror
 request and the runs of the head as the mirror keeps them, and the functions here pick from them, by the kind of the
 write:
 
-- `ci_cancel`: the runs still going that belong to this pull request (`_own`);
+- `ci_cancel`: the runs of a light workflow still going that come from the pull request's own branch (`_branch`) and
+  name no other pull request; none while another open pull request has that branch or is at the same commit, whose
+  checks they are as well (`head_shared`). A heavy suite, a visual update or another run a person started keeps going;
 - `ci_rerun`: the red runs of a light workflow that belong to this pull request, at their first attempt only: a run that
   a person, a session or the CI already re-ran is never re-run a second time by the hub;
 - `ci_approve`: the runs GitHub holds that are proven to be this pull request's (`_unproven`).
@@ -36,6 +38,7 @@ from agent_hub.ghmirror.runs import PullRuns, Run
 ACTIVE = frozenset({"queued", "in_progress", "waiting", "requested", "pending"})
 RED = frozenset({"failure", "cancelled", "timed_out", "startup_failure"})
 BASE_HISTORY = "base_history"
+HEAD_SHARED = "head_shared"
 BEHIND = frozenset({"head_moved", "base_moved"})
 """The refusals of a pull request the mirror keeps at another state, head or base than the reader: the live job asks
 again later (`live._picked`)."""
@@ -45,7 +48,7 @@ FOREIGN = frozenset({"run_event", "run_branch", "run_fork"})
 
 @dataclass(frozen=True)
 class Selection:
-    """The runs to write, and why a run - or the whole pull request - was left out of an approval."""
+    """The runs to write, and why a run - or the whole pull request - was left out."""
 
     ids: tuple[int, ...] = ()
     refused: str | None = None
@@ -66,25 +69,44 @@ def held(run: Run) -> bool:
     return run.status == "action_required" or (run.status == "completed" and run.conclusion == "action_required")
 
 
-def _own(found: PullRuns, run: Run, number: int) -> bool:
-    """The run belongs to the pull request (module docstring)."""
-    if run.linked_numbers:
-        return run.linked_numbers == (number,)
+def _branch(found: PullRuns, run: Run) -> bool:
+    """The run comes from the pull request's own branch."""
     return (
-        not found.shared
-        and run.head_branch == found.head_ref
+        run.head_branch == found.head_ref
         and run.head_repository_id is not None
         and run.head_repository_id == found.head_repository_id
     )
 
 
-def cancelled(found: PullRuns, number: int) -> Selection:
-    return Selection(tuple(run.id for run in found.runs if run.status in ACTIVE and _own(found, run, number)))
+def _own(found: PullRuns, run: Run, number: int) -> bool:
+    """The run belongs to the pull request (module docstring)."""
+    if run.linked_numbers:
+        return run.linked_numbers == (number,)
+    return not found.shared and _branch(found, run)
+
+
+def _paths(workflows: Collection[str]) -> frozenset[str]:
+    """The paths of workflow files named below `.github/workflows`, as the mirror keeps them."""
+    return frozenset(f".github/workflows/{name}" for name in workflows)
+
+
+def cancelled(found: PullRuns, number: int, workflows: Collection[str]) -> Selection:
+    """The going runs of the light workflows `workflows` (module docstring)."""
+    files = _paths(workflows)
+    going = tuple(
+        run.id
+        for run in found.runs
+        if run.status in ACTIVE
+        and run.workflow_file in files
+        and run.linked_numbers in ((), (number,))
+        and _branch(found, run)
+    )
+    return Selection((), HEAD_SHARED) if going and (found.shared or found.beside) else Selection(going)
 
 
 def rerun(found: PullRuns, number: int, workflows: Collection[str]) -> Selection:
     """The red runs of the light workflows `workflows` (file names below `.github/workflows`)."""
-    files = {f".github/workflows/{name}" for name in workflows}
+    files = _paths(workflows)
     return Selection(
         tuple(
             run.id
@@ -105,7 +127,7 @@ def _pull_refused(found: PullRuns, target: Target) -> str | None:
         return "base_moved"
     if found.head_repository_id is None or found.head_repository_id == found.repository_id:
         return "no_head_repo"
-    return "head_shared" if found.shared else None
+    return HEAD_SHARED if found.shared else None
 
 
 def _unproven(found: PullRuns, run: Run, target: Target, linear_since: datetime | None) -> str | None:

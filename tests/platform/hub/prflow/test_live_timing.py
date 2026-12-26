@@ -10,6 +10,7 @@ call and never an average: the pending read (its plan uses the index `core_pull_
 `live._RAN`, a claim and an outcome (`live._RUN`), the pending read of `prflow.dispatch` (`dispatch._PENDING`, on the
 partial index `core_pull_intent_start`) and its read of the trusted light workflows (`dispatch._TRUSTED`),
 the pending read of `prflow.live` again beside those marked starts, which it walks past,
+the newest status of a head (`live.NEWEST`), the account of the hub's newest Ready (`live.ACTOR`),
 the node ID (`live.NODE`) and the base's chain of pushes among `BRANCHES` listed branches (`live.LINEAR`) with the write
 of that chain (`agent_hub.pulls.handoff.LINEAR`), the view the revalidation reads (`store.read_pull`), what was
 recorded with the runs (`store._DONE`), the assessor's facts (`facts._FACTS`, and `facts._FACTS_RECORDED` of the
@@ -23,6 +24,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from functools import partial
+from statistics import median
 from typing import Any
 from uuid import UUID
 
@@ -110,11 +112,14 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
 
 def _each_call(label: str, call: Callable[[], object]) -> None:
     call()  # the first call warms the plan cache, as the job's first pass does
+    durations = []
     for index in range(CALLS):
         started = time.perf_counter()
         call()
         took = time.perf_counter() - started
         assert took <= BOUND, f"{label} call {index} took {took * 1000:.1f} ms (ADR-1191)"
+        durations.append(took * 1000)
+    print(f"ms max/median {label}: {max(durations):.1f} / {median(durations):.1f}")
 
 
 def _pending(writer: psycopg.Connection[Any], params: tuple[object, ...]) -> object:
@@ -138,6 +143,10 @@ def _named(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
     # the same statement with the review columns, read while the switch `records_decide` is on
     assert writer.execute(facts._FACTS_RECORDED, (repo, middle)).fetchone() is not None
     _each_call("facts with records", lambda: writer.execute(facts._FACTS_RECORDED, (repo, middle)).fetchone())
+    newest = (repo, middle, f"{middle:040x}", ORG)
+    assert writer.execute(live.NEWEST, newest).fetchone() is not None
+    _each_call("newest status", lambda: writer.execute(live.NEWEST, newest).fetchone())
+    _each_call("account of the newest Ready", lambda: writer.execute(live.ACTOR, (repo, middle)).fetchone())
     _each_call("node ID", lambda: writer.execute(live.NODE, (repo, middle)).fetchone())
     assert writer.execute(live.LINEAR, (repo, BRANCH)).fetchone() is not None
     _each_call("base history", lambda: writer.execute(live.LINEAR, (repo, BRANCH)).fetchone())
@@ -159,17 +168,21 @@ def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     now = clock()
     start = now - live.LIVE_WINDOW
-    params = (start, start, UUID(int=0), sorted(live.KINDS), live.LIVE_LIMIT)
+    params = (start, start, UUID(int=0), list(live.ORDER[1]), live.LIVE_LIMIT)
     first = writer.execute(live._PENDING, params).fetchall()
     assert len(first) == live.LIVE_LIMIT
     plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + live._PENDING, params).fetchall())
     assert "core_pull_intent_recorded" in plan
     _each_call("pending read", lambda: writer.execute(live._PENDING, params).fetchall())
     # the next page of a pass after a full page of deferred intents (`live.PAGES`)
-    page = (start, first[-1][7], first[-1][8], sorted(live.KINDS), live.LIVE_LIMIT)
+    page = (start, first[-1][7], first[-1][8], list(live.ORDER[1]), live.LIVE_LIMIT)
     following = writer.execute(live._PENDING, page).fetchall()
     assert len(following) == live.LIVE_LIMIT
     assert following[0][7:9] > first[-1][7:9]
+    # the kinds a pass reads first, of which none is pending: the read walks the whole window
+    urgent = (start, start, UUID(int=0), list(live.ORDER[0]), live.LIVE_LIMIT)
+    assert writer.execute(live._PENDING, urgent).fetchall() == []
+    _each_call("pending read of the first kinds", lambda: writer.execute(live._PENDING, urgent).fetchall())
     _each_call("pending page", lambda: writer.execute(live._PENDING, page).fetchall())
 
     ran = writer.execute("SELECT encode(sha256(('i' || %s::text)::bytea), 'hex')", (OLD + 1,)).fetchone()

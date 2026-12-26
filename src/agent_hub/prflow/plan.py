@@ -24,8 +24,9 @@ them:
   coordinator (ADR-1417, ADR-1469), once per head; nothing else is planned for that head.
 - `draft_hold`: a Ready pull request whose assessment holds it (`Assessment.holds`) goes back to draft, as the guard
   returns a pull request to draft on a blocking failure today. A recorded hold is not repeated while the view has not
-  shown its draft yet (`Done.transition_shown`); once it has, a person's next Ready click on the same held head is
-  returned to draft again, with the next attempt.
+  shown its draft yet (`Done.transition_shown`); once it has, a bot or app that takes the same held head out of draft
+  gets the next attempt. A person's Ready ends the hold, and the live job never writes a hold over it
+  (`live._sent_back`).
 - `status`: the hub's explaining status `CONTEXT` on the head, with the planner's explanation, whenever it differs
   from the one the head carries (`Done.status`); its attempt counts the head's statuses, so an explanation that
   returns to an earlier text is a new record, and an unchanged one none. While the hub writes it (`Done.live`), an
@@ -174,8 +175,9 @@ class Assessment:
     """The light state is `failed` only because the time limit of its jobs ended them (`facts.time_limited`)."""
     fork_approval_allowed: bool = False
     """The held runs of the fork's head may be approved (`ci_approve`): the head is a fork's, the repository's trusted
-    guard configuration enables `workflow_approval`, the local report gate holds and the review rule of Ready holds, as
-    the A38 guard approves them; false whenever the engine cannot decide one of them (fail closed)."""
+    guard configuration enables `workflow_approval`, the local report gate holds and Review 1 and Review 2 of exactly
+    the head are clean (`facts.fork_approval_allowed`); false whenever the engine cannot decide one of them
+    (fail closed)."""
     ready_hold: Any = "none"
     """A person's draft hold as the Ready rule reads it: the kept fact `hubfacts.READY_HOLD` as built (ADR-1905: only a
     person's Ready ends it, a review comment never does, the account a session acts as holds nothing), read for a
@@ -221,9 +223,9 @@ class Done:
     gets no second one."""
     transition_shown: bool = False
     """A view of the head showed the result of `last_transition` after it was recorded (a draft after `draft_hold`,
-    Ready after `ready`); a new transition resets it. After a shown `draft_hold`, a view that is Ready again was made
-    Ready by a person, and a held head goes back to draft once more. A shown `ready` repeats nothing: a person who
-    returns a pull request to draft restricts, and the hub never overrides a restriction."""
+    Ready after `ready`); a new transition resets it. After a shown `draft_hold`, a view that is Ready again while
+    the head is still held was made Ready by a bot or app, and goes back to draft once more. A shown `ready` repeats
+    nothing: a person who returns a pull request to draft restricts, and the hub never overrides a restriction."""
     status: str | None = None
     """The explanation the newest `status` intent of the view's head carried."""
     status_writes: int = 0

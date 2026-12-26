@@ -56,6 +56,7 @@ def pull(*found: Run, **changes: Any) -> PullRuns:
         created_at=MADE - timedelta(hours=1),
         changed_at=None,
         shared=False,
+        beside=False,
         runs=found,
     )
     return kept._replace(**changes)
@@ -155,23 +156,48 @@ def test_a_proven_run_is_approved_beside_one_left_out_and_a_foreign_run_is_no_re
 def test_a_cancellation_and_a_rerun_touch_only_the_pull_request_s_own_runs(
     changes: dict[str, Any], belongs: bool
 ) -> None:
-    going = run(1, status="in_progress", conclusion=None, **changes)
-    red = run(2, conclusion="failure", workflow_file=".github/workflows/pr-check.yml", **changes)
-    assert runs.cancelled(pull(going, red), 7).ids == ((1,) if belongs else ())
+    light = ".github/workflows/pr-check.yml"
+    going = run(1, status="in_progress", conclusion=None, workflow_file=light, **changes)
+    red = run(2, conclusion="failure", workflow_file=light, **changes)
+    assert runs.cancelled(pull(going, red), 7, ["pr-check.yml"]).ids == ((1,) if belongs else ())
     assert runs.rerun(pull(going, red), 7, ["pr-check.yml"]).ids == ((2,) if belongs else ())
 
 
 def test_an_unlinked_run_of_a_branch_two_pull_requests_share_belongs_to_neither() -> None:
-    going = unlinked(1, status="queued", conclusion=None)
-    assert runs.cancelled(pull(going, shared=True), 7).ids == ()
-    linked = run(2, status="queued", conclusion=None)
-    assert runs.cancelled(pull(going, linked, shared=True), 7).ids == (2,)
+    light = {"workflow_file": ".github/workflows/pr-check.yml"}
+    red = unlinked(1, conclusion="failure", **light)
+    assert runs.rerun(pull(red, shared=True), 7, ["pr-check.yml"]).ids == ()
+    linked = run(2, conclusion="failure", **light)
+    assert runs.rerun(pull(red, linked, shared=True), 7, ["pr-check.yml"]).ids == (2,)
+
+
+@pytest.mark.parametrize("beside", ["shared", "beside"])
+def test_nothing_is_cancelled_while_another_open_pull_request_has_the_branch_or_the_commit(beside: str) -> None:
+    going = run(1, status="queued", conclusion=None, workflow_file=".github/workflows/pr-check.yml")
+    assert runs.cancelled(pull(going, **{beside: True}), 7, ["pr-check.yml"]) == runs.Selection((), "head_shared")
+    # without a run to cancel there is nothing to refuse
+    assert runs.cancelled(pull(**{beside: True}), 7, ["pr-check.yml"]) == runs.Selection()
+
+
+def test_a_cancellation_leaves_every_run_that_is_no_light_check_of_the_own_branch() -> None:
+    light = {"status": "in_progress", "conclusion": None, "workflow_file": ".github/workflows/pr-check.yml"}
+    found = pull(
+        run(1, **light),
+        run(2, **{**light, "workflow_file": ".github/workflows/heavy-suite.yml"}),
+        run(3, **{**light, "workflow_file": ".github/workflows/visual-update.yml"}),
+        run(4, **{**light, "workflow_file": None}),
+        run(5, **{**light, "head_branch": "other"}),  # linked to this one, but of another branch at the commit
+        run(6, **{**light, "head_repository_id": 81}),
+    )
+    assert runs.cancelled(found, 7, ["pr-check.yml"]).ids == (1,)
+    assert runs.cancelled(found, 7, []).ids == ()
 
 
 def test_a_cancellation_takes_only_runs_that_still_go() -> None:
     states = ("queued", "in_progress", "waiting", "requested", "pending", "completed")
-    found = pull(*(run(ident, status=status) for ident, status in enumerate(states, 1)))
-    assert runs.cancelled(found, 7).ids == (1, 2, 3, 4, 5)
+    light = ".github/workflows/pr-check.yml"
+    found = pull(*(run(ident, status=status, workflow_file=light) for ident, status in enumerate(states, 1)))
+    assert runs.cancelled(found, 7, ["pr-check.yml"]).ids == (1, 2, 3, 4, 5)
 
 
 def test_a_rerun_takes_only_red_first_attempts_of_light_workflows() -> None:

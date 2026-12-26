@@ -67,12 +67,15 @@ class Provider:
 
     def __init__(self, *, ready: bool = True, error: DfxAppError | None = None, head: str = HEAD) -> None:
         self.tenant = str(ORG)
-        self.is_ready, self.error, self.head = ready, error, head
+        self.is_ready, self.error, self.head, self.limited = ready, error, head, False
         self.asked: list[tuple[str, str, str, str]] = []
         self.sent: list[tuple[str, str, Any]] = []
 
     def ready(self) -> bool:
         return self.is_ready
+
+    def paused(self) -> bool:
+        return self.limited
 
     def role(self, role: str) -> Any:
         def client(operation: str, repo: str, *, tenant: str) -> Client:
@@ -268,6 +271,47 @@ def test_it_is_registered_before_it_can_write_and_its_writes_wait(empty: Provide
     assert (writers.registered(ORG), writers.waits(ORG), writers.writer_of(ORG)) == (True, True, None)
     empty.is_ready = True
     assert (writers.waits(ORG), writers.available()) == (False, True)
+
+
+def test_its_writes_wait_while_the_provider_waits_out_a_rate_limit_and_ready_keeps_its_own_way(
+    empty: Provider,
+) -> None:
+    assert ready_writer.register(config(ON), wanted=ready_writer.wanted)
+    empty.limited = True
+    assert live.WRITER[0].waits(ORG)
+    assert readying.writes_for(ORG)  # `prflow.ready` has its own attempts; no task is told that the writer is missing
+    empty.limited = False
+    assert not live.WRITER[0].waits(ORG)
+    assert not writer(None).paused()
+
+
+def test_a_start_with_the_switch_off_again_brings_the_ready_only_writer_back(
+    hub_pool: Any, owner: psycopg.Connection[Any], clock: FixedClock, empty: Provider
+) -> None:
+    """The way back: intents recorded `live` while the switch was on are not carried out once it is off, neither by the
+    job nor by the writer that is registered then, and they expire unwritten."""
+    from tests.platform.hub.prflow import test_live  # noqa: PLC0415 - its seed
+
+    repo = test_live._seed(owner, name=REPO, org=ORG, draft=False)
+    for kind in ("status", "draft_hold", "ci_dispatch"):
+        test_live._intent(owner, repo, kind, clock() - timedelta(minutes=5), org=ORG)
+    assert ready_writer.register(config(ON), wanted=ready_writer.wanted)
+    assert type(live.WRITER[0].writer_of(ORG)) is full_writer.FullWriter
+    ready_writer.unregister()  # the hub stops, and starts again with the switch off
+    off = config(OFF)
+    assert ready_writer.register(off, wanted=ready_writer.wanted)
+    back = live.WRITER[0].writer_of(ORG)
+    assert type(back) is ready_writer.ReadyWriter
+    context = SimpleNamespace(pool=hub_pool, clock=clock, config=off)
+    assert live.sweep(context) == {}
+    assert (test_live._runs(owner), test_live._claims(owner), empty.sent) == ({}, set(), [])
+    for kind in sorted(plan.WRITES - ready_writer.KINDS):
+        with pytest.raises(live.WriteRefused, match=ready_writer.READY_ONLY):
+            back.write(write(kind))
+    assert back.write(write("ready")) == HEAD  # the hub's own Ready goes on
+    # with the switch on again after the window, what was recorded before is not written late
+    late = clock() + live.LIVE_WINDOW
+    assert live.run_pass(hub_pool, late, live.OrgWriters({ORG: writer(empty)}), test_live.Assessing()) == {}
 
 
 def test_a_writer_that_can_write_stays_and_the_stop_leaves_it(empty: Provider) -> None:

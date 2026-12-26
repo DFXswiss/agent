@@ -15,6 +15,7 @@ refused `not_this_write` before it is sent, a read of GitHub included (KONZEPT E
 Before any call it refuses a write of another organization (`org_not_authorized`) and of a repository the installation
 does not reach as GitHub last reported it (`not_found`). It is available only while the provider is verified and GitHub
 has reported that scope, so a write never fails because the hub has just started: it waits (`live.OrgWriters.waits`).
+While the provider's rate guard holds every request (`paused`) the writes of `prflow.live` wait as well.
 """
 
 from __future__ import annotations
@@ -84,6 +85,11 @@ class FullWriter(ready_writer.ReadyWriter):
         """The provider is ready for this organization and the installation's scope is known, from memory only."""
         found = self._scope()
         return super().available() and found is not None and found.known
+
+    def paused(self) -> bool:
+        """The provider waits out a rate limit (`DfxAppProvider.paused`), from memory only."""
+        provider = self._source()
+        return provider is not None and provider.paused()
 
     def write(self, write: live.Write) -> str | None:
         operation = OPERATIONS.get(write.kind)

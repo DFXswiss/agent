@@ -127,7 +127,7 @@ _TRUSTED = (
 kept it with the facts of the pull request (`mergepolicy.inputs.config_subset`), by the primary keys of `hub.core_repo`
 and `hub.core_pull_facts`. The trusted file is the default branch's, never the head's, so facts of an earlier head name
 it as well."""
-NO_LIGHT = "no_light_workflows"
+NO_LIGHT = live.NO_LIGHT
 """Why a start is held while neither `light.LIGHT` nor the pull request's kept facts name light workflows (`_one`)."""
 PLATFORM = live.PLATFORM_CI
 """Why a start is held, and its write refused (`live.GitHubWriter.write`), for a repository whose light checks the

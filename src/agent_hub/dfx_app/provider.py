@@ -446,6 +446,11 @@ class DfxAppProvider:
         with self._lock:
             return self._verified is not None and self._refusal is None
 
+    def paused(self) -> bool:
+        """Whether the rate guard holds every request now (a rate limit GitHub answered, or too few points left), from
+        memory only: a caller that can wait sends nothing meanwhile (`agent_hub.prflow.full_writer`)."""
+        return not self.guard.admits(self._clock())
+
     def kept_keys(self) -> frozenset[TokenKey]:
         """The keys of the tokens kept now (for the tests of isolation; never the tokens)."""
         with self._lock:
