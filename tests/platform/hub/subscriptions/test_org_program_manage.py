@@ -556,6 +556,31 @@ def test_a_check_that_fails_leaves_its_records_named_and_is_made_after_the_next_
     assert _asked(studio) == ([record_id], [])
 
 
+def test_a_hand_over_the_thread_does_not_take_is_made_again_by_the_next_read(
+    desk: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The work never starts, so nothing of it gives the organization free: the hand-over does it itself and logs the
+    failure, the answer is sent as before, and the next read hands the records over again."""
+    studio = _studio(desk)
+    record_id = _created(studio)
+    _need(studio, record_id, "manual")
+    threads = _checking_threads(monkeypatch)
+
+    def refused(*_args: Any) -> Any:
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(checks, "_worker", SimpleNamespace(submit=refused))
+        assert _asked(studio) == ([], [record_id])
+        logged = f"subscriptions.check_signatures hand_over_failed owner={studio.org} error=RuntimeError"
+        assert logged in caplog.text
+    assert UUID(studio.org) not in checks._open
+    assert _asked(studio) == ([], [record_id])
+    checks.wait()
+    assert _asked(studio) == ([record_id], [])
+    assert len(threads) == 1
+
+
 def test_the_checks_come_in_small_pages_with_a_pause_and_one_hand_over_per_organization(
     desk: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
