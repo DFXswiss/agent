@@ -99,7 +99,7 @@ def test_a_ranked_list_has_the_highest_rank_first(listed: psycopg.Connection[Any
     ["1", "x:1", f"01:{UUID(int=1)}", str(UUID(int=1)), f"1:{UUID(int=1).hex}", f"{'9' * 400}:{UUID(int=1)}"],
 )
 def test_another_key_is_no_ranked_one(key: str) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError):  # noqa: PT011 - only the kind matters, the route answers 400
         totals.ranked_key(key)
     assert totals.ranked_key(f"1:{UUID(int=1)}") == (1, UUID(int=1))
 

@@ -54,7 +54,7 @@ def _ids(answer: dict[str, Any]) -> list[str]:
 def _scene(hub: HubHarness) -> tuple[uuid.UUID, dict[str, str]]:
     """A user with one agent of each state of the list, `active` the oldest and `revoked` the newest."""
     user = uuid7(hub.clock())
-    made = {}
+    made: dict[str, str] = {}
     for name, state, minutes in (("active", "active", 10), ("expired", "confirmed", 1), ("confirmed", "confirmed", 60)):
         made[name] = str(stored_agent(hub, user, state=state, expires_in=timedelta(minutes=minutes)).agent_id)
         hub.clock.advance(60)
@@ -97,13 +97,13 @@ def test_the_state_splits_the_list_and_its_total(hub: HubHarness) -> None:
 
 def test_a_live_agent_with_the_identity_is_named_on_every_page(hub: HubHarness) -> None:
     user, made = _scene(hub)
-    assert _get(hub, user, state="ended")["live_held"] is False
 
     def hold(name: str) -> None:
         with hub.pool.connection() as connection:
             connection.execute("UPDATE hub.agent SET held_identity = (id = %s) WHERE user_id = %s", (made[name], user))
 
     hold("revoked")
+    assert _get(hub, user, state="ended")["live_held"] is False
     assert _get(hub, user, limit="1")["live_held"] is False
     hold("active")
     # the page shows the revoked agent alone
@@ -167,7 +167,7 @@ def test_the_pages_of_many_agents_answer_within_100_ms(hub: HubHarness, many: uu
         {"state": "live", "limit": "10", "before": cursor["live"]},
         {"state": "ended", "limit": "200", "before": cursor["ended"]},
     ]
-    worst = {}
+    worst: dict[str, float] = {}
     for params in asked:
         spent = []
         for _ in range(10):

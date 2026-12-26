@@ -199,8 +199,10 @@ BOUNDS: dict[str, str] = {
     # one line per pair of the hub's fixed words of cause and blocker (`agent_hub.health.subscriptions`)
     "/v1/health/subscriptions": "structural: one object (one count per cause and blocker of the hub's fixed words)",
     "/v1/me": "structural: the user's memberships and passkeys (administrative actions)",
-    # paged by `state`, `before` and `limit`; without a parameter every agent (contracts/changes/LISTS-ACCOUNT.md)
-    "/v1/me/agents": "paged",
+    "/v1/me/agents": (
+        "structural: the user's agents (each one a confirmed pairing); with `state`, `before` or `limit` one page"
+        " (contracts/changes/LISTS-ACCOUNT.md)"
+    ),
     # HOME-TOTALS: one entry per membership, complete like the memberships of `GET /v1/me`
     "/v1/me/attention/summary": "structural: one summary per org of the user's memberships and their sums",
     "/v1/me/tasks/counts": "structural: seven counters and a total of the dashboard over the user's orgs (ADR-108)",
