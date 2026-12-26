@@ -1,8 +1,6 @@
 [
   { "file": "src/core/i18n (devices)", "kind": "text", "what": "devices.invites.more", "count": 1 },
   { "file": "src/core/i18n (members)", "kind": "text", "what": "members.access.more", "count": 1 },
-  { "file": "src/core/i18n (subscriptions)", "kind": "text", "what": "subscriptions.acting.more", "count": 1 },
-  { "file": "src/core/i18n (subscriptions)", "kind": "text", "what": "subscriptions.list.others", "count": 1 },
   { "file": "src/ui/screens/audit/AuditView.tsx", "kind": "control", "what": "lists.newer", "count": 1 },
   { "file": "src/ui/screens/audit/AuditView.tsx", "kind": "control", "what": "lists.older", "count": 1 },
   { "file": "src/ui/screens/audit/AuditView.tsx", "kind": "control", "what": "WindowMoves", "count": 1 },
