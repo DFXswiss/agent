@@ -1,5 +1,5 @@
-"""U-RUN-github (ADR-2032 S9, `agent_runner.github.rights`): what the device keeps of GitHub's answers as the proof of an
-account's right to a read, by token, repository and read, and what a reading operation is registered for."""
+"""U-RUN-github (ADR-2032 S9, `agent_runner.github.rights`): what the device keeps of GitHub's answers as the proof
+of an account's right to a read, by token, repository and read, and what a reading operation is registered for."""
 
 from __future__ import annotations
 

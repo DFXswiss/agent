@@ -437,13 +437,13 @@ GET /v1/device/github-identities/{id},3.5,2026-12-26T11:10:29.056Z,
 
 PUT /v1/device/github-identities/{id},5.4,2026-12-26T10:54:47.527Z,
 
-GET /v1/device/github-mirror/{owner}/{name}/actions/runs,9.2,2026-12-26T22:23:09.983Z,
+GET /v1/device/github-mirror/{owner}/{name}/actions/runs,8.1,2026-12-26T23:24:36.477Z,
 
-GET /v1/device/github-mirror/{owner}/{name}/checks,7.8,2026-12-26T22:23:05.791Z,
+GET /v1/device/github-mirror/{owner}/{name}/checks,9.7,2026-12-26T23:24:41.120Z,
 
-GET /v1/device/github-mirror/{owner}/{name}/issues/{number}/comments,7.5,2026-12-26T22:22:57.408Z,
+GET /v1/device/github-mirror/{owner}/{name}/issues/{number}/comments,8.6,2026-12-26T23:24:46.285Z,
 
-GET /v1/device/github-mirror/{owner}/{name}/pulls,6.4,2026-12-26T22:23:14.199Z,
+GET /v1/device/github-mirror/{owner}/{name}/pulls,7.1,2026-12-26T23:24:50.865Z,
 
 GET /v1/device/github-mirror/{owner}/{name}/pulls/{number},7.1,2026-12-26T22:22:53.030Z,
 
@@ -523,7 +523,7 @@ GET /v1/device/pr-links/{wg}/{epoch}/{tag},299.5,2026-12-24T08:55:31.953Z,2027-0
 
 POST /v1/device/pr-outcomes,5.3,2026-12-25T20:02:02.298Z,
 
-GET /v1/device/pr-watch,4.8,2026-12-25T01:24:54.475Z,
+GET /v1/device/pr-watch,5.6,2026-12-26T23:20:02.896Z,
 
 POST /v1/device/pr-watch,482.6,2026-12-24T08:58:08.170Z,2027-01-24T00:00:00Z
 

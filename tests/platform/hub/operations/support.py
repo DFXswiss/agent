@@ -168,11 +168,9 @@ class Ops:
             ready_target = {"wanted": False} if wanted else None
         if ready_target is not None:
             body["ready_target"] = ready_target
-        if pull_page is not None:  # PR-2279: only where a test names it
-            body["pull_page"] = pull_page
-        if mirror_target is not None:  # ADR-2032 S9: only where a test names it
-            body["mirror_target"] = mirror_target
-        return body
+        # PR-2279 and ADR-2032 S9: only where a test names them
+        named = {"pull_page": pull_page, "mirror_target": mirror_target}
+        return body | {key: value for key, value in named.items() if value is not None}
 
     def register(self, body: Json, device: Actor | None = None, **options: Any) -> httpx.Response:
         if body.get("type") == "subagent.request":

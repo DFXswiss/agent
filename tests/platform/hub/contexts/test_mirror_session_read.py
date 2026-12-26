@@ -58,14 +58,12 @@ class Scene:
 
     def compared(self, at: datetime | None, hook: str = "app:1") -> None:
         """The ledger compared the webhook with GitHub's list at `at`; None: it never did."""
-        self.write("DELETE FROM hub.gh_hook_health WHERE hook = %s", hook)
-        if at is not None:
-            self.write(
-                "INSERT INTO hub.gh_hook_health (hook, kind, created_at, updated_at, compared_at)"
-                " VALUES (%s, 'app', now(), now(), %s)",
-                hook,
-                at,
-            )
+        self.write(
+            "INSERT INTO hub.gh_hook_health (hook, kind, created_at, updated_at, compared_at)"
+            " VALUES (%s, 'app', now(), now(), %s) ON CONFLICT (hook) DO UPDATE SET compared_at = EXCLUDED.compared_at",
+            hook,
+            at,
+        )
 
     def _set(self, table: str, key: str, value: object, columns: dict[str, Any]) -> None:
         named = ", ".join(f"{name} = %s" for name in columns)
@@ -493,8 +491,8 @@ def test_a_malformed_question(scene: Scene, change: dict[str, Any], status: int,
             assert found.json()["detail"] == {"pointers": pointers}
     found = scene.client.get(scene.path("comments", after="01"), extensions=NOT_CONTRACT)
     assert found.status_code == 400
-    for change in ({"through": "x"}, {"right_age": "-1"}):
-        found = scene.client.get(scene.path(**change), extensions=NOT_CONTRACT)
+    for query in ({"through": "x"}, {"right_age": "-1"}):
+        found = scene.client.get(scene.path(**query), extensions=NOT_CONTRACT)
         assert found.status_code == 400
 
 
