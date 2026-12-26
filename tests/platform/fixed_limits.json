@@ -2685,6 +2685,11 @@
    "ANSWER_MAX": "size",
    "NUMBERS_MAX": "size"
   },
+  "src/agent_hub/automerge/standing.py": {
+   "ANSWERS_MAX": "size",
+   "ANSWERS_MAX_BYTES": "size",
+   "BRANCHES_MAX": "size"
+  },
   "src/agent_hub/automerge/hubfacts.py": {
    "MAX_AGE_S": "time",
    "MAX_APPROVALS": "external",

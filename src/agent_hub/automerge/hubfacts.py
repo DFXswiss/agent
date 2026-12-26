@@ -157,6 +157,7 @@ from agent_hub.automerge import (
     release_hold,
     review_columns,
     selfmerge,
+    standing,
     visual_carry,
 )
 from agent_hub.automerge.conditions import Conditions, Facts
@@ -273,10 +274,24 @@ _SETTLED_RE = re.compile(
     r"/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/(?:commits/[0-9a-f]{40}|compare/[0-9a-f]{40}\.\.\.[0-9a-f]{40})"
 )
 """The code-bearing answers fixed by the SHAs in their path (`SETTLED`): one commit, or a comparison of two commits."""
+_TREE_RE = re.compile(r"/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/git/trees/[0-9a-f]{40}")
+"""A git tree by its own SHA: names, modes and SHAs, no content."""
+
+
+def _fixed(path: str, query: tuple[tuple[str, str], ...]) -> bool:
+    """Whether the SHAs of a read fix its answer (`SETTLED`): a commit, a comparison of two commits, a git tree, or a
+    file or directory at a commit's SHA. Before, only the first two were kept: a file at a commit was asked again by
+    every build, for free (`304`) but with a request each (4,208 of them in 24 minutes on 2026-12-26, with those of
+    branches, which `standing` keeps)."""
+    if _CONTENTS_RE.fullmatch(path) is not None:
+        return len(query) == 1 and query[0][0] == "ref" and _SHA_IN.fullmatch(query[0][1]) is not None
+    return _SETTLED_RE.fullmatch(path) is not None or _TREE_RE.fullmatch(path) is not None
+
+
 SETTLED = KeptAnswers()
 """The code-bearing answers fixed by their own SHAs that the builds read again and again for a head that did not move -
 its commit and the comparisons of two commits (H-35, H-37, H-38, H-41, H-48, H-51, H-54) -, kept across the passes of
-the process without any patch (`_without_code`), so no code stays beyond its caller (E-67) and a rebuild of facts that
+the process without any patch (`_bare`), so no code stays beyond its caller (E-67) and a rebuild of facts that
 merely aged reads none of them again. Each of them is a counted read of the REST budget, also when nothing changed
 (`github_app.carries_code`: no ETag). GitHub's own list of the files of a pull request (H-16, H-33, H-46) is never kept
 here: GitHub lists them at whatever head it holds when asked, which no path names, and three reviews of #2617 found
@@ -287,14 +302,30 @@ entry is the time it was kept (ISO); a reader of another thread takes `_SETTLED_
 _SETTLED_LOCK = threading.Lock()
 
 
-def _without_code(value: Any) -> Any:
-    """`value` without any `patch` - the code of a file's change in GitHub's answers of files, commits and comparisons
-    -, everything else as it is: the names, states, SHAs and counts the rules read (`SETTLED`)."""
-    if isinstance(value, list):
-        return [_without_code(item) for item in value]
-    if isinstance(value, dict):
-        return {name: _without_code(item) for name, item in value.items() if name != "patch"}
-    return value
+def _bare(path: str, value: Any) -> Any:
+    """What `SETTLED` keeps of a commit or a comparison: only what the rules read of it, never a `patch` (E-67). Of a
+    comparison the relation, the counts, the merge base, the SHAs of its commits and its files (`_bare_files`), of a
+    commit its SHA, its parents and its committer's time. Before, only the patches were left out: the texts, accounts
+    and signatures of up to 250 commits stayed in every kept comparison, so the 16 MiB of `SETTLED` held only a few
+    dozen of them and most were dropped before the next build asked again. Any other answer stays as it is."""
+    if _SETTLED_RE.fullmatch(path) is None or not isinstance(value, dict):
+        return value
+    if "/compare/" not in path:
+        committer = _obj(_obj(value.get("commit")).get("committer"))
+        parents = value.get("parents")
+        return {
+            "sha": value.get("sha"),
+            "commit": {"committer": {"date": committer.get("date")}},
+            "parents": [{"sha": _obj(item).get("sha")} for item in parents] if isinstance(parents, list) else [],
+        }
+    found = {name: value[name] for name in ("status", "ahead_by", "behind_by", "total_commits") if name in value}
+    if "merge_base_commit" in value:
+        found["merge_base_commit"] = {"sha": _obj(value["merge_base_commit"]).get("sha")}
+    if isinstance(value.get("commits"), list):
+        found["commits"] = [{"sha": _obj(item).get("sha")} for item in value["commits"]]
+    if "files" in value:
+        found["files"] = _bare_files(value["files"])
+    return found
 
 
 _PULL_FILES_RE = re.compile(r"(/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/pulls/([0-9]+)/files")
@@ -308,21 +339,62 @@ FILE_FACTS = ("filename", "previous_filename", "status", "sha", "additions", "de
 """What is kept of a changed file, beside whether it changes only `-- requires:` lines (`_file_facts`)."""
 
 
+def _bare_files(files: object) -> Any:
+    """The files of a comparison without any code: `FILE_FACTS`, and whether a patch that was there changes only
+    `-- requires:` lines (`migrations.REQUIREMENTS_ONLY`), read while it is; None for a list out of form."""
+    if not isinstance(files, list):
+        return None
+    kept = migrations.REQUIREMENTS_ONLY
+    return [
+        {name: item[name] for name in FILE_FACTS if name in item}
+        | {kept: item.get(kept) is True or migrations.requirements_only(item)}
+        if isinstance(item, dict)
+        else None
+        for item in files
+    ]
+
+
 def _file_facts(files: object, pull: Mapping[str, Any]) -> list[dict[str, Any]] | None:
-    """The files of a comparison without any code (`FILE_FACTS`, `migrations.REQUIREMENTS_ONLY`); None unless they are
-    the files of `pull` by GitHub's own figures of the same head: as many files, added and deleted lines."""
+    """The files of a comparison without any code (`_bare_files`); None unless they are the files of `pull` by GitHub's
+    own figures of the same head: as many files, added and deleted lines."""
     if not isinstance(files, list) or not all(isinstance(item, dict) for item in files):
         return None
     counted = [sum(item[name] for item in files if type(item.get(name)) is int) for name in ("additions", "deletions")]
     if [len(files), *counted] != [pull.get(name) for name in ("changed_files", "additions", "deletions")]:
         return None
-    return [
-        {name: item[name] for name in FILE_FACTS if name in item}
-        | {migrations.REQUIREMENTS_ONLY: migrations.requirements_only(item)}
-        for item in files
-    ]
+    return cast(list[dict[str, Any]], _bare_files(files))
 
 
+def _shas(answer: Mapping[str, Any]) -> set[str] | None:
+    """The commits a comparison names (those of its head that are not of its base), None unless it names all."""
+    commits = answer.get("commits")
+    if not isinstance(commits, list) or answer.get("total_commits") != len(commits):
+        return None
+    found = [_obj(item).get("sha") for item in commits]
+    return {sha for sha in found if isinstance(sha, str)} if all(isinstance(sha, str) for sha in found) else None
+
+
+def _rebased(old: Mapping[str, Any], moved: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The comparison of the new base with a head, from the kept one of the old base with the same head (`old`) and the
+    one of the old base with the new base (`moved`); None where the two do not prove it.
+
+    The proof: the new base descends from the old one (`ahead`, `behind_by` 0) and both comparisons name all of their
+    commits. The commits of the new base are then those of the old base and the ones `moved` names. When none of these
+    is a commit of the head, the head and the new base share exactly the commits the head and the old base shared, so
+    their merge base, the files since it and the head's own commits are the same; only the base has more commits of its
+    own. So a push to a base costs one comparison for all of its open pull requests, not one each."""
+    own, news = _shas(old), _shas(moved)
+    behind, ahead = old.get("behind_by"), old.get("ahead_by")
+    if own is None or not news or moved.get("status") != "ahead" or moved.get("behind_by") != 0:
+        return None
+    if own & news or type(behind) is not int or type(ahead) is not int or ahead != len(own):
+        return None
+    return {**old, "behind_by": behind + len(news), "status": "diverged" if ahead else "behind"}
+
+
+TIPS: contextvars.ContextVar[standing.Tips] = contextvars.ContextVar("hubfacts_tips", default=MappingProxyType({}))
+"""The proven tips of the branches of the repository whose facts this context builds (`standing.tips`); none: every
+file of a branch is read from GitHub."""
 HELD: contextvars.ContextVar[heldchecks.Head | None] = contextvars.ContextVar("hubfacts_held", default=None)
 """The checks of the draft whose facts this context builds, as the hub's own rows hold them (`heldchecks`); None: every
 list is read from GitHub."""
@@ -338,8 +410,18 @@ class AppRead:
     always asks GitHub: the build's last read of the pull request, which finds a head that moved during the build.
     `clock` is the reader's own (`context.clock`, the time of its pass and of the facts it keeps)."""
 
-    def __init__(self, app: GitHubApp, clock: Callable[[], datetime], *, settled: KeptAnswers | None = None) -> None:
+    def __init__(
+        self,
+        app: GitHubApp,
+        clock: Callable[[], datetime],
+        *,
+        settled: KeptAnswers | None = None,
+        stands: standing.Standing | None = None,
+    ) -> None:
         self.app = app
+        self.stands = stands
+        """The answers about the repository and its branches the builds share (`standing.STANDING`, which `build_due`
+        and `build_told` hand over); None: none, every read as before."""
         self.clock = clock
         self.memo: dict[tuple[str, str, tuple[tuple[str, str], ...]], tuple[datetime, Any]] = {}
         """The kept answers by kind (`one` answer or a whole `list`), path and query, with the time they were asked."""
@@ -350,6 +432,8 @@ class AppRead:
         none, every read as before."""
         self.settled = 0
         """The code-bearing answers given from `SETTLED` instead of a counted request, for the measurement of a pass."""
+        self.stood = 0
+        """The answers given from the ones the builds share (`standing`), for the measurement of a pass."""
         self.held = 0
         """The lists of a draft's checks given from the hub's own rows (`HELD`), for the measurement of a pass."""
         self.flying: dict[tuple[str, str, tuple[tuple[str, str], ...]], asyncio.Future[Any]] = {}
@@ -357,10 +441,10 @@ class AppRead:
         waits for that answer instead of sending its own (hint of Review 2 of #2576)."""
 
     async def _settled(self, kind: str, path: str, query: tuple[tuple[str, str], ...], ask: Callable[[], Any]) -> Any:
-        """`ask`'s answer through `SETTLED` where its path is fixed by its own SHAs (`_SETTLED_RE`): the kept answer
-        without a request, else `ask`'s, kept there without its patches; any other read is `ask`'s."""
+        """`ask`'s answer through `SETTLED` where its own SHAs fix it (`_fixed`): the kept answer without a request,
+        else `ask`'s, kept there as `_bare` leaves it; any other read is `ask`'s."""
         cache = self.settled_cache
-        if cache is None or _SETTLED_RE.fullmatch(path) is None:
+        if cache is None or not _fixed(path, query):
             return await ask()
         key = (f"{kind}:{path}", query)
         now = self.clock()
@@ -375,10 +459,45 @@ class AppRead:
         answer = await ask()
         data = answer if kind == "list" else answer.data
         link = "" if kind == "list" else answer.link
-        bare = _without_code(data)
+        self._settle(kind, path, query, _bare(path, data), link=link, now=now)
+        return answer
+
+    def _settle(
+        self, kind: str, path: str, query: tuple[tuple[str, str], ...], bare: Any, *, link: str, now: datetime
+    ) -> None:
+        """Keep `bare` in `SETTLED` as the answer of a read (`_settled`)."""
+        cache = self.settled_cache
+        if cache is None:
+            return
         size = len(json.dumps(bare, separators=(",", ":"), default=str))
         with _SETTLED_LOCK:
-            cache.keep(key, (now.isoformat(), bare, link), size, SETTLED_MAX, SETTLED_MAX_BYTES)
+            cache.keep((f"{kind}:{path}", query), (now.isoformat(), bare, link), size, SETTLED_MAX, SETTLED_MAX_BYTES)
+
+    async def _stands(self, kind: str, path: str, query: tuple[tuple[str, str], ...], ask: Callable[[], Any]) -> Any:
+        """`ask`'s answer through the answers the builds share (`standing`): the repository, the rules of a branch, and
+        a file or directory of a branch whose tip the build knows (`TIPS`); any other read is `ask`'s. A file GitHub
+        does not find is kept like one it finds."""
+        ground = None if self.stands is None else self.stands.ground(path, query, TIPS.get(), self.clock())
+        if self.stands is None or ground is None:
+            return await ask()
+        key = (f"{kind}:{path}", query)
+        now, begun = self.clock(), self.stands.begin()
+        kept = self.stands.get(key, ground, now)
+        if kept is not None:
+            self.stood += 1
+            if kept[0] is None:
+                raise GitHubAppError("not_found", 404)
+            answer = copy.deepcopy(kept[0])
+            return answer if kind == "list" else RestAnswer(answer, kept[1], cached=True)
+        try:
+            answer = await ask()
+        except GitHubAppError as error:
+            if error.code == "not_found" and ground:
+                self.stands.keep(key, ground, (None, ""), asked=now, begun=begun)
+            raise
+        found = (answer, "") if kind == "list" else (answer.data, answer.link)
+        if found[0] is not None:
+            self.stands.keep(key, ground, found, asked=now, begun=begun)
         return answer
 
     async def _file(self, path: str, query: tuple[tuple[str, str], ...], ask: Callable[[], Any]) -> Any:
@@ -494,16 +613,48 @@ class AppRead:
 
     async def _compared(self, compare: str, pull: Mapping[str, Any]) -> list[dict[str, Any]] | None:
         """The files the comparison names (`_file_facts`), None where it does not fit the pull request, GitHub knows no
-        such pair or its answer is out of form; any other failure is raised."""
+        such pair or its answer is out of form; any other failure is raised. Where only the base moved since the last
+        comparison of the same head, the kept one answers (`_moved_base`)."""
+        repo, _, pair = compare.partition("/compare/")
+        base, _, head = pair.partition("...")
         try:
+            await self._moved_base(repo, base, head)
             answer = await self._settled("one", compare, (), lambda: self._ask(compare))
-            if answer.cached:  # kept without its patches, which tell a change of `-- requires:` lines alone
-                answer = await self._ask(compare)
         except GitHubAppError as error:
             if error.code in ("not_found", "invalid_answer"):
                 return None
             raise
-        return _file_facts(_obj(answer.data).get("files"), pull)
+        found = _file_facts(_obj(answer.data).get("files"), pull)
+        cache = self.settled_cache
+        if found is not None and cache is not None:
+            with _SETTLED_LOCK:
+                newest = (self.clock().isoformat(), base, "")
+                cache.keep((f"base:{repo}/{head}", ()), newest, len(base), SETTLED_MAX, SETTLED_MAX_BYTES)
+        return found
+
+    async def _moved_base(self, repo: str, base: str, head: str) -> None:
+        """Keep the comparison of `base` with `head` from the one of the base before it, where the two bases prove it
+        (`_rebased`): their comparison is one request for every open pull request of the base. Nothing is kept
+        otherwise, and the pair itself is asked."""
+        path = f"{repo}/compare/{base}...{head}"
+        cache = self.settled_cache
+        if cache is None:
+            return
+        with _SETTLED_LOCK:
+            before = cache.get((f"base:{repo}/{head}", ()))
+            old = None if before is None else cache.get((f"one:{repo}/compare/{before[1]}...{head}", ()))
+            known = (f"one:{path}", ()) in cache
+        if before is None or old is None or known or before[1] == base or _shas(_obj(old[1])) is None:
+            return
+        between = f"{repo}/compare/{before[1]}...{base}"
+        try:
+            moved = _obj((await self._rest(between)).data)
+        except GitHubAppError as error:
+            _swallow(error)
+            return
+        found = _rebased(_obj(old[1]), moved)
+        if found is not None:
+            self._settle("one", path, (), copy.deepcopy(found), link="", now=self.clock())
 
     async def _rest(self, path: str, params: Params | None = None, *, keep: bool = True) -> Any:
         """GitHub's answer of `path` and `params`, or the one read in the last `MEMO_S` (module docstring, "Read");
@@ -515,9 +666,15 @@ class AppRead:
         held = self._held(path, query)
         if held is not None:
             return RestAnswer(held, "", cached=True)
+
+        async def filed() -> Any:
+            return await self._file(
+                path, query, lambda: self._settled("one", path, query, lambda: self._ask(path, params))
+            )
+
         return await self._kept(
             ("one", path, query),
-            lambda: self._file(path, query, lambda: self._settled("one", path, query, lambda: self._ask(path, params))),
+            lambda: self._stands("one", path, query, filed),
         )
 
     async def _ask(self, path: str, params: Params | None = None, *, keep: bool = True) -> Any:
@@ -590,7 +747,7 @@ class AppRead:
         query = (*_query(params), ("key", str(key)), ("max_pages", str(max_pages)))
 
         async def ask() -> Any:
-            return await self._settled("list", path, query, lambda: self._pages(path, key, params, max_pages))
+            return await self._stands("list", path, query, lambda: self._pages(path, key, params, max_pages))
 
         return cast(
             list[Any],
@@ -1857,10 +2014,11 @@ only a build or two when each takes long (`PASS_S`)."""
 
 def reset() -> None:
     """Forget the settled answers, what this process measured waiting, whose turn it is and what the builds asked
-    (`SETTLED`, `_SEEN`, `_LOOKED`, `_RENEW_TURN`, `SHAPES`, `_IN_LANE`): the state a process starts with, for a
-    test."""
+    (`SETTLED`, `standing.STANDING`, `_SEEN`, `_LOOKED`, `_RENEW_TURN`, `SHAPES`, `_IN_LANE`): the state a process
+    starts with, for a test."""
     with _SETTLED_LOCK:
         SETTLED.clear()
+    standing.STANDING.clear()
     _SEEN.clear()
     _LOOKED.clear()
     _RENEW_TURN.clear()
@@ -1971,7 +2129,7 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
     from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
 
     state = _Pass(began=_monotonic(), renewals=not held_back)
-    read = AppRead(app, context.clock, settled=SETTLED)
+    read = AppRead(app, context.clock, settled=SETTLED, stands=standing.STANDING)
     limit = URGENT_PER_PASS if urgent else PER_PASS
     changes = urgent or held_back
     readers = at_once(app, held_back=held_back)
@@ -2027,6 +2185,8 @@ class _Job:
     at: datetime
     held: heldchecks.Head | None = None
     """The checks of a draft's head from the hub's own rows, where they are current (`heldchecks.head_of`)."""
+    tips: standing.Tips = field(default_factory=dict)
+    """The proven tips of the repository's branches (`standing.tips`)."""
 
 
 _IN_LANE: set[tuple[UUID, int]] = set()
@@ -2086,7 +2246,8 @@ def _job_of(connection: Connection, context: Any, org_of: Mapping[UUID, UUID], p
     switches = context.config.features
     mirrored = switches is not None and mirror_checks.enabled_in(switches)
     held = heldchecks.head_of(connection, pull.repo_id, pull.number, now, enabled=mirrored)
-    return _Job(pull, org_id, fell_back, tuple(visual), now, held)
+    tips = standing.tips(connection, pull.repo_id, now)
+    return _Job(pull, org_id, fell_back, tuple(visual), now, held, tips)
 
 
 def _unread(built: Built) -> bool:
@@ -2112,7 +2273,7 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
     built: Built | None = None
     failure: str | None = None
     asks: dict[Ask, None] = {}
-    noted, holding = ASKS.set(asks), HELD.set(job.held)
+    noted, holding, known = ASKS.set(asks), HELD.set(job.held), TIPS.set(job.tips)
     try:
         built = await build(
             read,
@@ -2140,6 +2301,7 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
     except Moved:
         failure = "moved"
     finally:
+        TIPS.reset(known)
         HELD.reset(holding)
         ASKS.reset(noted)
     if built is not None and asks:
@@ -2245,14 +2407,15 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) 
         nonlocal asked
         key = (job.pull.repo_id, job.pull.number)
         # one of its own: a pull request built again in this call must not meet the answers of the build before
-        read = AppRead(app, context.clock, settled=SETTLED)
+        read = AppRead(app, context.clock, settled=SETTLED, stands=standing.STANDING)
         state.now_at.add(key)
         _IN_LANE.add(key)
         try:
-            holding = HELD.set(job.held)
+            holding, tips = HELD.set(job.held), TIPS.set(job.tips)
             try:
                 await warm(read, job.pull.full_name, job.pull.number)
             finally:
+                TIPS.reset(tips)
                 HELD.reset(holding)
             before = state.kept
             await _build_one(context, read, org_of, state, job, records=review_columns.records())
