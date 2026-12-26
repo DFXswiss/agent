@@ -1382,7 +1382,8 @@ def test_the_conflict_job_with_the_hub_s_list() -> None:
     assert f"2. Call github.merge_base with {call}." in listed
     assert texts.PREPARED_CALL.format(call=call) in listed
     # ADR-084, KOR-48: deleting uncommitted work stays the person's decision, an open step (ADR-2911)
-    assert "discard: true, which drops them for good, only after a person closed the open step for it" in listed
+    assert "discard: true, which drops them for good, only after the person of an open step for it" in listed
+    assert "a closed step alone is no approval" in listed
     assert "person.request, reason reserved_approval" in texts.PREPARED_CALL
     assert "human." not in texts.PREPARED_CALL
     assert texts.PREPARED_RESOLVE in listed

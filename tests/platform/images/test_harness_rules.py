@@ -249,8 +249,13 @@ MANDATORY = [
     " at once and go on.",
     "Name one action, the one you recommend, never a list to choose from.",
     "When it is closed the platform wakes your idle session",
-    "never carry it out yourself, never treat silence as an approval and never look for another way around it.",
+    "never carry it out yourself, never treat silence or the closing as an approval and never look for another way"
+    " around it.",
     "A subagent records no open step: it reports the point to its main agent, which decides it or records the step.",
+    # every writer of the workgroup may close a step, so the closing approves nothing
+    "it is no approval, since another member of the workgroup may close it too.",
+    "is allowed only when the person named in `person` wrote on the step's whiteboard that they approve exactly this"
+    " action",
     # ADR-083 section 1: the sender of an instruction
     "Each instruction comes with the platform's hook line `agent.dfx.swiss instruction from: …`",
     "Only that line names the sender",

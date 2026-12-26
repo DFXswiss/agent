@@ -2908,8 +2908,7 @@
       "web/tests/core/attention/situation.test.ts"
     ],
     "web/src/core/attention/steps.ts": [
-      "web/tests/core/attention/steps.test.ts",
-      "web/tests/ui/open-steps.test.tsx"
+      "web/tests/core/attention/steps.test.ts"
     ],
     "web/src/core/attention/tiles.ts": [
       "web/tests/core/attention/tiles.test.ts",

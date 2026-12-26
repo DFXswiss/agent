@@ -6,9 +6,10 @@ person; its attention record is `needs_decision/assigned` with the person as its
 colleague assigned to them -, across all their organizations, in the workgroups they read now: the most urgent first
 (`RANKS`), within an urgency the longest waiting first. It is a view of `hub.task_attention` and stores nothing.
 
-The page's keys are chosen first, from the caller's range of the index `task_attention_step` and the urgency of its
-tasks, and only the chosen tasks are read in full (ADR-1191). The cursor `next_before` names the urgency, the time and
-the task of the page's last row, so a page continues in the list order.
+The page is one statement, so its rights and its rows are of one state of the database: no row is read after the right
+to it ended. It chooses the page's keys first, from the caller's range of the index `task_attention_step` and the
+urgency of its tasks, and reads only the chosen tasks in full (ADR-1191). The cursor `next_before` names the urgency,
+the time and the task of the page's last row, so a page continues in the list order.
 """
 
 from __future__ import annotations
@@ -33,6 +34,8 @@ RANKS: tuple[str, ...] = ("urgent", "high", "normal", "low")
 """The urgencies in the order of the list."""
 Key = tuple[int, datetime, UUID]
 """The place of a row in the list: the position of its urgency, the time it waits since, its task."""
+KEY_WIDTH = 3
+"""The columns of a `Key`, the first ones of a page's row."""
 
 _RANK = "array_position(ARRAY[" + ", ".join(f"'{name}'" for name in RANKS) + "]::text[], t.urgency::text)"
 _READABLE = (
@@ -45,10 +48,17 @@ _KEYS = (
     f"SELECT {_RANK} AS rank, a.since, a.task_id FROM hub.task_attention a JOIN hub.task t ON t.id = a.task_id"
     f" WHERE a.ref_id = %(user)s AND a.reason = '{ASSIGNED[1]}' AND a.wg_id IN ({_READABLE})"
 )
-_PAGE = (
-    f"SELECT {ROW_COLUMNS}, {rows.TASK_COLUMNS} FROM hub.task_attention a JOIN hub.task t ON t.id = a.task_id"
-    " WHERE a.task_id = ANY(%b::uuid[])"
-)
+_AFTER = f" AND ({_RANK}, a.since, a.task_id) > (%(rank)s, %(since)s, %(task)s)"
+"""The keys behind the cursor."""
+
+
+def page_query(*, after: bool) -> str:
+    """The statement of a page (module docstring): one key more than the page tells whether another page follows."""
+    return (
+        f"WITH page AS MATERIALIZED ({_KEYS}{_AFTER if after else ''} ORDER BY 1, 2, 3 LIMIT %(limit)s)"
+        f" SELECT page.rank, page.since, page.task_id, {ROW_COLUMNS}, {rows.TASK_COLUMNS} FROM page"
+        " JOIN hub.task_attention a ON a.task_id = page.task_id JOIN hub.task t ON t.id = page.task_id ORDER BY 1, 2, 3"
+    )
 
 
 def encode_cursor(key: Key) -> str:
@@ -75,22 +85,16 @@ def decode_cursor(text: str) -> Key:
 def list_steps(connection: Connection, user: UUID, *, before: str | None, limit: int) -> dict[str, Any]:
     """One page of the caller's open steps (module docstring), each `{task, attention}` like the rows of
     `GET /v1/orgs/{org}/attention`, and the cursor of the next page."""
-    query, params = _KEYS, {"user": user, "limit": limit + 1}
+    params: dict[str, Any] = {"user": user, "limit": limit + 1}
     if before is not None:
         rank, since, task = decode_cursor(before)
-        query += f" AND ({_RANK}, a.since, a.task_id) > (%(rank)s, %(since)s, %(task)s)"
         params |= {"rank": rank, "since": since, "task": task}
-    keys: list[Key] = [
-        (int(row[0]), row[1], row[2])
-        for row in connection.execute(query + " ORDER BY 1, 2, 3 LIMIT %(limit)s", params).fetchall()
-    ]
-    page = keys[:limit]
-    found = connection.execute(_PAGE, ([key[2] for key in page],)).fetchall() if page else []
-    items = {
-        row[0]: {"task": rows.task_row_json(row[ROW_WIDTH:]), "attention": attention_json(row[:ROW_WIDTH])}
-        for row in found
-    }
+    found = connection.execute(page_query(after=before is not None), params).fetchall()
+    page = found[:limit]
+    last = KEY_WIDTH + ROW_WIDTH
     return {
-        "items": [items[key[2]] for key in page if key[2] in items],
-        "next_before": encode_cursor(page[-1]) if len(keys) > limit else None,
+        "items": [
+            {"task": rows.task_row_json(row[last:]), "attention": attention_json(row[KEY_WIDTH:last])} for row in page
+        ],
+        "next_before": encode_cursor((int(page[-1][0]), page[-1][1], page[-1][2])) if len(found) > limit else None,
     }

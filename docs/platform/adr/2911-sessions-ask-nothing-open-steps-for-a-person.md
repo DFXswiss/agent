@@ -41,7 +41,8 @@ It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (n
    A named reason can be untrue, and no check reads that: before a step with `reserved_approval` the session reads the rule and names in the text the sentence that reserves the step for a person.
    Without such a sentence the step is not reserved, and the session does it itself.
 4. **No session does the step itself or treats it as allowed.**
-   Only the person closing the step says that it is done or approved; a refusal stands on its whiteboard.
+   A closed step is no approval, because every member who may write the workgroup can close it.
+   An action the session carries out itself after an approval needs the written approval of exactly this action by the step's person on its whiteboard; a refusal stands there as well.
    The technical protections stay as they are and do not depend on an answer in a chat:
    - the merge grants and the release route into `main` (ADR-1905);
    - the refusal `workspace_dirty` of `github.merge_base` ([ADR-084](084-fix-conflicts-by-merge-commit.md));
@@ -81,7 +82,9 @@ It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (n
 
 ## The limit of 100 ms
 
-The list reads one page of at most 100 records from the partial index `task_attention_step`, ordered as the page is, and its statement is keyset-paged.
+The list is one statement, so the rights and the rows of a page come from the same state of the database.
+It takes the records that wait for the caller from the partial index `task_attention_step`, sorts them by the urgency of their tasks and reads only the page of at most 100 in full; its cursor names the last row.
+The work of a page grows with the open steps of one person, not with the records of the platform; `test_steps.py` measures every page of 2,000 steps beside 200,000 other records.
 Its row stands in `docs/platform/measurements/response-times.csv`.
 No other route gains a statement.
 The coordinator's sweep, which is no request, reads the check runs of a head by the unique key of `hub.core_check` (`store.checking`, measured in `test_coordinator_timing.py`).

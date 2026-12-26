@@ -111,6 +111,33 @@ def test_only_the_steps_that_wait_for_the_caller_in_a_workgroup_they_read(situat
     assert _page(writer) == ([], None)
 
 
+def test_the_rights_and_the_rows_of_a_page_are_read_in_one_statement(
+    situation: Situation, hub_pool: ConnectionPool[psycopg.Connection[Any]]
+) -> None:
+    """Under READ COMMITTED every statement sees its own state: a second one for the rows could answer what was written
+    after the caller lost the right the first one checked."""
+    writer = situation.scene.writer
+    order = [_step(situation, writer.id, 9), _step(situation, writer.id, 5)]
+    statements: list[str] = []
+
+    class Counting:
+        def __init__(self, connection: psycopg.Connection[Any]) -> None:
+            self.connection = connection
+
+        def execute(self, query: str, params: Any = None) -> Any:
+            statements.append(query)
+            return self.connection.execute(query, params)
+
+    with hub_pool.connection() as connection:
+        counting: Any = Counting(connection)
+        first = steps.list_steps(counting, UUID(writer.id), before=None, limit=1)
+        assert len(statements) == 1
+        second = steps.list_steps(counting, UUID(writer.id), before=first["next_before"], limit=1)
+        assert len(statements) == 2
+    assert [item["task"]["task_id"] for item in first["items"] + second["items"]] == order
+    assert second["next_before"] is None
+
+
 @pytest.mark.parametrize(
     ("params", "pointer"),
     [
@@ -210,7 +237,7 @@ def test_every_page_of_many_steps_answers_within_the_bound(
         plan = "\n".join(
             str(row[0])
             for row in connection.execute(
-                f"EXPLAIN (ANALYZE) {steps._KEYS} ORDER BY 1, 2, 3 LIMIT %(limit)s", {"user": person, "limit": 101}
+                f"EXPLAIN (ANALYZE) {steps.page_query(after=False)}", {"user": person, "limit": 101}
             ).fetchall()
         )
         assert "task_attention_step" in plan, plan

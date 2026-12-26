@@ -2695,7 +2695,10 @@
   },
   "src/agent_hub/automerge/rules/migrations.py": {
    "MAX_DECLARATION_BYTES": "size",
-   "MAX_SERIES": "answer"
+   "MAX_LISTED": "external",
+   "MAX_NEW": "rate",
+   "MAX_SERIES": "answer",
+   "REQUIRED_MAX": "size"
   },
   "src/agent_hub/automerge/rules/paths.py": {
    "MAX_CLASS_PATTERNS": "size"
@@ -3830,6 +3833,9 @@
   },
   "contracts/api/me-invitees.response.json": {
    "/properties/invitees/maxItems": "answer"
+  },
+  "contracts/api/me-open-steps.response.json": {
+   "/properties/items/maxItems": "page"
   },
   "contracts/api/me-orchestrator-get.response.json": {
    "/properties/orchestrators/maxItems": "page"
