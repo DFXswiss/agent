@@ -27,7 +27,7 @@ hub/analysis and attachments,2026-12-26T10:42:25Z,137.665,2,pass,
 
 hub/attention,2026-12-25T19:24:08Z,87.408,2,pass,
 
-hub/audit,2026-12-26T11:29:49Z,124.538,4,pass,
+hub/audit,2026-12-26T13:30:25Z,186.704,4,pass,
 
 hub/auth,2026-12-25T12:40:31Z,177.238,4,pass,
 
@@ -89,7 +89,7 @@ hub/coordinator,2026-12-26T12:21:40Z,457.286,4,fail,2027-01-01T20:00:00Z
 
 hub/core,2026-12-26T11:55:52Z,266.443,2,pass,
 
-hub/credentials,2026-12-25T08:26:19Z,84.409,2,pass,
+hub/credentials,2026-12-26T11:23:08Z,111.786,4,pass,
 
 hub/credentials: device login occupancy,2026-12-24T20:47:36Z,180.399,4,pass,
 
@@ -111,7 +111,7 @@ hub/evaluation and glance,2026-12-25T11:53:56Z,144.199,4,pass,
 
 hub/failover,2026-12-25T02:37:48Z,106.871,4,pass,
 
-hub/github,2026-12-25T02:38:59Z,117.503,4,pass,
+hub/github,2026-12-26T13:32:56Z,201.892,4,fail,2027-01-10T00:00:00Z
 
 hub/github mirror,2026-12-25T04:27:07Z,176.139,4,pass,
 
@@ -119,7 +119,7 @@ hub/guest link and host bridge,2026-12-25T02:43:10Z,98.637,4,pass,
 
 hub/launcher and mac booking,2026-12-26T10:46:07Z,112.732,2,pass,
 
-hub/logs,2026-12-25T10:50:18Z,156.445,2,pass,
+hub/logs,2026-12-26T12:38:10Z,268.865,4,pass,
 
 hub/main agents and me,2026-12-25T04:29:32Z,77.656,4,pass,
 
