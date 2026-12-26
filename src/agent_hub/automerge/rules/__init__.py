@@ -36,7 +36,8 @@ its base branch:
 - `text` (piece 4, `agent_runner.github.pull_text`, `text_rules`, `merge.text_refusal`):
   `async def keeps(read, repo: str, number: int, pull: Mapping[str, Any]) -> bool` - the fact `wording`.
 - `gate` (piece 5, `agent_runner.github.checks_rule`, `review_rule`, the merge gate of `merge._decide`):
-  `async def light_passes(read, repo: str, number: int, head: str) -> bool` and
+  `async def light_passes(read, repo: str, number: int, head: str, *, named: bool = False) -> bool` (`named` only for
+  a repository of `hubfacts.NAMED_LIGHT`, which must require a light workflow, ADR-2869) and
   `async def gate_passes(read, repo: str, number: int, head: str, *, gated: bool = False, login: str | None = None)
   -> bool` (`gated` and `login` only for a repository of `hubfacts.MERGE_GATE`) - each false folds `checks` to
   `failure`.
