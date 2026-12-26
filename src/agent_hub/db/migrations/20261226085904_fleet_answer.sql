@@ -6,19 +6,24 @@
 -- (ADR-1191 section 4, `agent_hub.platform.fleet_store`).
 --
 -- One row (`id` 1), written by the first reader's builder (no row: the answer was never built):
+-- - `seq`: the number of the answer stored, one more with every build stored (0 before the first): a hub process that
+--   holds the bytes of answer `seq` already reads only `seq` and the right, not the answer again.
 -- - `built_at`, `overview`, `checks`, `marks`: the newest answer built - the hub time it was built for, the answer the
 --   same for every platform admin as the hub writes it (JSON, without the reader's own parts), the orgs' own parts of
---   the CI checks (`ci_pulls` before it is cut for a reader) and what each listed device showed of the fields an
---   operator changes through the hub (state, pause, class); all null until the first build stored one.
+--   the CI checks (`ci_pulls` before it is cut for a reader) and what each listed device held in the build's snapshot of
+--   the fields an operator changes through the hub (state, pause, class, as the database writes them); all null until
+--   the first build stored one.
 -- - `began_at`: when the newest build began, by the database's clock: the next one begins at least a second later.
 -- - `wanted`: a reader read since the newest build began, so the next build is due; without a reader nothing is built.
 --
--- The answer is stored as it is read, without compression (`STORAGE EXTERNAL`): a request reads it whole.
+-- The answer is stored as it is read, without compression (`STORAGE EXTERNAL`): a process reads it whole, once per
+-- answer stored.
 --
 -- IDs, times, states, sizes, samples and counts only: the operational data the answer carries (03-api.md section 4.11).
 
 CREATE TABLE hub.fleet_answer (
   id       smallint    PRIMARY KEY CHECK (id = 1),
+  seq      bigint      NOT NULL DEFAULT 0,
   began_at timestamptz NOT NULL,
   wanted   boolean     NOT NULL,
   built_at timestamptz,

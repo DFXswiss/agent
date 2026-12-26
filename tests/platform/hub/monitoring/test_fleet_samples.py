@@ -331,7 +331,7 @@ def test_the_route_answers_what_overview_reads_in_one_transaction(watch: Watch) 
     assert pulls == []  # no check is listed here: nothing for any reader
     # the hub's own starts the route adds from the memory of the process, not from the database (FLEET-HUB-STARTS)
     assert json.loads(route.content)["hub_starts"] == restarts.STATE.served(watch.now())
-    assert route.content == routes._finished(fleet.encode(body), [], watch.now(), watch.now(), False)
+    assert route.content == routes._finished(fleet.encode(body), b"[]", watch.now(), watch.now(), False)
 
 
 def test_the_join_opens_a_connection_only_where_the_answer_needs_one(

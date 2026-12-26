@@ -985,8 +985,31 @@ def ci_pulls_for(pulls: Iterable[dict[str, Any]], orgs: Iterable[str]) -> list[d
     each listed CI VM's fresh check, only for a VM of an org the reader is an active member of. The shared answer
     names the check alone; what the org keeps of its repositories reaches no platform admin outside it."""
     mine = set(orgs)
-    keys = ("vm_id", "session_id", "sha", "repo", "number")
-    return [{key: pull[key] for key in keys} for pull in pulls if pull["org_id"] in mine]
+    return [{key: pull[key] for key in CI_PULL_KEYS} for pull in pulls if pull["org_id"] in mine]
+
+
+CI_PULL_KEYS = ("vm_id", "session_id", "sha", "repo", "number")
+"""The fields of a `ci_pulls` entry (`ci_pulls_for`)."""
+
+
+def ci_pull_parts(pulls: Iterable[dict[str, Any]]) -> list[tuple[str, bytes]]:
+    """The entries of `ci_pulls` of every org, each encoded once as the answer writes it, with its org: a reader's
+    `ci_pulls` is `ci_pulls_json` of them, the same as `ci_pulls_for` encoded, without encoding an entry per request."""
+    return [
+        (
+            str(pull["org_id"]),
+            json.dumps(
+                {key: pull[key] for key in CI_PULL_KEYS}, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+            ).encode(),
+        )
+        for pull in pulls
+    ]
+
+
+def ci_pulls_json(parts: Iterable[tuple[str, bytes]], orgs: Iterable[str]) -> bytes:
+    """`ci_pulls_for` of the reader of `orgs` as JSON, from the entries `ci_pull_parts` encoded."""
+    mine = set(orgs)
+    return b"[" + b",".join(part for org, part in parts if org in mine) + b"]"
 
 
 Marks = dict[str, tuple[str, dict[str, Any] | None, str | None]]
@@ -999,23 +1022,31 @@ MARK_COLUMNS = (
     f" d.placement_paused_release, {vm_size.class_sql('d')}"
 )
 """The columns of a device row `d` its `Marks` come from (`marks_of`)."""
+MARK_SQL = (
+    "jsonb_build_array(d.state, d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason,"
+    f" d.placement_paused_release, {vm_size.class_sql('d')})"
+)
+"""The columns of `MARK_COLUMNS` of a device row `d` as the database writes them, one JSON array: the database compares
+what a device holds now with what it held in the build of an answer (`RAW_MARKS_SQL`) in the read of the answer
+(`agent_hub.platform.fleet_store.READ_SQL`), so a request decodes no device's `Marks` while none changed."""
+RAW_MARKS_SQL = (
+    f"SELECT coalesce(jsonb_object_agg(d.id::text, {MARK_SQL}), '{{}}')::text FROM hub.device d"
+    " WHERE d.id = ANY(%s::uuid[])"
+)
+"""`MARK_SQL` of each listed device by its ID (by the primary key, in the build's snapshot); a device without a row is
+not named, so its absence counts as a change."""
 
 
-def shown_marks(devices: Iterable[dict[str, Any]]) -> dict[str, list[Any]]:
-    """The `Marks` the listed `devices` of an answer show, as JSON (stored with the answer,
-    `agent_hub.platform.fleet_store`)."""
-    return {device["device_id"]: [device["state"], device["pause"], device["vm_class"]] for device in devices}
+def raw_marks(connection: Connection, devices: Iterable[dict[str, Any]]) -> str:
+    """`RAW_MARKS_SQL` of the listed `devices` of an answer, as JSON text, read in the snapshot the answer was built
+    in (stored with the answer, `agent_hub.platform.fleet_store`)."""
+    row = connection.execute(RAW_MARKS_SQL, ([device["device_id"] for device in devices],)).fetchone()
+    return "{}" if row is None else str(row[0])
 
 
 def marks_of(rows: Iterable[tuple[Any, ...]]) -> Marks:
     """The `Marks` of the device rows of `MARK_COLUMNS`."""
     return {row[0]: (row[1], pause_json(row[2], row[3], row[4], row[5]), row[6]) for row in rows}
-
-
-def unchanged(shown: dict[str, list[Any]], marks: Marks) -> bool:
-    """Every device an answer lists (`shown_marks`) still shows what the database holds of its `Marks` now: none was
-    retired, lost its row or changed its `state`, `pause` or `vm_class` (`marked` would change nothing)."""
-    return all(marks.get(device) == tuple(mark) for device, mark in shown.items())
 
 
 def _less(total: dict[str, Any], part: dict[str, Any]) -> dict[str, Any]:

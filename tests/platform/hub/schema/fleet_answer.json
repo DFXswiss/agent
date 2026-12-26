@@ -1,6 +1,7 @@
 {
   "columns": [
     ["id", "smallint"],
+    ["seq", "bigint"],
     ["began_at", "timestamp with time zone"],
     ["wanted", "boolean"],
     ["built_at", "timestamp with time zone"],

@@ -322,13 +322,13 @@ def _json(value: Any) -> bytes:
     return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
 
 
-def _finished(shared: bytes, pulls: list[dict[str, Any]], now: datetime, built_at: datetime, outdated: bool) -> bytes:
+def _finished(shared: bytes, pulls: bytes, now: datetime, built_at: datetime, outdated: bool) -> bytes:
     """The stored answer (a JSON object) with the hub's own starts (`hub_starts`, counted from the memory of the process
-    that serves, `agent_hub.health.restarts`, no statement), the reader's own `ci_pulls`, the time it was built for
-    (`built_at`) and whether it is `outdated` as its last members, written into its last brace: the large shared part
-    is never encoded again per reader."""
+    that serves, `agent_hub.health.restarts`, no statement), the reader's own `ci_pulls` (JSON), the time it was built
+    for (`built_at`) and whether it is `outdated` as its last members, written into its last brace: the large shared
+    part is never encoded again per reader."""
     stand = f',"built_at":"{format_time(built_at)}","outdated":{"true" if outdated else "false"}}}'.encode()
-    own = (b',"hub_starts":', _json(restarts.STATE.served(now)), b',"', fleet.CI_PULLS.encode(), b'":', _json(pulls))
+    own = (b',"hub_starts":', _json(restarts.STATE.served(now)), b',"', fleet.CI_PULLS.encode(), b'":', pulls)
     # one copy of the shared part (a view of it, not a slice)
     return b"".join((memoryview(shared)[:-1], *own, stand))
 
@@ -344,10 +344,12 @@ async def get_fleet(context: Context, principal: CurrentPrincipal, request: Requ
     per stored answer - when that is more than `fleet_store.OUTDATED_SECONDS` before the request. What a platform
     operator changes through the hub - the pause, the class and the retirement of a device - is read with the answer
     and laid over it (`fleet.marked`): whoever changed it never sees the value from before. The head, repository and
-    pull request of a CI check go only to a reader who is an active member of the check's org (`fleet.ci_pulls_for`,
-    the reader's orgs read in the same statement): never to another platform admin."""
+    pull request of a CI check go only to a reader who is an active member of the check's org (`fleet.ci_pulls_json`,
+    the reader's orgs read in the same statement): never to another platform admin. The process keeps the bytes of the
+    answer it read last, and the statement sends them again only for a newer answer (`fleet_store.Copies`)."""
     user = user_of(principal)
-    stored = await asyncio.to_thread(fleet_store.read, context.pool, user)
+    copies = fleet_store.copies_of(request.app.state)
+    stored = await asyncio.to_thread(fleet_store.read, context.pool, user, copies)
     builds = fleet_builds(request.app.state, context)
     builds.ask()
     if stored is None:
@@ -357,7 +359,7 @@ async def get_fleet(context: Context, principal: CurrentPrincipal, request: Requ
     if outdated and builds.logged != stored.built_at:
         builds.logged = stored.built_at
         LOG.warning("fleet: the stored answer is outdated, it was built for %s", format_time(stored.built_at))
-    body = _finished(stored.answer, fleet.ci_pulls_for(stored.pulls, stored.orgs), now, stored.built_at, outdated)
+    body = _finished(stored.answer, stored.pulls, now, stored.built_at, outdated)
     return Response(body, media_type="application/json")
 
 
