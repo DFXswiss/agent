@@ -18,6 +18,7 @@ import { record as attention } from '../core/attention/rows';
 import { idOf } from '../core/log/world';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { explained } from './explained';
 import { readOn } from './reach';
 
 /** The full list (`/o/:org/tasks/all`); by default with "More filters" opened by the address (`?filters=1`). */
@@ -750,7 +751,7 @@ describe('task overview', () => {
     fireEvent.click(screen.getByTestId('tasks.mode.board'));
     const empty = await screen.findByTestId('tasks.empty');
     expect(empty).toHaveTextContent('Es gibt noch keine Tasks.');
-    expect(empty).toHaveTextContent('Öffne „Start“');
+    expect(explained('tasks.overview.info')).toContain('Öffne „Start“');
     expect(screen.queryByTestId('tasks.board')).toBeNull();
     expect(screen.getAllByTestId('tasks.filter.wg')[0]!.querySelectorAll('option')[1]).toHaveTextContent(
       'Arbeitsgruppe',
