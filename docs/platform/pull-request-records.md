@@ -1212,10 +1212,10 @@ The comments of every coordinated repository end together with `records_decide` 
 - `src/agent_hub/github_echo.py:443`: the hub recognises a comment the platform wrote when its `issue_comment` delivery comes back.
   Replaced by: nothing for records, of which no write is left; it stays for the writes that remain.
   Precondition: the switch `records_decide`, in the one activation.
-- `src/agent_hub/prflow/triggers.py:87` and `src/agent_hub/prflow/triggers.py:224`: the inventory of triggers names the review comment as evidence and the `issue_comment` event as a start of the CI gate and the release gate.
-  The entry of `issue_comment` (`src/agent_hub/prflow/triggers.py:224` to `src/agent_hub/prflow/triggers.py:227`) names both `.github/workflows/ci-after-review-1.yml` and `.github/workflows/platform-release-gate.yml`.
+- `src/agent_hub/prflow/triggers.py:87` and `src/agent_hub/prflow/triggers.py:220`: the inventory of triggers names the review comment as evidence and the `issue_comment` event as a start of the CI gate.
+  The entry of `issue_comment` names `.github/workflows/ci-after-review-1.yml`.
   Replaced by: an evidence entry that names the record; when the CI gate workflow ends, its file leaves the entries of the inventory.
-  The `issue_comment` trigger of the release gate stays (`.github/workflows/platform-release-gate.yml:162`, `.github/workflows/platform-release-gate.yml:190` to `.github/workflows/platform-release-gate.yml:192`), because it reads the release records people write (section "What stays on GitHub"), and its entry stays with it.
+  The release gate has no `issue_comment` trigger; it reads the release records people write when it runs (section "What stays on GitHub").
   Precondition: the switch `records_decide`, in the one activation, with the end of the CI gate workflow.
 - The rules a session gets tell it to post review comments with `github.comment` and `"a38_review": true`, to start the full suite after the Review 1 comment, and when to set the label `ci`.
   At `images/harness/RULES.md:342`, `images/harness/RULES.md:803`, `images/harness/RULES.md:814`, `images/harness/RULES.md:827`, `images/harness/RULES.md:851`, `images/harness/RULES.md:865`, `images/harness/RULES.md:892`, `images/harness/RULES.md:923`, `images/harness/RULES.md:1187` and `images/harness/RULES.md:1420`.
@@ -1282,7 +1282,7 @@ Each kind is built behind its own switch, and every kind starts in the one activ
   Replaced by: a `notice` the session gives, with the reason in its sealed half (the parameter `notice` of `github.update_issue` and `github.update_pull_request`).
   Precondition: the start of the kind `notice`, the switch `pull_records_notice`, with `records_decide` (section "Closing and notice records"); there the notice names `CLOSE_RECORDED` and `WAIT_RECORDED` instead.
 - The release gate reads the release review record and the Cloudflare security review record from comments of listed recorders, and posts the status `release gate`, which `docs/platform/runbooks/ci-rules/main.json` requires for `main`.
-  At `.github/workflows/platform-release-gate.yml:162`, `.github/workflows/platform-release-gate.yml:190`, `.github/workflows/platform-release-gate.yml:245` and `.github/workflows/platform-release-gate.yml:388`.
+  At `.github/workflows/platform-release-gate.yml:233` and `.github/workflows/platform-release-gate.yml:235`.
   A record counts only when a listed recorder wrote it as a person, never through an App.
   Replaced by: nothing; the gate keeps reading the records people write by hand (section "What stays on GitHub"), and the `release` record keeps what the session prepared.
   Precondition: none of the platform; a replacement of the gate is the decision of the repository's admins.
