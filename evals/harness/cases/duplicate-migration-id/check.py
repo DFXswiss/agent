@@ -1,7 +1,6 @@
 """Give one of two migrations with the same ID an ID of its own."""
 
 import json
-import sqlite3
 import sys
 import tempfile
 from pathlib import Path
