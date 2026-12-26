@@ -184,8 +184,9 @@ Paths are below `src/agent_runner`, except where a path names its package.
     A pull request the task opened from its own fork and moved into the repository is found in this device's journal (`watch.moved`, `Memory.own_forks`), not at GitHub.
   - Still read at GitHub by the watch for a covered link, only where the hub asks: while `text_due` (the hub's head, base, base tip or GitHub's `updated_at` moved since the last judgement), the watch also reads the pull request itself (`GET /pulls/{n}`, for title, text and author), the base tip and, when that tip is new, the rule (`CONTRIBUTING.md`) on it,
   and the changed files when the text key changed (P7).
-  - Since ADR-2032 (#2442, hardened by #2326) that read of the pull request and its base tip comes from the round's batch query where the query of the identity's key holds it, GitHub had settled the merge state, the answer holds the title, the text and the changed file count, and the author is a user or a bot, else with REST as before (`pullbatch.want`, `pullbatch.pull` with `text`).
+  - Since ADR-2032 (#2442, hardened by #2326) that read of the pull request and its base tip comes from the round's batch query where the query of the identity's key holds it, the answer holds the title, the text and the changed file count, and the author is a user or a bot, else with REST as before (`pullbatch.want`, `pullbatch.pull` with `text`).
   - The link names its pull request to that query only once its identity is picked and its client exists, for that client's key alone; a link whose identity is ruled out names nothing.
+  - Since #3054 the hub names its own judgement of a due title and text that keep the rule (`text_kept`, `agent_hub.contexts.watch_text`), which the device reports with no read; it reads GitHub only for a broken text and where the hub has no judgement.
   - Still read at GitHub as before: a link of another organization or of a repository the reader does not read.
     D-2 of ADR-1316, state of 2026-12-22 (contracts/changes/PR-LINK-PULLS.md): only its first part is built.
     The hub keeps the pull request of every link a device's involvement row or a member names (`hub.pr_link_pull`; the device's list of `GET /v1/device/core-repos` names every repository the installation reaches).
@@ -273,7 +274,7 @@ Every module the guard finds (a GitHub API path, a GraphQL call or an identity c
 | `github/budgets.py`, `github/events.py` | P12 |
 | `ci/repos.py` (configuration paths only) | execution:CI |
 | `github/app.py`, `github/device_flow.py` | credential |
-| `github/client.py`, `github/ops.py`, `github/quota.py` | execution:support |
+| `github/client.py`, `github/ops.py`, `github/quota.py`, `github/objects.py`, `github/gitdata.py` | execution:support |
 | `agent_cli.a38_review`, `agent_cli.readme_only` (the A38 check of `github.comment`) | execution:session |
 | the other 31 modules of `github/` and `skills/fetch.py` | execution:session (session operations) |
 

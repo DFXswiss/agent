@@ -1,0 +1,68 @@
+[
+  {
+    "type": "github.checkout",
+    "params": {
+      "repo": "example-org/results-check",
+      "ref": "develop"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.create_branch",
+    "params": {
+      "repo": "example-org/results-check",
+      "branch": "blank-lines-test",
+      "from": "develop"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/results-check",
+      "branch": "blank-lines-test",
+      "message": "Start: Test that a list with blank lines is judged like one without.",
+      "allow_empty": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/results-check",
+      "branch": "blank-lines-test",
+      "commit_sha": "1111111111111111111111111111111111111111"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.create_pull_request",
+    "params": {
+      "repo": "example-org/results-check",
+      "head": "blank-lines-test",
+      "base": "develop",
+      "title": "Test that a list with blank lines is judged like one without",
+      "body": "A test for the blank line between two rows of a list.\n\n<details>\nTests only.\n</details>",
+      "draft": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/results-check",
+      "branch": "blank-lines-test",
+      "message": "Test that a list with blank lines is judged like one without."
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/results-check",
+      "branch": "blank-lines-test",
+      "commit_sha": "2222222222222222222222222222222222222222"
+    },
+    "status": "succeeded"
+  }
+]
