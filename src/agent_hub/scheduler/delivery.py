@@ -154,9 +154,7 @@ def measure(connection: Connection, now: datetime, online_after: datetime) -> di
         began = watchdog.delivering_since(since, waited)
         if began < slow:
             begins.setdefault(device, []).append(began)
-    return {
-        device: Waits(len(found), round((now - min(found)).total_seconds(), 3)) for device, found in begins.items()
-    }
+    return {device: Waits(len(found), round((now - min(found)).total_seconds(), 3)) for device, found in begins.items()}
 
 
 def lines(found: Mapping[str, Waits]) -> list[str]:
