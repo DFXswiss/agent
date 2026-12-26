@@ -1098,6 +1098,14 @@
       "group": "read"
     },
     {
+      "action": "read.platform.fleet_series",
+      "group": "read"
+    },
+    {
+      "action": "read.platform.fleet_device_series",
+      "group": "read"
+    },
+    {
       "action": "read.scope.events",
       "group": "read"
     },

@@ -1,0 +1,45 @@
+{
+  "range": "1h",
+  "from": "2026-12-26T10:05:00.000Z",
+  "to": "2026-12-26T11:05:00.000Z",
+  "step": 300,
+  "computed_through": "2026-12-26T10:20:00.000Z",
+  "points": [
+    {
+      "ts": "2026-12-26T10:05:00.000Z",
+      "computed": true,
+      "load_pct": 41.7,
+      "devices": 3,
+      "measured": 2,
+      "cores": 36,
+      "core_hours": 1.25
+    },
+    {
+      "ts": "2026-12-26T10:10:00.000Z",
+      "computed": true,
+      "load_pct": null,
+      "devices": 2,
+      "measured": 0,
+      "cores": 0,
+      "core_hours": null
+    },
+    {
+      "ts": "2026-12-26T10:15:00.000Z",
+      "computed": true,
+      "load_pct": 0,
+      "devices": 0,
+      "measured": 0,
+      "cores": 0,
+      "core_hours": 0
+    },
+    {
+      "ts": "2026-12-26T10:20:00.000Z",
+      "computed": false,
+      "load_pct": null,
+      "devices": 0,
+      "measured": 0,
+      "cores": 0,
+      "core_hours": null
+    }
+  ]
+}

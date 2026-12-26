@@ -1,0 +1,8 @@
+{
+  "range": "1h",
+  "from": "2026-12-26T10:05:00.000Z",
+  "to": "2026-12-26T11:05:00.000Z",
+  "step": 300,
+  "computed_through": null,
+  "points": []
+}

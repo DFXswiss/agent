@@ -14,6 +14,22 @@
         "platform:admin"
       ],
       "section": "4.11"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/fleet/series",
+      "rights": [
+        "platform:admin"
+      ],
+      "section": "4.11"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/fleet/{device}/series",
+      "rights": [
+        "platform:admin"
+      ],
+      "section": "4.11"
     }
   ]
 }

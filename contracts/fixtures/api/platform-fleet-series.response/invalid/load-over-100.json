@@ -1,0 +1,18 @@
+{
+  "range": "1h",
+  "from": "2026-12-26T10:05:00.000Z",
+  "to": "2026-12-26T11:05:00.000Z",
+  "step": 300,
+  "computed_through": "2026-12-26T10:10:00.000Z",
+  "points": [
+    {
+      "ts": "2026-12-26T10:05:00.000Z",
+      "computed": true,
+      "load_pct": 100.5,
+      "devices": 3,
+      "measured": 2,
+      "cores": 36,
+      "core_hours": 1.25
+    }
+  ]
+}
