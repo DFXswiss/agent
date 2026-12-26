@@ -219,6 +219,8 @@ ADMIN_GROUPS = (0, 80)
 """`wheel` and `admin` of macOS: whoever is in them is root by `sudo` anyway (`foreign_python`)."""
 MAX_LINKS = 40
 MAX_SCRIPT = 1024 * 1024
+MAX_CONFIG = 256 * 1024
+"""The largest configuration the update service reads (`self_update.py` `MAX_ORDER`)."""
 UPDATE_FLOOR = "floor"
 """Below `UPDATE_BASE`: the last release a release command started to install (`self_update.py` `Place.floor`)."""
 UPDATE_NOT_READY, UPDATE_RESULT = "not-ready", "result.json"
@@ -2005,22 +2007,25 @@ def host_wanted(device: Device, sha: str, workvm_host: bool) -> bool:
         return True
 
 
-def read_trusted(path: Path) -> bytes:
+def read_trusted(path: Path, limit: int = MAX_SCRIPT) -> bytes:
     """A file of the update service by the service's own rule (`self_update.py` `read_trusted`): a plain file of root,
-    never through a link, that nobody else can write; else an `OSError`."""
+    never through a link, that nobody else can write, of at most `limit` bytes; else an `OSError`."""
     handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     with os.fdopen(handle, "rb") as opened:
         found = os.fstat(opened.fileno())
         if not stat.S_ISREG(found.st_mode) or found.st_uid != os.geteuid() or found.st_mode & 0o022:
             raise OSError("not a trusted file")
-        return opened.read(MAX_SCRIPT)
+        content = opened.read(limit + 1)
+    if len(content) > limit:
+        raise OSError("too large")
+    return content
 
 
 def kept_config(path: Path) -> bytes:
     """The configuration a device has, by the rules of the service that reads it (`read_trusted`, `self_update.py`
     `load_config`), in the form a release command writes. Anything else is an `OSError` or a `ValueError`: nobody knows
     whose approval keys it names."""
-    content = read_trusted(path)
+    content = read_trusted(path, MAX_CONFIG)
     document = json.loads(content)
     if not isinstance(document, dict) or set(document) != {"approvers", "device_id", "order", "current"}:
         raise ValueError("config")
