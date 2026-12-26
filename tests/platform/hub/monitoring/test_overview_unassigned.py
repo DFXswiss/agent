@@ -201,7 +201,8 @@ def test_nothing_unassigned_is_one_empty_page(watch: Watch) -> None:
     ],
 )
 def test_a_malformed_page_is_refused(watch: Watch, params: dict[str, str], pointer: str | None) -> None:
-    response = get(watch, watch.admin, **params)
+    query = {"org": watch.mine.id, **params}
+    response = watch.admin.browser.get(ROUTE, params=query, extensions={"contract": False})
     assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
     if pointer is not None:
         assert response.json()["detail"]["pointers"] == [pointer]

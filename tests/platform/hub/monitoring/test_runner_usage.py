@@ -485,7 +485,8 @@ def test_the_page_of_the_people_orders_equal_figures_by_the_user() -> None:
 )
 def test_a_malformed_cursor_of_the_people_is_refused(watch: Watch, before: str) -> None:
     params = {"org": watch.mine.id, "range": "1h", "before": before}
-    response = watch.admin.browser.get("/v1/monitoring/runner-usage", params=params)
+    url = "/v1/monitoring/runner-usage"
+    response = watch.admin.browser.get(url, params=params, extensions={"contract": False})
     assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
     assert response.json()["detail"]["pointers"] == ["/before"]
 
@@ -495,5 +496,6 @@ def test_a_malformed_cursor_of_the_people_is_refused(watch: Watch, before: str) 
 )
 def test_a_malformed_limit_of_the_people_is_refused(watch: Watch, limit: str) -> None:
     params = {"org": watch.mine.id, "range": "1h", "limit": limit}
-    response = watch.admin.browser.get("/v1/monitoring/runner-usage", params=params)
+    url = "/v1/monitoring/runner-usage"
+    response = watch.admin.browser.get(url, params=params, extensions={"contract": False})
     assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
