@@ -35,11 +35,11 @@ hub/autofix,2026-12-25T00:18:56Z,111.126,4,pass,
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass,
 
-hub/automerge,2026-12-25T12:18:07Z,292.024,4,pass,
+hub/automerge,2026-12-26T13:44:03Z,305.815,2,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
-hub/automerge: decisions of the hub,2026-12-25T11:42:20Z,277.491,4,pass,
+hub/automerge: decisions of the hub,2026-12-26T13:47:49Z,226.252,2,fail,2027-01-05T00:00:00Z
 
 hub/automerge: read reasons,2026-12-25T02:25:49Z,247.635,4,pass,
 
