@@ -165,6 +165,7 @@ It replaces the Review 2 condition of decision 1 and of [ADR-2294](2294-three-cl
 - **While the hub's switch `hub_self_merge` is on, the hub carries this rule out itself** ([ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), "Amendment (2026-12-24)").
   Its stored decision, auto-merge, the merge executor and its own Ready then ask such a pull request for Review 1 and the checks, and neither a missing Review 2 nor one with a merge blocker holds the merge (`agent_hub.automerge.selfmerge.review2_after`).
   The hub takes such a draft out of draft only once its checks passed, also while a session of its task still works, since that session runs Review 2.
+  Since 2026-12-26 it does this by itself only for a pull request of an admin; every other one waits for a person ([ADR-695](695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-26).
   Its merge leaves the same obligation of decision 4.
   An `agent/approval` the approval gate writes on such a head still holds it while it is red.
 - **Leaving draft.**

@@ -60,7 +60,7 @@ from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 from agent_hub.automerge import holds, hubfacts, review_columns, selfmerge
-from agent_hub.automerge.conditions import Conditions
+from agent_hub.automerge.conditions import NOT_ADMIN, Conditions
 from agent_hub.automerge.rules import policy as approval
 from agent_hub.features import (
     E93_AGENT_DB_AUTHORITY,
@@ -80,7 +80,7 @@ from agent_hub.merging.policy import FACTS_PENDING, FROZEN, OUTSIDE, Assessment,
 if TYPE_CHECKING:
     from agent_hub.evaluation.decide import Decision
 
-ENGINE = "4"
+ENGINE = "5"
 """The revision of the assessment's rules: raise it in the change that changes what a verdict means."""
 PERSON = "api"
 """The origin of a person's own request (`agent_hub.merging.requests.create`)."""
@@ -185,6 +185,19 @@ def failing(found: contract.Assessment) -> tuple[str, ...]:
     """The codes of every rule of the assessment that fails or did not read, in the order of its stage: the first is
     `first_failing`, the request's reason as before; the rest are the further blockers a person is shown (ADR-1822)."""
     return tuple(rule.code for rule in found.rules if rule.outcome in ("fail", "unknown"))
+
+
+def withheld(verdict: str, from_admin: bool) -> str:
+    """The reason of a request without a failing rule that does not pass: `not_admin` for the hub's own merge of a pull
+    request of no admin (`agent_hub.automerge.admins`), else the verdict."""
+    return NOT_ADMIN if verdict == "person" and not from_admin else verdict
+
+
+def _from_admin(decision: Decision) -> bool:
+    """Whether the stored decision found the pull request to be an admin's (`tree.stored`); true for a decision without
+    that entry - another stage than a feature branch -, whose reason stays its verdict."""
+    rules = (decision.rules or {}).get("rules") or ()
+    return not any(rule[0] == NOT_ADMIN and rule[1] != "pass" for rule in rules)
 
 
 def passes(found: contract.Assessment, request: Pinned, origin: str) -> bool:
@@ -294,7 +307,7 @@ def judged(decision: Decision | None, request: Pinned, origin: str, refused: str
         return Assessment(False, "", VERSION, None, (refused,), blockers=(refused, *decision.blockers))
     if decision.assessed_sha == request.head_sha and admitted(decision, origin):
         return Assessment(True, request.head_sha, VERSION, decision.method, ())
-    reason = decision.blockers[0] if decision.blockers else decision.verdict
+    reason = decision.blockers[0] if decision.blockers else withheld(decision.verdict, _from_admin(decision))
     head = decision.assessed_sha if decision.assessed_sha is not None else ""
     return Assessment(False, head, VERSION, None, (reason,), blockers=decision.blockers or (reason,))
 
@@ -368,7 +381,8 @@ class HubAssessor:
             return Assessment(False, "", VERSION, None, (refused,), blockers=(refused, *failing(found)))
         if passes(found, request, origin):
             return Assessment(True, request.head_sha, VERSION, found.provenance.get("merge_method"), ())
-        reason = found.first_failing or found.verdict
+        own = found.stage != "feature" or found.provenance.get("from_admin") is True
+        reason = found.first_failing or withheld(found.verdict, own)
         return Assessment(False, found.head_sha or "", VERSION, None, (reason,), blockers=failing(found) or (reason,))
 
     def _decided(self, request: Pinned) -> Assessment:

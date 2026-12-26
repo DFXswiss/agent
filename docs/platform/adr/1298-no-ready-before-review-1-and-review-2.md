@@ -129,3 +129,4 @@ Why it passed:
 - While the hub's switch `hub_self_merge` is on, Review 2 of a pull request into `develop` of DFXswiss/agent follows the merge ([ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), amendment of 2026-12-24; `agent_hub.automerge.selfmerge.REVIEW2_AFTER`).
 - For such a pull request the rule of this decision asks for a valid Review 1 of exactly the current head alone (`agent_hub.operations.readying.refusal_of`, `Assessment.review2_after`); Review 2 of that head still runs, and its findings go into a follow-up pull request.
 - The session rules say so only while the switch is on (`images/harness/RULES.md`, the block of `hub_self_merge`); every other pull request keeps both reviews as above.
+- Since 2026-12-26 the hub takes only an admin's draft out of draft by its own decision ([ADR-695](695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-26); a Ready a session asks for is decided by this rule for everybody, as before.
