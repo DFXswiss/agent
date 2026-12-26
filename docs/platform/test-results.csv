@@ -89,7 +89,7 @@ hub/coordinator,2026-12-26T15:47:45Z,796.770,4,pass,
 
 hub/core,2026-12-26T11:55:52Z,266.443,2,pass,
 
-hub/credentials,2026-12-26T11:23:08Z,111.786,4,pass,
+hub/credentials,2026-12-26T18:07:13Z,124.653,2,fail,2027-01-10T00:00:00Z
 
 hub/credentials: device login occupancy,2026-12-24T20:47:36Z,180.399,4,pass,
 
@@ -133,7 +133,7 @@ hub/messages,2026-12-25T02:49:14Z,80.655,4,pass,
 
 hub/milestones and modes,2026-12-25T01:35:05Z,89.430,4,pass,
 
-hub/models,2026-12-26T09:35:48Z,195.897,2,pass,
+hub/models,2026-12-26T18:08:42Z,331.091,2,fail,2027-01-10T00:00:00Z
 
 hub/models: access,2026-12-26T09:07:37Z,180.209,4,fail,2027-01-24T00:00:00Z
 
@@ -169,7 +169,7 @@ hub/operations: child sessions,2026-12-26T17:00:28Z,438.743,2,fail,2026-12-28T00
 
 hub/operations: records,2026-12-26T12:09:14Z,452.319,4,fail,2027-01-24T00:00:00Z
 
-hub/operations: register and dispatch,2026-12-26T18:05:38Z,252.426,2,fail,2027-01-05T00:00:00Z
+hub/operations: register and dispatch,2026-12-26T18:25:40Z,436.016,2,fail,2027-01-10T00:00:00Z
 
 hub/organizations,2026-12-26T16:53:23Z,171.568,2,pass,
 
