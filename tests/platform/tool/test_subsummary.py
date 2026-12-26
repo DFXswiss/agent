@@ -920,6 +920,9 @@ def test_the_reason_of_a_title_reaches_the_rows_of_summary_and_history(monkeypat
     assert subsummary._named_fields(shared, by_id) == {"name": outside["title"], **outside}
     by_id = subsummary._titled({POOL: {"id": POOL, **outside}}, {POOL: {"title": "b@example.com"}})
     assert subsummary._named_fields(shared, by_id) == {"name": "b@example.com", "title": "b@example.com"}
+    stored = {"id": POOL, "title": "a@example.com", "address_fallback": subaddresses.TOKEN_UNREADABLE}
+    by_id = subsummary._titled({POOL: stored}, {POOL: {"title": "b@example.com"}})
+    assert subsummary._named_fields(shared, by_id) == {"name": "b@example.com", "title": "b@example.com"}
     # the own login of the second program: the reason of `program_title` reaches the row as well
     program = "0193002d-0000-7000-8000-0000000000c3"
     answer = {name: {"subscriptions": [{"key": program, "source": "program"}]} for name in ("general", "fable")}
