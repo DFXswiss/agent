@@ -130,7 +130,8 @@ export function ReleaseReviews({ pull }: { readonly pull: PullRef }) {
     set(failed);
   };
   const unread = reads.some((read) => read.answer === null);
-  // a closed pull request has no reviews to start or to wait for; only a start it refused is still said
+  // a closed pull request has no reviews to start or to wait for; only a start that still runs or was refused is said,
+  // so the section stays in place between the read after a refusal and its reason
   const shown = reads.flatMap(({ org, answer }) => {
     if (answer === null) return [];
     const rows = answer.reviews.map((review): Row => {
@@ -144,7 +145,7 @@ export function ReleaseReviews({ pull }: { readonly pull: PullRef }) {
         onStart: target === null ? null : () => void start(org, answer, review, target),
       };
     });
-    return answer.open || rows.some((row) => row.action?.kind === 'failed') ? [{ org, answer, rows }] : [];
+    return answer.open || rows.some((row) => row.action !== undefined) ? [{ org, answer, rows }] : [];
   });
   if (!unread && shown.length === 0) return null;
   return (

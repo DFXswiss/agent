@@ -164,6 +164,7 @@ describe('the reviews of a release', () => {
       fireEvent.click(within(row!).getByTestId('release.reviews.start'));
       expect(await screen.findByTestId('release.reviews.failed')).toHaveTextContent(words);
       expect(t.client.of(route(t.org))).toHaveLength(2);
+      expect(row).toBeInTheDocument(); // the section never leaves the page between the read and the reason
       expect(within(row!).queryAllByTestId('release.reviews.start')).toHaveLength(changes.head_sha ? 1 : 0);
       expect(screen.queryAllByTestId('release.reviews.gate')).toHaveLength(changes.open === false ? 0 : 1);
       cleanup();
