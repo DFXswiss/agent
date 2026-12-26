@@ -4,9 +4,10 @@ entry, assigns an existing task or pull request, answers the open target, and th
 request and each statement, at a volume beyond production's (where the table is new and empty).
 
 The volume, seeded as marked fixture setup (`tests/platform/hub/statement_budget.py`): `TASKS` further tasks of the
-scene's workgroup, half of them closed, each the target of one entry of the measured repository, `OPEN` open ones
-assigned by the measured task: one below its bound less the assignments the measured runs make. The figures go to the
-job summary and to the log (`test_task_todos_timing`).
+scene's workgroup, half of them closed, each the target of one entry of the measured repository. The measured task
+assigned every closed one, a day before `OPEN` open ones: its bound less the assignments the measured runs make, so
+each new one counts among the longest history a task can have. The figures go to the job summary and to the log
+(`test_task_todos_timing`).
 
 Marked `timing`: CI runs it without the coverage tracer (CONTRIBUTING, "Tests marked `timing`")."""
 
@@ -43,8 +44,9 @@ _TASKS = (
 _ROWS = (
     "INSERT INTO hub.entry_repair (org_id, repo_id, list, entry, task_id, asking_task_id, operation_id, assigned_at)"
     " SELECT t.org_id, %(repo)s, CASE WHEN t.k %% 2 = 0 THEN 'test-results' ELSE 'response-times' END,"
-    " 'entry ' || t.id, t.id, CASE WHEN t.state = 'idle' AND t.k <= %(open)s THEN %(task)s::uuid ELSE t.id END,"
-    f" {V7}, %(t0)s FROM (SELECT id, org_id, state, row_number() OVER (PARTITION BY state ORDER BY id) AS k"
+    " 'entry ' || t.id, t.id, CASE WHEN t.state = 'closed' OR t.k <= %(open)s THEN %(task)s::uuid ELSE t.id END,"
+    f" {V7}, %(t0)s - CASE WHEN t.state = 'closed' THEN interval '1 day' ELSE interval '0' END"
+    " FROM (SELECT id, org_id, state, row_number() OVER (PARTITION BY state ORDER BY id) AS k"
     " FROM hub.task WHERE wg_id = %(wg)s AND id <> %(task)s) t"
 )
 
@@ -71,7 +73,7 @@ def asking(ops: Ops) -> str:
         counted = connection.execute(
             "SELECT count(*), count(*) FILTER (WHERE asking_task_id = %s) FROM hub.entry_repair", (task,)
         ).fetchone()
-    assert counted == (TASKS, OPEN)
+    assert counted == (TASKS, TASKS // 2 + OPEN)
     return session
 
 
