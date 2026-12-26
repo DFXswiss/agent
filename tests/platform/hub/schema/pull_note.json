@@ -18,9 +18,9 @@
   ],
   "primary_key": ["id"],
   "indexes": [
-    "(repo_id, number, id)",
-    "(pull_id, id)",
-    "(told_task_id, id)"
+    "(repo_id, number, id) WHERE (repo_id IS NOT NULL)",
+    "(pull_id, id) WHERE (pull_id IS NOT NULL)",
+    "(told_task_id, id) WHERE ((told_task_id IS NOT NULL) AND (delivered_at IS NULL))"
   ],
   "plaintext_allowed": [
     "repo_id"

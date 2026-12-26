@@ -314,8 +314,8 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # requests waiting for the reader (ADR-849 section 7); and the full to-do list of a task and the full list of the
     # organizations' KAS logins (ADR-418): a direct load of either was answered 404; and the backlog of a topic, a view
     # of the topic shell, with the full lists of one sprint and of the backlog proper (WM-21), routes of work management
-    # too
-    assert len(SPA_ROUTES) == 136
+    # too; and the full list of the notes of tasks about a pull request (ADR-2925)
+    assert len(SPA_ROUTES) == 137
     assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
     assert {
         "/o/{org}/topics/{topic}/board",

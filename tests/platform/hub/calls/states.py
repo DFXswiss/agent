@@ -543,6 +543,7 @@ STATES: dict[str, Callable[[Stage], None]] = {
         merge_open,
         milestone,
         minted,
+        noted,
         piece,
         piece_stored,
         pinned,
