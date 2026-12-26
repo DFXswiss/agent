@@ -1450,8 +1450,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `api GET /v1/orgs/{org}/pull-overview`, `api PUT /v1/orgs/{org}/pull-overview --body -`
   - State: done
 - Action: measuring-runs
-  - Screen: – (agent only until the page of the measuring runs: the runs of develop per repository with their state and counts, the start for one repository or all and the stop, both for org admins; ADR-2852)
-  - Command: `measure list --org --before`, `measure start --org --repo`, `measure stop --org`
+  - Screen: – (agent only until the page of the measuring runs: the runs of develop per repository with their state and counts, the start for one repository or all, the stop and the task and free share of the VMs, all three for org admins; ADR-2852)
+  - Command: `measure list --org --before`, `measure start --org --repo`, `measure stop --org`, `measure setting --org --task --free`
   - State: done
 - Action: pull-ignores
   - Screen: screens/repos ("Ignore", "Unignore" and "Show ignored" on a repository's page: a person's own list of ignored core pull requests, left out of that person's lists, counts and changes; ADR-1035 amendment 1 as ADR-1137 re-keys it)
@@ -1957,6 +1957,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Route: `POST /v1/orgs/{org}/measuring-runs`
   - Actions: measuring-runs
 - Route: `POST /v1/orgs/{org}/measuring-runs/{id}/stop`
+  - Actions: measuring-runs
+- Route: `PUT /v1/orgs/{org}/measuring-setting`
   - Actions: measuring-runs
 - Route: `GET /v1/orgs/{org}/pulls/ignores`
   - Actions: pull-ignores

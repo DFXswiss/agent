@@ -32,5 +32,9 @@
       "repo": null,
       "alias": "api"
     }
-  ]
+  ],
+  "setting": {
+    "task_id": "22222222-2222-7222-8222-222222222222",
+    "free_percent": 30
+  }
 }

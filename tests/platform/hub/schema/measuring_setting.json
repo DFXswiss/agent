@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["task_id", "uuid"],
+    ["free_percent", "integer"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "ADR-2852, migration 20261226190000_measuring_placements: what an organization sets for its measuring runs"
+    ],
+    "writer": [
+      "an administrator overwrites the setting, and it is never deleted (E-66)"
+    ]
+  }
+}

@@ -47,6 +47,7 @@
           },
           "reason": {
             "enum": [
+              "no_task",
               "not_read",
               null
             ]

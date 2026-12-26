@@ -6,9 +6,19 @@
 | `GET /v1/orgs/{org}/measuring-runs?before` | `org:member`: read resource `org.measuring_runs` |
 | `POST /v1/orgs/{org}/measuring-runs` | `org:admin`: audit `measuring_run.start` per run that began |
 | `POST /v1/orgs/{org}/measuring-runs/{id}/stop` | `org:admin`: audit `measuring_run.stop` |
+| `PUT /v1/orgs/{org}/measuring-setting` | `org:admin`: audit `measuring_setting.set` |
+| `POST /v1/device/measuring-jobs/{id}/start` | the device the job is placed on |
+| `POST /v1/device/measuring-jobs/{id}/end` | the device the job is placed on |
 
 A start only writes the run; the job `measuring.plan` plans its VMs. A repository that is not measured or not listed by
-the organization, an unknown run and one that ended already are `404 not_found`.
+the organization, an unknown run, one that ended already and a task that is none of the organization or has no main
+session are `404 not_found`.
+
+A device starts a job before it obtains the VM and gets its order (`orders.order`), or null: then nothing may start. It
+reports the end once: `done`, `lost` (the platform's fault, with the rows that were finished) or `refused` (no VM ever
+existed). `taken` false says that the report does not fit the job any more; either way the device is done with it. Both
+write only the job, its rows and its files, which are their own record with every change in `hub.row_history`
+(`agent_hub.audit.generic_routes`), and neither waits for the audit lock (`agent_hub.audit.readwait.MEASURING_ROUTES`).
 """
 
 from __future__ import annotations
@@ -16,20 +26,22 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from datetime import datetime
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.db.pool import transaction
+from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
-from agent_hub.http.routing import HubRouter
-from agent_hub.measuring import plan, read, store
+from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
+from agent_hub.measuring import orders, plan, read, settings, store
 from agent_hub.orgs import rights
 from agent_hub.pulls.routes import ALIAS_RE, REPO_RE
+from agent_hub.stream.publish import hint
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -46,6 +58,45 @@ class StartRequest(Closed):
 
 class EmptyRequest(Closed):
     pass
+
+
+class SettingRequest(Closed):
+    task_id: StrictStr
+    free_percent: Annotated[StrictInt, Field(ge=0, le=90)]
+
+
+ListName = Literal["test-results", "response-times"]
+Reason = Annotated[StrictStr, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
+
+
+class JobStart(Closed):
+    """`claim` is the ID the device gave this start; a repeated request carries the same one."""
+
+    placement: Annotated[StrictInt, Field(ge=1)]
+    claim: StrictStr
+
+
+class JobRow(Closed):
+    """A finished row. Its line and verdict come from the repository's scripts, so the hub judges them row by row
+    (`rules.fits`) and never refuses the report for them: the device would send it again for ever."""
+
+    list: ListName
+    entry: StrictStr
+    line: StrictStr
+    verdict: StrictStr
+
+
+class JobFile(Closed):
+    list: ListName
+    csv: StrictStr
+
+
+class JobEnd(Closed):
+    placement: Annotated[StrictInt, Field(ge=1)]
+    outcome: Literal["done", "refused", "lost"]
+    reason: Reason | None = None
+    rows: Annotated[list[JobRow], Field(max_length=5000)] = Field(default_factory=list)
+    files: Annotated[list[JobFile], Field(max_length=2)] = Field(default_factory=list)
 
 
 async def _run[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -87,7 +138,13 @@ async def get_runs(
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org_id)
         runs, following = read.runs(connection, org_id, cursor)
         measured = [repo.named for repo in plan.repositories(connection, org_id)]
-        return {"runs": runs, "next_before": following, "repositories": measured}
+        setting = settings.read(connection, org_id)
+        return {
+            "runs": runs,
+            "next_before": following,
+            "repositories": measured,
+            "setting": None if setting is None else setting.described,
+        }
 
     return await _run(context, work)
 
@@ -119,9 +176,80 @@ async def stop_run(
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id, write=True)
-        if not store.stop(connection, run, user, now, org_id=org_id):
+        devices = store.stop(connection, run, user, now, org_id=org_id)
+        if devices is None:
             raise HubError("not_found")
         _audit(connection, user=user, action="measuring_run.stop", org=org_id, run=run, now=now)
+        told.extend(devices)
         return {"id": str(run), "stopped": True}
+
+    told: list[UUID] = []
+    answer = await _run(context, work)
+    for device in told:
+        hint(device, "reconcile")
+    return answer
+
+
+@router.put("/v1/orgs/{org}/measuring-setting", auth="browser", right="org:admin")
+async def put_setting(body: SettingRequest, context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
+    user, org_id, now = cast(UUID, principal.principal_id), path_id(org), context.clock()
+    setting = settings.Setting(path_id(body.task_id), body.free_percent)
+
+    def work(connection: Any) -> dict[str, Any]:
+        rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id, write=True)
+        if settings.read(connection, org_id) == setting:
+            recorder.unchanged()
+            return setting.described
+        if not settings.write(connection, org_id, setting, user, now):
+            raise HubError("not_found")
+        append_audit(
+            connection,
+            AuditRow(
+                at=now,
+                actor_kind="user",
+                actor_id=user,
+                action="measuring_setting.set",
+                result="ok",
+                org_id=org_id,
+                task_id=setting.task_id,
+                detail={"free_percent": setting.free_percent},
+            ),
+        )
+        return setting.described
+
+    return await _run(context, work)
+
+
+@router.post("/v1/device/measuring-jobs/{id}/start", auth="device", right="device")
+async def start_job(id: str, body: JobStart, context: Context, principal: ActiveDevice) -> dict[str, Any]:
+    now = context.clock()
+    placement = store.Placement(path_id(id), device_id(principal), body.placement)
+
+    def work(connection: Any) -> dict[str, Any]:
+        if not store.claim(connection, placement, path_id(body.claim), now):
+            return {"order": None}
+        order = orders.order(connection, placement.job_id)
+        if order is None:
+            store.refused(connection, placement, "no_order", now)
+        return {"order": order}
+
+    return await _run(context, work)
+
+
+@router.post("/v1/device/measuring-jobs/{id}/end", auth="device", right="device", max_body=EVENT_BATCH_BYTES)
+async def end_job(id: str, body: JobEnd, context: Context, principal: ActiveDevice) -> dict[str, Any]:
+    now = context.clock()
+    placement = store.Placement(path_id(id), device_id(principal), body.placement)
+    rows = [store.Report(row.list, row.entry, row.line, row.verdict) for row in body.rows]
+
+    def work(connection: Any) -> dict[str, Any]:
+        if body.outcome == "refused":
+            taken = store.refused(connection, placement, body.reason or "refused", now)
+        elif body.outcome == "lost":
+            taken = store.lost(connection, placement, body.reason or "vm_lost", now, rows)
+        else:
+            files: dict[str, str] = {file.list: file.csv for file in body.files}
+            taken = store.finished(connection, placement, rows, now, files=files)
+        return {"taken": taken}
 
     return await _run(context, work)

@@ -5,6 +5,8 @@
 - `measure list --org ORG [--before RUN]`: the newest runs with their state and the counts of their VMs and rows, and
   the repositories a run can be started for; `next_before` is the `--before` of the next page.
 - `measure stop --org ORG RUN`: an org admin stops a run; the results it has stay.
+- `measure setting --org ORG --task TASK [--free PERCENT]`: an org admin names the task the VMs belong to and are billed
+  to, without which no run starts, and the share of each device's VM memory they leave free for other work.
 """
 
 from __future__ import annotations
@@ -50,7 +52,7 @@ def runs(account: Account, org: str, before: str | None) -> dict[str, Any]:
     query = "" if before is None else "?" + urlencode({"before": _run("before", before)})
     org = member_org(account, org)
     answer = _rows(account.call("GET", f"/v1/orgs/{segment(org)}/measuring-runs{query}"), "runs", "repositories")
-    return {name: answer.get(name) for name in ("runs", "next_before", "repositories")}
+    return {name: answer.get(name) for name in ("runs", "next_before", "repositories", "setting")}
 
 
 def stop(account: Account, org: str, run: str) -> dict[str, Any]:
@@ -59,6 +61,17 @@ def stop(account: Account, org: str, run: str) -> dict[str, Any]:
     org = member_org(account, org)
     answer = account.call("POST", f"/v1/orgs/{segment(org)}/measuring-runs/{segment(run)}/stop", {})
     return {"id": answer.get("id"), "stopped": answer.get("stopped")}
+
+
+def setting(account: Account, org: str, task: str, free: int) -> dict[str, Any]:
+    """`measure setting` (module docstring)."""
+    task = _run("task", task)
+    if not 0 <= free <= 90:
+        raise PlatformError("invalid_argument", argument="free", value=str(free))
+    org = member_org(account, org)
+    body = {"task_id": task, "free_percent": free}
+    answer = account.call("PUT", f"/v1/orgs/{segment(org)}/measuring-setting", body)
+    return {"task_id": answer.get("task_id"), "free_percent": answer.get("free_percent")}
 
 
 def register(tree: Tree) -> None:
@@ -98,3 +111,16 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--org", required=True)
     sub.add_argument("run")
+    sub = tree.command(
+        group,
+        "setting",
+        lambda account, args, context: setting(account, args.org, args.task, args.free),
+        "the task the VMs of the measuring runs belong to, and the share of each device they leave free (org admins)",
+        writes=True,
+        example="agent-platform measure setting --org <org_id> --task <task_id> [--free 30]",
+        words="messlauf einstellung aufgabe platz frei measuring run setting task free share",
+        then="agent-platform measure start --org <org_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--task", required=True, help="a task of the organization that has a main session")
+    sub.add_argument("--free", type=int, default=30, help="percent of each device's VM memory left free, 0 to 90")

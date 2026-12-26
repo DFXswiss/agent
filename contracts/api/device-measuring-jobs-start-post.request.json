@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-measuring-jobs-start-post.request.json",
+  "title": "POST /v1/device/measuring-jobs/{id}/start request",
+  "description": "body of POST /v1/device/measuring-jobs/{id}/start (03-api.md section 6.1, ADR-2852): the runner device starts a VM of a measuring run placed on it, before it obtains the VM; placement is the number its desired state names, claim the ID the device gave this start, the same one in a repeated request",
+  "type": "object",
+  "properties": {
+    "placement": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "claim": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "placement",
+    "claim"
+  ],
+  "additionalProperties": false
+}

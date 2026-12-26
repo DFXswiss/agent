@@ -2110,6 +2110,10 @@
       "group": "measuring_run"
     },
     {
+      "action": "measuring_setting.set",
+      "group": "measuring_setting"
+    },
+    {
       "action": "read.org.pull_open_counts",
       "group": "read"
     },

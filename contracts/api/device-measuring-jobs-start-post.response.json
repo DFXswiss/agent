@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-measuring-jobs-start-post.response.json",
+  "title": "POST /v1/device/measuring-jobs/{id}/start response",
+  "description": "body of POST /v1/device/measuring-jobs/{id}/start (03-api.md section 6.1, ADR-2852): the order of the VM, or null when nothing may start (the job ended, moved on, or a start of the device before its restart lost the VM). The order names no command: the repository describes at the head how a row is measured and entered",
+  "type": "object",
+  "properties": {
+    "order": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/order"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "order"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "list": {
+      "type": "string",
+      "enum": [
+        "test-results",
+        "response-times"
+      ]
+    },
+    "order": {
+      "type": "object",
+      "properties": {
+        "org_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "session_id": {
+          "description": "the newest main session of the task, which the VM is billed to; it need not run",
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "kind": {
+          "description": "test: one test run; time: endpoints one after the other; enter: the results into the two lists",
+          "type": "string",
+          "enum": [
+            "test",
+            "time",
+            "enter"
+          ]
+        },
+        "cpus": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5280
+        },
+        "head": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "url": {
+          "description": "GitHub's archive of the head, which the VM downloads itself",
+          "type": "string",
+          "pattern": "^https://codeload\\.github\\.com/[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}/tar\\.gz/[0-9a-f]{40}$"
+        },
+        "rows": {
+          "description": "the rows still to renew; empty for enter",
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "type": "object",
+            "properties": {
+              "list": {
+                "$ref": "#/$defs/list"
+              },
+              "entry": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              }
+            },
+            "required": [
+              "list",
+              "entry"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "results": {
+          "description": "only for enter: the line the repository's own script printed for every finished row of the run",
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "type": "object",
+            "properties": {
+              "list": {
+                "$ref": "#/$defs/list"
+              },
+              "line": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              }
+            },
+            "required": [
+              "list",
+              "line"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "org_id",
+        "wg_id",
+        "task_id",
+        "session_id",
+        "kind",
+        "cpus",
+        "timeout_seconds",
+        "head",
+        "url",
+        "rows",
+        "results"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

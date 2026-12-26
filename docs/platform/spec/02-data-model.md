@@ -1542,12 +1542,21 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `head` (40 hex), `night` date NULL, `started_by` uuid NULL (exactly one of both), `state` (`listing`, `measuring`, `entering`, `publishing`, `done`, `failed`, `stopped`), `reason` NULL, `stopped_by` NULL, `commit_sha` NULL, `number` NULL, `created_at`, `ended_at` NULL
   - Keys: UNIQUE (`repo_id`) WHERE `ended_at` IS NULL; UNIQUE (`repo_id`, `night`) WHERE `night` IS NOT NULL; index (`org_id`, `created_at` DESC, `id` DESC)
   - Notes: one measuring run of a core repository at one commit of develop, by the hub's clock or by hand (`agent_hub.measuring`); `commit_sha` and `number` are the commit and the pull request it ended with.
-    Never deleted (E-66); every overwrite of the three tables is kept by `hub.keep_row()`.
-- Table: `measuring_job` (same migration; `kind` since `20261226132000_measuring_job_kinds`)
-  - Columns: `id` PK, `org_id`, `run_id` → `measuring_run`, `kind` (`test`, `time`, `enter`), `state` (`waiting`, `placed`, `done`, `unfinished`), `attempts` (0-2), `cores`, `seconds`, `device_id` NULL, `reason` NULL, `placed_at` NULL, `ended_at` NULL
+    `head` is the head of develop at the start and, once the VMs are planned, the commit whose lists the hub planned them from.
+    Never deleted (E-66); every overwrite of the five tables is kept by `hub.keep_row()`.
+- Table: `measuring_job` (same migration; `kind` since `20261226132000_measuring_job_kinds`, the placement since `20261226190000_measuring_placements`)
+  - Columns: `id` PK, `org_id`, `run_id` → `measuring_run`, `kind` (`test`, `time`, `enter`), `state` (`waiting`, `placed`, `done`, `unfinished`), `attempts`, `losses` (0-2), `cores`, `seconds`, `device_id` NULL, `reason` NULL, `placed_at` NULL, `claim` uuid and `started_at` (both or none), `refused` uuid[], `refused_at` NULL, `waits_since`, `ended_at` NULL
   - Keys: index (`run_id`); index (`seconds` DESC, `id`) WHERE `state` = 'waiting'; index (`device_id`) WHERE `state` = 'placed'
-  - Notes: one VM of a run; one the platform lost is placed once more, then the job is `unfinished`.
-- Table: `measuring_row` (same migration)
+  - Notes: one VM of a run; `attempts` numbers its placements and `losses` counts the VMs the platform lost: the first is repeated, after the second the job is `unfinished`.
+    A device that refuses the VM before it exists costs no loss; `refused` keeps it out for a while.
+    `claim` is the ID the device gave its start: another one is a runner that restarted, so its VM is lost.
+- Table: `measuring_file` (migration `20261226190000_measuring_placements`)
+  - Columns: (`run_id` → `measuring_run`, `list` `test-results`/`response-times`) PK, `org_id`, `csv` (at most 1 MiB), `at`
+  - Notes: the list of a run with its results entered by the repository's own scripts, until the hub writes it into the pull request; only these two lists (the exception to E-67, ADR-2784 point 6).
+- Table: `measuring_setting` (same migration)
+  - Columns: `org_id` PK, `task_id` → `task`, `free_percent` (0-90), `set_by`, `set_at`
+  - Notes: the fixed task the VMs of the organization's runs belong to and are billed to, and the share of every device's VM memory they leave free; without a row no run starts.
+- Table: `measuring_row` (migration `20261226105500_measuring_runs`)
   - Columns: (`run_id` → `measuring_run`, `list` `test-results`/`response-times`, `entry`) PK, `org_id`, `job_id` → `measuring_job`, `report` NULL, `verdict` NULL (`pass`, `fail`), `at` NULL (all three or none)
   - Keys: index (`job_id`)
   - Notes: one row of the two lists a run renews; `report` is the line the repository's own script printed, kept as soon as it is there; the names are in the clear as in `entry_repair` (04-crypto.md §7).

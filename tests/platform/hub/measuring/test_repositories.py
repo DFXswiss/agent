@@ -12,7 +12,9 @@ ENTRY = {"repo": "DFXswiss/agent", "endpoints_per_vm": 20, "seconds_per_endpoint
 
 
 def test_the_file_is_in_form() -> None:
-    assert repositories.measured() == repositories.parse({"repositories": []})
+    """Whichever repositories it names: `measured` refuses every form error."""
+    keys = [repo.key for repo in repositories.measured()]
+    assert len(set(keys)) == len(keys)
 
 
 def test_an_entry_names_a_repository_or_its_alias() -> None:
