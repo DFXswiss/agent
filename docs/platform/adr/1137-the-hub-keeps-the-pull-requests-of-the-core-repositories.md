@@ -15,7 +15,7 @@ Since ADR-1316 P3 (2026-12-21, pull request #1968) the conflict watch takes the 
 The watching device names the link's pull request in the clear (as section 6's involvement rows do), and the hub keeps that join on the link's watch row (`hub.pr_link_watch.repo_id`, `number`).
 The hub serves its own state of the link from this reader only while `hub.core_pull_task` ties the pull request to the link's watching task.
 Amended by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) (2026-12-17): the reader also reads the repositories of the core organization's overview setting that `core_repos.json` does not list, with `coordinated` false, and only coordinated repositories take part in A38 coordination and in the summary of section 7.
-Amended by [ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md) (2026-12-26): the reader also keeps the lists of test runs and response times of these repositories (sections 3 and 4).
+Amended by [ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md) (2026-12-26): the reader also keeps the lists of test runs and response times of the core repositories (sections 3 and 4).
 
 - [KONZEPT](../KONZEPT.md): [E-83](../KONZEPT.md#e-83), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
 - Deviates from DESIGN.md: no (the legacy design's hub reads GitHub itself; the platform rules this changes are listed under "Rules this decision changes")
@@ -133,6 +133,7 @@ The hub's job `pulls.reconcile` reads every listed repository completely every 6
 A pull request whose state fields differ from the stored ones is read in full; one the hub holds open but GitHub no longer lists is read by number and stored `merged` or `closed` with its time and who merged it.
 So a lost delivery is corrected within 60 seconds, and without any webhook the data is at most about 65 seconds old.
 Amended on 2026-12-22: the reconciliation runs in the job `pulls.read`, and no job is named `pulls.reconcile`.
+Amended on 2026-12-26: [ADR-2939](2939-the-facts-of-a-merge-are-built-by-the-event.md) adds the job `pulls.ready`, which builds the facts a merge waits for beside the reader, under the same rate guard.
 Amended on 2026-12-22: [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) proposes that the stored delivery carries the fact, so the reads this section queues after a delivery end, except the merge state.
 It also proposes that a lost delivery is found on GitHub's list of deliveries within 30 seconds of GitHub listing it and that this reconciliation becomes the anchor of its section 7.
 
@@ -201,6 +202,7 @@ This list is the complete set of columns; section 8 and 04-crypto.md section 7 n
 - `hub.core_pull_task`: per pull request and source its task, session, operation, role, source (`operation`, `title`) and time (section 6).
 
 Not kept, because GitHub holds them and no answer needs them (E-67): the body of a pull request, the text of comments and reviews, diffs, file contents and the logs of check runs.
+The read values of the two lists of test runs and response times are the one exception, in the tables `core_list` and `core_list_row` of ADR-2784.
 
 ### 5. The review state, ready to merge and the classes
 

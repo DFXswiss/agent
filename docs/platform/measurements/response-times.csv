@@ -451,7 +451,7 @@ GET /v1/device/logs,5.6,2026-12-25T07:38:21.672Z,
 
 POST /v1/device/loki/claim,4.9,2026-12-26T10:54:48.606Z,
 
-POST /v1/device/loki/query,324.6,2026-12-24T08:53:36.759Z,2027-01-24T00:00:00Z
+POST /v1/device/loki/query,32.2,2026-12-26T13:21:00.537Z,
 
 GET /v1/device/mailboxes,2.3,2026-12-26T09:27:07.510Z,
 
@@ -531,7 +531,7 @@ POST /v1/device/sessions/{session}/browser/live,2.1,2026-12-26T11:10:32.219Z,
 
 GET /v1/device/sessions/{session}/orchestrator,3.7,2026-12-26T10:55:07.151Z,
 
-GET /v1/device/state,2.3,2026-12-25T17:49:50.070Z,
+GET /v1/device/state,7.4,2026-12-26T17:26:03.306Z,
 
 GET /v1/device/subscriptions,3.0,2026-12-26T11:03:02.172Z,
 
@@ -585,7 +585,7 @@ GET /v1/device/workgroups/{wg}/operations,616.8,2026-12-24T08:57:47.378Z,2027-01
 
 GET /v1/device/workgroups/{wg}/tasks,6.1,2026-12-25T07:39:10.490Z,
 
-GET /v1/device/workgroups/{wg}/usage,583.8,2026-12-24T08:57:28.530Z,2027-01-24T00:00:00Z
+GET /v1/device/workgroups/{wg}/usage,21.2,2026-12-26T16:50:11.522Z,
 
 GET /v1/device/wraps,4.2,2026-12-25T07:39:37.711Z,
 
@@ -834,6 +834,10 @@ PUT /v1/orgs/{org}/devices/{device}/operator-root,8.3,2026-12-26T14:00:27.910Z,
 DELETE /v1/orgs/{org}/github-owners/{owner},3.7,2026-12-26T11:10:38.005Z,
 
 PUT /v1/orgs/{org}/github-owners/{owner},2.8,2026-12-26T11:10:38.009Z,
+
+GET /v1/orgs/{org}/github/{owner},17.2,2026-12-26T14:14:03.623Z,
+
+GET /v1/orgs/{org}/github/{owner}/entries,22.9,2026-12-26T14:14:15.407Z,
 
 GET /v1/orgs/{org}/invites,2.9,2026-12-26T11:10:38.445Z,
 
@@ -1099,7 +1103,7 @@ PUT /v1/platform/devices/{device}/vm-class,8.4,2026-12-26T14:01:21.206Z,
 
 GET /v1/platform/enrollments,2.6,2026-12-25T07:40:59.564Z,
 
-GET /v1/platform/fleet,8.2,2026-12-26T09:29:45.577Z,
+GET /v1/platform/fleet,13.8,2026-12-26T14:34:57.461Z,
 
 GET /v1/platform/github-budgets,2.1,2026-12-26T11:04:28.284Z,
 
@@ -1211,7 +1215,7 @@ GET /v1/tasks/{task}/glance,10.1,2026-12-26T11:05:55.926Z,
 
 PUT /v1/tasks/{task}/handling,6.3,2026-12-26T11:05:57.039Z,
 
-GET /v1/tasks/{task}/links,2.7,2026-12-26T11:05:57.683Z,
+GET /v1/tasks/{task}/links,1.9,2026-12-26T18:27:34.072Z,
 
 POST /v1/tasks/{task}/links,4.9,2026-12-26T11:05:58.140Z,
 
@@ -1251,11 +1255,11 @@ POST /v1/tasks/{task}/prompts,47.8,2026-12-26T14:05:01.040Z,
 
 POST /v1/tasks/{task}/prompts/{event}/withdraw,7.9,2026-12-26T11:06:11.736Z,
 
-GET /v1/tasks/{task}/queue,2.9,2026-12-26T11:06:22.169Z,
+GET /v1/tasks/{task}/queue,19.5,2026-12-26T18:28:05.007Z,
 
 GET /v1/tasks/{task}/rule-runs,2.9,2026-12-26T10:21:28.159Z,
 
-GET /v1/tasks/{task}/todos,5.0,2026-12-26T10:20:50.984Z,
+GET /v1/tasks/{task}/todos,2.2,2026-12-26T18:27:28.927Z,
 
 POST /v1/tasks/{task}/todos,6.5,2026-12-26T11:06:47.608Z,
 
@@ -1275,7 +1279,7 @@ GET /v1/tasks/{task}/watchers,2.3,2026-12-26T11:11:27.515Z,
 
 POST /v1/tasks/{task}/watchers,10.7,2026-12-26T14:02:07.637Z,
 
-GET /v1/tasks/{task}/worklogs,5.5,2026-12-26T11:06:50.364Z,
+GET /v1/tasks/{task}/worklogs,4.4,2026-12-26T18:27:38.687Z,
 
 POST /v1/tasks/{task}/worklogs,7.5,2026-12-26T11:06:51.810Z,
 
