@@ -716,6 +716,13 @@
       ]
     },
     {
+      "name": "hub/measuring runs",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/measuring/"
+      ]
+    },
+    {
       "name": "hub/merging",
       "kind": "platform",
       "paths": [

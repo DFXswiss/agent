@@ -43,7 +43,7 @@ hub/automerge: decisions of the hub,2026-12-25T11:42:20Z,277.491,4,pass,
 
 hub/automerge: read reasons,2026-12-25T02:25:49Z,247.635,4,pass,
 
-hub/backup,2026-12-25T14:33:51Z,41.930,2,pass,
+hub/backup,2026-12-26T11:15:43Z,90.073,4,pass,
 
 hub/backup: restore,2026-12-25T08:38:53Z,375.253,2,pass,
 
@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-25T17:40:23Z,101.158,2,pass,
+hub/crypto and db,2026-12-26T11:06:40Z,130.858,4,pass,
 
 hub/dates and events,2026-12-25T18:35:10Z,217.419,2,pass,
 
@@ -122,6 +122,8 @@ hub/launcher and mac booking,2026-12-25T11:50:03Z,122.635,4,pass,
 hub/logs,2026-12-25T10:50:18Z,156.445,2,pass,
 
 hub/main agents and me,2026-12-25T04:29:32Z,77.656,4,pass,
+
+hub/measuring runs,2026-12-26T11:06:27Z,10.199,4,pass,
 
 hub/merging,2026-12-25T11:55:52Z,352.127,4,pass,
 
@@ -205,7 +207,7 @@ hub/sessions: routing,2026-12-24T13:34:17Z,376.495,4,pass,
 
 hub/sprints,2026-12-25T03:50:53Z,66.960,4,fail,2027-01-24T00:00:00Z
 
-hub/storage,2026-12-25T14:34:25Z,114.095,2,fail,2027-01-10T00:00:00Z
+hub/storage,2026-12-26T11:16:50Z,213.948,4,fail,2027-01-10T00:00:00Z
 
 hub/stream,2026-12-25T03:51:51Z,177.564,4,pass,
 
