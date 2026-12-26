@@ -149,6 +149,7 @@
     "direct.conversation.not-member": "state",
     "direct.intro": "open",
     "direct.start.none": "empty",
+    "lists.failed": "error",
     "milestone.all.empty.ended": "empty",
     "milestone.all.task": "label",
     "milestone.cancel.intro": "warning",

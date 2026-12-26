@@ -58,6 +58,12 @@ describe('FilterBar', () => {
     expect(onChange).toHaveBeenLastCalledWith('q', 'max');
   });
 
+  it('says what the empty value means where it is not "All"', () => {
+    mount(bar({ filters: [{ ...STATE, emptyLabel: 'Newest' }] }).node);
+    const options = within(screen.getByLabelText('State')).getAllByRole('option');
+    expect(options.map((option) => option.textContent)).toEqual(['Newest', 'Open', 'Closed']);
+  });
+
   it('gives the caller the value of a filter for "All", from the select and from its chip', () => {
     const { node, onChange } = bar({
       filters: [{ ...OWNER, all: 'all' }, STATE],

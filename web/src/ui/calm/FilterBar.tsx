@@ -29,6 +29,8 @@ export interface FilterDef {
   /** The key of the filter in `values` and in the address. */
   readonly key: string;
   readonly label: string;
+  /** What the empty value says where it is no "All", for example the option the hub takes without a choice. */
+  readonly emptyLabel?: string;
   readonly options: readonly FilterOption[];
   /** The value `onChange` gets for "All" (default ''): for an address in which a missing key does not mean all, or that
    *  is linked with one in which it does not. */
@@ -122,7 +124,7 @@ function FilterSelect(props: {
         data-testid={`${testId}.select`}
         data-key={filter.key}
       >
-        <option value="">{t('calm.filter.all')}</option>
+        <option value="">{filter.emptyLabel ?? t('calm.filter.all')}</option>
         {filter.options.map((option) => (
           <option key={option.value} value={option.value}>
             {option.label}
