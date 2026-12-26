@@ -58,6 +58,9 @@ decides; `start(...)` creates the attempt after the failure is stored:
   meanwhile is `scheduling` with the reason `recovering`; a person who writes meanwhile ends the wait (`hurry`, the
   prompt goes to the attempt). After `MAX_ATTEMPTS` the hub gives up: audit
   `session.recovery_exhausted {cause, attempts}` on the failed session, the task stays `failed` - now it is stuck.
+  A session that only never got a VM (`placing`, the watchdog's `PLACE_SECONDS`, ADR-2928) is placed again
+  at once and never gives the task up: like a refusal for capacity (`agent_hub.sessions.retry`) it waits
+  `AGENT_HUB_REFUSAL_HOLD_SECONDS` once the attempts are used up (`Plan.held`), its number stays `MAX_ATTEMPTS`.
 - **Visible note.** The attempt's first transition `requested` carries the reason `platform_recovery` (it takes over
   the prompts of the failed session like the hub's other attempts, `agent_hub.sessions.prompts.RETRY_REASONS`), the
   session row names `recovery_of`, `recovery_cause` and `recovery_attempt` (the web shows one line: why the platform
@@ -83,7 +86,7 @@ from agent_hub.contexts import store as contexts
 from agent_hub.contexts.start_failures import CONTEXT_OVERFLOW
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.scheduler import health
+from agent_hub.scheduler import health, settings
 from agent_hub.scheduler.core import NoPlacement
 from agent_hub.sessions import failover, prompts, rows
 from agent_hub.sessions.derive import RESTS, STOPPING, WORKING
@@ -150,6 +153,8 @@ class Plan:
     carried: failover.Marks = (None, None)
     """`(failover_of, restore_object)` of the failed session when it continued an earlier one and delivered nothing
     (module docstring, "A chain of attempts"); taken over when `again` is empty."""
+    held: bool = False
+    """An attempt after a session that never got a VM, beyond `MAX_ATTEMPTS`: it waits the hold of a refusal."""
 
 
 def carried_marks(connection: Connection, session_id: UUID, routed: prompts.Routed) -> failover.Marks:
@@ -472,10 +477,18 @@ def attempt_number(connection: Connection, task_id: UUID) -> int:
 
 
 def planned(
-    connection: Connection, task: TaskRow, session_id: UUID, cause: str | None, *, was: str, now: datetime
+    connection: Connection,
+    task: TaskRow,
+    session_id: UUID,
+    cause: str | None,
+    *,
+    was: str,
+    now: datetime,
+    placing: bool = False,
 ) -> Plan | None:
     """The next attempt after `session_id` of the locked task failed with `cause` in state `was`, None when none is
-    due; at the limit the hub gives up and records it (module docstring)."""
+    due; at the limit the hub gives up and records it (module docstring). `placing`: the session never got a VM, so
+    the limit holds the attempt back instead (`Plan.held`)."""
     if not _applies(connection, task, session_id, cause):
         return None
     stopped, interrupted = failover.held(connection, session_id)
@@ -494,7 +507,8 @@ def planned(
     if not again and not routed.pending:
         return None
     attempt = attempt_number(connection, task.id)
-    if attempt > MAX_ATTEMPTS:
+    held = placing and attempt > MAX_ATTEMPTS
+    if attempt > MAX_ATTEMPTS and not held:
         audit(
             connection,
             HUB,
@@ -507,7 +521,8 @@ def planned(
         )
         return None
     carried = (None, None) if again else carried_marks(connection, session_id, routed)
-    return Plan(str(cause), attempt, tuple(again), routed.pending, carried)  # one of `CAUSES` (`_applies`)
+    number = min(attempt, MAX_ATTEMPTS)
+    return Plan(str(cause), number, tuple(again), routed.pending, carried, held)  # one of `CAUSES` (`_applies`)
 
 
 def hurry(connection: Connection, session_id: UUID) -> None:
@@ -539,7 +554,8 @@ def start(
         )
     created = max(now + prompts.TICK, *(prompt.received_at + prompts.TICK for prompt in takes))
     session_id = UUID(uuid7(int(created.timestamp() * 1000)))
-    not_before = created + timedelta(seconds=BACKOFF_SECONDS[plan.attempt - 1] if wait else 0)
+    backoff = settings.refusal_hold_seconds() if plan.held else BACKOFF_SECONDS[plan.attempt - 1]
+    not_before = created + timedelta(seconds=backoff if wait else 0)
     if plan.again:
         pinned = contexts.newest(connection, str(task.id))
         marks: failover.Marks = (failed, None if pinned is None else pinned["object_id"])

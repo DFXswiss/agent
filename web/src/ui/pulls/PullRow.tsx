@@ -622,7 +622,8 @@ const CELL_TITLE = 'order-1 min-w-0 flex-1 basis-[calc(100%-60px)] md:order-none
 const CELL = 'order-3 min-w-0 basis-full empty:hidden md:order-none md:basis-auto md:empty:block';
 /** A cell of kind `extra` (checks, task, author): from 1181 px only, as the kit's `extra` columns. */
 const CELL_EXTRA = 'hidden min-w-0';
-const CELL_MENU = 'relative z-[1] order-2 ml-auto flex shrink-0 justify-end md:order-none md:ml-0';
+/** Above the time's cell too: on a phone that one is painted later (`order-3`) and would cover the opened menu. */
+const CELL_MENU = 'relative z-[2] order-2 ml-auto flex shrink-0 justify-end md:order-none md:ml-0';
 
 const HEAD_EXTRA = 'hidden min-[1181px]:block';
 
