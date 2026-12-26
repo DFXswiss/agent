@@ -311,8 +311,12 @@ Size limits from `04-crypto.md` E8.
     It is written with the device, under the placement lock (`agent_hub.sessions.lifecycle.place`, `agent_hub.sessions.child_retry`, `agent_hub.operations.children.create_child`), and stays as written; the VM the session runs on is `vm_id`.
     NULL for a session that needs a new or a restarted VM, for one that waits for a device and for every session placed before the migration, which fills no row.
     While it is set the session reserves no VM on its device (`agent_hub.scheduler.diskroom`, `agent_hub.operations.placement.BOOKED_SQL`).
-  - Partial index `session_vm_suspended` (`vm_id`) WHERE `state` = 'suspended' AND `vm_id` IS NOT NULL (built concurrently, hub migration `20261226193305_session_vm_suspended`): the suspended sessions of a VM.
+  - Partial index `session_vm_suspended` (`vm_id`) WHERE `state` = 'suspended' AND `vm_id` IS NOT NULL (built concurrently, hub migration `20261226193305_session_vm_indexes`): the suspended sessions of a VM.
     It serves the programs of a session VM (`agent_hub.scheduler.sessionvms.STATEMENT`), because a suspended session comes back to its VM.
+  - Partial index `session_vm_pending` (`wg_id`, `device_id`) WHERE `vm_id` IS NULL AND `device_id` IS NOT NULL AND `state` IN (`requested`,`vm_assigning`) (built concurrently, the same migration): the placed sessions whose VM is not known yet.
+    The same statement reads the VMs on their way from it.
+  - Partial index `session_join_failed` (`join_vm_id`, `ended_at`) WHERE `state` = 'failed' AND `join_vm_id` IS NOT NULL (built concurrently, the same migration): the failed sessions of a VM the hub had named for them.
+    The same statement reads from it whether a VM refused a session within the last two minutes.
   - Partial index `session_live` (`id`) WHERE `state` NOT IN (`stopped`,`failed`) (rule E-87, hub migration `20261215134311_session_live`): the reads of the live sessions' access orders by their access key (`agent_hub.models.limits._SESSIONS`, `_UNDECIDED`, `_UNSERVED`) start from the live sessions, not from every order ever made.
     `_SESSIONS` reads only the live sessions of the owners and devices its keys name and the orders whose own key it names (`session_access_placed`).
   - Partial index `session_device_occupying` (`device_id`) WHERE `state` IN (`requested`,`vm_assigning`,`vm_ready`,`sandbox_ready`,`agent_starting`,`prompt_delivering`,`working`,`idle`,`resuming`,`stopping`): the sessions that take a place on a device, children included.
