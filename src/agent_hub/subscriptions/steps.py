@@ -72,6 +72,12 @@ file's newest read row back to the read sample before it.
   row is the newest sample of the pair before it - one probe of one row, one pair per step: a step holds no row of
   another pair, so it never waits in a circle with a write that stores several samples in its own order.
 
+- `check_newest(connection, place)`: one step of the check after each start of the hub, the job
+  `subscriptions.check_newest`: the newest rows of every pair again from the stored samples, with the functions of the
+  backfill (`_newest_record`, `_newest_file`) and a place in the process. A hub of an older release that ran once more
+  on this database kept samples without them; the check brings the rows up to those samples, then goes over the rows
+  themselves and removes those of a pair without any sample, which that hub deleted without them.
+
 Every length keeps its range and two lead steps (`KEPT`: 1 day of 300 s, 7 days of 1800 s, 30 days of 7200 s and 90
 days of 21600 s), so a subscription keeps at most 1 352 rows (a token file per device as many).
 
@@ -105,14 +111,15 @@ the job `subscriptions.fill_gaps` holds its gap row from `GAP_NEXT_RECORD` to it
 of that row's owner, so the deletion waits for a step on one of the user's samples and then sees its rows, and a later
 step skips the deleted rows. A step of the backfill holds the cursor row from `FILL_STATE` to its commit (the migration
 seeds the row, so it is always there): the deletion waits for at most the one step in progress and then sees its rows,
-and a later step skips the locked row and then finds none of the deleted samples. A finished backfill locks nothing
-(`FILL_STATE` reads only a row not `done`). The pruning of old samples (`history.PRUNE_OWN`,
-`history.PRUNE_OPERATOR`, the job `subscriptions.prune_history`) keeps every sample of a record (of a device's token
-file) while it has a gap row: a sample more than the retention after the one before it leaves a gap whose steps the job
-writes from that older sample, which the pruning would otherwise delete first, and the job would then delete the gap
-row without those steps. A gap row the pruning does not see yet is of a sample not yet committed, which the pruning
-does not see either, so for it the sample before is still the newest (of a token file its device lists) and stays. The
-gap rows live seconds, so the pruning takes those samples with its next pass.
+and a later step skips the locked row and then finds none of the deleted samples. A step of `check_newest` holds the
+same row (`CHECK_STATE`), also after the backfill is done. A finished backfill locks nothing (`FILL_STATE` reads only a
+row not `done`). The pruning of old samples (`history.PRUNE_OWN`, `history.PRUNE_OPERATOR`, the job
+`subscriptions.prune_history`) keeps every sample of a record (of a device's token file) while it has a gap row: a
+sample more than the retention after the one before it leaves a gap whose steps the job writes from that older sample,
+which the pruning would otherwise delete first, and the job would then delete the gap row without those steps. A gap
+row the pruning does not see yet is of a sample not yet committed, which the pruning does not see either, so for it the
+sample before is still the newest (of a token file its device lists) and stays. The gap rows live seconds, so the
+pruning takes those samples with its next pass.
 """
 
 from __future__ import annotations
@@ -277,6 +284,29 @@ REPLACED_FILE = (
     "DELETE FROM hub.operator_newest WHERE device_id = %(device)s AND label = %(label)s AND read AND at = %(replaced)s"
 )
 """The newest read row of a token file whose sample one never read replaced in its bucket."""
+LATER_FILE = (
+    "SELECT at FROM hub.operator_newest WHERE device_id = %(device)s AND label = %(label)s AND read AND at > %(at)s"
+)
+"""The time of a token file's newest read row when it is later than the read sample a step found (`at`): its sample is
+gone, or a push stored it after the step looked (`_newest_file`)."""
+NEXT_NEWEST_RECORD = (
+    "SELECT w.credential_id, w.owner_id, w.at FROM hub.subscription_newest w"
+    " WHERE (w.credential_id, w.owner_id) > (%(id)s, %(owner)s) ORDER BY w.credential_id, w.owner_id LIMIT 1"
+)
+"""The next newest row of a record and owner, one probe of the primary key."""
+NEXT_NEWEST_FILE = (
+    "SELECT w.device_id, w.label FROM hub.operator_newest w WHERE (w.device_id, w.label) > (%(device)s, %(label)s)"
+    " ORDER BY w.device_id, w.label LIMIT 1"
+)
+"""The next device and token file with a newest row, the same way."""
+LEFT_RECORD = (
+    "DELETE FROM hub.subscription_newest WHERE credential_id = %(id)s AND owner_id = %(owner)s AND at = %(at)s"
+)
+"""The newest row of a record and owner without a sample, as it was found: one a write took on since stays."""
+LEFT_FILE = "DELETE FROM hub.operator_newest WHERE device_id = %(device)s AND label = %(label)s"
+"""The newest rows of a device's token file without a sample."""
+CHECK_STAGES = 4
+"""The stages of the check after a start (`check_newest`)."""
 EXPIRED = " AND ((step = 300 AND ts < %(k300)s) OR (step = 1800 AND ts < %(k1800)s) OR (step = 7200 AND ts < %(k7200)s)"
 EXPIRED += " OR (step = 21600 AND ts < %(k21600)s))"
 EXPIRED_RECORD = "DELETE FROM hub.subscription_step WHERE credential_id = %(id)s" + EXPIRED
@@ -307,6 +337,13 @@ FILL_STATE = (
 step's transaction commits without waiting for the disk (`synchronous_commit` off for it alone, as a step of
 `agent_hub.reports.projection`): its rows and the cursor change together, so a crash of the database before the next
 flush of the write-ahead log forgets the step as a whole, and it is done again."""
+CHECK_STATE = (
+    "SELECT pg_catalog.set_config('synchronous_commit', 'off', true) FROM hub.subscription_step_fill WHERE id = 1"
+    " FOR UPDATE SKIP LOCKED"
+)
+"""The same row, locked by a step of the check of the newest rows (`check_newest`), so the deletion of a registration
+(`auth.jobs.USER_ROWS`) waits for the step and then sees its rows, as for a step of the backfill; its commit does not
+wait for the disk either: the next start checks every row again."""
 NEXT_RECORD = (
     "SELECT s.credential_id FROM hub.subscription_sample s WHERE s.credential_id > %(after)s"
     " ORDER BY s.credential_id LIMIT 1"
@@ -336,6 +373,7 @@ FILE_SAMPLE = (
 DEVICE_LOCK = "SELECT 1 FROM hub.device_stream WHERE device_id = %(device)s FOR UPDATE SKIP LOCKED"
 """The row by which the pushes of one device follow each other (`agent_hub.outbox.process`); none while one runs."""
 DEVICE_KNOWN = "SELECT 1 FROM hub.device_stream WHERE device_id = %(device)s"
+"""Whether the device has that row at all: one without it never pushed, so nothing can replace its samples."""
 FILE_STILL = (
     "SELECT count(*) FROM unnest(%(buckets)s::timestamptz[], %(ats)s::timestamptz[]) g(bucket, at)"
     " JOIN hub.operator_sample p ON p.device_id = %(device)s AND p.label = %(label)s AND p.bucket = g.bucket"
@@ -919,7 +957,12 @@ def _hold_file(connection: Connection, file: dict[str, Any], samples: Sequence[S
     comes after the computation, so a push waits at most for the step's last statements."""
     if connection.execute(DEVICE_LOCK, file).fetchone() is None and connection.execute(DEVICE_KNOWN, file).fetchone():
         return False
-    ats = sorted({row[0] for row in samples if row[1]["fetched_at"] is not None})
+    return _still_read(connection, file, {row[0] for row in samples if row[1]["fetched_at"] is not None})
+
+
+def _still_read(connection: Connection, file: dict[str, Any], times: set[datetime]) -> bool:
+    """Whether every read sample of a token file at `times` is still stored (`FILE_STILL`)."""
+    ats = sorted(times)
     probe = {**file, "ats": ats, "buckets": [bucket_start(at) for at in ats]}
     found = connection.execute(FILE_STILL, probe).fetchone()
     return found is not None and found[0] == len(ats)
@@ -932,19 +975,43 @@ def _fill_newest(connection: Connection, place: Sequence[Any]) -> int:
     every newer sample it wrote meanwhile."""
     record, owner, records_done, device, label = place
     if not records_done:
-        found = connection.execute(PREVIOUS_RECORD, {"id": record or LAST, "owner": owner or LAST}).fetchone()
-        if found is None:
+        pair, written = _newest_record(connection, record, owner)
+        if pair is None:
             connection.execute(FILL_NEWEST_RECORD, {"id": record, "owner": owner, "done": True})
             return 0
-        pair = {"id": found[0], "owner": found[1]}
-        sample = _summary().record_sample(_ms(found[2]), *found[3:])
-        written = connection.execute(NEWEST_RECORD, {**pair, **stretches(sample)}).rowcount
         connection.execute(FILL_NEWEST_RECORD, {**pair, "done": False})
         return written
+    file, changed = _newest_file(connection, device, label)
+    if file is None:
+        connection.execute(FILL_NEWEST_FILE, {"device": device, "label": label, "done": True})
+    elif changed is not None:
+        connection.execute(FILL_NEWEST_FILE, {**file, "done": False})
+    return changed or 0
+
+
+def _newest_record(
+    connection: Connection, record: UUID | None, owner: UUID | None
+) -> tuple[dict[str, Any] | None, int]:
+    """The newest row of the pair of record and owner before the given one (None: of the last pair), written from its
+    newest sample: the pair (None: there is none before) and how many rows changed."""
+    found = connection.execute(PREVIOUS_RECORD, {"id": record or LAST, "owner": owner or LAST}).fetchone()
+    if found is None:
+        return None, 0
+    pair = {"id": found[0], "owner": found[1]}
+    sample = _summary().record_sample(_ms(found[2]), *found[3:])
+    return pair, connection.execute(NEWEST_RECORD, {**pair, **stretches(sample)}).rowcount
+
+
+def _newest_file(
+    connection: Connection, device: UUID | None, label: str | None
+) -> tuple[dict[str, Any] | None, int | None]:
+    """The same of the device and token file before the given one, with the row of its newest read sample; the number is
+    None when the step may not write now (`_hold_file`). A row of a read sample that is no longer stored goes first
+    (`LATER_FILE`): one never read replaced it, and its row would beat every read sample before it. A later row whose
+    sample is stored stays: a push stored it after this step read the samples, and the rows written here lose to it."""
     found = connection.execute(PREVIOUS_FILE, {"device": device or LAST, "label": label or ""}).fetchone()
     if found is None:
-        connection.execute(FILL_NEWEST_FILE, {"device": device, "label": label, "done": True})
-        return 0
+        return None, 0
     file = {"device": found[0], "label": found[1]}
     samples = [found[2:]]
     if found[3]["fetched_at"] is None:
@@ -953,10 +1020,85 @@ def _fill_newest(connection: Connection, place: Sequence[Any]) -> int:
         if read is not None:
             samples.append(read)
     if not _hold_file(connection, file, samples):
-        return 0
-    written = sum(_put_newest_file(connection, file, sample) for sample in samples)
-    connection.execute(FILL_NEWEST_FILE, {**file, "done": False})
-    return written
+        return file, None
+    last = samples[-1]
+    newest_read = EPOCH if last[1]["fetched_at"] is None else last[0]
+    later = connection.execute(LATER_FILE, {**file, "at": newest_read}).fetchone()
+    if later is not None and not _still_read(connection, file, {later[0]}):
+        connection.execute(REPLACED_FILE, {**file, "replaced": later[0]})
+    return file, sum(_put_newest_file(connection, file, sample) for sample in samples)
+
+
+@dataclass(frozen=True)
+class Checked:
+    """Where the check of the newest rows goes on (`check_newest`): its stage and the pair of record and owner, or the
+    device and token file, done last in it (None: at the stage's beginning)."""
+
+    stage: int = 0
+    record: UUID | None = None
+    owner: UUID | None = None
+    device: UUID | None = None
+    label: str | None = None
+
+    @property
+    def done(self) -> bool:
+        return self.stage == CHECK_STAGES
+
+
+def check_newest(connection: Connection, place: Checked) -> tuple[Checked, int]:
+    """One step of the check of the newest rows after a start of the hub (the job `subscriptions.check_newest`): where
+    to go on and how many rows changed. A hub of the release before the migration
+    20261224221700_subscription_newest that ran once more on this database (a rollback) kept and deleted samples without
+    these rows (ADR-906 section 12, invariant 6). So stage 0 writes the row of the next pair of record and owner with a
+    sample, stage 1 those of the next device and token file, as the backfill writes them, and stages 2 and 3 go over
+    the rows themselves and remove the next pair's when no sample of it is stored any more. A pair whose rows are right
+    changes none. While another transaction holds the backfill's cursor row (`CHECK_STATE`), or a push of the device
+    runs, the step does nothing and stays at its place."""
+    if connection.execute(CHECK_STATE).fetchone() is None:
+        return place, 0
+    changed: int | None
+    if place.stage in (0, 2):
+        step = _newest_record if place.stage == 0 else _left_record
+        pair, changed = step(connection, place.record, place.owner)
+        going = None if pair is None else Checked(place.stage, record=pair["id"], owner=pair["owner"])
+    else:
+        step_file = _newest_file if place.stage == 1 else _left_file
+        file, changed = step_file(connection, place.device, place.label)
+        going = None if file is None else Checked(place.stage, device=file["device"], label=file["label"])
+    if changed is None:
+        return place, 0
+    return going or Checked(place.stage + 1), changed
+
+
+def _left_record(connection: Connection, record: UUID | None, owner: UUID | None) -> tuple[dict[str, Any] | None, int]:
+    """The pair of record and owner of the newest row after the given one (None: of the first), its row removed when no
+    sample of the pair is stored; the pair (None: there is none after) and how many rows went. A sample stored after
+    the look took the row to its own time, so the row found is no longer there to remove (`LEFT_RECORD`)."""
+    found = connection.execute(NEXT_NEWEST_RECORD, {"id": record or NIL, "owner": owner or NIL}).fetchone()
+    if found is None:
+        return None, 0
+    pair = {"id": found[0], "owner": found[1]}
+    if connection.execute(RECORD_LAST, pair).fetchone() is not None:
+        return pair, 0
+    return pair, connection.execute(LEFT_RECORD, {**pair, "at": found[2]}).rowcount
+
+
+def _left_file(
+    connection: Connection, device: UUID | None, label: str | None
+) -> tuple[dict[str, Any] | None, int | None]:
+    """The same of a device and token file; the number is None when the step may not write now (`_hold_file`). The
+    samples are looked for again once no push of the device runs."""
+    found = connection.execute(NEXT_NEWEST_FILE, {"device": device or NIL, "label": label or ""}).fetchone()
+    if found is None:
+        return None, 0
+    file = {"device": found[0], "label": found[1]}
+    if connection.execute(FILE_LAST, file).fetchone() is not None:
+        return file, 0
+    if not _hold_file(connection, file, []):
+        return file, None
+    if connection.execute(FILE_LAST, file).fetchone() is not None:
+        return file, 0
+    return file, connection.execute(LEFT_FILE, file).rowcount
 
 
 def _window(
