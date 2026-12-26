@@ -1686,11 +1686,25 @@ the count of the candidates is read from the session and operation rows (partial
 `20261211210149_device_start_failures`), so a repaired device takes work again once its failures leave the window, and
 the hub's textfile reports it per device (`agent_hub_device_start_failures`, alert `agent-hub-device-start-failing`,
 `08-monitoring.md`).
+(9) **Its runner is not delayed while another device delivers** (`agent_hub.scheduler.delivery`): a device on which at
+least three prompts wait longer than 10 seconds for their delivery is no candidate while a device that passed the
+points before has fewer than three; when every such device has that many, all stay eligible.
+A prompt waits for a session on a connected device that could take it now: a session in `prompt_delivering` (a main
+session only with an undelivered prompt of the queue) or an `idle` main session with one, from the later of the
+session's state and the prompt's arrival; a session that holds its prompts on purpose (credit, budget, model quota, a
+move) does not count, nor does one that is working, suspended, resuming or interrupted.
+The hub measures it from its own rows every 15 seconds (the job `scheduler.delivery`) and keeps it in the process; a
+measurement counts for 45 seconds, and without one no device is delayed.
+The device reports nothing for it, and its load score does not show it: the runner is one process, so it can be at its
+limit while the machine is free (2026-12-26).
+The hub's textfile reports it per device (`agent_hub_device_prompts_waiting`, `agent_hub_device_prompt_wait_seconds`,
+alert `agent-hub-device-prompts-late`, `08-monitoring.md`).
+Points (8) and (9) hold for a placed test run and a placed work VM as well.
 **The platform's next attempt after a failed start goes to another device**: the attempt of
 ADR-371 (`session.recovery_of`, main sessions only) whose failed session had one of those causes before it ever worked
 (a start without a model access because of the device gets that attempt also when its owner holds no model
-credential, `agent_hub.sessions.recovery`) avoids that session's device - it is left out of the devices points (1)-(8) found eligible over all candidates while
-another of them remains, so avoiding never makes a strained or failing device eligible - and takes it again only when
+credential, `agent_hub.sessions.recovery`) avoids that session's device - it is left out of the devices points (1)-(9) found eligible over all candidates while
+another of them remains, so avoiding never makes a strained, failing or delayed device eligible - and takes it again only when
 none remains (`core.choose(avoid=...)`; the log line ends with `avoided=<device>`).
 A work VM whose start failed is
 requested again on the session's own device, a child session whose start failed gets no attempt elsewhere, a session
@@ -1709,7 +1723,7 @@ in the order of the decision (the first one is the chosen device); `not_eligible
 with the first point it failed on - `offline`, `keys`, `subscriptions` (point 2a; for a new main session and a
 rescheduled one only when the first choice opened none, so the choice was made again), `unpaid`, `none` (it never
 reported a score), `stale(<seconds>)`, `full`, `refused`, `strained(<strains joined by +>)`, `failing(<start
-failures>)` - or `-`.
+failures>)`, `delayed(<prompts waiting>)` - or `-`.
 In the same transaction the hub decides the model access of the session it places, and of every child session it
 creates (ADR-818 §1, §8; `agent_hub.models.access`): the access order in `hub.session_access`, the decision with every
 candidate in `hub.access_decision` and, on the same logger, the log line `access.chosen session= device= trigger=
