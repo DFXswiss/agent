@@ -56,7 +56,7 @@ It does not hold your pull request, and neither does a row you cannot renew for 
 
 An ignored row holds nothing back until its time, and no review counts it as a finding.
 Whoever repairs the failure clears the row in the same pull request (`--unignore "<name>"`).
-Ignoring a failure your own change causes is a merge blocker.
+Ignoring a failure your own change causes is a defect that holds the merge.
 
 ## The release `staging` -> `main`
 

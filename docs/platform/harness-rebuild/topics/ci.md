@@ -4,11 +4,22 @@
 
 ## When they run
 
-- No check of a head runs before its Review 1 holds without a merge blocker, so a head without checks is no failure.
-  The platform then starts the light checks: format, lint, types, build and unit tests without services.
-- Set no label to start a check; the label `ci` has no effect where a review is a record.
+- In a core repository no check of a head runs before its Review 1 holds, so a head without checks is no failure.
+  Then the light checks start: format, lint, types, build and unit tests without services.
+<!-- switch: records_decide -->
+  They start on a draft as well, and the label `ci` starts nothing.
+<!-- switch end -->
+<!-- switch: !records_decide -->
+  The Review 1 comment starts them (topic `reviews-by-comment`).
+<!-- switch end -->
 - Heavy suites start only by hand; that one did not run is no defect.
-- The checks of a repository outside the core repositories run on their own triggers.
+<!-- switch: pull_records pull_records_all_repositories !pull_records_outside_hub -->
+- In a repository the organization does not list, the checks run on their own triggers.
+<!-- switch end -->
+<!-- switch: pull_records pull_records_all_repositories pull_records_outside_hub -->
+- In a repository the organization does not list, the hub starts the workflows its `.github/pr-guard.json` names once
+  Review 1 holds; every other check runs on its own trigger.
+<!-- switch end -->
 - A run held for the approval of a fork's pull request waits for the repository; name it as a point for a person.
 
 ## Wait and read

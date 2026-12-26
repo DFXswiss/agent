@@ -6,38 +6,40 @@ Line numbers, paths and functions are those of that commit.
 
 ## Result
 
-- 628 statements: 101 go to the core, 310 to a topic, 77 to the operation catalogue, and 140 are deleted.
+- 628 statements: 101 go to the core, 314 to a topic, 77 to the operation catalogue, and 136 are deleted.
   Every line of the file belongs to one statement.
 - Many statements of one topic became one sentence, so the numbers do not count sentences of the new text.
 - Size per role, with the generated part as proposed below; the target is 200 lines and 24,000 bytes:
 
 | Role | Lines | Bytes |
 |---|---|---|
-| `main` | 150 | 9,312 |
-| `subagent` | 130 | 8,019 |
-| `hosted` | 98 | 6,174 |
-| `orchestrator` | 125 | 7,637 |
-| `analysis` | 104 | 6,125 |
+| `main` | 150 | 9,330 |
+| `subagent` | 130 | 8,023 |
+| `hosted` | 98 | 6,178 |
+| `orchestrator` | 125 | 7,655 |
+| `analysis` | 104 | 6,143 |
 
 - The longest line has 120 characters.
 - Not in these numbers: the personal rules of the task owner (at most 20,000 characters) and the organization's skills.
   Both are the text of people and appended after the platform's part.
-- The numbers come from the renderer of #2944 at `c4f2f1d1` (`harness.selected`), over every built-in profile and every combination of the switches, with the generated part of `plan.md`.
+- The numbers come from the renderer of #2944 at `84c63f29` (`harness.selected`), over every built-in profile and every combination of the switches, with the generated part of `plan.md`.
   The same method gives the numbers of its ratchet for today's text, 1,235 lines and 94,804 bytes for `main`.
-- No pointer of the core or a topic names a topic that the same session cannot read.
+- No pointer of the core or a topic names a topic that the same session cannot read, and no text names a record, a class of finding or a to-do list while its switch is off.
+  Both were checked for every built-in profile, as main session and as subagent, in all 128 combinations of the seven switches.
 
 ## Changes of RULES.md on develop
 
 - Drafts written for: `ef3b0c11`.
-- Followed up to: `3ef67d9f`.
+- Followed up to: `8c2d1fb1`.
 - Commits that change `images/harness/RULES.md` or `src/agent_guest/harness.py` in between: none.
-- Merged in between: #2846, #2918, #2876, #2797, #2929, #2897.
+- Merged in between: #2846, #2918, #2876, #2797, #2929, #2897, #2909, #2928, #2878.
   #2797 adds four lines on runner devices to `CONTRIBUTING.md`, so the line numbers of that file below may lie four lines further down.
+- #2944 (open) started before #2791, which changed one sentence of `task.capture` in `RULES.md` (the limit of 50 open targets); that sentence belongs in `images/harness/operations/task.capture.md`, and nothing of the drafts depends on it.
 - #2944 (open) moves the catalogue to `images/harness/operations/` word for word and changes no other rule.
 
 ## How the drafts use the mechanism of #2944
 
-- The terms of one `for` mark must all hold, and `!term` negates; the drafts nest no mark.
+- The terms of one `for` mark must all hold, and `!term` negates; the drafts nest nothing but switch blocks inside a `for` block.
 - `op:<type>` follows the rights profile alone, and the hub denies `human.question`, `human.approval`, `person.request` and `task.complete` to every subagent (`MAIN_ONLY`, `src/agent_hub/operations/types.py:116`, applied at `register.py:904`).
   The drafts therefore write `main op:human.question` and `main op:task.complete`.
 - `main` holds for the hosted orchestrator, the orchestrator session, the process analysis and a monitor as well.
@@ -57,7 +59,7 @@ Line numbers, paths and functions are those of that commit.
 | `ci` | `op:github.rerun` | checks on GitHub, before and after Review 1 |
 | `cloudflare` | `op:cloudflare.pages_deploy` | deploy and rollback |
 | `conflicts` | `op:github.push` | merge commits, rebase |
-| `finish` | `main op:task.complete` | to-dos, booking the task |
+| `finish` | `main op:task.complete` | booking the task, to-dos |
 | `host-bridge` | `op:host.exec` | the owner's laptop and Chrome |
 | `hosted-orchestrator` | `hosted` | commands and limits of that role |
 | `mac` | `op:mac.request` | a dedicated Mac |
@@ -70,8 +72,8 @@ Line numbers, paths and functions are those of that commit.
 | `process-analysis` | `analysis` | sources and form of the report |
 | `production-data` | `op:dfx.debug` | database and logs |
 | `pull-requests` | `op:github.push` | draft, commits, texts, forks, stacking |
-| `reviews` | none, every session | records, runs, classes of finding |
-| `reviews-by-comment` | none, every session | reviews that stay comments |
+| `reviews` | none, every session | record or comment, runs, classes of finding |
+| `reviews-by-comment` | none, every session | the form of a review that is a comment, the reduced review |
 | `subagents` | `op:subagent.request` | start, instruct, stop |
 | `tests` | `op:test.run` | which tests run and where, the two lists |
 | `vault` | `op:workvm.request` | credentials of the agent vault |
@@ -98,9 +100,10 @@ Each rule stands once: the core and the topics repeat nothing beyond a pointer, 
    Records hold while `records_decide` and `pull_records` are on, and both are on in every environment.
    Case (b) of the rules (1205-1207), "every other repository keeps its comments", is false since `pull_records_all_repositories`: a repository the organization does not list has records as well (check H3f in `src/agent_hub/operations/register.py`).
    A review stays a comment only for a repository listed for the overview, and after `review_record` `not_core`.
-   Those rules are the topic `reviews-by-comment`; no other topic speaks of comments.
+   With one of these switches off, more reviews are comments.
+   Topic `reviews` says in one switch block per state which of the two a review is; the form of a comment is the topic `reviews-by-comment`.
 4. **The label `ci`** (1015-1028) starts a check only where a review is a comment (`docs/a38.md:143,374-375`).
-   Topic `ci` says that it starts nothing for records, and `reviews-by-comment` holds the one sentence for comments.
+   Topic `ci` says that it starts nothing while records decide, and `reviews-by-comment` holds the one sentence for comments.
 5. **"Where the platform checks this" for `head_conflicts_with_base`** (catalogue, `github.create_branch` and `github.create_pull_request`).
    No code of the repository knows this refusal; the word stands in `RULES.md` alone.
    The sentences are deleted, and topic `pull-requests` keeps what a session does itself: read `mergeable`.
@@ -117,9 +120,20 @@ Each rule stands once: the core and the topics repeat nothing beyond a pointer, 
 
 - **Switch blocks.**
   All switches the rules know are on in every environment, except `pull_records_outside_hub`, which is off in every one.
-  The drafts are written for that state, with blocks only in topic `merge`, for `hub_self_merge` and `pull_records_outside_hub`.
-  The off-state of `records_decide`, `pull_records`, `finding_classes` and `task_todos` is not kept.
-  When one of them may still be switched off, the topics `reviews` and `finish` need their old state back first.
+  The drafts are true in both states of all seven all the same, because a switch may be turned off and every switch counts as off after a restart of the runner until the first device state.
+  What holds in one state only stands in a block; everything outside a block, also every `when`, holds in each.
+
+  | Switch | Blocks in | What the off state says |
+  |---|---|---|
+  | `pull_records` | `reviews`, `ci`, `merge` | a review is a comment |
+  | `records_decide` | `reviews`, `ci` | in a core repository the comment counts and a record is given beside it; the Review 1 comment starts the light checks |
+  | `pull_records_all_repositories` | `reviews`, `ci`, `merge` | outside the core repositories a review is a comment |
+  | `pull_records_outside_hub` | `ci`, `merge` | the checks run on their own triggers; Ready and the merge are a person's |
+  | `finding_classes` | `reviews`, `reviews-by-comment` | every defect holds the merge and is fixed in the same pull request; `defects` counts all, with `blocks_merge` |
+  | `task_todos` | `finish`, `reviews` | nothing: no text names a to-do |
+  | `hub_self_merge` | `merge` | only a head in a class merges by itself; the session sets Ready and asks for every other merge |
+
+  Outside the blocks the drafts say "a defect that holds the merge", which is a `merge_blocker` where the classes hold and every defect where they do not.
 - **Topic `tests` is the only source of the testing rule for every core repository.**
   34 links point to `RULES.md#what-a-pull-request-tests-and-measures`; other repositories may link to it too.
   Pull request 3 changes all 34; a link of another repository then opens `RULES.md` without the heading, and the index there names the topic.
@@ -526,7 +540,7 @@ The verdict "topic" or "core" says where the content stands now, usually shorter
 |---|---|---|---|
 | 1015-1018 | No CI before Review 1 (DFXswiss/agent ADR-902, for its GitHub workflows … | topic `ci` |  |
 | 1019-1020 | Then only the light checks (format, lint, types, build, unit tests … | topic `ci` |  |
-| 1021 | On a draft, a person sets the label `ci` first, then … | deleted | superseded by records: the label starts nothing where they decide; comments: topic `reviews-by-comment` |
+| 1021 | On a draft, a person sets the label `ci` first, then … | deleted | topic `reviews-by-comment` says it in short: the platform sets the label with its Review 1 comment |
 | 1022 | If the label comes after the comment, GitHub starts nothing by … | deleted | superseded, as above; `docs/a38.md` holds it for comments |
 | 1023 | The Review 1 comment is never posted again for this: the … | deleted | enforced: hub check H3b in `register.py`, `src/agent_hub/operations/reviews.py` (`review_duplicate`) |
 | 1024-1025 | The CI controller polls, so for the checks of `.agent/ci.json` either … | deleted | superseded, as above |
@@ -564,7 +578,7 @@ The verdict "topic" or "core" says where the content stands now, usually shorter
 | 1093-1094 | `automerge_class` (`bugfix`, `feature_off` or `tests`) is given only when the pull … | topic `reviews` |  |
 | 1095-1096 | The text of the review stays in `summary`, sealed; the platform … | operation `review.verdict` |  |
 | 1096-1101 | A refused record stores nothing, and the refusal (`params_invalid`, `review_record=<reason>`) names … | topic `reviews` | the list of codes goes: `REFUSED` texts in `src/agent_runner/operations/review_record.py:150-185` say each fix |
-| 1102-1106 | - Where the platform keeps no row of the pull request … | deleted | off-state that no environment has; the block goes with its switch pair |
+| 1102-1106 | - Where the platform keeps no row of the pull request … | topic `reviews` | in the block `pull_records !records_decide` |
 | 1107-1113 | - Where the platform keeps no row of the pull request … | topic `reviews` |  |
 | 1113-1116 | A pull request of a repository its organization does not list … | topic `reviews` |  |
 | 1117 | Give each review as `review.verdict` with `record` at exactly the head … | topic `reviews` |  |
@@ -585,7 +599,7 @@ The verdict "topic" or "core" says where the content stands now, usually shorter
 | 1165-1172 | A person marks it ready only where Ready is refused with … | deleted | discoverable: the refusal names it |
 | 1172-1176 | A repository its organization lists for the overview only keeps its … | topic `reviews-by-comment` |  |
 | 1176-1178 | Members of the organization read the records on the page of … | deleted | changes nothing a session does; `docs/platform/pull-request-records.md` |
-| 1179-1183 | - Until records decide, the review comment stays the review that … | deleted | off-state that no environment has |
+| 1179-1183 | - Until records decide, the review comment stays the review that … | topic `reviews` | in the block `pull_records !records_decide` |
 
 ### Where records decide
 
@@ -598,7 +612,7 @@ The verdict "topic" or "core" says where the content stands now, usually shorter
 | 1198-1200 | A merge blocker is a finding of the class `merge_blocker`: it … | topic `reviews` |  |
 | 1200-1201 | Case (a), a pull request of a listed, coordinated core repository: … | topic `reviews` |  |
 | 1202-1205 | Wherever these rules name the Review 1 or Review 2 comment … | deleted | superseded: the topics speak of records at once |
-| 1205-1208 | Case (b), a pull request of every other repository: it keeps … | deleted | contradictory: with `pull_records_all_repositories` on, an unlisted repository has records too (`src/agent_hub/operations/register.py` H3f); only overview-listed ones and `not_core` keep comments |
+| 1205-1208 | Case (b), a pull request of every other repository: it keeps … | topic `reviews` | in the block `!pull_records_all_repositories`; false with that switch on, where an unlisted repository has records too (`src/agent_hub/operations/register.py` H3f) |
 | 1208-1210 | Case (c), a review whose verdict the platform answers with `review_record` … | topic `reviews-by-comment` |  |
 | 1210-1214 | A verdict the platform answers with `review_record` `not_kept` in case (a) … | topic `reviews` |  |
 | 1214-1216 | A record counts only for exactly its head: in case (a) … | topic `reviews` |  |
@@ -620,7 +634,7 @@ The verdict "topic" or "core" says where the content stands now, usually shorter
 | 1245-1247 | A missing test is a to-do, never a merge blocker of … | topic `reviews` |  |
 | 1247-1249 | A defect from before the pull request that it neither touches … | topic `reviews` |  |
 | 1249-1251 | Merge and Ready need Review 1 and Review 2 at the … | topic `reviews` |  |
-| 1251-1253 | Where these rules name a defect of a review, they mean … | topic `reviews` | the topics say "merge blocker" at once |
+| 1251-1253 | Where these rules name a defect of a review, they mean … | topic `reviews` | outside a block: "a defect that holds the merge" |
 | 1253-1254 | Review 1 runs until it finds no merge blocker; the limit … | topic `reviews` |  |
 | 1254-1258 | Where a review is still a comment, `defects` of that comment … | topic `reviews-by-comment` |  |
 | 1258-1261 | Into `develop` of DFXswiss/agent the hub's Ready needs Review 1 alone … | deleted | repository-specific: `CONTRIBUTING.md:345,370,405` say it |
@@ -840,7 +854,7 @@ The verdict "topic" or "core" says where the content stands now, usually shorter
 | 1628 | Into `develop` of DFXswiss/agent the hub takes a draft out of … | deleted | repository-specific: goes to `CONTRIBUTING.md`, see "Rules that need a new home" |
 | 1629-1630 | When such a pull request must stay open, ask a person … | topic `merge` |  |
 | 1631-1632 | A bug fix or a switched feature declares its class in … | topic `merge` | the exact lines: `CONTRIBUTING.md:407-425` |
-| 1633-1635 | The platform judges no kind of change: Review 1 and Review … | deleted | off-state `!records_decide` that no environment has |
+| 1633-1635 | The platform judges no kind of change: Review 1 and Review … | topic `reviews-by-comment` | true wherever a review is a comment, so outside a block |
 | 1636 | The platform judges no kind of change: Review 1 and Review … | topic `reviews` |  |
 | 1637-1639 | A pull request that keeps its review comments confirms the class … | topic `reviews-by-comment` |  |
 | 1640 | A pull request in no class, or whose declared class does … | topic `merge` | in the block `!hub_self_merge`, shortened |

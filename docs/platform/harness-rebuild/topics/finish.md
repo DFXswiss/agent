@@ -1,6 +1,12 @@
-<!-- when: before you book the task as done, or when it has open to-dos -->
+<!-- when: before you book the task as done, or when you leave a part of it for later -->
 <!-- for: main op:task.complete -->
-# To-dos and the end of a task
+# The end of a task
+
+- `task.complete` with the result in one sentence, then your answer; the platform closes the task after the turn.
+- Do not book while a pull request is open or you wait for the answer of a person.
+- A task whose pull requests are all merged or closed is booked by the platform itself.
+<!-- switch: task_todos -->
+- An open to-do holds back both your booking and the platform's.
 
 ## To-dos
 
@@ -13,10 +19,5 @@ The list of the task (`task.todo_list`) says what is left; a task with an open t
   Name it: `Open for a person: drop the to-do <todo_id> | only a person drops a to-do | agent-platform todo drop
   --task <task_id> --todo <todo_id>`, as one line.
 - An open to-do holds no merge and no release.
-
-## Book the task
-
-- `task.complete` with the result in one sentence, then your answer; the platform closes the task after the turn.
-- Do not book while something is open: a to-do, a pull request, or an answer of a person you wait for.
-- A task whose pull requests are all merged or closed is booked by the platform itself.
+<!-- switch end -->
 <!-- for end -->
