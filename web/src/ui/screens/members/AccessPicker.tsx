@@ -1,7 +1,7 @@
 // The access a new member gets to each further workgroup (the invitation by link and "Add existing account"): one
 // select of the access per workgroup in the shared `Picker`, so an organization with many workgroups is searched and
 // the chosen ones stay named with their access.
-import { type Access } from '../../../core/org/members';
+import type { Access } from '../../../core/org/members';
 import type { Directory } from '../../../core/tasks/directory';
 import { useI18n } from '../../i18n';
 import { Picker } from '../../lists/Picker';
