@@ -3335,7 +3335,7 @@ class WorkVms:
         by: str | None = None,
         keep_for: LocalSession | None = None,
         holders: set[str] | None = None,
-        only_saved: bool = False,
+        saved_for: Mapping[str, str | None] | None = None,
     ) -> bool:
         """Tear the VM down (temporary VMs, ADR-059 decision 8): record its runs, keep their logs, delete it, record
         its runtime. Shielded: a cancelled caller never leaves a VM half torn down. True when this call deleted it (a
@@ -3346,8 +3346,10 @@ class WorkVms:
         stays as it was. A job still running ends with the VM and keeps why (`lost_jobs`; `by`: the releasing
         session). `keep_for` (a release, `release`): what holds the VM for another session (`_held_by`) is looked at
         under the VM's lock before the VM is marked, and the calls again after; whatever holds it goes into `holders`,
-        the VM stays as it was and the answer is False. With `only_saved` (`give_back_pass`) only a VM that is still
-        stopped with nothing unsaved and without a call goes, looked at under the VM's lock; else False."""
+        the VM stays as it was and the answer is False. With `saved_for` (`give_back_pass`: the suspended
+        sessions, `records.suspended_users`, whose checkpoints hold what is in it) only a VM goes that is still stopped
+        since the same stop with nothing unsaved and without a call, while exactly these sessions could still use it and
+        are suspended - looked at under the VM's lock, in one step with the mark (`_mark_deleting`); else False."""
         work = self._delete(
             vm,
             reason=reason,
@@ -3355,7 +3357,7 @@ class WorkVms:
             by=by,
             keep_for=keep_for,
             holders=holders,
-            only_saved=only_saved,
+            saved_for=saved_for,
         )
         return await asyncio.shield(asyncio.create_task(work, name=f"{TEARDOWN}{vm.id}"))
 
@@ -3368,12 +3370,14 @@ class WorkVms:
         by: str | None = None,
         keep_for: LocalSession | None = None,
         holders: set[str] | None = None,
-        only_saved: bool = False,
+        saved_for: Mapping[str, str | None] | None = None,
     ) -> bool:
         found: set[str] = set() if holders is None else holders
         async with self._lock(vm.id):
             current = await records.get(self.deps.db, vm.id)
-            if current is None or current.state == "deleted" or (only_saved and not self._saved(current)):
+            if current is None or current.state == "deleted":
+                return False
+            if saved_for is not None and (current.stopped_at != vm.stopped_at or not self._saved(current)):
                 return False
             if keep_for is not None and (held := await self._held_by(current, keep_for)):
                 found.update(held)
@@ -3386,8 +3390,8 @@ class WorkVms:
             # that begins now finds the VM not running and starts nothing in it (`ensure_running`). The mark and the
             # look at the slot are one step under the slot lock (store work only): a stopped VM whose slot another VM
             # holds is not marked (`_mark_deleting`, `_delete_parked`)
-            marked = await self._mark_deleting(current, reason)
-            if not marked:  # None: it started meanwhile and stays
+            marked = await self._mark_deleting(current, reason, saved_for)
+            if not marked:  # None: it started or its session came back meanwhile, and it stays
                 return marked is False and await self._delete_parked(current, reason=reason, by=by)
             if (unless_busy or keep_for is not None) and self.calls[vm.id]:
                 # a call began while the state changed: it saw the VM as it was, so the VM stays
@@ -3439,18 +3443,25 @@ class WorkVms:
         current = await records.get(self.deps.db, workvm_id)
         return current is not None and current.state not in ("deleting", "deleted")
 
-    async def _mark_deleting(self, vm: WorkVm, reason: str) -> bool | None:
+    async def _mark_deleting(
+        self, vm: WorkVm, reason: str, saved_for: Mapping[str, str | None] | None = None
+    ) -> bool | None:
         """Mark the VM `deleting` (True) - one step with the look at its slot under the slot lock, store work only, so
         no start takes the slot of a stopped VM between the look and the mark. A stopped VM whose slot another VM holds
         now is not marked: `deleting` holds the slot (unique index `workvm_slot_held`), so the mark failed with a
         unique violation and every release, replacement or sweep of such a VM ended in an error, the VM kept for good
         (2026-12-16). It is remembered in `parked_deleting` instead - its resume waits meanwhile (`_resume_queued`) -
-        and False returned. None: the stopped VM started meanwhile."""
+        and False returned. None: the stopped VM started meanwhile, or - with `saved_for` - a session that may use it
+        came back (it may be idle, waiting for a test run or a review, without a call)."""
         async with self.slot_lock:
             if vm.state == "stopped":
                 current = await records.get(self.deps.db, vm.id)
                 if current is None or current.state != "stopped":
                     return None
+                if saved_for is not None:
+                    users = await records.suspended_users(self.deps.db, vm.task_id, session_id=vm.session_id)
+                    if users != saved_for or not self._saved(current):
+                        return None
                 if vm.slot in await records.vm_slots(self.deps.db):
                     self.parked_deleting.add(vm.id)
                     return False
@@ -3915,11 +3926,37 @@ class WorkVms:
             if result.returncode != 0 or result.truncated:
                 return unsaved.UNREADABLE
             pack = await bulkio.run(sync.read_pack, packed)
-        saved: dict[str, str] = {}
-        if (baseline := self.baselines.get(vm.id)) is not None:
-            mirrored = await records.mirror(self.deps.db, vm.id, baseline.pushed_by, ".")
-            saved = {**(mirrored or {}), **baseline.brought}
-        return unsaved.in_workspace(pack, saved)
+        return await self._look_at_workspace(vm, pack)
+
+    async def _look_at_workspace(self, vm: WorkVm, pack: sync.Packed) -> str | None:
+        saved = await self._held_files(vm)
+        if saved is None:
+            return unsaved.UNKNOWN
+        if (cause := unsaved.in_workspace(pack, saved)) is not None:
+            return cause
+        left = unsaved.left_to_compare(pack, saved)
+        if left is None:
+            return unsaved.LEFT_OUT
+        if left:
+            shell = self.deps.shell_for(vm)
+            listing = await shell(
+                unsaved.left_argv(left), stdin=None, timeout=unsaved.PACK_TIMEOUT, limit=unsaved.LEFT_LIMIT
+            )
+            if listing.returncode != 0 or listing.truncated:
+                return unsaved.UNREADABLE
+            if not unsaved.left_as_mirrored(listing.stdout, saved):
+                return unsaved.LEFT_OUT
+        return None
+
+    async def _held_files(self, vm: WorkVm) -> dict[str, str] | None:
+        """The files the workspaces hold of the VM's `/workspace` (`unsaved.Baseline`): none for a VM no session ever
+        mirrored into. None when it is not known - only a part was mirrored last, or the runner restarted since:
+        a file deleted in the VM would go unseen."""
+        baseline = self.baselines.get(vm.id)
+        if baseline is None:
+            return None if await records.mirrored(self.deps.db, vm.id) else {}
+        manifest = await records.mirror(self.deps.db, vm.id, baseline.pushed_by, ".")
+        return None if manifest is None else baseline.saved(manifest)
 
     def _saved(self, vm: WorkVm) -> bool:
         """The VM is stopped with nothing unsaved (`nothing_unsaved`), and no call or start of it is in flight."""
@@ -4278,7 +4315,7 @@ class WorkVms:
             return
         if not await self.deps.checkpointed(list(users), None if baseline is None else baseline.at):
             return
-        if await self.delete(vm, reason="session_paused", only_saved=True):
+        if await self.delete(vm, reason="session_paused", saved_for=users):
             changed.append(vm.id)
 
     async def _running_again(self, vm: WorkVm) -> list[dict[str, Any]] | None:
@@ -6148,8 +6185,10 @@ class WorkVms:
             outcome = await bulkio.run(sync.merge_from_vm, workspace, packed, prefixed, merged)
             await _import(env, session, root, merged)
             if baseline is not None:
-                held = unsaved.values(await bulkio.run(sync.read_pack, packed), root)
-                baseline.bring(session.id, session.vm_id, held, self.deps.now())
+                pack = await bulkio.run(sync.read_pack, packed)
+                gone = [f"{root}/{name}" for name in unsaved.deletions(pack, prefixed)]
+                held = unsaved.values(pack, root)
+                baseline.bring(session.id, session.vm_id, held, self.deps.now(), gone=gone)
         return {
             "direction": direction,
             "path": root,
