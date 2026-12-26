@@ -118,6 +118,46 @@ describe('the overview', () => {
     expect(within(card).getByRole('link', { name: /12/ })).toHaveAttribute('href', `${PATH}/ignored?org=${t.org}`);
   });
 
+  it('writes the date an ignored entry expires beside the time left, in German and English', async () => {
+    const ignored = [entry({ state: 'ignored', ignored_until: '2027-01-10T12:00:00.000Z', result: 'fail' })];
+    for (const [locale, date, left] of [
+      ['de', '10.1.2027', 'in 2 Wochen'],
+      ['en', '1/10/2027', 'in 2 wk.'],
+    ] as const) {
+      const t = await world(page({ now: '2026-12-26T12:00:00.000Z', ignored }));
+      t.client.on(rows(t), () => entries({ now: '2026-12-26T12:00:00.000Z', entries: ignored }));
+      for (const path of [PATH, `${PATH}/ignored`]) {
+        mount(t, SCREEN, path, locale);
+        const expiry = await screen.findByTestId('github-owner.expiry');
+        expect(within(expiry).getByText(date), path).toHaveAttribute('datetime', ignored[0]!.ignored_until);
+        expect(within(expiry).getByText(left), path).toBeInTheDocument();
+        cleanup();
+      }
+    }
+  });
+
+  it('links the ignored entries of a card to exactly the rows of its repository and its list', async () => {
+    const both = {
+      'test-results': file({ counts: counts({ total: 40, ignored: 37, fresh: 3 }) }),
+      'response-times': file({ counts: counts({ total: 20, ignored: 20 }) }),
+    };
+    const lists = { develop: both, staging: both };
+    const t = await world(page({ repos: [repo({ lists }), repo({ repo: 'invented/two', lists })] }));
+    mount(t, SCREEN, PATH);
+    const cards = await screen.findAllByTestId('github-owner.repo');
+    for (const [at, name] of ['one', 'two'].entries()) {
+      for (const [number, list] of [
+        [37, 'tests'],
+        [20, 'endpoints'],
+      ] as const) {
+        expect(within(cards[at]!).getByRole('link', { name: `${number} ignored` })).toHaveAttribute(
+          'href',
+          `${PATH}/${list}?state=ignored&repo=${name}&org=${t.org}`,
+        );
+      }
+    }
+  });
+
   it('shows the branches in the order of the release flow, then the others by name', async () => {
     const branches = ['main', 'zeta', 'staging', 'alpha', 'develop'].map((name) => ({ name, ci: 'success' }));
     mount(await world(page({ repos: [repo({ branches })] })), SCREEN, PATH);

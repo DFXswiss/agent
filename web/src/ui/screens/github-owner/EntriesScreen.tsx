@@ -29,7 +29,7 @@ import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { NoOwner, useAnyChange, useOrgs } from './OwnerScreen';
-import { bareName, ownerPath, TargetLabel, useCount, useResult, wordOf } from './parts';
+import { bareName, Expiry, ownerPath, TargetLabel, useCount, useResult, wordOf } from './parts';
 
 type Item = Entry & { readonly org: string; readonly now: number };
 type Status =
@@ -53,10 +53,10 @@ const STATE_TONE: Readonly<Record<Entry['state'], Tone>> = {
 function EntryLine({ item }: RowProps<Item>) {
   const { t } = useI18n();
   const result = useResult()(item);
-  const time = (key: string, at: string | null) =>
+  const time = (key: string, at: string | null, expires = false) =>
     at !== null && (
-      <span className="inline-flex items-center gap-1">
-        {t(key)} <TimeLabel at={Date.parse(at)} now={item.now} />
+      <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1">
+        {t(key)} {expires ? <Expiry at={at} now={item.now} /> : <TimeLabel at={Date.parse(at)} now={item.now} />}
       </span>
     );
   return (
@@ -78,7 +78,7 @@ function EntryLine({ item }: RowProps<Item>) {
         {item.invalid && <StateLabel label={t('github-owner.entry.invalid')} tone="bad" />}
         {time(item.list === TESTS ? 'github-owner.entry.at' : 'github-owner.entry.measured', item.at)}
         {item.state === 'ignored'
-          ? time('github-owner.entry.ignored-until', item.ignoredUntil)
+          ? time('github-owner.entry.ignored-until', item.ignoredUntil, true)
           : item.state === 'fresh' && time('github-owner.entry.due-at', item.dueAt)}
         {(item.state === 'ignored' || item.target !== null) && <TargetLabel org={item.org} entry={item} />}
       </div>

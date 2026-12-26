@@ -39,7 +39,6 @@ import { type Figure, Overview } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { StateLabel } from '../../calm/StateLabel';
-import { TimeLabel } from '../../calm/TimeLabel';
 import type { Tone } from '../../calm/tone';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -51,6 +50,7 @@ import { ReleaseLines } from './holds';
 import {
   bareName,
   entriesPath,
+  Expiry,
   FileNote,
   LINK,
   listKey,
@@ -205,8 +205,7 @@ function Ignored({ page, now }: { readonly page: OwnerPage; readonly now: number
       id: 'expires',
       header: t('github-owner.column.expires'),
       kind: 'time',
-      cell: (entry) =>
-        entry.ignoredUntil === null ? null : <TimeLabel at={Date.parse(entry.ignoredUntil)} now={now} />,
+      cell: (entry) => (entry.ignoredUntil === null ? null : <Expiry at={entry.ignoredUntil} now={now} />),
     },
     {
       id: 'target',
@@ -302,6 +301,9 @@ const COUNTED: readonly { readonly name: EntryFilter; readonly tone: Tone }[] = 
   { name: 'fresh', tone: 'good' },
 ];
 
+/** A count is a link and looks like one: its words take the link's colour and underline, its ring keeps the tone. */
+const COUNT = '[&>span]:text-blue-800 [&:hover>span>span:last-child]:underline';
+
 /** A list of a repository on `develop`: every count that is not zero, each a link to its rows, and its state. */
 function ListFacts(props: { page: OwnerPage; repo: OwnerRepo; list: ListName; file: ListFile; now: number }) {
   const { page, repo, list, file, now } = props;
@@ -319,7 +321,7 @@ function ListFacts(props: { page: OwnerPage; repo: OwnerRepo; list: ListName; fi
         COUNTED.filter(({ name }) => counts[name] > 0).map(({ name, tone }) => (
           <Link
             key={name}
-            className={`${LINK} ${TOUCH}`}
+            className={`${LINK} ${TOUCH} ${COUNT}`}
             to={entriesPath(page.owner, { page: list, org: page.org, repo: repo.repo, state: name })}
             data-testid="github-owner.count"
             data-state={name}

@@ -1,7 +1,9 @@
 // Shared parts of the overview page of a GitHub owner and its lists (ADR-2895): the addresses, the counts that link to
-// the rows they count, the age of a repository's facts, the state of a list in words and who repairs an entry.
+// the rows they count, the age of a repository's facts, the state of a list in words, when an ignored entry
+// counts again and who repairs it.
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { shortDate } from '../../../core/calm/time';
 import {
   type Entry,
   type EntryFilter,
@@ -11,7 +13,7 @@ import {
   type ReadFacts,
   TESTS,
 } from '../../../core/github/owner';
-import { formatNumber } from '../../../core/i18n';
+import { formatNumber, localTimeZone } from '../../../core/i18n';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
 import type { Tone } from '../../calm/tone';
@@ -118,6 +120,20 @@ export function FileNote({ file, now }: { readonly file: ListFile; readonly now:
           {t('github-owner.file.at')} <TimeLabel at={Date.parse(file.writtenAt)} now={now} />
         </span>
       )}
+    </span>
+  );
+}
+
+/** When an ignored entry counts again: the date itself, and beside it the time left. */
+export function Expiry({ at, now }: { readonly at: string; readonly now: number }) {
+  const { locale } = useI18n();
+  const time = Date.parse(at);
+  return (
+    <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2" data-testid="github-owner.expiry">
+      <time dateTime={at} className="whitespace-nowrap font-mono text-xs tabular-nums text-gray-900">
+        {shortDate(time, { locale, timeZone: localTimeZone() })}
+      </time>
+      <TimeLabel at={time} now={now} />
     </span>
   );
 }

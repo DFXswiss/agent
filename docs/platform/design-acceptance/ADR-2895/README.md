@@ -23,8 +23,9 @@ No raw translation key stood on any of them.
 **The pictures and what each shows.**
 
 - `01-overview` - the seven figures, each tile a link, and below them the line that names what is not up to date; on the phone the third tile takes its row alone, so no spot is empty.
-  Then the ten ignored entries that expire first, with the pull request that repairs an entry or the mark "Niemand zugeordnet", and "Alle 60 anzeigen".
+  Then the ten ignored entries that expire first, each with the date it expires and the time left beside it ("9.1.2027 in 2 Wochen"), with the pull request or task that repairs an entry or the mark "Niemand zugeordnet", and "Alle 60 anzeigen".
   Then one card per repository, two side by side on the desktop and one under the other on the phone: `agent` with two open releases, `app` with a red branch, a release in conflict and a list not read yet, `wallet-api` with an endpoint over 100 ms, `front-api` with facts older than ten minutes, and `packages` without lists.
+  The branches stand in the order develop, staging, main, and every count of a list, such as "39 ignoriert", is a link to its rows of this repository and this list.
 
 | Picture | Light | Dark |
 | --- | --- | --- |
