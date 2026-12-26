@@ -68,8 +68,15 @@ the process itself is the end of `stdout` instead, so a cut frame of a screencas
 its protocol. The screencast is started again by the next hint of its watcher. The relay of a job is not: its
 forwarding ends as when the relay's channel to the VM breaks on one device (`sshagent`: `stopped`, every key dropped),
 the job runs on, its open agent connections are closed and later ones find no agent. A request the source answered is
-never answered again. The target runs each call ID of a process once for the life of the placement, so a stream of
-the past handed on again by the hub starts no relay.
+never answered again. The target runs each call ID of a process once as long as it serves the placement, so a stream
+of the past handed on again by the hub meanwhile starts no relay; the IDs are in the memory of its runner only.
+
+*The age of a stream.* The hub ends a stream a day after its pairing, whatever runs on it, and a relay cut so is not
+started again. A process that starts on a stream older than `RENEW_SECONDS` therefore opens a new one first: open calls
+are repeated there under their IDs, and a screencast ends and is started again by its watcher's next hint. Only a relay
+that runs on the old stream keeps it, because the renewal would cut that one. So a relay has at least the 8 hours of a
+key's release (ADR-101) before the hub ends its stream, except one that starts while an older relay holds a stream past
+`RENEW_SECONDS`: it has what is left of the day. A relay that runs longer, its release set again meanwhile, is cut too.
 
 *The SSH agent (ADR-904 decision 9, ADR-101).* Only messages of the agent protocol pass, sealed; the private key stays
 in the memory of the source, which answers them (`vaultuse.ssh.Agent`). A target can answer or send only under a call ID
@@ -141,6 +148,10 @@ START_SECONDS = 30.0
 """How long `RemoteShell.spawn` waits for the stream and the process's `call.started`."""
 END_SECONDS = 5.0
 """How long a killed process of the source waits for its `call.close` before it counts as ended here."""
+RENEW_SECONDS = 16 * 3600.0
+"""The age from which a stream takes no new process unless a relay runs on it (module docstring, "The age of a stream"):
+the hub ends it after 24 hours (`agent_hub.runplace.stream.CALLS_SECONDS`), so 8 hours are left, the longest release of
+a key."""
 KILLED = -9
 """The return code of a process the source killed, as asyncio names SIGKILL."""
 LOST = 255
@@ -163,6 +174,7 @@ JOB_ID = jobs.JOB_ID_RE
 _DIGITS = re.compile(r"(0|[1-9][0-9]{0,15})")
 _OFFSET = re.compile(r"(-1|0|[1-9][0-9]{0,15})")
 _WAIT = re.compile(r"[0-9]{1,6}(\.[0-9]{1,6})?")
+_REASON = re.compile(r"[A-Za-z0-9_]{1,64}")
 _PREFIX = ("sudo", "-n")
 
 
@@ -177,11 +189,18 @@ class CallFailed(RuntimeError):
 
 class SpawnFailed(OSError):
     """A long-lived process of a placed work VM did not start; its text is a code or the name of an error's type, never
-    content. An `OSError` like a local start that fails, so its callers handle both alike."""
+    content (`_reason`), so it may be logged. An `OSError` like a local start that fails, so its callers handle both
+    alike."""
 
 
 FAILED = "call_failed"
 """The error of a `call refused` record whose call raised on the target (`CallFailed`)."""
+
+
+def _reason(header: dict[str, Any]) -> str:
+    """Why the target refused a process: one word of its `x` record. Anything else it wrote there is not passed on."""
+    found = header.get("detail") or header.get("error")
+    return found if isinstance(found, str) and _REASON.fullmatch(found) else FAILED
 
 
 def _root(value: str) -> bool:
@@ -515,10 +534,9 @@ class RemoteProcess:
         self._next += 1
         first = number == 0
         if first and kind == STARTED:
-            if not self.started.done():
-                self.started.set_result(None)
+            self.started.set_result(None)  # the first record, and an ended process takes none: nobody set it before
         elif first and kind == REFUSED:
-            self._finish(LOST, SpawnFailed(str(header.get("detail") or header.get("error"))))
+            self._finish(LOST, SpawnFailed(_reason(header)))
         elif not first and kind == OUT:
             self._output(header, body)
         elif not first and kind == GRANT:
@@ -554,8 +572,8 @@ class RemoteProcess:
         self._finish(LOST)
 
     def _finish(self, code: int, error: SpawnFailed | None = None) -> None:
-        if self.returncode is not None:
-            return
+        """The process ended, once: this ends the timer of its kill and takes it out of the shell's processes, and only
+        the timer, a record handed to one of those (`take`) and the end of their stream (`lost`) come here."""
         self.returncode = code
         if self._timer is not None:
             self._timer.cancel()
@@ -615,12 +633,21 @@ class RemoteShell:
     long-lived process of `spawn` runs on it."""
 
     def __init__(
-        self, opener: Opener, seal: RecordSeal, *, refused: int = 125, idle: float | None = IDLE_SECONDS
+        self,
+        opener: Opener,
+        seal: RecordSeal,
+        *,
+        refused: int = 125,
+        idle: float | None = IDLE_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.opener = opener
         self.seal = seal
         self.refused = refused
         self.idle = idle
+        self.clock = clock
+        self._opened_at = 0.0
+        """When the current stream was asked for (`clock`), so never later than the hub counts from (`_renew`)."""
         self._idle: asyncio.TimerHandle | None = None
         self._link: Link | None = None
         self._manager: contextlib.AbstractAsyncContextManager[Link] | None = None
@@ -715,11 +742,22 @@ class RemoteShell:
             self._arm()
 
     async def _stream(self) -> Link:
-        """The open stream for a new process, opened at most `ATTEMPTS` times; `SpawnFailed` when it cannot be."""
+        """The open stream for a new process, a new one in place of an old one (`_renew`), opened at most `ATTEMPTS`
+        times; `SpawnFailed` when it cannot be."""
+        await self._renew()
         for _attempt in range(ATTEMPTS):
             with contextlib.suppress(LinkBroken):
                 return await self._connected()
         raise SpawnFailed("stream")
+
+    async def _renew(self) -> None:
+        """End a stream older than `RENEW_SECONDS` before a process starts on it, unless a relay runs there (module
+        docstring, "The age of a stream")."""
+        link = self._link
+        if link is None or self.clock() - self._opened_at < RENEW_SECONDS:
+            return
+        if not any(process.header["kind"] == "agent" for process in self._processes.values()):
+            await self._drop(link)
 
     def _ended(self, process: RemoteProcess) -> None:
         """The process ended: its place in the stream goes, and the stream may close when nothing else runs."""
@@ -748,12 +786,12 @@ class RemoteShell:
         async with self._lock:
             if self._link is not None:
                 return self._link
-            manager = self.opener()
+            manager, asked = self.opener(), self.clock()
             try:
                 link = await manager.__aenter__()
             except Exception as error:
                 raise LinkBroken(type(error).__name__) from None
-            self._manager, self._link = manager, link
+            self._manager, self._link, self._opened_at = manager, link, asked
             self._finished = set()
             self._reader = asyncio.ensure_future(self._read(link))
             return link
@@ -970,9 +1008,11 @@ class _Served:
         self._roomy = asyncio.Event()
         self._stopped = asyncio.Event()
         self._killed = False
+        self._over = False
 
     def take(self, kind: bytes, header: dict[str, Any], body: bytes, number: int) -> bool:
-        """A record of the source; False when it ends the stream (out of its number, form or window)."""
+        """A record of the source; False when it ends the stream (out of its number, form or window). Input that comes
+        after the process ended - the source had not heard it yet - counts like any other and is not kept."""
         if number != self._expected or self._killed:
             return False
         self._expected += 1
@@ -989,7 +1029,8 @@ class _Served:
             self._input.put_nowait(None)
             return True
         self._input_room -= len(body)
-        self._input.put_nowait(body)
+        if not self._over:
+            self._input.put_nowait(body)
         return bool(body) and self._input_room >= 0  # beyond the window: this device holds no more than it granted
 
     def _granted(self, amount: object) -> bool:
@@ -1007,6 +1048,7 @@ class _Served:
         with contextlib.suppress(Exception):
             error = self.server.refusal(self.header)
             if error is not None:
+                self._drop_input()
                 await self._send(REFUSED, error)
                 return
             self.server.served = self.server.clock()
@@ -1016,8 +1058,14 @@ class _Served:
                 code = await self._process()
             finally:
                 self.server.processes -= 1
+                self._drop_input()
             if code is not None:
                 await self._send(CLOSE, {"returncode": code})
+
+    def _drop_input(self) -> None:
+        """No process reads it any more: what waits goes now, not with the stream, and `take` keeps nothing further."""
+        self._over = True
+        self._input = asyncio.Queue()
 
     async def _process(self) -> int | None:
         """Run the process to its end; its return code, None when it did not start (the source has its refusal)."""

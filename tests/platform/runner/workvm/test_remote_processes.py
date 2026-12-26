@@ -257,6 +257,120 @@ def test_a_send_that_fails_loses_the_process(tmp_path: Path) -> None:
     asyncio.run(body())
 
 
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_a_process_that_starts_on_an_old_stream_opens_a_new_one(tmp_path: Path) -> None:
+    """The hub ends a stream a day after its pairing: a relay that starts on one of `RENEW_SECONDS` gets a new one. The
+    screencast there ends (its watcher starts it again), and a call open there is answered over the new stream."""
+
+    async def body() -> None:
+        shell, hub = scene(tmp_path, Program(ECHO))
+        shell.clock = clock = Clock()
+        screencast = await shell.spawn(STREAM)
+        clock.now += remote.RENEW_SECONDS - 1
+        young = await shell.spawn(AGENT)
+        assert await drive(young, b"") == (b"total 0", 3)
+        assert hub.streams == 1
+        clock.now += 1
+        started = await shell(
+            jobs.start_argv(JOBS[0], "/workspace", None),
+            stdin=jobs.start_input("sleep 1", [], None),
+            timeout=30.0,
+            limit=4096,
+        )
+        assert started.returncode == 0
+        waiting = asyncio.ensure_future(
+            shell(jobs.wait_argv(JOBS[0], None, 4096, 10), stdin=None, timeout=40.0, limit=8192)
+        )
+        await asyncio.sleep(0.1)
+        relay = await shell.spawn(AGENT)
+        assert (hub.streams, screencast.returncode) == (2, remote.LOST)
+        view = jobs.parse_wait(await waiting, job_id=JOBS[0], command="sleep 1", limit=4096)
+        assert view.exit_code == 0
+        clock.now += remote.RENEW_SECONDS - 1  # counted from the new stream
+        assert await drive(await shell.spawn(STREAM), b"") == (b"total 0", 3)
+        assert (hub.streams, relay.returncode) == (2, None)
+        await shell.close()
+        await until(lambda: hub.server.processes == 0)
+
+    asyncio.run(body())
+
+
+def test_a_running_relay_keeps_its_old_stream(tmp_path: Path) -> None:
+    """The renewal would cut the relay that runs there: the next one starts beside it, and both end with the stream."""
+
+    async def body() -> None:
+        shell, hub = scene(tmp_path, Program(ECHO))
+        shell.clock = clock = Clock()
+        first = await shell.spawn(AGENT)
+        clock.now += 2 * remote.RENEW_SECONDS
+        second = await shell.spawn(AGENT)
+        assert (hub.streams, first.returncode) == (1, None)
+        link: Any = first.link
+        hub.break_stream(link.ends)
+        assert await asyncio.wait_for(asyncio.gather(first.wait(), second.wait()), 10.0) == [remote.LOST] * 2
+        await shell.close()
+        await until(lambda: hub.server.processes == 0)
+
+    asyncio.run(body())
+
+
+class Stuck:
+    """The stdin of a process that takes nothing: `drain` never returns."""
+
+    def write(self, _data: bytes) -> None:
+        return None
+
+    async def drain(self) -> None:
+        await asyncio.Event().wait()
+
+
+@pytest.mark.parametrize("case", ["ended", "refused", "not-started"])
+def test_the_target_keeps_no_input_of_a_process_that_ended(tmp_path: Path, case: str) -> None:
+    """Input the process did not read goes when it ends, not when its stream does, and what still comes after the end is
+    counted but not kept; the same for a process that was refused or did not start."""
+
+    async def body() -> None:
+        program = Program(DEAF)
+
+        async def spawn(argv: Sequence[str]) -> Any:
+            if case == "not-started":
+                raise FileNotFoundError("limactl")
+            process = await program(argv)
+            process.stdin = Stuck()
+            return process
+
+        server = remote.RemoteServer(SimVm(tmp_path / "vm"), seal(), scratch=tmp_path / "kept", spawn=spawn)
+        sent: list[int] = []
+
+        async def put(_call: str, number: int, _plain: bytes) -> None:
+            sent.append(number)
+
+        argv = ["bash"] if case == "refused" else AGENT
+        served = server._opened({"call": CALL, "kind": "agent", "argv": argv}, put)
+        for number in range(1, 4):
+            assert served.take(remote.DATA, {"more": True}, bytes(remote.PIECE_BYTES), number)
+        assert served._input.qsize() == 3
+        if case == "ended":
+            await until(lambda: served._input.qsize() == 2)
+            program.processes[0].kill()
+        await until(lambda: served._over)
+        assert served._input.empty()
+        assert served.take(remote.DATA, {"more": True}, bytes(remote.PIECE_BYTES), 4)
+        assert served._input.empty()
+        assert not served.take(remote.DATA, {"more": True}, b"x", 5)  # the window counts on
+        await until(lambda: not server._served_tasks)
+        assert sent == ([0, 1, 2] if case == "ended" else [0])  # started, the end of its output, closed; or refused
+
+    asyncio.run(body())
+
+
 # -- what does not start -----------------------------------------------------------------------------------------------
 
 
@@ -487,6 +601,34 @@ def test_the_source_ends_a_stream_that_breaks_the_rules(records: list[Record]) -
             assert await asyncio.wait_for(process.wait(), 10.0) == (0 if closed else remote.LOST)
         await until(lambda: shell._link is None)
         assert opened[0] == 1
+
+    asyncio.run(body())
+
+
+@pytest.mark.parametrize(
+    ("header", "text"),
+    [
+        ({"error": "call_failed", "detail": "FileNotFoundError"}, "FileNotFoundError"),
+        ({"error": "call_expired"}, "call_expired"),
+        ({"error": "call_failed", "detail": "a line\nof the other device"}, "call_failed"),
+        ({"error": "call_failed", "detail": 7}, "call_failed"),
+        ({}, "call_failed"),
+    ],
+    ids=["type", "code", "text", "number", "nothing"],
+)
+def test_a_refusal_names_one_word_only(header: dict[str, Any], text: str) -> None:
+    """The callers log why a process did not start: what another device wrote there passes only as one word."""
+    keys = seal()
+
+    def refused(call: str) -> list[bytes | str]:
+        return [remote.sealed(keys, "target", 0, remote.REFUSED, {"call": call, **header})]
+
+    async def body() -> None:
+        shell = remote.RemoteShell(scripted(refused)[0], keys)
+        with pytest.raises(remote.SpawnFailed) as failed:
+            await shell.spawn(AGENT)
+        assert str(failed.value) == text
+        await shell.close()
 
     asyncio.run(body())
 

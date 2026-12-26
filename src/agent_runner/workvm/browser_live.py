@@ -19,7 +19,8 @@ the hint is ignored). A stream:
 It ends on `409 not_watched`, when its browser session closes or loses its VM (`stop`), when the helper does not start
 or its output ends, when the stream to a VM on another device breaks (`workvm.remote`; the VM stays), when no post
 succeeded for `GIVE_UP_SECONDS`, and at the runner's shutdown (`stop_all`); the process is always ended.
-Log line `runner.browser live browser_id= frames= bytes=`.
+Log lines `runner.browser live browser_id= frames= bytes=` and, before it when the helper did not start,
+`live_start_failed browser_id= code=`.
 """
 
 from __future__ import annotations
@@ -165,7 +166,8 @@ class LiveStreams:
             await self._post(row, {}, totals)
             try:
                 process = await self.link.spawn(vm, stream_argv())
-            except (OSError, WorkVmError):  # it did not start: the next hint of the hub starts the stream again
+            except (OSError, WorkVmError) as error:  # the next hint of the hub starts the stream again
+                self.browsers.log(f"live_start_failed browser_id={row.browser_id} code={_code(error)}")
                 raise _Stop from None
             reader = asyncio.ensure_future(_read(process.stdout, slot))
             await self._pace(row, slot, totals)
@@ -250,6 +252,14 @@ class LiveStreams:
         if self.clock() - totals.last_ok >= self.give_up:
             raise _Stop
         return False
+
+
+def _code(error: OSError | WorkVmError) -> str:
+    """Why the screencast did not start: the code of the work VM or of the VM's device, else the name of the error's
+    type (the text of an `OSError` of this device may name a path)."""
+    if isinstance(error, WorkVmError):
+        return error.code
+    return str(error) if isinstance(error, remote.SpawnFailed) else type(error).__name__
 
 
 async def _read(stdout: asyncio.StreamReader, slot: _Slot) -> None:

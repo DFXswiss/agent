@@ -28,6 +28,7 @@ from agent_runner.workvm.browser import Browsers
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
 from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import WorkVms
+from agent_runner.workvm.remote import SpawnFailed
 from agent_runner.workvm.shell import SlotCommand, VmShell
 
 from .kit import SESSION, WG, World, session
@@ -329,8 +330,17 @@ def test_a_broken_stream_within_a_frame_keeps_the_vm(world: World) -> None:
     assert not any(line.startswith("runner.browser lost") for line in world.logs)
 
 
-@pytest.mark.parametrize("error", [OSError("call_refused"), WorkVmError("workvm_unavailable")])
-def test_a_screencast_that_does_not_start_ends_the_stream(world: World, error: Exception) -> None:
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (FileNotFoundError(2, "No such file", "/a/path"), "FileNotFoundError"),
+        (SpawnFailed("process_limit"), "process_limit"),
+        (WorkVmError("workvm_unavailable"), "workvm_unavailable"),
+    ],
+)
+def test_a_screencast_that_does_not_start_ends_the_stream(world: World, error: Exception, code: str) -> None:
+    """The log names why: a code, or only the type of an error whose text may name a path."""
+
     async def body(browsers: Browsers, live: LiveStreams, hub: Hub, process: FakeProcess) -> Any:
         async def spawn(_vm: Any, _argv: Any) -> Any:
             raise error
@@ -344,6 +354,7 @@ def test_a_screencast_that_does_not_start_ends_the_stream(world: World, error: E
 
     assert live_for(world, body) is not None
     assert any(line.endswith("frames=0 bytes=0") for line in world.logs)
+    assert [line.split(" code=")[1] for line in world.logs if "live_start_failed" in line] == [code]
 
 
 def test_closing_the_browser_ends_its_stream(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -32,6 +32,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_hub.runplace import stream as hub_stream
 from agent_hub.stream.ws import MAX_FRAME_BYTES
+from agent_hub.vault.store import MAX_VM_MINUTES
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.runplace import stream
 from agent_runner.runplace.source import Keys
@@ -284,6 +285,30 @@ def test_a_long_lived_process_runs_over_the_device_sockets(tmp_path: Path, same:
         assert server is not None
         await until(lambda: server.processes == 0)
         assert (len(flood.argvs), len(echo.argvs), hub.hints) == (1, 2, 1)
+        await shell.close()
+
+    asyncio.run(scene())
+
+
+@pytest.mark.parametrize("same", [False, True], ids=["two-devices", "one-device"])
+def test_a_relay_that_starts_late_has_the_longest_release_of_a_key_left(tmp_path: Path, same: bool) -> None:
+    """The hub counts `CALLS_SECONDS` from the pairing: on an old stream a relay starts on a new one, whose place the
+    old one gave back, and has at least the longest release of a key (ADR-101) before the hub ends it."""
+    assert hub_stream.CALLS_SECONDS - remote.RENEW_SECONDS >= MAX_VM_MINUTES * 60
+
+    async def scene() -> None:
+        hub = Hub(same=same)
+        shell = hub.placed(SimVm(tmp_path / "vm"), tmp_path, spawn=Program(ECHO))
+        now = [0.0]
+        shell.clock = lambda: now[0]
+        screencast = await shell.spawn(STREAM)
+        [old] = hub.channels.transfers.values()
+        now[0] = remote.RENEW_SECONDS
+        relay = await asyncio.wait_for(shell.spawn(AGENT), 10.0)
+        [new] = hub.channels.transfers.values()
+        assert new is not old
+        assert (screencast.returncode, hub.hints) == (remote.LOST, 2)
+        assert await asyncio.wait_for(drive(relay, b"late"), 10.0) == (b"latetotal 4", 3)
         await shell.close()
 
     asyncio.run(scene())

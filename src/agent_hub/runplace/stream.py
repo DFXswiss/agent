@@ -86,9 +86,10 @@ STREAM_SECONDS = 3600.0
 """The longest one transfer stays open (a workspace of the largest size at a modest rate; a broken transfer is begun
 again, nothing ran)."""
 CALLS_SECONDS = 24 * 3600.0
-"""The longest one stream of the phase `calls` stays open: it carries the relay of a job's SSH agent as long as the job
-runs, and a relay that is cut is not begun again (`agent_runner.workvm.remote`, "A broken stream"). A day covers the
-longest release of a key (ADR-101, 8 hours) wherever in the stream the job began."""
+"""The longest one stream of the phase `calls` stays open, counted from its pairing, not from the start of what runs on
+it: it carries the relay of a job's SSH agent, and a relay that is cut is not begun again. The source therefore opens a
+new stream for a process that starts late (`agent_runner.workvm.remote`, "The age of a stream", with the case that
+remains)."""
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 _DATA = re.compile(rf"[A-Za-z0-9_-]{{0,{4 * FRAGMENT_BYTES // 3 + 4}}}")
 

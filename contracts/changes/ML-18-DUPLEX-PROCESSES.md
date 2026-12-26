@@ -9,7 +9,8 @@ All changes are additive.
   The hub sees none of it: the records are sealed end to end as before.
 - Each direction of each process has a window of 128 KiB, granted again as the reader takes it, and at most 16 processes of one placement run at once.
 - A stream that breaks ends its processes, and no start and no byte of one is repeated.
-- `STREAM_SECONDS` (one hour) no longer bounds the phase `calls` of `GET /v1/device/ws`: a transfer of that phase ends after `CALLS_SECONDS` (24 hours, `run.closed {reason: expired}`).
+- `STREAM_SECONDS` (one hour) no longer bounds the phase `calls` of `GET /v1/device/ws`: a transfer of that phase ends `CALLS_SECONDS` after its pairing (24 hours, `run.closed {reason: expired}`), whatever runs on it.
+  The source opens a new stream before a process starts on one older than 16 hours, unless another relay of an SSH agent runs there; a relay that starts beside such an older one ends with that stream.
   This replaces the sentence of [ML-18-CALLS-STREAM.md](ML-18-CALLS-STREAM.md) that names `STREAM_SECONDS` as shared by all phases.
   It is a timer of the hub process: no statement, table, route or column changes.
 - No runner uses the records yet: no runner announces `work.placed`, the daemon wires neither end, and the runner version does not rise.

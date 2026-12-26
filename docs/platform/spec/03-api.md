@@ -6468,7 +6468,8 @@ The hub checks an end once, when it opens, against the attempt's recorded device
 One socket holds at most 4 ends; a further end gets `run.closed {reason: busy}`.
 The phase `calls` (ML-18, `agent_hub.workplace.stream`) carries the calls of a work VM the hub placed on another device with the same frames.
 Its `placement` is a work placement, an end is admitted only for the placement's recorded source or target while it runs and its lease lives, and a source's end sends the target the hint `work.call`; the records inside (`call.open`, `call.data`, `call.out`, `call.close`, and for the browser's screencast and the relay of a job's SSH agent also `call.started`, `call.grant` and `call.end`, `agent_runner.workvm.remote`) are sealed between the two devices and the hub sees fragments only.
-A transfer of the phases `workspace` and `result` ends after an hour, one of the phase `calls` after 24 hours, because it carries a job's SSH agent as long as the job runs (`run.closed {reason: expired}`).
+A transfer of the phases `workspace` and `result` ends after an hour, one of the phase `calls` 24 hours after its pairing, whatever runs on it (`run.closed {reason: expired}`).
+So that the relay of a job's SSH agent is not cut early, the source opens a new stream before a long-lived process starts on one older than 16 hours; it cannot while another relay runs on the old one, and a relay that starts then ends with that stream.
 The phase exists only while the switch `work_vm_anywhere` is on: off, a frame naming it closes the socket as an invalid frame (1008), as before the phase existed, without a statement or a hint; switching the switch off thus ends the calls of every running placed VM, whose placement is then ended by the existing cancel path (the VM's release or stop, the session's end, `source_gone`) or its lease.
 A device acts on a record only after the peer device's signature and seal opened it.
 On (re)connect the runner first
