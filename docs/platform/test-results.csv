@@ -71,7 +71,7 @@ hub/ci start,2026-12-26T18:39:00Z,284.644,4,pass,
 
 hub/community and invites,2026-12-26T16:52:48Z,55.358,2,pass,
 
-hub/contexts,2026-12-26T12:40:22Z,110.354,4,pass,
+hub/contexts,2026-12-26T19:25:13Z,219.667,2,pass,
 
 hub/contexts: core reads and reviews,2026-12-26T09:50:14Z,120.968,4,pass,
 
@@ -83,7 +83,7 @@ hub/contexts: merge obligations,2026-12-26T12:40:27Z,379.324,4,fail,2027-01-10T0
 
 hub/contexts: pull request links and people,2026-12-26T11:57:58Z,387.933,2,pass,
 
-hub/contexts: pull request watch,2026-12-26T14:15:01Z,484.485,4,pass,
+hub/contexts: pull request watch,2026-12-26T19:27:53Z,503.040,2,fail,2027-01-10T00:00:00Z
 
 hub/coordinator,2026-12-26T18:17:06Z,691.747,4,fail,2027-01-10T00:00:00Z
 
