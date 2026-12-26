@@ -26,8 +26,8 @@ agent tool's twins of the web client's `web/src/core/deploy/targets.ts`, `deploy
   newest proposal is no release text, for example the post-merge `dfx-deploy-approval-v1`; `other_pull` - the newest
   release text names another pull request, `pull`), and `device` names how many entries were read, when the newest of
   them arrived and whether the read stopped before the newest entries (`cut`, then all three describe older entries).
-  Giving an approval is not here: it is the person's gesture with an approval passkey (ADR-849 section 5, ADR-1528
-  section 3), as is registering one (`release keys`).
+  Giving an approval is not here: it is the person's gesture with their own passkey (ADR-849 section 5, ADR-1528
+  section 3; `release keys` lists the keys).
 """
 
 from __future__ import annotations
@@ -806,7 +806,7 @@ def release_approvals(account: Account, wg: str, pull: int) -> tuple[list[dict[s
 
 def release_request(account: Account, wg: str, pull: int, now: datetime | None = None) -> dict[str, Any]:
     """`release request`: the release target of the workgroup, its newest proposal for `pull` and the hub's state of
-    that request (module docstring). Approving is the person's gesture with an approval key and is not offered."""
+    that request (module docstring). Approving is the person's gesture with their passkey and is not offered."""
     org = _org_of(account, wg)
     candidates = [
         (item, item.reader)
@@ -923,7 +923,7 @@ def register(tree: Tree) -> None:
         "request",
         _release_request,
         "the release request the device proposed for a pull request, checked as the gate checks it, and the hub's"
-        " state of its approvals (approving needs your approval key in the web client)",
+        " state of its approvals (you approve with your passkey in the web client)",
         example="agent-platform release request --wg <wg_id> --pull <n>",
         words="freigabe release antrag produktion approvals status staging main request",
     )

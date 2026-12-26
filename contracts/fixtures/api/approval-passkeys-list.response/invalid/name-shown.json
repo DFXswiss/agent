@@ -7,5 +7,7 @@
       "created_at": "2026-12-16T01:15:00.000Z",
       "name": "security key"
     }
-  ]
+  ],
+  "sign_in_passkeys": [],
+  "sign_in_unusable": 0
 }

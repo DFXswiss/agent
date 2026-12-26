@@ -68,7 +68,7 @@ EXCEPTIONS: Mapping[tuple[str, str], str] = {
         "POST",
         "/v1/workgroups/{wg}/release-approvals",
     ): "gives a release approval of DFXswiss/agent (ADR-1821): a WebAuthn "
-    "get() of the person's approval passkey in the browser; no agent, local or hosted, signs or approves",
+    "get() of the person's own passkey in the browser; no agent, local or hosted, signs or approves",
 }
 
 

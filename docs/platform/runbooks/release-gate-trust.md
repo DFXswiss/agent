@@ -47,6 +47,7 @@ This runbook names the files and how an operator sets and changes them; it chang
 ## Changing it
 
 - Adding or withdrawing a key: edit the gate's `allowed_signers` on the device first, compare each fingerprint outside the platform, then copy the file here as root.
+- A key may be a passkey its person also signs in with (since 2026-12-26, [ADR-849](../adr/849-deploy-approval-by-link-confirmed-with-a-passkey.md) section 5): when the person removes it from their account, remove its line in both places by hand.
 - A withdrawn key no longer counts from the next reload on, also for a release already ordered and not yet merged (`release_unapproved`).
 - A new device key or a new target: replace `device_sig.pub` and `target` together; a release ordered for the old ones is refused `release_untrusted`.
 - The device keeps its own verification at deployment unchanged; this configuration only keeps the hub from ordering a merge the device would never deploy.

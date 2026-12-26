@@ -4,6 +4,7 @@ canary branch."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, cast
 from uuid import UUID
@@ -16,6 +17,7 @@ from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import VERSION, Engine, Writer, grant
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.release.support import (
+    Authenticator,
     approve,
     configure_mailbox,
     enroll,
@@ -51,8 +53,9 @@ class Release:
     session: str = ""
 
     @classmethod
-    def approved(cls, checkpoints: Checkpoints) -> Release:
-        """A release request with one approval of the scene's writer, which orders the merge (`gate.REQUIRED`)."""
+    def approved(cls, checkpoints: Checkpoints, key_of: Callable[..., Authenticator] = enroll) -> Release:
+        """A release request with one approval of the scene's writer, which orders the merge (`gate.REQUIRED`), given
+        with a dedicated approval passkey or with the key `key_of` makes (`sign_in_key`)."""
         scene_release(checkpoints)
         scene = checkpoints.scene
         for item in (scene.device.id, scene.other_device.id):  # a rollout touches the platform's own devices only
@@ -64,7 +67,7 @@ class Release:
         _mailbox, device = configure_mailbox(checkpoints)
         release = release_text(checkpoints.outbox.hub.clock())
         seq, signed = device.propose(release)
-        key = enroll(checkpoints, writer.id)
+        key = key_of(checkpoints, writer.id)
         status, body = approve(checkpoints, writer, device, key, release, seq=seq, proposal_sig=signed)
         assert status == 200, body
         checkpoints.outbox.desk.execute("UPDATE hub.merge_request SET policy_version = %s", VERSION)

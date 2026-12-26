@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from agent_hub.auth.fields import Uuid7
 
 Credential = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,1400}$")]
-"""An approval passkey's credential ID, unpadded base64url (at most 1023 bytes)."""
+"""An approval key's credential ID (`auth.approval_keys`), unpadded base64url (at most 1023 bytes)."""
 Text = Annotated[str, StringConstraints(min_length=1, max_length=1024)]
 Armored = Annotated[str, StringConstraints(min_length=1, max_length=16384)]
 """An armored SSHSIG (`deploy.sshsig.MAX_SIGNATURE_BYTES`)."""

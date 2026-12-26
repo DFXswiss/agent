@@ -1,6 +1,7 @@
 """Helpers of the release gate suites (ADR-1821): a device of a deploy target that proposes release texts (in the
-hub's real mailbox of ADR-849, #1827), software P-256 approval passkeys that answer a WebAuthn `get` as an
-authenticator does and wrap it as an SSHSIG (`deploy.sshsig.wrap_assertion`), the release pull request as the hub's
+hub's real mailbox of ADR-849, #1827), software P-256 passkeys - the one a person signs in with (`sign_in_key`) or a
+dedicated approval passkey (`enroll`) - that answer a WebAuthn `get` as an authenticator does and wrap it as an SSHSIG
+(`deploy.sshsig.wrap_assertion`), the release pull request as the hub's
 reader keeps it, its background facts, and the route."""
 
 from __future__ import annotations
@@ -161,16 +162,19 @@ class Authenticator:
         flags: int = 0x05,
         tail: str = ',"crossOrigin":false}',
         namespace: str = sshsig.NS_PRD,
+        challenge: bytes | None = None,
     ) -> str:
         """The armored SSHSIG of one assertion over `release`; the arguments make a refused one (wrong origin or RP,
-        no UV, crossOrigin, another namespace), built byte by byte as a browser and `wrap_assertion` would."""
+        no UV, crossOrigin, another namespace, the `challenge` of something else such as a sign-in), built byte by byte
+        as a browser and `wrap_assertion` would."""
         self.counter += 1
         found_origin, found_rp = origin or self.origin, rp or self.rp
-        challenge = sshsig.signed_data(release.encode("ascii"), namespace)
+        own = challenge is None
+        challenge = challenge or sshsig.signed_data(release.encode("ascii"), namespace)
         client_data = sshsig.client_data_prefix(challenge, found_origin) + tail.encode("ascii")
         auth_data = hashlib.sha256(found_rp.encode()).digest() + bytes([flags]) + struct.pack(">I", self.counter)
         der = self.key.sign(auth_data + hashlib.sha256(client_data).digest(), ec.ECDSA(hashes.SHA256()))
-        if (flags, tail, namespace) == (0x05, ',"crossOrigin":false}', sshsig.NS_PRD):
+        if own and (flags, tail, namespace) == (0x05, ',"crossOrigin":false}', sshsig.NS_PRD):
             return sshsig.wrap_assertion(
                 message=release.encode("ascii"),
                 point=self.point,
@@ -246,6 +250,35 @@ def enroll(
     if allowlisted:
         allow(found)
     return found
+
+
+def sign_in_key(checkpoints: Checkpoints, user: str, *, allowlisted: bool = True) -> Authenticator:
+    """An active sign-in passkey of `user` (stored as `auth.register` stores one) and no approval passkey: the key a
+    person approves a release with (ADR-1821 section 2). `allowlisted` as for `enroll`."""
+    config = checkpoints.outbox.hub.config.public
+    found = Authenticator(config.rp_id, config.origin)
+    now = checkpoints.outbox.hub.clock()
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.passkey (credential_id, user_id, public_key, sign_count, transports, created_at,"
+        " last_used_at) VALUES (%s, %s, %s, 0, '{internal}', %s, %s)",
+        found.credential,
+        user,
+        found.point,
+        now,
+        now,
+    )
+    if allowlisted:
+        allow(found)
+    return found
+
+
+def remove_sign_in(checkpoints: Checkpoints, key: Authenticator) -> None:
+    """The person removed the sign-in passkey `key` (`auth.passkeys_manage`)."""
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.passkey SET removed_at = %s WHERE credential_id = %s",
+        checkpoints.outbox.hub.clock(),
+        key.credential,
+    )
 
 
 def fingerprint_of(key: Authenticator) -> str:

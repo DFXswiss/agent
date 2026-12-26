@@ -686,16 +686,18 @@ The reference functions are `agent_hub.deploy.mailbox` and `agent_hub.deploy.ssh
   The hub's checks and their order are in 03-api.md §4.21.
 - **Approval signature**
   The body of a `signature` holds an SSHSIG in the namespace `dfx-deploy-prd` over exactly the proposal's text.
-  For an approval passkey (03-api.md §4.1b) it is the WebAuthn assertion wrapped unchanged (`wrap_assertion`), with the hash `sha512`.
+  For an approval key of a person (a dedicated approval passkey or, since 2026-12-26, a sign-in passkey; 03-api.md §4.1b) it is the WebAuthn assertion wrapped unchanged (`wrap_assertion`), with the hash `sha512`.
   Its key blob is `sk-ecdsa-sha2-nistp256@openssh.com` with the 65-byte P-256 point and the RP ID as `application`.
   Its inner signature is of type `webauthn-sk-ecdsa-sha2-nistp256@openssh.com`: `r` and `s` as `mpint`, the flags, the counter, the origin, the `clientDataJSON` as the browser made it and empty extensions.
   The challenge is the SSHSIG signed-data blob `"SSHSIG"‖string(namespace)‖string("")‖string(hash)‖string(hash(text))`.
+  It is longer than the 32 random bytes of every ceremony of the hub, and both sides compare their challenge exactly: with one credential for both, an approval is never a sign-in or a fresh proof, and neither of them is an approval.
+  A compromised hub or web client can still serve a sign-in with such a blob as its challenge; this residual is accepted (ADR-849 section 2, 2026-12-26).
   The wrap and the verification (`verify_webauthn`) refuse flags without UP (`0x01`) or UV (`0x04`) or with AT (`0x40`) or ED (`0x80`).
   They refuse a `clientDataJSON` that does not begin with `{"type":"webauthn.get","challenge":"<b64u of the blob>","origin":"<origin>"` or that carries `"crossOrigin":true`.
   The wrap also refuses `authenticatorData` that is not 37 bytes or names another RP ID hash, and the verification an origin field other than the expected origin.
   The fingerprint of `meta.fingerprint` is `SHA256:` and the standard base64 without padding of the SHA-256 of the key blob inside the signature, as `ssh-keygen -l` prints it.
 - **Allowed-signers line**
-  For an approval passkey the card "Production release" of the web client and `release keys` of the agent tool show `<principal> namespaces="dfx-deploy-prd" sk-ecdsa-sha2-nistp256@openssh.com <base64 key blob>` (`allowed_signers_line`).
+  For an approval key of either kind the card "Production release" of the web client and `release keys` of the agent tool show `<principal> namespaces="dfx-deploy-prd" sk-ecdsa-sha2-nistp256@openssh.com <base64 key blob>` (`allowed_signers_line`).
   The platform never writes an allowed-signers list.
 - **Gate texts**
   The proposal's text is the deploy gate's request text and the status text the gate's status text; the hub's mailbox code parses neither.
@@ -2468,6 +2470,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: Direct messages (ADR-1050, §4.19): message IDs, organization, sender person, author, recipient, reply reference and thread, receive and read times, ciphertext sizes, the sender's clock time (`header.ts`), the IDs of the readers of each message (the keys of `header.keys`), the counts of conversations and unread messages
   - Purpose: membership, reader and signature checks, conversations, unread counts, notifications, audit; the text and the message key are never seen
 - Data: Deploy approvals (ADR-849): per approval passkey its credential ID, the P-256 public key, its user, the sign counter, `created_at` and `retired_at` (`hub.approval_passkey`, no name);
+  for an approval with a sign-in passkey the hub stores nothing more about the passkey than the sign-in already does (`hub.passkey`);
   per deploy target its organization and workgroup, the device's Ed25519 key line, the device's and the reader's X25519 public keys, the people to ask, version, the record's epoch, who created, changed and retired it and when, and the time of its newest audited refusal (`hub.deploy_target`);
   its record stays sealed under the workgroup key (§4.4b);
   per mailbox entry the target, its organization and workgroup, `seq`, `id`, kind, the request ID, a signature's key fingerprint, a proposal's `not_after`, a status's `meta.deployed`, the person who stored a signature, the receive time and the sealed entry (`hub.deploy_entry`, §4.4c);
@@ -2476,7 +2479,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   The one-step release of ADR-1821 is the exception: for its approval the browser gives the hub the release text, the device's proposal signature and the approval signature in the clear (`POST /v1/workgroups/{wg}/release-approvals`, 03-api.md).
   The hub keeps them with the pull request's number and its base and head commits and the tree of GitHub's computed merge (`hub.release_request`, `hub.release_approval`); that text names the repository and the gate target.
   For the canary task of a release request (ADR-1821 section 13) the hub keeps which task it is, who created it, its device, the release commit, the head commit of the canary branch before and after it with its parents and GitHub's state of its signature, the code of a failed read, its state with a reason code and the times (`hub.release_canary`); its instruction stays sealed like every prompt
-  - Purpose: the approval passkeys of a person, the device API, the rate limits and the order of the entries, audit; for the release of ADR-1821 the hub's own check of the approvals before its merge
+  - Purpose: the approval keys of a person, the device API, the rate limits and the order of the entries, audit; for the release of ADR-1821 the hub's own check of the approvals before its merge
 
 Not visible: everything listed as confidential in `00-overview.md` §3, invitation and recovery codes, PRF
 outputs, scope keys, private keys, credential values, the handover secret of an agent pairing and the label of a person's delegated agent, the name of a main agent

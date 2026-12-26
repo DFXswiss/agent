@@ -49,6 +49,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit
+from agent_hub.auth.approval_keys import OF_APPROVAL
 from agent_hub.billing import credit
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
@@ -77,8 +78,8 @@ OWN_KEY = "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = %s AND is
 
 _REQUEST = "SELECT id, state FROM hub.release_request WHERE wg_id = %s AND request_id = %s FOR UPDATE"
 _APPROVED = (
-    "SELECT a.fingerprint FROM hub.release_approval a JOIN hub.approval_passkey p ON p.credential_id = a.credential_id"
-    " AND p.user_id = a.person_id AND p.retired_at IS NULL WHERE a.release_id = %s AND a.person_id = %s"
+    "SELECT a.fingerprint FROM hub.release_approval a WHERE a.release_id = %s AND a.person_id = %s"
+    f" AND EXISTS ({OF_APPROVAL})"
 )
 _OF_REQUEST = (
     "SELECT c.task_id FROM hub.release_canary c JOIN hub.release_request r ON r.id = c.release_id"
@@ -219,7 +220,7 @@ def require(connection: Connection, user: UUID, wg: UUID, request: str) -> UUID:
         raise HubError("conflict", detail={"reason": "request_void"})
     release = cast(UUID, row[0])
     given = connection.execute(_APPROVED, (release, user)).fetchall()
-    if not any(gate.allowlisted(fingerprint) for (fingerprint,) in given):  # with its passkey active: it counts
+    if not any(gate.allowlisted(fingerprint) for (fingerprint,) in given):  # with its key active: it counts
         raise HubError("forbidden", detail={"reason": "release_approval_required"})
     if connection.execute("SELECT 1 FROM hub.release_canary WHERE release_id = %s", (release,)).fetchone() is not None:
         raise HubError("conflict", detail={"reason": "exists"})

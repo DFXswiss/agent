@@ -36,7 +36,7 @@ from tests.platform.hub.merging.support import session_client
 from tests.platform.hub.monitoring.test_release_rollout import issued
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.release.canary_support import BEFORE, COMMIT, MADE, Release, head
-from tests.platform.hub.release.support import NUMBER, path, scene_release
+from tests.platform.hub.release.support import NUMBER, path, scene_release, sign_in_key
 from tests.platform.hub.release.test_release_facts import RenewingTokens, Tokens, reader
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -130,6 +130,18 @@ def test_only_a_person_whose_approval_counts_creates_the_one_canary(checkpoints:
 def test_an_approval_of_a_retired_passkey_creates_no_canary(checkpoints: Checkpoints) -> None:
     release = Release.approved(checkpoints)
     release.desk.execute("UPDATE hub.approval_passkey SET retired_at = %s", release.hub.clock())
+    assert _refused(release) == (403, {"error": "forbidden", "detail": {"reason": "release_approval_required"}})
+
+
+def test_an_approval_with_the_sign_in_passkey_creates_the_canary(checkpoints: Checkpoints) -> None:
+    release = Release.approved(checkpoints, sign_in_key).create()
+    assert release.desk.rows("SELECT count(*) FROM hub.release_canary") == [(1,)]
+    assert release.desk.rows("SELECT count(*) FROM hub.approval_passkey") == [(0,)]
+
+
+def test_an_approval_of_a_removed_sign_in_passkey_creates_no_canary(checkpoints: Checkpoints) -> None:
+    release = Release.approved(checkpoints, sign_in_key)
+    release.desk.execute("UPDATE hub.passkey SET removed_at = %s", release.hub.clock())
     assert _refused(release) == (403, {"error": "forbidden", "detail": {"reason": "release_approval_required"}})
 
 
