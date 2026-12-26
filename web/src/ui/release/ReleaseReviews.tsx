@@ -71,7 +71,7 @@ interface Read {
 type Action =
   | { readonly kind: 'starting' }
   | { readonly kind: 'failed'; readonly code: string; readonly reason: string | null; readonly run: string };
-type Actions = Readonly<Record<string, Action | undefined>>;
+type ByReview = Readonly<Record<string, Action | undefined>>;
 
 const actionKey = (org: string, review: ReleaseReview): string => `${org} ${review.type}`;
 
@@ -79,7 +79,7 @@ const actionKey = (org: string, review: ReleaseReview): string => `${org} ${revi
 const runOf = ({ at, task }: ReleaseReview): string => `${at} ${task?.id}`;
 
 /** The actions without the failures that `reads` answer (module comment). */
-function unanswered(actions: Actions, reads: readonly Read[]): Actions {
+function unanswered(actions: ByReview, reads: readonly Read[]): ByReview {
   const left = { ...actions };
   for (const { org, answer } of reads)
     for (const review of answer?.reviews ?? []) {
@@ -96,7 +96,7 @@ function unanswered(actions: Actions, reads: readonly Read[]): Actions {
 function useReviews(pull: PullRef, orgs: string) {
   const { app } = useAppEnv();
   const [reads, setReads] = useState<readonly Read[]>([]);
-  const [actions, setActions] = useState<Actions>({});
+  const [actions, setActions] = useState<ByReview>({});
   // the organizations that answered `404`, and those that named the release (module comment)
   const absent = useRef(new Set<string>());
   const kept = useRef(new Set<string>());
