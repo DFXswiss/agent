@@ -100,11 +100,17 @@ OPTIONAL_CAPACITY_KEYS = frozenset(
 inputs of the capacity warning, contracts/changes/CAPACITY-STATE.md; the load measurement of ADR-819,
 contracts/changes/E-71.md; the disk figures of a work start, contracts/changes/WORK-DISK.md; the container's size of
 the free figure, contracts/changes/FREE-FIGURE.md)."""
-DROPPED_CAPACITY_KEYS = frozenset({"cpu_load_pct", "cpu_load_max_pct"})
-"""The two counters of DEVICE-CPU that a runner of the release before ADR-819 still sends (the load average per core
-and the admission's bound). For the one roll-out step of ADR-819 section 9 the hub accepts them, so such a device stays
-connected, and drops them: they are checked as counters, then neither stored nor served nor read. They leave this set
-and the contract once every device reports a load measurement."""
+DROPPED_CAPACITY_KEYS = frozenset(
+    {"cpu_load_pct", "cpu_load_max_pct", "disk_container_expected_mib", "disk_work_expected_mib"}
+)
+"""Counters the hub accepts and drops: they are checked as counters, then neither stored nor served nor read.
+
+The two counters of DEVICE-CPU (the load average per core and the admission's bound) are sent by a runner of the
+release before ADR-819: for the one roll-out step of ADR-819 section 9 such a device stays connected. They leave this
+set and the contract once every device reports a load measurement.
+
+The two expected disk figures were sent by a runner of 2026-12-26 only and decide nothing
+(contracts/changes/DISK-FREE.md): a device that runs it stays connected."""
 
 SESSION_STATES = frozenset(
     {
@@ -153,7 +159,7 @@ def _items(value: object, keys: tuple[str, str], pattern: re.Pattern[str], state
 def parse_heartbeat(text: str) -> dict[str, Any]:
     """The capacity of a heartbeat frame (`FrameInvalid` for anything else): the five counters, optionally the further
     counters and settings of ADR-075 section 2 and the load measurement of ADR-819 - `cpu_use_pct` and
-    `memory_use_pct`, whole percentages from 0 to `LOAD_FULL_PCT`, both or neither. The two counters of
+    `memory_use_pct`, whole percentages from 0 to `LOAD_FULL_PCT`, both or neither. The counters of
     `DROPPED_CAPACITY_KEYS` are accepted and left out of the result."""
     try:
         data = json.loads(text)
