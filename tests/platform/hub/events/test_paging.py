@@ -29,6 +29,8 @@ def test_a_cursor_round_trips() -> None:
         b64u_encode(b'{"at":1,"id":2}'),
         b64u_encode(b'{"at":"1","id":"a"}'),
         b64u_encode(b'{"at":1000000000000000000000000000000,"id":"a"}'),
+        b64u_encode(b'{"at":' + b"9" * 400 + b',"id":"a"}'),
+        b64u_encode(b'{"at":' + b"9" * 5000 + b',"id":"a"}'),
         b64u_encode(b'{"id":"a","at":1}'),
     ],
 )
@@ -59,7 +61,7 @@ def test_windows_and_their_extra_fields() -> None:
     assert paging.page(None, None) == paging.Window(paged=True, limit=paging.LIST_DEFAULT)
     key = UUID("0193000a-0000-7000-8000-00000000000a")
     assert paging.page(paging.encode_cursor(AT, str(key)), "2", UUID) == paging.Window(True, 2, (AT, key))
-    for before, limit in (("x", None), (None, "0"), (None, "201")):
+    for before, limit in (("x", None), (None, "0"), (None, "201"), (None, "9" * 5000)):
         with pytest.raises(HubError):
             paging.page(before, limit)
     assert paging.cut([1, 2, 3], 2) == ([1, 2], True)

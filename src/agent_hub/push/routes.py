@@ -81,6 +81,9 @@ async def get_subscriptions(
     if limit is not None or endpoint_sha256 is not None:
         if endpoint_sha256 is not None and DIGEST.fullmatch(endpoint_sha256) is None:
             raise HubError("request_invalid", detail={"pointers": ["/endpoint_sha256"]})
+        if limit is not None and len(limit) > len(str(store.PER_USER)):
+            # before the conversion, which does not convert a text of thousands of digits
+            raise HubError("request_invalid")
         count = parse_count(limit, store.PER_USER, 1, store.PER_USER)
         return await _in_transaction(context, lambda c: store.short_for(c, user, count, endpoint_sha256))
     return {"subscriptions": await _in_transaction(context, lambda c: store.rows_for(c, user))}

@@ -94,7 +94,10 @@ def test_a_ranked_list_has_the_highest_rank_first(listed: psycopg.Connection[Any
     assert (seen, before) == ([2, 7, 5, 3, 1, 6, 4], None)
 
 
-@pytest.mark.parametrize("key", ["1", "x:1", f"01:{UUID(int=1)}", str(UUID(int=1)), f"1:{UUID(int=1).hex}"])
+@pytest.mark.parametrize(
+    "key",
+    ["1", "x:1", f"01:{UUID(int=1)}", str(UUID(int=1)), f"1:{UUID(int=1).hex}", f"{'9' * 400}:{UUID(int=1)}"],
+)
 def test_another_key_is_no_ranked_one(key: str) -> None:
     with pytest.raises(ValueError):
         totals.ranked_key(key)

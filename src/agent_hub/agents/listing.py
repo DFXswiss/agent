@@ -6,8 +6,10 @@ of the user, or with `state` of one half of the list as the settings show it - t
 `confirmed` before the claim deadline) or the `ended` ones (`revoked` or `expired`).
 
 The live agents of a user are few while the ended ones grow with every orchestrator session, so the live ones have
-their own partial index `agent_user_live`: their page never reads past the ended ones. The ended ones are read from the
-user's range of `agent_user`, which skips only the few live rows.
+their own partial index `agent_user_live`: their page never reads past the revoked ones, only past the expired ones,
+which were confirmed and never claimed. The ended ones are read from the user's range of `agent_user`, which skips only
+the few live rows. An agent that ends between two pages leaves the live ones, and the ended ones show it only when the
+cursor has not passed its time of creation.
 
 `live_held` says on every page whether any live agent of the user holds a copy of the user's identity: the dialog that
 disconnects every agent names it (ADR-082 section 4), whatever the page holds.

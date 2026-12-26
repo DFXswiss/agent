@@ -1,7 +1,7 @@
 """U-HUB-agents (the paged list, 11-agent-access.md section 4, contracts/changes/LISTS-ACCOUNT.md): `GET /v1/me/agents`
 with `state`, `before` or `limit` answers one page newest first and the total under the state; without a parameter it
-answers every agent as before. The live agents of a user are read from their own partial index, so a page of them stays
-within 100 ms however many ended ones the user has (ADR-1191)."""
+answers every agent as before. The live agents of a user are read from their own partial index, and each request of the
+timing test stays within 100 ms at its volume (ADR-1191)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import psycopg
 import pytest
 
 from agent_hub.agents import listing
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.db.pool import transaction
 from agent_hub.events import totals
 from tests.platform.hub import statement_budget
@@ -24,14 +25,17 @@ from tests.platform.hub.quiet import quiet
 PATH = "/v1/me/agents"
 BOUND_MS = 100.0
 ENDED, LIVE = 60_000, 60
+EXPIRED_EVERY = 30
 _SEED = (
     "INSERT INTO hub.agent (id, user_id, kem_pub, sig_pub, state, bundle_ct, label_ct, claim_hash, created_at,"
-    " expires_at, confirmed_at, claimed_at, revoked_at)"
+    " expires_at, confirmed_at, claimed_at, revoked_at, held_identity)"
     " SELECT gen_random_uuid(), %(user)s, sha256(('k' || n)::bytea), sha256(('s' || n)::bytea),"
-    " CASE WHEN n > %(ended)s THEN 'active' ELSE 'revoked' END,"
-    " CASE WHEN n > %(ended)s THEN decode(repeat('00', 140), 'hex') END, decode(repeat('00', 80), 'hex'),"
-    " sha256(('c' || n)::bytea), %(now)s - make_interval(mins => n::int), %(now)s, %(now)s, %(now)s,"
-    " CASE WHEN n > %(ended)s THEN NULL ELSE %(now)s::timestamptz END"
+    " CASE WHEN n > %(ended)s THEN 'active' WHEN n %% %(every)s::int = 0 THEN 'confirmed' ELSE 'revoked' END,"
+    " CASE WHEN n > %(ended)s OR n %% %(every)s::int = 0 THEN decode(repeat('00', 140), 'hex') END,"
+    " decode(repeat('00', 80), 'hex'),"
+    " sha256(('c' || n)::bytea), %(now)s - make_interval(mins => n::int), %(now)s, %(now)s,"
+    " CASE WHEN n > %(ended)s OR n %% %(every)s::int <> 0 THEN %(now)s::timestamptz END,"
+    " CASE WHEN n <= %(ended)s AND n %% %(every)s::int <> 0 THEN %(now)s::timestamptz END, false"
     " FROM generate_series(1, %(ended)s::int + %(live)s::int) AS n"
 )
 
@@ -117,37 +121,47 @@ def test_a_user_without_an_agent_reads_an_empty_page(hub: HubHarness) -> None:
     [
         ({"state": "active"}, "/state"),
         ({"state": ""}, "/state"),
-        ({"limit": ""}, "/limit"),
-        ({"limit": "0"}, "/limit"),
-        ({"limit": "201"}, "/limit"),
+        ({"limit": ""}, None),
+        ({"limit": "0"}, None),
+        ({"limit": "201"}, None),
+        ({"limit": "9" * 5000}, None),
         ({"before": ""}, "/before"),
         ({"before": "x"}, "/before"),
+        ({"before": b64u_encode(b'{"at":' + b"9" * 400 + b',"id":"a"}')}, "/before"),
     ],
 )
-def test_other_values_are_refused(hub: HubHarness, params: dict[str, str], pointer: str) -> None:
+def test_other_values_are_refused(hub: HubHarness, params: dict[str, str], pointer: str | None) -> None:
+    """A `limit` out of bounds is refused without a pointer, as everywhere (`events.routes.parse_count`)."""
     user = uuid7(hub.clock())
     ensure_user(hub, user)
     response = hub.client(hub.keys.session(user)).get(PATH, params=params, extensions={"contract": False})
-    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
-    assert response.json()["detail"]["pointers"] == [pointer]
+    named: dict[str, Any] = {} if pointer is None else {"detail": {"pointers": [pointer]}}
+    assert (response.status_code, response.json()) == (400, {"error": "request_invalid", **named})
 
 
 @pytest.fixture
 def many(hub: HubHarness, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -> uuid.UUID:
-    """A user with `ENDED` ended agents, all newer than the `LIVE` live ones."""
+    """A user with `ENDED` ended agents, all newer than the `LIVE` live ones; every `EXPIRED_EVERY`th is expired and
+    stands in the index of the live ones too, the others are revoked."""
     user = uuid7(hub.clock())
     ensure_user(hub, user)
     with statement_budget.fixture_setup("many"):
-        owner.execute(_SEED, {"user": user, "now": hub.clock(), "ended": ENDED, "live": LIVE})
+        values = {"user": user, "now": hub.clock(), "ended": ENDED, "live": LIVE, "every": EXPIRED_EVERY}
+        owner.execute(_SEED, values)
     quiet(migrated_db, "hub.agent")
     return user
 
 
 @pytest.mark.timing
-def test_every_page_of_many_agents_answers_within_100_ms(hub: HubHarness, many: uuid.UUID) -> None:
+def test_the_pages_of_many_agents_answer_within_100_ms(hub: HubHarness, many: uuid.UUID) -> None:
+    """The first page and the page after it of every agent, of the live and of the ended ones, each single request held
+    to the bound, and with it each of its statements. No live agent holds the identity, so the read for `live_held`
+    passes every row of the index."""
     cursor = {state: _get(hub, many, state=state, limit="10")["next_before"] for state in ("live", "ended")}
+    newest = _get(hub, many, limit="10")["next_before"]
     asked: list[dict[str, str]] = [
         {"limit": "10"},
+        {"limit": "200", "before": newest},
         {"state": "live", "limit": "10"},
         {"state": "ended", "limit": "10"},
         {"state": "live", "limit": "10", "before": cursor["live"]},
@@ -161,6 +175,7 @@ def test_every_page_of_many_agents_answers_within_100_ms(hub: HubHarness, many: 
             answer = _get(hub, many, **params)
             spent.append((time.perf_counter() - started) * 1000)
             assert answer["total"] == (LIVE if params.get("state") == "live" else totals.TOTAL_MAX + 1)
+            assert (len(answer["agents"]), answer["live_held"]) == (int(params["limit"]), False)
         worst[str(params)] = max(spent)
     print(worst)
     assert max(worst.values()) <= BOUND_MS, worst

@@ -4,13 +4,17 @@ A preview of a list shows at most 10 entries beside the total of the whole list,
 the cursor of `agent_hub.events.paging`. `read` answers both from one statement, so the total and the rows count the
 same state, as the runs of a rule do (`agent_hub.automation.store.rule_runs`):
 
-- the **total** counts every row of the list, never only the page, and is the same on every page. It is bounded: the
-  count reads at most `TOTAL_MAX` + 1 rows of the list's index range, so `TOTAL_MAX` + 1 says "more than `TOTAL_MAX`"
+- the **total** counts every row of the list at the time of the request, never only the page. It is bounded: the count
+  reads at most `TOTAL_MAX` + 1 rows of the list's index range, so `TOTAL_MAX` + 1 says "more than `TOTAL_MAX`"
   (`maximum` of the contracts) and the cost never follows the size of the table (ADR-1191);
 - `figures` are counted beside the total over the same rows;
 - the **page** is newest first (`at DESC, id DESC`, keyset paging), at most `limit` rows after the cursor. A list with
   a `rank` has the rows of the highest rank first, each rank newest first; its cursor carries the rank beside the ID
-  (`ranked_key`), so a page goes on behind the row the reader saw even when that row has another rank by then.
+  (`ranked_key`), so a page goes on behind the place the row had when the reader saw it.
+
+A row whose time or rank changes between two pages moves, and the other rows stay where they are: one that moves in
+front of the cursor is missing on the later pages until the list is read again, one that moves behind it comes a
+second time. A list ordered by the time of creation without a rank has no such rows.
 
 Both read with the same `where`, so a total never counts a row the caller could not page to. The statement is never
 prepared: the planner sees the values (a generic plan of a rare value may read the whole table). `PINNED` holds it to
@@ -30,6 +34,7 @@ from agent_hub.events import paging
 
 TOTAL_MAX = 10_000
 """The most rows a total counts exactly; a total of `TOTAL_MAX` + 1 says "more than `TOTAL_MAX`"."""
+RANK_DIGITS = 9
 PINNED = "SET LOCAL enable_sort = off; SET LOCAL jit = off"
 """The reason is that of `agent_hub.automation.store.RUNS_PINNED`: the count's `LIMIT` of `TOTAL_MAX` + 1, priced as as
 many reads of the table, makes a scan of the whole table with a sort of its matches look cheaper than the range. Without
@@ -67,8 +72,11 @@ class Page:
 
 
 def ranked_key(text: str) -> tuple[int, UUID]:
-    """The key of a cursor of a list with a `rank`: `<rank>:<id>` (`ValueError` for anything else)."""
+    """The key of a cursor of a list with a `rank`: `<rank>:<id>`, the rank of at most `RANK_DIGITS` digits
+    (`ValueError` for anything else)."""
     rank, _, key = text.partition(":")
+    if len(rank) > RANK_DIGITS:
+        raise ValueError("not a rank")
     found = int(rank), UUID(key)
     if f"{found[0]}:{found[1]}" != text:
         raise ValueError("not a ranked key")

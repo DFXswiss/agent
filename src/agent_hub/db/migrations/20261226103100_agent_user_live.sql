@@ -4,7 +4,8 @@
 --
 -- `GET /v1/me/agents?state=live` (`agent_hub.agents.listing`) answers a page of the user's confirmed and active agents and
 -- their total. A user has few of them, while the revoked ones grow with every orchestrator session: without this index
--- the read walks the user's whole history in `agent_user` to find them. Its cost follows the live agents alone.
+-- the read walks the user's whole history in `agent_user` to find them. Its cost follows the confirmed
+-- and active agents alone.
 --
 -- `CREATE INDEX CONCURRENTLY` does not block the writers of the table while it reads it, and cannot run in a
 -- transaction block: `agent-hub migrate` runs this file after the transaction of the other pending files, one

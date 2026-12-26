@@ -322,6 +322,7 @@ def test_the_mailboxes_are_read_page_by_page_with_their_total(desk: Desk) -> Non
     assert first["mailboxes"][1]["write"] == {"business": True, "confirm": False}
     empty = desk.scene.admin.browser.get("/v1/me/mailboxes", params={"limit": "10"}).json()
     assert empty == {"mailboxes": [], "next_before": None, "total": 0}
-    for params in ({"limit": ""}, {"limit": "0"}, {"limit": "201"}, {"before": ""}, {"before": "x"}):
+    limits = ("", "0", "201", "9" * 5000)
+    for params in (*({"limit": limit} for limit in limits), {"before": ""}, {"before": "x"}):
         refused = writer.browser.get("/v1/me/mailboxes", params=params, extensions={"contract": False})
         assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid"), params

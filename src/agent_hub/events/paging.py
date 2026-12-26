@@ -78,7 +78,10 @@ def window(before: str | None, limit: str | None, cap: int, parse_key: Callable[
 
 def page(before: str | None, limit: str | None, parse_key: Callable[[str], Any] = str) -> Window:
     """The window of a request that is always paged: `limit` 1 to `LIST_MAX` (default `LIST_DEFAULT`), `before` the
-    cursor of the previous page (`400 request_invalid` for a malformed one)."""
+    cursor of the previous page (`400 request_invalid` for a malformed one). A `limit` longer than the largest one is
+    refused before its conversion, which does not convert a text of thousands of digits."""
+    if limit is not None and len(limit) > len(str(LIST_MAX)):
+        raise HubError("request_invalid")
     return window(before, str(LIST_DEFAULT) if limit is None else limit, LIST_MAX, parse_key)
 
 

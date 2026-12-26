@@ -54,16 +54,35 @@
   ],
   "anyOf": [
     {
+      "type": "object",
+      "description": "every identity, with choices; each field is checked by the properties above",
+      "properties": {
+        "identities": {},
+        "defaults": {},
+        "enablement": {},
+        "choices": {}
+      },
       "required": [
         "choices"
-      ]
+      ],
+      "additionalProperties": false
     },
     {
+      "type": "object",
+      "description": "one page, without choices",
+      "properties": {
+        "identities": {},
+        "defaults": {},
+        "enablement": {},
+        "next_before": {},
+        "total": {}
+      },
       "required": [
         "enablement",
         "next_before",
         "total"
-      ]
+      ],
+      "additionalProperties": false
     }
   ],
   "additionalProperties": false

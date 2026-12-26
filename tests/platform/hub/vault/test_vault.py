@@ -233,7 +233,8 @@ def test_the_items_of_a_collection_are_listed_page_by_page(desk: Desk) -> None:
     _stored(writer, _record(writer, "wg", wg, item_id=ids[0], version=2))
     assert [entry["id"] for entry in page(limit="2", before=first["next_before"])["items"]] == [ids[0]]
     # limits outside 1 to 200 and cursors that are none
-    for params in ({"limit": ""}, {"limit": "0"}, {"limit": "201"}, {"limit": "x"}, {"before": ""}, {"before": "x"}):
+    limits = ("", "0", "201", "x", "9" * 5000)
+    for params in (*({"limit": limit} for limit in limits), {"before": ""}, {"before": "x"}):
         response = writer.browser.get("/v1/vault/items", params={**query, **params}, extensions={"contract": False})
         assert response.status_code == 400, params
     foreign = paging.encode_cursor(desk.hub.clock(), "not-an-id")

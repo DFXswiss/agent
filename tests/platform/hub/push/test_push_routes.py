@@ -239,15 +239,16 @@ def test_a_short_list_names_the_total_and_the_browsers_own_row(hub: HubHarness, 
 @pytest.mark.parametrize(
     ("params", "pointer"),
     [
-        ({"limit": ""}, "/limit"),
-        ({"limit": "0"}, "/limit"),
-        ({"limit": "21"}, "/limit"),
+        ({"limit": ""}, None),
+        ({"limit": "0"}, None),
+        ({"limit": "21"}, None),
+        ({"limit": "9" * 5000}, None),
         ({"endpoint_sha256": ""}, "/endpoint_sha256"),
         ({"endpoint_sha256": "ab"}, "/endpoint_sha256"),
         ({"endpoint_sha256": "A" * 64}, "/endpoint_sha256"),
     ],
 )
-def test_a_short_list_refuses_other_values(user: Actor, params: dict[str, str], pointer: str) -> None:
+def test_a_short_list_refuses_other_values(user: Actor, params: dict[str, str], pointer: str | None) -> None:
     response = user.browser.get("/v1/me/push-subscriptions", params=params, extensions={"contract": False})
-    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
-    assert response.json()["detail"]["pointers"] == [pointer]
+    named: dict[str, Any] = {} if pointer is None else {"detail": {"pointers": [pointer]}}
+    assert (response.status_code, response.json()) == (400, {"error": "request_invalid", **named})

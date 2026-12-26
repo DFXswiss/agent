@@ -16,6 +16,7 @@ from tests.platform.hub.orgs.support import Actor
 PATH = "/v1/me/github-identities"
 UNRANKED = paging.encode_cursor(paging.EPOCH, "01930051-0000-7000-8000-000000000051")
 """A cursor without the rank of its row, as the lists without one have."""
+LONG_RANK = paging.encode_cursor(paging.EPOCH, f"{'9' * 400}:01930051-0000-7000-8000-000000000051")
 
 
 def _get(actor: Actor, **params: str) -> dict[str, Any]:
@@ -124,17 +125,19 @@ def test_a_page_goes_on_when_the_default_changed_meanwhile(studio: Studio) -> No
 @pytest.mark.parametrize(
     ("params", "pointer"),
     [
-        ({"limit": ""}, "/limit"),
-        ({"limit": "0"}, "/limit"),
+        ({"limit": ""}, None),
+        ({"limit": "0"}, None),
+        ({"limit": "9" * 5000}, None),
         ({"before": ""}, "/before"),
         ({"before": "x"}, "/before"),
         ({"before": UNRANKED}, "/before"),
+        ({"before": LONG_RANK}, "/before"),
     ],
 )
-def test_other_values_are_refused(studio: Studio, params: dict[str, str], pointer: str) -> None:
+def test_other_values_are_refused(studio: Studio, params: dict[str, str], pointer: str | None) -> None:
     response = studio.scene.writer.browser.get(PATH, params=params, extensions=NO_CONTRACT)
-    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
-    assert response.json()["detail"]["pointers"] == [pointer]
+    named: dict[str, Any] = {} if pointer is None else {"detail": {"pointers": [pointer]}}
+    assert (response.status_code, response.json()) == (400, {"error": "request_invalid", **named})
 
 
 def test_a_foreign_owner_is_not_found(studio: Studio) -> None:
