@@ -2576,8 +2576,8 @@ configuration asks for: one for the one-step release (ADR-1821), two by default.
 `deploy targets` shows each target's three fingerprints: compare them with the gate installer's output at the device
 before your user relies on the target, and give the device the reader line for its `reader.pub`.
 `deploy target-ask` and `deploy target-retire` change who is asked and retire a target; a retired one stays readable.
-You never sign: an approval is your user's gesture with a passkey, in the card "Production release" of the pull requests
-page (ADR-1821).
+You never sign: an approval is your user's gesture with a passkey, in the card "Production release" on the page of the
+release pull request (ADR-1821).
 Your user approves with the passkey they already sign in with and registers nothing for it; a dedicated approval key is
 a further choice only your user can make.
 `release keys` lists both, each with its `kind` (`sign_in` or `dedicated`); a key counts once an operator added its line

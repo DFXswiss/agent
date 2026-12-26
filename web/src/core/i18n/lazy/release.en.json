@@ -80,7 +80,7 @@
   "approve.reason.frozen": "Merges are frozen in this organization. Your approval is kept on this page: send it again once they are unfrozen – no new confirmation with your key.",
   "approve.reason.duplicate": "Another merge request of this pull request is open.",
   "approve.reason.signature_undelivered": "Approval not counted. The signature is missing from the deployment service's mailbox.",
-  "approve.reason.key_retired": "This approval no longer counts: its key was retired.",
+  "approve.reason.key_retired": "This approval no longer counts: its key was removed or retired.",
   "approve.reason.other": "The hub refused the approval (reason {code}).",
   "overview.loading": "Reading what this release brings…",
   "overview.failed": "What this release brings could not be read. The page tries again by itself.",

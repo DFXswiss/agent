@@ -516,8 +516,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `release keys` (the sign-in passkeys and the dedicated approval keys, each with its kind, the fingerprint and the allowed-signers line the tool computes as the client does, and whether the one key a release needs is there)
   - State: done
 - Action: release-keys-add
-  - Screen: screens/pulls (the key step in the card "Production release", ADR-1821 section 2), screens/github-pull (the same step and a further key in the release section of the release pull request) and screens/deploy (the two key steps on the approval page of a production deploy request while fewer than two approval keys are active, ADR-849 section 7)
-  - Command: (none: an approval key needs the person's authenticator and gesture, ADR-849 section 5, ADR-1528 section 3)
+  - Screen: screens/pulls (the card "Production release", ADR-1821 section 2), screens/github-pull (the release section of the release pull request) and screens/deploy (the approval page of a production deploy request, ADR-849 section 7): each offers a dedicated key as a quiet option beside a usable sign-in passkey and asks nobody to create one
+  - Command: (none: a dedicated approval key needs the person's authenticator and gesture, ADR-849 section 5, ADR-1528 section 3)
   - State: n/a
 - Action: release-request-show
   - Screen: screens/github-pull (the card "Production release" of the release pull request `staging` -> `main` of DFXswiss/agent: the newest proposal of the release target checked as the gate checks it and the hub's state of its approvals, ADR-1821)

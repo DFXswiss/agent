@@ -80,7 +80,7 @@
   "approve.reason.frozen": "Merges sind in dieser Organisation eingefroren. Deine Freigabe bleibt auf dieser Seite: Sende sie erneut, sobald sie wieder freigegeben sind – ohne neue Bestätigung mit deinem Schlüssel.",
   "approve.reason.duplicate": "Eine andere Merge-Anfrage dieses Pull Requests ist offen.",
   "approve.reason.signature_undelivered": "Die Freigabe wurde nicht gezählt. Die Signatur fehlt im Postfach des Deployment-Dienstes.",
-  "approve.reason.key_retired": "Diese Freigabe zählt nicht mehr: Ihr Schlüssel wurde stillgelegt.",
+  "approve.reason.key_retired": "Diese Freigabe zählt nicht mehr: Ihr Schlüssel wurde entfernt oder stillgelegt.",
   "approve.reason.other": "Der Hub hat die Freigabe abgelehnt (Grund {code}).",
   "overview.loading": "Der Inhalt dieses Releases wird gelesen…",
   "overview.failed": "Der Inhalt dieses Releases konnte nicht gelesen werden. Die Seite versucht es von selbst erneut.",

@@ -1046,7 +1046,7 @@ describe('a reason of the hub that is no refusal', () => {
       expect(screen.getByTestId('release.approve.reason')).toHaveAttribute('data-reason', 'key_retired'),
     );
     expect(screen.getByTestId('release.approve.reason')).toHaveTextContent(
-      'This approval no longer counts: its key was retired.',
+      'This approval no longer counts: its key was removed or retired.',
     );
     expect(screen.getByTestId('release.approve.reason')).not.toHaveTextContent('refused');
     expect(screen.queryByTestId('release.approve.notice')).toBeNull();

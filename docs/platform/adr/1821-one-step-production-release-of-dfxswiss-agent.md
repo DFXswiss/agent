@@ -51,7 +51,7 @@ What existed before:
 - An active approval key of a person is an active sign-in passkey or an active dedicated approval passkey ([ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md) section 5); one definition at the hub (`agent_hub.auth.approval_keys`) serves the listing, the approval, the executor's check and the canary.
 - There is no step of first use at the platform any more: the hub offers the sign-in passkeys with the public keys it holds and registers nothing.
 - What is left before the first approval is the operator's part: comparing the key's fingerprint outside the platform and adding its line to the device's allowlist (D-3).
-- "Create approval key" stays possible as the points below say, for a person who wants a dedicated key; nothing demands it.
+- Creating a dedicated key stays possible as the points below say, for a person who wants one; the button is now called "Create a separate approval key", is a quiet option beside a usable key, and nothing demands it.
 - The accepted residual stands in ADR-849 section 2: a compromised hub or web client can serve a sign-in whose challenge is an approval blob and so get a release approved with an ordinary sign-in.
 
 **The dedicated key:**

@@ -310,6 +310,7 @@ The gate meets these already or gets them in its own repository; this decision o
   A key that already signed this request is shown as such and not offered again; the page never counts it twice.
 - **Signing**: the person picks one of their approval passkeys that has not signed this request, the page runs the ceremony of section 1 over exactly the shown text, verifies the result itself (P-256 with WebCrypto), seals it (3.4) and stores it with `POST .../signatures`.
   Directly afterwards it offers a second signature with another of the person's approval passkeys.
+  Since 2026-12-26 the page lists the person's sign-in passkeys first and their dedicated ones after them, asks nobody to create a key, and says that the second signature comes from another person or from another key.
 - **`agent-platform deploy pending`** lists the open requests of the targets the person reads: target label, repository, commit, expiry and the signatures on the platform.
   **`agent-platform deploy sign <request ID> --key <file>`** opens the proposal, checks it as the page does, shows the text and the compare link, asks for confirmation, signs locally with `ssh-keygen -Y sign -f <file> -n dfx-deploy-prd` and stores the sealed signature; it never sends the key anywhere.
 - **Notification, an amendment of [ADR-076](076-situation-view-and-attention-categories.md).**
