@@ -1,6 +1,6 @@
 # Design acceptance of PR-SUBSCRIPTIONS-LIST-PAGE: the list of the subscriptions on a page of its own
 
-The pictures of the pages `/subscriptions` and `/subscriptions/all`, before and after pull request #2859 (the specification is [06-web.md](../../spec/06-web.md); the decision is section 12 of [ADR-796](../../adr/796-calm-pages.md)).
+The pictures of the pages `/subscriptions` and `/subscriptions/all`, before and after pull request #2859 (the specification is [06-web.md](../../spec/06-web.md); the decision is section 13 of [ADR-796](../../adr/796-calm-pages.md)).
 A record of its time: the pictures are not kept up to date afterwards.
 
 **How they were made.**

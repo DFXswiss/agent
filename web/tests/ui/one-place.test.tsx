@@ -760,7 +760,7 @@ const SUB_PAGES: Readonly<
   '/subscriptions/all': {
     landing: '/subscriptions',
     // the shared shell around a body of its own: the totals and the one windowed list (ADR-091 section 3, ADR-796
-    // section 12)
+    // section 13)
     module: 'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
   },
   // the refusals and limits of one own subscription (SUB-LIMITS), from its third level on the full list

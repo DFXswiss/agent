@@ -126,7 +126,7 @@ Every statement of the job reads and writes in batches that stay within 100 ms, 
   - #2469 measures and sets the page size of the course (`coursepages.PAGE`, ADR-2469 point 5); the page of the rows is measured and set the same way in the pull request that pages them.
   - The estimate of #2028: 100 rows cost about 8 ms of row work and about 170 KB, within 8 MiB with the prepared parts; it is an estimate, not the measurement that sets the size.
   - It holds the ten least free that `/subscriptions` shows ([ADR-796](796-calm-pages.md)) on the first page.
-    Amended on 2026-12-26: `/subscriptions` shows no single subscription any more ([ADR-796](796-calm-pages.md) section 12), so it reads no page of the rows; only `/subscriptions/all` does.
+    Amended on 2026-12-26: `/subscriptions` shows no single subscription any more ([ADR-796](796-calm-pages.md) section 13), so it reads no page of the rows; only `/subscriptions/all` does.
   - `WindowedList` renders at most 200 rows of a group at once, so a few pages fill a screen of `/subscriptions/all`.
   - A page of 1,000 rows would cost about 80 ms of row work alone and leave no room for the rest of the request.
 - Request: `order` (`least_free`, `usable_again` or `name`, default `least_free`) and `cursor` (absent: the first page).
