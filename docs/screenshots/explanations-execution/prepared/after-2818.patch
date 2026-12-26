@@ -75,7 +75,7 @@ index 5384abb8c2..373517d1d4 100644
                <p className="text-sm text-red-800" role="alert" data-testid="glance.failed" data-code={read.failed}>
                  {t('glance.refresh.failed', { reason: error(read.failed).title })}
 diff --git a/web/tests/core/explanations/execution.json b/web/tests/core/explanations/execution.json
-index b2db297914..6ae12f4c25 100644
+index 10430d69a0..0b5f13363a 100644
 --- a/web/tests/core/explanations/execution.json
 +++ b/web/tests/core/explanations/execution.json
 @@ -42,7 +42,7 @@
@@ -227,7 +227,7 @@ index b2db297914..6ae12f4c25 100644
      "merge.line.queued": "state",
      "merge.line.refused": "error",
      "merge.line.waits": "state",
-@@ -324,7 +303,7 @@
+@@ -326,7 +305,7 @@
      "merge.tree.asked.change_class": "label",
      "merge.tree.asked.check": "label",
      "merge.tree.asked.criteria_kept": "label",
@@ -236,7 +236,7 @@ index b2db297914..6ae12f4c25 100644
      "merge.tree.asked.duties": "label",
      "merge.tree.asked.earlier_done": "label",
      "merge.tree.asked.extra_approvals": "label",
-@@ -372,8 +351,6 @@
+@@ -374,8 +353,6 @@
      "merge.tree.found.not_started_waits": "state",
      "merge.tree.unjudged": "state",
      "merge.unavailable": "error",
@@ -245,7 +245,7 @@ index b2db297914..6ae12f4c25 100644
      "model.consent.always.hint": "consent",
      "model.consent.always.saved": "state",
      "model.consent.hint": "consent",
-@@ -381,51 +358,41 @@
+@@ -383,51 +360,41 @@
      "model.fallback.own.hint": "warning",
      "model.fallback.platform": "label",
      "model.fallback.platform.hint": "warning",
@@ -304,7 +304,7 @@ index b2db297914..6ae12f4c25 100644
      "pushview.ios-hint": "action",
      "pushview.unsupported": "state",
      "query.code.keyword": "error",
-@@ -441,9 +408,8 @@
+@@ -443,9 +410,8 @@
      "query.error.other": "error",
      "query.error.query_invalid": "error",
      "query.filters.confirm": "warning",
@@ -315,7 +315,7 @@ index b2db297914..6ae12f4c25 100644
      "queue.error.peer_outdated": "error",
      "queue.prompt.too_late": "state",
      "queue.undelivered.device_offline": "error",
-@@ -462,7 +428,6 @@
+@@ -464,7 +430,6 @@
      "records.decision.blocker.release_head": "state",
      "records.decision.blocker.release_reviews": "state",
      "records.decision.blocker.stage": "state",
@@ -323,7 +323,7 @@ index b2db297914..6ae12f4c25 100644
      "records.earlier.limit": "state",
      "records.earlier.none": "empty",
      "records.earlier.none_yet": "state",
-@@ -480,7 +445,6 @@
+@@ -482,7 +447,6 @@
      "records.reviews.none": "empty",
      "records.tasks.rest": "label",
      "records.text.sealed": "state",
@@ -331,7 +331,7 @@ index b2db297914..6ae12f4c25 100644
      "records.todo.drop.question": "warning",
      "records.todo.reopen.question": "warning",
      "records.todo.sealed": "state",
-@@ -534,18 +498,13 @@
+@@ -536,18 +500,13 @@
      "release.canary.reason.release_approval_required": "error",
      "release.canary.reason.request_void": "error",
      "release.exception.tick": "consent",
@@ -354,7 +354,7 @@ index b2db297914..6ae12f4c25 100644
      "release.lock.branch_protected": "state",
      "release.lock.changes_requested": "state",
      "release.lock.checks_missing": "error",
-@@ -666,7 +625,6 @@
+@@ -668,7 +627,6 @@
      "session.orchestrator.outcome.failed": "error",
      "starts.cut": "state",
      "starts.empty": "empty",
@@ -362,7 +362,7 @@ index b2db297914..6ae12f4c25 100644
      "starts.more": "state",
      "task.chat.model-access.other": "state",
      "task.chat.model-access.owner": "action",
-@@ -686,15 +644,11 @@
+@@ -688,15 +646,11 @@
      "testrun.memory.none": "state",
      "testrun.reason.device_failed": "error",
      "testrun.tail.not_stored": "state",
@@ -380,8 +380,51 @@ index b2db297914..6ae12f4c25 100644
 +    "workvm.run.output.not_stored": "state"
    }
  }
+diff --git a/web/tests/ui/analysis.test.tsx b/web/tests/ui/analysis.test.tsx
+index b8e387f0c9..0176d50dbe 100644
+--- a/web/tests/ui/analysis.test.tsx
++++ b/web/tests/ui/analysis.test.tsx
+@@ -23,7 +23,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
+ import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+ import { MAIN, mount, TASK, verified } from './chat-world';
+ import { appStandIn } from './app-stand-in';
+-import { infoText } from './calm/info-text';
++import { explained } from './explained';
+ 
+ const OTHER = '0190f000-0000-7000-8000-00000000000a';
+ const READ_ONLY = '0190f000-0000-7000-8000-00000000000b';
+@@ -132,7 +132,7 @@ describe('the button', () => {
+     expect(within(analysis).getByTestId('tasks.analysis.panel')).not.toHaveTextContent('Eine Analyse-Aufgabe liest');
+     fireEvent.click(within(analysis).getByTestId('analysis.open'));
+     expect(screen.getByTestId('analysis.open')).toHaveTextContent('Prozesse optimieren');
+-    expect(infoText('analysis.info')).toMatch(/^Eine Analyse-Aufgabe liest.*Sie ändert nichts\./);
++    expect(explained('analysis.info')).toMatch(/^Eine Analyse-Aufgabe liest.*Sie ändert nichts\./);
+     expect(screen.getByTestId('analysis.wg')).toHaveValue(OTHER);
+     expect(screen.getByTestId('analysis.visibility')).toHaveAttribute('data-scope', 'wg');
+     expect(screen.getByTestId('analysis.visibility')).toHaveTextContent(
+diff --git a/web/tests/ui/calm/info-text.ts b/web/tests/ui/calm/info-text.ts
+deleted file mode 100644
+index cf25cfcd83..0000000000
+--- a/web/tests/ui/calm/info-text.ts
++++ /dev/null
+@@ -1,15 +0,0 @@
+-// Reads the explanation behind an (i) (`calm/Info.tsx`) the way a person does: opens it, takes its paragraphs and closes
+-// it again, so the page is as before.
+-import { fireEvent, screen, within } from '@testing-library/react';
+-
+-/** The paragraphs behind the (i) `testId` (the `index`th of that test ID), joined with a space. */
+-export function infoText(testId: string, index = 0): string {
+-  fireEvent.click(screen.getAllByTestId(testId)[index]!);
+-  const text = screen.getByTestId(`${testId}.text`);
+-  const paragraphs = within(text)
+-    .getAllByText((_, element) => element?.tagName === 'P')
+-    .map((item) => item.textContent)
+-    .join(' ');
+-  fireEvent.click(screen.getByTestId(`${testId}.close`));
+-  return paragraphs;
+-}
 diff --git a/web/tests/ui/calm/info.test.tsx b/web/tests/ui/calm/info.test.tsx
-index f395b49645..fdfa1ad855 100644
+index 2e03ba58bb..f7d768f84b 100644
 --- a/web/tests/ui/calm/info.test.tsx
 +++ b/web/tests/ui/calm/info.test.tsx
 @@ -120,6 +120,7 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
@@ -392,6 +435,370 @@ index f395b49645..fdfa1ad855 100644
    ['src/ui/screens/task/TaskIdentity.tsx', 'task.identity.info', 'identities.task.private'],
    ['src/ui/screens/task/TaskIdentity.tsx', 'task.identity.info', 'identities.task.company'],
    ['src/ui/screens/offers/Offers.tsx', 'offers.calc.info', 'offers.calc.lead'],
+diff --git a/web/tests/ui/ci-start.test.tsx b/web/tests/ui/ci-start.test.tsx
+index 5c452f97ac..d0b9cc4fcf 100644
+--- a/web/tests/ui/ci-start.test.tsx
++++ b/web/tests/ui/ci-start.test.tsx
+@@ -14,7 +14,7 @@ import { CiStartsAllScreen } from '../../src/ui/cistart/CiStartsAll';
+ import { CiStartSections } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
+ import { taskWorld, type TaskWorld } from '../core/tasks/world';
+ import { mount } from './chat-world';
+-import { infoText } from './calm/info-text';
++import { explained } from './explained';
+ 
+ const HEAD = 'a'.repeat(40);
+ const NEW_HEAD = 'b'.repeat(40);
+@@ -85,8 +85,8 @@ describe('the section "Heavy checks"', () => {
+     expect(await screen.findByTestId('ci.start.none')).toBeVisible();
+     const form = await screen.findByTestId('ci.start.form');
+     expect(within(form).getByTestId('ci.start.head')).toHaveAttribute('data-sha', HEAD);
+-    expect(infoText('ci.start.info')).toContain('for exactly the head shown here');
+-    expect(infoText('ci.start.names.info')).toContain('Empty: every heavy check.');
++    expect(explained('ci.start.info')).toContain('for exactly the head shown here');
++    expect(explained('ci.start.names.info')).toContain('Empty: every heavy check.');
+     // a name the comment command would not read is refused before anything is sent
+     fireEvent.change(screen.getByTestId('ci.start.names'), { target: { value: 'Bad Name' } });
+     expect(screen.getByTestId('ci.start.ask')).toBeDisabled();
+diff --git a/web/tests/ui/composer/handling-choice.test.tsx b/web/tests/ui/composer/handling-choice.test.tsx
+index 179708eb64..0555172279 100644
+--- a/web/tests/ui/composer/handling-choice.test.tsx
++++ b/web/tests/ui/composer/handling-choice.test.tsx
+@@ -10,7 +10,7 @@ import { I18nProvider } from '../../../src/ui/i18n';
+ import { AppEnvProvider } from '../../../src/ui/shell/context';
+ import { taskWorld } from '../../core/tasks/world';
+ import { appStandIn } from '../app-stand-in';
+-import { infoText } from '../calm/info-text';
++import { explained } from '../explained';
+ 
+ afterEach(cleanup);
+ 
+@@ -53,8 +53,8 @@ describe('the choice of the handling', () => {
+     render(wrap(<HandlingChoice value="todo" label="Handling" onChange={() => undefined} testId="h" />));
+     expect(screen.getByRole('group', { name: 'Handling' })).toBe(screen.getByTestId('h'));
+     expect(screen.getByTestId('h.info')).toHaveAccessibleName('About “Handling”');
+-    expect(infoText('h.info')).toBe(
+-      'To-do only: nothing starts until someone starts it. One session: one session works on the task directly. ' +
++    expect(explained('h.info')).toBe(
++      'To-do only: nothing starts until someone starts it.One session: one session works on the task directly.' +
+         'Orchestrator session: a session coordinates subagents, reviews and merges, and writes no code itself.',
+     );
+   });
+diff --git a/web/tests/ui/confirmations.test.tsx b/web/tests/ui/confirmations.test.tsx
+index d168551f74..f16140bcb7 100644
+--- a/web/tests/ui/confirmations.test.tsx
++++ b/web/tests/ui/confirmations.test.tsx
+@@ -13,7 +13,7 @@ import { I18nProvider } from '../../src/ui/i18n';
+ import { ConfirmationsSection, section } from '../../src/ui/settings/sections/confirmations';
+ import { AppEnvProvider } from '../../src/ui/shell/context';
+ import { appStandIn } from './app-stand-in';
+-import { infoText } from './calm/info-text';
++import { explained } from './explained';
+ 
+ const fresh = vi.hoisted(() => ({ assertion: vi.fn() }));
+ vi.mock('../../src/core/account/proof', () => ({ freshAssertion: fresh.assertion }));
+@@ -98,7 +98,7 @@ describe('the confirmations section', () => {
+     expect(screen.queryByTestId('confirmations.item')).toBeNull();
+     // the section draws its own head: the title with the explanation behind its (i)
+     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent(EN.t('confirmations.title'));
+-    expect(infoText('confirmations.info')).toBe(EN.t('confirmations.explain'));
++    expect(explained('confirmations.info')).toBe(EN.t('confirmations.explain'));
+     expect(calls.every(([, target]) => target.startsWith('/v1/'))).toBe(true);
+   });
+ 
+diff --git a/web/tests/ui/credentials.test.tsx b/web/tests/ui/credentials.test.tsx
+index 585f3e5256..f49f685dd0 100644
+--- a/web/tests/ui/credentials.test.tsx
++++ b/web/tests/ui/credentials.test.tsx
+@@ -38,7 +38,7 @@ import { botBody, TOKEN as TELEGRAM_TOKEN } from '../core/credentials/telegram-h
+ import { actor } from '../core/log/world';
+ import { SHOWN, TASK_USAGE } from '../core/consumption/world';
+ import { mount } from './chat-world';
+-import { infoText } from './calm/info-text';
++import { explained } from './explained';
+ 
+ afterEach(() => vi.useRealTimers());
+ 
+@@ -893,7 +893,7 @@ describe('model access', () => {
+     expect(screen.getByTestId('model.access.auto')).toBeChecked();
+     expect(screen.getByTestId('model.model.none')).toBeVisible();
+     // what each access means stands behind the (i) of the question, one paragraph each
+-    expect(infoText('model.access.info')).toMatch(/^Automatic: Your subscription, /);
++    expect(explained('model.access.info')).toMatch(/^Automatic: Your subscription, /);
+     // when the platform's access is not there is a state and stays on the page
+     expect(screen.getByTestId('model.platform-note')).toHaveTextContent('only on DFX execution devices');
+     fireEvent.click(screen.getByTestId('model.access.api_key'));
+diff --git a/web/tests/ui/deploy-approval.test.tsx b/web/tests/ui/deploy-approval.test.tsx
+index d3e6a3cad5..cd2426704b 100644
+--- a/web/tests/ui/deploy-approval.test.tsx
++++ b/web/tests/ui/deploy-approval.test.tsx
+@@ -34,7 +34,7 @@ import {
+ import { T0 } from '../core/log/world';
+ import { taskWorld } from '../core/tasks/world';
+ import { appStandIn } from './app-stand-in';
+-import { infoText } from './calm/info-text';
++import { explained } from './explained';
+ 
+ const RP = 'agent.dfx.swiss';
+ const ORIGIN = 'https://agent.dfx.swiss';
+@@ -336,8 +336,8 @@ describe('the approval page', () => {
+     await waitFor(() => expect(screen.getAllByTestId('deploy.key')).toHaveLength(12));
+     expect(screen.getAllByTestId('deploy.key')[0]).toHaveAttribute('data-state', 'signed');
+     expect(screen.getByTestId('deploy.count')).toHaveAttribute('data-count', '1');
+-    expect(infoText('deploy.count.info')).toContain('The device counts only the keys on its own list');
+-    expect(infoText('deploy.count.info')).toContain('You can give both signatures yourself');
++    expect(explained('deploy.count.info')).toContain('The device counts only the keys on its own list');
++    expect(explained('deploy.count.info')).toContain('You can give both signatures yourself');
+     // no key signs a text that is not shown above it: the warning and every line of the request precede each button
+     expect(screen.getByTestId('deploy.warning')).toBeVisible();
+     const what = screen.getByTestId('deploy.lines.what');
+diff --git a/web/tests/ui/github-identities.test.tsx b/web/tests/ui/github-identities.test.tsx
+index a2e1a3b5ea..08ca31fe41 100644
+--- a/web/tests/ui/github-identities.test.tsx
++++ b/web/tests/ui/github-identities.test.tsx
+@@ -27,7 +27,7 @@ import { actor, type Actor, TS } from '../core/log/world';
+ import { taskRow } from '../core/tasks/world';
+ import type { CredWorld } from '../core/credentials/world';
+ import { BODY, company, COMPANY, type IdentityHub, own, OWN, SECOND, sealed, world } from '../core/github/identity-hub';
+-import { infoText } from './calm/info-text';
++import { explained } from './explained';
+ import { MAIN, mount, TASK } from './chat-world';
+ import { labelDevice } from './device-labels';
+ 
+@@ -899,7 +899,7 @@ describe('the identity of a task', () => {
+     expect(screen.queryByTestId('task.identity.info')).toBeNull();
+     fireEvent.click(screen.getByTestId('task.identity.cancel'));
+     expect(screen.getByTestId('task.identity')).not.toHaveTextContent('co-author');
+-    expect(infoText('task.identity.info')).toContain('co-author');
++    expect(explained('task.identity.info')).toContain('co-author');
+   });
+ 
+   it('says "not verifiable" when the account that acts was written by a replaced agent (ADR-082 §9.14)', async () => {
+@@ -918,7 +918,7 @@ describe('the identity of a task', () => {
+     const { t } = await taskPage({ github_identity: COMPANY }, { member: true });
+     await waitFor(() => expect(screen.getByTestId('identities.name')).toHaveAttribute('data-kind', 'company'));
+     expect(screen.getByTestId('identities.name')).toHaveTextContent('a company account of the organization');
+-    expect(infoText('task.identity.info')).toContain('The company account commits');
++    expect(explained('task.identity.info')).toContain('The company account commits');
+     act(() => putTasks(t.store, [{ ...t.store.getState().tasks.tasks[TASK]!, github_identity: SECOND }]));
+     expect(screen.getByTestId('identities.name')).toHaveTextContent('another account');
+   });
+@@ -940,7 +940,7 @@ describe('the identity of a task', () => {
+   it('says in a private organization that the own account always acts', async () => {
+     await taskPage({ github_identity: null }, { private: true });
+     await screen.findByTestId('task.identity.info');
+-    expect(infoText('task.identity.info')).toContain("always use the task owner's own GitHub account");
++    expect(explained('task.identity.info')).toContain("always use the task owner's own GitHub account");
+     expect(screen.getByTestId('task.identity')).toHaveAttribute('data-private', 'true');
+     expect(screen.getByTestId('task.identity.own')).toBeVisible();
+   });
+diff --git a/web/tests/ui/merge-requests.test.tsx b/web/tests/ui/merge-requests.test.tsx
+index 7d7adb2a81..f5a970c05b 100644
+--- a/web/tests/ui/merge-requests.test.tsx
++++ b/web/tests/ui/merge-requests.test.tsx
+@@ -29,7 +29,7 @@ import { metPoints, mixedChecks, pointsWith, treeAnswer } from '../core/merges/t
+ import { taskWorld, type TaskWorld } from '../core/tasks/world';
+ import { appStandIn } from './app-stand-in';
+ import { emptyBrowser, mount } from './chat-world';
+-import { infoText } from './calm/info-text';
++import { explained } from './explained';
+ 
+ let profileSeq = 1;
+ 
+@@ -226,7 +226,7 @@ describe('merge by the hub', () => {
+     expect(screen.queryByTestId('merge.request')).toBeNull();
+     expect(section).not.toHaveTextContent(/\bask(ed|s)? (the hub|for (a|the|this) merge)|merge request/i);
+     // the view never offers GitHub's merge
+-    expect(infoText('merge.info')).toContain('Nobody merges on GitHub, whatever your role there.');
++    expect(explained('merge.info')).toContain('Nobody merges on GitHub, whatever your role there.');
+     expect(section.querySelector('a[href$="/pull/42"]')).toBeNull();
+     expect(onlyHub(t)).toBe(true);
+   });
+diff --git a/web/tests/ui/model-access.test.tsx b/web/tests/ui/model-access.test.tsx
+index 45e4907757..b6e4c97bdb 100644
+--- a/web/tests/ui/model-access.test.tsx
++++ b/web/tests/ui/model-access.test.tsx
+@@ -18,7 +18,7 @@ import { servedSwitch } from '../core/credentials/switch-rows';
+ import { answer as summaryAnswer, assertServedPair, SUMMARY, variant } from '../core/subscriptions/answer';
+ import { sessionRow, taskRow, taskWorld } from '../core/tasks/world';
+ import { mount } from './chat-world';
+-import { infoText } from './calm/info-text';
++import { explained } from './explained';
+ 
+ const AT = '2026-11-24T13:05:00.000Z';
+ const LATER = '2026-11-24T14:05:00.000Z';
+@@ -130,7 +130,7 @@ describe('fallback settings', () => {
+     // what each costs stays on the page; what happens without it stands behind the (i)
+     expect(screen.getByTestId('model.fallback')).toHaveTextContent("Charged by use to the organization's credit.");
+     expect(screen.getByTestId('model.fallback')).not.toHaveTextContent('the task waits');
+-    expect(infoText('model.fallback.info')).toContain('the task waits for the next free one.');
++    expect(explained('model.fallback.info')).toContain('the task waits for the next free one.');
+     expect(own).not.toBeChecked();
+     expect(platform).toBeChecked();
+     fireEvent.click(own);
+@@ -193,7 +193,7 @@ describe('the model of the subagents (ADR-1032)', () => {
+     expect(subagents).toHaveValue('');
+     expect(options(subagents)).toEqual(['Like the main agent', ...options(main).slice(1)]);
+     expect(options(subagents)).toEqual(['Like the main agent', 'claude-sonnet-4-5', 'claude-opus-4-1']);
+-    expect(infoText('model.subagents.info')).toBe(
++    expect(explained('model.subagents.info')).toBe(
+       'Applies to every subagent for which the main agent names no model of its own at the start.',
+     );
+     // untouched: the request of before
+@@ -238,7 +238,7 @@ describe('the model of the subagents (ADR-1032)', () => {
+     const subagents = screen.getByLabelText('Subagenten');
+     expect(subagents).toHaveValue('claude-opus-4-1');
+     expect(options(subagents)[0]).toBe('Wie Hauptagent');
+-    expect(infoText('model.subagents.info')).toBe(
++    expect(explained('model.subagents.info')).toBe(
+       'Gilt für jeden Subagenten, für den der Hauptagent beim Start kein eigenes Modell nennt.',
+     );
+     // the subscription allows it too: kept; the platform does not: like the main agent
+diff --git a/web/tests/ui/modes.test.tsx b/web/tests/ui/modes.test.tsx
+index 2f96f56718..e442f27148 100644
+--- a/web/tests/ui/modes.test.tsx
++++ b/web/tests/ui/modes.test.tsx
+@@ -18,7 +18,7 @@ import { ModeChips } from '../../src/ui/modes/ModeChips';
+ import { TaskModes } from '../../src/ui/screens/task/TaskModes';
+ import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
+ import { mount, TASK } from './chat-world';
+-import { infoText } from './calm/info-text';
++import { explained } from './explained';
+ 
+ const ADA = '0190f000-0000-7000-8000-0000000000c1';
+ const ORIGIN = '0190f000-0000-7000-8000-0000000000c2';
+@@ -98,7 +98,7 @@ describe('the working modes of a new task', () => {
+     expect(screen.getByRole('group', { name: 'Arbeitsweisen' })).toBe(field);
+     // what each mode does stands behind the one (i) of the field, not on the page
+     expect(screen.getAllByTestId('composer.mode')[1]).not.toHaveTextContent('Über Merge-Spur');
+-    expect(infoText('composer.modes.info')).toContain('Merge-Spur: Über Merge-Spur');
++    expect(explained('composer.modes.info')).toContain('Merge-Spur: Über Merge-Spur');
+     // the needs of a mode are named, nothing is added without the click
+     expect(screen.getByTestId('composer.mode.needs')).toHaveTextContent('Braucht: A38');
+     fireEvent.click(checks[1]!);
+@@ -245,7 +245,7 @@ describe('the coordinator as the chosen default of a new task (ADR-1417, coordin
+   it('path 1, first send: coordinator ticked, which the person sees, is sent as the chosen mode', async () => {
+     const t = await composer(true, WITH_COORDINATOR);
+     await screen.findByTestId('composer.modes');
+-    expect(infoText('composer.modes.info')).toContain('Was angehakt ist, geht mit der Aufgabe');
++    expect(explained('composer.modes.info')).toContain('Was angehakt ist, geht mit der Aufgabe');
+     await waitFor(() => expect(ticked().map((row) => row.dataset.mode)).toEqual(['coordinator']));
+     expect((await send(t)).modes).toEqual(['coordinator']);
+   });
+diff --git a/web/tests/ui/offers.test.tsx b/web/tests/ui/offers.test.tsx
+index 84a49ee128..843bdbb717 100644
+--- a/web/tests/ui/offers.test.tsx
++++ b/web/tests/ui/offers.test.tsx
+@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
+ import { formatMoney } from '../../src/core/i18n/format';
+ import { HubFailure, ORIGIN } from '../core/account/hub';
+ import { type makeApp, renderApp } from './harness';
+-import { infoText } from './calm/info-text';
++import { explained } from './explained';
+ 
+ type Made = Awaited<ReturnType<typeof makeApp>>;
+ 
+@@ -115,7 +115,7 @@ async function openCalculator(): Promise<HTMLElement> {
+   const calc = await screen.findByTestId('offers.calc');
+   const toggle = within(calc).getByTestId('offers.calc.disclosure.toggle');
+   expect(toggle).toHaveAttribute('aria-expanded', 'false');
+-  expect(infoText('offers.calc.info')).toMatch(/packages and the cost|Pakete und die Kosten/);
++  expect(explained('offers.calc.info')).toMatch(/packages and the cost|Pakete und die Kosten/);
+   expect(within(calc).queryByTestId('offers.calc.agents')).toBeNull();
+   fireEvent.click(toggle);
+   expect(toggle).toHaveAttribute('aria-expanded', 'true');
+diff --git a/web/tests/ui/pull-records.test.tsx b/web/tests/ui/pull-records.test.tsx
+index a3d7e602b8..89dd8d4110 100644
+--- a/web/tests/ui/pull-records.test.tsx
++++ b/web/tests/ui/pull-records.test.tsx
+@@ -47,7 +47,7 @@ import todosEmpty from '../core/records/contract/todos-empty.json';
+ import { taskWorld, type TaskWorld } from '../core/tasks/world';
+ import { mount } from './chat-world';
+ import { held } from './task-page/kit';
+-import { infoText } from './calm/info-text';
++import { explained } from './explained';
+ 
+ const PULL: PullRef = { repo: REPO, number: NUMBER };
+ 
+@@ -370,7 +370,7 @@ describe('the stored decision', () => {
+     expect(list.querySelector('details, button')).toBeNull();
+     expect(screen.getByTestId('records.decision.assessed')).toHaveAttribute('data-variant');
+     expect(screen.getByTestId('records.decision')).toHaveTextContent('Assessed');
+-    expect(infoText('records.decision.info')).toContain('The hub judges them once more right before the merge.');
++    expect(explained('records.decision.info')).toContain('The hub judges them once more right before the merge.');
+     expect(screen.queryByTestId('records.decision.blockers.rest')).toBeNull();
+   });
+ 
+diff --git a/web/tests/ui/query-overview.test.tsx b/web/tests/ui/query-overview.test.tsx
+index 3de8d679bc..ba436f795a 100644
+--- a/web/tests/ui/query-overview.test.tsx
++++ b/web/tests/ui/query-overview.test.tsx
+@@ -23,7 +23,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
+ import { CONFIG } from '../core/account/hub';
+ import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+ import { appStandIn } from './app-stand-in';
+-import { infoText } from './calm/info-text';
++import { explained } from './explained';
+ 
+ const A = '0190f000-0000-7000-8000-00000000000a';
+ const B = '0190f000-0000-7000-8000-00000000000b';
+@@ -443,7 +443,7 @@ describe('the query field of the task overview (WM-11)', () => {
+     mount(t);
+     await waitFor(() => expect(screen.getByTestId('query.filters.none')).toBeInTheDocument());
+     expect(screen.getByTestId('query.input')).toBeInTheDocument();
+-    expect(infoText('query.info')).toContain('your browser the sealed fields');
++    expect(explained('query.info')).toContain('your browser the sealed fields');
+   });
+ 
+   it('applies an empty saved filter as no query, and says when no filter is saved', async () => {
+diff --git a/web/tests/ui/release-keys.test.tsx b/web/tests/ui/release-keys.test.tsx
+index 7e88ced3ad..506a013ca3 100644
+--- a/web/tests/ui/release-keys.test.tsx
++++ b/web/tests/ui/release-keys.test.tsx
+@@ -18,7 +18,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
+ import { HubFailure, ORIGIN } from '../core/account/hub';
+ import { makeApp } from './harness';
+ import { withoutLazyScreens } from './lazy-screens';
+-import { infoText } from './calm/info-text';
++import { explained } from './explained';
+ 
+ // the key steps and the card are rendered directly: no route, so no lazy screen
+ withoutLazyScreens();
+@@ -58,7 +58,7 @@ describe('the key steps', () => {
+     // one key: no step is counted; what the key is stands behind the (i) of the button
+     expect(screen.queryByTestId('release.keys.step')).toBeNull();
+     expect(screen.getByTestId('release.keys.create')).toHaveTextContent('Create approval key');
+-    expect(infoText('release.keys.info')).toBe('A passkey only for approving releases. It never signs you in.');
++    expect(explained('release.keys.info')).toBe('A passkey only for approving releases. It never signs you in.');
+     fireEvent.click(screen.getByTestId('release.keys.create'));
+     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
+     expect(screen.getByTestId('release.keys.ready')).toHaveTextContent(
+@@ -83,7 +83,7 @@ describe('the key steps', () => {
+     expect(keys()).toHaveAttribute('data-step', 'further');
+     expect(screen.queryByTestId('release.keys.step')).toBeNull();
+     expect(screen.getByTestId('release.keys.create')).toHaveTextContent('Create further approval key');
+-    expect(infoText('release.keys.info')).toContain('It must be on another passkey provider');
++    expect(explained('release.keys.info')).toContain('It must be on another passkey provider');
+     fireEvent.click(screen.getByTestId('release.keys.create.other'));
+     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
+     expect(screen.getByTestId('release.keys.notice')).toHaveTextContent('Your further approval key is registered');
+@@ -102,7 +102,7 @@ describe('the key steps', () => {
+     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'second'));
+     expect(screen.getByTestId('release.keys.notice')).toHaveTextContent('Your first approval key is registered');
+     expect(screen.getByTestId('release.keys.step')).toHaveTextContent('Step 2 of 2');
+-    expect(infoText('release.keys.info')).toContain('It must be a key of its own');
++    expect(explained('release.keys.info')).toContain('It must be a key of its own');
+     // the second key on a security key or another device
+     fireEvent.click(screen.getByTestId('release.keys.create.other'));
+     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
+@@ -230,7 +230,7 @@ describe('the card of the release flow', () => {
+     on(made);
+     inApp(made, <ReleaseCard wg={WG} />);
+     expect(await screen.findByTestId('release.card')).toHaveTextContent('Production release');
+-    expect(infoText('release.info')).toContain('Set up your approval key once.');
++    expect(explained('release.info')).toContain('Set up your approval key once.');
+     fireEvent.click(screen.getByTestId('release.keys.open'));
+     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'only'));
+     fireEvent.click(screen.getByTestId('release.keys.close'));
 diff --git a/web/tests/ui/task-glance.test.tsx b/web/tests/ui/task-glance.test.tsx
 index edec0720c2..f82475de5c 100644
 --- a/web/tests/ui/task-glance.test.tsx
@@ -414,3 +821,241 @@ index edec0720c2..f82475de5c 100644
      // the hub's order, newest first: the merged one (created earlier) comes last
      expect(screen.getAllByTestId('glance.pull').map((node) => node.dataset.number)).toEqual([
        ...Array.from({ length: 11 }, (_, index) => String(111 - index)),
+diff --git a/web/tests/ui/task-handling.test.tsx b/web/tests/ui/task-handling.test.tsx
+index 81e4a57fae..6cb343e37c 100644
+--- a/web/tests/ui/task-handling.test.tsx
++++ b/web/tests/ui/task-handling.test.tsx
+@@ -31,7 +31,7 @@ import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
+ import { mount, TASK } from './chat-world';
+ import { entry, mount as mountKit } from './ticketing-kit';
+ import { appStandIn } from './app-stand-in';
+-import { infoText } from './calm/info-text';
++import { explained } from './explained';
+ 
+ const ON = { ...basic, features: { task_handling: true } } as unknown as PlatformConfig;
+ /** Task handling with the agent combinations of ADR-1027. */
+@@ -137,7 +137,7 @@ describe('the form "New task"', () => {
+   it('names the default model by what applies without a chosen model, by the switches', async () => {
+     const first = async () => within(await screen.findByTestId('composer.model')).getAllByRole('option')[0]!;
+     // behind the (i) of the model
+-    const order = () => infoText('composer.model.info');
++    const order = () => explained('composer.model.info');
+     // task handling on: the organization's model of the handling comes before the settings
+     await composer();
+     expect(await first()).toHaveTextContent(/^Default$/);
+@@ -178,7 +178,7 @@ describe('the form "New task"', () => {
+     // only rows of the first program, and "your current access" for the default of another program
+     expect((await options()).every((text) => text.includes('Claude Code'))).toBe(true);
+     // no combination is sent, but the hub takes the first program without the other default's model: the role model
+-    expect(infoText('composer.model.info')).toContain(ROLE_LINE);
++    expect(explained('composer.model.info')).toContain(ROLE_LINE);
+     prompt('Coordinate the release');
+     fireEvent.click(screen.getByTestId('composer.send'));
+     await waitFor(() => expect(posted(t)).toHaveLength(1));
+@@ -188,7 +188,7 @@ describe('the form "New task"', () => {
+   });
+ 
+   it('names the default line by what is sent', async () => {
+-    const line = () => infoText('composer.model.info');
++    const line = () => explained('composer.model.info');
+     // an explicit default of the first program with a model: the combination is sent, so the hub takes no default's
+     // model - the role model applies, else the settings
+     await composer({ config: MULTI, workgroup: agents(CLAUDE_SUB, 'claude-sonnet-5-5') });
+@@ -218,7 +218,7 @@ describe('the form "New task"', () => {
+       ['orchestrator', 'Orchestrator session'],
+     ]);
+     // what each does stands behind the (i) of the group
+-    expect(infoText('composer.handling.info')).toContain(
++    expect(explained('composer.handling.info')).toContain(
+       'Orchestrator session: a session coordinates subagents, reviews and merges, and writes no code itself.',
+     );
+     // the choice stands above the prompt field
+@@ -506,7 +506,7 @@ describe('the form "New task"', () => {
+     expect(screen.getByRole('group', { name: 'Wie wird der Task bearbeitet?' })).toBe(choice());
+     const [todo, session, orchestrator] = screen.getAllByTestId('composer.handling.option');
+     expect(todo).toHaveTextContent(/^Nur To-do$/);
+-    expect(infoText('composer.handling.info')).toContain('Nur To-do: Nichts startet, bis jemand den Task startet.');
++    expect(explained('composer.handling.info')).toContain('Nur To-do: Nichts startet, bis jemand den Task startet.');
+     expect(session).toHaveTextContent('Eine Session');
+     expect(orchestrator).toHaveTextContent('Orchestrator-Session');
+   });
+@@ -886,7 +886,7 @@ describe('the handling on the tab "Details"', () => {
+     const entry = async () => (await select()).querySelector('option[value=""]')!;
+     const picked = async () => {
+       await select();
+-      return infoText('task.model.info');
++      return explained('task.model.info');
+     };
+     const ROLE =
+       "Without a chosen model: the organization's model for how the task is handled, else the model of your settings.";
+@@ -1205,24 +1205,24 @@ describe('the page "Task handling"', () => {
+     expect(screen.getByTestId('task-handling.stored')).toHaveTextContent('The organization uses the defaults.');
+     await waitFor(() => expect(select('orchestratorModel')).toHaveDisplayValue('Fable 5.2'));
+     expect(screen.getByLabelText('Orchestrator model')).toBe(select('orchestratorModel'));
+-    expect(infoText('task-handling.orchestratorModel.info')).toBe(
++    expect(explained('task-handling.orchestratorModel.info')).toBe(
+       "Applies when nobody chose a model for the task and the workgroup's default agent names none. An orchestrator " +
+         'session always runs Claude Code.',
+     );
+     expect(screen.getByTestId('task-handling.orchestratorModel.default')).toHaveTextContent('Default: Fable 5.2');
+     // every subagent of an orchestrator task at any depth, not only a child of the orchestrator session (ADR-1012 §4)
+-    expect(infoText('task-handling.executorModel.info')).toBe(
++    expect(explained('task-handling.executorModel.info')).toBe(
+       'For the subagents of a task handled by an orchestrator session, at any depth, when their request names no ' +
+         'model. A subagent below one that named its own model follows that one. A model a person chose for the task ' +
+         "comes first. Applies only where the task's agent runs this model.",
+     );
+     expect(screen.getByTestId('task-handling.executorModel.default')).toHaveTextContent('Default: Opus 5.5');
+-    expect(infoText('task-handling.sessionModel.info')).toBe(
++    expect(explained('task-handling.sessionModel.info')).toBe(
+       "Applies when nobody chose a model for the task and the workgroup's default agent names none, and only where " +
+         "the task's agent runs this model.",
+     );
+     // the preselection of both forms and the hub's handling of a task with a prompt that names none (`for_new_task`)
+-    expect(infoText('task-handling.defaultHandling.info')).toBe(
++    expect(explained('task-handling.defaultHandling.info')).toBe(
+       'Preselected in “New task” and “Capture task”. A new task with a prompt that names no handling, also from the ' +
+         'agent tool, takes it as well; with “To-do only” such a task runs as one session.',
+     );
+@@ -1342,11 +1342,11 @@ describe('the page "Task handling"', () => {
+     expect(screen.getByLabelText('Orchestrator-Modell')).toBe(select('orchestratorModel'));
+     expect(screen.getByTestId('task-handling.save')).toHaveTextContent('Speichern');
+     expect(screen.getByTestId('task-handling.reset')).toHaveTextContent('Zurück zu den Standardwerten');
+-    expect(infoText('task-handling.defaultHandling.info')).toBe(
++    expect(explained('task-handling.defaultHandling.info')).toBe(
+       'Vorausgewählt in „Neuer Task“ und „Task erfassen“. Auch ein neuer Task mit Prompt, der keine Bearbeitung nennt, ' +
+         'nimmt sie, auch aus dem Agent-Tool; bei „Nur To-do“ läuft ein solcher Task als eine Session.',
+     );
+-    expect(infoText('task-handling.executorModel.info')).toBe(
++    expect(explained('task-handling.executorModel.info')).toBe(
+       'Für die Subagents eines Tasks mit Orchestrator-Session, in jeder Tiefe, wenn ihre Anfrage kein Modell nennt. ' +
+         'Ein Subagent unter einem, der sein eigenes Modell nannte, folgt diesem. Ein Modell, das eine Person für den ' +
+         'Task gewählt hat, geht vor. Gilt nur, wo der Agent des Tasks dieses Modell ausführt.',
+diff --git a/web/tests/ui/task-todos.test.tsx b/web/tests/ui/task-todos.test.tsx
+index 4cacc46d2b..3fb5e507f6 100644
+--- a/web/tests/ui/task-todos.test.tsx
++++ b/web/tests/ui/task-todos.test.tsx
+@@ -33,7 +33,7 @@ import {
+ } from '../core/records/fixtures';
+ import { taskWorld, type TaskWorld } from '../core/tasks/world';
+ import { mount } from './chat-world';
+-import { infoText } from './calm/info-text';
++import { explained } from './explained';
+ 
+ const TODOS = `GET /v1/tasks/${TASK}/todos`;
+ 
+@@ -337,7 +337,7 @@ describe('the actions of a person', () => {
+     fireEvent.click(screen.getByTestId('todos.done'));
+     const dialog = screen.getByTestId('todos.done.dialog');
+     expect(within(dialog).getByTestId('todos.done.text')).toHaveTextContent('Text b1');
+-    expect(infoText('todos.done.info')).toBe('The hub records the pull request with the head it keeps for it.');
++    expect(explained('todos.done.info')).toBe('The hub records the pull request with the head it keeps for it.');
+     // no address yet: nothing to confirm
+     expect(screen.getByTestId('todos.done.dialog.confirm')).toBeDisabled();
+     fireEvent.change(screen.getByTestId('todos.done.pull'), { target: { value: `${REPO}#${NUMBER}` } });
+diff --git a/web/tests/ui/text-composer.test.tsx b/web/tests/ui/text-composer.test.tsx
+index f6dc90b401..24ae98bdae 100644
+--- a/web/tests/ui/text-composer.test.tsx
++++ b/web/tests/ui/text-composer.test.tsx
+@@ -19,7 +19,7 @@ import {
+ import { I18nProvider } from '../../src/ui/i18n';
+ import { AppEnvProvider } from '../../src/ui/shell/context';
+ import { appStandIn } from './app-stand-in';
+-import { infoText } from './calm/info-text';
++import { explained } from './explained';
+ 
+ const TEXTS: ComposerTexts = {
+   label: 'direct.composer.label',
+@@ -59,7 +59,7 @@ describe('the text composer', () => {
+     const { onSend } = mount();
+     expect(screen.getByTestId('t.own')).toHaveTextContent('above the field');
+     expect(screen.getByLabelText('Message to Bob')).toBe(field());
+-    expect(infoText('t.info')).toBe('Enter sends, Shift+Enter starts a new line.');
++    expect(explained('t.info')).toBe('Enter sends, Shift+Enter starts a new line.');
+     expect(send()).toBeDisabled();
+     fireEvent.submit(screen.getByTestId('t'));
+     fireEvent.change(field(), { target: { value: '  Hallo  ' } });
+diff --git a/web/tests/ui/urgency-hold.test.tsx b/web/tests/ui/urgency-hold.test.tsx
+index fdfec0dfad..401bcce307 100644
+--- a/web/tests/ui/urgency-hold.test.tsx
++++ b/web/tests/ui/urgency-hold.test.tsx
+@@ -29,7 +29,7 @@ import { answer, SUMMARY, variant } from '../core/subscriptions/answer';
+ import { sessionRow, taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
+ import { MEASURED, servedHold, servedHolds } from '../core/urgency/served';
+ import { mount } from './chat-world';
+-import { infoText } from './calm/info-text';
++import { explained } from './explained';
+ 
+ // the hub's name of the switch (`src/agent_hub/features.json`), written out: the client must ask for exactly it
+ const switched = (t: Pick<TaskWorld, 'store'>, on: boolean) =>
+@@ -57,7 +57,7 @@ describe('the line of the task page', () => {
+       `Paused by its urgency “Normal”: the organization's free subscription quota is 4.5% (as of ${clock(MEASURED)}); ` +
+         'the threshold of this urgency is 6%. It continues by itself.',
+     );
+-    expect(infoText('task.urgency-hold.info')).toBe(
++    expect(explained('task.urgency-hold.info')).toBe(
+       'The task continues once the figure is at 6% or above and the pause has lasted at least 15 minutes. A higher ' +
+         'urgency lifts the pause at once when the figure reaches its threshold; “Urgent” always does.',
+     );
+@@ -70,7 +70,7 @@ describe('the line of the task page', () => {
+     expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
+       /“Low”: the organization's free subscription quota is 4\.5% \(as of [^)]+\); the threshold of this urgency is 10%\. It continues by itself\./,
+     );
+-    expect(infoText('task.urgency-hold.info')).toContain('once the figure is at 10% or above');
++    expect(explained('task.urgency-hold.info')).toContain('once the figure is at 10% or above');
+     // without a measured figure it says so; a session on Fable is held by the Fable quota
+     act(() => putUrgencyHold(t.store, row.task_id, servedHold({ figure: null, urgency: 'low', threshold: 10 })));
+     expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
+@@ -98,7 +98,7 @@ describe('the line of the task page', () => {
+       /^Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation ist gerade nicht gemessen; die Schwelle dieser Dringlichkeit ist 6 %\. Die Aufgabe geht von selbst weiter\.$/,
+     );
+     // German sets a no-break space before the percent sign
+-    expect(infoText('task.urgency-hold.info')).toBe(
++    expect(explained('task.urgency-hold.info')).toBe(
+       'Die Aufgabe geht weiter, sobald der Wert bei 6\u00a0% oder darüber liegt und die Pause mindestens 15 Minuten ' +
+         'gedauert hat. Eine höhere Dringlichkeit hebt die Pause sofort auf, wenn der Wert ihre Schwelle erreicht; ' +
+         '„Dringend“ immer.',
+diff --git a/web/tests/ui/workgroups.test.tsx b/web/tests/ui/workgroups.test.tsx
+index ee136b7eee..3fe107c489 100644
+--- a/web/tests/ui/workgroups.test.tsx
++++ b/web/tests/ui/workgroups.test.tsx
+@@ -17,7 +17,7 @@ import { idOf } from '../core/log/world';
+ import { orgWorld } from '../core/org/world';
+ import { mount, names } from './org-world';
+ import derived from '../../../contracts/fixtures/api/workgroup-get.response/valid/derived.json';
+-import { infoText } from './calm/info-text';
++import { explained } from './explained';
+ 
+ afterEach(() => vi.useRealTimers());
+ 
+@@ -232,7 +232,7 @@ describe('workgroup screen', () => {
+     const select = await screen.findByTestId<HTMLSelectElement>('workgroups.placement.session-vm-cpus');
+     expect(select.value).toBe('4');
+     // the package and what the size applies to, behind the (i) of the label
+-    expect(infoText('workgroups.placement.session-vm-cpus.info')).toMatch(/^Package: 1 CPU core.*replaced\.$/);
++    expect(explained('workgroups.placement.session-vm-cpus.info')).toMatch(/^Package: 1 CPU core.*replaced\.$/);
+     // chosen and chosen back: the size the hub has, so nothing of it is sent
+     fireEvent.change(select, { target: { value: '8' } });
+     fireEvent.change(select, { target: { value: '4' } });
+diff --git a/web/tests/ui/workvm.test.tsx b/web/tests/ui/workvm.test.tsx
+index eff1aa98d9..f4d033aa7b 100644
+--- a/web/tests/ui/workvm.test.tsx
++++ b/web/tests/ui/workvm.test.tsx
+@@ -16,7 +16,7 @@ import { useWorkvmTimes } from '../../src/ui/screens/session/WorkvmRuntime';
+ import { formatRuntime } from '../../src/core/chat/workvm';
+ import { type TaskWorld, taskWorld } from '../core/tasks/world';
+ import { MAIN, mount, TASK, verified } from './chat-world';
+-import { infoText } from './calm/info-text';
++import { explained } from './explained';
+ 
+ afterEach(() => vi.useRealTimers());
+ 
+@@ -382,7 +382,7 @@ describe('work VM panel of the session', () => {
+     expect(screen.getByTestId('workvm.panel.runtime')).toHaveTextContent('Runtime 11 s');
+     act(() => vi.advanceTimersByTime(2_000));
+     expect(screen.getByTestId('workvm.panel.runtime')).toHaveTextContent('Runtime 13 s');
+-    expect(infoText('workvm.panel.info')).toContain('releases it when it is done');
++    expect(explained('workvm.panel.info')).toContain('releases it when it is done');
+   });
+ 
+   it('shows the deleted VM with its reason; the runs are the chat items of the session only (ADR-642)', async () => {

@@ -22,5 +22,5 @@ For every opened symbol the run pressed Escape and saw the text close while the 
 
 `prepared/` holds what follows once pull request 2818 is on `develop`:
 
-- `after-2818.patch`: the last text (`glance.stage.note`, then `glance.pulls.all.note`) behind the symbol of its list page, its tests and the data file; made on 2818 at `4b71838e` merged with `20ae7c4f`; its hunk of `info.test.tsx` was fitted to the later head by hand.
-- `execution.json`: that data file as a whole, with 606 entries and none of them open.
+- `after-2818.patch`: the last text (`glance.stage.note`, then `glance.pulls.all.note`) behind the symbol of its list page, its tests, the data file, and `explained` of 2818 in place of the own test helper `infoText`, which goes; made on 2818 at `f4e7de51` merged with 2820 at `de51d1d5` and `develop` at `8c37e726`; no test ran on it.
+- `execution.json`: that data file as a whole, with 608 entries and none of them open.
