@@ -2832,6 +2832,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Umsetzung:** [ADR-080](adr/080-test-runs-as-operations.md), Nachtrag 2026-12-12 (mit dem Entscheid vom
     2026-12-14): kein Protokoll-Objekt, die Referenz nennt Grösse und Ort.
 - **Geändert durch [E-83](#e-83)** (2026-12-14): Den aktuellen Zustand jedes Pull Requests der Core-Repositories speichert der Hub, obwohl GitHub ihn hält; Texte, Diffs und Logs bleiben nur bei GitHub ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §4).
+- **Ausnahme vom 2026-12-26 – die Werte der Test- und Messlisten:** Der Hub speichert die gelesenen Werte genau dieser zwei Listen je Core-Repository (Testläufe und Antwortzeiten), nie die Datei selbst und keine andere Datei.
+  - **Frage:** „Darf der Hub die Werte der Test- und Messlisten speichern?
+    Die Regel E-67 verbietet bisher Kopien von Repo-Dateien, auch in Teilen.
+    Ich empfehle Ja, nur für diese beiden Listen (#2784).“
+  - **Wortlaut** des Entscheids vom 2026-12-26, auf drei offene Empfehlungen zusammen, darunter diese: „mach alles vollständig!“
+  - **Umsetzung:** [ADR-2784](adr/2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md).
 
 <a id="e-68"></a>
 
