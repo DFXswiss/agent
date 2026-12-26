@@ -658,11 +658,11 @@ def test_a_walk_answered_past_the_deadline_reads_no_address_and_asks_nothing(sce
 # --- the App's budget ---
 
 
-def test_no_redelivery_below_the_budget_floor_and_one_a_pass_without_a_reading(scene: Scene) -> None:
+def test_no_redelivery_below_the_budget_floor_and_the_bound_of_a_pass_without_a_reading(scene: Scene) -> None:
     lost_ones(scene, 3)
     scene.run()  # the address is read with a reading of the budget
     scene.source.redeliveries.clear()
-    lost_ones(scene, 3, start=10)
+    lost_ones(scene, redelivery.PER_PASS + 1, start=10)
     scene.source.left = ledger.BUDGET_FLOOR + 1
     pages = scene.source.pages
 
@@ -676,7 +676,102 @@ def test_no_redelivery_below_the_budget_floor_and_one_a_pass_without_a_reading(s
     scene.source.on_page = None
     scene.source.left = None
     scene.later()
-    assert len(scene.source.redeliveries) == 1  # without a reading: one ask a pass
+    assert len(scene.source.redeliveries) == redelivery.PER_PASS  # without a reading the bound of every pass
+
+
+def test_without_a_reading_the_ledger_s_own_bound_counts_every_request_and_ends_the_asks(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One page, one read of the address and two redeliveries are the four requests of a bound of 4: the pass asks no
+    more, the next one lists nothing and shows `throttled`, and an hour after the first request the rest is asked."""
+    monkeypatch.setattr(ledger, "OWN_PER_HOUR", 4)
+    scene.source.left = None
+    lost_ones(scene, 3)
+    scene.run()
+    assert (scene.source.pages, scene.source.address_reads, len(scene.source.redeliveries)) == (1, 1, 2)
+    scene.later()
+    assert (scene.source.pages, len(scene.source.redeliveries)) == (1, 2)
+    assert scene.health()["error"] == "throttled"
+    assert "list_failed" in scene.reasons()
+    scene.later(3600 - ledger.PASS_SECONDS)
+    assert len(scene.source.redeliveries) == 3
+    assert scene.health()["error"] is None
+    scene.later()
+    assert {row[3] for row in scene.gaps()} == {"stored"}
+    assert scene.reasons() == []  # the reading is still missing: no reason
+
+
+def test_the_own_bound_leaves_no_room_for_the_address(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ledger, "OWN_PER_HOUR", 1)
+    scene.source.left = None
+    lost_ones(scene, 1)
+    scene.run()
+    assert (scene.source.pages, scene.source.address_reads) == (1, 0)
+    assert scene.source.redeliveries == []
+
+
+def test_a_provider_busy_at_every_third_ask_only_slows_the_redelivery(scene: Scene) -> None:
+    """Another thread holds the provider's lock at every third ask, far more often than a token mint an hour and a
+    verification every 300 seconds hold it: each such ask is taken back and ends its pass, the identity's hour keeps
+    it, and 40 gaps still close within 11 minutes, inside the hour's bound."""
+    at_hour(scene, 0)
+    lost = lost_ones(scene, 40)
+    original = scene.source.redeliver
+    calls: list[int] = []
+
+    def busy(attempt_id: int) -> listing.Answered:
+        calls.append(attempt_id)
+        if len(calls) % 3 == 0:
+            raise listing.Failed("provider_busy")
+        return original(attempt_id)
+
+    scene.source.redeliver = busy  # type: ignore[method-assign]
+    for _ in range(22):
+        scene.later()
+    assert scene.health()["open_failed"] == 0
+    assert sorted(scene.source.redeliveries) == sorted(attempt.id for attempt in lost)
+    not_sent = ledger.STATS.asked[(HOOK, "not_sent")]
+    assert not_sent == len(calls) // 3
+    [[this_hour]] = scene.watch.desk.rows("SELECT this_hour FROM hub.gh_redelivery_budget")
+    assert this_hour == len(lost) + not_sent < redelivery.PER_HOUR
+
+
+def busy_list(scene: Scene, seconds: float, per_hour: int = 6000) -> None:
+    """Advance the clock by `seconds` while GitHub lists `per_hour` attempts an hour the hub holds: each answered `409`,
+    the route's replay guard, so none is posted or stored."""
+    count = round(seconds * per_hour / 3600)
+    for _ in range(count):
+        scene.watch.hub.clock.advance(seconds / count)
+        payload = {"ref": "refs/heads/main"}
+        scene.hooks.send(APP_ID, "push", payload, sink=lambda url, headers, body: 409, now=scene.now())
+
+
+def test_without_a_reading_a_backlog_of_a_busy_hook_is_redelivered_at_the_designed_pace(scene: Scene) -> None:
+    """GitHub never names the App's remaining budget, the hook lists 6 000 attempts an hour, also between the passes,
+    and 90 deliveries are missing. A sweep needs 17 pages (990 seconds of the list): two passes, and the passes after
+    it ask `PER_PASS` each until the next sweep, so every gap closes within 15 minutes. With one page and one ask a
+    pass a walk hardly ever ended before the next sweep was due, and an hour of passes closed a handful."""
+    scene.source.left = None
+    busy_list(scene, 1)
+    scene.run()
+    busy_list(scene, 1000)
+    lost = lost_ones(scene, 90)
+    pages: list[int] = []
+    while len(pages) < 3600 / ledger.PASS_SECONDS:
+        before = scene.source.pages
+        busy_list(scene, ledger.PASS_SECONDS)
+        scene.run()
+        pages.append(scene.source.pages - before)
+        if scene.health()["open_failed"] == 0:
+            break
+    asked = scene.source.redeliveries
+    figures = f"{len(asked)} asks in {len(pages)} passes, {scene.health()['open_failed']} gaps open"
+    assert scene.health()["open_failed"] == 0, figures
+    assert sorted(asked) == sorted(attempt.id for attempt in lost), figures  # each once
+    assert len(pages) <= 30, figures  # 15 minutes: 23 passes of 4 asks and the open sweeps
+    assert max(pages) == ledger.WALK_PAGES  # a sweep reads its pages at the pace of a pass with a reading
+    assert {row[3] for row in scene.gaps()} == {"stored"}
+    assert scene.health()["budget_unknown"] is True
 
 
 # --- step 4: a wrong secret ---
@@ -1108,6 +1203,8 @@ def test_the_bounds_are_pinned() -> None:
     assert redelivery.PER_HOUR <= 500 / 2  # fewer than 2 * PER_HOUR in any 60 minutes
     assert redelivery.PER_HOUR / (redelivery.PER_PASS * 60 / ledger.PASS_SECONDS) == 30  # minutes for an hour's asks
     assert redelivery.PER_HOUR * 3 / 2 < 500  # the worst case at that pace, 360
+    assert ledger.OWN_PER_HOUR == 1560 + 480 == 2040  # the most pages of an hour and its redeliveries' ceiling
+    assert 5000 - ledger.OWN_PER_HOUR >= 2 * ledger.BUDGET_FLOOR  # the room of the mints and the verification
 
 
 @pytest.mark.parametrize(("asked", "expected"), [(0, 120), (1, 900), (2, 7200), (3, 43200), (4, None)])
