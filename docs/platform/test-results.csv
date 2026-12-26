@@ -35,7 +35,7 @@ hub/autofix,2026-12-26T21:25:01Z,115.988,2,pass,
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass,
 
-hub/automerge,2026-12-26T19:15:34Z,343.847,4,fail,2027-01-10T00:00:00Z
+hub/automerge,2026-12-26T19:16:03Z,387.320,2,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
@@ -85,7 +85,7 @@ hub/contexts: pull request links and people,2026-12-26T11:57:58Z,387.933,2,pass,
 
 hub/contexts: pull request watch,2026-12-26T19:27:53Z,503.040,2,fail,2027-01-10T00:00:00Z
 
-hub/coordinator,2026-12-26T18:17:06Z,691.747,4,fail,2027-01-10T00:00:00Z
+hub/coordinator,2026-12-26T19:10:23Z,429.525,2,fail,2027-01-10T00:00:00Z
 
 hub/core,2026-12-26T20:39:32Z,375.217,4,pass,
 
