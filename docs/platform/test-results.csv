@@ -143,7 +143,7 @@ hub/models: private admin access,2026-12-24T19:40:08Z,213.038,1,pass,
 
 hub/models: program limits and quotas,2026-12-25T05:22:44Z,247.515,4,fail,2027-01-24T00:00:00Z
 
-hub/models: replay and refusals,2026-12-25T07:30:42Z,80.942,4,pass,
+hub/models: replay and refusals,2026-12-26T16:07:13Z,145.602,2,pass,
 
 hub/models: reviews,2026-12-25T05:16:01Z,416.384,4,fail,2027-01-24T00:00:00Z
 
@@ -171,7 +171,7 @@ hub/operations: records,2026-12-26T12:09:14Z,452.319,4,fail,2027-01-24T00:00:00Z
 
 hub/operations: register and dispatch,2026-12-26T11:03:47Z,236.645,2,pass,
 
-hub/organizations,2026-12-25T08:42:53Z,256.070,2,pass,
+hub/organizations,2026-12-26T15:51:40Z,457.686,2,pass,
 
 hub/outbox,2026-12-25T18:29:48Z,200.633,2,pass,
 
@@ -187,17 +187,17 @@ hub/pulls,2026-12-26T15:37:42Z,368.628,4,fail,2027-01-10T00:00:00Z
 
 hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
-hub/pulls: routes,2026-12-25T14:08:35Z,173.390,2,pass,
+hub/pulls: routes,2026-12-26T14:10:40Z,247.860,2,pass,
 
 hub/records,2026-12-25T14:07:19Z,76.535,2,pass,
 
 hub/requests,2026-12-25T08:04:42Z,84.630,2,pass,
 
-hub/scheduler,2026-12-26T14:25:34Z,453.623,4,fail,2027-01-09T00:00:00Z
+hub/scheduler,2026-12-26T12:53:22Z,437.961,2,fail,2027-01-09T00:00:00Z
 
 hub/scheduler: occupancy,2026-12-25T03:45:44Z,77.904,4,pass,
 
-hub/scheduler: placement and reach,2026-12-25T09:02:24Z,137.510,2,pass,
+hub/scheduler: placement and reach,2026-12-26T13:11:11Z,213.969,2,fail,2027-01-09T00:00:00Z
 
 hub/sessions,2026-12-25T12:06:12Z,84.189,4,pass,
 
@@ -475,13 +475,13 @@ web e2e volume/tasks,2026-12-24T23:33:49Z,82.043,4,pass,
 
 web e2e volume/topics and timeline,2026-12-24T23:41:09Z,534.281,4,pass,
 
-web e2e/account and passkeys,2026-12-19T07:28:53Z,110.829,4,pass,2027-01-24T00:00:00Z
+web e2e/account and passkeys,2026-12-26T16:10:34Z,51.399,4,pass,
 
 web e2e/automation and boards,2026-12-25T13:07:40Z,261.784,4,pass,
 
 web e2e/basics,2026-12-25T13:49:42Z,478.661,2,pass,
 
-web e2e/invites and admission,2026-12-19T07:26:57Z,94.525,4,pass,2027-01-24T00:00:00Z
+web e2e/invites and admission,2026-12-26T16:09:45Z,49.280,4,pass,
 
 web e2e/pages of visitors,2026-12-25T11:43:21Z,224.914,2,pass,
 
@@ -493,7 +493,7 @@ web e2e/subscriptions costs and support,2026-12-19T07:27:02Z,185.231,4,pass,2027
 
 web e2e/tasks,2026-12-25T12:26:03Z,746.234,4,pass,
 
-web e2e/time to interactive,2026-12-19T07:27:01Z,27.463,4,pass,2027-01-24T00:00:00Z
+web e2e/time to interactive,2026-12-26T16:06:28Z,23.009,4,pass,
 
 web e2e/work management,2026-12-19T07:28:30Z,216.247,4,pass,2027-01-24T00:00:00Z
 
