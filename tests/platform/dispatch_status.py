@@ -151,9 +151,15 @@ platform-pr-check that posts no status has `PART_PERMISSIONS`."""
 PART_PERMISSIONS = {"contents": "read"}
 """The job permissions of the part `web` of platform-pr-check: it reads the checkout and posts nothing."""
 
-LIGHT_START_JOBS = {"platform-pr-check.yml": "platform", "platform-static.yml": "static"}
-"""The job of each light workflow that posts `pending` in its second step: in platform-pr-check the part `platform`,
-which runs on every event, and the job `check` after the parts posts the result (`LIGHT_CONTEXTS`)."""
+LIGHT_START_JOBS = {"platform-pr-check.yml": "platform"}
+"""The job of each light workflow that posts `pending` right after its head check, one step per context of the file in
+the order of `LIGHT_CONTEXTS`: in platform-pr-check the part `platform`, which runs on every event; the job `check`
+after the parts posts the result of the run, and the part `platform` the result of its static checks (ADR-2775).
+platform-static posts no status since ADR-2775 (`QUIET_LIGHT`)."""
+
+QUIET_LIGHT = ("platform-static.yml", "static")
+"""The light workflow that posts no status (ADR-2775): its checks run in the part `platform` of platform-pr-check, which
+posts their context; its one job keeps its triggers and name for the readers of its run and ends within seconds."""
 
 DISPATCH = "github.event_name == 'workflow_dispatch'"
 STEPS = {
@@ -185,14 +191,28 @@ def suite_condition(name: str, condition: str) -> str:
 PERMISSIONS = {"contents": "read", "statuses": "write"}
 """The job permissions of every job that posts a status, and of every job that calls a suite that does."""
 
+STATIC_CONTEXT = "platform-static / static (workflow_dispatch)"
+
 LIGHT_CONTEXTS = {
     ("platform-pr-check.yml", "check"): "platform-pr-check / check (workflow_dispatch)",
-    ("platform-static.yml", "static"): "platform-static / static (workflow_dispatch)",
+    ("platform-pr-check.yml", "platform"): STATIC_CONTEXT,
 }
-"""The context of each light job; the gate posts the same one right before its dispatch."""
+"""The context of each light job that posts a result: the job `check` the run's, the part `platform` the one of its
+static checks, which platform-static posted before ADR-2775 and keeps its name."""
 
-GATE_CONTEXTS = {name: context for (name, _job), context in LIGHT_CONTEXTS.items()}
-"""The context the gate posts per light workflow file: the one its job posts."""
+GATE_CONTEXTS = {
+    "platform-pr-check.yml": LIGHT_CONTEXTS[("platform-pr-check.yml", "check")],
+    "platform-static.yml": STATIC_CONTEXT,
+}
+"""The context the gate names per light workflow file it dispatches. It posts one only when the workflow file at the
+head names it in a line `CONTEXT: <context>` (its `reports`): platform-pr-check does; platform-static does not since
+ADR-2775, so the gate posts nothing for it, and the part `platform` of platform-pr-check posts that context."""
+
+STATIC_RESULT = (
+    "${{ steps.static.outcome == 'success' && 'success' || job.status == 'cancelled' && 'cancelled' || 'failure' }}"
+)
+"""The `RESULT` of the last step of the part `platform`: the result of its step `static`, also when a later step fails
+or the part is cancelled after it; `cancelled` when the part was cancelled before it passed; else `failure`."""
 
 HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
     "test.yml": {
@@ -347,9 +367,12 @@ def _light(kind: str, name: str, job_name: str) -> dict[str, Any]:
 
 def light_final(name: str, job_name: str) -> dict[str, Any]:
     """The last step of a light job: its result as the commit status of a dispatched run; in the job `check` of
-    platform-pr-check `cancelled` when a part was cancelled (`PARTS_RESULT`)."""
+    platform-pr-check `cancelled` when a part was cancelled (`PARTS_RESULT`), in its part `platform` the result of the
+    static checks (`STATIC_RESULT`)."""
     step = _light("final", name, job_name)
-    if name == "platform-pr-check.yml":
+    if (name, job_name) == ("platform-pr-check.yml", "platform"):
+        step["env"]["RESULT"] = STATIC_RESULT
+    elif name == "platform-pr-check.yml":
         step["env"]["RESULT"] = PARTS_RESULT
     return step
 

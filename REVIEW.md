@@ -213,11 +213,21 @@ For a change of the web client each of these is a defect:
   Exception by the owner's decision of 2026-12-11: "My
   subscriptions" (`/subscriptions`) may be higher, its two charts stand one below the other in the full width (ADR-796
   section 8 point 6, `C2_ACCEPTED` of `web/e2e/volume/calm.ts`); that is no defect.
-- A list on a landing page shows more than 10 items, or shows 10 of more without the link "Show all {n}" (C3), or a
-  landing page does not open with its summary of at most six figures (C14).
+- A list on a page that shows anything else as well has more than 10 entries, or loads more than these from the Agent API (C3).
+  The same holds for a list with more entries that lacks the one link "Show all {n}" with the total to a page of its own, or whose link loses the chosen filters.
+  Only two views have no limit of 10: a page whose single purpose is one list, and a conversation.
+  A list page may also carry the actions on its own list, the one that adds an entry included, because they serve only that list; anything else (another list, figures that do not filter it, other content) makes it a mixed page.
+  A conversation (chat, transcript, messages) is the single purpose of its view; its older entries come while scrolling.
+  The rule holds for tables, cards, trees and lists in dialogs alike; a selection field with search is no list.
+- A control brings further entries of a list, such as "50 more entries – show", "Load more", "Load all" or "Search further", or a list page has numbered pages (C4).
+  A list page brings further entries by itself while scrolling, usable by keyboard and screen reader, with a bounded number of rows in the document ([06-web.md section 12.4](docs/platform/spec/06-web.md#124-lists-and-time)).
+  "Try again" beside the error of a failed read is no such control.
+- Each violation of the two points above blocks the merge: it is a finding of the class `merge_blocker` with the harm `rule`.
+- A landing page does not open with its summary of at most six figures (C14).
   The open pull request overview `/o/:org/pulls` (the one entry "Pull Requests" since the owner's decision of 2026-12-19, ADR-1516 section 5) has no exception to C2 or C3: the owner's decision of 2026-12-18 withdrew it ([ADR-1516](docs/platform/adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 4).
   Its one exception to C14 is the owner's order of 2026-12-19: its chart "Open pull requests over time" stands at the very top, and the summary follows it directly (ADR-796 section 10, ADR-1516 section 8); that is no defect.
-  While the feature `pulls_one_page` is on, the owner's order of 2026-12-21 makes `/o/:org/pulls` the one complete page of the pull requests, a page that shows everything with `data-calm-page="full-list"` and its long lists windowed (ADR-796 section 11, ADR-1516 section 9); that is no defect.
+  While the feature `pulls_one_page` is on, `/o/:org/pulls` holds every view of the pull requests and may be higher than C2 allows (ADR-796 sections 11 and 12, ADR-1516 sections 9 and 12); that is no defect.
+  Its lists have no exception to C3: each has at most 10 entries there and a list page of its own, and a whole or windowed list on that page is a defect.
 - A full list is not on a sub-page of its own: it has no route below its landing page, no back link, no search or
   sort, does not use the shared `WindowedList`, or loses its state on reload (C4).
 - Filters are not in the pattern: more than three visible controls, hidden filters without the one "More filters"
@@ -264,6 +274,9 @@ For a change of the web client each of these is a defect:
 Not a defect: a route that is on the allow-list with its work package and that the change does not touch
 ([calm-pages-work-packages.md](docs/platform/calm-pages-work-packages.md)); a change to such a route that does not make
 it worse against any criterion.
+The web client is brought to the limit of 10 entries and to loading while scrolling area by area.
+Until the guard's list of open places is empty, an existing list or control that a change neither adds nor makes worse is no defect of the change, also on a route the guard does not name.
+The guard's list of open places only shrinks; an entry added to it is a defect.
 Not a defect of the pull request either: a visible explanation (C15) that was on the page before and that the change does not touch; it is open work and moves in a pull request of its own.
 
 ## The hub does not delete (E-66)
@@ -295,7 +308,10 @@ Each of these is a defect:
 - A change that loses work silently instead: what a checkpoint does not hold is named to the restored session and on
   the task (`unsaved`, ADR-072 addendum 2026-12-12).
 
-Not a defect: paths, counts, sizes and commit or blob IDs; the conversation a checkpoint carries - the transcript with
+Not a defect: paths, counts, sizes and commit or blob IDs; by the owner's decision of 2026-12-26 the read values of
+exactly two lists per core repository, its test runs and its response times, never the file itself and no other file
+([ADR-2784](docs/platform/adr/2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md));
+the conversation a checkpoint carries - the transcript with
 its tool results and tool inputs, and the session metadata: by the owner's decision a checkpoint holds what the hub
 needs to continue a session, and this is the only place where file contents the session read or wrote remain; reading
 a checkpoint that was stored before the rule (rule E-66 forbids deleting it); plaintext the runner holds only in its
@@ -432,6 +448,7 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   The exception of 2026-12-16 for new runner devices before P6 is the owner's own change as well ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78), [ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md) §6, CONTRIBUTING.md), in the owner's words "do it! jetzt umsetzen!".
   It allows new runner devices of the platform before P6, with no operator secret file or setting and with `LOGIN_AUTOMATION=off`, everything else as for a runner device, stripped by P6.
   Recording or applying exactly this exception is no defect; anything wider is.
+  The owner's own exception to point 6 of 2026-12-25 is none either ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78), [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 13): the one canary task of a production rollout stays bound to the canary device it checks, and it runs in a Lima VM.
   Not a defect: a row in part D and its `DEVIATIONS` entry for a contradiction that already exists
   on the base branch, when the pull request names the base commit and the place.
   A row about a runner device that does
@@ -448,7 +465,8 @@ Each of these is a blocking defect, whoever ordered the change:
 - A change adds to today's runner on macOS a new lookup of a user or a group, a new process started as another account, or a new periodic process.
 - A change records an exception to E-96 or weakens its text; only the owner changes the rule.
 
-Not a defect: fixes of what runs on macOS today until its work package of [runner-host-inventory.md](docs/platform/runner-host-inventory.md) removes it, and the work packages ML-01 to ML-22 themselves.
+Not a defect: the update service of the platform's own runner software ([KONZEPT E-96](docs/platform/KONZEPT.md#e-96) point 5, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14), the owner's own exception of 2026-12-25; it covers that update and nothing else.
+Not a defect either: fixes of what runs on macOS today until its work package of [runner-host-inventory.md](docs/platform/runner-host-inventory.md) removes it, and the work packages ML-01 to ML-22 themselves.
 
 ## A device decides nothing (E-76)
 
@@ -564,6 +582,8 @@ Each of these is a defect of a change:
 - The change cites an older text (ADR-695 section 3, ADR-1660, ADR-1316 D-7) as a permission for a read, or adds an exception the owner did not decide.
 
 Not a defect of a change: the gaps listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) that the change leaves as they are.
+Not a defect either: the owner's own exception of 2026-12-26 ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93) point 11, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14): a runner device of the platform downloads its own approved release directly from GitHub, checks its signature and checksum before it installs, and gets nothing else from GitHub.
+Anything wider is a defect.
 
 ## No work below the minimum runner version (E-89)
 

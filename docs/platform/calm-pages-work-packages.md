@@ -49,6 +49,8 @@ listed as sub-views of their route.
    in `web/tests/ui/one-place.test.tsx`; deep links that worked before still open their target; the unit, end-to-end
    and volume specs of its screens are updated in the same change.
 6. **Sub-page routes** follow `<landing>/<name>`; the package names them.
+7. **Lists** ([ADR-796](adr/796-calm-pages.md) section 12): a list on a page that shows anything else as well has at most 10 entries and one link with the total to its list page.
+   A list page loads while scrolling, and no control for more exists; where a target below says otherwise, this rule holds.
 
 ## 3. WP-1 – The task pages
 

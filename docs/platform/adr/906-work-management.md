@@ -11,6 +11,7 @@ Extends
 superseded, and the statements of existing documents the design changes are listed at the end of the Context.
 The
 open decisions of the owner are section 14.
+Amended 2026-12-26 by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 12: the full lists named here read their further pages while scrolling, and no "Load more" exists.
 
 - [KONZEPT](../KONZEPT.md): [E-77](../KONZEPT.md#e-77), [E-41](../KONZEPT.md#e-41), [A22](../KONZEPT.md#a-22), [E-04](../KONZEPT.md#e-04), [E-26](../KONZEPT.md#e-26), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-70](../KONZEPT.md#e-70), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
@@ -1100,7 +1101,7 @@ the contract changes `contracts/changes/WM-05.md`).
 - *Not built here, with the package that owns it:* the configuration page of a board with its quick filters (WM-19), so the board links no configuration yet; the sprint's name, its choice and its health on a Scrum board (WM-21).
 - *100 ms (ADR-1191), reported and not hidden:* the view is the violation `V21` at 500,000 tasks of a topic (a median of 221.7 ms; within the limit at 100,000), the cards and the lanes are `V32` (not measured in CI), and the fields route of a drop is `V39`.
   The read of an epic of a lane is `V60` (at most once per sign-in and epic, for the lanes shown), and the read of the sealed names (`GET /v1/scopes/{scope}/events` with `kinds=board.profile`) is not measured: the route is open in the inventory (section 5), and its measurement `M-PR2241` holds only the reads of `rule.profile`.
-  The reads of a topic's boards, of a task's moves and of a task by its key, and the rank route `POST /v1/tasks/rank` are not measured; this package raises no limit and records no violation.
+  The reads of a topic's boards, of a task's moves and of a task by its key, and the rank route `POST /v1/tasks/rank` were not measured in this package and are partly measured since 2026-12-26, on small test databases only (hub-call inventory `P-PR2817` and `P-PR2900`); this package raises no limit and records no violation.
 - *Design acceptance.* [design-acceptance/WM-20](../design-acceptance/WM-20/README.md).
 
 ### 4. Sprints, the backlog and story points
@@ -1345,7 +1346,8 @@ routes, commands and options, tests.
 - *Not built here, with the package that owns it:* the page where a board's unit is edited (WM-19), the reports over sprints (WM-12), a gadget of sprint health (WM-24), the palette and bulk edit of sprint and points (WM-26), the table columns of the two fields (WM-25).
 - *100 ms (ADR-1191), reported and not hidden:* the backlog, a part of it, the sprints of a board, one sprint and the acts on a sprint (create, start, complete, archive) are the violation `V31` (the former M27; over 100 ms in early runs on work VMs, none in runs 6 to 9, not measured in CI).
   The board view stays `V21`, its cards and lanes with `?sprint=` `V32`, and the fields route of a plan, of the points and of "Create" `V39`.
-  The rank route `POST /v1/tasks/rank`, the boards of a topic and the read of the sealed names (`GET /v1/scopes/{scope}/events` with `kinds=sprint.profile`) are not measured, as for `board.profile` (section 3, "Built by WM-20").
+  The rank route `POST /v1/tasks/rank` and the boards of a topic are partly measured since 2026-12-26, on small test databases only (hub-call inventory `P-PR2817`).
+  The read of the sealed names (`GET /v1/scopes/{scope}/events` with `kinds=sprint.profile`) is not measured, as for `board.profile` (section 3, "Built by WM-20").
   This package raises no limit and records no violation of its own.
 - *Reused and added:* section 13, "Reused and added by WM-21".
 - *Design acceptance.* [design-acceptance/WM-21](../design-acceptance/WM-21/README.md).
@@ -3736,7 +3738,7 @@ of work management").
 - *Calm pages* (invariant 13).
   No entry of the calm guard's allow-list; at most ten live boards are listed (`OverviewList`), and the dialogs' lists are bounded by the hub (ten live columns, 30 live statuses, ten quick filters), entered into the list-markup check with their bounds.
 - *ADR-1191.*
-  `GET /v1/orgs/{org}/topics/{topic}/boards` is not measured as a request (its store function 0.4 ms at most in-process, hub-call inventory `M-PR2332`).
+  `GET /v1/orgs/{org}/topics/{topic}/boards` is measured as a request only on a small test database (hub-call inventory `P-PR2817`; its store function 0.4 ms at most in-process, `M-PR2332`).
   `PUT /v1/orgs/{org}/boards/{board}` is the violation `V40`, whose cases of columns, swimlane and unit are not measured.
   `GET /v1/scopes/{scope_id}/events` (the profiles read to the start, and the newest profile before a write) and `POST /v1/events` are open (section 5, `M-PR2241`).
   This part records no measurement of its own and raises no limit; the gaps stay named in the inventory.
@@ -3962,7 +3964,7 @@ of work management").
 - *ADR-1191.*
   The three routes it calls hold under the measurement of WM-14 (hub-call inventory `M-PR1837`: the runs of a task, the offers and the answer at 500,000 runs and 20,000 offers, at the default page), and the names read to the start under `M-PR2241`.
   The pages of 5 and 1 the section asks for and the pages of 200 of the full list were not measured themselves in this package: not measured.
-  The page `index.html` of the new route is `not measured` like the other routes of the web client after the snapshot (hub-call inventory C4).
+  The page `index.html` of the new route is `partly measured` (`P-PR2817`) like the other routes of the web client after the snapshot (hub-call inventory C4).
   The check before a start (follow-up #2628) also calls `GET /v1/tasks/{task}` and the newest offer, twice per start (when it is chosen and right before the prompt goes).
   `GET /v1/tasks/{task}` is the open violation [V60](../hub-call-inventory/V60.md) (repaired by #1851, a violation until a run of CI measures it within the bound), which the task page already calls when it opens and `startAgent` after every start; it is no new route and no raised limit, and V60 stays open.
   The reads of the section every minute while the page is visible, after every reconnect or resync of the live channel and when the window gets the focus again add the two calls above per open task page and occasion, one read at a time.
