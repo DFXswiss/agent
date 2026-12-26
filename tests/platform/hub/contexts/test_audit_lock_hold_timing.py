@@ -100,7 +100,7 @@ def holds(monkeypatch: pytest.MonkeyPatch) -> Holds:
 
     def timed_execute(self: Any, query: Any, *args: Any, **kwargs: Any) -> Any:
         params = tuple(args[0] or ()) if args else ()
-        audit = isinstance(query, str) and "advisory_xact_lock(" in query and AUDIT_LOCK in params
+        audit = isinstance(query, str) and "advisory_xact_lock(" in query and params == (AUDIT_LOCK,)
         if not audit or id(self) in found.open:
             return execute(self, query, *args, **kwargs)
         name = _asker()

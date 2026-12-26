@@ -95,11 +95,10 @@ A hash of the work's key was considered and left: keyed on a random task ID it g
 
 ### 3. No herding
 
-`load.refreshed` reads the units after the placement lock (`agent_hub.scheduler.occupancy.LOCK`), right before each decision.
+`load.refreshed` reads the units after `pg_advisory_xact_lock` of the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`), right before each decision and after the row locks of the work.
 A second placement waits for the first one's commit and counts it.
-It is a lock of its own since #2805 (until then it was the global audit lock): every booking that appends audit rows takes the audit lock first and the placement lock after it, and the judgement of a work start, which appends none, takes the placement lock alone.
-Every booking takes this one lock, so no two of them take the same room, and the one order leaves no circle (`agent_hub.scheduler.occupancy`, "Lock order").
-The one lock order of the hub puts the audit lock after the rows `append_events` locks (`agent_hub.workitems.store.LOCK_ORDER`), so a booking of such a writer decides only after that step.
+It is the audit lock, not a lock of its own: every placement path appends its audit row in the same transaction and takes that lock anyway; a second lock would be taken in either order by different paths and could deadlock.
+The one lock order of the hub puts the audit lock last, after the rows `append_events` locks (`agent_hub.workitems.store.LOCK_ORDER`), so a placement decides only after that step.
 The creation of a task therefore appends its events first and places its main session after them (`agent_hub.tasks.service.create_task`, recorded by `tests/platform/hub/workitems/test_lock_order.py`), as a follow-up prompt already did.
 The candidates themselves carry no occupancy (`load.candidates` counts nothing), so a placement runs the count once, under the lock (`load.refreshed`).
 A plan made before its row locks (`capacity.room.plan`, for example in `capacity.rebalance.prepare`) reads the count without the lock (`load.refreshed(locked=False)`) and only orders its targets by it.
@@ -145,7 +144,7 @@ At most one such request per source device and round, never in a round in which 
 ### 7. Roll-out limits
 
 - No feature switch: the owner's objective is the order of every environment; placing work unevenly while an equal device is idle is the defect this decision fixes.
-- The placement lock is held from the count to the commit of each placement, and by a booking that appends audit rows the audit lock as well; under a burst placements queue behind it.
+- The audit lock is held from the count to the commit of each placement, a little longer than before; under a burst placements queue behind it as audited writes already do.
   The hub's bound of 100 ms per call (ADR-1191) was measured with the volume test before and after (`docs/platform/hub-call-inventory.md`, V6 and V7, runs 12 to 15; run 15 on the final code: V6 0 of 20, V7 0 of 370 over).
 - The balancing moves end idle sessions and start them again elsewhere from their checkpoint: a person who writes to such a task sees its next turn start on another device, as after every move of ADR-631.
 - Devices of an older runner without `capacity.move` keep their sessions; they take new work by the order as every other device.

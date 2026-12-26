@@ -341,8 +341,8 @@ def _by_order(
         candidates = [item for item in candidates if item.device_id != str(parent_device)]
     if runtime is not None and not candidates:
         return None  # no other device of the workgroup runs the child's program: refused as ADR-1882 refuses it
-    # ADR-1452: the occupancy of now and the decision's round, under the placement lock (the registration holds the
-    # audit lock before it already)
+    # ADR-1452: the occupancy of now and the decision's round (the registration holds the audit lock already, so the
+    # lock costs nothing)
     candidates = load.refreshed(connection, candidates)
     eligible = order(candidates, now)
     ordered = usable(connection, eligible, parent_device, moving=moving)
@@ -550,7 +550,7 @@ def _beside_parent(
         candidates = load.with_runtime(connection, candidates, needs)
     if not parent_runs:
         candidates = [item for item in candidates if item.device_id != str(parent_device)]
-    # ADR-1452: the occupancy of now, under the placement lock (the registration holds the audit lock already)
+    # ADR-1452: the occupancy of now (the registration holds the audit lock already, so the lock costs nothing)
     candidates = load.refreshed(connection, candidates)
     # the least strained first (`room_key`, ADR-1284), the scheduler's order among equals - the smallest occupancy
     # once it takes the child (ADR-1452) - (the sort is stable)

@@ -71,7 +71,6 @@ from agent_hub.models import access
 from agent_hub.operations import placement, remote
 from agent_hub.profiles.model import Profile
 from agent_hub.profiles.store import snapshot
-from agent_hub.scheduler import occupancy
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import AGENT_KIND, START_HINT
@@ -182,10 +181,6 @@ def create_child(
     waits = device if isinstance(device, placement.Waits) else None
     target = None if isinstance(device, placement.Waits) else device
     elsewhere = target != parent.device_id
-    if target is not None:
-        # a booking takes the placement lock after the audit lock (`occupancy`, "Lock order"), also of a child bound to
-        # its parent's device, whose placement counted nothing (`placement.device_for`)
-        occupancy.lock(connection)
     # the owner's setting for subagents, read once and kept with the child (ADR-1032 section 2)
     from_setting = setting_model(connection, task.owner_id, requested_model, task.id)
     # `parent_device_id`: the device the parent runs on, kept with every child it requests (a session's device never

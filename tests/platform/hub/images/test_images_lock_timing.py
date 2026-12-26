@@ -4,7 +4,7 @@ production volume of `tests/platform/hub/images/test_images_timing.py` (`_seed`)
 
 The holder is the real `store.place_pass`, in a thread of its own, placing `store.PLACE_LIMIT` waiting builds of the
 estate's workgroup, older than every other waiting build, on the estate's 300 devices. The order is fixed for every
-call: right after the pass took the placement's lock (`occupancy.try_lock`, after the audit lock) it
+call: right after the pass took the placement's lock (`store._try_lock` with `occupancy.LOCK`, the audit lock) it
 stops; the call is sent only then, and the pass goes on only once the call's backend waits behind the pass's backend
 (`pg_blocking_pids`, as `tests/platform/hub/merging/test_merge_requests.py` and `tests/platform/hub/loki/test_claims.py`
 wait for it). So each call waits for the whole rest of the pass under the lock: its ranking of the plans, its claims,
@@ -78,18 +78,18 @@ class Held:
 
 
 class Holding:
-    """The hook of the pass's lock (`occupancy.try_lock`): once the pass took the placement's lock, it notes the backend
+    """The hook of the pass's lock (`store._try_lock`): once the pass took the placement's lock, it notes the backend
     and the pass's statements so far, signals the scene and waits until the scene saw the call wait behind it."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.current: Held | None = None
-        self.real = occupancy.try_lock
-        monkeypatch.setattr(occupancy, "try_lock", self.hooked)
+        self.real = store._try_lock
+        monkeypatch.setattr(store, "_try_lock", self.hooked)
 
-    def hooked(self, connection: Any) -> bool:
-        taken = self.real(connection)
+    def hooked(self, connection: Any, key: int) -> bool:
+        taken = self.real(connection, key)
         held = self.current
-        if not taken or held is None:
+        if key != occupancy.LOCK or not taken or held is None:
             return taken
         owner = timing.CURRENT.get()
         assert owner is not None

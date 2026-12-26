@@ -45,6 +45,7 @@ from agent_core.record.connection import parse_connection_string
 from agent_core.signing import b64url_decode, b64url_encode, format_time, request_text, response_text, sha256_hex
 from agent_hub import github_echo
 from agent_hub.app import create_app
+from agent_hub.audit.chain import AuditRow
 from agent_hub.auth.keys import (
     DEVICE_PREFIX,
     SESSION_PREFIX,
@@ -58,12 +59,14 @@ from agent_hub.auth.keys import (
 from agent_hub.automerge import review_columns, selfmerge
 from agent_hub.automerge.rules import policy
 from agent_hub.capacity import later as work_starts
+from agent_hub.capacity import turn as work_start_turn
 from agent_hub.config import HubConfig, load_config
 from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE, run_migrate
 from agent_hub.db.pool import open_pool
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
+from agent_hub.http.readlog import ReadLog
 from agent_hub.http.writelog import UNAUDITED
 from agent_hub.models import access
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
@@ -202,28 +205,41 @@ def waits_at_the_release(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(access, "SPREAD", timedelta(0))
 
 
-WORK_START_TRY = scheduler_occupancy.try_alone
+WORK_START_TRY = work_start_turn.taken
 """The hub's own try of the placement lock by a work start (`agent_hub.capacity.starts.dispatch`), which never waits."""
 
 
 @pytest.fixture(autouse=True)
 def work_starts_judged_in_their_request(monkeypatch: pytest.MonkeyPatch) -> None:
     """The hub suites read the judgement of a work start in the answer to its request: it waits for the placement lock
-    here (`occupancy.TRY_WAIT_MS`, within the 100 ms of every statement), so a background writer of the test hub that
-    holds the lock for a moment leaves no judgement to the worker. The tests of a held lock use `work_start_tries`."""
+    here (`turn.ROW_WAIT_MS`, within the 100 ms of every statement), so a background writer of the test hub that holds
+    the lock for a moment leaves no judgement to the worker. The tests of a held lock use `work_start_tries`."""
 
     def waits(db: Any) -> bool:
         if not WORK_START_TRY(db):
             db.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (scheduler_occupancy.LOCK,))
         return True
 
-    monkeypatch.setattr(scheduler_occupancy, "try_alone", waits)
+    monkeypatch.setattr(work_start_turn, "taken", waits)
 
 
 @pytest.fixture
 def work_start_tries(work_starts_judged_in_their_request: None, monkeypatch: pytest.MonkeyPatch) -> None:
     """The hub's own try again (`WORK_START_TRY`), for the tests of a held placement lock."""
-    monkeypatch.setattr(scheduler_occupancy, "try_alone", WORK_START_TRY)
+    monkeypatch.setattr(work_start_turn, "taken", WORK_START_TRY)
+
+
+@pytest.fixture
+def work_starts_unlogged(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The write log leaves the requests of work starts out: its first row of a window waits for the audit lock for a
+    cause of its own (V23, repaired by #2845), so a test that holds that lock reads the start's own answer."""
+    admit = ReadLog.admit
+
+    def admits(self: ReadLog, row: AuditRow, query: str = "") -> None:
+        if row.detail.get("route") != "/v1/device/work-start":
+            admit(self, row, query)
+
+    monkeypatch.setattr(ReadLog, "admit", admits)
 
 
 _IO_STARTED = pytest.StashKey["io_figures.Snapshot | None"]()

@@ -44,8 +44,8 @@ byte of its answer, `HubTime`; the time at the client holds the harness's contra
   is granted beside it, after one probe of the open grant and the caller's bookings (`starts._beside`). Before ML-15
   the same call waited `busy` behind the device's one grant.
 - `new ticket, due poll, refuse, each under a held lock` (V23, ML-19): the same estate while another connection holds
-  the audit and the placement lock for `HOLD_S` from before the request: it tries the placement lock, leaves its
-  judgement to the hub's worker (`agent_hub.capacity.later`) and answers; the worker judges the ticket over the whole
+  the placement lock for `HOLD_S` from before the request: the request tries the lock, leaves its judgement to the hub's
+  worker (`agent_hub.capacity.later`) and answers; the worker judges the ticket over the whole
   estate once the lock is free, with each of its statements in the statement budget of the test.
 - `disk reservations`: the disk the hub granted since each device last measured (`diskroom.reservations`, #1855) over
   every device of the estate at once, as the session placement asks it (`scheduler.load.candidates`); the work start
@@ -64,7 +64,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.capacity import later, room, starts
+from agent_hub.capacity import later, room, starts, turn
 from agent_hub.features import WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.scheduler import diskroom, occupancy
 from tests.platform.hub.conftest import WORK_START_TRY, HubDatabase
@@ -96,7 +96,7 @@ BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
 TRIES = 20
 HOLD_S = 0.3
-"""How long another connection holds both locks around each request of the paths under a held lock."""
+"""How long another connection holds the lock around each request of the paths under a held lock."""
 MAINS = 9 * TRIES + 1
 """The idle main sessions on the caller: one for the renewal and the waiting poll (and the open grant beside which the
 tenth path is granted), one per admission of the nine admission paths of main sessions (the subagents of the ninth
@@ -481,7 +481,7 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
     assert post(first, 3) in {"grant", starts.GRANT_YIELD}  # the pool's disk of the last path still stands
     assert post(first, 4) == "waiting"
     at_hub("due poll", lambda _index: post(first, 4), frozenset({"waiting"}), due)
-    monkeypatch.setattr(occupancy, "try_alone", WORK_START_TRY)
+    monkeypatch.setattr(turn, "taken", WORK_START_TRY)
     _under_a_held_lock(hub, at_hub, post, first)
     _report(figures, client, answers)
     assert all(max(found) < BOUND for found in figures.values()), figures
@@ -495,7 +495,7 @@ def _under_a_held_lock(hub: Any, at_hub: Callable[..., None], post: Callable[...
     def held(ticket: int, action: str = "poll") -> str:
         """One request sent while another connection holds the lock `HOLD_S`; its answer never waits for the end."""
         with ThreadPoolExecutor(max_workers=1) as sender, seeding(hub.pool) as writer:
-            occupancy.lock(writer)  # the audit lock and the placement lock
+            occupancy.lock(writer)
             sent = sender.submit(post, first, ticket, action)
             time.sleep(HOLD_S)
             assert sent.done(), (ticket, action)

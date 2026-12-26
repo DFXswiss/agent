@@ -1,15 +1,15 @@
 """The judgement of a work start whose request met a held lock (V23 of the hub call inventory, ADR-1191).
 
-Only a judgement may grant a start, and a judgement needs the placement lock (`agent_hub.scheduler.occupancy`, "Lock
-order"; never the global audit lock) and the rows of its task, its session and its ticket. A request that is to be
-judged takes them when they are free (`starts.dispatch`) and never waits for them: a judgement at production volume took
-up to 91.7 ms (V23), which leaves no room for a wait before it. While another transaction holds one of them the request
-answers what is true of its ticket at that moment - the ticket waits (`left`) - and names in `poll_after_ms` how soon
-the asking runner asks again (`_poll_ms`, the hub decides it, rule E-76): soon while the first judgement of the ticket
-is about to come, growing with the ticket's age, and at the runner's usual interval once the ticket was judged and waits
-for room, so the hub gets no more calls from the starts that wait. Right after that answer's commit the route hands the
-same request to the one worker here (`queue`), which judges it by `starts.dispatch` as the request would have. So a
-start is never judged only by the luck of its polls, and the next poll finds the grant and renews it.
+Only a judgement may grant a start, and a judgement needs the placement lock (the global audit lock,
+`agent_hub.capacity.turn`) and the rows of its task, its session and its ticket. A request that is to be judged takes
+them when they are free (`starts.dispatch`) and never waits for them: a judgement at production volume took up to 91.7
+ms (V23), which leaves no room for a wait before it. While another transaction holds one of them the request answers
+what is true of its ticket at that moment - the ticket waits (`left`) - and names in `poll_after_ms` how soon the asking
+runner asks again (`_poll_ms`, the hub decides it, rule E-76): soon while the first judgement of the ticket is about to
+come, growing with the ticket's age, and at the runner's usual interval once the ticket was judged and waits for room,
+so the hub gets no more calls from the starts that wait. Right after that answer's commit the route hands the same
+request to the one worker here (`queue`), which judges it by `starts.dispatch` as the request would have. So a start is
+never judged only by the luck of its polls, and the next poll finds the grant and renews it.
 
 What `left` writes needs no placement lock: a new ticket gets its row, and with it its place in the order of its
 device's starts, at once (`starts.opened`: of the first polls that arrive together one opens the ticket, and the first
@@ -22,7 +22,7 @@ A refusal that finds its ticket held changes nothing: the grant stands, the next
 and refuses it again.
 
 The worker (`_drained`) holds one entry per ticket, oldest first, each try in a transaction of its own: the placement
-lock first, for at most `BRIEF_WAIT_MS` in its queue (`occupancy.lock_alone`), then the rows, as every judgement. An
+lock first, for at most `BRIEF_WAIT_MS` in its queue (`turn.within`), then the rows, as every judgement. An
 entry that met the held lock goes back to the front of the queue, since every other entry meets the same lock: no
 younger ticket is judged before it. One whose task, session or ticket row is held goes to the end, so it holds back no
 other task. The worker then pauses for `PAUSE_S` without a transaction or a connection, and the entry is tried again
@@ -34,13 +34,11 @@ others all the time: it takes no room of a device and moves no task. A ticket th
 successful first one included, and also while its runner goes on asking: its polls renew the time it is tried, never the
 time it waits.
 
-What guarantees progress: each try takes a place in the queue of the placement lock, and only placements stand there,
-never the other writers of the audit chain. A placement that takes the audit lock as well holds that one while it waits
-here, so at most one of them stands before the worker, beside the one that holds the lock; a request only tries and
-stands nowhere. So a ticket is judged at the first try before which those two together hold the lock for less than
-`BRIEF_WAIT_MS`. No statement waits longer than that. The limit of this: PostgreSQL keeps a place only while a statement
-waits in it, so while single placements hold the lock for longer than that, the ticket is tried again after `PAUSE_S`.
-The log above makes such a time visible, and the holder of the lock is what has to become shorter then.
+What a try can and cannot do: it stands in the queue of the lock, so it gets the lock when the writers before it hold it
+for less than `BRIEF_WAIT_MS` in sum; no statement waits longer than that. That lock is the one of every audited write:
+while the writers before each try hold it for longer, without a gap, the ticket waits on, tried again after `PAUSE_S`,
+where its request itself waited them out before. PostgreSQL keeps a place only while a statement waits in it, so more or
+shorter tries change nothing; only a lock of the placements alone does. The log above makes such a time visible.
 
 The final answer `impossible` belongs to the runner, and a ticket it closed would answer its next poll `closed` without
 the hub's words: the worker takes such a judgement back, writes only its reason and its time on the ticket and keeps
@@ -73,13 +71,12 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.capacity import disk, room, starts
+from agent_hub.capacity import disk, room, starts, turn
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.http import timing
 from agent_hub.http.context import HubContext
 from agent_hub.runplace import store as runplace
-from agent_hub.scheduler import occupancy
 from agent_hub.sessions.effects import Effects
 from agent_hub.workplace import store as work
 
@@ -420,12 +417,12 @@ def _judged(  # noqa: PLR0911 - every end of a try answers apart
     effects = Effects()
     try:
         with transaction(context.pool) as db:
-            occupancy.lock_alone(db)
+            turn.within(db)
             if time.monotonic() >= entry.until:
                 return "late"
             now = context.clock()
             found = judge(db, entry.device, entry.req, now, context=context, effects=effects)
-    except occupancy.PlacementHeld:
+    except turn.Missed:
         return "lock"
     except starts.Held:
         return "row"

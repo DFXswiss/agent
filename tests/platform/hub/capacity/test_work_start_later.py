@@ -1,5 +1,5 @@
 """The judgement of a work start whose request met a held placement lock (`agent_hub.capacity.later`, ML-19, V23 of the
-hub call inventory), the try of that lock and its bounded wait (`agent_hub.scheduler.occupancy`).
+hub call inventory), the try of that lock and its bounded wait (`agent_hub.capacity.turn`).
 
 Another placement holds the placement lock while a request is sent: the request answers at once that its ticket waits,
 with `poll_after_ms`, and the hub's one worker judges the ticket once the lock is free. The next poll finds the
@@ -9,7 +9,6 @@ judgement.
 from __future__ import annotations
 
 import logging
-import threading
 import time
 import uuid
 from collections import OrderedDict
@@ -24,18 +23,8 @@ from typing import Any, cast
 
 import pytest
 
-from agent_hub.audit.chain import (
-    AUDIT_LOCK,
-    BRIEF_WAIT_MS,
-    AuditHeld,
-    AuditNeeded,
-    AuditRow,
-    append_audit,
-    try_append_audits,
-    try_audit_lock,
-    without_audit_lock,
-)
-from agent_hub.capacity import disk, later, starts
+from agent_hub.audit.chain import BRIEF_WAIT_MS
+from agent_hub.capacity import disk, later, starts, turn
 from agent_hub.runplace import store as runplace
 from agent_hub.scheduler import occupancy
 from agent_hub.sessions import taskstate
@@ -47,12 +36,11 @@ from tests.platform.hub.capacity.test_work_start import PATH, waits
 from tests.platform.hub.capacity.test_work_start_disk import sized
 from tests.platform.hub.capacity.test_work_start_placed import announced
 from tests.platform.hub.capacity.test_work_start_room_elsewhere import started_run
-from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.tasks.support import Desk
 
-pytestmark = pytest.mark.usefixtures("work_start_tries")
+pytestmark = pytest.mark.usefixtures("work_start_tries", "work_starts_unlogged")
 GIB = 1024
 ROOMY = {**ROOM, disk.ROOM: 150 * GIB, disk.RECLAIM: 0, disk.MAX: 188 * GIB}
 NEVER = {**ROOM, disk.ROOM: 0, disk.RECLAIM: 0, disk.MAX: GIB}
@@ -124,7 +112,7 @@ GRANTED = {"work": "grant", "run": "placed", "placed": "placed"}
 def held(scene: Moves) -> Iterator[Any]:
     """Another placement holds the placement lock until the block ends."""
     with scene.desk.hub.pool.connection() as writer, writer.transaction():
-        occupancy.lock_alone(writer)
+        occupancy.lock(writer)
         yield writer
 
 
@@ -140,49 +128,23 @@ def free(scene: Moves, key: int) -> bool:
         return other.execute(TRY, (key,)).fetchone() == (True,)
 
 
-def test_a_judgement_takes_the_placement_lock_alone_and_bounds_its_other_waits(scene: Moves) -> None:
+def test_a_judgement_holds_the_placement_lock_and_bounds_its_other_waits(scene: Moves) -> None:
     with scene.desk.hub.pool.connection() as db, db.transaction():
-        occupancy.lock_alone(db)
-        assert occupancy.try_alone(db)  # again at once by its holder
-        assert (free(scene, occupancy.LOCK), free(scene, AUDIT_LOCK)) == (False, True)
-        assert db.execute("SELECT current_setting('lock_timeout')").fetchone() == (f"{occupancy.TRY_WAIT_MS}ms",)
-
-
-def test_every_other_placement_takes_both_locks(scene: Moves) -> None:
-    """So a judgement and any other placement never decide at once, and an audit row of a placement has its lock."""
-    for take in (occupancy.lock, occupancy.try_lock, occupancy.tried):
-        with scene.desk.hub.pool.connection() as db, db.transaction():
-            take(db)
-            assert (free(scene, occupancy.LOCK), free(scene, AUDIT_LOCK)) == (False, False)
+        turn.within(db)
+        assert turn.taken(db)  # again at once by its holder
+        assert not free(scene, occupancy.LOCK)
+        assert db.execute("SELECT current_setting('lock_timeout')").fetchone() == (f"{turn.ROW_WAIT_MS}ms",)
 
 
 def test_a_held_placement_lock_is_only_tried_or_waited_for_briefly(scene: Moves) -> None:
     with held(scene), scene.desk.hub.pool.connection() as db:
         with db.transaction():
-            assert not occupancy.try_alone(db)
-            assert not occupancy.try_lock(db)
+            assert not turn.taken(db)
             assert db.execute("SELECT 1").fetchone() == (1,)
         begun = time.monotonic()
-        with pytest.raises(occupancy.PlacementHeld), db.transaction():
-            occupancy.lock_alone(db)
+        with pytest.raises(turn.Missed), db.transaction():
+            turn.within(db)
         assert time.monotonic() - begun >= BRIEF_WAIT_MS / 1000
-        with pytest.raises(AuditHeld), db.transaction():
-            occupancy.tried(db)
-
-
-def test_nothing_takes_the_audit_lock_inside_a_judgement_and_no_audit_row_is_lost_there(scene: Moves) -> None:
-    """`without_audit_lock`: the locks a judgement shares with other placements leave the audit lock alone. An append
-    raises, so the transaction that would write a row outside the chain's lock is rolled back; an append that may answer
-    that it did not happen says so."""
-    row = AuditRow(at=scene.now(), actor_kind="hub", action="read.me", result="ok")
-    with scene.desk.hub.pool.connection() as db, db.transaction(), without_audit_lock(db):
-        occupancy.lock(db)
-        occupancy.tried(db)
-        try_audit_lock(db)
-        assert free(scene, AUDIT_LOCK)
-        assert try_append_audits(db, [row]) is None
-        with pytest.raises(AuditNeeded):
-            append_audit(db, row)
 
 
 # --- the answer of the request ---------------------------------------------------------------------------------------
@@ -648,7 +610,7 @@ def test_a_judgement_that_meets_a_held_row_is_tried_again(scene: Moves, monkeypa
 
     monkeypatch.setattr(later, "_judged", judged)
     with scene.desk.hub.pool.connection() as writer, writer.transaction():
-        assert taskstate.lock_task(writer, task) is not None
+        writer.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (task,))
         with held(scene):
             assert found.post().json() == LEFT
             deadline = time.monotonic() + 5
@@ -670,14 +632,14 @@ def test_each_try_of_the_worker_is_short_and_has_a_transaction_of_its_own(
     neither a statement nor a snapshot of it lasts as long as the hold."""
     found = start(scene, "work")
     began: list[Any] = []
-    alone = occupancy.lock_alone
+    within = turn.within
 
     def counted(db: Any) -> None:
         began.append(db.execute("SELECT transaction_timestamp()").fetchone()[0])
-        alone(db)
+        within(db)
 
     with held(scene):
-        monkeypatch.setattr(occupancy, "lock_alone", counted)
+        monkeypatch.setattr(turn, "within", counted)
         assert found.post().json() == LEFT
         deadline = time.monotonic() + 5
         while len(began) < 4 and time.monotonic() < deadline:
@@ -687,57 +649,6 @@ def test_each_try_of_the_worker_is_short_and_has_a_transaction_of_its_own(
     pause = timedelta(seconds=later.PAUSE_S)
     assert all(after - before >= pause for before, after in pairwise(began))
     assert found.post().json() == {"state": "grant"}
-
-
-@pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("writers_place", [False, True])
-def test_a_start_is_granted_while_writers_take_the_audit_lock_again_at_once(
-    scene: Moves, migrated_db: HubDatabase, kind: str, writers_place: bool
-) -> None:
-    """The scene of production: three writers hold the audit lock in turn and ask for it again right after each commit,
-    so it is never free and no try ever gets it. The start needs none: its own request grants it. While the writers
-    place as well (`occupancy.lock`), its place in the queue of the placement lock gets the worker its turn. The writers
-    go on all the time."""
-    found = start(scene, kind)
-    assert found.post("close").json() == {"state": "closed"}  # opens the write log's window, whose row waits (#2845)
-    ticket = Start(scene, kind, found.session, 2)
-    stop = threading.Event()
-    turns: list[int] = []
-
-    def writes(number: int) -> None:
-        with migrated_db.connect(migrated_db.writer_role, autocommit=True) as writer:
-            while not stop.is_set():
-                with writer.transaction():
-                    if writers_place:
-                        occupancy.lock(writer)
-                    else:
-                        writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-                    turns.append(number)
-                    time.sleep(0.01)
-
-    def until(done: Callable[[], bool]) -> bool:
-        deadline = time.monotonic() + 8
-        while not done() and time.monotonic() < deadline:
-            time.sleep(0.005)
-        return done()
-
-    with ThreadPoolExecutor(max_workers=3) as writers:
-        running = [writers.submit(writes, number) for number in range(3)]
-        try:
-            assert until(lambda: set(turns) == {0, 1, 2})
-            assert not any(free(scene, AUDIT_LOCK) for _ in range(5))
-            answer = ticket.post().json()
-            if not writers_place:
-                assert answer["state"] == GRANTED[kind]
-            assert until(lambda: ticket.row("target IS NOT NULL") == (True,))
-            before = len(turns)
-            assert until(lambda: len(turns) > before + 3)  # the writers never stopped
-        finally:
-            stop.set()
-        for one in running:
-            one.result(timeout=5)
-    later.wait()
-    assert ticket.post().json()["state"] == GRANTED[kind]
 
 
 def test_a_ticket_that_waits_for_its_first_judgement_is_asked_for_less_and_less_often(scene: Moves) -> None:
@@ -867,14 +778,14 @@ def test_a_try_after_the_end_of_its_entry_judges_nothing(
     found = start(scene, kind)
     until = time.monotonic() + (0.5 if in_the_lock else 0.0)
     taken: list[bool] = []
-    alone = occupancy.lock_alone
+    within = turn.within
 
     def outlasts(db: Any) -> None:
-        alone(db)
+        within(db)
         taken.append(True)
         time.sleep(max(until - time.monotonic(), 0.0))
 
-    monkeypatch.setattr(occupancy, "lock_alone", outlasts)
+    monkeypatch.setattr(turn, "within", outlasts)
     context = scene.desk.hub.app.state.hub
     assert later._judged(later.Entry(context, uuid.UUID(scene.short.id), found.request(), until)) == "late"
     assert taken == ([True] if in_the_lock else [])

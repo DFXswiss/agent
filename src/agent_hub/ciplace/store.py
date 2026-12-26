@@ -82,10 +82,10 @@ head's archive at GitHub, from which the target fetches the code itself. The hub
 `ORDER_MAX` and `RESULT_MAX` characters and opens nothing.
 
 **Time** (E-87, ADR-1191, the owner's rule that every request and statement answers within 100 ms): no route takes the
-placement lock (`occupancy.lock`, after the global audit lock) or waits for either. Every route is a handful of indexed
+placement lock (`occupancy.lock`, the global audit lock) or waits for it. Every route is a handful of indexed
 statements on its own row; `room` decides nothing (`load.refreshed(locked=False)`), and the routes' write log rows do
 not wait for the audit lock either (`agent_hub.audit.readwait.CI_PLACEMENT_ROUTES`). The decisions run in the job,
-one row per transaction: the row lock first, then the placement lock only tried (`occupancy.tried`), so no
+one row per transaction: the row lock first, then the placement lock only tried (`audit.chain.try_audit_lock`), so no
 statement of the job waits for another transaction; while another holds the lock the step is rolled back and tried
 again within the round's bound, else left to the next round.
 """
@@ -100,6 +100,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit.chain import try_audit_lock
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.scheduler import core, diskroom, load, occupancy
@@ -420,7 +421,7 @@ def decide(
     round) and read again under that lock; a `requested` one that carries a cancel `ended` with `cancelled` (its source
     told), any other `requested` one placed or `gone`, a `placed` one whose target has been
     offline for `PLACED_LOST` placed anew or `gone` `lost`, a `running` one whose target has been offline for
-    `RUNNING_LOST` `gone` `vm_lost`. Only a placement tries the placement lock (`occupancy.tried`, `AuditHeld` while
+    `RUNNING_LOST` `gone` `vm_lost`. Only a placement tries the placement lock (`try_audit_lock`, `AuditHeld` while
     another transaction holds it: the caller rolls the step back). The devices to tell (`reconcile`).
 
     `place` false (the switch is off, or the job could not take the placement lock for this row) places nothing and
@@ -455,7 +456,7 @@ def decide(
     if not place:
         targets: list[tuple[str, str]] = []  # nothing is placed: no placement lock (module docstring, "The switch")
     else:
-        occupancy.tried(db)  # a decision: the placement lock, only tried (module docstring, "Time")
+        try_audit_lock(db)  # a decision: the placement lock, only tried (module docstring, "Time")
         targets = eligible(db, found.wg, found.cpus, now, online_seconds, refused=refused, locked=True)
     if not targets:
         db.execute(

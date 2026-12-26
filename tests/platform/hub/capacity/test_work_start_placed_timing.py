@@ -18,7 +18,7 @@ Measured, `TRIES` calls each, at the hub (`HubTime`), every figure asserted belo
 - `admission, placed on the scene's other device`: the same where only the scene's other device may take it (the one
   device of the estate whose requests the harness can sign), so the following paths are its own;
 - the paths that take no placement lock, each without a held lock and again under `, audit lock held` while another
-  connection holds the audit lock and the placement lock (`agent_hub.scheduler.occupancy.lock`) all along: `report
+  connection holds the global audit lock (`agent_hub.scheduler.occupancy.lock`) for the whole sequence: `report
   accepted`, `poll of a placed ticket`, `report started`, `report alive`, `report alive, repeat in its window`, `poll of
   a closed ticket` (the source's polls without the placement lock), `cancel` (the source's end of a running VM),
   `cancel, repeat in its window` (the same cancel again, which answers the ended state) and `close` (the source's close
@@ -29,9 +29,8 @@ Measured, `TRIES` calls each, at the hub (`HubTime`), every figure asserted belo
   placement's calls stream opens (`agent_hub.workplace.stream.admitted`, one statement over the primary key), called
   directly after `report started` of each unlocked sequence.
 
-The admission that places a work VM takes the placement lock and is left to the hub's worker while another placement
-holds it (`agent_hub.capacity.later`, measured in `test_work_start_lock_wait_timing.py`): here it is measured without a
-held lock.
+The admission that places a work VM takes the placement lock and waits for it while another writer holds it: it is
+measured only without a held lock, and the wait stays open in V23 of the hub call inventory.
 
 The write log (`agent_hub.http.readlog`, a window of 300 s per key) writes one row for the first request of a key and
 counts the repeats in its window. The test keeps the windows open for its whole run, except under the held lock: there,
@@ -243,7 +242,7 @@ def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume
             return
         before = _waiting(hub)
         with hub.pool.connection() as holder, holder.transaction():
-            occupancy.lock(holder)  # another writer holds the audit and the placement lock for the whole sequence
+            occupancy.lock(holder)  # another writer holds the global audit lock for the whole sequence
             for name, call, expected in steps:
                 if name in FIRST_ROWS:
                     _first_rows(hub.app.state.hub.read_log)

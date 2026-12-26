@@ -9,7 +9,7 @@ a round reads the due rows (`store.due`, at most `store.DUE_MAX`: the requests, 
 been offline past their bound) and decides each in a transaction of its own (`store.decide`). A step locks its row
 without waiting (`FOR UPDATE SKIP LOCKED`: a row another hub process or a request holds is left to the next round) and
 takes the
-placement lock - after the global audit lock - only with a try (`occupancy.tried`), so no statement of the job
+placement lock - the global audit lock - only with a try (`audit.chain.try_audit_lock`), so no statement of the job
 waits for another transaction. While another transaction holds the lock the step is rolled back (`AuditHeld`) and tried
 again after `RETRY_PAUSE_SECONDS`, for at most `STEP_RETRY_SECONDS` per step and `ROUND_RETRY_SECONDS` for the round;
 a step that still finds it held is skipped - counted (`SKIPPED`, the log line `metric agent_ciplace_skipped_total`) -

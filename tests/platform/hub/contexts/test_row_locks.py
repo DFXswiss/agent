@@ -373,7 +373,7 @@ def test_a_writer_of_a_task_leaves_a_foreign_keys_share_free(ops: Ops, update: s
 
 def test_a_writer_of_a_device_leaves_a_foreign_keys_share_free(ops: Ops) -> None:
     """Review 2 of #2562, finding 3: a pause (`platform.pause.set_pause`) held the device's row `FOR UPDATE` and then
-    waited for the audit lock, while a work start held the audit lock (its placement lock then) and inserted
+    waited for the audit lock, while a work start held the audit lock (its placement lock) and inserted
     `hub.work_start`, whose foreign key waits for the row's `FOR KEY SHARE` - a cycle (8 of 12 concurrent pauses
     answered `503`). Every writer of a device takes `DEVICE_ROW_LOCK`: the share goes on beside it, the next writer
     still waits."""
@@ -449,7 +449,7 @@ def steps(monkeypatch: pytest.MonkeyPatch) -> Steps:
     def noted(self: Any, query: Any, *args: Any, **kwargs: Any) -> Any:
         # every statement that takes the audit lock: `WAIT_AUDIT_LOCK`, `TRY_AUDIT_LOCK` and `append_audit`'s own
         params = tuple(args[0] or ()) if args else ()
-        if isinstance(query, str) and "advisory_xact_lock(" in query and AUDIT_LOCK in params:
+        if isinstance(query, str) and "advisory_xact_lock(" in query and params == (AUDIT_LOCK,):
             asker = _asker()
             found.seen.append((self.info.backend_pid, asker))
             if asker.startswith(_STEPS):
@@ -607,9 +607,9 @@ AUDIT_WORDS = frozenset({"WAIT_AUDIT_LOCK", "TRY_AUDIT_LOCK", "AUDIT_LOCK"})
 """The words of a line that takes or tries the global audit lock itself."""
 AFTER_AUDIT_LOCK: dict[tuple[str, str], str] = {
     ("capacity/starts.py", "_lock_owner"): (
-        "the task and the session `SKIP LOCKED` (they never wait): `dispatch` under the placement lock alone, inside"
-        " `without_audit_lock`, so it never waits for the audit lock while it holds them (module docstring, 'Lock"
-        " order'); the polls that judge nothing only read both rows (`locked` False)"
+        "the task and the session `SKIP LOCKED` (they never wait): `dispatch` under the placement lock, which is the"
+        " audit lock (module docstring, 'Lock order'), and `workplace.store.unjudged` in a savepoint it rolls back"
+        " before it takes the placement lock, so it keeps no row"
     ),
     ("contexts/outbox.py", "audit"): (
         "a handler of the outbox (`HANDLERS`): `outbox.process` stores the push's events (`append_events`, the audit"

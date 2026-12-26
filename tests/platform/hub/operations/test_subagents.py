@@ -12,9 +12,8 @@ from typing import Any
 import pytest
 
 from agent_hub.config import SubagentLimits
-from agent_hub.operations import limits, placement
+from agent_hub.operations import limits
 from agent_hub.operations.placement import CHILD_MIB
-from agent_hub.scheduler import occupancy
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.device.support import CAPACITY
@@ -39,31 +38,6 @@ def settings(ops: Ops) -> Iterator[Settings]:
     change()
     yield change
     state.hub = original
-
-
-def test_a_child_on_its_parents_device_is_booked_under_the_placement_lock(
-    ops: Ops, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A child counts on its device from its row on (`occupancy.OCCUPYING`), so its request takes the placement lock
-    like every booking, also a bound child, whose device nobody chose or counted: a work start judged meanwhile takes
-    that lock alone (`occupancy`, "Lock order") and never counts the room without it."""
-    _, session = ops.session()
-    monkeypatch.setattr(placement, "_bound", lambda _connection, _task: True)
-    seen: list[int] = []
-    lock = occupancy.lock
-
-    def locked(connection: Any) -> None:
-        lock(connection)
-        row = connection.execute("SELECT count(*) FROM hub.session WHERE parent_session_id = %s", (session,)).fetchone()
-        seen.append(int(row[0]))
-
-    monkeypatch.setattr(occupancy, "lock", locked)
-    _operation, answer = ops.decide(session, SUBAGENT, dedupe="sub")
-    assert ops.desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", answer["child_session_id"]) == [
-        (ops.device.id,)
-    ]
-    assert seen  # taken,
-    assert set(seen) == {0}  # each time before the child's row
 
 
 def _children(ops: Ops, task: str, session: str, states: list[str], depth: int = 1) -> list[str]:

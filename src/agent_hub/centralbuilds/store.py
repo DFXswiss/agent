@@ -74,7 +74,7 @@ waits) and first decides every row of points 1 to 3 and 5 without a build's lock
 while it gets that build's lock at once and the build is still the row it read (`Changes.claim`, a try that never
 waits, then the build's newest `seq` read again under READ COMMITTED); a rule one of whose builds a report holds or
 changed meanwhile keeps none of the pass's rows, and the next pass decides it from its newest row. Right before it
-claims, a pass that will write a row of a build or place one takes the audit lock and the placement's lock after it
+claims, a pass that will write a row of a build or place one takes the placement's lock, which is the audit lock
 (`agent_hub.scheduler.occupancy.LOCK`, `_audit_lock`), so it waits for the hub's other audited writes while it holds no
 build's lock. The placements of point 4 run last (`_place`), and each placed build is claimed the same way. The pass
 keeps its audit rows and appends them together last (`agent_hub.audit.chain.held`). So a report of a build the pass
@@ -761,7 +761,7 @@ def _pass(
 
 
 def _audit_lock(connection: Connection, builds: Mapping[str, loop.Build], changes: Changes) -> None:
-    """The audit lock and the placement's lock after it (`agent_hub.scheduler.occupancy.lock`), taken before the pass
+    """The audit lock, which is the placement's lock (`agent_hub.scheduler.occupancy.LOCK`), taken before the pass
     claims a build when it will write a row of a build or place one: the pass waits for the hub's other audited writes
     while it holds no build's lock, so a report of a build the pass changes never waits for that wait, only for the
     pass's claims, appends and commit (module docstring, **Locks**; Review 2 at d73d54d5)."""
@@ -825,8 +825,8 @@ def _place(
     changes: Changes,
 ) -> None:
     """Step 4 of the module docstring, last in the pass: a placing build to a device with room. The pass took the
-    placement's lock, after the audit lock, right before its claims (`_audit_lock`), so it is held only for the
-    pass's end (module docstring, **Locks**); each placed build is claimed and appended at once (`Changes.place`)."""
+    placement's lock, the audit lock, right before its claims (`_audit_lock`), so it is held only for the pass's end
+    (module docstring, **Locks**); each placed build is claimed and appended at once (`Changes.place`)."""
     placed: dict[str, tuple[int, int]] = {}
     for rule_id, build in builds.items():
         version = own.get(rule_id)

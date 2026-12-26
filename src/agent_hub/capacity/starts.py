@@ -5,16 +5,15 @@ placement lock serializes grants with session placement and safe session release
 Work requires a live local session. CI also accepts the assigned controller of a linked pull request.
 When the target differs, the session release protocol must complete before that runner can execute anything.
 
-Lock order (`dispatch`, `agent_hub.scheduler.occupancy`, "Lock order"): the caller is authenticated without a lock,
-then the placement lock is taken alone, without the global audit lock, while the request holds no row, and only then the
-task row, the session row and the ticket's row, each `SKIP LOCKED`. A judgement changes no state the audit chain records
-and appends no audit row (its history is `hub.work_start_history`), so it runs inside `audit.chain.without_audit_lock`:
-an append there would raise and roll the judgement back, never lose a row. Every writer of the chain holds the audit
-lock until its commit; a start that waited for it stood behind all of them (production 2026-12-26: the lock held in 95
-to 99 of 100 samples, a median of 0.6 to 3.1 s per request).
+Lock order (`dispatch`): the caller is authenticated without a lock, then the placement lock - the global audit lock,
+`agent_hub.scheduler.occupancy.LOCK` - is taken in one place (`agent_hub.capacity.turn`) while the request holds no row,
+and only then the task row, the session row and the ticket's row, each `SKIP LOCKED`, as the jobs that take the audit
+lock before a task do (`agent_hub.capacity.rebalance`, `agent_hub.failover.sweep`). So a start never holds a row while a
+writer that has the audit lock waits for it. The judgement appends no audit row (its history is
+`hub.work_start_history`); it holds the lock for the count of the devices alone.
 
 No request waits for a lock here (V23 of the hub call inventory, ADR-1191): it only tries the placement lock
-(`occupancy.try_alone`) and the rows. While another transaction holds the lock or a row (`Held`), the savepoint of the
+(`turn.taken`) and the rows. While another transaction holds the lock or a row (`Held`), the savepoint of the
 judgement is rolled back, the request answers that its ticket waits, with `poll_after_ms`, and the ticket is judged
 right after that answer (`agent_hub.capacity.later`): the same `dispatch`, the same order of the locks, in a transaction
 of the hub's own. A held row was a `503` before; now it is a wait like every other. Only a judgement still gives a
@@ -125,8 +124,7 @@ from uuid import UUID
 import psycopg
 from pydantic import BaseModel, ConfigDict, Field
 
-from agent_hub.audit.chain import without_audit_lock
-from agent_hub.capacity import disk, marks, rebalance, room
+from agent_hub.capacity import disk, marks, rebalance, room, turn
 from agent_hub.capacity.held import held_back
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CAPACITY_MOVE, announced
@@ -1351,21 +1349,20 @@ def dispatch(
     try:
         # a savepoint, so a judgement that met a held row gives the placement lock and its `lock_timeout` back
         with db.transaction():
-            if not occupancy.try_alone(db):
+            if not turn.taken(db):
                 raise Held
-            with without_audit_lock(db):
-                return _under_lock(
-                    db,
-                    device,
-                    req,
-                    now,
-                    online,
-                    effects=effects,
-                    task_id=task_id,
-                    vm_class=vm_class,
-                    placed=placed,
-                    key=key,
-                )
+            return _under_lock(
+                db,
+                device,
+                req,
+                now,
+                online,
+                effects=effects,
+                task_id=task_id,
+                vm_class=vm_class,
+                placed=placed,
+                key=key,
+            )
     except (Held, psycopg.errors.LockNotAvailable) as met:
         if not leave:
             raise Held from met
