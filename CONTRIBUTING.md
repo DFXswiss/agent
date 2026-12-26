@@ -150,7 +150,11 @@ The review does not change files.
   The rule holds for tables, cards, trees and lists in dialogs alike; a selection field with search is no list.
   The web client is brought to this rule area by area; the guard's list of open places only shrinks, and a new list follows the rule from its first commit.
   Until that list is empty, an existing list or control that a change neither adds nor makes worse is no defect of the change, also on a route the guard does not name.
-  Build pages from the building blocks in `web/src/ui/calm/` and keep the criteria C1–C14 ([06-web.md section 12.3c](docs/platform/spec/06-web.md#123c-calm-pages)).
+  A text that explains how a page, a figure, a filter or a control works is not visible on the page: it stands behind an i symbol beside the thing it explains (`web/src/ui/calm/Info`, criterion C15).
+  Visible stay headings, labels, values, states, errors and what to do about them, warnings before an action that cannot be undone or costs money, a consent, and the one sentence of an empty list.
+  In doubt, a sentence stays visible only if the person needs it now to act correctly, and then as short as possible.
+  A text that moves behind the symbol is shortened, and a text nobody needs is deleted.
+  Build pages from the building blocks in `web/src/ui/calm/` and keep the criteria C1–C15 ([06-web.md section 12.3c](docs/platform/spec/06-web.md#123c-calm-pages)).
   The guard of the volume suite checks every route; its allow-list `web/e2e/volume/calm-allow.ts` only shrinks: never add an entry, and remove a route's entry in the change that makes the route pass.
   What counts as a defect is in [REVIEW.md](REVIEW.md#calm-pages-e-70).
 - **Colours of the web client:** a colour class in `web/src` is a token of the theme or is listed as the same in both themes (`web/theme/tokens.ts`); the rule is [06-web.md section 12.3a](docs/platform/spec/06-web.md#123a-visual-design-dfx-work), and `web/tests/build/theme-tokens.test.ts` names it when it fails.
@@ -274,7 +278,7 @@ The review does not change files.
   A run a person starts on a newer staging head still replaces a run of an older staging head in the suite's group (the exception to (5)).
   A concurrency group holds one running and one pending run: a newly queued run of the group replaces the pending one, and `cancel-in-progress: false` protects only the run in progress.
   So in the groups with `cancel-in-progress: false` (the guard, `auto-release-pr`) a run in progress is never cancelled, a newer run replaces a waiting one of the same group, and the newest run decides; the deploy workflows (`agent-core-dev`, `agent-core-prd`) keep their serialization as it is, which today is no concurrency group at all.
-  The jobs of the heavy suites and of `heavy-results` share one more group per branch, `heavy-runner-<branch>` with `queue: max`, where up to 100 jobs wait in order and none replaces another: so one branch, and with it one pull request, never takes more than one hosted runner for heavy suites.
+  The jobs of the heavy suites, of `heavy-results` and of `due-tests` share one more group per branch, `heavy-runner-<branch>` with `queue: max`, where up to 100 jobs wait in order and none replaces another: so one branch, and with it one pull request, never takes more than one hosted runner for heavy suites.
   Only the job `cancelled` of a suite is outside it: it tests nothing and posts the status of a cancelled run at once.
   The canceller of a close keys a pull request whose head is `develop`, `staging` or `main` or a fork's branch by its own `refs/pull/<n>/merge`, built from its number, also when it was merged and `github.ref` is its base branch, so it never cancels the push runs of a long-lived branch.
   A newer commit or the close of a pull request cancels nothing in five cases, each stated below: the close of a pull request that GitHub reports as conflicting, a newer commit of a release pull request (the `pull_request` runs of `release source branch` and the release gate have no concurrency group and are never cancelled; with a merge conflict no newer run starts at all),
@@ -763,6 +767,12 @@ What exists only here:
 - `python3 scripts/due_tests.py list --base origin/develop` names the runs a change touches, and without `--base` everything a release still needs.
 - `platform-pr-check` runs `python3 scripts/due_tests.py check`, which fails while a touched run is not renewed or did not pass.
 - `python3 scripts/due_tests.py run "<run>"` starts one run by itself, enters its row and prints a line; a checkout that did not run it itself enters that line with `python3 scripts/due_tests.py enter`.
+- `gh workflow run due-tests.yml --ref <branch>` (Actions -> due-tests -> Run workflow) runs on one GitHub runner, one after the other, exactly the runs the branch touches ([ADR-2968](docs/platform/adr/2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md)).
+  With `-f runs="<run>; <run>"` it runs the named ones instead; the names are separated by `;`.
+  A person starts it, or an agent on a person's order; no event starts it, and it is no suite.
+  Its job summary, its log and its artifact `due-tests` hold the lines of the runs: enter them with `python3 scripts/due_tests.py enter` in a checkout of the branch and commit the rows.
+  A run that failed or cannot start there is named in the summary and stops no other; the workflow is red then, commits nothing and posts no commit status.
+  A newer start on the same branch replaces the older one; a newer commit does not, and `enter` refuses a line whose test files or commands changed since.
 - `python3 -I scripts/heavy_results_check.py` names the runs that are due; `python3 scripts/heavy_tests.py` names all runs, and with the name of one it prints the commands that start it.
 - `python3 scripts/last_test_results.py --ignore "<run>" <time>` ignores a row until then, `--unignore "<run>"` takes that back.
 - `scripts/last_test_results.py` enters the reports of real runs; three runs are a job of `platform-web`, and their rows come from their commands or from the list of jobs of a run of `heavy-results`.

@@ -73,6 +73,23 @@ def test_a_read_answered_by_the_guest_is_recorded_and_audited(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_a_read_of_a_skill_is_recorded_without_its_name(rig: Rig) -> None:
+    """ADR-433 section 4: the guest answers `read_skill` itself; the event and the audit row say that a session read."""
+
+    async def body(p: PKit) -> None:
+        sid = await p.session(1)
+        await handle(p, [(sid, "platform.read", {"tool": "read_skill", "result_count": 1})])
+        [event] = await items(p, "event")
+        assert event["body"] == {"tool": "read_skill", "arguments": {}, "result_count": 1}
+        [audit] = await p.env.audits()
+        assert (audit["action"], audit["result"]) == ("read.session.read_skill", "ok")
+        assert audit["detail"] == {"result_count": 1}
+        await p.env.sync.pusher.drain()  # the contract-checking hub double accepts both items
+        assert len(p.env.hub.items()) == 2
+
+    run(rig, body)
+
+
 def test_refused_calls_audit_only_read_tools(rig: Rig) -> None:
     async def body(p: PKit) -> None:
         sid = await p.session(1)
@@ -87,6 +104,7 @@ def test_refused_calls_audit_only_read_tools(rig: Rig) -> None:
                 # KOR-10 (AUD-02 NB-07, NB-08)
                 (sid, "platform.refused", {"code": "rate_limited", "tool": "list_tasks"}),
                 (sid, "platform.refused", {"code": "not_found", "tool": "get_subagent_result"}),
+                (sid, "platform.refused", {"code": "not_found", "tool": "read_skill"}),  # ADR-433
                 (sid, "platform.refused", {"code": "size_exceeded", "tool": None}),
             ],
         )
@@ -100,7 +118,7 @@ def test_refused_calls_audit_only_read_tools(rig: Rig) -> None:
                 "target_id": sid,
                 "detail": {"result_count": 0},
             }
-            for tool in ("get_task", "list_tasks", "get_subagent_result")
+            for tool in ("get_task", "list_tasks", "get_subagent_result", "read_skill")
         ]
         assert await items(p, "event") == []
         line = f"runner.session_api refused session_id={sid} code="
@@ -114,6 +132,7 @@ def test_refused_calls_audit_only_read_tools(rig: Rig) -> None:
             "read.session.get_task",
             "read.session.list_tasks",
             "read.session.get_subagent_result",
+            "read.session.read_skill",
         ]
 
     run(rig, body)

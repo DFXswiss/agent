@@ -256,7 +256,8 @@ The mode routes judge the orchestrator's agent as every agent inside a platform 
   the empty set as well (`profiles.for_task` keeps the name `orchestrator`).
 - **No tool but the orchestration**: the guest offers neither `Read`, `Glob`, `Grep`, `Edit`, `Write`, `NotebookEdit`,
   `AskUserQuestion` nor `WebSearch`, and of the platform tools only `get_context`, `list_tasks`, `get_task`,
-  `get_task_messages` and `get_notifications` (`profiles.disallowed_tools`); the PreToolUse hook refuses every
+  `get_task_messages`, `get_notifications` and, since 2026-12-26, `read_skill` ([ADR-433](433-organization-skill-sets.md);
+  `profiles.disallowed_tools`); the PreToolUse hook refuses every
   withheld tool as well (rule 2; `Write`/`Edit` with the sentence `write_orchestrator`, rule 5).
 - **The agent tool**: in a session (session mode) it runs only the commands of the table
   (`agent_platform.relay.SESSION_ALLOWED`): no organization or workgroup command but the two reads below, no member,
