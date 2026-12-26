@@ -80,6 +80,11 @@ class OperationContext:
     data: Mapping[str, Any]
     attempt: int
     env: Any
+    resumed: bool = False
+    """The operation was found `executing` when this daemon started (`drain.RESUMABLE`): an executor of the daemon before
+    may have begun it, and this one takes it up."""
+    last: bool = False
+    """No attempt follows this one, whatever it raises."""
 
 
 Executor = Callable[[OperationContext], Awaitable[dict[str, Any]]]

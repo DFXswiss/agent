@@ -53,16 +53,30 @@
    Then the row and the final `test.run` event get the result with its reason, and the operation succeeds with it
    (also when the tests failed).
 
-After a restart (`reconcile`, before the work VM reconciliation deletes the VMs left over, `tasks.py`) every row
-still `running` ends `error` (`restart`) with its final event, and the pipeline fails the operation found `executing`
-(`timeout`): a run never runs twice. **The tail stays** (ADR-087 section 5): when the run's VM is still `running`, its
-job (the newest of the VM's jobs with the run's command) is killed and its tail taken like in step 5 (`_keep`), the
-result carries `log`, `tail` and `summary` and the final event `log` and `summary`; only then is the VM deleted
-(`restart`). When the VM is gone or does not answer, the run ends as before without tail. While the volume of the slot
-homes is away this waits (`reconcile` answers None, HOT-25) and the daemon task asks again every round; so does a run
-whose job list cannot be read while a fresh look does not find the volume in place or a look found it away since the
-list was asked for
-(`WorkVms.volume_gone`): the run stays `running` with its VM.
+**After a restart** a run goes on, or the platform starts it again; no restart ends the operation (PR 3021). The command
+runs detached in its VM, and the VM is no child of the runner, so neither needs the runner to go on:
+
+- Right before the job starts, the runner keeps what the next one needs (`_begin`, `runkeep`, sealed with the task's
+  key). A runner that stops leaves the VM, the job and the row `running` (`_attend`); a run whose job did not start yet
+  ends `error` (`restart`).
+- `reconcile` (before the work VM reconciliation deletes the VMs left over, `tasks.py`) judges every row still `running`.
+  A run whose operation still executes, whose record was kept and whose VM still runs is a **survivor**: its VM is spared
+  (`WorkVms.kept_runs`), and the pipeline, which calls the executor of an operation it finds `executing` again
+  (`OperationContext.resumed`), follows its job from the first byte of its output (`_continue`). Time limit and lifetime
+  stay those fixed when the run began.
+- Every other run ends `error` (`restart`) with its final event. **The tail stays** (ADR-087 section 5): when the run's
+  VM is still `running`, its job (the newest of the VM's jobs with the run's command) is killed and its tail taken like
+  in step 5 (`_keep`), the result carries `log`, `tail` and `summary` and the final event `log` and `summary`; only then
+  is the VM deleted (`restart`). When the VM is gone or does not answer, the run ends without tail.
+- The operation of such a run is attempted again by the pipeline, with its attempts and delays (`_resume`): a new run
+  from the workspace as it was when the run was requested, not as it is now. Its result begins with a sentence that
+  names the lost run and with the end of its output (`_told`). When no attempt is left the operation ends with the lost
+  run's own result. A run that had ended before the restart is not run again: its kept result is the answer.
+
+While the volume of the slot homes is away this waits (`reconcile` answers None, HOT-25) and the daemon task asks again
+every round; so does a run whose job list cannot be read while a fresh look does not find the volume in place or a look
+found it away since the list was asked for (`WorkVms.volume_gone`): the run stays `running` with its VM. A placed run
+(below) is not taken up: its attempt ends and the operation's next attempt places it again.
 
 A runner that takes part in placed runs (`placed`, rule E-92, ADR-1774 gaps V2 and V3, ADR-1776) never obtains the
 run's VM itself: the hub places it on the least loaded eligible device - this one included, by the same path - and the
@@ -106,6 +120,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import hashlib
 import json
 import os
@@ -139,6 +154,7 @@ from agent_runner.workvm import (
     records,
     resources,
     resultfiles,
+    runkeep,
     sync,
     test_rule,
 )
@@ -179,6 +195,15 @@ MEASUREMENT = re.compile(r"\bmeasure[\w-]*\.(?:py|js|mjs|ts|sh)\b")
 `custom` run is heavy: `scripts/due_tests.py run` or `make platform` start a suite and name no test program."""
 NOWHERE = "nowhere"
 """`kept` of a log reference whose complete output nobody keeps (`log_reference`)."""
+RESTART = "restart"
+"""The reason of a run a restart of the runner ended (`test_run_reason`)."""
+RESTARTED = (
+    "A restart of the platform's runner ended this test run before it had a result (reason restart); the platform"
+    " starts it again by itself."
+)
+"""The sentence of an attempt of `test.run` whose run a restart ended (`TestRuns._resume`)."""
+LOST_CHARS = 2048
+"""Characters of a lost run's output the result of the run that replaced it always has room for (`_told`)."""
 
 
 def new_run_id() -> str:
@@ -363,6 +388,17 @@ class Active:
     """The repositories a heavy run names (empty: none, so any of them); None for a light check."""
 
 
+@dataclass(frozen=True)
+class Survivor:
+    """A run whose job goes on in its VM although nobody follows it: the runner that started it stopped (module
+    docstring, "After a restart"). `begun` is its kept record (`TestRuns._begin`)."""
+
+    run: Run
+    vm: WorkVm
+    active: Active
+    begun: Mapping[str, Any]
+
+
 @dataclass
 class Store:
     """The run rows and events (injected; production in `service.py`)."""
@@ -398,12 +434,53 @@ class TestRuns:
     files: resultfiles.Kept | None = None
     """The result files this device keeps (ADR-2488); None: no run takes any."""
 
+    keep: runkeep.Folder | None = None
+    """What this device keeps of the runs of open operations (`runkeep`); None: no run outlives a restart."""
+    survivors: dict[str, Survivor] = field(default_factory=dict)
+    """Per operation the run that goes on and that no executor follows yet."""
+    settled: asyncio.Event = field(default_factory=asyncio.Event)
+    """`reconcile` judged every run of the runner before this one."""
+    resumed: set[str] = field(default_factory=set)
+    """The operations found `executing` at the start whose earlier run was looked for already (`_resume`)."""
+
     # -- executor ------------------------------------------------------------------------------------------------
 
     async def execute(self, ctx: OperationContext) -> dict[str, Any]:
         # sealed with the task's key (`sealfile`, ADR-776 section 2b)
         async with bulkio.scratch_dir(self.workvms.deps.scratch, ctx.session.task_id) as scratch:
-            return await self._execute(ctx, scratch / "export.tar")
+            result = await self._resume(ctx, scratch)
+            if result is None:
+                result = await self._execute(ctx, scratch / "export.tar")
+        return _told(result, await self._kept(runkeep.LOST, ctx.session.task_id, ctx.operation.id))
+
+    async def _kept(self, kind: str, task_id: str, operation_id: str) -> dict[str, Any] | None:
+        return None if self.keep is None else await self.keep.get(kind, task_id, operation_id)
+
+    async def _resume(self, ctx: OperationContext, scratch: Path) -> dict[str, Any] | None:
+        """What a restart left of the operation (module docstring, "After a restart"): the result of its run that goes
+        on or had ended, None when the operation runs as a new one. Without either the attempt fails retryable once, so
+        the pipeline counts it and starts the next one; with no attempt left the lost run's result is the answer."""
+        operation, task_id = ctx.operation, ctx.session.task_id
+        if ctx.resumed and operation.id not in self.survivors:
+            await self.settled.wait()
+        survivor = self.survivors.pop(operation.id, None)
+        if survivor is not None:
+            self.resumed.add(operation.id)
+            result = await self._continue(ctx, survivor, scratch)
+            if result["reason"] != RESTART:
+                return await self._for_guest(ctx.session, result)
+        elif not ctx.resumed or operation.id in self.resumed:
+            return None
+        else:
+            self.resumed.add(operation.id)
+            ended = await self._kept(runkeep.RESULT, task_id, operation.id)
+            if ended is not None:
+                self.store.log(f"runner.testrun answered run_id={ended.get('run_id')} operation_id={operation.id}")
+                return await self._for_guest(ctx.session, ended)
+        lost = await self._kept(runkeep.LOST, task_id, operation.id) if ctx.last else None
+        if lost is not None:
+            return await self._for_guest(ctx.session, lost)
+        raise OperationFailed("workvm_unavailable", retryable=True, message=RESTARTED, cause=RESTART)
 
     async def export(self, env: Any, session: LocalSession, exported: Path) -> None:
         """The session's workspace as a run gets it (every file with its content and execute bit)."""
@@ -427,7 +504,7 @@ class TestRuns:
             await self.workvms.check_new(session, cpus=requested or vm_size.MIN_CPUS, scope=RUN_SCOPE)
         # one export and registration per session at a time: two identical requests arriving together join
         async with self.locks.setdefault(session.id, asyncio.Lock()):
-            await self.export(ctx.env, session, exported)
+            await self._workspace(ctx, exported)
             given = await self._with_earlier(session, params.get("files_from"), exported)
             manifest = (await bulkio.run(sync.read_export, exported)).manifest
             # each file's content and execute bit (HOT-62: a `chmod` alone is another state)
@@ -437,7 +514,7 @@ class TestRuns:
                 ).encode()
             ).hexdigest()
             choice = await self._choice(exported, params, requested, placed=source is not None)
-            key = (
+            key = _key(
                 session.id,
                 str(params["kind"]),
                 str(params["command"]),
@@ -465,7 +542,10 @@ class TestRuns:
                 self.active[active.run_id] = active
         if joined is not None:
             self.store.log(f"runner.testrun joined run_id={joined.run_id} operation_id={ctx.operation.id}")
-            return await asyncio.shield(joined.result)
+            shared = await asyncio.shield(joined.result)
+            if shared.get("reason") == RESTART and not ctx.last:  # it went on after a restart and was lost after all
+                raise OperationFailed("workvm_unavailable", retryable=True, message=RESTARTED, cause=RESTART)
+            return shared
         try:
             files = Files(ask, policy, exported.parent, given)
             result = await self._run(ctx, active, exported, digest, choice, source=source, files=files)
@@ -474,9 +554,140 @@ class TestRuns:
             active.result.exception()  # retrieved: a run nobody joined must not warn
             raise
         finally:
-            self.active.pop(active.run_id, None)
+            if self.active.get(active.run_id) is active:  # not the entry of a run that goes on (`_attend`)
+                del self.active[active.run_id]
         active.result.set_result(result)
         return result
+
+    async def _workspace(self, ctx: OperationContext, exported: Path) -> None:
+        """The workspace the operation asked to test: as it was at its first attempt, so a run that is started again
+        never tests what the session changed since."""
+        task_id, operation_id = ctx.session.task_id, ctx.operation.id
+        if self.keep is not None and await self.keep.take_workspace(task_id, operation_id, exported):
+            return
+        await self.export(ctx.env, ctx.session, exported)
+        if self.keep is not None:
+            await self.keep.keep_workspace(task_id, operation_id, exported)
+
+    async def _begin(self, run: Run, job_id: str, seconds: int) -> None:
+        """Keep what the next runner needs to go on with the run (`runkeep.BEGUN`), before its job starts: a runner
+        that ends right after the start still leaves it. A run whose record could not be written ends with a restart
+        (`Run.begun` stays None)."""
+        if self.keep is None or run.draft is None:
+            return
+        started = self.store.now().isoformat()
+        begun = {
+            **run.draft,
+            "run_id": run.run_id,
+            "job_id": job_id,
+            "job_started_at": started,
+            "job_seconds": seconds,
+        }
+        if await self.keep.put(runkeep.BEGUN, run.identity.task_id, run.operation_id, begun):
+            run.begun = begun
+
+    def _survive(self, run: Run, vm: WorkVm, begun: Mapping[str, Any], cancel: str | None = None) -> None:
+        """The run goes on without an executor until its operation is taken up again (`_continue`); a duplicate joins
+        it meanwhile and a cancellation is remembered."""
+        identity = run.identity
+        active = Active(
+            run_id=run.run_id,
+            key=(str(begun["key"]),),
+            session_id=identity.session_id,
+            task_id=identity.task_id,
+            org_id=identity.org_id,
+            result=asyncio.get_running_loop().create_future(),
+            cancel=cancel,
+            repositories=self._repositories({"command": run.command, "kind": run.kind, "cwd": run.cwd}),
+        )
+        self.active[run.run_id] = active
+        self.survivors[run.operation_id] = Survivor(run, vm, active, begun)
+
+    async def _attend(
+        self,
+        vm: WorkVm,
+        run: Run,
+        outcome: Outcome,
+        active: Active,
+        life: lifetime.Lifetime | None,
+        work: Awaitable[None],
+    ) -> None:
+        """Follow the run's `work` to its end and finish the run: the VM goes on every path but one - this runner stops
+        while the job goes on, whose record was kept (`_begin`): then VM, job and row stay for the next runner."""
+        goes_on = False
+        try:
+            if life is None:
+                await work
+            else:  # the host ends setup and job by `work_until`, whatever the guest does (ADR-1849)
+                done, _ = await lifetime.bounded(work, life.work_until, self.clock, self.tick)
+                if not done:
+                    self.store.log(f"runner.testrun lifetime_reached run_id={run.run_id} workvm_id={vm.id}")
+                    if outcome.state is None:
+                        outcome.end("timed_out", reason=lifetime.REASON)
+                        outcome.unanswered = True  # the guest may be stuck: its timeline is not asked for
+        except asyncio.CancelledError:
+            if outcome.state is None and run.begun is not None:
+                goes_on = True
+                self._survive(run, vm, run.begun, active.cancel)
+                self.store.log(f"runner.testrun left_running run_id={run.run_id} workvm_id={vm.id}")
+            elif outcome.state is None:
+                outcome.end("error", reason=RESTART)
+            raise
+        finally:
+            if not goes_on:
+                await _to_end(self._finish(vm, run, outcome, active, life))
+
+    async def _continue(self, ctx: OperationContext, survivor: Survivor, scratch: Path) -> dict[str, Any]:
+        """Go on with a run whose job outlived the restart: its whole output is mirrored again, and the time limit and
+        the lifetime are the ones fixed when it began. A VM that lost the job by now ends the run as the restart does
+        (`RESTART`), so the operation starts it again."""
+        run, vm, active, begun = survivor.run, survivor.vm, survivor.active, survivor.begun
+        now, clock = self.store.now(), self.clock()
+        run.begun, run.ready_ms = dict(begun), int(begun["ready_ms"])
+        run.files = _files_of(begun, scratch)
+        started = datetime.fromisoformat(begun["job_started_at"])
+        gone = max(0.0, (now - started).total_seconds())
+        life = _life_of(begun, now, clock)
+        outcome = Outcome(
+            job_id=str(begun["job_id"]),
+            job_started_at=started,
+            spool=Spool(scratch / "output", self.spool_keep),
+            taken_up=True,
+        )
+        seconds = int(begun["job_seconds"])
+        self.store.log(f"runner.testrun taken_up run_id={run.run_id} operation_id={run.operation_id} age_s={int(gone)}")
+
+        async def work() -> None:
+            await self._follow(
+                vm,
+                self.workvms.deps.shell_for(vm),
+                str(outcome.job_id),
+                run=run,
+                active=active,
+                outcome=outcome,
+                timeout=max(0, seconds - int(gone)),
+            )
+            self._limited(run, outcome, seconds)
+            if outcome.reason == "vm_lost" and outcome.duration_ms == 0:  # not one answer since the restart
+                outcome.reason = RESTART
+
+        try:
+            await self._attend(vm, run, outcome, active, life, work())
+        except BaseException as error:
+            active.result.set_exception(error)
+            active.result.exception()  # retrieved: a run nobody joined must not warn
+            raise
+        finally:
+            if self.active.get(run.run_id) is active:
+                del self.active[run.run_id]
+        active.result.set_result(run.result)
+        return run.result
+
+    @staticmethod
+    def _limited(run: Run, outcome: Outcome, seconds: int) -> None:
+        """A job whose limit `seconds` the VM's lifetime made shorter than the requested one names the lifetime."""
+        if seconds < run.timeout and outcome.state == "timed_out" and outcome.reason is None:
+            outcome.reason = lifetime.REASON
 
     def _repositories(self, params: Mapping[str, Any]) -> frozenset[str] | None:
         """The repositories a heavy run names in its command and `cwd` (empty: it names none); None for a light check
@@ -654,6 +865,7 @@ class TestRuns:
             ready_ms=ready_ms,
             resources=choice.body(),
             files=files,
+            draft=_draft(active.key, ready_ms, life, files),
         )
         outcome = Outcome(spool=Spool(exported.parent / "output", self.spool_keep))
 
@@ -671,19 +883,8 @@ class TestRuns:
                 life=life,
             )
 
-        try:  # from here on the VM goes on every path
-            self.store.log(f"runner.testrun ready run_id={active.run_id} ready_ms={ready_ms} workvm_id={vm.id}")
-            if life is None:
-                await work()
-            else:  # the host ends setup and job by `work_until`, whatever the guest does (ADR-1849)
-                done, _ = await lifetime.bounded(work(), life.work_until, self.clock, self.tick)
-                if not done:
-                    self.store.log(f"runner.testrun lifetime_reached run_id={run.run_id} workvm_id={vm.id}")
-                    if outcome.state is None:
-                        outcome.end("timed_out", reason=lifetime.REASON)
-                        outcome.unanswered = True  # the guest may be stuck: its timeline is not asked for
-        finally:
-            await asyncio.shield(asyncio.ensure_future(self._finish(vm, run, outcome, active, life)))
+        self.store.log(f"runner.testrun ready run_id={active.run_id} ready_ms={ready_ms} workvm_id={vm.id}")
+        await self._attend(vm, run, outcome, active, life, work())  # from here on the VM goes on every path but one
         return await self._for_guest(session, run.result)
 
     async def _for_guest(self, session: LocalSession, result: dict[str, Any]) -> dict[str, Any]:
@@ -776,8 +977,9 @@ class TestRuns:
             result = await source.run(
                 run.run_id, order, exported, stopped=lambda: self._stop_reason(active), record=record
             )
-        except BaseException:
+        except BaseException as error:
             if not recorded:
+                stopped = isinstance(error, asyncio.CancelledError)  # this runner stops: a restart ends the run
                 run.result = {
                     "run_id": run.run_id,
                     "state": "error",
@@ -787,10 +989,10 @@ class TestRuns:
                     "summary": None,
                     "log": None,
                     "tail": "",
-                    "reason": "start_failed",
+                    "reason": RESTART if stopped else "start_failed",
                     "resources": run.resources,
                 }
-                await asyncio.shield(asyncio.ensure_future(self._end(run, "error")))
+                await _to_end(self._end(run, "error", answer=stopped))
             raise
         if not recorded:  # ended without a result of its target: cancelled, lost, transfer or result lost
             await record(result)
@@ -875,14 +1077,14 @@ class TestRuns:
         spec = jobs.start_input(run.command, [], None, [item.spec() for item in placed])
         placed.clear()
         job_id = jobs.new_job_id()
+        await self._begin(run, job_id, timeout)
         started = await shell(jobs.start_argv(job_id, run.cwd, timeout), stdin=spec, timeout=30.0, limit=4096)
         if started.returncode != 0:
             outcome.end("error", reason="start_failed")
             return
         outcome.job_id, outcome.job_started_at = job_id, self.store.now()
         await self._follow(vm, shell, job_id, run=run, active=active, outcome=outcome, timeout=timeout)
-        if timeout < run.timeout and outcome.state == "timed_out" and outcome.reason is None:
-            outcome.reason = lifetime.REASON  # the lifetime, not the requested limit, ended it
+        self._limited(run, outcome, timeout)
 
     async def _follow(
         self,
@@ -1001,7 +1203,8 @@ class TestRuns:
         the run, ADR-080 addendum of 2026-12-12; none without output)."""
         spool = outcome.spool
         tail = ""
-        if spool is None or spool.end < outcome.output_bytes or outcome.silent:
+        unread = outcome.taken_up and spool is not None and spool.end == 0  # ended before the first poll's answer
+        if spool is None or spool.end < outcome.output_bytes or outcome.silent or unread:
             try:
                 piece = jobs.parse_piece(
                     await self.workvms.deps.shell_for(vm)(
@@ -1135,8 +1338,34 @@ class TestRuns:
                 os.unlink(run.files.archive)
 
     async def files_pass(self) -> int:
-        """Remove the result files whose time passed (`resultfiles.Kept.sweep`; the daemon task `workvm`)."""
+        """Remove the result files whose time passed (`resultfiles.Kept.sweep`; the daemon task `workvm`) and what is
+        kept for operations that ended (`_operations_pass`)."""
+        await self._operations_pass()
         return 0 if self.files is None else await self.files.sweep()
+
+    async def _operations_pass(self) -> None:
+        """Forget the operations that are over: their kept files go (`runkeep.Folder.sweep`), and a run that went on
+        for one of them (its session ended before the pipeline took it up) ends with its VM."""
+        names = [] if self.keep is None else await self.keep.names()  # the files first, the operations after
+        if not names and not self.survivors and not self.resumed:
+            return
+        async with self.store.db.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT id::text FROM runner.operation WHERE type = 'test.run' AND state IN ('accepted', 'executing')"
+            )
+            going = {row[0] for row in await cursor.fetchall()}
+        if self.keep is not None:
+            await self.keep.sweep(names, going)
+        self.resumed &= going
+        for operation_id in [found for found in self.survivors if found not in going]:
+            survivor = self.survivors[operation_id]
+            outcome = Outcome(job_id=str(survivor.begun["job_id"]))
+            stop = survivor.active.cancel
+            outcome.end("error" if stop is None else "cancelled", reason=stop or RESTART)
+            await self._finish(survivor.vm, survivor.run, outcome, survivor.active)
+            del self.survivors[operation_id]  # after the end: one that failed is ended in the next round
+            self.active.pop(survivor.run.run_id, None)
+            survivor.active.result.set_result(survivor.run.result)
 
     async def conclude(
         self, vm: WorkVm, run: Run, outcome: Outcome, life: lifetime.Lifetime | None = None
@@ -1147,7 +1376,7 @@ class TestRuns:
         lifetime (ADR-1849) the tail and the timeline take at most until `finalize_until` - else the tail comes from
         the host's mirror - and the result names the lifetime and whether the deletion is confirmed."""
         if outcome.state is None:
-            outcome.end("error", reason="vm_lost")  # the executor was cancelled while the job ran
+            outcome.end("error", reason="vm_lost")  # the work failed without an outcome of its own
         tail = outcome.note
         log: dict[str, Any] | None = None
         reason = outcome.reason if outcome.reason in ("credit_exhausted", "task_closed", "session_ended") else None
@@ -1216,8 +1445,9 @@ class TestRuns:
         return found
 
     async def reconcile(self) -> int | None:
-        """After a restart: every run still `running` ends `error` (`restart`), with the log of its VM when that still
-        runs (module docstring); returns their number. A run of this daemon (`active`) is never one of them.
+        """After a restart: every run still `running` goes on (`_goes_on`) or ends `error` (`restart`), with the log of
+        its VM when that still runs (module docstring); returns their number. A run of this daemon (`active`) is never
+        one of them. Then the operations that wait for this judgement go on (`settled`).
 
         While the volume of the slot homes is away (`WorkVms.volume_away`, HOT-25) nothing is judged and None comes
         back (`runner.testrun reconcile_held cause=volume_not_in_place`, once): a job list fails then and the deletion
@@ -1235,7 +1465,8 @@ class TestRuns:
         async with self.store.db.connection() as conn:
             cursor = await conn.execute(
                 "SELECT run_id, operation_id::text, session_id::text, task_id::text, org_id::text, wg_id::text, kind,"
-                " command, cwd, size, timeout_seconds, started_at, workvm_id, resources, cpus, placement_id::text"
+                " command, cwd, size, timeout_seconds, started_at, workvm_id, resources, cpus, placement_id::text,"
+                " (SELECT o.state FROM runner.operation AS o WHERE o.id = operation_id)"
                 " FROM runner.test_run"
                 " WHERE state = 'running' ORDER BY started_at, run_id"
             )
@@ -1259,6 +1490,8 @@ class TestRuns:
                 ready_ms=0,
                 resources=row[13],  # written when the run started (ADR-390); None for a run of an older runner
             )
+            if row[15] is None and await self._goes_on(run, vm, executing=row[16] == "executing"):
+                continue
             outcome = Outcome()
             if row[15] is not None and self.cancel_placement is not None:
                 await self._cancel_placement(run_id, row[15])
@@ -1276,13 +1509,31 @@ class TestRuns:
                 "summary": summarize(tail),
                 "log": log,
                 "tail": tail,
-                "reason": "restart",
+                "reason": RESTART,
             }
             if run.resources is not None:
                 run.result["resources"] = run.resources
             await self._end(run, "error")
             self.store.log(f"runner.testrun ended run_id={run_id} state=error reason=restart")
-        return None if held else len(rows)
+        if held:
+            return None
+        self.settled.set()
+        return len(rows)
+
+    async def _goes_on(self, run: Run, workvm_id: str | None, *, executing: bool) -> bool:
+        """Whether a run of the runner before this one goes on (module docstring, "After a restart"): its operation
+        still executes, its record was kept, and its VM and the VM's instance still run (an instance whose slot cannot
+        be listed now is asked by the run's polls). Then the run waits for its operation and its VM is spared."""
+        begun = await self._kept(runkeep.BEGUN, run.identity.task_id, run.operation_id) if executing else None
+        if begun is None or begun.get("run_id") != run.run_id or workvm_id is None:
+            return False
+        vm = await records.get(self.store.db, workvm_id)
+        if vm is None or vm.state != "running" or await self.workvms.instance_running(vm) is False:
+            return False
+        self.workvms.kept_runs.add(vm.id)
+        self._survive(run, vm, begun)
+        self.store.log(f"runner.testrun survived run_id={run.run_id} workvm_id={vm.id}")
+        return True
 
     async def _cancel_placement(self, run_id: str, placement: str) -> None:
         """A placed run that ended in a restart: its VM is the target's; the hub ends the attempt, so nothing runs on
@@ -1383,7 +1634,12 @@ class TestRuns:
                 ),
             )
 
-    async def _end(self, run: Run, state: str) -> None:
+    async def _end(self, run: Run, state: str, *, answer: bool = True) -> None:
+        """The run's row and its final event. `answer`: the result is kept first for its operation, which may still
+        need it after a restart (`runkeep`); not for a run whose operation fails without its result."""
+        if self.keep is not None and answer:
+            kind = runkeep.LOST if run.result.get("reason") == RESTART else runkeep.RESULT
+            await self.keep.put(kind, run.identity.task_id, run.operation_id, run.result)
         # the row keeps the run's outcome without its output (`tail`): the output is the operation's
         # result, sealed with the task's key (`operations.records`, ADR-776 section 2a), and reaches only the session
         # (never the hub, `_event`); a plaintext copy here would outlive the task's wipe as dead row versions
@@ -1464,6 +1720,10 @@ class Run:
     resources: dict[str, Any] | None = None
     """The declared need, the cores and the reason (`resources.Choice.body`, ADR-390)."""
     files: Files = field(default_factory=Files)
+    draft: dict[str, Any] | None = None
+    """What of the record a restart needs is known before the job starts (`_draft`); None: the run does not go on."""
+    begun: dict[str, Any] | None = None
+    """The record as it was kept (`TestRuns._begin`)."""
 
 
 @dataclass(frozen=True)
@@ -1490,6 +1750,8 @@ class Outcome:
     unanswered: bool = False
     """The VM gave no answer to the last call for the job before the run ended (a poll, the kill, or `_keep`'s read of
     the job's end): its timeline is not asked for then (HOT-45)."""
+    taken_up: bool = False
+    """The run goes on after a restart (`TestRuns._continue`): the host's mirror began anew with it."""
     note: str = ""
     """Why a run ended before its job started, as its tail (the vault items, ADR-904 stage S1c)."""
 
@@ -1505,6 +1767,79 @@ def _final(outcome: Outcome, piece: jobs.Piece) -> None:
         outcome.end("passed" if piece.exit_code == 0 else "failed", exit_code=piece.exit_code)
     else:
         outcome.end("cancelled", reason="cancelled", exit_code=piece.exit_code)
+
+
+async def _to_end(work: Awaitable[None]) -> None:
+    """Bring `work` to its end also when the caller is cancelled meanwhile (a runner that stops): the cancellation
+    goes on only after it."""
+    task = asyncio.ensure_future(work)
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        if not task.done():
+            await asyncio.wait({task})
+        raise
+
+
+def _key(*parts: str) -> tuple[str, ...]:
+    """The duplicate key of a run: a hash of its parts, so the record of a run that goes on names none of them."""
+    return (hashlib.sha256(json.dumps(parts).encode()).hexdigest(),)
+
+
+def _draft(
+    key: tuple[str, ...], ready_ms: int, life: lifetime.Lifetime | None, files: Files
+) -> dict[str, Any]:
+    """The part of a run's record (`runkeep.BEGUN`) that is known when its VM is ready."""
+    ask, policy = files.ask, files.policy
+    return {
+        "key": key[0],
+        "ready_ms": ready_ms,
+        "life": None
+        if life is None
+        else {"policy": dataclasses.asdict(life.policy), "allocated_at": life.allocated_at.isoformat()},
+        "ask": None if ask is None else ask.wire(),
+        "policy": None if policy is None else dataclasses.asdict(policy),
+        "given": files.given,
+    }
+
+
+def _life_of(begun: Mapping[str, Any], now: datetime, clock: float) -> lifetime.Lifetime | None:
+    """The lifetime fixed when the run began, on this process's clock (`clock` at the moment `now`)."""
+    kept = begun["life"]
+    if kept is None:
+        return None
+    allocated_at = datetime.fromisoformat(kept["allocated_at"])
+    age = max(0.0, (now - allocated_at).total_seconds())
+    return lifetime.Lifetime(lifetime.Policy(**kept["policy"]), clock - age, allocated_at)
+
+
+def _files_of(begun: Mapping[str, Any], scratch: Path) -> Files:
+    """The result files the run names and got, with the limits fixed when it began."""
+    ask, policy = begun["ask"], begun["policy"]
+    return Files(
+        ask=None if ask is None else resultfiles.Ask(tuple(ask["paths"]), ask["max_files"], ask["max_bytes"]),
+        policy=None if policy is None else resultfiles.Policy(**policy),
+        scratch=scratch,
+        given=begun["given"],
+    )
+
+
+def _told(result: dict[str, Any], lost: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The result of a run that replaced one a restart ended (`lost`), its tail headed by what became of that run: a
+    sentence and the end of its output, which gets the room the new output leaves, at least `LOST_CHARS`."""
+    if lost is None or lost.get("run_id") == result.get("run_id"):
+        return result
+    tail, old = str(result.get("tail") or ""), str(lost.get("tail") or "")
+    head = (
+        f"[platform] Run {lost.get('run_id')} of this operation was ended by a restart of the runner (reason restart);"
+        f" the platform started it again as run {result.get('run_id')}."
+    )
+    between = "\n[platform] The end of the output of the ended run:\n" if old else ""
+    after = "\n[platform] The output of the new run:\n"
+    room = TAIL_CHARS - len(head) - len(between) - len(after)
+    old = old[-max(room - len(tail), min(LOST_CHARS, len(old))) :] if old else ""
+    rest = room - len(old)
+    return {**result, "tail": head + between + old + after + tail[-rest:]}
 
 
 def _declared(choice: Choice) -> dict[str, Any] | None:

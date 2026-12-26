@@ -82,8 +82,10 @@
    without counting as an attempt, for at most `QUOTA_HOLD_S` together. Non-retryable failures end at
    once; an executor that raises anything else is `upstream_error` (`github.app.NotInstalled`: `repo_not_accessible`
    with the sentence of `ops.not_installed`, not retried). An operation found `executing` when the pipeline
-   starts (the daemon stopped during the executor) ends `failed` `timeout`, `retryable:true`: it is never executed
-   twice. A type of `INTERRUPTED_ACTIONS` (its request may have changed an outside service, ADR-524 section 6) or of
+   starts (the daemon stopped during the executor) is taken up again when its type is one of `drain.RESUMABLE`
+   (`_resume`: a test run and a subagent's start or instruction outlive the daemon, so an update of the runner, a
+   restart by itself and a crash throw none of them away); every other one ends `failed` `timeout`, `retryable:true`:
+   it is never executed twice. A type of `INTERRUPTED_ACTIONS` (its request may have changed an outside service, ADR-524 section 6) or of
    `INTERRUPTED_TEXTS` (`mail.send` and `mail.draft`, ADR-904 stage S2a; `telegram.send`, stage S2b) ends `timeout`
    without a retry and says to check that service first. A planned restart avoids that with a drain
    (`drain.py`): while its marker holds, no executor starts - checked in the transaction that would set `executing` -,
@@ -211,7 +213,8 @@ def _handed(op: Operation) -> bool:
 
 
 def _interrupted(op_type: str) -> OperationFailed:
-    """The failure of an operation found `executing` after the daemon stopped (module docstring, step 4)."""
+    """The failure of an operation found `executing` after the daemon stopped whose type is not taken up again
+    (`drain.RESUMABLE`; module docstring, step 4)."""
     action = INTERRUPTED_ACTIONS.get(op_type)
     if action is not None:
         return OperationFailed("timeout", message=INTERRUPTED.format(action=action))
@@ -577,6 +580,8 @@ class Pipeline:
             op = await self._expire(op, "timeout")
         elif op.state == "accepted":
             op = await self._execute(op)
+        elif op.state == "executing" and op.type in drain.RESUMABLE:
+            op = await self._resume(op)
         elif op.state == "executing":
             op = await self._finish(op, failure=_interrupted(op.type))
         if op.state == "duplicate" and op.answer is None:
@@ -1296,19 +1301,34 @@ class Pipeline:
         result, failure = await self._attempts(op, session, executor)
         return await self._finish(op, result=result, failure=failure)
 
+    async def _resume(self, op: Operation) -> Operation:
+        """Take up an operation of `drain.RESUMABLE` the daemon stopped in (module docstring, step 4): its executor runs
+        again with `resumed`, on the attempt it was in, so a restart costs no attempt by itself and an operation that
+        every restart interrupts again still ends with its attempts. It is `executing` at the hub already."""
+        executor = self.executors.get(op.type)
+        session = await self._session(op)
+        if executor is None or session is None:
+            return await self._finish(op, failure=OperationFailed("unknown_type" if session else "not_found"))
+        self.line(f"resumed operation_id={op.id} type={op.type} attempt={op.attempt}")
+        result, failure = await self._attempts(op, session, executor, resumed=True)
+        return await self._finish(op, result=result, failure=failure)
+
     async def _attempts(
-        self, op: Operation, session: LocalSession, executor: Executor
+        self, op: Operation, session: LocalSession, executor: Executor, *, resumed: bool = False
     ) -> tuple[dict[str, Any] | None, OperationFailed | None]:
         checked = op.checked or {}
         params = checked.get("params", op.params)
         data = checked.get("data", {})
-        attempt = 0
+        attempt = max(op.attempt - 1, 0) if resumed else 0
         quota_waited = 0.0
         while True:
             attempt += 1
             async with self.env.transaction() as conn:
                 await records.update(conn, op.id, attempt=attempt)
-            ctx = OperationContext(self.env.context, op, session, params, data, attempt, self.env)
+            last = attempt > len(RETRY_DELAYS)
+            ctx = OperationContext(
+                self.env.context, op, session, params, data, attempt, self.env, resumed=resumed, last=last
+            )
             note = quota.Note()
             tokens = quota.NOTE.set(note), quota.CALLER.set((op.type, op.session_id))
             try:
@@ -1345,7 +1365,7 @@ class Pipeline:
                 await self._inform_wait(op, tell=False)
                 continue
             retry_after = failure.retry_after or 0.0
-            if attempt > len(RETRY_DELAYS) or retry_after > RETRY_AFTER_MAX_S:
+            if last or retry_after > RETRY_AFTER_MAX_S:
                 return None, OperationFailed(failure.code, retryable=True, message=failure.message)
             self.line(f"retry operation_id={op.id} attempt={attempt} code={failure.code}")
             await self.sleep(max(RETRY_DELAYS[attempt - 1], retry_after))

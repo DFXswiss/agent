@@ -83,7 +83,18 @@ from agent_runner.vm.capacity import (
 )
 from agent_runner.vm.lima import Lima, LimaError, blocking, settled
 from agent_runner.vm.pool import warm_pool_named, warm_pool_unreadable
-from agent_runner.workvm import accounts, firewall, image, lifetime, records, resultfiles, test_rule, volume, work_cap
+from agent_runner.workvm import (
+    accounts,
+    firewall,
+    image,
+    lifetime,
+    records,
+    resultfiles,
+    runkeep,
+    test_rule,
+    volume,
+    work_cap,
+)
 from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
 from agent_runner.workvm.image import base_suffix
@@ -159,6 +170,7 @@ def runs_of(context: Any, workvms: WorkVms) -> TestRuns:
             log=deps.log,
             policy=deps.run_files,
         ),
+        keep=runkeep.Folder(directory=resultfiles.directory(context.config.tmp_dir), log=deps.log),
     )
     setattr(context, RUNS_ATTRIBUTE, runs)
     return runs

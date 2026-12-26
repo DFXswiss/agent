@@ -775,7 +775,7 @@ def test_a_cancelled_executor_still_tears_the_vm_down(world: World) -> None:
 
     world.run(body)
     (row,) = run_rows(world)
-    assert (row["state"], row["result"]["reason"]) == ("error", "vm_lost")
+    assert (row["state"], row["result"]["reason"]) == ("error", "restart")  # nothing was kept for the next runner
     assert vm_rows(world)[0]["state"] == "deleted"
 
 
@@ -834,7 +834,7 @@ def test_a_change_of_the_execute_bit_alone_is_another_state(world: World) -> Non
             for path, data in world.workspace.items()
         }
         digest = hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
-        return (SESSION, "unit", "b", WORKSPACE, "4", str(testrun.DEFAULT_TIMEOUT), digest, "[]")
+        return testrun._key(SESSION, "unit", "b", WORKSPACE, "4", str(testrun.DEFAULT_TIMEOUT), digest, "[]")
 
     async def body(vms: WorkVms) -> tuple[str, str]:
         runs = runs_for(vms)

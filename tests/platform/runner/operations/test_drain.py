@@ -156,7 +156,7 @@ def sql(dsn: str, query: str, *params: object) -> list[tuple[Any, ...]]:
         return cursor.fetchall() if cursor.description else []
 
 
-def executing_operation(rig: Rig, op_type: str = "test.run") -> str:
+def executing_operation(rig: Rig, op_type: str = "github.commit") -> str:
     """One operation of a working session, put into `executing` as the daemon does before its executor."""
     found: list[str] = []
 
@@ -203,12 +203,24 @@ def test_drain_that_runs_out_of_time_names_what_still_executes(command: Any, sto
     clock = FakeTime()
     code, out, _ = command("drain", "--wait", "5", dsn=store_dsn, clock=clock)
     assert code == 1
-    assert out.startswith("runner.operations.drain state=busy executing=1 waited_s=6 types=test.run oldest_s=")
+    assert out.startswith("runner.operations.drain state=busy executing=1 waited_s=6 types=github.commit oldest_s=")
     assert int(out.split("oldest_s=")[1]) >= 90
     assert clock.slept == [2.0, 2.0, 2.0]
     assert len(sql(store_dsn, MARKER)) == 1  # the marker stays: the release ends it with `resume`
     # no wait at all: the state as it is now
     assert command("drain", "--wait", "0", dsn=store_dsn)[0] == 1
+
+
+@pytest.mark.parametrize("op_type", sorted(drain.RESUMABLE))
+def test_drain_does_not_wait_for_an_operation_the_next_daemon_takes_up(
+    command: Any, store_dsn: str, rig: Rig, op_type: str
+) -> None:
+    """A test run may take longer than any drain: it goes on after the restart, so the switch comes at once."""
+    executing_operation(rig, op_type)
+    clock = FakeTime()
+    code, out, _ = command("drain", "--wait", "300", dsn=store_dsn, clock=clock)
+    assert (code, out) == (0, "runner.operations.drain state=drained executing=0 waited_s=0\n")
+    assert clock.slept == []
 
 
 def test_without_a_usable_store_both_commands_are_refused(command: Any, runner_dsn: str) -> None:
