@@ -4293,13 +4293,20 @@ def test_only_the_head_with_the_report_step_gets_the_pending(tmp_path: Path) -> 
     # the committed platform-static.yml names no context since ADR-2775, so it is its own copy without the report
     files = {"platform-static.yml": _without_report("platform-static.yml")}
     assert files["platform-static.yml"] == (WORKFLOWS / "platform-static.yml").read_text(encoding="utf-8")
-    calls = run_gate(tmp_path, comments=[review_comment()], workflow_files=files, writes=writes)
+    output: list[str] = []
+    calls = run_gate(tmp_path, comments=[review_comment()], workflow_files=files, writes=writes, output=output)
     by_name = {call[2]: call for call in calls}
     assert writes == [
         _status("platform-pr-check.yml", "pending", PENDING),
         by_name["platform-pr-check.yml"],
         by_name["platform-static.yml"],
     ]
+    # the gate's line names who posts the context instead (ADR-2775), not a branch from before ADR-2111 alone
+    assert (
+        f"ci after review 1: platform-static.yml at {HEAD} posts no commit status itself: the part `platform` of "
+        f"platform-pr-check posts {dispatch_status.STATIC_CONTEXT} "
+        "(ADR-2775; a branch from before ADR-2111 posts none)"
+    ) in output[0]
 
 
 @pytest.mark.parametrize(
