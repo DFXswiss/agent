@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/v1/me/subscriptions/usage/hours` | browser | plain | violation [V-PR2880](../V-PR2880.md) |
+| GET | `/v1/me/subscriptions/usage/hours` | browser | plain | holds [M-PR2880](../M-PR2880.md) |

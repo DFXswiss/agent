@@ -25,8 +25,10 @@ It amends [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §6 a
    They are `token_usage_person_day` and `token_usage_access_day` per organization and person or access kind, `subscription_usage_org_day` per subscription and organization, `subscription_usage_person_day` per person, subscription and organization.
    90 days of a workspace with 40 people are 3,600 rows of its people and at most 540 of its access kinds.
 2. **One writer.**
-   The job `subscriptions.sum_usage_days` alone writes them, one finished UTC hour per transaction, forward as hours end and backward to the oldest stored slot.
+   The job `subscriptions.sum_usage_days` alone writes them, every second: each UTC hour that ended, one per transaction, and before that the past.
    `usage_day_fill` names per source the hours that are summed, and moves in the same transaction.
+   The past, back to the oldest stored slot, is summed by the job's first pass before the hub serves a request (`at_start`), as `subscriptions.fill_usage_hours` does ([ADR-103](103-subscription-usage-per-person.md) §6): six hours per transaction, without a pause.
+   That pass ends after 30 seconds at the latest (`DAY_START_SECONDS`); what is left then follows in the passes beside the requests.
 3. **Late rows.**
    A write of an hour that is summed already is appended as its difference to `token_usage_late` or `subscription_usage_late` by a trigger, for every writer, also the previous hub code; the job moves these rows into the day rows.
 4. **No row twice, none left out.**
@@ -36,10 +38,10 @@ It amends [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §6 a
    So the answer equals the sum of the five-minute rows before, during and after the back-fill.
 6. **Nothing received is deleted** ([E-66](../KONZEPT.md#e-66)): the five-minute rows stay, and a late row is a derived difference that goes once it is in the day rows.
    A subscription's day rows and late rows go with its record, as its five-minute rows do.
-7. No export carries the seven tables: a restored hub has no mark, reads the five-minute rows and sums them again.
+7. No export carries the seven tables: a restored hub has no mark and sums the five-minute rows again at its first start.
 8. **The workspace's answer is put together from the days' text.**
    40 people over 90 days are 86,400 figures; reading, adding and writing them one by one held the hub's process so long that six requests at once took up to 170 ms while no statement took over 57 ms.
-   So the database writes the 24 figures of a person's day as text and their sum, and the hub reads only the days as numbers that the span cuts or that a single hour is added to (`usagedays.Line`).
+   So the database writes the 24 figures of a person's day as text and hands over all days of a person in one row with their sum; the hub reads only the days as numbers that the span cuts or that a single hour is added to (`usagedays.Line`).
    Both answers are made off the event loop.
 
 ## Rejected
@@ -48,16 +50,48 @@ It amends [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §6 a
 - **Sums per hour or per quarter of an hour**: too many rows for the caller's route (Context).
 - **Day rows of the full hour alone**: a zone at :30 or :45 would read the five-minute rows again.
 - **A covering index**: the read still grows with every session.
-- **Summing the past in the migration or before the hub serves**: the hub would stand still for as long as the sums take, and a failed health check after a migration restores the database.
+- **Summing the past in the migration**: its transaction would hold the writers of three tables for as long as the sums take.
+- **Summing the past beside the requests**, as this decision first had it: at 259,200 rows it took 144 s on the measured machine, and until 140 s of it had passed a request over 90 days took up to 826 ms.
+- **No end of the first pass**: a hub with far more rows than measured would not serve for an unknown time.
 - **A shorter span, a timeout or an answer in parts**: the owner's order rules them out.
 
 ## Consequences
 
 - Each five-minute row costs one more trigger call per write; a write of a summed hour also inserts one row.
 - The day tables hold up to twelve rows per day and line, whatever the number of sessions.
-- At the first start of the release the job sums the past in steps with pauses.
-  By its schedule 90 days are 2,160 steps per source in 22 passes: less than 13 minutes even if each step took the allowed 100 ms (calculated, not measured).
-  Until it is done, a long span costs what it did before for the part that is not summed.
+- The first start of the release takes longer by the first pass (Measured).
+  Only a hub whose past takes more than 30 seconds serves requests before it is summed; until then a long span costs what it did before for the part that is not summed.
 - While the job stands still, the hours that end stay in the five-minute rows and leave no late row; only a write of an hour summed before does, one row per write.
 - The migration takes `SHARE ROW EXCLUSIVE` on `token_usage`, `subscription_usage` and `credential`: it waits for their open writers and holds new ones until it commits, never a reader.
 - A hub rolled back to the code before keeps the triggers: its writes are appended as late rows, and the next start of this code sums on.
+- The deletion of a subscription also removes its day rows, which makes it longer (Measured).
+  It is over 100 ms without this change too, because the history of its five-minute rows is written row by row (E-66); moving the day rows alone out of the request would not bring it under 100 ms.
+  A repair moves the whole deletion out of the request ([V-PR2880](../hub-call-inventory/V-PR2880.md)); it is not part of this decision.
+
+## Measured
+
+Run tr-f9856391d9b1 on 2026-12-26 with the hub code of commit f06ab300, by [measure.py](../measurements/usage-days/measure.py): one test VM with one core for the database, the hub and the client, PostgreSQL 16, the client in a process of its own.
+90 days of 40 people on 40 subscriptions of the caller, the hours beginning at :00, :30 and :45.
+
+Slowest single request / slowest single statement in ms at the hub, over three states: after the first pass, with late rows, and beside the job's passes and a writer of late rows (30 requests per state with one reader, 60 with six).
+
+| Route | Readers | Five-minute rows per source | 24 h | 7 days | 30 days | 90 days |
+|---|---|---|---|---|---|---|
+| workspace | 1 | 259,200 | 4.3 / 1.2 | 6.2 / 2.0 | 6.4 / 3.6 | 9.3 / 5.5 |
+| workspace | 6 | 259,200 | 13.3 / 3.7 | 16.3 / 4.8 | 28.8 / 13.5 | 71.5 / 29.7 |
+| caller | 1 | 259,200 | 5.2 / 1.6 | 3.1 / 1.0 | 4.0 / 1.4 | 5.9 / 2.3 |
+| caller | 6 | 259,200 | 17.4 / 5.3 | 20.2 / 4.0 | 24.2 / 7.3 | 39.2 / 12.9 |
+| workspace | 1 | 1,270,080 | 21.3 / 6.0 | 5.9 / 1.9 | 7.5 / 4.7 | 15.6 / 11.0 |
+| workspace | 6 | 1,270,080 | 18.7 / 5.1 | 28.1 / 9.8 | 34.9 / 13.1 | 76.0 / 28.9 |
+| caller | 1 | 1,270,080 | 6.9 / 3.7 | 3.4 / 1.4 | 8.9 / 3.5 | 8.6 / 5.2 |
+| caller | 6 | 1,270,080 | 19.5 / 4.0 | 21.7 / 4.5 | 32.1 / 10.5 | 42.5 / 15.6 |
+
+- **Same figures**: the answers without a day row and after the first pass were equal byte for byte (24 questions per volume).
+- **Without a day row**, a state no request meets, on the same machine: 90 days with one reader at 1,270,080 rows 1,159.9 / 1,068.1 ms for the workspace and 519.4 / 512.9 ms for the caller.
+- **First pass**: 4.4 s at 259,200 rows and 12.1 s at 1,270,080, 720 steps each; slowest statement 55.2 and 66.5 ms.
+- **Migration**: 56.9 and 43.6 ms in all, slowest statement 11.6 and 9.2 ms; a writer beside it waited at most 47.3 and 34.4 ms.
+- **A push** (one row of `token_usage`): at most 0.9 ms alone and 7.3 ms with eight at once with the trigger, 0.7 and 7.0 ms without it.
+  `POST /v1/device/outbox` took at most 12.4 and 89.4 ms (60 pushes each), its slowest statement 3.1 and 14.7 ms.
+- **Late rows**: a step of the job that moves them took at most 2.0 ms, a write of a summed hour at most 2.0 and 17.1 ms.
+- **Deletion of a subscription** (three each): with its day rows at most 170.4 ms at 259,200 rows and 940.6 ms at 1,270,080, without them 149.9 and 878.3 ms.
+- **Not measured**: a request while the past is only partly summed, which happens only when the first pass ends after its 30 seconds.
