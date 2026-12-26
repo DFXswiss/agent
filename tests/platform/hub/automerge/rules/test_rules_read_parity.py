@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import random
 from pathlib import Path
 from types import SimpleNamespace
@@ -367,6 +368,49 @@ def test_the_light_checks_agree(config: bytes | None) -> None:
         client: Any = light_world(rng, config)
         args = (gate_cases.REPO, gate_cases.NUMBER, gate_cases.HEAD)
         assert run(gate.light_passes(Read(client), *args)) == run(device.light_passes(client, *args))
+
+
+LISTED_ONLY = json.dumps(
+    {key: value for key, value in json.loads(GUARD_CONFIG).items() if key not in ("lifecycle", "public_ci_on_github")}
+).encode()
+"""A trusted file that lists its workflows for the approval of held runs and requires none."""
+
+
+@pytest.mark.parametrize(
+    ("config", "passes"),
+    [(None, False), (LISTED_ONLY, False), (GUARD_CONFIG, True)],
+    ids=["no file", "listed only", "required"],
+)
+def test_a_repository_that_must_require_a_light_check_is_held_without_one(config: bytes | None, passes: bool) -> None:
+    """ADR-2869: a green head passes with a file that requires its light checks; without one no head passes, and only
+    a repository that need not require them passes as before, also a head on which nothing ran."""
+    repo, head = gate_cases.REPO, gate_cases.HEAD
+    client: Any = light_world(random.Random(0), config)
+    client.answers[f"/repos/{repo}"] = {"default_branch": "develop"}
+    client.answers[f"/repos/{repo}/pulls/{gate_cases.NUMBER}"] = {
+        "base": {"ref": "develop", "repo": {"default_branch": "develop"}},
+        "labels": [],
+    }
+    client.lists[f"/repos/{repo}/actions/runs"] = [
+        {
+            "id": ident,
+            "path": f".github/workflows/{name}.yml",
+            "status": "completed",
+            "conclusion": "success",
+            "created_at": "2026-12-15T10:00:00Z",
+        }
+        for ident, name in enumerate(("platform-pr-check", "platform-static"))
+    ]
+    client.lists[f"/repos/{repo}/commits/{head}/check-runs?all"] = [
+        {"id": ident, "name": name, "status": "completed", "conclusion": "success"}
+        for ident, name in enumerate(("check", "static"))
+    ]
+    if not passes:  # nothing ran on the head
+        client.lists[f"/repos/{repo}/actions/runs"] = []
+        client.lists[f"/repos/{repo}/commits/{head}/check-runs?all"] = []
+    args = (repo, gate_cases.NUMBER, head)
+    assert run(gate.light_passes(Read(client), *args)) is True
+    assert run(gate.light_passes(Read(client), *args, named=True)) is passes
 
 
 def test_a_held_light_read_is_raised() -> None:
