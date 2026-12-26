@@ -3213,9 +3213,11 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   restart of the control process neither loses nor repeats it.
   The conversation's history is never replaced.
   When the organization's skills changed (ADR-433 section 4), the same notice names the new and changed ones with their
-  descriptions and the removed ones, in at most 3 000 characters and never more than the facts leave of 5 000 (Claude
+  descriptions and the removed ones, in at most 3 000 characters and in no more than the facts leave of 5 000 (Claude
   Code adds at most 10 000 characters of a hook's context, which the sender line, the draft pull request notice, the
   waiting instruction and a ping notice of the same answer share); the meta file keeps one digest per known skill.
+  Only its two fixed sentences, the first one and the one that asks for the list when a skill is left out, are always
+  told, also when the facts leave less room than they need.
 
 ## 9. Pings (ADR-020)
 

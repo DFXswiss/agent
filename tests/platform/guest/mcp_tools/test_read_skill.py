@@ -180,6 +180,10 @@ def test_every_unknown_name_gets_the_same_refusal_without_a_path_of_the_machine(
         {"skill": "review", "path": "../../secret.md"},
         {"skill": "review", "path": str(base / "secret.md")},
         {"skill": "review", "path": "SKILL.md\x00"},
+        # no valid text: api.sock cannot carry a lone surrogate
+        {"skill": "\ud800"},
+        {"skill": "review\udfff", "path": "SKILL.md"},
+        {"skill": "review", "path": "\ud800.md"},
     ]
     code, message = read_skill.REFUSALS["not_found"]
     for arguments in asked:
