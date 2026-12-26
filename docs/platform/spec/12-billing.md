@@ -271,9 +271,10 @@ sessions on own access there are never touched.
   section `/settings#billing`, which leads there) (USD only) (org): balance, exhausted notice ("Paid resources are paused until DFX
   adds credit.
   Own devices with own model access keep working."), the customer prices of the price list in force as
-  the hub serves them (`price_list.customer`: per Mtok after factor, per VM hour), history of credits (the newest 100,
-  with a note when older entries exist), consumption per day, per workgroup and per person with the hub's total of
+  the hub serves them (`price_list.customer`: per Mtok after factor, per VM hour), history of credits (newest first,
+  on its list page the newest 100 with a note when older entries exist), consumption per day, per workgroup and per person with the hub's total of
   each row (the one place of the consumption per person; "Who used how much" links here, ADR-642).
+  Each of these lists, the prices included, shows its first ten rows, and "Show all {n}" leads to its list page ([06-web.md section 12.3c](06-web.md#123c-calm-pages), C3).
   No top-up control.
   For an admin also the market prices of the USD equivalent (ADR-477 §7, `GET /v1/orgs/{org}/market-prices`): every
   price with its source (provider, product, region, a link to the provider's price list), the day it was read, its
@@ -281,10 +282,11 @@ sessions on own access there are never touched.
   The
   prices are read again with every read of the balance - on "Reload" and while the section is open (owner rule
   2026-12-10: the balance changes with every booking) -; a failed read is an alert, never the list of an earlier read.
-- Task view: the tab "Costs", the one place of the task's charges: per session (tokens, runtime) and total (the
-  sessions are a windowed list `task.charges`, ADR-086 section 1, newest first, read page by page while scrolling),
+- Task view: the tab "Costs", the one place of the task's charges: per session (tokens, runtime, newest first) and total,
   per person; the tab "Details" shows the total as the link to it, the tab "Consumption" no charges (ADR-642); a
   provider-key share without a session is visible in the organization's consumption only.
+  The tab shows the first ten rows of each list, and "Show all {n}" leads to the list page (06-web.md section 12.3c, C3).
+  On the list page the sessions are the windowed list `task.charges` (ADR-086 section 1), read page by page while scrolling.
 - Section "Model access" (user, on the page "Model access" of the category "AI subscriptions", ADR-642): "Use DFX access when my own subscription is used up" (default off) and
   "… when the organization's subscriptions are used up" (default on), ADR-081 §1; the card `quota_choice` asks per
   task.

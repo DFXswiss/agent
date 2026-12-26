@@ -133,12 +133,14 @@ The review does not change files.
   A page opens with a compact overview; the full list is shown only on request, on a sub-page with its own address; nothing is removed, and function and content do not change.
   A list on a page that shows anything else as well has at most 10 entries, and no more than these are loaded from the Agent API.
   If there are more, one link with the total ("Show all 137") leads to a page of its own for this list, which keeps the chosen filters.
-  Only a page whose single purpose is one list has no limit of 10; it has search, filters and order (`web/src/ui/calm/FullListPage`).
+  Only two views have no limit of 10: a page whose single purpose is one list, which has search, filters and order (`web/src/ui/calm/FullListPage`), and a conversation.
+  A conversation (chat, transcript, messages) is the single purpose of its view; its older entries come while scrolling.
   A list page brings further entries by itself while scrolling, usable by keyboard and screen reader, with a bounded number of rows in the document; this is the one way for the whole client, and there are no numbered pages.
   A control such as "50 more entries – show", "Load more", "Load all" or "Search further" exists nowhere.
   A failed read shows its error with "Try again", which is no such control.
   The rule holds for tables, cards, trees and lists in dialogs alike; a selection field with search is no list.
-  The web client is brought to this rule area by area; the guard's list of open routes only shrinks, and a new list follows the rule from its first commit.
+  The web client is brought to this rule area by area; the guard's list of open places only shrinks, and a new list follows the rule from its first commit.
+  Until that list is empty, an existing list or control that a change neither adds nor makes worse is no defect of the change, also on a route the guard does not name.
   Build pages from the building blocks in `web/src/ui/calm/` and keep the criteria C1–C14 ([06-web.md section 12.3c](docs/platform/spec/06-web.md#123c-calm-pages)).
   The guard of the volume suite checks every route; its allow-list `web/e2e/volume/calm-allow.ts` only shrinks: never add an entry, and remove a route's entry in the change that makes the route pass.
   What counts as a defect is in [REVIEW.md](REVIEW.md#calm-pages-e-70).

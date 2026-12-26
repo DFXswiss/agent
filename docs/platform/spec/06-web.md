@@ -290,6 +290,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - One page: while the feature `pulls_one_page` is on, `/o/:org/pulls` is the one page with every view of the pull requests instead (ADR-1516 sections 9 and 12, ADR-796 sections 11 and 12, `OnePullsPage.tsx`)
     - each of its lists has at most ten entries and reads no more (§12.3c C3); with more, one link "Show all {n}" with the hub's total leads to its list page, which keeps the chosen workgroup, person, age and filters
     - the list pages: `/o/:org/pulls/open` for every open pull request (`?kind=release` for the release ones), `/o/:org/pulls/repos` for the repositories, and `/o/:org/w/:wg/pulls/all`, `/people` and `/obligations` for the workgroup's linked ones, its persons and its merged ones
+    - the limit of ten and these list pages come with the pull request of this area (§12.3c)
     - top to bottom: the heading; the filter "Responsible person" of the whole page, while no person is chosen each person's open and old pull requests (`#people`), and one sentence what it filters; the chart; the chosen workgroup (`?wg=`, the default without it) with its tabs and the hub's five figures, each filtering the list in place
     - then the first ten repositories of the setting with "Open on GitHub, repositories of the setting" and one sentence why it may differ from the workgroup's "Open, linked to tasks"
     - then "Every open pull request" (`#open`, ADR-1516 section 10, contracts/changes/PULLS-EVERY-OPEN.md, `EveryOpenPull.tsx`): the hub's list of every open pull request of the setting's repositories (`GET /v1/orgs/{org}/pulls/open-all`), the feature pull requests and below them the release pull requests, each list with the hub's total
@@ -922,8 +923,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   "Jetzt wegen ihrer Dringlichkeit pausierte Aufgaben in den Arbeitsgruppen, die du liest: DFX: 3 · Labs: 1 – Eine Aufgabe pausiert, solange das freie Abo-Kontingent ihrer Organisation unter 10 % (Dringlichkeit niedrig), 6 % (normal) oder 3 % (hoch) liegt; dringende Aufgaben pausieren nie."
   Without an organization that holds a task the count reads "none" / "keine".
   The organizations stand in the hub's order, the most held first.
-  The line names at most ten organizations (C3 of §12.3c); with more, the disclosure "{n} more – show" / "{n} weitere – anzeigen" below it (`calm/Disclosure.tsx`, `{n}` the number of the rest) opens the organizations after the first ten in place, in the same form.
-  Each organization stands once on the page, also with the disclosure open (§12.3b).
+  The line names at most ten organizations (C3 of §12.3c); with more, one link "Show all {n}" / "Alle {n} anzeigen" below it leads to the list page of these organizations, in the same form.
+  Each organization stands once on the page (§12.3b).
   Each count is a link to that organization's start page with the tile "Paused" open (`/o/{org}?show=paused`), the one place of that list (E-61, `one-place.test.tsx`); that tile also holds the tasks that wait for model quota.
   The page shows no total over the organizations (the hub names none, and the client adds nothing up) and no figure of an organization; the counts and the thresholds are the hub's, and every number is formatted by locale.
   While the switch is off the line is not shown.
@@ -1296,8 +1297,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     (`≈ 30 %`, a dash without a measurement).
     Only on request, each behind its disclosure: the tokens by kind (input,
     output, cache read, cache write, total) with the number of sessions, of a person and of the total; and the
-    person's sessions on the subscription (`subusage.session`, ADR-103 §5; list `subscriptions.usage.sessions`, ten at
-    first, the rest by the list's own control, a line says when the hub listed only the latest 500): the task's title
+    person's sessions on the subscription (`subusage.session`, ADR-103 §5; list `subscriptions.usage.sessions`, the first
+    ten with "Show all {n}" to their list page, §12.3c C3, where a line says when the hub listed only the latest 500): the task's title
     where the user reads its workgroup (the titles selected and loaded once for the opened list; "a task you do not
     read", "task no longer known" otherwise) with the session's ID behind the copy control, the last use (relative,
     the exact time on demand) and the first, the four token counts, the total and the requests.
@@ -1506,8 +1507,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   the browser searches the loaded rows; `#q=`), the order (the user first and the others by name, or the people with
   the most open main agents first, `?sort=agents`) and the shared windowed list (`home.people`, §12.4), which
   reads the hub's next page while scrolling.
-  Opening a row lists the person's open main agents (`GET /v1/orgs/{org}/main-agents?owner=`, paged by
-  50, at most 50 in the DOM): name and handle, title, workgroup, the card's one state (§4.0), the GitHub identity
+  Opening a row lists the person's first ten open main agents, and with more "Show all" leads to their list page (§12.3c C3;
+  `GET /v1/orgs/{org}/main-agents?owner=`, there paged by 50 while scrolling, at most 50 in the DOM): name and handle, title, workgroup, the card's one state (§4.0), the GitHub identity
   (`IdentityName`: the account, a company account, "another person's account" or "Automatic"), the role (the task's
   rights profile, KOR-51), active/total subagents, "Rename" for writers and the agent tree on demand; the title is the link to the task (`agents.item.open`).
   Works on a phone (single column,
@@ -2033,8 +2034,8 @@ table (`TableView`) or the board as further modes of the same view:
 
 - Rows are the dashboard's rows with its hub filters and paging – every loaded row, never cut, counted once ("Tasks
   loaded: N", `table.count`; while a browser filter searches, the search status names it): a sliding window of 200 of
-  them is rendered at a time (`RowWindow.tsx`: "Rows 1–200 of 650", "Previous 200" and "Next N" move it by a whole
-  window; never more than 200 rows; a window moved back because the rows became fewer stays there when they become
+  them is rendered at a time and moves while scrolling (`RowWindow.tsx`: "Rows 1–200 of 650", without a control that
+  moves it; never more than 200 rows; a window moved back because the rows became fewer stays there when they become
   more again, it never jumps forward); columns are chosen and ordered by the user
   ("Columns": show or hide, move left or right, narrower or wider, a display name of its own – `table.columns.title`,
   empty gives the column its own name back; a column's edge can be dragged): number, title, status, urgency, person,
@@ -2767,8 +2768,8 @@ The task list links here
   screens say "The hub does not support this yet."
   (`ticketing_unsupported`).
 - **Links** (ADR-455 §4, `TaskLinks`): `GET /v1/tasks/{task}/links`, both directions ("blocks", "is blocked by",
-  "relates to", "duplicates", "is duplicated by"), newest first (at most 1000, the hub's bound per task) in the windowed
-  list `task.links` (100 rows at first, 50 per move, at most 200 rendered), with the other task's number and title (a
+  "relates to", "duplicates", "is duplicated by"), newest first: the first ten, and "Show all {n}" leads to
+  their list page (§12.3c C3; at most 1000, the hub's bound per task, in the windowed list `task.links`, 100 rows at first, 50 per move, at most 200 rendered), with the other task's number and title (a
   linked task not loaded is read with `GET /v1/tasks/{task}` when its link is shown, at most 8 at a time); "Remove"
   for writers (`DELETE /v1/tasks/{task}/links/{link}`; "Removing …" while it runs, every "Remove" waits meanwhile; the
   links are read again after it, also after a refusal – the link may be gone already);
@@ -2991,15 +2992,17 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
     It reads "loading" or "could not be read" until the events are known, never 0.
   - The time of the last measurement, as the kit's relative time with the exact time on demand.
 - **Per model** (`consumption.models`): tokens, requests and comparison value of each model, in the same facts list; "Model not reported" for what no model was reported for.
-- **Sessions** (`consumption.sessions`, in the same card, windowed list `task.sessions`, newest first by creation): the design's card table with the columns Session (main session or subagent and its level, with its short ID), Model, State (ring and word), Tokens and Runtime, capped at 480 px from `md` with every row reachable.
+- **Sessions** (`consumption.sessions`, in the same card, newest first by creation): the design's card table with the columns Session (main session or subagent and its level, with its short ID), Model, State (ring and word), Tokens and Runtime.
+  The card shows the first ten rows, and "Show all {n}" leads to their list page (§12.3c C3), the windowed list `task.sessions`.
   The row menu's "Details" opens a sheet with every figure of the session in words (`consumption.session`): role, model, state, runtime, USD equivalent, tokens, comparison value, CPU and memory.
   The sheet also names the Claude subscriptions that served the session (`consumption.session.subscriptions`, ADR-103 §5).
   An own record is named as "My subscriptions" names it (the records are opened once, only when an own record served a session), a further one of another owner "Shared subscription (ID: …)" (ADR-703 §6, ADR-754 §9, by its `primary` flag, no list read), another person's own one "Subscription of <person>", never by its ID.
   Each comes with its tokens and the four counts, requests, its share of the session's tokens, its first and last use and "(in use now)" for the current one.
   A session on an API key, the platform or not started reads "now on no subscription (<access>)"; the tokens no subscription holds are named; an older hub's answer reads "not reported by the hub".
   While the task row is not known yet, the sessions stand in a card of their own without the figures.
-- **Per work VM, test run and job** (`consumption.breakdown`, windowed list `task.consumption`, one order newest first: a work VM by its newest measurement, a test run and a job by its request, the key breaking a tie): measured runtime, CPU and memory per work VM; per test run and per job requested at (the log time), waiting, run time, result and reserved size.
+- **Per work VM, test run and job** (`consumption.breakdown`, one order newest first: a work VM by its newest measurement, a test run and a job by its request, the key breaking a tie): measured runtime, CPU and memory per work VM; per test run and per job requested at (the log time), waiting, run time, result and reserved size.
   A test run's size shows the cores and memory of the hub's `sizes` (the size's name alone when they do not name it; "dedicated Mac" only for a job of a Mac).
+  The tab shows the first ten rows, and "Show all {n}" leads to their list page (§12.3c C3), the windowed list `task.consumption`.
 - When the hub cut the list (1000 rows) a line says so; the figures cover all.
 
 The tab reads at most ten pages of the machine events (`consumption.machines-cut`): when older ones remain, a line says that the figures of the test runs, the jobs and the work VM and Mac runtime miss them.
@@ -3358,9 +3361,9 @@ The Browser tab of the session detail (§5.5) shows:
   no pictures, ADR-085 amendment of 2026-12-12); watch only – no input of any kind reaches the page;
 - the **bandwidth choice** "Economical" (250 kbit/s), "Standard" (1000, default) and "Sharp" (3000), kept in the
   browser (local storage) and sent as `browser_kbps`;
-- the **action record**: the session's `browser.action` events, newest first, loaded page by page
-  (`GET /v1/scopes/{wg}/events?session=…&kinds=browser.action`) and shown in a window (never the whole record in the
-  page): time, tool and action, target, typed text (masked for passwords), URL, title, result or error and notice, as
+- the **action record**: the session's `browser.action` events, newest first
+  (`GET /v1/scopes/{wg}/events?session=…&kinds=browser.action`), the newest ten beside the live view; "Show all" leads to the list page of
+  the record, which loads page by page while scrolling and shows a window (§12.3c C3): time, tool and action, target, typed text (masked for passwords), URL, title, result or error and notice, as
   text - no picture per action (ADR-085 amendment of 2026-12-12; an entry stored before carries `image` and
   `image_omitted`, which the client drops unread, `LEGACY_FIELDS`, and shows the entry like any other); live entries arrive as `browser_action` frames (not replayed on
   reconnect: the tab pulls the newest page again);
@@ -3418,8 +3421,8 @@ A row opens `/o/:org/repos/:owner/:name` (a repository the hub names only by its
 facts and its link to GitHub, and its pull requests of `GET /v1/orgs/{org}/pulls?repo=<owner/name>` (number and title
 linking to GitHub, author, head → base, class, CI, review, the age of the last change, the task linking to its page
 where the hub names one) with the filters class, author and "without task", which the page sends to the hub
-(`class`, `author`, `task=none`), the switch to the release pull requests (`release=1`) and further pages of the hub
-after `next` while scrolling.
+(`class`, `author`, `task=none`), and the switch to the release pull requests (`release=1`).
+The page shows the first ten of them, and "Show all {n}" leads to their list page (§12.3c C3), which keeps the filters and reads the hub's pages after `next` while scrolling.
 The user's own ignore list (ADR-1035 amendment 1): "Ignore" and "Unignore" on each pull request
 (`POST /v1/orgs/{org}/pulls/ignores`, `POST .../ignores/{id}/remove`) and "Show ignored" (`ignored=1`), which lists only
 the ignored ones.
@@ -3611,10 +3614,9 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   The actions are "Fix conflicts" as the one primary button, and "Check again" with "Unlink" apart (danger tone, C13) in the row's menu.
   "Details" holds who opened it, the responsible person by hand, the auto-merge settings and "Who worked on it"; the task tab shows the same rows.
   The responsible person by hand is offered to users who may write in the workgroup: "As the task" or a member (`PUT …/pr-links/{epoch}/{tag}/assignee`, `task:write`).
-- **Volume** (ADR-086 §1): the rows of the full list and of the tab are windowed lists (lists `pulls` and `task.pulls`,
-  rows added per move; only rendered rows read their state) over the hub's cursor pages,
-  read while scrolling; the landing page renders ten.
-  The tab renders at most 200 rows, and the full list on a page of its own (`.../pulls/all`) at most 100, since a pull request row is heavy (`PULLS_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"): 175 rows measured 6 515 elements, over the page budget of 6 000 (KOR-35).
+- **Volume** (ADR-086 §1): the landing page and the task's tab show the first ten rows, and "Show all {n}" leads to the list page (§12.3c C3).
+  The rows of the list pages are windowed lists (lists `pulls` and `task.pulls`, rows added per move; only rendered rows read their state) over the hub's cursor pages, read while scrolling.
+  A list page renders at most 100 rows (`.../pulls/all` for the workgroup's), since a pull request row is heavy (`PULLS_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"): 175 rows measured 6 515 elements, over the page budget of 6 000 (KOR-35).
   On the one page `/o/:org/pulls` this list and every other one has at most ten rows (§12.3c C3).
   A situation-view entry names at most 3 links of its task and counts the rest of the hub's `pr_links`
   with a link to the task's tab; the task choice of "Paste a pull-request address" offers the first page of the workgroup's tasks (50).
@@ -3674,8 +3676,8 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - **Untrusted content.**
   Repository, check name, commit and codes are checked against the contract's patterns and
   closed lists; everything is rendered as text, nothing from a pull request becomes markup or a link.
-- **Volume** (ADR-086): the runs are a windowed list (`task.ci`, 20 rows per move, at most 100 rendered); the checks
-  of one run are at most 20.
+- **Volume** (ADR-086): the tab shows the newest ten runs, and "Show all {n}" leads to their list page (§12.3c C3), the windowed list `task.ci` (20 rows per move, at most 100 rendered).
+  The checks of one run are at most 20: a run shows its first ten, and "Show all {n}" leads to the list page of its checks.
   The view type of the UI health report is `task.ci` (`contracts/enums/ui-views.json`); the
   volume gate measures the tab and the list (`e2e/volume/task-tabs.spec.ts`, one run per round of the volume task).
 - Test IDs: `task.ci` (`data-status`), `ci.runs`, `ci.run` (`data-run`, `data-state`), `ci.run.head`, `ci.run.state`,
@@ -3756,7 +3758,8 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   previous version (line-based, client-side).
 - Volume (ADR-086 §1): the board selects only the `whiteboard.*` events of its scope (chat traffic in a workgroup
   scope does not re-render it).
-  Entries are a windowed list (`whiteboard.entries`, newest first, 40 rows at first,
+  The task tab shows the newest ten entries, and "Show all" leads to the list page of the task's whiteboard (§12.3c C3).
+  On the pages of their own the entries are a windowed list (`whiteboard.entries`, newest first, 40 rows at first,
   20 more per move, at most 60 rendered), rows memoized on their content, the Markdown parsed only near the viewport;
   the board reads its events (newest 10 pages) and the first page of rows (`limit=200`); older pages of rows only while
   scrolling (`before=<next_before>`, ADR-086 §2), never all pages in a loop.
@@ -3764,7 +3767,8 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   missing from the rows read so far counts as unlisted (`event_conflict`) only when every page is read or the hub
   received its creating event strictly (ms) after the `created_at` of the oldest row read (the hub orders rows by
   `created_at DESC`); otherwise it is shown from its verified events.
-  The history reads pages newest first
+  The history drawer shows the newest ten versions, and "Show all" leads to their list page (§12.3c C3).
+  The list page reads pages newest first
   (`limit=50`, then `before=<next_before>` while scrolling); a hub that refuses `before`/`limit`
   (`400 request_invalid`) is asked once more without them (whole history, capped) and remembered per client.
   The
@@ -3874,14 +3878,13 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
   Times are relative with the exact time on request; the times of another member's access are shown as "Private": the hub gives them only for the reader's own account.
   The card reads on entry, on every change of the log, after a reconnect, when the page is shown again, every minute while it is visible and every five seconds while the totals are counted; a failed read shows its failure with "Reload" (`ReadState`), and while the hub counts anew the card says so (the hub's `counting`; the client decides no state of its own).
   A member who is no admin sees none of it, and the page does not ask the hub for it.
-- Volume (ADR-086 §1): the members, the open invitations and every other list of §7.1–§7.4 are windowed lists
-  (§12.4: 100 rows at first, "show" adds 50, at most 200 rendered) in the order stated here (members: admins first,
-  then by name).
+- Volume (ADR-086 §1): the members, the open invitations and every other list of §7.1–§7.4 on a page that shows anything else as well show their first ten rows, and "Show all {n}" leads to the list page (§12.3c C3).
+  The list pages are windowed lists (§12.4: 100 rows at first, 50 more while scrolling, at most 200 rendered) in the order stated here (members: admins first, then by name).
   The device cards of §7.3 are heavy rows: their list renders at most one page of 50 (`DEVICE_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"), since 100 cards measured 6 103 elements, over the page budget of 6 000 (KOR-35).
   The member rows of §7.1 are heavy rows as well: their list renders at most two pages of 50 (`MEMBER_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"), since 200 rows of an org with 20 workgroups measured 9 000 elements, over the page budget of 6 000 (KOR-35).
   The rows are built once per change of their inputs (log, names, the hub's list) and re-render only
   when their content changed.
-  A row's workgroup chips show the first 8 and "N more – show".
+  A row's workgroup chips show the first 8 and one link "Show all {n}" to the list page of the row's workgroups.
   The members come
   complete with `GET /v1/orgs/{org}` (ADR-086 §2) and are not paged.
 - Hub paging (ADR-086 §2, `core/org/pages.ts`): the open invitations (§7.1, §7.3), the devices (§7.3), the platform
@@ -3990,8 +3993,8 @@ The measured values open by themselves only for the warnings of the host beside 
   (`sync_fatal`), the disk as a third bar of the same style ("10 GiB of 100 GiB disk space in use"; its share is the hub's
   `disk_share`, the client computes none, so without it there is no disk bar), network ("Network:
   ↓ … ↑ …", the hub's rates, else the totals), uptime ("Running for …") and the prepared VMs ("Prepared VMs: 1"), and the
-  buttons "VMs of your workgroups (n)" – its VM, session and work VM rows follow the card in the same windowed list, as
-  §9.1 describes them – and "Charts".
+  buttons "VMs of your workgroups (n)" – the first ten of its VM, session and work VM rows follow the card, as
+  §9.1 describes them, and "Show all {n}" leads to their list page (§12.3c C3) – and "Charts".
   Beside the memory bar stands the installed RAM the runner reports (`memory_total_mib`)
   with the words that the bar counts the memory above the reserve the system keeps ("32 GiB installed; the bar counts
   the memory above the reserve the system keeps for itself"; the client computes no reserve, E-58), so the bar's "18 of
@@ -4107,7 +4110,7 @@ The page
 "Invitations" is in the category "Platform" of the main navigation, shown only to these users
 ([ADR-765](../adr/765-header-without-navigation.md)).
 Create (code generated client-side, `POST /v1/platform/invites` with `invite_id` and the validity in hours; the hub sets the expiry by its own clock), show link/code once,
-list open/used/revoked/expired (windowed, newest first, further pages while scrolling, §7.1), revoke.
+list open/used/revoked/expired (newest first, the first ten and their list page, §7.1), revoke.
 
 ### 7.5 Org switcher
 
@@ -4232,8 +4235,7 @@ all still shown, in these places:
   After the values of the host, a block "Scheduling: central work starts waiting" of its own shows the device's central waits, the oldest wait and the reasons in words in one line that wraps, each label beside its value (a device with every reason keeps its page within the calm height).
   The block shows the device's own queue in a sentence apart (`08-monitoring.md` §4.3).
   The block reads "not reported" for an older hub or runner, never zero.
-  The VMs of a group are a windowed list (list
-  `platform.fleet.vms`, three at first, the rest by its control).
+  A group shows its first three VMs, and "Show all {n}" leads to their list page (list `platform.fleet.vms`, §12.3c C3).
   A VM is one line – what it is in words ("Agent
   VM") with the copy control of its ID, its state in the words of the monitoring (`monitoring.vm-state.*`, never the
   code; "Another state" for one it does not know), the memory light and the age of its values – and its values
@@ -4809,8 +4811,8 @@ read names no source and says so).
   Until then
   the org's devices are no readers of the user's credential key; the catch-up job then wraps it to them.
 - The audit view (§9.2) marks rows with `agent_id` "by agent <name>" ("by agent" when the name is not the user's).
-- "Security activity" (`GET /v1/me/audit`) is a windowed list like §9.2 (100 rows at first, 50 per move or page, at
-  most 200 rendered, further pages by the hub's cursor while scrolling).
+- "Security activity" (`GET /v1/me/audit`) shows the first ten rows, and "Show all" leads to its list page (§12.3c C3).
+  The list page is a windowed list like §9.2 (100 rows at first, 50 per move or page, at most 200 rendered, further pages by the hub's cursor while scrolling).
 
 ### 8.4 Telegram (ADR-706)
 
@@ -5045,6 +5047,7 @@ the client shows nothing of this section and sends no `handling`.
   opened, each session's work VM rows right after it, follow the card in the device list `devices` (§7.3; its labels
   count entries, a card and each row below it, and while older pages of devices exist its total is every device of the
   log plus the rows of the open cards).
+  An open card shows the first ten of these rows, and "Show all {n}" leads to their list page (§12.3c C3).
   On the subpage the unassigned VMs and sessions are shown the same way as the
   windowed list `monitoring.tree`: 100 rows at first, 50 per move, at most 200 rendered.
   Rows are memoized on their
@@ -5095,7 +5098,8 @@ the client shows nothing of this section and sends no `handling`.
   Its re-check line then names the anchor's row as where re-checks start instead of row 1, next to the newest complete re-check as stored (which may have started before the anchor).
   An answer with an unknown `proof`, a `from_anchor` without a well-formed anchor or an anchor next to `full` is unavailable.
 - Task tab Audit: same view filtered by task.
-- Volume (ADR-086 §1): the rows are a windowed list (lists `audit` and `task.audit`): 100 rows at first, 50 more per
+- The audit page with "Verify chain" and the task tab show the first ten rows each, and "Show all" leads to the list page (§12.3c C3), which keeps the filters.
+- Volume (ADR-086 §1): on the list page the rows are a windowed list (lists `audit` and `task.audit`): 100 rows at first, 50 more per
   move or loaded page, at most 100 rendered; the next page (hub cursor) is read while scrolling, when the window reaches
   the loaded end.
   An audit row is a heavy row (about 30 elements: the result's ring, the time with its exact-time control, the actor,
@@ -5225,7 +5229,7 @@ task by its number and, where the caller reads it, its title.
   overview kept in the address, the hub's order.
 - **One person** (`/o/:org/costs/people/:user`): the person's two headline figures, split by type and course (each in a
   `Disclosure` closed by default as on the overview, C6; `?types=1`, `?course=1`) and the
-  person's tasks (50 per page, scrolling sends the hub's `next` back as `before` with the same `sort` - an opaque
+  person's first ten tasks, with "Show all {n}" to their list page (§12.3c C3; there 50 per page, scrolling sends the hub's `next` back as `before` with the same `sort` - an opaque
   cursor the client never builds or reads), each linking to the task's tab Consumption when `readable` ("Task #N · not
   readable for you" otherwise, without state, title or link) and naming the task's state as the task list does (its
   words `tasks.state.*` as a `StateLabel`, the states of `TASK_STATES` in `web/src/core/tasks/countdown.ts`; a state
@@ -6767,14 +6771,17 @@ A **list page** is a sub-page whose single purpose is one list.
 - A list on a page that shows anything else as well has at most 10 entries, and no more than these are loaded from the Agent API.
 - If there are more, one link with the total leads to the list page of this list ("Alle 137 anzeigen" / "Show all 137"), which keeps the chosen filters.
 - A total the hub bounds is shown as "mehr als {n}" / "more than {n}" in that link, never as an exact number.
-- Only a list page has no limit of 10; it has search, filters and order (`web/src/ui/calm/FullListPage`).
+- Only two views have no limit of 10: a list page, which has search, filters and order (`web/src/ui/calm/FullListPage`), and a conversation.
 - A list page may carry the filters and the figures that filter its one list; with those alone it is still a page whose single purpose is one list.
 - A control such as "50 more entries – show", "Load more", "Load all" or "Search further" exists nowhere: a list page brings further entries by itself while scrolling, and a search goes on the same way (§12.4).
 - The rule holds for tables, cards, trees and lists in dialogs alike; a selection field with search is no list.
-- Only a conversation (chat, transcript, messages) is the single purpose of its view and has no limit of 10; its older entries come while scrolling.
+- A conversation (chat, transcript, messages) is the single purpose of its view; its older entries come while scrolling.
 - The task tabs Operations, Sessions and History stand on a page that also shows the head of the task and its other tabs, so each of their lists has at most 10 entries and a list page.
 - Where another section of this document still gives such a list more entries or a control for more, this rule holds.
-- The web client is brought to the rule area by area; the guard's list of open routes only shrinks, and a new list follows the rule from its first commit.
+- The web client is brought to the rule area by area; the guard's list of open places only shrinks, and a new list follows the rule from its first commit.
+- Until that list is empty, an existing list or control that a change neither adds nor makes worse is no defect of the change, also on a route the guard does not name.
+- This document describes every list as the rule asks for it: a list page, its link and its loading while scrolling come with the pull request of their area, and until then the built page may still differ.
+- A list page this document names without an address gets its address in the pull request of its area.
 
 - #: C1
   - Criterion: Every criterion holds at a desktop viewport of 1470 × 923 and a phone viewport of 390 × 844 CSS px.

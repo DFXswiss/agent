@@ -259,7 +259,8 @@ The rule, for the whole web client ([ADR-796](796-calm-pages.md) section 12, [06
 
 - A list on a page that shows anything else as well has at most 10 entries, and no more than these are loaded from the Agent API.
 - If there are more, one link with the total leads to a page of its own for this list ("Alle 137 anzeigen" / "Show all 137"), which keeps the chosen filters.
-- Only a page whose single purpose is one list has no limit of 10; it has search, filters and order (`web/src/ui/calm/FullListPage`).
+- Only two views have no limit of 10: a page whose single purpose is one list, which has search, filters and order (`web/src/ui/calm/FullListPage`), and a conversation.
+- A conversation (chat, transcript, messages) is the single purpose of its view; its older entries come while scrolling.
 - A control such as "50 weitere Einträge – anzeigen", "Load more", "Load all" or "Search further" exists nowhere.
 - The rule holds for tables, cards, trees and lists in dialogs alike; a selection field with search is no list.
 
@@ -271,7 +272,7 @@ The decision how a list page brings further entries, for the whole client: it lo
 - Only where the content is sealed or the hub has no such order does a list page read the further pages by itself, one request at a time, and say how many it has read.
 - A search in sealed texts goes on by itself while scrolling, in bounded steps, and says how far it has searched.
 
-What it means for `/o/:org/pulls`:
+What it means for `/o/:org/pulls`, as the pull request of that area brings it; until then the built page is the one of sections 9 to 11:
 
 - The lists of every open pull request (the feature and the release ones), of the pull requests linked to tasks, of the merged ones, of the repositories and of the persons have at most ten entries each on the page.
 - Each has one link "Show all {n}" with the hub's total to its list page, which keeps the chosen workgroup, person, age and filters.
@@ -283,7 +284,7 @@ What it means for `/o/:org/pulls`:
 - The list page of one repository (section 6) reads its next page of 50 while scrolling in place of "Load more".
 
 No feature switch belongs to the rule.
-The web client is brought to it area by area, and the guard's list of open routes only shrinks.
+The web client is brought to it area by area, and the guard's list of open places only shrinks.
 
 ## Rejected alternatives
 

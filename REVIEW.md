@@ -215,7 +215,8 @@ For a change of the web client each of these is a defect:
   section 8 point 6, `C2_ACCEPTED` of `web/e2e/volume/calm.ts`); that is no defect.
 - A list on a page that shows anything else as well has more than 10 entries, or loads more than these from the Agent API (C3).
   The same holds for a list with more entries that lacks the one link "Show all {n}" with the total to a page of its own, or whose link loses the chosen filters.
-  Only a page whose single purpose is one list has no limit of 10.
+  Only two views have no limit of 10: a page whose single purpose is one list, and a conversation.
+  A conversation (chat, transcript, messages) is the single purpose of its view; its older entries come while scrolling.
   The rule holds for tables, cards, trees and lists in dialogs alike; a selection field with search is no list.
 - A control brings further entries of a list, such as "50 more entries – show", "Load more", "Load all" or "Search further", or a list page has numbered pages (C4).
   A list page brings further entries by itself while scrolling, usable by keyboard and screen reader, with a bounded number of rows in the document ([06-web.md section 12.4](docs/platform/spec/06-web.md#124-lists-and-time)).
@@ -267,8 +268,9 @@ For a change of the web client each of these is a defect:
 Not a defect: a route that is on the allow-list with its work package and that the change does not touch
 ([calm-pages-work-packages.md](docs/platform/calm-pages-work-packages.md)); a change to such a route that does not make
 it worse against any criterion.
-The web client is brought to the limit of 10 entries and to loading while scrolling area by area: a list on a route the guard still names as open is no defect of a change that neither adds it nor makes it longer.
-The guard's list of open routes only shrinks; an entry added to it is a defect.
+The web client is brought to the limit of 10 entries and to loading while scrolling area by area.
+Until the guard's list of open places is empty, an existing list or control that a change neither adds nor makes worse is no defect of the change, also on a route the guard does not name.
+The guard's list of open places only shrinks; an entry added to it is a defect.
 
 ## The hub does not delete (E-66)
 
