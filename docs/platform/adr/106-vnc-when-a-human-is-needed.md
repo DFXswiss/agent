@@ -152,6 +152,15 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
   `vnc: true` into the login and, when `needs_human` arrives with `vnc_available`, opens the connection on its own and
   then follows the login again: the owner's control session opens VNC by itself when a human is needed.
 
+### 4a. The browser waits for the person (amendment of 2026-12-26)
+- The owner's order of 2026-12-26: while a person is in control, the browser must not close as idle, and the session must not act in it at the same time.
+- From the moment the device offers the screen of a session's platform browser until the connection ended (`Browsers.person`, `Offer.hold`):
+  - the idle pass leaves the browser open, and its idle time starts again at the end;
+  - an action of the session that already runs ends first, then every action answers `ok: false` with a sentence that a person has the screen, and the record keeps the attempt;
+  - `browser.close` of the session fails with the same sentence.
+- The end of the session, of its task or of the organization's credit still closes the browser; the person then sees `ended`.
+- The hold ends by itself with the connection: after 120 s without a viewer or without input, and after 15 minutes at the latest (section 3).
+
 ### 5. Audit (metadata only)
 - `device_request.*` as for every device request (kind `vnc.open`).
 - `vnc.connect` when both ends joined and `vnc.close {reason, seconds, bytes}` when the tunnel ends, actor the user,
