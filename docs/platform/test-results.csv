@@ -75,7 +75,7 @@ hub/contexts,2026-12-26T12:40:22Z,110.354,4,pass,
 
 hub/contexts: core reads and reviews,2026-12-26T09:50:14Z,120.968,4,pass,
 
-hub/contexts: device records and occupancy,2026-12-25T02:09:59Z,278.309,4,fail,2027-01-24T00:00:00Z
+hub/contexts: device records and occupancy,2026-12-26T20:32:51Z,161.152,4,pass,
 
 hub/contexts: hub bookings and outcomes,2026-12-25T04:19:35Z,109.909,4,pass,
 
@@ -145,7 +145,7 @@ hub/models: program limits and quotas,2026-12-25T05:22:44Z,247.515,4,fail,2027-0
 
 hub/models: replay and refusals,2026-12-26T16:07:13Z,145.602,2,pass,
 
-hub/models: reviews,2026-12-25T05:16:01Z,416.384,4,fail,2027-01-24T00:00:00Z
+hub/models: reviews,2026-12-26T20:15:28Z,574.451,4,fail,2027-01-24T00:00:00Z
 
 hub/models: subscriptions,2026-12-26T19:16:43Z,472.545,4,fail,2027-01-24T00:00:00Z
 
