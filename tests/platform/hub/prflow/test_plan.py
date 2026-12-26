@@ -218,6 +218,118 @@ def test_a_red_light_check_is_rerun_once_then_fixed() -> None:
     assert kinds(view(fork=True), verdict) == ["status"]
 
 
+def _key(kind: planner.IntentKind) -> str:
+    """The key of the first attempt of a live write."""
+    found = planner.standing_key(view(), HEAD, kind, "", Done(live=True))
+    assert found is not None
+    return found
+
+
+def test_a_live_write_has_a_key_no_shadow_record_stands_for() -> None:
+    fork, verdict = view(fork=True), assessment(fork_approval_allowed=True, light="pending")
+    shadow = Done(keys=frozenset(intent.key for intent in plan(fork, verdict, FULL, Done(), now=NOW, budget=9).intents))
+    assert kinds(fork, verdict, done=shadow) == []
+    assert "ci_approve" in kinds(fork, verdict, done=replace(shadow, live=True))
+    assert "ci_approve" not in kinds(fork, verdict, done=Done(live=True, keys=frozenset({_key("ci_approve")})))
+    # a marked start and the planner's own `ready` keep their keys: each has a path of its own
+    missing = assessment(light="missing", review2="missing")
+    marked = [plan(view(), missing, FULL, Done(records=True, live=live), now=NOW, budget=9) for live in (False, True)]
+    starts = [[intent.key for intent in found.intents if intent.kind == "ci_dispatch"] for found in marked]
+    assert starts[0] == starts[1] != []
+
+
+def test_a_lost_live_write_gets_its_next_attempt_and_the_attempts_end() -> None:
+    fork, verdict = view(fork=True), assessment(fork_approval_allowed=True, light="pending")
+    lost: set[str] = set()
+    for _ in range(planner.TRIES):
+        done = Done(live=True, keys=frozenset(lost), lost=frozenset(lost))
+        [again] = [i.key for i in plan(fork, verdict, FULL, done, now=NOW, budget=9).intents if i.kind == "ci_approve"]
+        assert again not in lost
+        # planned and not lost yet: it is waited for
+        assert "ci_approve" not in kinds(fork, verdict, done=replace(done, keys=frozenset({*lost, again})))
+        lost.add(again)
+    done = Done(live=True, keys=frozenset(lost), lost=frozenset(lost))
+    assert "ci_approve" not in kinds(fork, verdict, done=done)
+
+
+def test_a_lost_rerun_is_planned_again_and_then_fixed_and_one_that_was_sent_never_again() -> None:
+    verdict = assessment(light="failed", review2="missing")
+    lost: set[str] = set()
+    for _ in range(planner.RERUN_TRIES):
+        found = Done(live=True, status="light_failed", status_writes=1, keys=frozenset(lost), lost=frozenset(lost))
+        [again] = plan(view(), verdict, FULL, found, now=NOW, budget=9).intents
+        assert (again.kind, again.key in lost) == ("ci_rerun", False)
+        sent = replace(found, keys=frozenset({*lost, again.key}), rerun_at=NOW - timedelta(seconds=60))
+        assert kinds(view(), verdict, done=sent) == []
+        lost.add(again.key)
+    given_up = Done(live=True, status="light_failed", status_writes=1, keys=frozenset(lost), lost=frozenset(lost))
+    assert kinds(view(), verdict, done=given_up) == ["fix_checks"]
+
+
+def _attempts(done: Done, times: int, *, unsent: bool) -> Done:
+    """`done` after `times` more attempts of the fork's approval that were lost, `unsent` or expired."""
+    fork, verdict = view(fork=True), assessment(fork_approval_allowed=True, light="pending")
+    for _ in range(times):
+        [key] = [i.key for i in plan(fork, verdict, FULL, done, now=NOW, budget=9).intents if i.kind == "ci_approve"]
+        sent = frozenset() if not unsent else frozenset({key})
+        done = replace(done, keys=done.keys | {key}, lost=done.lost | {key}, unsent=done.unsent | sent)
+    return done
+
+
+def test_attempts_that_never_left_the_hub_use_up_none() -> None:
+    """An outage of any length loses no write; the attempts that expired still end, whatever lies between them."""
+    fork, verdict = view(fork=True), assessment(fork_approval_allowed=True, light="pending")
+    done = _attempts(Done(live=True), 3 * planner.TRIES, unsent=True)
+    assert "ci_approve" in kinds(fork, verdict, done=done)
+    done = _attempts(_attempts(done, planner.TRIES - 1, unsent=False), 2, unsent=True)
+    assert "ci_approve" in kinds(fork, verdict, done=done)
+    assert "ci_approve" not in kinds(fork, verdict, done=_attempts(done, 1, unsent=False))
+
+
+def test_the_wait_after_attempts_that_never_left_the_hub_grows_to_its_bound() -> None:
+    minutes = [planner.unsent_wait(count) / timedelta(minutes=1) for count in (1, 2, 3, 4, 5, 6, 7, 500)]
+    assert minutes == [1, 2, 4, 8, 16, 30, 30, 30]
+
+
+@pytest.mark.parametrize(
+    ("kind", "verdict", "current"),
+    [
+        ("ci_approve", assessment(fork_approval_allowed=True, light="pending"), view(fork=True)),
+        ("status", assessment(light="pending"), view()),
+        ("draft_hold", assessment(holds=("draft_hold:held",)), view(draft=False)),
+        ("ci_rerun", assessment(light="failed", review2="missing"), view()),
+        ("ci_dispatch", assessment(light="missing", review2="missing"), view()),
+    ],
+)
+def test_a_kind_whose_last_write_never_left_the_hub_waits(kind: str, verdict: Assessment, current: View) -> None:
+    until = NOW + timedelta(minutes=2)
+    done = Done(live=True, waits={(HEAD, kind): until})
+    others = set(kinds(current, verdict, done=Done(live=True))) - {kind}
+    assert set(kinds(current, verdict, done=done)) == others  # the other kinds go on
+    assert kind in kinds(current, verdict, done=done, now=until)
+    assert kind in kinds(current, verdict, done=Done(live=True, waits={(OLD, kind): until}))
+
+
+def test_the_marked_start_of_the_light_checks_never_waits() -> None:
+    done = Done(live=True, records=True, waits={(HEAD, "ci_dispatch"): NOW + timedelta(minutes=2)})
+    assert "ci_dispatch" in kinds(view(), assessment(light="missing", review2="missing"), done=done)
+
+
+def test_a_status_that_never_left_the_hub_does_not_count_toward_the_limit_of_a_head() -> None:
+    spent = Done(live=True, status="light_failed", status_writes=planner.STATUS_LIMIT)
+    assert "status" not in kinds(view(), assessment(light="pending"), done=spent)
+    assert "status" in kinds(view(), assessment(light="pending"), done=replace(spent, status_unsent=1))
+
+
+@pytest.mark.parametrize("live", [False, True])
+@pytest.mark.parametrize("send_back", [True, False, None])
+def test_a_hold_is_planned_only_while_the_assessment_sends_the_pull_request_back(
+    *, live: bool, send_back: bool | None
+) -> None:
+    held = assessment(holds=("draft_hold:held",), send_back=send_back)
+    assert ("draft_hold" in kinds(view(draft=False), held, done=Done(live=live))) is (send_back is True)
+
+
 def test_a_red_run_that_may_not_be_rerun_is_fixed_at_once() -> None:
     verdict = assessment(light="failed", review2="missing", light_rerunnable=False)
     assert kinds(view(), verdict) == ["fix_checks", "status"]
@@ -638,3 +750,44 @@ def test_a_light_run_only_its_time_limit_ended_is_started_once_more_while_the_hu
         (limited, leading, "DFXswiss/backend"),
     ):
         assert kinds(view(repo=repo), verdict, done=done) == ["fix_checks", "status"]
+
+
+@pytest.mark.parametrize(
+    ("live", "status", "writes", "wanted"),
+    [
+        (False, "light_pending", 500, True),  # a record writes nothing on GitHub: every explanation, as before
+        (True, None, 0, True),
+        (True, "light_pending", 1, False),  # facts that are read again never replace the explanation the head carries
+        (True, planner.PENDING, 1, False),
+    ],
+)
+def test_the_pending_status_never_replaces_an_explanation_while_the_hub_writes(
+    live: bool, status: str | None, writes: int, wanted: bool
+) -> None:
+    done = Done(live=live, status=status, status_writes=writes)
+    assert ("status" in kinds(view(), None, done=done)) is wanted
+
+
+def test_a_head_gets_a_bounded_number_of_statuses_while_the_hub_writes() -> None:
+    """GitHub takes 1000 statuses per commit and context: an explanation that flaps stops at `STATUS_LIMIT`."""
+    wanted = [
+        "status" in kinds(view(), assessment(), done=Done(live=live, status="light_pending", status_writes=writes))
+        for live, writes in (
+            (True, planner.STATUS_LIMIT - 1),
+            (True, planner.STATUS_LIMIT),
+            (False, planner.STATUS_LIMIT),
+        )
+    ]
+    assert wanted == [True, False, True]
+
+
+def test_facts_that_come_and_go_write_each_explanation_of_a_head_once() -> None:
+    """`assessment_pending` and back, many times over: one status while the hub writes, not two per change."""
+    status, writes = None, 0
+    for turn in range(50):
+        verdict = assessment(review1="missing", light="missing") if turn % 2 else None
+        done = Done(live=True, status=status, status_writes=writes)
+        for intent in plan(view(), verdict, FULL, done, now=NOW, budget=10).intents:
+            if intent.kind == "status":
+                status, writes = str(intent.detail["description"]), writes + 1
+    assert (status, writes) == ("review1_missing", 2)
