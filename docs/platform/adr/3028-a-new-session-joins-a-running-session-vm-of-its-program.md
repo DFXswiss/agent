@@ -64,7 +64,7 @@ It amends [ADR-631](631-a-task-moves-off-a-device-short-of-room.md) (sections 1 
    While a device offers a VM to join, the devices that do not are left out (`running_vm_elsewhere` in the placement log).
    A VM on its way comes next, then a stopped VM, then a new one; an outdated VM takes the session only where no device can hold a new one.
    This goes before the strain of a device: a session that joins a VM takes nothing of the device beyond what the VM holds already.
-   A device whose starts keep failing, or that the attempt avoids, offers nothing to join while another device is there.
+   A device whose starts keep failing, whose runner delivers prompts late, or that the attempt avoids offers nothing to join while another device is there.
    A device chosen by an operator goes before this point.
    Among the devices that are left the order of ADR-1452 decides.
 8. **The hub names the VM.**

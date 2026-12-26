@@ -42,10 +42,10 @@ deletion took it; neither has a row, and the startup reconciliation deletes it b
 `Pool` keeps the hub's `pool.session` (`Config.pool_size`, the device state's decisions, ADR-820) neutral running
 clones while the hub's device state names warm reserve VMs (`warm_pool`, the switch `warm_vm_pool`, ADR-1824;
 `VmEnv.warm_pool`, `VmEnv.pool_size`); otherwise it keeps none, `take` hands none out and `purge` gives back the ready
-ones, and a session's VM is cloned on demand: `refill()` (asynchronous, at most 2 clones in parallel, only while a
-slot is free, never on the hot path), `take(...)` (hot path: the oldest pool VM of the ready golden, only for a
-placement whose `vm_cpus` are the pool's `decisions.vm_size.cpus` - another size is cloned fresh -, `POST /v1/assign`,
-row `assigning` -> `running`) and `purge(...)` (pool VMs of a retired golden or of another size than
+ones, and a session's VM is cloned on demand: `refill()` (asynchronous, at most 2 clones in parallel, only while the
+free RAM and disk hold one, never on the hot path), `take(...)` (hot path: the oldest pool VM of the ready golden, only
+for a placement whose `vm_cpus` are the pool's `decisions.vm_size.cpus` - another size is cloned fresh -,
+`POST /v1/assign`, row `assigning` -> `running`) and `purge(...)` (pool VMs of a retired golden or of another size than
 `decisions.vm_size.cpus` are deleted, so the pool follows the setting, HOT-32).
 
 `VmEnv` bundles every collaborator (Lima, store, settings, token files, guest client factory, clocks, random
@@ -662,7 +662,7 @@ class VmEnv:
             measured_used_mib=await self.blocking(self.measured_used_mib),
         )
         # no slots in a size of the device's own while the hub names no `vm_size` (ADR-820): the hub places no VM
-        return found if known else replace(found, slots_total=0, slots_free=0, slots_yielding=0)
+        return found if known else replace(found, slots_total=0, slots_free=0)
 
     def new_ids(self) -> tuple[str, str]:
         """`(vm_id, lima_name)`: two independent random values."""
@@ -969,7 +969,8 @@ class Pool:
         return None
 
     async def missing(self, golden: GoldenRef | None, disk_gib: int | None = None) -> int:
-        """Clones to start now: up to the pool size, at most 2 in flight, only into free slots, and only as many as the
+        """Clones to start now: up to the pool size, at most 2 in flight (their boots take the CPU of the work that
+        runs), only as many as the free RAM holds beside what the waiting requests need, and only as many as the
         measured disk room holds with the disk each clone really gets (`disk_gib`, `clone_disk_gib`: a larger golden's
         own disk; None: the cores' disk)."""
         if golden is None or self.env.stopping():
@@ -984,7 +985,7 @@ class Pool:
         # only room nobody holds or waits for: a warm VM is no reason to make work VMs give way (ADR-059 addendum 4),
         # and the waiting requests of the device's admission keep what they need (05-runner.md section 3.8)
         waiting = sum(ticket.memory_mib for ticket in self.env.admission.reserving())
-        room = capacity.slots_free_now - -(-waiting // vm_footprint_mib(self.env.settings.memory_mib))
+        room = (capacity.room_now_mib - waiting) // vm_footprint_mib(self.env.settings.memory_mib)
         found = max(min(wanted, MAX_PARALLEL_FILLS - self.filling, room), 0)
         disk = await self.disk_room_mib() if found else None
         if disk is not None:

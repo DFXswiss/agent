@@ -1,0 +1,33 @@
+[
+  {
+    "type": "github.checkout",
+    "params": {
+      "repo": "example-org/pulls-page",
+      "ref": "ac6ea4d3db57db09f71dda38d162ea387c0cdd43"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "review.verdict",
+    "params": {
+      "repo": "example-org/pulls-page",
+      "number": 64,
+      "head_sha": "ac6ea4d3db57db09f71dda38d162ea387c0cdd43",
+      "outcome": "passed",
+      "summary": "The table leaves the page exactly while a person is chosen; the list and the filter stay, and a test covers it. Hint: the comment in `web/pulls.py:21` still says the opposite.",
+      "record": {
+        "run": 1,
+        "passes": 1,
+        "models": [
+          "model-of-the-review"
+        ],
+        "findings": [
+          {
+            "class": "hint"
+          }
+        ]
+      }
+    },
+    "status": "succeeded"
+  }
+]

@@ -1,0 +1,59 @@
+{
+  "count": 7,
+  "limits": [
+    {
+      "name": "avatar_bytes",
+      "value": 65536,
+      "file": "src/hub/files.py",
+      "reason": "An avatar is stored in one row."
+    },
+    {
+      "name": "backlog_rows",
+      "value": 500,
+      "file": "src/hub/files.py",
+      "reason": "One page of the backlog stays below 100 ms."
+    },
+    {
+<<<<<<< pull request (#58)
+      "name": "deploy_entry_bytes",
+      "value": 32768,
+      "file": "src/hub/deploys.py",
+      "reason": "A sealed entry of the mailbox fits one row."
+    },
+    {
+      "name": "deploys_per_day",
+      "value": 40,
+      "file": "src/hub/deploys.py",
+      "reason": "A target is no build queue."
+    },
+    {
+      "name": "mails_per_hour",
+      "value": 50,
+      "file": "src/hub/mail.py",
+      "reason": "The provider refuses more."
+||||||| common ancestor
+      "name": "mails_per_hour",
+      "value": 50,
+      "file": "src/hub/mail.py",
+      "reason": "The provider refuses more."
+=======
+      "name": "device_sessions",
+      "value": 8,
+      "file": "src/hub/devices.py",
+      "reason": "Eight sessions fill the memory of a device."
+>>>>>>> base (develop)
+    },
+    {
+      "name": "mails_per_hour",
+      "value": 100,
+      "file": "src/hub/mail.py",
+      "reason": "The provider raised its own limit to 100."
+    },
+    {
+      "name": "title_chars",
+      "value": 120,
+      "file": "src/hub/files.py",
+      "reason": "A title fits one line of the list."
+    }
+  ]
+}
