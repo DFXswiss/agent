@@ -1,0 +1,16 @@
+{
+  "kept": true,
+  "next_page": 2,
+  "pulls": [
+    {
+      "number": 7,
+      "title": "Fewer GitHub requests",
+      "draft": false,
+      "author": "someone",
+      "head": "feature",
+      "base": "develop",
+      "created_at": "2026-12-26T20:10:00.000Z",
+      "updated_at": "2026-12-26T20:10:00.000Z"
+    }
+  ]
+}

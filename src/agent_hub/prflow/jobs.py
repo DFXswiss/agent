@@ -27,9 +27,13 @@ While the switch `hub_pr_merge_handoff` is on as well (step 4 of ADR-1661), the 
 recorded enter the hub's merge queue of ADR-1660 (`handoff`), in the same transaction; the pass counts each outcome as
 `handoff:<outcome>`. The queue's executor revalidates every request and merges nothing while it is off.
 
-While the switch `hub_pr_live` is on and the pull request's own organization has a writer (`writer_of` of
-`live.WRITER`, step 5 of ADR-1661), its intents are recorded in the mode `live`, and the job `prflow.live` carries out
-their GitHub writes through that organization's writer; otherwise in the mode `shadow`, which nothing carries out.
+While the switch `hub_pr_live` is on and the hub's start registered a writer for the pull request's own organization
+(`live.OrgWriters.registered`, step 5 of ADR-1661), its intents are recorded in the mode `live` - but the planner's
+`ready`, which stays a record (`store.record_new`) -, and the job `prflow.live` carries out their GitHub writes through
+that organization's writer; otherwise in the mode `shadow`, which nothing carries out. While that writer is registered
+but not ready (`live.OrgWriters.waits`), its new writes are not recorded at all, as deferred ones are not, so every pass
+plans them again until it is ready, however long that takes; only a cancellation is, since the planner may no longer
+name the head it is for by then.
 
 While the switch `records_decide` is on, the passes take Review 1 and Review 2 from the review columns the review
 records set (`facts.FactsAssessor.records`), and the transaction that stores a Review 1 record without a merge blocker
@@ -112,6 +116,7 @@ def decide(
     handed: list[str] | None = None,
     mode: str = store.SHADOW,
     writable: Callable[[UUID], bool] | None = None,
+    waits: Callable[[UUID], bool] | None = None,
     records: bool = False,
     leads: bool = False,
 ) -> tuple[str, int, int]:
@@ -119,7 +124,8 @@ def decide(
     planned. With `handed` (step 4 of ADR-1661, the switch `hub_pr_merge_handoff`), the merge requests just recorded go
     to the merge queue (`handoff.hand_over`) and their outcomes are appended to it. With `writable`, a pull request
     whose organization it refuses is recorded in the mode `shadow` instead of `live`: only an organization's own
-    writer carries its intents out (`live.OrgWriters.writer_of`). `records` is the switch `records_decide`: the start
+    writer carries its intents out (`live.OrgWriters.registered`); with `waits`, the new writes of an organization
+    whose writer is not ready are left to a later pass (`_waiting`). `records` is the switch `records_decide`: the start
     of the light checks is planned with its mark, which the hub carries out itself (`store.read_done`,
     `plan.hub_starts`, `prflow.dispatch`). `leads` is the switch `hub_leads_pulls`: a light run that only its time limit
     ended is started once more (`plan.TIME_LIMIT`)."""
@@ -141,16 +147,24 @@ def decide(
         assessment, outcome = None, "assessor_failed"
     if assessment is not None and assessment.head_sha != pull.view.head_sha:
         assessment, outcome = None, "stale_assessment"
-    done = store.read_done(connection, pull, now, records=records, leads=leads)
+    writing = mode == store.LIVE
+    done = store.read_done(connection, pull, now, records=records, leads=leads, live=writing)
     planned = plan.plan(pull.view, assessment, chain, done, now=now, budget=budget)
     intents = planned.intents
     if records:
         intents = (*intents, *_start(connection, pull, chain, assessment, planned=intents, done=done, now=now))
+    if writing and waits is not None and waits(pull.org_id):
+        intents = tuple(intent for intent in intents if not _waiting(intent))
     added = store.record_new(connection, pull, intents, now, mode)
     if handed is not None:
         handed.extend(handoff.hand_over(connection, pull, added, now))
     writes = sum(1 for intent in intents if intent.kind in plan.WRITES)
     return outcome, len(added), writes
+
+
+def _waiting(intent: plan.Intent) -> bool:
+    """A write of `prflow.live` left unrecorded while its writer is not ready (module docstring)."""
+    return intent.kind in live.KINDS and intent.kind != "ci_cancel" and not plan.hub_starts(intent)
 
 
 def _start(
@@ -245,14 +259,12 @@ def record_planned(connection: Any, planned: RecordPlan, *, switches: Any, now: 
     """Record the intent of `planned` (`plan_record`) once per key, so the next pass finds it recorded
     (`store.record_new`, one statement; nothing waits for GitHub). It is the marked start the hub carries out itself
     (`plan.hub_starts`), which `store.record_new` records in the mode `live` for the job `prflow.dispatch`; the mode
-    named here - `live` while `hub_pr_live` is on and the pull request's organization has a writer, else `shadow` - is
+    named here - `live` while `hub_pr_live` is on and the organization has a registered writer, else `shadow` - is
     that of any other intent. Its outcome: that of `planned` without an intent, `recorded` or `known` (recorded
     before)."""
     if planned.intent is None or planned.pull is None:
         return planned.outcome
-    writer = live.WRITER[0]
-    org = planned.pull.org_id
-    writing = switches.enabled(HUB_PR_LIVE) and writer.available() and writer.writer_of(org) is not None
+    writing = switches.enabled(HUB_PR_LIVE) and live.WRITER[0].registered(planned.pull.org_id)
     added = store.record_new(connection, planned.pull, (planned.intent,), now, store.LIVE if writing else store.SHADOW)
     return "recorded" if added else "known"
 
@@ -274,12 +286,7 @@ def sweep(context: Any) -> dict[str, int]:
     budget = WRITE_BUDGET
     handing = switches.enabled(HUB_PR_MERGE_HANDOFF)
     writer = live.WRITER[0]
-    writing = switches.enabled(HUB_PR_LIVE) and writer.available()
-    mode = store.LIVE if writing else store.SHADOW
-
-    def writable(org: UUID) -> bool:
-        return writer.writer_of(org) is not None
-
+    mode = store.LIVE if switches.enabled(HUB_PR_LIVE) else store.SHADOW
     assessor = ASSESSOR[0]
     records = switches.enabled(RECORDS_DECIDE)
     if records and isinstance(assessor, FactsAssessor):
@@ -300,7 +307,8 @@ def sweep(context: Any) -> dict[str, int]:
                     assessor=assessor,
                     handed=handed,
                     mode=mode,
-                    writable=writable,
+                    writable=writer.registered,
+                    waits=writer.waits,
                     records=records,
                     leads=switches.enabled(HUB_LEADS_PULLS),
                 )
