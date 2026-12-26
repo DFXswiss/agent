@@ -167,6 +167,7 @@ DRAFT_QUERY = READY_QUERY.replace("markPullRequestReadyForReview", "convertPullR
         ("POST", REPO + "/actions/runs/9/cancel", b"", None, Write("run", R, ("9:cancelled",))),
         ("POST", REPO + "/actions/runs/9/rerun", b"", None, Write("run", R, ("9:requested",))),
         ("POST", REPO + "/actions/runs/9/rerun-failed-jobs", b"", None, Write("run", R, ("9:requested",))),
+        ("POST", REPO + "/actions/runs/9/approve", b"", None, Write("run", R, ("9:requested",))),
         ("PATCH", REPO + "/git/refs/heads/x", body({"sha": SHA}), None, Write("ref", R, (f"refs/heads/x@{LOW}",))),
         ("PATCH", REPO + "/git/refs/heads/x", b"", None, Write("other", R)),
         ("DELETE", REPO + "/git/refs/heads/x", b"", None, Write("ref", R, ("refs/heads/x@deleted",))),
