@@ -1,11 +1,12 @@
 """The counted GitHub requests of one build of the facts (ADR-2032: the hub's own requests; `hubfacts.build_due` with
 the real rule modules, a real PostgreSQL and a GitHub that answers a conditional request of an unchanged answer `304`).
 
-One draft with a running check is built three times: first, again after `REBUILD_S` with nothing changed, and after the
-delivery that ends the check. `BEFORE` counts the reads as they were - every list from GitHub, the files of the pull
-request read by every build -, `AFTER` with the checks of the hub's own rows (`agent_hub.automerge.heldchecks`) and the
-files of the comparison of two SHAs (`AppRead._pull_files`). Both ways give the same facts at every step. The rest holds
-the rules of both: which pull request and which rows may answer, and which answer falls back to GitHub's list."""
+One draft with a running check is built four times: first, twice again with nothing changed, and after the delivery that
+ends the check. `BEFORE` counts the reads as they were - every list from GitHub, the files of the pull request and every
+missing file read by each build -, `AFTER` with the checks of the hub's own rows (`agent_hub.automerge.heldchecks`), the
+files of the comparison of two SHAs (`AppRead._pull_files`) and the missing files kept (`AppRead._file`). Both ways give
+the same facts at every step. The rest holds the rules of each: which pull request and which rows may answer, and which
+answer falls back to GitHub's list."""
 
 from __future__ import annotations
 
@@ -160,16 +161,14 @@ class Desk:
 
     def stored(self, state: str, counts: dict[str, int]) -> None:
         """The reader stored the head's checks now, in a reconciliation without an error."""
-        now = self.context.clock()
         self.desk.execute(
-            "UPDATE hub.core_pull SET ci = %s, ci_counts = %s, read_at = %s, changed_at = %s WHERE repo_id = %s",
+            "UPDATE hub.core_pull SET ci = %s, ci_counts = %s, changed_at = changed_at + interval '1 second'"
+            " WHERE repo_id = %s",
             state,
             Jsonb(counts),
-            now,
-            now,
             str(self.repo),
         )
-        self.reconciled(now)
+        self.reconciled(self.context.clock())
 
     def reconciled(self, at: datetime) -> None:
         self.desk.execute("UPDATE hub.core_repo SET reconciled_at = %s WHERE id = %s", at, str(self.repo))
@@ -199,7 +198,8 @@ FLOWED = mirror.workflow_run(1, "completed", 4, conclusion="success", suite=500)
 
 
 class Older:
-    """The builds as they were: every list from GitHub, and the files of the pull request read by every build."""
+    """The builds as they were: every list from GitHub, and the files of the pull request and each missing file read by
+    every build."""
 
     def __init__(self, stored: Desk) -> None:
         self.clock = stored.context.clock
@@ -208,13 +208,14 @@ class Older:
     def build(self, github: GitHub) -> tuple[list[str], dict[str, Any]]:
         read = hubfacts.AppRead(github, self.clock, settled=self.cache)  # type: ignore[arg-type]
         read._pair = lambda *_: None  # type: ignore[method-assign]
+        read._file = lambda _path, _query, ask: ask()  # type: ignore[assignment, method-assign]
         built = asyncio.run(hubfacts.build(read, STORED, NUMBER, protected=PROTECTED_PATHS, now=self.clock()))
         return github.spent(), json.loads(json.dumps(built.facts))
 
 
-BEFORE = (27, 5, 5, 9)
+BEFORE = (26, 6, 6, 10)
 """The counted requests of the first build, of two rebuilds with nothing changed and of the one after the delivery."""
-AFTER = (0, 0, 0, 0)
+AFTER = (21, 3, 0, 0)
 
 
 def test_the_counted_requests_of_a_build(stored: Desk) -> None:
@@ -231,8 +232,7 @@ def test_the_counted_requests_of_a_build(stored: Desk) -> None:
 
     stored.deliver(("workflow_run", FLOWING), ("check_run", RUNNING))
     stored.stored("pending", {"pending": 1})
-    first = step(RUNNING, FLOWING)
-    assert not any(f"/commits/{HEAD}/" in path for path in first)
+    assert not any(f"/commits/{HEAD}/" in path for path in step(RUNNING, FLOWING))
     for _ in range(2):
         clock.advance(hubfacts.REBUILD_UNMERGEABLE_S + 1)
         stored.reconciled(clock())
@@ -242,7 +242,7 @@ def test_the_counted_requests_of_a_build(stored: Desk) -> None:
     stored.deliver(("check_run", DONE), ("workflow_run", FLOWED))
     stored.stored("success", {"success": 1})
     assert step(DONE, FLOWED) == []
-    assert (tuple(before), tuple(after)) == (BEFORE, AFTER), first
+    assert (tuple(before), tuple(after)) == (BEFORE, AFTER)
 
 
 # a file a repository does not have

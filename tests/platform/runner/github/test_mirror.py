@@ -1,4 +1,4 @@
-"""U-RUN-github (ADR-2032 S9b and S9c, `agent_runner.github.mirror`): a full `github.get_pull_request` and
+"""U-RUN-github (ADR-2032 S9b to S9e, `agent_runner.github.mirror`): a full `github.get_pull_request` and
 `github.list_reviews` whose facts the hub's mirror holds cost GitHub nothing but the comparison of the two commits, once
 per head; whatever the hub does not answer is read at GitHub as before; a hub out of reach, a refusal and an answer
 outside the contract fail the read visibly. Counted in the journal of the GitHub double, on a real PostgreSQL."""
@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import mirror
+from agent_runner.github import actions, events, merge, mirror
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.operations import results
 from agent_runner.operations.extensions import OperationContext, OperationFailed
@@ -20,6 +20,7 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 
 from ..credentials.kit import ALICE, RELEASED_WG, Env
 from .conftest import REPO, GitHub
+from .test_actions import actions_world, runs_of_feature
 from .test_executors import SCHEMAS, result_ok, with_env
 
 SESSION = "01930005-0000-7000-8000-0000000000d2"
@@ -94,16 +95,17 @@ def kept(github: GitHub, **change: Any) -> dict[str, Any]:
     return {"kept": True, "as_of": "2026-12-26T20:10:00.000Z", "pull": the_pull(github, **change)}
 
 
-def context_for(env: Env, op_type: str) -> OperationContext:
+def context_for(env: Env, op_type: str, **params: Any) -> OperationContext:
+    given = params or ({"number": 1, "brief": False} if op_type == "github.get_pull_request" else {"number": 1})
     return OperationContext(
         context=env.context,
         operation=SimpleNamespace(  # type: ignore[arg-type]
             id=OPERATION, type=op_type, actor_id=ALICE, owner_id=ALICE, wg_id=RELEASED_WG
         ),
-        session=SimpleNamespace(owner_id=ALICE, id=SESSION, wg_id=RELEASED_WG, parent_id=None, task_id=uuid7()),  # type: ignore[arg-type]
-        params={"repo": REPO, "number": 1, "brief": False}
-        if op_type.endswith("pull_request")
-        else {"repo": REPO, "number": 1},
+        session=SimpleNamespace(  # type: ignore[arg-type]
+            owner_id=ALICE, id=SESSION, wg_id=RELEASED_WG, parent_id=None, task_id=uuid7()
+        ),
+        params={"repo": REPO, **given},
         data={},
         attempt=1,
         env=SimpleNamespace(storage_key=None),
@@ -114,8 +116,8 @@ async def no_verdicts(*_args: Any, **_kwargs: Any) -> results.TaskVerdicts:
     return results.TaskVerdicts([], complete=True)
 
 
-async def run(env: Env, op_type: str = "github.get_pull_request") -> dict[str, Any]:
-    result: dict[str, Any] = await EXECUTORS[op_type](context_for(env, op_type))
+async def run(env: Env, op_type: str = "github.get_pull_request", **params: Any) -> dict[str, Any]:
+    result: dict[str, Any] = await EXECUTORS[op_type](context_for(env, op_type, **params))
     result_ok(op_type, result)
     return result
 
@@ -341,6 +343,104 @@ def test_the_reviews_cost_no_request(store_dsn: str, github: GitHub, monkeypatch
     with_env(store_dsn, github, body)
 
 
+UNIT = {"name": "unit", "status": "completed", "conclusion": "success"}
+RUNNING = {**UNIT, "status": "in_progress", "conclusion": None}
+
+
+def commit(kind: str, named: str) -> str:
+    return f"/v1/device/github-mirror/{REPO}/{kind}?{QUERY}&{named}"
+
+
+def checked(sha: str, *runs: Mapping[str, Any], statuses: tuple[Mapping[str, Any], ...] = ()) -> dict[str, Any]:
+    return {"kept": True, "head_sha": sha, "check_runs": list(runs), "statuses": list(statuses)}
+
+
+def test_the_checks_cost_no_request(store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch) -> None:
+    head = the_pull(github)["head"]["sha"]
+    own = {"context": merge.HUB_STATUS, "state": "failure"}  # the hub's own status is no check of the head
+    target = commit("checks", "ref=feature%2Fx")
+    hub = use(monkeypatch, {target: checked(head, UNIT, statuses=(own,)), commit("checks", "ref=feature"): NOT_KEPT})
+
+    async def body(env: Env) -> None:
+        result = await run(env, "github.get_checks", ref="feature/x")
+        assert result == {
+            "sha": head,
+            "state": "success",
+            "check_runs": [UNIT],
+            "statuses": [own],
+            "truncated": False,
+        }
+        assert hub.calls == [target]
+        assert github.paths() == []
+        hub.answers[target] = checked(head, UNIT, RUNNING)
+        assert (await run(env, "github.get_checks", ref="feature/x"))["state"] == "pending"
+        assert (await run(env, "github.get_checks", ref="feature"))["state"] == "none"  # read at GitHub as before
+        assert github.paths() == [
+            f"GET /repos/{REPO}/commits/feature/check-runs",
+            f"GET /repos/{REPO}/commits/feature/status",
+        ]
+        hub.answers[target] = {"kept": True, "head_sha": head, "check_runs": []}
+        with pytest.raises(OperationFailed) as failed:
+            await run(env, "github.get_checks", ref="feature/x")
+        assert failed.value.code == "upstream_error"
+
+    with_env(store_dsn, github, body)
+
+
+def test_a_wait_for_checks_costs_no_request(store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch) -> None:
+    head = the_pull(github)["head"]["sha"]
+    target = commit("checks", f"ref={head}")
+    hub = use(monkeypatch, {target: [checked(head), checked(head, RUNNING), checked(head, UNIT)]})
+
+    async def woken(*_args: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(events, "wait", woken)
+
+    async def body(env: Env) -> None:
+        result = await run(env, "github.get_checks", ref=head, wait_seconds=60)
+        assert (result["state"], result["wait_ended"]) == ("success", "finished")
+        assert hub.calls == [target] * 3
+        assert github.paths() == []
+
+    with_env(store_dsn, github, body)
+
+
+def test_only_the_jobs_of_failed_runs_are_read(
+    store_dsn: str, start_github: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github: GitHub = start_github(world=actions_world())
+    sha, _run = runs_of_feature(github)
+    monkeypatch.setattr(actions, "log_allowed", lambda _web, _location: True)  # the double's storage has no `https`
+    page_of = "https://github.example/octo-org/hello/actions/runs/"
+
+    def entry(run_id: int, conclusion: str) -> dict[str, Any]:
+        facts = {"name": "ci", "event": "push", "status": "completed", "run_attempt": 1}
+        named = {"id": run_id, "conclusion": conclusion, "html_url": f"{page_of}{run_id}"}
+        return {**facts, **named, "failed": conclusion == "failure"}
+
+    answer = {"kept": True, "head_sha": sha, "total": 2, "runs": [entry(9001, "failure"), entry(9000, "success")]}
+    hub = use(
+        monkeypatch, {commit("actions/runs", "number=1"): answer, commit("actions/runs", "ref=feature"): NOT_KEPT}
+    )
+
+    async def body(env: Env) -> None:
+        kept = await run(env, "github.get_job_logs", number=1)
+        api = [line for line in github.paths() if "/repos/" in line]
+        jobs = f"GET /repos/{REPO}/actions"
+        assert api == [f"{jobs}/runs/9001/jobs", f"{jobs}/jobs/7002/logs", f"{jobs}/jobs/7003/logs"]
+        assert [found["id"] for found in kept["jobs"]] == [7002, 7003]
+        assert (kept["head_sha"], len(kept["runs"]), kept["truncated"]) == (sha, 2, False)
+        hub.answers[commit("actions/runs", "number=1")] = {**answer, "total": 3}
+        assert (await run(env, "github.get_job_logs", number=1))["truncated"] is True
+        before = len(github.paths())
+        read = await run(env, "github.get_job_logs", ref="feature")
+        assert read["jobs"] == kept["jobs"]
+        assert f"{jobs}/runs/9000/jobs" in github.paths()[before:]  # every run's jobs, as before
+
+    with_env(store_dsn, github, body)
+
+
 def test_without_a_hub_or_a_repository_name_no_hub_is_asked(
     store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -361,5 +461,6 @@ def test_the_answers_of_these_tests_are_the_contract_s(github: GitHub) -> None:
         ("pull", kept(github)),
         ("comments", page("comments", COMMENT)),
         ("reviews", page("reviews", REVIEW)),
+        ("checks", checked("1" * 40, UNIT, RUNNING)),
     ):
         assert SCHEMAS.errors(f"api/device-github-mirror-{name}.response.json", answer) == []
