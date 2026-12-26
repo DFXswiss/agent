@@ -858,6 +858,9 @@
    "MAX_HOLDERS": "time",
    "PREFERENCES_MAX": "answer"
   },
+  "src/agent_hub/monitoring/capacity.py": {
+   "limit": "page"
+  },
   "src/agent_hub/monitoring/read.py": {
    "CHILDREN_MAX": "page",
    "MAX_POINTS": "page",
