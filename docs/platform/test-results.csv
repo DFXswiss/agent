@@ -307,7 +307,7 @@ runner/github,2026-12-26T14:07:25Z,314.435,4,pass,
 
 runner/github: a38 and approvals,2026-12-25T00:05:19Z,52.843,4,pass,
 
-runner/github: app and connection,2026-12-26T16:00:08Z,241.299,2,fail,2027-01-09T00:00:00Z
+runner/github: app and connection,2026-12-26T19:17:34Z,199.045,2,pass,
 
 runner/github: commits and checkouts,2026-12-26T10:29:57Z,161.411,4,pass,
 
