@@ -1,7 +1,7 @@
 # DISK-MEASURED – contract changes
 
-Amended by [DISK-EXPECTED](DISK-EXPECTED.md) (ADR-2928): a device that reports the expected use of its disks is judged by
-it with a reserve, and no device is asked for a further session VM's disk beside a running VM of the workgroup.
+Amended by [DISK-FREE](DISK-FREE.md) (ADR-2928): the free space with a reserve decides, no longer the growth, and what a
+start would take back or the pool would give back is no room.
 
 Owner order of 2026-12-19 (#1855): the runners report every usable disk to the hub, measured; the hub alone allocates.
 The aggregate disk quota of the work VMs (`WORKVM_DISK_QUOTA_GIB`, the APFS quota of the work volume) and every disk

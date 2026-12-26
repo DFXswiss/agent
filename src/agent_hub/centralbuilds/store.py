@@ -571,7 +571,7 @@ def ranked_device(
     )
     listed = [
         candidate
-        for candidate in load.refreshed(connection, plan, run=run, reads=reads)
+        for candidate in load.refreshed(connection, plan, reads=reads)
         if candidate.online
         and not candidate.below_minimum
         and not candidate.unpaid

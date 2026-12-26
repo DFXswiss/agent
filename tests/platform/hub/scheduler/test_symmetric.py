@@ -48,22 +48,24 @@ def dev(
     units: int = 0,
     score: int | None = 40,
     cores: int = 0,
-    free: int = 100,
+    ram_mib: int = 60000,
     online: bool = True,
     failures: int = 0,
     age: float = 0,
     queued: int = 0,
 ) -> Candidate:
-    """A candidate with `units` of work, the stored `score` measured `age` s ago and `free` VM slots."""
-    optional = {"vms_queued": queued} if queued else {}
+    """A candidate with `units` of work, the stored `score` measured `age` s ago, `ram_mib` of RAM really
+    free and `queued` MiB of RAM its waiting VMs still need."""
+    optional = {"memory_measured_free_mib": ram_mib, "memory_free_mib": ram_mib, "memory_queued_mib": queued}
     return Candidate(
         device_id=device_id,
         online=online,
-        capacity=Capacity(vm_memory_budget_mib=65536, vm_slots_total=100, vm_slots_free=free, optional=optional),
+        capacity=Capacity(vm_memory_budget_mib=65536, vm_slots_total=100, optional=optional),
         load=None if score is None else Load(score=score, measured_at=NOW - timedelta(seconds=age)),
         start_failures=failures,
         occupancy=units,
         cores=cores,
+        session_memory_mib=8192,
     )
 
 
@@ -318,10 +320,10 @@ def test_the_weight_counts_only_when_every_device_reports_its_cores() -> None:
     [
         ("paused or offline", dev(A, online=False), "offline"),
         ("broken: repeated start failures", dev(A, failures=FAILING_THRESHOLD), f"failing({FAILING_THRESHOLD})"),
-        ("full: no slot and no VM", dev(A, free=0), "full(slots)"),
+        ("full: no free RAM", dev(A, ram_mib=0), "full(memory need_mib=8192 free_mib=0)"),
         ("stale data: a score 31 s old", dev(A, age=31), "stale(31)"),
         ("no score at all", dev(A, score=None), "none"),
-        ("strained: VMs wait in its queue", dev(A, queued=2), "strained(queue)"),
+        ("strained: VMs wait in its queue", dev(A, queued=2048), "strained(queue)"),
     ],
 )
 def test_an_empty_device_that_is_not_eligible_takes_nothing(name: str, blocked: Candidate, reason: str) -> None:
@@ -348,7 +350,7 @@ def test_the_avoided_device_stays_avoided() -> None:
 
 
 def test_when_every_device_is_strained_the_least_strained_comes_before_the_occupancy() -> None:
-    decision = choose([dev(A, queued=5), dev(B, units=30, queued=1)], now=NOW)
+    decision = choose([dev(A, queued=5120), dev(B, units=30, queued=1024)], now=NOW)
     assert decision == Placement(B, 8000)
 
 
@@ -383,7 +385,7 @@ def test_a_child_stays_with_its_parent_only_while_the_parent_is_as_little_occupi
     assert placement.balance_key(pair, weights) <= placement.balance_key((other, other.fit()), weights)
     busier = dev(A, units=5)
     assert placement.balance_key((busier, busier.fit()), weights) > placement.balance_key((other, other.fit()), weights)
-    strained = dev(B, units=0, queued=1)
+    strained = dev(B, units=0, queued=1024)
     assert placement.balance_key((strained, strained.fit()), weights)[0] == room_key(strained, strained.fit())
     assert placement.balance_key(pair, weights) < placement.balance_key((strained, strained.fit()), weights)
 
@@ -395,7 +397,7 @@ def test_a_child_follows_the_order_of_every_candidate() -> None:
     assert [item.device_id for item in placement.order(equal, NOW)] == [B, A]
     busier = [dev(A, units=5, score=10), dev(B, units=3, score=90)]
     assert [item.device_id for item in placement.order(busier, NOW)] == [B, A]
-    strained = dev(B, units=0, queued=1)
+    strained = dev(B, units=0, queued=1024)
     assert room_key(strained, strained.fit()) > room_key(dev(A, units=3), dev(A, units=3).fit())
     assert [item.device_id for item in placement.order([dev(A, units=3), strained], NOW)] == [A, B]
 

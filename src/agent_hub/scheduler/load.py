@@ -27,14 +27,13 @@ here.
 
 Refusals for lack of capacity (KOR-14, ADR-049, ADR-819 section 5 point 7, ADR-2928; a session the device ended
 `failed` with `capacity_exhausted`): a device that refused a session of any workgroup at or after its last heartbeat is
-no candidate (`Candidate.refused`, and it counts with `vm_slots_free = 0` and no ready pool VM) until it reports again -
-the stored capacity is older than the refusal -, then it is judged from its report like every other device. The same for
-every workgroup, so a refusal never makes two devices differ by whose VM runs there (KONZEPT E-78). There is no last
-resort: when no other device is eligible the session waits for the device's next report. A (re)connect writes the
-heartbeat time without a capacity report, so until the first heartbeat after it a refusal within the online window
-before the connect counts. A heartbeat measured before the refusal but received after it still clears the rule (the
-refusal limit bounds that race); a heartbeat with unchanged capacity emits no capacity signal, so a waiting attempt is
-then placed by the 15 s sweep.
+no candidate (`Candidate.refused`) until it reports again - the stored capacity is older than the refusal -, then it is
+judged from its report like every other device. The same for every workgroup, so a refusal never makes two devices
+differ by whose VM runs there (KONZEPT E-78). There is no last resort: when no other device is eligible the session
+waits for the device's next report. A (re)connect writes the heartbeat time without a capacity report, so until the
+first heartbeat after it a refusal within the online window before the connect counts. A heartbeat measured before the
+refusal but received after it still clears the rule (the refusal limit bounds that race); a heartbeat with unchanged
+capacity emits no capacity signal, so a waiting attempt is then placed by the 15 s sweep.
 
 Occupancy (ADR-1452, KONZEPT E-71 as changed on 2026-12-16): every candidate carries its active and reserved work
 units across every organization (`Candidate.occupancy`, `agent_hub.scheduler.occupancy.counts`, read after the
@@ -43,14 +42,15 @@ placement lock in the placing transaction by `refreshed`, right before each deci
 
 Load (ADR-819): the device's newest stored load measurement (`hub.device.load_score`, `load_measured_at`, written by
 `agent_hub.stream.presence.heartbeat` with every heartbeat that carries one) counts as `Candidate.load`; the placement
-reads no history. A device list serves it as `load` (`load_json`, with the two figures of the newest history row,
-`LOAD_COLUMNS`): `fresh` is judged here, by the hub's clock, so no client judges the age a second time. With it the
-device list serves the free figure the hub stored with the same measurement (ADR-2020 D-2020-15: `free`,
-`free_binding`, `free_shares`), read from the stored columns and never computed in the request. While the switch
-`placement_free_figure` is on, every placement reads the stored figure too (`hub.device.free_milli`, `_with_free`,
-ADR-2020 D-2020-15, package ML-22): the order takes it in the place of the score among devices of equal occupancy, and
-the room of a new session also holds the work VMs it lets expect
-(`agent_hub.scheduler.core.Candidate.expected_work_vms`).
+reads only the CPU use of that one measurement from the history. A device list serves it as `load` (`load_json`, with
+the two figures of the newest history row, `LOAD_COLUMNS`): `fresh` is judged here, by the hub's clock, so no client
+judges the age a second time. With it the device list serves the free figure the hub stored with the same measurement
+(ADR-2020 D-2020-15: `free`, `free_binding`, `free_shares`), read from the stored columns and never computed in the
+request. While the switch `placement_free_figure` is on, every placement reads the stored figure too
+(`hub.device.free_milli`, ADR-2020 D-2020-15, package ML-22): the order takes it in the place of the score among devices
+of equal occupancy. The room of a session is the same with and without the switch (ADR-2928); its CPU is read from the
+history row of the same measurement (`Load.cpu_use_pct`, one probe of the primary key of `hub.device_load` per
+candidate).
 
 The minimum runner version (KONZEPT E-89, ADR-1299): every candidate carries whether its running runner is below the
 version this hub release expects (`Candidate.below_minimum`, from `hub.device.runner_version`; a runner that named
@@ -178,8 +178,8 @@ def bind(switches: Switches) -> None:
 
 def free_placement() -> bool:
     """Whether the placement goes by the free figure (the switch `placement_free_figure`, ADR-2020 D-2020-15, ML-22):
-    `candidates` then gives every device with a stored figure that figure (`Candidate.free_milli`) and the work VM a
-    new session lets expect (`Candidate.work_disk_mib`, `work_memory_mib`). Off, every candidate is as before."""
+    `candidates` then gives every device with a stored figure that figure (`Candidate.free_milli`), which only orders
+    devices of equal occupancy. Off, every candidate is as before."""
     return _bound["placement_free_figure"]
 
 
@@ -245,14 +245,21 @@ LOAD_WIDTH = 5
 
 
 def stored_load(
-    score_pct: Any, measured_at: Any, free_milli: Any = None, free_binding: Any = None, history: Any = None
+    score_pct: Any,
+    measured_at: Any,
+    free_milli: Any = None,
+    free_binding: Any = None,
+    history: Any = None,
+    *,
+    cpu_use_pct: Any = None,
 ) -> Load | None:
-    """The stored load of a device from its columns (`LOAD_COLUMNS`, or the first two alone); None for a device that
-    never reported a measurement. `history`: the measurement's history row as `[cpu, memory, cpu share, memory share,
-    disk share]` (None while it is not readable, each share None for a row from before the free figure)."""
+    """The stored load of a device from its columns (`LOAD_COLUMNS`, or the first two with the measurement's
+    `cpu_use_pct` alone, which a placement reads); None for a device that never reported a measurement. `history`: the
+    measurement's history row as `[cpu, memory, cpu share, memory share, disk share]` (None while it is not readable,
+    each share None for a row from before the free figure)."""
     if score_pct is None or measured_at is None:
         return None
-    cpu, memory, cpu_milli, memory_milli, disk_milli = [None] * 5 if history is None else list(history)
+    cpu, memory, cpu_milli, memory_milli, disk_milli = [cpu_use_pct, *[None] * 4] if history is None else list(history)
     free = None
     if cpu_milli is not None and memory_milli is not None:
         free = Free(
@@ -330,12 +337,6 @@ def _state(state: str) -> str:
     return state if state in (RUNNING, STOPPED) else OTHER
 
 
-def _capacity(stored: Any, *, stale: bool) -> Capacity:
-    """The stored capacity; without free slots while a refusal is newer than the last heartbeat."""
-    found = Capacity.of(stored)
-    return replace(found, vm_slots_free=0, pool_ready=0) if stale else found
-
-
 def _vms(connection: Connection, wg_id: UUID | str) -> dict[str, list[Vm]]:
     """The live VMs of the workgroup per device with their occupying sessions, ordered by VM ID."""
     found: dict[str, list[Vm]] = {}
@@ -398,8 +399,10 @@ def candidates_sql(*, by_free: bool, run: bool = False) -> str:
         " d.kind, w.org_id, d.load_score, d.load_measured_at,"
         # KONZEPT E-89: the device's runner meets the minimum runner version (unknown does not)
         f" {runner_version.meets_sql('d')},"
-        # the size and class of a new session VM there (its disk, `Candidate.new_disk_mib`)
-        f" w.session_vm_cpus, {vm_size.class_sql('d')}"
+        # the size and class of a new session VM there (its CPU, RAM and disk, `Candidate.fit`)
+        f" w.session_vm_cpus, {vm_size.class_sql('d')},"
+        # the CPU use of the newest measurement (`Candidate.cpu_short`): one probe of the history's primary key
+        " (SELECT l.cpu_use_pct FROM hub.device_load l WHERE l.device_id = d.id AND l.measured_at = d.load_measured_at)"
         # the stored free figure of the newest measurement (ADR-2020 D-2020-15, the copy on the device; ML-22), only
         # while the switch is on
         + (", d.free_milli" if by_free else "")
@@ -519,81 +522,45 @@ def candidates(
     the read here was its slowest statement and its result was always replaced (V7 of the hub call inventory).
     `reads`: the reservations of a caller that holds the placement lock already and reads each device's once per call
     (`diskroom.Reads` at `now`, the work start's judgement; V23 of the hub call inventory)."""
-    # ML-22: only while the switch `placement_free_figure` is on do the statements read the free figure and the placed
-    # sessions (`free_placement`); off, both are the statements of before, byte for byte. A placed test run's targets
-    # read the placed sessions' disk as every placement does (`refreshed`), but never the free figure: they are judged
-    # on the test VM's needs (`starts._run_ranked`, ADR-1776), not on the work VM a new session lets expect
-    # (`_with_free`)
-    free = free_placement()
-    by_free = free and not run
+    # ML-22: only while the switch `placement_free_figure` is on does the statement read the free figure
+    # (`free_placement`), and never for a placed test run's targets (`starts._run_ranked`, ADR-1776)
+    by_free = free_placement() and not run
     vms = _vms(connection, wg_id)
     found = _rows(connection, wg_id, now, online_seconds, by_free=by_free, run=run)
     unpaid = bool(found) and credit.exhausted(connection, found[0][8], now)
     failed = health.failures(connection, now, [str(row[0]) for row in found])
     reserved = (
-        _reservations(connection, [str(row[0]) for row in found], now, sessions=free, reads=reads)  # #1855
+        _reservations(connection, [str(row[0]) for row in found], now, reads=reads)  # #1855
         if reserved_now
         else {}
     )
     # ADR-1452: the occupancy is not read here (every candidate counts 0): the decision reads it once, after the
     # placement lock (`refreshed`), and a plan made without a lock reads it unlocked (`refreshed(locked=False)`), so a
     # placement runs the count once
-    placed = [
+    return [
         Candidate(
             device_id=str(row[0]),
             online=bool(row[2]),
-            capacity=_capacity(row[1], stale=bool(row[3])),
+            capacity=Capacity.of(row[1]),
             vms=tuple(vms.get(str(row[0]), ())),
             pending=int(row[4]),
             refused=bool(row[3]),
             keys=not row[5] or bool(row[6]),
             org_only=bool(row[5]),
             unpaid=unpaid and row[7] == "platform",
-            load=stored_load(row[9], row[10]),
+            load=stored_load(row[9], row[10], cpu_use_pct=row[14]),
             start_failures=failed.get(str(row[0]), 0),
             below_minimum=not row[11],
             cores=occupancy.cores(row[1]),
             session_cpus=int(row[12] or 0),
             session_disk_mib=_session_disk_mib(row[12], row[13]),
             session_memory_mib=_session_memory_mib(row[12], row[13], row[1]),
-            # its own workgroup's pending session VMs count in its placement itself (`pending_new`); a placed run is no
-            # session placement, so it keeps them in its reservations (#1855: the disk is promised once)
-            reserved=_reserved(reserved.get(str(row[0]), diskroom.NONE), wg_id, run=run),
-            wg_id=str(wg_id),
+            reserved=reserved.get(str(row[0]), diskroom.NONE),
+            free_milli=int(row[15]) if by_free and row[15] is not None else None,
             read_at=now,
         )
         for row in found
     ]
-    if not by_free:
-        return placed
-    return [_with_free(item, row[14], row[13], on=True) for item, row in zip(placed, found, strict=True)]
-
-
-def _with_free(item: Candidate, free_milli: Any, vm_class: Any, *, on: bool) -> Candidate:
-    """The candidate with its stored free figure and the work VM a new session lets expect there (ADR-2020 D-2020-15,
-    ML-22) while the switch `placement_free_figure` is on (`on`, `free_placement`), only for a device that has a figure
-    and a class: one VM of `vm_size.default_cpus` cores (KONZEPT E-84 point 2, the size of a start that names none)
-    with the disk and RAM of the class (`vm_size.disk_gib`, `vm_size.memory_mib` with the device's VM memory budget). A
-    device without a figure keeps the room test and the order of before - no figure is guessed (D-2020-15)."""
-    if not on or free_milli is None:
-        return item
-    cpus = vm_size.default_cpus(None if vm_class is None else str(vm_class))
-    if cpus is None:
-        return replace(item, free_milli=int(free_milli))
-    return replace(
-        item,
-        free_milli=int(free_milli),
-        work_disk_mib=vm_size.disk_gib(cpus, str(vm_class)) * 1024,
-        work_memory_mib=vm_size.memory_mib(cpus, str(vm_class), item.capacity.vm_memory_budget_mib or None),
-    )
-
-
-def _reserved(found: diskroom.Reserved, wg_id: UUID | str, *, run: bool) -> diskroom.Reserved:
-    """A candidate's reservations: without its own workgroup's pending session VMs for a session placement, which
-    counts them itself (`Candidate.fit`, `pending_new`); whole for the targets of a placed test run (ADR-1776), which
-    is judged on its disk alone (`agent_hub.capacity.starts._admit_run`) and must not take what a pending session VM
-    of its own workgroup was promised."""
-    return found if run else found.without(wg_id)
 
 
 def _session_disk_mib(cpus: Any, vm_class: Any) -> int:
@@ -613,14 +580,14 @@ def _session_memory_mib(cpus: Any, vm_class: Any, stored: Any) -> int:
 
 
 def _reservations(
-    connection: Connection, devices: list[str], now: datetime, *, sessions: bool, reads: diskroom.Reads | None
+    connection: Connection, devices: list[str], now: datetime, *, reads: diskroom.Reads | None
 ) -> dict[str, diskroom.Reserved]:
     """The disk reservations of `devices` at `now` (`diskroom.reservations`, one statement), or from `reads`, the
     reservations of the call read after its placement lock at the same clock, which reads only the devices it has not
     read yet (V23 of the hub call inventory)."""
     if reads is not None and reads.now == now:
-        return reads.of(devices, sessions=sessions)
-    return diskroom.reservations(connection, devices, now, sessions=sessions)
+        return reads.of(devices)
+    return diskroom.reservations(connection, devices, now)
 
 
 def refreshed(
@@ -628,7 +595,6 @@ def refreshed(
     found: list[Candidate],
     *,
     locked: bool = True,
-    run: bool = False,
     reads: diskroom.Reads | None = None,
 ) -> list[Candidate]:
     """`found` with the occupancy and the disk reservations (`diskroom.reservations`, #1855) of every candidate read
@@ -637,10 +603,9 @@ def refreshed(
     locks of its work, so the work placed meanwhile by any path - also in an earlier transaction of the same round
     (`agent_hub.scheduler.reschedule`) - counts. `locked` false: a plan made before the row locks
     (`agent_hub.capacity.room.plan`), which orders its candidates by it and decides nothing yet. A decision also takes
-    its round (`occupancy.next_turn`, the tie key of equal devices); a plan takes none. `run`: the targets of a placed
-    test run, whose reservations stay whole (`_reserved`). `reads`: a caller that took the placement lock before its
-    `candidates` read them (the work start's judgement, `diskroom.Reads`): what they read already is not read again, as
-    nothing could have been promised meanwhile (V23 of the hub call inventory)."""
+    its round (`occupancy.next_turn`, the tie key of equal devices); a plan takes none. `reads`: a caller that took the
+    placement lock before its `candidates` read them (the work start's judgement, `diskroom.Reads`): what they read
+    already is not read again, as nothing could have been promised meanwhile (V23 of the hub call inventory)."""
     if not found:
         return found
     units = occupancy.counts(connection, [item.device_id for item in found], locked=locked)
@@ -648,19 +613,13 @@ def refreshed(
     # the disk promised meanwhile counts too: read again after the lock (#1855), so a session or a work start another
     # transaction placed since `candidates` read them is never promised the same disk again
     at = found[0].read_at
-    reserved = (
-        {}
-        if at is None
-        else _reservations(connection, [item.device_id for item in found], at, sessions=free_placement(), reads=reads)
-    )
+    reserved = {} if at is None else _reservations(connection, [item.device_id for item in found], at, reads=reads)
     return [
         replace(
             item,
             occupancy=units.get(item.device_id, 0),
             turn=round_,
-            reserved=item.reserved
-            if item.read_at is None
-            else _reserved(reserved.get(item.device_id, diskroom.NONE), item.wg_id, run=run),
+            reserved=item.reserved if item.read_at is None else reserved.get(item.device_id, diskroom.NONE),
         )
         for item in found
     ]

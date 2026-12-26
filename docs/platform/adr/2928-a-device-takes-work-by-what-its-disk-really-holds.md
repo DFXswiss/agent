@@ -1,41 +1,63 @@
-# ADR-2928: A device takes work by what its disk really holds
+# ADR-2928: A device takes work by what is really free on it
 
-Status: Accepted (2026-12-26), on the owner's order of that day.
-It amends [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (addendum of 2026-12-19, points 2 and 3): the worst case of every disk no longer decides on a device that reports the expected use.
+Status: Accepted (2026-12-26), on the owner's decision of that day (intern#800, V1 and V2).
+It amends [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (D3, D15 and the addendum of 2026-12-19, points 2 and 3): no worst case and no sum of nominal disks decides on any class.
+It amends [ADR-819](819-one-load-score-per-device.md) (section 5), [ADR-910](910-a-strained-device-takes-no-new-session-while-another-has-room.md) and [ADR-1284](1284-the-least-strained-device-first.md): no slot, pool VM or number of waiting VMs decides.
+It amends [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (D-2020-15, ML-22): the free figure still orders devices, but no expected work VM is asked for beside a session.
 [ADR-539](539-runner-vms-never-run-out-of-disk.md) stays: a device whose disk runs short takes no new work.
 
-- [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-76](../KONZEPT.md#e-76)
+- [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-84](../KONZEPT.md#e-84)
 - Deviates from DESIGN.md: no
-- Summary: The runner reports what its disks are expected to take from what they really hold.
-  The hub places by the free space less that figure and a reserve, and the runner gives space back before the reserve is used up.
+- Summary: Every device is asked the same question: do its really free CPU, its really free RAM and its really free disk hold this VM?
+  No number of slots, sessions or VMs decides, and no worst case is assumed.
 
 (Numbered after its pull request, `adr/README.md`.)
 
 ## Context
 
-- On 2026-12-26 sessions waited while every device had CPU and RAM free: in one log line 11 of 12 candidates were `full`.
-- One device had 1503 GiB free and 319 GiB of RAM free, but only 442 GiB of room, because all its disks together could take 1061 GiB more.
+- On 2026-12-26 at 14:38 UTC 94 sessions waited, some for 35 minutes, while every device had CPU, RAM and disk free.
+- In one log line 11 of 12 candidates were `full`.
+  One device had 1503 GiB of disk and 319 GiB of RAM free, but only 442 GiB of room, because all its disks together could take 1061 GiB more.
 - The largest session VM really held 15.8 GiB of its 60, and the largest rise within 30 minutes was 5.9 GiB.
-- A new session asked for a whole new session VM of 60 GiB, also when its workgroup already ran one on the device.
-- A waiting child session was judged only when its pass found the global audit lock free, and under load it rarely was.
+- A device with a running VM of the workgroup was asked less than one without, so two devices with the same free resources answered differently.
+- A session placed on a device without ever getting a VM kept its room reserved for as long as it hung.
+- The owner: "es darf keine Anzahl Plätze frei haben, wir haben CPU, RAM und Speicher frei, nicht Plätze, sowas darf es nicht geben" (V1).
 
 ## Decision
 
-1. The runner reports what its disks are expected to take (`contracts/changes/DISK-EXPECTED.md`).
-2. The hub's room is the free space, less the expected use, less a reserve of a tenth of the container (at least 20 GiB), less what it promised since the measurement.
-   A start is charged with at most 16 GiB until it is measured.
-3. The runner's last check before a clone uses the same figures without the reserve, so it never refuses what the hub granted.
-4. While the room beside the reserve holds no further start, the runner gives back one unused VM per round: a warm work VM, then a warm session VM, then the oldest stopped work VM.
-   It fills no warm VM until there is room for two starts.
+1. **CPU.**
+   The device's cores times the share its fresh load measurement leaves free hold the VM's cores.
+2. **RAM.**
+   The measured free RAM beyond the host's reserve, less the RAM its queue waits for and less what the hub promised since the measurement, holds the VM's RAM.
+   The sum of what the VMs were promised bounds nothing.
+3. **Disk.**
+   The measured free space of the container, less a reserve and less what the hub promised since the measurement, holds what the VM takes at its start.
+   The reserve is a tenth of the container, at least 20 GiB.
+   A start is charged with the VM's nominal disk, at most 16 GiB; the build of an image fills its disk and is charged with all of it.
+   What the disks could still grow to decides nothing.
+4. **The same for everybody.**
+   A VM of the workgroup on the device neither helps nor hinders: it only gives the countdown estimate.
+   Every promise counts for every workgroup alike, and so does a refusal of the device, until its next heartbeat.
+5. **No count.**
+   `vm_slots_free`, `vm_slots_total`, `pool_ready`, `sessions_per_vm`, `vms_max` and `vms_queued` decide no placement of a session, a work VM or a test run.
+   They may still be shown.
+6. **A promise ends.**
+   A placed session without a VM, or a stopped VM it restarts, reserves room for at most 120 seconds after its placement (`diskroom.PENDING_SECONDS`).
+   After that the hub's watchdog gives the session to another device.
+7. **Strain orders, it never refuses.**
+   A device whose RAM is short, whose queue waits for RAM or whose disk holds no work VM comes after the others.
+   When all are so, all stay eligible.
+8. **The log says why.**
+   The placement log names on every full device what is short, the need and what is free: `full(cpu …)`, `full(memory …)` or `full(disk …)`.
+9. The runner's last check before a clone computes the same room with the same constants, and it gives unused VMs back before the reserve is used up.
    Running work is never ended.
-5. A session beside a running VM of its workgroup needs disk only for its work VM.
-   If that VM is full and no other fits, the runner refuses and the session goes to another device.
-6. The placement log names what is short on every full device, with the need and what is free.
-7. A waiting child session waits for the global audit lock for at most 80 ms, before it locks any row.
+10. A waiting child session waits for the global audit lock for at most 80 ms, before it locks any row.
 
 ## Consequences
 
-- The sum of the disks may exceed the free space.
-  If many disks grow far beyond the expected use at once, the reserve is what is left, and the space passes of point 4 and the stop of new placements are what holds it.
-- A device with an older runner keeps the worst case, except for point 5.
-- The slot counts that still decide in other places are removed by a pull request of their own.
+- The sum of the nominal disks may exceed the device.
+  If many disks grow at once, the reserve is what is left; the stop of new placements and the space the runner gives back hold it.
+- The hub needs no new counter: the runners of today are judged by this rule as soon as the hub runs it (`contracts/changes/DISK-FREE.md`).
+- A figure a device does not report is not judged and never guessed.
+- A second session of a workgroup is asked for a whole new VM also where a VM of the workgroup could take it, because the hub asks every device the same.
+- The placement of central builds and of placed CI checks still asks for a free slot; a pull request of its own removes that.

@@ -1,27 +1,24 @@
-"""The disk of a work start as the hub judges it (WORK-START, contracts/changes/WORK-DISK.md; ADR-1085 D3).
+"""The disk of a work start as the hub judges it (WORK-START, contracts/changes/WORK-DISK.md; KONZEPT E-84 point 1,
+ADR-2928).
 
-A work VM of `N` cores gets the disk of its row of the device's class (`agent_hub.vm_size.disk_gib`), and a device of
-the class sold never promises more disk than its VM volume holds less the host reserve. The runner measures and
-reports five figures in its heartbeat's capacity; the hub alone decides with them (rule E-76):
+A work VM of `N` cores gets the disk of its row of the device's class (`agent_hub.vm_size.disk_gib`). The runner
+measures and reports, the hub alone decides (rule E-76), by the one rule of every device
+(`agent_hub.scheduler.diskroom`): the measured free space of every volume the VM lands on, less its reserve and what the
+hub promised since, holds what a VM takes at its start (`start_mib`). Beside the measured figures of DISK-MEASURED.md
+the judgement reads:
 
-- `workvm_disk_room_mib`: the disk a new work VM may still be promised now - the VM volume less the host reserve less
-  the disks of every VM of the device that is not deleted (also stopped VMs and warm pools), and, where the device
-  bounds the work VMs by a quota, at most what that quota leaves;
-- `workvm_disk_reclaim_mib`: the part of the promised disk a work start takes back by itself - the ready entries of the
-  work VMs' warm pool and the stopped work VMs, which a start short of disk drops first
-  (`agent_runner.workvm.manager.WorkVms._drop_one_pooled`, `_drop_one_stopped`, 13-work-vm.md);
 - `workvm_disk_base_mib`: the disk of the current work image's clone base; no clone gets less, so the need of a size is
   at least that (`judge`);
-- `workvm_disk_pool_mib`: the room the device's ready agent pool VMs would add (unassigned warm VMs of the sessions,
-  state `pool`), at most what a work VM quota leaves; the runner gives it only on the hub's order;
-- `workvm_disk_max_mib`: the largest disk one work VM can ever get there - the VM volume less the host reserve, at most
-  the quota.
+- `workvm_disk_max_mib`: the largest disk one work VM can ever get there.
 
-`judge` answers for one device and one need: `FITS` (room plus reclaim cover it, or the device reports no figure - a
-runner before these figures, or a device of a class that is not held to the sum: its own physical check decides, as
-before), `YIELD` (only with the ready agent pool's disk),
-`LATER` (committed disks hold the room now; it may come free when VMs end) or `NEVER` (larger than the most
-the device can give one VM: no wait helps). Nothing here reads the database.
+A runner before DISK-MEASURED.md is judged by its former figures: `workvm_disk_room_mib` (the disk a new work VM may
+still be promised), `workvm_disk_reclaim_mib` (what a start takes back by itself: the warm pool and the stopped work
+VMs) and `workvm_disk_pool_mib` (what its ready agent pool VMs would add, given only on the hub's order).
+
+`judge` answers for one device and one need: `FITS` (it fits now, or the device reports no figure: its own physical
+check decides, as before), `YIELD` (only with the ready agent pool's disk of such an older runner), `LATER` (the room is
+taken now; it may come free when VMs end or the device gives space back) or `NEVER` (larger than the most the device can
+give one VM: no wait helps). Nothing here reads the database.
 """
 
 from __future__ import annotations
@@ -34,7 +31,6 @@ from agent_hub.scheduler.diskroom import (
     BASE,
     CONTAINER_FREE,
     CONTAINER_GROWTH,
-    HEADROOM_MIB,
     KEYS,
     MAX,
     MEASURED,
@@ -42,16 +38,12 @@ from agent_hub.scheduler.diskroom import (
     POOL,
     RECLAIM,
     ROOM,
-    VOLUMES,
     WORK_FREE,
     WORK_GROWTH,
     Reads,
     Reserved,
     binding_room_mib,
-    complete,
     incomplete,
-    pool_mib,
-    reclaim_mib,
     reservations,
     start_mib,
     volume_rooms,
@@ -63,7 +55,6 @@ __all__ = [
     "CONTAINER_FREE",
     "CONTAINER_GROWTH",
     "FITS",
-    "HEADROOM_MIB",
     "KEYS",
     "LATER",
     "MAX",
@@ -73,7 +64,6 @@ __all__ = [
     "POOL",
     "RECLAIM",
     "ROOM",
-    "VOLUMES",
     "WORK_FREE",
     "WORK_GROWTH",
     "YIELD",
@@ -86,7 +76,6 @@ __all__ = [
     "judge",
     "judge_measured",
     "need_mib",
-    "reclaim_mib",
     "reservations",
     "start_mib",
     "volume_rooms",
@@ -95,7 +84,8 @@ __all__ = [
 Fit = Literal["fits", "yield", "later", "never"]
 FITS: Fit = "fits"
 YIELD: Fit = "yield"
-"""It fits only once the device's ready agent pool VMs give their disk back (`POOL`): the hub grants it with that
+"""It fits only once the device's ready agent pool VMs give their disk back (`POOL`, a runner before
+DISK-MEASURED.md): the hub grants it with that
 order (`agent_hub.capacity.starts`); never a target of a move, which goes to headroom instead."""
 LATER: Fit = "later"
 NEVER: Fit = "never"
@@ -110,40 +100,24 @@ def judge_measured(
     reserved_work_mib: int = 0,
     whole: bool = False,
 ) -> Fit | None:
-    """`FITS` when the need (MiB, at least the clone base) fits every volume it lands on now - a work start with what
-    it takes back by itself (`RECLAIM`: the ready pool entries and the stopped work VMs, which the runner drops first,
-    review 2 of #1855); `YIELD` when it fits every
-    one of them only once the device's ready agent pool VMs give back what they hold in the container (`POOL`, the
-    hub's order of a `grant_yield`): they lie in the container, never on a legacy work volume, so that volume must hold
-    the need without them - a tie of both rooms below the need (10 and 10 GiB, a pool of 15, a need of 15) waits; else
-    `LATER`. `LATER` as well for incomplete figures (`incomplete`: a missing growth is never read as 0). None for a
-    device that reports none of the measured figures (`judge` then decides as before). On a device judged by the
-    expected use of its disks (`diskroom.by_expected`, ADR-2928) the need is what a start is charged (`start_mib`), not
-    the size it could reach - `whole`: that size all the same, for a VM that fills its disk (the build of an image) -,
-    and nothing is counted as given back before it is. Never `NEVER` from these figures
+    """`FITS` when the need (MiB, at least the clone base for a work VM) fits every volume it lands on now, else
+    `LATER`; `LATER` as well for incomplete figures (`incomplete`). None for a device that reports none of the measured
+    figures (`judge` then decides as before). The need is what a VM is charged at its start (`start_mib`), not the size
+    it could reach - `whole`: that size all the same, for a VM that fills its disk (the build of an image). Nothing
+    counts as given back before the device gave it back and measured it (ADR-2928). Never `NEVER` from these figures
     alone: what ends on a device frees its disk, so only `MAX` can say that a size never fits."""
-    if any(key in figures for key in MEASURED) and not complete(figures):
+    if incomplete(figures):
         return LATER
     rooms = volume_rooms(
         figures, work=work, reserved_container_mib=reserved_container_mib, reserved_work_mib=reserved_work_mib
     )
     if rooms is None:
         return None
-    if (
-        work
-    ):  # what the start takes back by itself - a ready pool entry, a stopped work VM - lies on every volume it uses
-        reclaim = reclaim_mib(figures)
-        rooms = {volume: room + reclaim for volume, room in rooms.items()}
     if work:  # the work image's clone base never binds a session VM
         need = max(need, figures.get(BASE, 0))
     if not whole:
-        need = start_mib(figures, need)
-    if all(need <= room for room in rooms.values()):
-        return FITS
-    after_yield = {**rooms, "container": rooms["container"] + pool_mib(figures)}
-    if all(need <= room for room in after_yield.values()):
-        return YIELD
-    return LATER
+        need = start_mib(need)
+    return FITS if all(need <= room for room in rooms.values()) else LATER
 
 
 def need_mib(cpus: int, vm_class: str) -> int:

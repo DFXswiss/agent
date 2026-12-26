@@ -1370,14 +1370,6 @@
           "$ref": "#/$defs/count",
           "description": "of disk_container_growth_mib, the part of the disks on the work volume (DISK-MEASURED.md); present with disk_work_free_mib"
         },
-        "disk_container_expected_mib": {
-          "$ref": "#/$defs/count",
-          "description": "what every VM disk that is not deleted is expected to take by what it really holds, summed, rounded up, never more than disk_container_growth_mib (DISK-EXPECTED.md); reported with it"
-        },
-        "disk_work_expected_mib": {
-          "$ref": "#/$defs/count",
-          "description": "of disk_container_expected_mib, the part of the disks on the work volume (DISK-EXPECTED.md); present with disk_work_free_mib"
-        },
         "vm_pool_cpus": {
           "$ref": "#/$defs/count",
           "description": "the cores of the device's ready agent pool VMs (pool_ready): a new session VM of these cores takes one without new disk, one of other cores is cloned (DISK-MEASURED.md)"
@@ -1449,8 +1441,6 @@
             "disk_container_size_mib": {},
             "disk_work_free_mib": {},
             "disk_work_growth_mib": {},
-            "disk_container_expected_mib": {},
-            "disk_work_expected_mib": {},
             "vm_pool_cpus": {},
             "disk_measured_s": {},
             "cpu_use_pct": {},
@@ -1501,8 +1491,6 @@
               "disk_container_size_mib",
               "disk_work_free_mib",
               "disk_work_growth_mib",
-              "disk_container_expected_mib",
-              "disk_work_expected_mib",
               "vm_pool_cpus",
               "disk_measured_s",
               "cpu_load_pct",

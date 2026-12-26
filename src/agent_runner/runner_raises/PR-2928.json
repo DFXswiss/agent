@@ -1,1 +1,1 @@
-{"kind": "rule", "reason": "an older runner reports no disk_container_expected_mib; the hub judges its disk by the worst case"}
+{"kind": "rule", "reason": "an older runner checks a start against what every disk could still take and refuses what the hub grants by the free disk"}
