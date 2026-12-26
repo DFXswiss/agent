@@ -27,11 +27,15 @@ export interface PickerProps<T> {
   /** Accessible name of the search field. */
   readonly label: string;
   readonly limit?: number;
-  /** What a chosen item is called in the line of the chosen ones; null for an item that is not chosen. */
-  readonly chosen?: (item: T) => string | null;
+  /** What a chosen item is called in the line of the chosen ones; null for an item that is not chosen. Rows that hold
+   *  no choice of their own (the buttons and links of a menu, forms) say so with `noneChosen`. */
+  readonly chosen: (item: T) => string | null;
   /** Accessible name of the rows as a list, where a row is no form control (the links of a menu). */
   readonly list?: string;
 }
+
+/** `chosen` of a picker whose rows hold no choice, or whose one choice its caller names beside it. */
+export const noneChosen = (): null => null;
 
 /** The items whose text holds `query` (all of them for an empty one). */
 export function useMatches<T>(items: readonly T[], text: (item: T) => string, query: string): readonly T[] {
@@ -81,7 +85,7 @@ export function Picker<T>({
   const shown = matches.slice(0, limit);
   const note = useMatchNote()(shown.length, matches.length);
   const searched = items.length > limit;
-  const names = searched && chosen !== undefined ? items.map(chosen).filter((name) => name !== null) : [];
+  const names = searched ? items.map(chosen).filter((name) => name !== null) : [];
   const noteLine = (
     <p className="text-sm text-gray-700" data-testid={`${testId}.${note.id}`}>
       {note.text}
@@ -105,7 +109,7 @@ export function Picker<T>({
         />
       )}
       {names.length > 0 && (
-        <p className="text-sm text-gray-700 [overflow-wrap:anywhere]" data-testid={`${testId}.chosen`}>
+        <p className="w-full text-sm text-gray-700 [overflow-wrap:anywhere]" data-testid={`${testId}.chosen`}>
           {chosenText(names)}
         </p>
       )}

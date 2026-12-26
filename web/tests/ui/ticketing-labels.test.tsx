@@ -246,10 +246,15 @@ describe('the label picker', () => {
     render(<Picker labels={many} initial={['m24']} />);
     expect(screen.getAllByTestId('pick.option')).toHaveLength(10);
     expect(screen.getByTestId('pick.picker.more')).toHaveTextContent('Showing 10 of 25');
+    // the chosen label is not among the first ten, and the search hides it: it stays named
+    fireEvent.change(screen.getByTestId('pick.picker.search'), { target: { value: 'no such label' } });
+    expect(screen.queryAllByTestId('pick.option')).toHaveLength(0);
+    expect(screen.getByTestId('pick.picker.chosen')).toHaveTextContent('Chosen (1): Label 24');
     fireEvent.change(screen.getByTestId('pick.picker.search'), { target: { value: 'label 24' } });
     expect(screen.getAllByTestId('pick.option').map((node) => node.getAttribute('data-label'))).toEqual(['m24']);
     expect(screen.getAllByTestId('pick.option')[0]).toBeChecked();
     fireEvent.click(screen.getAllByTestId('pick.option')[0]!);
     expect(screen.getByTestId('out')).toHaveTextContent(/^$/);
+    expect(screen.queryByTestId('pick.picker.chosen')).toBeNull();
   });
 });

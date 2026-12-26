@@ -18,7 +18,7 @@ import type { OrgState } from '../../../core/log/state';
 import type { Directory } from '../../../core/tasks/directory';
 import { Info, InfoField } from '../../calm/Info';
 import { useI18n } from '../../i18n';
-import { Picker } from '../../lists/Picker';
+import { noneChosen, Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { DialogActions } from '../../responsive/Sheet';
 import { useAppEnv } from '../../shell/context';
@@ -157,6 +157,7 @@ export function AdmitForm({ org, state, directory, onDone, onCancel }: AdmitForm
             Row={InviteeRow}
             testId="members.admit.invitees"
             label={t('members.admit.invitees.search')}
+            chosen={noneChosen}
           />
         </fieldset>
       )}

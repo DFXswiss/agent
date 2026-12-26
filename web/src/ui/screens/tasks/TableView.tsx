@@ -447,6 +447,8 @@ interface FilterChoice {
   readonly onToggle: (checked: boolean) => void;
 }
 
+const filterChosen = (item: FilterChoice): string | null => (item.checked ? item.label : null);
+
 function FilterChoiceRow({ item }: RowProps<FilterChoice>) {
   return (
     <label className="flex min-h-11 items-center gap-2 text-sm">
@@ -497,6 +499,7 @@ function OptionsFilter({
         Row={FilterChoiceRow}
         testId={`${testId}.picker`}
         label={t('ticketing.table.filter-named', { name: label })}
+        chosen={filterChosen}
       />
     </FilterPopup>
   );

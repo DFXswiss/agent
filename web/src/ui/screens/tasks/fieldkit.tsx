@@ -395,6 +395,8 @@ interface OptionChoice {
   readonly onToggle: (checked: boolean) => void;
 }
 
+const optionChosen = (item: OptionChoice): string | null => (item.checked ? item.label : null);
+
 function OptionChoiceRow({ item }: RowProps<OptionChoice>) {
   return (
     <label className="flex min-h-11 items-center gap-2 text-sm">
@@ -466,6 +468,7 @@ export function FieldInput({
           Row={OptionChoiceRow}
           testId={`${testId}.picker`}
           label={t('ticketing.option.search')}
+          chosen={optionChosen}
         />
       </div>
     );

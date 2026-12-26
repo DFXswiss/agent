@@ -47,14 +47,12 @@ export function CheckPicker({
   readonly label: string;
 }) {
   const ticked = new Set(chosen);
-  const items = options.map(
-    (option): Item => ({
-      ...option,
-      checked: ticked.has(option.id),
-      toggle: () => onToggle(option.id),
-      attributes: attributes(option.id),
-    }),
-  );
+  const items = options.map((option): Item => ({
+    ...option,
+    checked: ticked.has(option.id),
+    toggle: () => onToggle(option.id),
+    attributes: attributes(option.id),
+  }));
   // nothing to choose from is the caller's to say, in its own words
   if (items.length === 0) return null;
   return (

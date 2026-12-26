@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
 import { I18nProvider } from '../../../src/ui/i18n';
 import { CheckPicker } from '../../../src/ui/lists/CheckPicker';
-import { Picker, PICKER_LIMIT } from '../../../src/ui/lists/Picker';
+import { noneChosen, Picker, PICKER_LIMIT } from '../../../src/ui/lists/Picker';
 
 interface Item {
   readonly id: string;
@@ -30,6 +30,7 @@ function mount(items: readonly Item[], limit?: number, locale: 'en' | 'de' = 'en
         Row={Row}
         testId="pick"
         label="Search names"
+        chosen={noneChosen}
         {...(limit === undefined ? {} : { limit })}
       />
     </I18nProvider>,
@@ -50,6 +51,8 @@ describe('Picker', () => {
   it('renders at most the default limit and narrows the list by search', () => {
     mount(make(1234));
     expect(shown()).toHaveLength(PICKER_LIMIT);
+    // rows that hold no choice: no line of chosen ones
+    expect(screen.queryByTestId('pick.chosen')).toBeNull();
     expect(screen.getByTestId('pick.more')).toHaveTextContent('Showing 10 of 1,234 – type to narrow the list');
     const search = screen.getByTestId('pick.search');
     expect(search).toHaveAccessibleName('Search names');
@@ -104,6 +107,7 @@ describe('Picker', () => {
           Row={Row}
           testId="pick"
           label="Search names"
+          chosen={noneChosen}
           list="Names"
         />
       </I18nProvider>,

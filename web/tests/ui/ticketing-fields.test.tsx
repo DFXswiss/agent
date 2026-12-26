@@ -306,6 +306,10 @@ describe('the field kit', () => {
     expect(screen.getAllByTestId('in.option')).toHaveLength(1);
     fireEvent.click(screen.getAllByTestId('in.option')[0]!);
     expect(screen.getByTestId('out')).toHaveTextContent('["0190f000-0000-7000-8000-000000000624"]');
+    // the chosen option stays named while the search hides it
+    fireEvent.change(screen.getByTestId('in.picker.search'), { target: { value: 'no such option' } });
+    expect(screen.queryAllByTestId('in.option')).toHaveLength(0);
+    expect(screen.getByTestId('in.picker.chosen')).toHaveTextContent('Chosen (1): Option 24');
     fireEvent.change(screen.getByTestId('in.picker.search'), { target: { value: '' } });
     expect(screen.getByTestId('out')).toHaveTextContent('["0190f000-0000-7000-8000-000000000624"]');
     searched.unmount();

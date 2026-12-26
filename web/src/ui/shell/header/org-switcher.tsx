@@ -12,7 +12,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { ChunkBoundary } from '../../lazy/ChunkBoundary';
 import { Sheet } from '../../responsive/Sheet';
-import { Picker } from '../../lists/Picker';
+import { noneChosen, Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { useDirectory } from '../../screens/tasks/hooks';
 import { useOrgNames } from '../../subscriptions/orgNames';
@@ -144,6 +144,7 @@ export function OrgSwitcher({
             Row={OrgRow}
             testId="org-switcher"
             label={t('lists.picker.orgs')}
+            chosen={noneChosen}
             list={t('orgs.switcher.label')}
           />
           <button

@@ -15,7 +15,7 @@ import { formatNumber } from '../../../core/i18n';
 import { sendErrorCode } from '../../../core/tasks/send';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { useI18n } from '../../i18n';
-import { Picker } from '../../lists/Picker';
+import { noneChosen, Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { DialogActions, Sheet } from '../../responsive/Sheet';
 import { useAppEnv } from '../../shell/context';
@@ -111,6 +111,7 @@ function LabelsChoice({
             Row={LabelRow}
             testId="task.labels.picker.current"
             label={t('ticketing.labels.search')}
+            chosen={noneChosen}
           />
         )}
       </div>
@@ -129,6 +130,7 @@ function LabelsChoice({
               Row={LabelRow}
               testId="task.labels.picker.offered"
               label={t('ticketing.labels.search')}
+              chosen={noneChosen}
             />
           </div>
         )}

@@ -89,12 +89,15 @@ const candidateKey = (row: CandidateRow) => row.device_id;
 /** A loaded candidate and the radio group's state. */
 interface CandidateChoice {
   readonly row: CandidateRow;
+  /** What the line of the chosen one calls it: a device has no name here, so its ID beside the words. */
+  readonly name: string;
   readonly chosen: boolean;
   readonly onChoose: (device: string) => void;
 }
 
 const choiceKey = (choice: CandidateChoice) => choice.row.device_id;
 const choiceText = (choice: CandidateChoice) => choice.row.device_id;
+const choiceChosen = (choice: CandidateChoice) => (choice.chosen ? choice.name : null);
 
 function CandidateRowView({ item }: RowProps<CandidateChoice>) {
   const { t } = useI18n();
@@ -142,6 +145,7 @@ function Candidates(props: {
   const { t } = useI18n();
   const items = props.rows.map((row): CandidateChoice => ({
     row,
+    name: `${t('names.device.unknown')} · ${t('names.id.value', { id: row.device_id })}`,
     chosen: props.chosen === row.device_id,
     onChoose: props.onChoose,
   }));
@@ -155,6 +159,7 @@ function Candidates(props: {
         Row={CandidateRowView}
         testId="devices.assign.candidates"
         label={t('devices.assign.candidates.search')}
+        chosen={choiceChosen}
       />
     </fieldset>
   );

@@ -1165,12 +1165,17 @@ describe('merge grants', () => {
     const { unmount } = renderGrants(t, others(25));
     expect(await screen.findAllByTestId('merge.grants.person.choice')).toHaveLength(10);
     expect(screen.getByTestId('merge.grants.person.more')).toHaveTextContent('Showing 10 of 25');
+    expect(screen.queryByTestId('merge.grants.person.chosen')).toBeNull();
     fireEvent.click(screen.getAllByTestId('merge.grants.person.choice')[3]!);
     const search = screen.getByTestId('merge.grants.person.search');
     expect(search).toHaveAccessibleName('Search persons');
     fireEvent.change(search, { target: { value: 'no such person' } });
     expect(screen.queryAllByTestId('merge.grants.person.choice')).toHaveLength(0);
     expect(screen.getByTestId('merge.grants.person.none')).toBeVisible();
+    // the chosen person stays named, by the words and the ID of a person without a known name
+    expect(screen.getByTestId('merge.grants.person.chosen')).toHaveTextContent(
+      `Chosen (1): Name not known yet · ID: ${others(25)[3]!}`,
+    );
     // the search finds a person without a known name by the ID beside the words
     fireEvent.change(search, { target: { value: '0193002d-0000-7000-8000-0000000002' } });
     expect(screen.getAllByTestId('merge.grants.person.choice')[3]).toBeChecked();

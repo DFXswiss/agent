@@ -44,10 +44,7 @@ function Field({
   );
 }
 
-function mount(
-  options: readonly PickerOption[],
-  extra: { readonly first?: string } & Extra = {},
-) {
+function mount(options: readonly PickerOption[], extra: { readonly first?: string } & Extra = {}) {
   const seen = vi.fn();
   const submit = vi.fn((event: { preventDefault: () => void }) => event.preventDefault());
   const outer = vi.fn();
@@ -294,13 +291,11 @@ describe('PickerSelect', () => {
   });
 
   it.each([3, 12])('passes on its name, description, focus and attributes with %i options', (count) => {
-    const options = make(count).map(
-      (option): PickerOption => ({
-        ...option,
-        title: `About ${option.label}`,
-        ...(option.value === 'v1' && { attributes: { 'data-testid': 'own', 'data-state': 'new' } }),
-      }),
-    );
+    const options = make(count).map((option): PickerOption => ({
+      ...option,
+      title: `About ${option.label}`,
+      ...(option.value === 'v1' && { attributes: { 'data-testid': 'own', 'data-state': 'new' } }),
+    }));
     mount(options, { label: 'Owner', describedBy: 'hint', autoFocus: true, attributes: { 'data-key': 'owner' } });
     expect(field()).toHaveAttribute('aria-label', 'Owner');
     expect(field()).toHaveAttribute('aria-describedby', 'hint');
