@@ -100,7 +100,9 @@ def test_only_the_steps_that_wait_for_the_caller_in_a_workgroup_they_read(situat
     assert _page(scene.reader) == ([others], None)
     assert _page(scene.world.user()) == ([], None)
     situation.desk.execute(
-        "UPDATE hub.org_member SET removed_seq = 0 WHERE org_id = %s AND principal_id = %s", newer.id, writer.id
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s",
+        newer.id,
+        writer.id,
     )
     assert _page(writer) == ([own], None)
     situation.desk.execute(
