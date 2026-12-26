@@ -8,7 +8,9 @@ Every step below only reads the device, and nothing is installed or left on it.
 
 1. Take a device that gets no other work during the measurement, else the difference belongs to the other VMs as well.
 2. Read at the hub what it holds for the device (`<device>` is its ID).
-   The figures are those the hub reserves by (`agent_hub.scheduler.diskroom`): the growth the device reported, its VMs, the disk of the starts granted in the last ten minutes, of the placed test runs, work VMs and image builds that still live, and its sessions without a VM.
+   The figures are those the hub reserves by (`agent_hub.scheduler.diskroom`): the growth the device reported, its VMs, the disk of the starts granted in the last ten minutes, of the placed test runs, work VMs and image builds that still live, its sessions without a VM, and the disk of the stopped VMs a session starts again.
+   The session VMs that the sessions without a VM still need are given in cores, from which their disk follows.
+   The CI checks placed on the device reserve no disk and are counted, because their VMs run there.
 
    ```sql
    SELECT 'growth_mib=' || (d.capacity->>'disk_container_growth_mib')
@@ -24,6 +26,19 @@ Every step below only reads the device, and nothing is installed or left on it.
      || ',sessions_without_vm=' || (SELECT count(*) FROM hub.session s
           WHERE s.device_id = d.id AND s.vm_id IS NULL AND s.state IN ('requested', 'vm_assigning', 'vm_ready',
           'sandbox_ready', 'agent_starting', 'prompt_delivering', 'working', 'idle', 'resuming', 'stopping'))
+     || ',pending_vm_cores=' || (SELECT coalesce(sum(p.cores), 0) FROM (
+          SELECT g.session_vm_cpus * CASE WHEN coalesce((d.capacity->>'sessions_per_vm')::int, 0) <= 0 THEN 1
+            ELSE ceil(count(*)::numeric / (d.capacity->>'sessions_per_vm')::int) END AS cores
+          FROM hub.session s JOIN hub.wg g ON g.id = s.wg_id
+          WHERE s.device_id = d.id AND s.vm_id IS NULL AND s.state IN ('requested', 'vm_assigning', 'vm_ready',
+          'sandbox_ready', 'agent_starting', 'prompt_delivering', 'working', 'idle', 'resuming', 'stopping')
+          GROUP BY s.wg_id, g.session_vm_cpus) p)
+     || ',restarts_mib=' || (SELECT coalesce(sum(v.disk_gib), 0) * 1024 FROM hub.vm v
+          WHERE v.device_id = d.id AND v.state = 'stopped' AND EXISTS (SELECT 1 FROM hub.session s
+          WHERE s.vm_id = v.id AND s.state IN ('requested', 'vm_assigning', 'vm_ready',
+          'sandbox_ready', 'agent_starting', 'prompt_delivering', 'working', 'idle', 'resuming', 'stopping')))
+     || ',ci_checks=' || (SELECT count(*) FROM hub.ci_placement p
+          WHERE p.target_id = d.id AND p.state IN ('placed', 'running'))
    FROM hub.device d WHERE d.id = '<device>';
    ```
 
@@ -56,6 +71,7 @@ Each line names the volume, entry, process, account, mount or figure of the hub 
 macOS writes to its own volumes at any time.
 Take two records without a VM between them first; the largest change of a volume in them is the drift, which `--drift-mib <n>` allows for the volumes alone.
 Use the second of them as `before.json`, so whatever the sign-in itself starts on the device is in both records.
+The update service starts once a minute and ends again: a record taken in that moment names its process as a difference; take that record again.
 Report the drift together with the result.
 
 ## 4. What still differs today

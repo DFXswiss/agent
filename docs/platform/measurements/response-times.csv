@@ -587,7 +587,7 @@ GET /v1/device/workgroups/{wg}/operations,616.8,2026-12-24T08:57:47.378Z,2027-01
 
 GET /v1/device/workgroups/{wg}/tasks,6.1,2026-12-25T07:39:10.490Z,
 
-GET /v1/device/workgroups/{wg}/usage,583.8,2026-12-24T08:57:28.530Z,2027-01-24T00:00:00Z
+GET /v1/device/workgroups/{wg}/usage,21.2,2026-12-26T16:50:11.522Z,
 
 GET /v1/device/wraps,4.2,2026-12-25T07:39:37.711Z,
 
