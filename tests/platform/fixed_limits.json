@@ -2739,7 +2739,8 @@
    "OPEN_LIST_MAX": "answer"
   },
   "src/agent_hub/pulls/every.py": {
-   "OPEN_ALL_MAX": "page"
+   "OPEN_ALL_MAX": "page",
+   "limit": "page"
   },
   "src/agent_hub/merging/executor.py": {
    "MAX_ATTEMPTS": "retry"
