@@ -36,6 +36,7 @@
 - `src/agent_runner/github/merge3.py` | GA-51
 - `src/agent_runner/github/merge_base.py` | GA-52, GA-53, GA-54
 - `src/agent_runner/github/migration_note.py` | DY-01
+- `src/agent_runner/github/objects.py` | GA-13
 
 ## Items
 
@@ -208,6 +209,8 @@
 - names: `agent_runner.github.client:GitHubClient.request`, `agent_runner.github.client:GitHubSettings.cache`, `agent_runner.github.client:GitHubSettings.flights`, `agent_runner.github.client:GitHubSettings.fresh`
 - kind: local-state, threshold
 - decides: when a kept answer is given again as fresh (`quota.fresh_for` windows), when it is revalidated with `If-None-Match`, and when concurrent reads are joined.
+  Since 2026-12-26 (#3032) an object named by its full SHA has its own bounded shelf in memory (`quota.OBJECT_BYTES`), and a SHA GitHub named as a commit is not resolved again (`objects.commit_sha`).
+  Neither has a freshness to judge, because such an object never changes.
 - inputs: per-daemon response cache, per-repository write generation (only writes of this device end freshness), the device clock.
 - hub knows today: nothing.
 - two devices differ: a write on device A does not end the freshness on device B: B's merge gate or checks read can decide on a stale repository or checks answer.

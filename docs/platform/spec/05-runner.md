@@ -2907,6 +2907,8 @@ Deltas of different subscriptions are not merged.
   `POST /v1/device/pr-outcomes`; the hub's answer per
   task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task.
   With the hub's switch `rounds_from_hub` on (ADR-2032), a due pull request whose merge (with GitHub's time) or open state the hub served to this daemon's conflict watch is taken from there until the hub's `served_until` instead of being read; a close is always read at GitHub.
+  Any other due pull request of a repository the hub lists as a core one is asked of the hub by its name first (`github.hubpull.outcome`, `GET /v1/device/core-pulls/{owner}/{name}/{number}` with the session and the operation that opened it, ADR-2032 S11).
+  The hub's state, GitHub's time of its end, and for the review facts the merged head and base are taken while the hub keeps them current; every other answer is read at GitHub.
   With the hub's switch `pr_outcomes_book` on, a pull request whose link the hub covers (`covered` in the watch's newest assignment) is never read at GitHub: a merge at GitHub's time the hub named, a close at GitHub's time and the open state only until `served_until`, a reopen as the open state again.
   With nothing current of such a link the round logs `pr_outcome_unread` with the reason `hub_not_current` and asks again next round.
   A covered link whose assignment names no state of it any more (its reader's state is no longer served) is read as before, unless the hub named its merge: the hub books nothing for it then and takes the device's report again.
@@ -3175,15 +3177,15 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   to it (`credentials.acting.opened_for_start`, KONZEPT E-72 point 1B; else `github_not_connected`), the listed skill
   directories
   are read and checked (`agent_runner/skills/manifest.py`) and kept per commit in `<runner home>/skill-sets/`, and
-  the set goes as `harness.skills` to the guest, which installs it root-owned and read-only at
-  `$CLAUDE_CONFIG_DIR/skills/` and renders the `SKILL.md` of every skill into the harness file under
-  `# Organization skills`, before the personal rules, each under `## <name>` in a code fence longer than any backtick
-  run of it (the sandbox denies the `Skill` tool and reads below the home, so this block is what the model reads; at
-  most 56 Ki characters of block per set).
-  A resumed or restored conversation whose known block differs gets the
-  block of its start through session notices: announced, then in pieces of at most 3 000 characters on the following
-  hook answers (Claude Code adds at most 10 000 characters of a hook's context, shared with the other texts of the
-  answer; `sessions.notice_keys`, `take_notice`).
+  the set goes as `harness.skills` to the guest, which installs it for root alone at `/srv/sessions/<id>/skills`, for
+  every agent program, and puts the name and the description of every skill, one line each, into the harness file under
+  `# Organization skills`, before the personal rules (at most 16 Ki characters per set).
+  The session reads the `SKILL.md` and the other files with the tool `read_skill`, which control answers from the
+  installed set (api.sock op `skill.read`); the sandbox still denies the `Skill` tool and reads below the home.
+  A resumed or restored conversation that knows another set is told in its session notice what changed, or the whole
+  list when what it knows is unknown (`sessions.notice_keys`, `harness.skills_notice`).
+  A guest without the change `ADR-433-on-demand` pastes every `SKILL.md` instead; a set over its bounds is
+  `guest_outdated` for it.
   The runner runs the guest's own check before
   it sends a set (`manifest.fits_guest`) and tries a `source_unreachable` load again after 5 s and 20 s, all within 480 s (below the watchdog's 600 s
   for `vm_ready`).
@@ -3212,12 +3214,10 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   by the api.sock op `session.notice` (§5.5) and its facts become known; the meta file is replaced atomically, so a
   restart of the control process neither loses nor repeats it.
   The conversation's history is never replaced.
-  A
-  changed block of the organization's skills (ADR-433 section 4) is announced in that notice and follows as further
-  notices, one piece of at most 3 000 characters on each following decorated hook answer (Claude Code adds at most
-  10 000 characters of a hook's context, which the sender line, the draft pull request notice, the waiting
-  instruction and a ping notice of the same answer share); it becomes known with its last piece, and a new start during the hand-over
-  hands the block of that start over again.
+  When the organization's skills changed (ADR-433 section 4), the same notice names the new and changed ones with their
+  descriptions and the removed ones, in at most 3 000 characters and never more than the facts leave of 5 000 (Claude
+  Code adds at most 10 000 characters of a hook's context, which the sender line, the draft pull request notice, the
+  waiting instruction and a ping notice of the same answer share); the meta file keeps one digest per known skill.
 
 ## 9. Pings (ADR-020)
 
@@ -4845,7 +4845,8 @@ A `conflict` of such a link needs no confirmation and no read at all: it is told
 The device reads GitHub with the task's identity only while the hub's `text_due` holds (its head, base, base tip or GitHub's `updated_at` moved since the mark of the last judgement): the pull request for its title and text, the base tip, the rule on a new tip and the changed files when the text changed;
 that judgement goes back with the hub's `text_mark`, and a failure of that read changes no state.
 Once the identity is picked and its client exists, that read is named to the round's GraphQL query of that client's key alone (`BackgroundPulls`, ADR-809 §3; `pullbatch.want`), and a link whose identity is ruled out names nothing.
-The pull request is taken from that query only when the query holds it, GitHub had settled its merge state, the answer holds the title, the text and the changed file count, and its author is a user or a bot (`pullbatch.pull` with `text`), else read with REST as before; the base tip comes from the query where it names the base branch.
+The pull request is taken from that query only when the query holds it, the answer holds the title, the text and the changed file count, and its author is a user or a bot (`pullbatch.pull` with `text`), else read with REST as before; the base tip comes from the query where it names the base branch.
+While GitHub computes the merge state the query's count of changed files is unknown: a text judged before needs none, and a new one reads it from the query asked again, then with one REST read (`pulls.read_counted`, ADR-2032 S11).
 A covered link whose item carries no `pull` is `checking` and read nowhere (ADR-1316 section 5, no device fallback), also one whose named pull request the hub's records do not tie to the link's task (the hub names `untied` past the bound; an `unbound` of an older hub is ignored).
 A link the reader does not cover (another organization, a repository it does not read, an older hub without `core_repos`) is read as above.
 A conflict the hub reports as told (`told_key`) is not told again.
@@ -5330,7 +5331,7 @@ Pipeline for every `request_operation`:
     a commit only writes git objects (`contents: write`), also one that changes `.github/workflows/`: `workflows: write` is asked by the push that moves the branch (ADR-681 §2)
   - The parent's tree is the one the entries of that listing make: asked with a commit, GitHub's trees API lists its root tree and names the commit in the answer's `sha` (ADR-2032).
 - Type: `github.push`
-  - Steps: check fast-forward (`GET /repos/{r}/compare/{head}...{sha}` status `ahead`/`identical`) → `PATCH /repos/{r}/git/refs/heads/{branch}` `force:false` or `POST /git/refs` if missing; the push of a merge commit marks its preparation `pushed` (KOR-48);
+  - Steps: check fast-forward (`GET /repos/{r}/compare/{head}...{sha}` status `ahead`/`identical`; no request when the daemon made the commits since `head` itself, ADR-370 addendum of 2026-12-26) → `PATCH /repos/{r}/git/refs/heads/{branch}` `force:false` or `POST /git/refs` if missing; the push of a merge commit marks its preparation `pushed` (KOR-48);
     with a company account's GitHub App the pre-check compares the branch's head (or the default branch) with the commit and asks for `workflows: write` only when the push brings a change below `.github/workflows/` or the commit holds a file there that differs from the default branch's (`push.workflows_between`, ADR-681 §2)
 - Type: `github.merge_base` (KOR-48, ADR-084 §4)
   - Steps: pre-check: `GET /repos/{r}/pulls/{n}` (open, head in the same repository or on the task's own branch of its identity's fork, whose writes go to that fork) → base tip `GET /git/ref/heads/{base}` → merge base `GET /compare/{tip}...{head}` (`up_to_date` when equal) → workspace protection (one export, compared with the head's tree and the stored digest;
@@ -5339,7 +5340,8 @@ Pipeline for every `request_operation`:
     - A head in the repository itself with an identity that may only read it: the pre-check runs once more with the identity that writes the repository (`identity.WriterNeeded`, ADR-078 addendum of 2026-12-24), else `repo_read_only`; the merge commit and its push act with the identity of the preparation (`merge_prep.acted`).
     - The merge commit of such a head and its push never go to a fork (`commit._merge_here`, `push._merge_here`): when the preparation's identity does not act, their pre-checks ask for the writing identity the same way, before `fork.route`.
     - The contents come from the pre-check's export first, when there is one (`merge_base.fill`).
-    - The tarballs are read only while more than 20 contents are missing (`BLOB_READS_CHEAP`), and the rest is read one blob at a time.
+    - Then one Git fetch brings the missing blobs without a counted request (`objects.fetch`, ADR-370 addendum of 2026-12-26).
+    - The tarballs are read only while more than 20 contents are missing after it (`BLOB_READS_CHEAP`), and the rest is read one blob at a time.
 - Type: name rule (ADR-657; `github.vendor_names`)
   - Steps: pre-check of every type that sends a text (`text_gate.TEXT_FIELDS`: `github.comment`, `github.create_pull_request`, `github.update_pull_request`, `github.create_issue` and `github.update_issue` through `text_gate.issue_checked`, `github.commit`), after the identity resolution, before the repository check and before anything is written:
     a title, text, label or message that names a vendor or model of AI, carries a generated-with footer or a co-author trailer of AI is `params_invalid` with the pointer of the parameter and the message `vendor_names=<codes>: <field> line <n> column <m>: …` and the fix, registered as a local rejection.
@@ -5677,7 +5679,8 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - **Execution** (`loki.executors`): `POST /v1/device/loki/query` `{operation_id, session_id, attempt, params}`; the
   hub's `{outcome: "ok", result}` is the result, its `{outcome: "failed", code, message, retryable}` the failure; at
   `{outcome: "pending"}` (the runner announces `loki.pending`, ADR-1191) the query runs at the hub and the executor asks
-  again with the same body every 0.25 s, also after an ask the hub did not answer, at most 40 s (`timeout`, retryable); an
+  again with the same body every 0.25 s, also after an ask the hub did not answer; all of it ends after 40 s, also inside an ask under way
+  (`timeout`, retryable; `hub_unreachable`, retryable, when the hub answered no further ask); an
   answer outside the contract is `upstream_error`; a hub that cannot be reached or answers `429`/`5xx` is
   `hub_unreachable`, retryable; any other refusal of the hub (`404` for an operation it does not know of this
   device's session, `400`, `403`) is `upstream_error` naming the hub's code, not retried.

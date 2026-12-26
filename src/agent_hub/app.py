@@ -56,6 +56,7 @@ from agent_hub.http.pipeline import HubPipeline
 from agent_hub.http.readlog import READ_WINDOW_SECONDS, ReadLog
 from agent_hub.http.routing import HubRouter, route_spec, served_routes
 from agent_hub.jobs import Job, JobRunner, check_jobs
+from agent_hub.loki import pending as log_answers
 from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import jobs as merging_jobs
 from agent_hub.merging import policy as merging_policy
@@ -207,8 +208,8 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
         # from memory: the executor claims no other organization's request (`merging.policy.hand_over_orgs`)
         writable=merging_jobs.writable_of(context, config),
     )
-    # the Ready-only writer of the installation's organization, while the hub acts outside the core repositories
-    # (switch `pull_records_outside_hub`); off, no writer is registered, as before
+    # the writer of the installation's organization: the full one of the orchestration while the switch `hub_pr_live` is
+    # on, else the Ready-only one while the hub marks a pull request ready itself; without the one App none
     ready_writer.register(config, wanted=ready_writer.wanted)
     return run_jobs and merge_engine.install(context)
 
@@ -327,6 +328,7 @@ def create_app(
         finally:
             await _shutdown_begun(context, stream)
             dfx_socket_key.stop()  # a pending key delivery ends now, not at its deadline (ADR-1759 section 5)
+            await log_answers.stop()  # the accepted log queries record their outcome while the pool is open
             await runner.stop()
             _merging_stopped(installed=installed)
             await read_log.stop()

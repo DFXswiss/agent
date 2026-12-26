@@ -254,6 +254,9 @@ The read of the commit before it (R-084, R-095 and the first request of R-103) i
 Amended on 2026-12-23 (#2187): S1c asks GitHub to redeliver the missing deliveries of the App's webhooks behind the switch `github_delivery_redelivery`, bounded per App's JWT, the identity GitHub counts them against: 4 a pass and 240 in the estimated rolling hour, which lets a real 60 minutes hold up to 360 at a run every 30 seconds and always fewer than 480, below GitHub's 500 an hour.
 S1c lists and redelivers no organization webhook, since that needs the exception from E-62 and KM-36 that is not granted.
 So the plan's bound of 90 seconds from the listing to the stored redelivery holds for the first 4 of a pass, and a larger burst takes longer ([github-request-inventory.md](../github-request-inventory.md), section 8, S1).
+Amended on 2026-12-26 (#2887): a missing reading of the App's remaining budget no longer slows the ledger to one page and one redelivery a pass, which left missing deliveries of a busy webhook open for hours.
+While GitHub's answers name no budget, the ledger's own bound stands in for the floor: at most 2 040 requests of its own in any 60 minutes per App, the most its design sends, counted in the hub process.
+A missing reading is therefore no reason of an unhealthy webhook any more; a reached bound shows as `throttled` ([github-request-inventory.md](../github-request-inventory.md), section 8, S1).
 
 Amended on 2026-12-24 (#2403): the packages follow [pull-request-records.md](../pull-request-records.md) and are planned for the switch `records_decide` on; while it is off, everything works as today.
 No package adds a mirror, a comparison, a cache or batching for A38 review comments, local CI reports, visual reviews, closing comments or notices; other pull requests (#2345, #2347) convert those places, and no package changes their files.
@@ -293,6 +296,12 @@ Of S10 the moves of B-060 to B-065 and B-067 to B-070 are dropped, and B-056 and
 Amended (#2326), a hardening of step 1 (#2442): a covered link whose title and text the hub asks for is named to the round's `BackgroundPulls` query only once its identity is picked, for that identity's key alone, and a link whose identity is ruled out names nothing.
 The query's answer is taken for that judgement only when GitHub had settled the merge state, the answer holds the title, the text and the changed file count, and the author is a user or a bot; every other answer is read with REST as before (note 16 of [runner-background.md](../github-request-inventory/runner-background.md)).
 It replaces no read by the mirror, so section 3.7 does not apply to it.
+
+Amended on 2026-12-26 (#3032), a slice of S11, step 4 of the order above, without a switch and without the mirror's tables S11 still waits for:
+
+- The outcome round asks the hub for a pull request of a core repository its conflict watch holds no state of, and takes open, merged or closed, GitHub's time, the merged head and the base from the reader's row (B-032, B-033).
+- The hub answers under the rules of the facts of a write (`agent_hub.pulls.device_pull`): a reader that is `ok`, a row at most 120 seconds old and no unread write of the task; every other answer is today's read at GitHub (section 3.5).
+- The conflict watch no longer reads a due title and text with REST because GitHub had not settled the merge state or because the link named itself after the round's first query (B-003, notes 17 and 18 of [runner-background.md](../github-request-inventory/runner-background.md)).
 
 ## 10. Open decisions of the owner
 

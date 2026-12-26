@@ -480,6 +480,23 @@ def test_the_reader_keeps_a_build_once_per_change_within_its_hours_budget(ops: O
     assert builds(ops) == [(HEAD, BASE, "pull_invalid", True)]  # the failure beside the last build
 
 
+def test_the_reader_shares_the_answers_a_sha_fixes_with_the_builds_of_the_core_list(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-370 addendum of 2026-12-26: a rebuild outside the core list asks no comparison of two SHAs again."""
+    caches: list[Any] = []
+
+    async def build_of(read: Any, _repo: str, _number: int, **_named: Any) -> hubfacts.Built:
+        caches.append(read.settled_cache)
+        raise hubfacts.Unbuilt("pull_invalid")
+
+    monkeypatch.setattr(hubfacts, "build", build_of)
+    kept(ops)
+    read(ops, READ)
+    assert build(ops) == 1
+    assert [cache is hubfacts.SETTLED for cache in caches] == [True]
+
+
 @pytest.mark.parametrize(
     "seen",
     [

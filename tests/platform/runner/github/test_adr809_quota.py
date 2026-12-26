@@ -691,10 +691,11 @@ def test_the_text_the_query_gives_is_the_text_rest_gives(start_github: Any) -> N
     run(main)
 
 
-def test_a_text_read_takes_no_answer_github_had_not_settled(start_github: Any) -> None:
-    """GraphQL answers a new head's `changedFiles` as 0 while its merge state is `UNKNOWN` (ADR-1417 addendum): such an
-    answer of the round's query is not taken for the text (`pullbatch.pull` with `text`), which reads REST as before and
-    gets its real count; a read that is not for the text takes the query's answer as before."""
+def test_a_text_read_of_an_unsettled_pull_request_names_no_count(start_github: Any) -> None:
+    """GraphQL answers a new head's `changedFiles` as 0 while its merge state is `UNKNOWN` (ADR-1417 addendum): a
+    reader of the text gets the entry with the count named as unknown (None) and no request, a read that is not for the
+    text takes the query's answer as before, and the read that needs the count (`pulls.read_counted`) asks the query
+    again and takes GitHub's real count from it, or from REST when the query fails or names none."""
     github = start_github(world=app_world(tasks=1))
     settings = settings_of(github)
 
@@ -708,9 +709,19 @@ def test_a_text_read_takes_no_answer_github_had_not_settled(start_github: Any) -
                 github.double.journal.clear()
                 for_text = await pulls.read_pull(client, REPO, 2, settled=False, text=True)
                 other = await pulls.read_pull(client, REPO, 2, settled=False)
-        assert for_text["changed_files"] == 1  # task-0 changes t0.md
-        assert other["changed_files"] == 0
-        assert github.paths() == [f"GET /repos/{REPO}/pulls/2"]
+                assert github.paths() == []
+                assert for_text["changed_files"] is None
+                assert other["changed_files"] == 0
+                counted = await pulls.read_counted(client, REPO, 2)
+                assert counted["changed_files"] == 1  # task-0 changes t0.md
+                assert github.paths() == ["POST /graphql"]
+                facts.settled[2] = False  # still unknown after the round asked again: one REST read
+                by_rest = await pulls.read_counted(client, REPO, 2)
+                assert by_rest["changed_files"] == 1
+                assert github.paths() == ["POST /graphql", f"GET /repos/{REPO}/pulls/2"]
+            async with settings.client(SECOND_TOKEN, "account:101") as client:  # no entry for its key: REST
+                round_.wanted.clear()
+                assert (await pulls.read_counted(client, REPO, 2))["changed_files"] == 1
 
     run(main)
 
@@ -799,9 +810,9 @@ def test_a_number_named_for_a_key_is_asked_only_by_the_query_of_that_key(
     start_github: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 2 of #2326: a reader whose identity is picked names its pull request for its client's key alone
-    (`pullbatch.want`): the query of each key asks for its own numbers and no other, a number named after that key's
-    query was sent is read with REST, and a reader whose identity is ruled out names nothing, so no query asks for
-    it."""
+    (`pullbatch.want`): the query of each key asks for its own numbers and no other, the numbers named after that key's
+    query was sent are asked together by one more query of that key (ADR-2032 S11), and a reader whose identity is ruled
+    out names nothing, so no query asks for it."""
     github = start_github(world=app_world(tasks=4))
     settings = settings_of(github)
     asked: list[Mapping[str, object]] = []
@@ -826,12 +837,19 @@ def test_a_number_named_for_a_key_is_asked_only_by_the_query_of_that_key(
                 round_.want_for(first.cache_key, "not a repository", 5)
                 assert (await pulls.read_pull(first, REPO, 2, settled=False))["number"] == 2
                 assert (await pulls.read_pull(other, REPO, 3, settled=False))["number"] == 3
-                pullbatch.want(first, REPO, 4)  # after the query of its key: REST
-                assert (await pulls.read_pull(first, REPO, 4, settled=False))["number"] == 4
+                pullbatch.want(first, REPO, 4)  # after the query of its key: one more query, never REST
+                pullbatch.want(first, REPO, 5)
+                late = await asyncio.gather(*(pulls.read_pull(first, REPO, n, settled=False) for n in (4, 5)))
+                assert [found["number"] for found in late] == [4, 5]
+                assert (await pulls.read_pull(first, REPO, 3, settled=False))["number"] == 3  # another key's: REST
             assert round_.wanted == {}
-            assert round_.keyed == {(first.cache_key, REPO): {2, 4}, (other.cache_key, REPO): {3}}
-        assert [[variables[f"n{index}"] for index in range(len(variables) - 2)] for variables in asked] == [[2], [3]]
-        assert github.paths() == ["POST /graphql", "POST /graphql", f"GET /repos/{REPO}/pulls/4"]
+            assert round_.keyed == {(first.cache_key, REPO): {2, 4, 5}, (other.cache_key, REPO): {3}}
+        assert [[variables[f"n{index}"] for index in range(len(variables) - 2)] for variables in asked] == [
+            [2],
+            [3],
+            [4, 5],
+        ]
+        assert github.paths() == [*["POST /graphql"] * 3, f"GET /repos/{REPO}/pulls/3"]
 
     run(main)
 

@@ -210,6 +210,7 @@ def test_the_facts_of_a_write_come_from_the_hub_without_the_merge_state(ops: Ops
         "number": 7,
         "title": "01a29973 - Fewer GitHub requests",
         "state": "open",
+        "ended_at": None,
         "draft": True,
         "labels": ["bug", "ci"],
         "author": "someone",
@@ -240,6 +241,40 @@ def test_the_facts_of_a_write_come_from_the_hub_without_the_merge_state(ops: Ops
     # a malformed operation is refused with its pointer
     refused = (400, {"error": "request_invalid", "detail": {"pointers": ["/operation"]}})
     assert error(client.get(path(session) + "&operation=x", extensions=NOT_CONTRACT)) == refused
+
+
+def test_the_facts_name_when_a_pull_request_ended(ops: Ops, core_org: CoreOrg) -> None:
+    """ADR-2032 S11: GitHub's time of the merge of a merged pull request and of the close of a closed one, asked with
+    the operation that opened it; null while it is open or when the hub keeps none, and the same freshness rules."""
+    client = ops.fleet.client(ops.device)
+    task, session = ops.session()
+    repo_id = repo(ops, REPO.lower())
+    core_org(ops.scene.org)
+    kept(ops, repo_id)
+    asking = operation(ops, task, session, "github.create_pull_request", state="succeeded", finished=0)
+    merged, closed = ops.hub.clock() - timedelta(minutes=3), ops.hub.clock() - timedelta(minutes=2)
+
+    def ended(state: str, merged_at: Any, closed_at: Any) -> Any:
+        ops.desk.execute(
+            "UPDATE hub.core_pull SET state = %s, merged_at = %s, closed_at = %s, mergeable = NULL,"
+            " mergeable_head_sha = NULL, mergeable_base_sha = NULL, mergeable_current = false WHERE repo_id = %s",
+            state,
+            merged_at,
+            closed_at,
+            repo_id,
+        )
+        status, body = error(client.get(path(session) + f"&operation={asking}"))
+        assert (status, body["kept"], body["facts"]["state"]) == (200, True, state)
+        return body["facts"]["ended_at"]
+
+    assert ended("merged", merged, closed) == format_time(merged)
+    assert ended("closed", None, closed) == format_time(closed)
+    assert ended("merged", None, None) is None
+    assert ended("open", None, None) is None
+    old = ops.hub.clock() - timedelta(seconds=device_pull.FRESH_S + 1)
+    ops.desk.execute("UPDATE hub.core_pull SET read_at = %s WHERE repo_id = %s", old, repo_id)
+    ops.desk.execute("UPDATE hub.core_repo SET reconciled_at = %s WHERE id = %s", old, repo_id)
+    assert error(client.get(path(session) + f"&operation={asking}")) == (200, {"kept": False, "reason": "stale"})
 
 
 def test_another_write_of_the_task_and_a_comment_send_the_facts_to_github(ops: Ops, core_org: CoreOrg) -> None:

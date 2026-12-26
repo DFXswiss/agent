@@ -29,7 +29,12 @@ export interface FilterDef {
   /** The key of the filter in `values` and in the address. */
   readonly key: string;
   readonly label: string;
+  /** What the empty value says where it is no "All", for example the option the hub takes without a choice. */
+  readonly emptyLabel?: string;
   readonly options: readonly FilterOption[];
+  /** The value `onChange` gets for "All" (default ''): for an address in which a missing key does not mean all, or that
+   *  is linked with one in which it does not. */
+  readonly all?: string;
 }
 
 /** An active filter of the calling page as a chip: its name, its value in words and what removes it. */
@@ -67,6 +72,8 @@ export interface FilterBarProps {
   /** The open state of "More filters" where the caller keeps it (in the address, so a link opens the filters);
    *  without it the bar keeps it itself. */
   readonly more?: { readonly open: boolean; readonly onChange: (open: boolean) => void };
+  /** The (i) of the filters (`calm/Info.tsx`), after the last control: what a sentence about them would explain. */
+  readonly info?: ReactNode;
   /** Prefix of the test ids: `<testId>.search`, `.select`, `.more`, `.sheet`, `.chip`, `.reset`. */
   readonly testId?: string;
 }
@@ -113,11 +120,11 @@ function FilterSelect(props: {
         id={id}
         className={FIELD}
         value={value}
-        onChange={(event) => onChange(filter.key, event.target.value)}
+        onChange={(event) => onChange(filter.key, event.target.value === '' ? (filter.all ?? '') : event.target.value)}
         data-testid={`${testId}.select`}
         data-key={filter.key}
       >
-        <option value="">{t('calm.filter.all')}</option>
+        <option value="">{filter.emptyLabel ?? t('calm.filter.all')}</option>
         {filter.options.map((option) => (
           <option key={option.value} value={option.value}>
             {option.label}
@@ -129,7 +136,7 @@ function FilterSelect(props: {
 }
 
 export function FilterBar(props: FilterBarProps) {
-  const { search, filters, values, onChange, onReset, custom, more, testId = 'calm.filter' } = props;
+  const { search, filters, values, onChange, onReset, custom, more, info, testId = 'calm.filter' } = props;
   const { t } = useI18n();
   const [own, setOwn] = useState(false);
   const open = more?.open ?? own;
@@ -148,7 +155,7 @@ export function FilterBar(props: FilterBarProps) {
         label: filter.label,
         // a value of an old link that is no choice any more is shown as it is, so it can be removed
         value: filter.options.find((option) => option.value === chosen)?.label ?? chosen,
-        onRemove: () => onChange(filter.key, ''),
+        onRemove: () => onChange(filter.key, filter.all ?? ''),
       };
     }),
     ...(custom?.chips ?? []),
@@ -195,6 +202,7 @@ export function FilterBar(props: FilterBarProps) {
             {hiddenActive > 0 ? t('calm.filter.more.active', { count: hiddenActive }) : t('calm.filter.more')}
           </button>
         )}
+        {info !== undefined && <span className="flex h-11 shrink-0 items-center">{info}</span>}
       </div>
       {(chips.length > 0 || value(SEARCH_KEY) !== '' || custom?.active === true) && (
         <div

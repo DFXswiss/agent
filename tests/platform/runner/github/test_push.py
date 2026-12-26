@@ -73,9 +73,9 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
         assert forward.state == "succeeded", forward.answer
         assert r.journal()[start:] == [
             f"GET /repos/{REPO}/git/ref/heads/work",
-            f"GET /repos/{REPO}/compare/{first}...{second}",
             f"PATCH /repos/{REPO}/git/refs/heads/work",
-            # no `GET .../commits/{second}`: the compare listed the new commit with its verification
+            # no compare and no read of the commit: GitHub named its parent and its verification when the daemon
+            # made it (`push._made`, ADR-370 addendum of 2026-12-26)
         ]
         assert forward.result is not None
         assert forward.result["commits"] == [{"sha": second, "verification": valid}]
@@ -91,10 +91,9 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
             {"sha": fourth, "verification": valid},
             {"sha": third, "verification": valid},
         ]
-        # two brought commits, one compare and no read of a commit: before, each commit was read once more
+        # two brought commits of this daemon: no compare and no read of a commit
         assert [line for line in r.journal()[start:] if line.startswith("GET")] == [
             f"GET /repos/{REPO}/git/ref/heads/work",
-            f"GET /repos/{REPO}/compare/{second}...{fourth}",
         ]
         second = fourth
         start = len(r.journal())

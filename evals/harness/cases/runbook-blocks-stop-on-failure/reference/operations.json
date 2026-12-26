@@ -1,0 +1,68 @@
+[
+  {
+    "type": "github.checkout",
+    "params": {
+      "repo": "example-org/device-runbooks",
+      "ref": "develop"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.create_branch",
+    "params": {
+      "repo": "example-org/device-runbooks",
+      "branch": "install-blocks-stop",
+      "from": "develop"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/device-runbooks",
+      "branch": "install-blocks-stop",
+      "message": "Start: The install blocks of the runbook stop on a failed check.",
+      "allow_empty": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/device-runbooks",
+      "branch": "install-blocks-stop",
+      "commit_sha": "1111111111111111111111111111111111111111"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.create_pull_request",
+    "params": {
+      "repo": "example-org/device-runbooks",
+      "head": "install-blocks-stop",
+      "base": "develop",
+      "title": "The install blocks of the runbook stop on a failed check",
+      "body": "Both install blocks of the runbook install only after every check passed.\n\n<details>\nThe blocks read what the tools print, because their exit codes do not carry the signer and the source.\n</details>",
+      "draft": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/device-runbooks",
+      "branch": "install-blocks-stop",
+      "message": "The install blocks of the runbook stop on a failed check."
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/device-runbooks",
+      "branch": "install-blocks-stop",
+      "commit_sha": "2222222222222222222222222222222222222222"
+    },
+    "status": "succeeded"
+  }
+]

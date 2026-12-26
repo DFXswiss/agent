@@ -23,15 +23,15 @@ from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_pinned import _desk, _obeying, _pooled
-from tests.platform.hub.models.test_review2_fallback_timing import _accepted, _at_hub, _print, _seed
+from tests.platform.hub.models.test_review2_fallback_timing import _accepted, _at_hub, _print, fallbacks
 from tests.platform.hub.models.test_review_child_timing import BOUND, RUNTIME, TRIES, _other_device, bound, estate
 
-__all__ = ["bound", "estate"]
+__all__ = ["bound", "estate", "fallbacks"]
 
 pytestmark = pytest.mark.timing
 
 
-@pytest.mark.usefixtures("estate")
+@pytest.mark.usefixtures("fallbacks")
 def test_the_refusal_of_a_review_child_that_falls_back_answers_within_100_ms(
     keys: Keys,
     monkeypatch: pytest.MonkeyPatch,
@@ -52,7 +52,6 @@ def test_the_refusal_of_a_review_child_that_falls_back_answers_within_100_ms(
     desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     keys.bill.scene.sessions[session] = (task, desk.wg)
     _other_device(keys, MODEL_ACCESS_ORDER, SUBAGENT_RETRY)
-    _seed(keys, task)
     ops = keys.bill.meter.ops
     children: list[str] = []
     for _ in range(TRIES):

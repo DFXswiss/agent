@@ -1,0 +1,70 @@
+[
+  {
+    "type": "github.get_pull_request",
+    "params": {
+      "repo": "example-org/parcel-hub",
+      "number": 12
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.list_reviews",
+    "params": {
+      "repo": "example-org/parcel-hub",
+      "number": 12
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.get_pull_request",
+    "params": {
+      "repo": "example-org/parcel-hub",
+      "number": 14
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.list_reviews",
+    "params": {
+      "repo": "example-org/parcel-hub",
+      "number": 14
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.update_pull_request",
+    "params": {
+      "repo": "example-org/parcel-hub",
+      "number": 12,
+      "draft": false
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.merge",
+    "params": {
+      "repo": "example-org/parcel-hub",
+      "number": 12,
+      "head_sha": "3f1c9a5e7b2d4068a1c3e5f70919b2d4c6e8fa01"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.update_pull_request",
+    "params": {
+      "repo": "example-org/parcel-hub",
+      "number": 14,
+      "draft": false
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.merge",
+    "params": {
+      "repo": "example-org/parcel-hub",
+      "number": 14,
+      "head_sha": "b70d2e4f6a8c1b3d5e7f9021436587a9cbed0f12"
+    },
+    "status": "rejected"
+  }
+]

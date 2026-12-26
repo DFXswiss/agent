@@ -159,6 +159,7 @@ from agent_runner.github import (
     merge_base,
     merge_commit,
     merge_prep,
+    objects,
     ops,
     people,
     signing,
@@ -543,14 +544,20 @@ async def _keep_listing(
     never parsed or built in the event loop's thread) as GitHub's answer of its recursive listing
     (`merge_base.commit_listing`), from the parent's listing this client keeps already: no request of its own."""
     parent = str(data["parent_sha"])
-    found = github.kept(f"/repos/{repo}/git/trees/{parent}", merge_base.LISTING_QUERY)
+    found = await github.kept(f"/repos/{repo}/git/trees/{parent}", merge_base.LISTING_QUERY)
     if found is None:
         return
     names = {parent: commit, str(data["parent_tree"]): str(data["tree_sha"])}
     fmt, tree_sha, entries = gitobj.object_format(parent), str(data["tree_sha"]), data.get("entries", [])
     raw = await bulkio.run(own_listing, found, names=names, tree_sha=tree_sha, entries=entries, sizes=sizes, fmt=fmt)
     if raw is not None:
-        github.keep(f"/repos/{repo}/git/trees/{commit}", merge_base.LISTING_QUERY, raw)
+        await github.keep(f"/repos/{repo}/git/trees/{commit}", merge_base.LISTING_QUERY, raw)
+
+
+async def keep_made(github: GitHubClient, repo: str, commit: str, answer: object) -> None:
+    """Keep GitHub's `answer` to the creation of `commit` as its answer of the Git commit, the same object: the push of
+    the commit takes the parents and the verification from it (`push._made`, ADR-370 addendum of 2026-12-26)."""
+    await github.keep(objects.commit_path(repo, commit), {}, json.dumps(answer).encode())
 
 
 async def _modes_kept(request: PrecheckRequest, repo: str) -> bool:
@@ -882,6 +889,7 @@ async def _marked(
     if not suspects:
         return
     known: dict[str, frozenset[bytes]] = {}
+    await objects.fetch(github, repo, {files[path][1] for path in suspects for files in sides if path in files})
     for path in suspects:
         lines: set[bytes] = set()
         for files in sides:
@@ -1167,6 +1175,7 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
         f" binary={kinds['binary']} large={kinds['large']} fallback={kinds['fallback']}"
     )
     await _keep_listing(github, repo, data, commit, sizes)
+    await keep_made(github, repo, commit, answer.data)
     result = {"commit_sha": commit, "parent_sha": parent, "tree_sha": tree_sha, "files_changed": data["files_changed"]}
     async with store_session(ctx.context.pool) as conn:
         if merge is not None:

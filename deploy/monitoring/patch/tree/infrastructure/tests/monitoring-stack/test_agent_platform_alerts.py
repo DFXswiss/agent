@@ -65,6 +65,7 @@ UIDS = [
     "agent-runner-task-wipe-failed",
     "agent-runner-hub-unreachable",
     "agent-hub-device-start-failing",
+    "agent-hub-device-prompts-late",
     "agent-hub-restarts-unclean",
     "agent-hub-github-budget-low",
     "agent-hub-github-quota-wait",
