@@ -33,6 +33,7 @@
 - `src/agent_runner/retention/tasks.py` | MI-19
 - `src/agent_runner/orchestrator/__init__.py` | none - docstring only
 - `src/agent_runner/orchestrator/env.py` | none - collaborators (`RELAY_TIMEOUT_S` is a transport timeout)
+- `src/agent_runner/orchestrator/gate.py` | none - applies the hub's `orchestrator_gate` with its own measurement of the serving VM
 - `src/agent_runner/orchestrator/hints.py` | none - wakes reconcile only
 - `src/agent_runner/orchestrator/moves.py` | MI-22, MI-45
 - `src/agent_runner/orchestrator/journal.py` | MI-23

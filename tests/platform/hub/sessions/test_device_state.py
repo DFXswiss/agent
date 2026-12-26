@@ -398,6 +398,9 @@ def test_the_main_session_of_a_hosted_orchestrator_says_a_suspend_keeps_it(world
     found = {item["session_id"]: item for item in state(fleet, desk.scene.device)["sessions"]}
     assert found[main]["orchestrator_kept"] is True
     assert "orchestrator_kept" not in found[other_main]
+    # no orchestrator is paired yet, so no prompt waits for its claim (`hosted.prompt_gate`; `agents/test_vm_claim.py`)
+    assert "orchestrator_gate" not in found[main]
+    assert "orchestrator_gate" not in found[other_main]
     # the hub's order to rest at the unit's lifetime (task 01a29fc0): every main session with a lifetime, not the
     # orchestrator's, which has none
     assert "rest_at_limit" not in found[main]

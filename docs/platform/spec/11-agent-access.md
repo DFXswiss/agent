@@ -1650,7 +1650,7 @@ The page shows the orchestrator's state as the hub computes it (ADR-320 §1a:
    `claim_missing` (the agent is active and the session's device measured its claim missing in the session's VM after
    a move to another VM; the hub orders the restore, ADR-320 §4) the page **starts no pairing**: it follows the status
    until it is `running`, `connecting` without that reason (the hub revoked the agent - its claim was lost, or the
-   restore passed the hub's bound - and step 4 runs as usual), another phase, or a start's time passed (shown as held,
+   restore passed the hub's bound, reason `claim_lost` - and step 4 runs as usual), another phase, or a start's time passed (shown as held,
    followed live).
 4. Unless the session's agent is active, the steps of §11 run without the dialog: request, keys, the browser's checks
    (private organization, `fp`, `device_sig` under the device key of the verified platform log), the confirmation and

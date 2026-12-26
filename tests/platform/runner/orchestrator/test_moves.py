@@ -58,6 +58,14 @@ async def _row(k: Kit, sid: str) -> store.Pairing:
     return found
 
 
+async def _serves(k: Kit, sid: str, vm: str) -> bool:
+    """Whether the prompts of the session on `vm` pass because its orchestrator is confirmed there (`gate`)."""
+    async with k.env.sessions.transaction() as conn:
+        found = await store.serving(conn, sid)
+    assert found is not None
+    return found.serves(vm)
+
+
 async def _exec(k: Kit, sql: str, *params: object) -> None:
     async with k.env.sessions.transaction() as conn:
         await conn.execute(sql, params or None)
@@ -388,6 +396,8 @@ def test_the_next_main_session_takes_over_the_parked_orchestrator_of_its_task(st
         assert k.outbox.of(moves.ITEM)[-1]["session_id"] == new
         assert await _forgotten(k) == [new]  # the ended session's row went over to the new one
         assert (await _row(k, new)).state == "handed_over"
+        assert await _serves(k, new, OTHER_VM)
+        assert not await _serves(k, new, VM)
         saved = await moves.saved_state(k.env, new)
         assert saved is not None
         assert saved["vm_id"] == OTHER_VM
@@ -572,10 +582,14 @@ async def _keeps(_context: Any, _row: Any) -> bool:
 async def _to_the_new_vm(k: Kit, sid: str, pairing: str) -> None:
     """The session runs on the new VM: measured missing, the hub orders the restore, the new guest takes the state."""
     await _move(k, sid, OTHER_VM)
+    assert not await _serves(k, sid, OTHER_VM)  # the claim still stored is the former VM's
     await _reconcile(k, {"orchestrators": []})
     assert _claims(k)[-1] == ("missing", True, None)
+    assert not await _serves(k, sid, OTHER_VM)
     assert k.guest.of("import") == []
     await _reconcile(k, _restore_order(sid, pairing))
+    assert await _serves(k, sid, OTHER_VM)
+    assert not await _serves(k, sid, VM)
     assert k.guest.of("import") == [(sid, {"pairing_id": pairing, **EXPORTED})]
     assert _claims(k)[-1] == ("claimed", True, "restored")
     assert k.guest.claimed_on == {VM, OTHER_VM}

@@ -6,10 +6,13 @@ for a running main session, never over another running orchestrator, never with 
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import errno
+import hashlib
 import os
 import stat
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -17,13 +20,15 @@ import pytest
 
 from agent_guest import orchestrator
 from agent_guest.control import ControlContext
+from agent_guest.journal import JournalError
 from agent_guest.orchestrator import LinuxTool, Orchestrator, OrchestratorError, Record, ToolFailed
 from agent_guest.state import Session
-from tests.platform.guest.conftest import SESSION_ID
+from tests.platform.guest.conftest import SESSION_ID, SESSION_TOKEN
 from tests.platform.guest.orchestrator.conftest import (
     HANDOVER,
     KEYS_INPUT,
     OTHER_ID,
+    OTHER_TOKEN,
     PAIRING_ID,
     FakeTool,
     Reloads,
@@ -289,8 +294,8 @@ def test_a_woken_main_session_waiting_resumed_can_be_paired_and_claimed(
 def test_a_session_waiting_in_its_terminal_without_a_resume_takes_nothing(
     orch: Orchestrator, context: ControlContext, tool: FakeTool, session: Session
 ) -> None:
-    """A true start waiting for its first prompt (or a resume with a prompt of its own) is no running session: no
-    import, no Telegram text; the start states and a subagent stay refused as before."""
+    """A start or a resume with a prompt of its own is no running session: no import, no Telegram text; the start
+    states and a subagent stay refused as before."""
     for starting in ("prompt_delivering", "agent_starting", "sandbox_ready"):
         set_state(context, starting)
         with pytest.raises(OrchestratorError) as error:
@@ -298,6 +303,139 @@ def test_a_session_waiting_in_its_terminal_without_a_resume_takes_nothing(
         assert code(error) == "state_conflict", starting
     assert orch.record() is None
     assert tool.files == {"state.json": "e30"}
+
+
+def test_a_moved_session_waiting_for_its_first_prompt_takes_the_import_but_no_pairing(
+    orch: Orchestrator,
+    context: ControlContext,
+    tool: FakeTool,
+    *,
+    reloads: Reloads,
+    depths: dict[str, int | None],
+    fresh: set[str],
+    session: Session,
+) -> None:
+    """After a move without a checkpoint the new conversation waits for the first prompt, which the runner holds until
+    the import: the import is taken, and from then on the session counts as running (MCP server, Telegram, a restart of
+    the control process). Keys are drawn only for a session that ran, and a subagent takes nothing."""
+    set_state(context, "prompt_delivering")
+    fresh.add(SESSION_ID)
+    with pytest.raises(OrchestratorError) as error:
+        orch.keys(SESSION_ID, KEYS_INPUT)
+    assert code(error) == "state_conflict"
+    depths[SESSION_ID] = 1
+    with pytest.raises(OrchestratorError) as error:
+        orch.import_state(SESSION_ID, STATE)
+    assert code(error) == "state_conflict"
+    depths[SESSION_ID] = 0
+    orch.import_state(SESSION_ID, STATE)
+    record = orch.record()
+    assert record == Record(SESSION_ID, "claimed", {"pairing_id": PAIRING_ID})
+    assert tool.serving
+    assert reloads.calls == [SESSION_ID]
+    assert orch.mcp_socket(SESSION_ID) == str(context.config.orch_mcp_socket)
+    orch.check()
+    assert orch.record() == record
+
+
+def listed_with(context: ControlContext, token: str = SESSION_TOKEN) -> str:
+    """The hash of ``token``, which is the session's token now."""
+    current = context.state.session(SESSION_ID)
+    assert current is not None
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    context.state.save_session(dataclasses.replace(current, token_sha256=digest))
+    return digest
+
+
+def errors(context: ControlContext) -> list[dict[str, object]]:
+    records, _ = context.journal.read(after=0, limit=1000)
+    return [record["body"] for record in records if record["kind"] == "guest.error"]
+
+
+def test_a_prompt_waits_until_the_reloaded_agent_listed_the_imported_tools(
+    orch: Orchestrator, context: ControlContext, reloads: Reloads, *, fresh: set[str], session: Session
+) -> None:
+    """The import answers before the agent runs again with the second server, so the wait starts with the import and
+    ends only with a listing of the new run: one of the run before the reload (its token) ends nothing."""
+    set_state(context, "prompt_delivering")
+    fresh.add(SESSION_ID)
+    assert not orch.awaits_tools(SESSION_ID)
+    pending: list[Callable[[], None]] = []
+    orch.spawn = pending.append
+    orch.import_state(SESSION_ID, STATE)
+    assert orch.awaits_tools(SESSION_ID)  # before the reload began
+    before = listed_with(context)
+    pending.pop()()
+    assert reloads.calls == [SESSION_ID]
+    after = listed_with(context, OTHER_TOKEN)
+    orch.tools_listed(SESSION_ID, before)
+    orch.tools_listed(OTHER_ID, after)  # an unknown session changes nothing
+    assert orch.awaits_tools(SESSION_ID)
+    orch.tools_listed(SESSION_ID, after)
+    assert not orch.awaits_tools(SESSION_ID)
+    assert errors(context) == []
+
+
+def test_tools_that_are_never_listed_end_the_wait_visibly(
+    orch: Orchestrator,
+    context: ControlContext,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    fresh: set[str],
+    ticks: Ticks,
+    session: Session,
+) -> None:
+    """A prompt waits at most the control process's limit for a listing from the reload on, also when the reload never
+    succeeds; the end is journaled once."""
+    set_state(context, "prompt_delivering")
+    fresh.add(SESSION_ID)
+    orch.import_state(SESSION_ID, STATE)
+    ticks.now += context.config.tools_seconds - 1
+    assert orch.awaits_tools(SESSION_ID)
+    ticks.now += 1
+    assert not orch.awaits_tools(SESSION_ID)
+    assert not orch.awaits_tools(SESSION_ID)
+    assert errors(context) == [{"code": "tools_unavailable"}]
+    # a reload that keeps failing: bound from its first try between turns
+    orch._save(None)
+    monkeypatch.setattr(orchestrator, "RELOAD_MAX_SECONDS", 60.0)
+    orch.reload = lambda _session_id: False
+    orch.import_state(SESSION_ID, STATE)
+    assert not orch.awaits_tools(SESSION_ID)
+    assert errors(context) == [{"code": "tools_unavailable"}] * 2
+
+
+def test_the_wait_for_the_tools_ends_with_the_orchestrator_and_with_its_session(
+    orch: Orchestrator, context: ControlContext, ticks: Ticks, *, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a working session: unbounded while its turn runs, a session that ends meanwhile waits for nothing
+    set_state(context, "working")
+
+    def ends() -> None:
+        assert orch.awaits_tools(SESSION_ID)
+        set_state(context, "stopped")
+
+    ticks.on_sleep = ends
+    orch.import_state(SESSION_ID, STATE)
+    assert not orch.awaits_tools(SESSION_ID)
+    assert errors(context) == []
+    # the orchestrator ends: nothing to wait for any more
+    ticks.on_sleep = None
+    set_state(context, "idle")
+    orch._save(None)
+    orch.import_state(SESSION_ID, STATE)
+    assert orch.awaits_tools(SESSION_ID)
+    orch.end_pairing(SESSION_ID, PAIRING_ID)
+    assert not orch.awaits_tools(SESSION_ID)
+    # a journal that is closed never keeps a prompt from being typed
+    orch.import_state(SESSION_ID, STATE)
+    ticks.now += context.config.tools_seconds
+
+    def closed(*_args: object) -> None:
+        raise JournalError("closed")
+
+    monkeypatch.setattr(context.journal, "append", closed)
+    assert not orch.awaits_tools(SESSION_ID)
 
 
 def test_a_waiting_resumed_subagent_and_inactive_sessions_stay_refused(

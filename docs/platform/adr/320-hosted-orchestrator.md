@@ -104,7 +104,9 @@ developing itself.
 `paused`, `connecting`, `running`), the `step` of a start (the session state), `since` when (the watchdog's
 `SINCE_SQL`), the `reason` (the failure reason, the pause reason, the task's waiting reason, or `claim_missing` for
 `connecting` while the agent is active and the session's device measured its claim missing in the session's VM - the
-hub restores it, so the page waits and pairs nothing anew, §4), `until` (when a
+hub restores it, so the page waits and pairs nothing anew, §4 -, or `claim_lost` for `connecting` after that restore
+could not succeed and the hub revoked the agent, so the page pairs anew; for both `since` is the time of the first
+report of the missing claim), `until` (when a
 model-quota pause ends by itself), `prompt_waiting` (a prompt already waits undelivered for the session) and
 `resumable` (a prompt of the user continues it now: an ended one, a closed one - the prompt reopens its task, ADR-763
 §5 (not a prompt with `running_only`, e.g. a Telegram text, ADR-706) -, or a paused one unless only new credit ends the pause
@@ -432,6 +434,26 @@ Instead:
   The page waits while the status is
   `connecting` with the reason `claim_missing` and starts no pairing, and only one tab of the browser starts the
   orchestrator at a time (a Web Lock).
+- **No prompt before the orchestrator's tools are back (change of 2026-12-26).**
+  Observed in production on 2026-12-26: after a move the session resumed at 09:48:04Z and answered prompts at 09:48:10Z and 09:48:32Z without the orchestrator's tools, because its claim was `restored` only at 09:48:35Z.
+  The owner ordered that no prompt reaches the hosted orchestrator before the restore has ended, with a bound and with a visible reason when it fails.
+  - The hub decides the rule and the device applies it (rule E-76): the device state names `orchestrator_gate` `{hold_s, since}` on the hosted orchestrator's main session (`hosted.prompt_gate`) while its agent is active.
+  - Right after a move the hub still stores `claimed` from the former VM, so no stored claim lets a prompt through.
+    The device lets one through only when it found or put the claim in the VM the session runs on now (`runner.orchestrator.confirmed_vm_id`).
+  - While the claim is not confirmed there, no prompt of any kind is handed over: not one of a person, of Telegram, of the platform or of a continuation.
+    Each stays where its sender keeps it, in its order, and goes out once with its own prompt ID after the confirmation.
+  - The resume after a move therefore carries no prompt, and the guest takes the import while the session waits in its terminal, also after a start with a new conversation.
+    The guest types the first prompt only after the relaunched agent listed the orchestrator's tools, because a served tool the agent has not read yet is as missing as before.
+  - The bound is 180 s (`hosted.PROMPT_HOLD_SECONDS`), counted on the device from the first prompt held in the present VM, and a restart of the runner does not start it again.
+    The restore took 31 s in the observed case (a measurement every 30 s, a report, the hub's order and the import), so the bound leaves about six times that.
+    It stays below the 300 s after which the hub's watchdog ends a session that takes no prompt.
+  - After the bound, and at once when the claim is `lost`, prompts are handed over with a sentence in their sender line that says since when the tools are missing and that the session must say so in its answer.
+    The runner's log names each such prompt, and the status names `claim_missing` or `claim_lost` with its `since`.
+    So a prompt is neither lost nor silent for ever, and the restore itself goes on within its own bound.
+  - A first pairing, every other session, an older hub and an older guest behave as before.
+    An older guest takes no import before the first prompt, so holding that prompt would only delay it.
+  - Residuals, stated: a pause and restart of the session in the same VM is not held, because its claim is confirmed there.
+    The wait for the listed tools is kept in the guest's memory, so a restart of the guest's control process ends it.
 - Why `CK` and why only on the device: `CK` is the user's own key; its readers are the user, the user's agent and the
   devices eligible for the user's credentials (`key-model.md` §2) – the same devices that already hold the user's
   GitHub and model credentials.

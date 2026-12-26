@@ -506,6 +506,17 @@ describe('OrchestratorScreen', () => {
     expect(screen.queryByText('Der Orchestrator wird freigegeben')).toBeNull();
   });
 
+  it('says that the connection was lost with the move and is approved again (ADR-320 section 4)', async () => {
+    mocks.startHosted.mockImplementationOnce(async (_env: unknown, progress: Progress) => {
+      progress('pairing', TASK, status({ phase: 'connecting', reason: 'claim_lost' }));
+      return new Promise(() => undefined);
+    });
+    await show();
+    await waitFor(() => expect(screen.getByTestId('hosted.reason')).toHaveAttribute('data-reason', 'claim_lost'));
+    expect(screen.getByTestId('hosted.reason')).toHaveTextContent('er wird neu freigegeben');
+    expect(screen.getByTestId('hosted.progress')).toHaveAttribute('data-step', 'pairing');
+  });
+
   it('says the approval only once', async () => {
     mocks.startHosted.mockImplementationOnce(async (_env: unknown, progress: Progress) => {
       progress('pairing', TASK, status({ phase: 'connecting' }));

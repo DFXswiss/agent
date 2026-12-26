@@ -84,7 +84,11 @@ session users (and Claude Code) can neither read the key nor start the tool.
   (``prompt_delivering``; the runner reports it ``idle``): such a main session counts as running for the import, the
   keys and the handover, the reload, the MCP socket and a Telegram text (``WAITING_STATE``), so the first Telegram text
   after the wake can reach it.
-  The import creates the state directory when a fresh VM has none yet (``LinuxTool.import_state``).
+  The import creates the state directory when a fresh VM has none yet (``LinuxTool.import_state``). It also takes a
+  main session whose new conversation still waits for its first prompt (``_fresh``: a move without a checkpoint of the
+  conversation), because the runner holds that prompt until the import. The import answers before the agent runs again,
+  so ``delivery`` types no prompt until the new run listed the orchestrator's tools (``awaits_tools``,
+  ``tools_listed``), at most ``AGENT_GUEST_TOOLS_SECONDS`` after the reload.
 
 ``Tool`` is the boundary to the operating system (``LinuxTool``: ``runuser``, ``systemd-run``, ``systemctl``); the
 tests replace it.
@@ -534,7 +538,13 @@ class Orchestrator:
     _ends: int = field(default=0, init=False)
     """How often the orchestrator's record ended or was replaced (``_forget_transcripts``): a transcription that ran
     across one of them keeps nothing (``_telegram_voice``)."""
+    waits_fresh: Callable[[str], bool] | None = None
+    """Whether a session waits in its terminal for its first prompt without one of its own (None:
+    ``sessions.SessionManager.waits_fresh``; the tests replace it)."""
     _reloading: set[str] = field(default_factory=set, init=False)
+    _unlisted: dict[str, float | None] = field(default_factory=dict, init=False)
+    """The sessions whose imported orchestrator's tools their agent has not listed yet (``awaits_tools``), with the
+    ``monotonic`` time after which nobody waits for it any more (None: its agent still ends a turn)."""
 
     # -- record -----------------------------------------------------------------------------------------------
 
@@ -561,7 +571,9 @@ class Orchestrator:
 
     def _runs(self, session_id: str, state: str | None = None) -> bool:
         """The session's agent runs (``RUNNING_STATES``), or it resumed its conversation and waits in its terminal
-        without a prompt (``WAITING_STATE``); ``state`` is the session's state when the caller read it already."""
+        without a prompt (``WAITING_STATE``), or it waits there for its first prompt and is the claimed orchestrator
+        (``_fresh``: its import came before that prompt); ``state`` is the session's state when the caller read it
+        already."""
         if state is None:
             state = self._session_state(session_id)
         if state in RUNNING_STATES:
@@ -569,7 +581,18 @@ class Orchestrator:
         if state != WAITING_STATE:
             return False
         waits = self.waits_resumed if self.waits_resumed is not None else _waits_resumed(self.context)
-        return waits(session_id)
+        if waits(session_id):
+            return True
+        record = self.record()
+        claimed = record is not None and record.session_id == session_id and record.phase == "claimed"
+        return claimed and self._fresh(session_id, state)
+
+    def _fresh(self, session_id: str, state: str | None) -> bool:
+        """The session's new conversation waits in its terminal for its first prompt and has none of its own: what a
+        move without a checkpoint of the conversation leaves (a hosted orchestrator has none, 05-runner.md section
+        17.7). Only an import takes such a session (``import_state``), never ``keys`` or ``handover``."""
+        waits = self.waits_fresh if self.waits_fresh is not None else _waits_fresh(self.context)
+        return state == WAITING_STATE and waits(session_id)
 
     # -- keys and handover (runner) -----------------------------------------------------------------------------
 
@@ -637,7 +660,8 @@ class Orchestrator:
     def _reload_when_idle(self, record: Record) -> None:
         """Run the session's agent again with the second MCP server once it is between turns: ``idle``, or resumed and
         waiting in its terminal without a prompt (``WAITING_STATE``, ``_runs``) - a wake without input brings no turn
-        whose end would make it ``idle``. A ``working`` session is waited for."""
+        whose end would make it ``idle``. A ``working`` session is waited for. After an import the wait for the new
+        run's tools (``awaits_tools``) is bound from the first moment between turns, and anew from the reload."""
         deadline = self.monotonic() + RELOAD_MAX_SECONDS
         while self.monotonic() < deadline:
             with self._lock:
@@ -645,18 +669,55 @@ class Orchestrator:
                     return
                 state = self._session_state(record.session_id)
                 if not self._runs(record.session_id, state):
+                    self._unlisted.pop(record.session_id, None)
                     return
                 between = state != "working"
                 if between:
                     self._reloading.add(record.session_id)
+                    self._bound_listing(record.session_id, anew=False)
             if between:
                 try:
                     if self._reload(record.session_id):
+                        with self._lock:
+                            self._bound_listing(record.session_id, anew=True)
                         return
                 finally:
                     with self._lock:
                         self._reloading.discard(record.session_id)
             self.sleep(RELOAD_POLL_SECONDS)
+
+    def _bound_listing(self, session_id: str, *, anew: bool) -> None:
+        """(Under the lock.) The time until which a prompt waits for the listing of the imported orchestrator's tools:
+        the control process's own limit for an agent to list its tools (``AGENT_GUEST_TOOLS_SECONDS``)."""
+        if session_id in self._unlisted and (anew or self._unlisted[session_id] is None):
+            self._unlisted[session_id] = self.monotonic() + self.context.config.tools_seconds
+
+    def tools_listed(self, session_id: str, token_sha256: str) -> None:
+        """The agent of ``session_id`` listed the orchestrator's tools with the token of ``token_sha256`` (op
+        ``orchestrator.tools_listed``): a listing of its current run ends ``awaits_tools``, one of an earlier run
+        changes nothing."""
+        with self._lock:
+            session = self.context.state.session(session_id)
+            if session is not None and session.token_sha256 == token_sha256:
+                self._unlisted.pop(session_id, None)
+
+    def awaits_tools(self, session_id: str) -> bool:
+        """Whether a prompt must still wait because the session's imported orchestrator (``import_state``) has not
+        reached its agent: the agent runs again with the second MCP server only after the import answered, and connects
+        it in the background. ``delivery`` asks before it types. A listing that does not come in time ends the wait and
+        is journaled ``guest.error tools_unavailable`` (the runner shows it in the task)."""
+        if session_id not in self._unlisted:
+            return False
+        with self._lock:
+            until = self._unlisted.get(session_id, 0.0)
+            if until is None or self.monotonic() < until:
+                return True
+            missing = self._unlisted.pop(session_id, None) is not None
+        if missing:
+            sys.stderr.write("agent-guest-control: the agent did not list the orchestrator's tools\n")
+            with contextlib.suppress(JournalError):
+                self.context.journal.append("guest.error", {"code": "tools_unavailable"}, session_id)
+        return False
 
     def _reload(self, session_id: str) -> bool:
         if self.reload is not None:
@@ -948,9 +1009,10 @@ class Orchestrator:
     def import_state(self, session_id: str, data: Mapping[str, Any]) -> None:
         """Put the exported state of a claimed orchestrator into this VM for the running main ``session_id`` (``_runs``:
         also one that resumed and waits in its terminal without a prompt, the state a wake without input leaves after a
-        move): the tool serves again and the session's agent is reloaded once between turns. The same orchestrator
-        again is accepted unchanged; another orchestrator of a running session is ``state_conflict``, a path outside
-        the state directory ``request_invalid``."""
+        move; ``_fresh``: or one whose new conversation waits there for its first prompt): the tool serves again and the
+        session's agent is reloaded once between turns; until it listed the tools a prompt waits (``awaits_tools``). The
+        same orchestrator again is accepted unchanged; another orchestrator of a running session is
+        ``state_conflict``, a path outside the state directory ``request_invalid``."""
         pairing_id, files = str(data["pairing_id"]), data["files"]
         if not isinstance(files, Mapping) or not all(
             isinstance(name, str) and safe_relative(name) and isinstance(value, str) for name, value in files.items()
@@ -960,7 +1022,7 @@ class Orchestrator:
             state = self._session_state(session_id)
             if state is None or state in INACTIVE_STATES:
                 raise OrchestratorError("not_found")
-            if not self._main(session_id) or not self._runs(session_id, state):
+            if not self._main(session_id) or not (self._runs(session_id, state) or self._fresh(session_id, state)):
                 raise OrchestratorError("state_conflict")
             current = self.record()
             if current is not None and current.session_id == session_id and current.pairing_id == pairing_id:
@@ -977,6 +1039,7 @@ class Orchestrator:
                 self.tool.stop()
                 self._save(None)
                 raise OrchestratorError("unavailable") from None
+            self._unlisted[session_id] = None  # before the answer: the runner may hand a prompt over right after it
             self._save(claimed)
         self.spawn(lambda: self._reload_when_idle(claimed))
 
@@ -985,6 +1048,7 @@ class Orchestrator:
         dropped - the user's content does not outlive the orchestrator it was for, also when stopping the tool or
         removing the record fails (the transcripts go first)."""
         self._forget_transcripts()
+        self._unlisted.pop(record.session_id, None)
         self.tool.stop()
         self._save(None)
 
@@ -1030,6 +1094,12 @@ def _waits_resumed(context: Any) -> Callable[[str], bool]:
     from agent_guest import sessions  # noqa: PLC0415 - sessions imports the control routes, which import this
 
     return sessions.manager(context).waits_resumed
+
+
+def _waits_fresh(context: Any) -> Callable[[str], bool]:
+    from agent_guest import sessions  # noqa: PLC0415 - sessions imports the control routes, which import this
+
+    return sessions.manager(context).waits_fresh
 
 
 _ATTRIBUTE = "_orchestrator"

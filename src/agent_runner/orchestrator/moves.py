@@ -36,6 +36,9 @@ state, measures the claim in the session's VM and reports it to the hub, which o
   switch moves such a paused session although it has no context checkpoint (`contexts.vm_retire`); the orchestrator's
   retire hook holds every other `handed_over` session (`vm_retire.checkpoints`).
 
+A claim read in the session's VM and a state put into it confirm that VM (`store.confirm`): until then no prompt is
+handed to the session there (`gate`).
+
 A report (`_report`) is the outbox item `orchestrator_claim` (`{session_id, pairing_id, claim, kept, outcome, at}`),
 written with the row's `claim` and `claim_outcome` in one transaction and only when one of the two changed, so the
 background sync carries each change once.
@@ -231,6 +234,7 @@ async def restore(
         return cast(dict[str, Any], state)
     async with env.sessions.transaction() as conn:
         await conn.execute("UPDATE runner.orchestrator_state SET vm_id = %s WHERE session_id = %s", (vm.id, session.id))
+        await store.confirm(conn, session.id, saved["pairing_id"], vm.id)
     return RESTORED
 
 
@@ -289,6 +293,8 @@ async def adopt(env: OrchestratorEnv, session_id: str, pairing_id: str) -> str:
             vm = await _running_vm(env, session)
             moved = store.Pairing(session_id=session_id, pairing_id=pairing_id, state="handed_over")
             if vm is not None:
+                async with env.sessions.transaction() as conn:
+                    await store.confirm(conn, session_id, pairing_id, vm.id)
                 await _keep(env, session, moved, vm, opened)
             env.line(f"orchestrator_adopted session_id={session_id} from_session={parked.session_id}")
             await _report(env, moved, CLAIMED, kept=vm is not None, outcome=RESTORED)
@@ -370,6 +376,8 @@ async def measure(env: OrchestratorEnv, row: store.Pairing) -> str | None:
         outcome = await _keep(env, session, row, vm, state)
         env.line(f"orchestrator_state {outcome} session_id={row.session_id}")
         kept = kept or outcome == "saved"
+    async with env.sessions.transaction() as conn:
+        await store.confirm(conn, row.session_id, row.pairing_id, vm.id)  # its prompts may go on (`gate`)
     await _report(env, row, CLAIMED, kept=kept, outcome=row.claim_outcome)
     return outcome
 

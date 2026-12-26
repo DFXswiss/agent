@@ -66,7 +66,9 @@
     resumed and handed over again with the same prompt ID, which the guest takes only once;
   * `suspended`, `resuming`: `resume.Resumer` (`--resume`), then as above;
   * the start states before `prompt_delivering`: wait (woken by the next `session.state`);
-  * `stopping`, `stopped`, `failed`: nothing; the rows move with the hub's next routing to a new session.
+  * `stopping`, `stopped`, `failed`: nothing; the rows move with the hub's next routing to a new session;
+  * in every state, a hosted orchestrator's session whose tools are not back in its present VM: the row waits
+    (`orchestrator_held`, `orchestrator.gate`), within the time the hub sets.
 
   The initial prompt of a start goes on the agent's command line (`first.py`, channel `start`); it is never sent
   again while the start runs. A prompt with attachments (ADR-109) never goes on the command line: the session starts
@@ -126,7 +128,7 @@ from agent_runner.billing import pause
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.inbox.pull import FetchFailed, Inbox, inbox_for, load_cursors
-from agent_runner.orchestrator import moves
+from agent_runner.orchestrator import gate, moves
 from agent_runner.orchestrator import store as orchestrator_store
 from agent_runner.orgs import audit
 from agent_runner.orgs.keys import load_scope_key
@@ -785,6 +787,8 @@ class Deliverer:
             if self._note("deferred", Routing("", session.id, "", 0, head.event_id)):
                 self.line(f"resume_held session_id={session.id} event_id={head.event_id}")
             return
+        if await self.resumer.waking(session):
+            return  # on its way back without this prompt, which waits for the orchestrator's tools
         outcome = await self.resumer.resume(session)
         if outcome != RESUMED:
             # `retry`: backoff; `ended`: stopped meanwhile; a failure reason: the session failed
@@ -802,6 +806,12 @@ class Deliverer:
         env = self.env
         if pause.deferred(env, session):
             # the organization's credit is used up: the prompt waits until it is back (KOR-31, ADR-062 section 6)
+            return
+        if await gate.holds(env, session.id):
+            # a hosted orchestrator whose tools are not back in its VM: the row stays as it is and the next round asks
+            # again, with no backoff, so the prompt goes out as soon as they are
+            if self._note("restoring", Routing("", session.id, "", 0, head.event_id)):
+                self.line(f"orchestrator_held session_id={session.id} event_id={head.event_id}")
             return
         async with env.transaction() as conn:
             if opened is None:

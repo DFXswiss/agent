@@ -1568,6 +1568,22 @@ class SessionManager:
         except relay.RelayError:
             return False
 
+    def waits_fresh(self, session_id: str) -> bool:
+        """The session's agent started a new conversation and waits in its terminal for a first prompt it does not have:
+        state ``prompt_delivering``, its current run without ``--resume`` and without an initial prompt
+        (``run.deferred_prompt_id``), first program only. A moved hosted orchestrator waits like this while its runner
+        holds the first prompt until the import of its state (``orchestrator.Orchestrator.import_state``)."""
+        session = self.context.state.session(session_id)
+        if session is None or session.state != "prompt_delivering":
+            return False
+        run = self._meta(session_id).get("run")
+        if not isinstance(run, dict) or run.get("resumed") is not False or run.get("deferred_prompt_id") is not None:
+            return False
+        try:
+            return self.agent_kind(session_id) == "claude"
+        except relay.RelayError:
+            return False
+
     def restart(self, session_id: str) -> bool:
         """Run the agent of a session that is still ``agent_starting`` again (module docstring); ``False`` when the
         session is not starting any more (accepted, stopped, failed, being stopped) or its run is unknown (a run
@@ -1580,15 +1596,18 @@ class SessionManager:
         configurations ``mcp_configs`` (the main orchestrator's second server after its claim, 05-runner.md section
         17.5); the session notice of the resumed conversation carries ``sentence`` once. ``False`` when the session is
         in neither state, has no conversation yet, is being stopped or its run is unknown. Like ``restart``: a new
-        token, the state stays (nothing journaled), ``agent_ended`` and ``agent_starting`` are emitted."""
-
-        def change(start: _Start, session: Session) -> _Start:
-            return replace(start, resume=session.claude_session_id, mcp_configs=mcp_configs)
-
+        token, the state stays (nothing journaled), ``agent_ended`` and ``agent_starting`` are emitted. A session whose
+        new conversation still waits for its first prompt (``waits_fresh``) has nothing to resume: its agent runs again
+        as it started, with ``mcp_configs``. Only the imported orchestrator's reload meets one."""
         if self.agent_kind(session_id) == "codex":
             return self._reload_codex(session_id, mcp_configs, sentence)
-        state = "prompt_delivering" if self.waits_resumed(session_id) else "idle"
-        return self._rerun(session_id, state, change, sentence=sentence)
+        fresh = self.waits_fresh(session_id)
+
+        def change(start: _Start, session: Session) -> _Start:
+            return replace(start, resume=None if fresh else session.claude_session_id, mcp_configs=mcp_configs)
+
+        state = "prompt_delivering" if fresh or self.waits_resumed(session_id) else "idle"
+        return self._rerun(session_id, state, change, sentence=sentence, fresh=fresh)
 
     def _reload_codex(self, session_id: str, mcp_configs: tuple[str, ...], sentence: str) -> bool:
         """``reload`` of the second program: its worker and unit end, and a new unit runs on the same thread
@@ -1657,6 +1676,7 @@ class SessionManager:
         change: Callable[[_Start, Session], _Start],
         *,
         sentence: str | None = None,
+        fresh: bool = False,
     ) -> bool:
         with self._lock:
             session = self.context.state.session(session_id)
@@ -1667,7 +1687,7 @@ class SessionManager:
                 or session_id in self._stopping
                 or running is None
                 or running.start is None
-                or (state != "agent_starting" and session.claude_session_id is None)
+                or (state != "agent_starting" and not fresh and session.claude_session_id is None)
             ):
                 return False
             running.stopped = True  # its watcher must not report the end as an exit of the agent

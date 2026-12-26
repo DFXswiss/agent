@@ -826,9 +826,10 @@ describe('startHosted while the orchestrator reconnects by itself (ADR-320 secti
     expect(mocks.sendFollowUp).not.toHaveBeenCalled();
   });
 
-  it('pairs as usual once the hub no longer names the reconnect (the agent was revoked)', async () => {
+  it.each([null, 'claim_lost'])('pairs as usual once the agent was revoked (reason %s)', async (reason) => {
     const s = await scene();
-    s.answers.push(reconnectingAnswer(s.t), hosted(s.t, running()));
+    const revoked = { ...statusOf(running(), null, 'working'), phase: 'connecting', reason };
+    s.answers.push(reconnectingAnswer(s.t), hosted(s.t, running(), null, 'working', revoked));
     agentsSay(s.t, 'active');
     const steps: Step[] = [];
     await startHosted(s.env, (step) => steps.push(step));
@@ -858,6 +859,7 @@ describe('startHosted while the orchestrator reconnects by itself (ADR-320 secti
     const status = (phase: string, reason: string | null) => ({ phase, reason }) as HostedStatus;
     expect(reconnecting(status('connecting', 'claim_missing'))).toBe(true);
     expect(reconnecting(status('connecting', null))).toBe(false);
+    expect(reconnecting(status('connecting', 'claim_lost'))).toBe(false);
     expect(reconnecting(status('running', 'claim_missing'))).toBe(false);
     expect(CLAIM_MISSING).toBe('claim_missing');
   });

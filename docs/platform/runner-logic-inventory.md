@@ -6114,6 +6114,8 @@ covers that.
   - Items: none - docstring only
 - Module: `src/agent_runner/orchestrator/env.py`
   - Items: none - collaborators (`RELAY_TIMEOUT_S` is a transport timeout)
+- Module: `src/agent_runner/orchestrator/gate.py`
+  - Items: none - applies the hub's `orchestrator_gate` (ADR-320 section 4) with the device's own measurement of the VM that serves the claim; which session, how long and what a lost claim means the hub names
 - Module: `src/agent_runner/orchestrator/hints.py`
   - Items: none - wakes reconcile only
 - Module: `src/agent_runner/orchestrator/journal.py`

@@ -28,6 +28,7 @@
   "reason.vm_lost": "Die virtuelle Maschine ging verloren.",
   "reason.device_restart": "Der Rechner der Sitzung wurde neu gestartet.",
   "reason.claim_missing": "Seine neue virtuelle Maschine übernimmt die Verbindung des Orchestrators selbst; es muss nichts neu freigegeben werden.",
+  "reason.claim_lost": "Die Verbindung des Orchestrators konnte nicht auf seine neue virtuelle Maschine übernommen werden; er wird neu freigegeben.",
   "prompt.waiting": "Deine Nachricht wartet auf den Orchestrator und wird zugestellt, sobald seine Sitzung weiterläuft.",
   "since": "Seit {time}",
   "until": "Setzt um {time} von selbst fort",
