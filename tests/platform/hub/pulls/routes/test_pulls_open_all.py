@@ -168,6 +168,7 @@ def test_the_filters_of_the_hub(desk: Desk, seed: Seed) -> None:
         ("person", "somebody"),
         ("after", "17"),
         ("repo", "no slash"),
+        ("limit", ""),
         ("limit", "0"),
         ("limit", "51"),
         ("limit", "010"),
