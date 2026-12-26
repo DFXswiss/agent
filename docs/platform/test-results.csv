@@ -63,7 +63,7 @@ hub/capacity,2026-12-26T12:09:42Z,306.581,4,fail,2027-01-02T00:00:00Z
 
 hub/capacity: rebalance and run placement,2026-12-25T02:06:22Z,231.042,4,pass,
 
-hub/capacity: work start,2026-12-26T13:37:46Z,575.543,4,fail,2027-01-24T00:00:00Z
+hub/capacity: work start,2026-12-26T15:16:29Z,650.828,2,fail,2027-01-24T00:00:00Z
 
 hub/central,2026-12-25T08:38:17Z,230.657,2,pass,
 

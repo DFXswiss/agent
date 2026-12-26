@@ -795,8 +795,8 @@ def test_the_poll_of_a_placed_ticket_of_an_ended_session_closes_it(scene: Moves)
 @pytest.mark.parametrize("state", ["suspended", "vm_assigning"])
 def test_a_suspended_session_keeps_the_waiting_ticket_of_its_test_run(scene: Moves, state: str) -> None:
     """`unjudged` keeps what `starts.dispatch` keeps: both devices are full, the session's `test.run` waits, and the
-    session is suspended (or gets a VM again). A poll before the retry time leaves the ticket open, the judged one after it as
-    well, and the start is placed once `B` has room."""
+    session is suspended (or gets a VM again). A poll before the retry time leaves the ticket open, the judged one
+    after it as well, and the start is placed once `B` has room."""
     _task, session = scene.task(state="working")
     started_run(scene, session)
     scene.desk.online(scene.short, FULL)
