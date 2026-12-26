@@ -859,6 +859,7 @@
    "PREFERENCES_MAX": "answer"
   },
   "src/agent_hub/monitoring/read.py": {
+   "CHILDREN_MAX": "page",
    "MAX_POINTS": "page",
    "SESSIONS_MAX": "page"
   },

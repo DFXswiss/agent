@@ -13,7 +13,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import b64u_encode, canonical, format_time
 from agent_hub.monitoring import capacity, read
 from agent_hub.monitoring.rollup import (
     COARSE_SECONDS,
@@ -423,3 +423,64 @@ def test_a_window_without_a_rolled_up_part_reads_the_raw_samples(watch: Watch, r
     old, new = both(watch, watch.admin.id, "1h")
     assert new == old
     assert old["total"]["sessions"] == 1
+
+
+def test_the_people_page_by_page_with_the_total_of_everybody(watch: Watch) -> None:
+    """The pages hold every person once in the order of the whole answer; `total` counts everybody on each."""
+    scene(watch)
+    whole = answer(watch, watch.admin, "30d")
+    assert len(whole["people"]) == whole["total"]["people"] == 2
+    assert "next_before" not in whole
+
+    def page(**params: str) -> dict[str, Any]:
+        response = watch.admin.browser.get(
+            "/v1/monitoring/runner-usage", params={"org": watch.mine.id, "range": "30d", **params}
+        )
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    first = page(limit="1")
+    last = page(limit="1", before=first["next_before"])
+    assert [*first["people"], *last["people"]] == whole["people"]
+    assert (first["total"], last["total"]) == (whole["total"], whole["total"])
+    assert last["next_before"] is None
+    assert page(limit="10") == {**whole, "next_before": None}
+    # without `limit` a page has the default size
+    assert page(before=first["next_before"]) == last
+
+
+def test_the_page_of_the_people_orders_equal_figures_by_the_user() -> None:
+    first, second = sorted((new_id(), new_id()))
+    people: list[dict[str, Any]] = [
+        {"user_id": user, "core_seconds": used} for user, used in ((new_id(), 0.1 + 0.2), (first, 0.1), (second, 0.1))
+    ]
+    usage: dict[str, Any] = {"people": people, "total": {"people": 3}}
+    seen: list[dict[str, Any]] = []
+    before: str | None = None
+    for _ in people:
+        parsed = capacity.parse_page(before, "1")
+        assert parsed is not None
+        found = capacity.people_page(usage, parsed)
+        seen += found["people"]
+        before = found["next_before"]
+    assert (seen, before) == (people, None)
+    assert capacity.parse_page(None, None) is None
+
+
+@pytest.mark.parametrize(
+    "before",
+    [
+        "x",
+        b64u_encode(b"[]"),
+        b64u_encode(canonical({"core_seconds": "1.0"})),
+        b64u_encode(canonical({"core_seconds": 1, "id": "01930014-0000-7000-8000-000000000011"})),
+        b64u_encode(canonical({"core_seconds": "nan", "id": "01930014-0000-7000-8000-000000000011"})),
+        b64u_encode(canonical({"core_seconds": "1.0", "id": "someone"})),
+        b64u_encode(canonical({"core_seconds": "1.0", "id": 7})),
+    ],
+)
+def test_a_malformed_cursor_of_the_people_is_refused(watch: Watch, before: str) -> None:
+    params = {"org": watch.mine.id, "range": "1h", "before": before}
+    response = watch.admin.browser.get("/v1/monitoring/runner-usage", params=params)
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+    assert response.json()["detail"]["pointers"] == ["/before"]

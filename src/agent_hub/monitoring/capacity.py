@@ -46,14 +46,16 @@ bounded while the pass lags. A session counts for its owner, a work VM for the o
 per-session read (`measured_entities`) a part of the plan that starts more than `SESSION_GRACE` after a session ended
 is not read for it; the work VMs are found by their raw samples that name a session of those workgroups and, from the
 rollups, by the totals folded for such a session (`hub.metric_total`), and then attributed by `owners`. `people_of`
-sums per person. Once the back-fill of `runner_usage_entity`, `runner_usage_last`, `runner_usage_2h` and
-`runner_usage_day` reached the window (`usage_progress`), `measured` reads the same per person and bucket instead of
-per session; it applies the lifetime and `SESSION_GRACE` only in the raw part, so samples stamped later than a
-session's end plus the grace count in its rolled-up parts.
+sums per person; `before` and `limit` answer them page by page (`people_page`). Once the back-fill of
+`runner_usage_entity`, `runner_usage_last`, `runner_usage_2h` and `runner_usage_day` reached the window
+(`usage_progress`), `measured` reads the same per person and bucket instead of per session; it applies the lifetime
+and `SESSION_GRACE` only in the raw part, so samples stamped later than a session's end plus the grace count in its
+rolled-up parts.
 """
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -61,8 +63,11 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
+from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
+from agent_hub.events.paging import LIST_DEFAULT, LIST_MAX
+from agent_hub.events.routes import parse_count
 from agent_hub.monitoring import read
 from agent_hub.monitoring.rollup import (
     BUCKET_SECONDS,
@@ -864,9 +869,57 @@ def measured_entities(
     return [Measured(str(row[0]), str(row[1]), float(row[2]), int(row[3]), int(row[4])) for row in rows]
 
 
-def runner_usage(connection: Connection, org: UUID, user: UUID, window: Window, now: datetime) -> dict[str, Any]:
-    """`GET /v1/monitoring/runner-usage` (module docstring) by the hub clock `now`; `404 not_found` for a caller who is
-    no member of `org`."""
+@dataclass(frozen=True)
+class PeoplePage:
+    """One page of the runner usage's people: at most `limit` after the person `(core-seconds, user ID)` of the
+    cursor."""
+
+    limit: int
+    before: tuple[float, str] | None = None
+
+
+def person_cursor(core_seconds: float, user_id: str) -> str:
+    """The opaque cursor of a person in the order of `people_of`; the core-seconds as the exact text of the float, for
+    canonical JSON holds integers only."""
+    return b64u_encode(canonical({"core_seconds": repr(core_seconds), "id": user_id}))
+
+
+def parse_page(before: str | None, limit: str | None) -> PeoplePage | None:
+    """The page a request asks for, None without `before` and `limit`: then the answer holds everybody."""
+    if before is None and limit is None:
+        return None
+    count = parse_count(limit, LIST_DEFAULT, 1, LIST_MAX)
+    if before is None:
+        return PeoplePage(count)
+    try:
+        data = json.loads(b64u_decode(before))
+        found = (float(data["core_seconds"]), str(UUID(data["id"])))
+        if not math.isfinite(found[0]) or person_cursor(*found) != before:
+            raise ValueError("not a cursor")
+    except (CryptoError, ValueError, TypeError, KeyError, AttributeError):
+        raise _invalid("/before") from None
+    return PeoplePage(count, found)
+
+
+def people_page(usage: dict[str, Any], page: PeoplePage) -> dict[str, Any]:
+    """`usage` (`people_of`) with the people of one page and `next_before`; its `total` stays the total of everybody.
+    The figures are measured anew with every request, so a person whose use grew between two pages may stand on both:
+    a client keeps one row per person."""
+    people = usage["people"]
+    if page.before is not None:
+        after = (-page.before[0], page.before[1])
+        people = [person for person in people if (-person["core_seconds"], person["user_id"]) > after]
+    shown = people[: page.limit]
+    more = len(people) > page.limit
+    cursor = person_cursor(shown[-1]["core_seconds"], shown[-1]["user_id"]) if more else None
+    return {**usage, "people": shown, "next_before": cursor}
+
+
+def runner_usage(
+    connection: Connection, org: UUID, user: UUID, window: Window, now: datetime, page: PeoplePage | None = None
+) -> dict[str, Any]:
+    """`GET /v1/monitoring/runner-usage` (module docstring) by the hub clock `now`, everybody or one `page`;
+    `404 not_found` for a caller who is no member of `org`."""
     with connection.transaction():
         _no_jit(connection)
         wgs = read.readable_wgs(connection, org, user)
@@ -876,4 +929,9 @@ def runner_usage(connection: Connection, org: UUID, user: UUID, window: Window, 
         found = read_by(connection, org, wgs, window, plan)
     span = plan.pending
     pending = None if span is None else {"from": format_time(span[0]), "to": format_time(span[1])}
-    return {**window.json(), "pending": pending, **people_of(found, window.seconds)}
+    usage_of = people_of(found, window.seconds)
+    return {
+        **window.json(),
+        "pending": pending,
+        **(usage_of if page is None else people_page(usage_of, page)),
+    }

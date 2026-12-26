@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/monitoring-overview.response.json",
   "title": "GET /v1/monitoring/overview response",
-  "description": "Body of a successful response to GET /v1/monitoring/overview (03-api.md section 4.11): at most 2 000 sessions, the most recently active first; sessions_total counts all of them and truncated tells whether the list was cut, devices_truncated whether the devices were cut at their cap of 10 000 (ADR-086 section 2, KOR-35; both absent from older hubs).",
+  "description": "Body of a successful response to GET /v1/monitoring/overview (03-api.md section 4.11): at most 2 000 sessions, the most recently active first; sessions_total counts all of them and truncated tells whether the list was cut, devices_truncated whether the devices were cut at their cap of 10 000 (ADR-086 section 2, KOR-35; both absent from older hubs). With part=unassigned one page of the entries assigned to no listed device or VM: vms (of an unlisted device, newest first), then the sessions without a listed VM, the most recently active first; sessions also holds the visible sessions on the page's VMs (vm_id names the VM), at most 200 and truncated when that cut them, workvms the work VMs of its sessions; devices is empty, summary, sessions_total and devices_truncated are absent, total and next_before are present.",
   "type": "object",
   "properties": {
     "devices": {
@@ -299,13 +299,43 @@
         "unassigned"
       ],
       "additionalProperties": false
+    },
+    "total": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "with part=unassigned: the number of all entries assigned to no listed device or VM, the same as summary.unassigned"
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before"
     }
   },
   "required": [
     "devices",
     "vms",
-    "sessions",
-    "summary"
+    "sessions"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "anyOf": [
+    {
+      "type": "object",
+      "description": "the whole overview",
+      "properties": {
+        "summary": {}
+      },
+      "required": [
+        "summary"
+      ]
+    },
+    {
+      "type": "object",
+      "description": "one page of the unassigned entries",
+      "properties": {
+        "total": {},
+        "next_before": {}
+      },
+      "required": [
+        "total",
+        "next_before"
+      ]
+    }
+  ]
 }

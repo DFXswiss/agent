@@ -1142,6 +1142,7 @@ session's newest request used (`context_share`, `agent_hub.consumption.totals.co
 (`summary`: devices with low capacity, VMs and work VMs with a fresh memory alarm, entries assigned to no listed device
 or VM, counted before the session cap), and the CPU state of a VM and the cores and summary of a job's timeline
 (below, §4.1).
+The entries assigned to no listed device or VM are also answered page by page (`part=unassigned` of the overview, `agent_hub.monitoring.read.unassigned`), with the same number as `total`, so their list never reads the whole overview.
 The web client and the agent tool show them; neither computes them.
 The count of VMs and work VMs with a memory alarm is a figure of VM monitoring, the count of devices with low capacity one of device monitoring, and neither stands for the other (§1.2).
 Only presentation stays in the
