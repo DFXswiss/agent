@@ -19,6 +19,7 @@ doubles: the VM manager (`FakeVms`) and a guest that takes prompts and the orche
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -142,6 +143,9 @@ async def _moved_and_held(env: Any, pk: PKit, orch: OrchestratorEnv, sid: str, o
     guest = pk.guest
     assert isinstance(guest, OrchestratorGuest)
     guest.claimed = False  # the guest of the new VM serves no orchestrator yet
+    senv, ticks = pk.kit.session_env, itertools.count()
+    start = senv.wall()
+    senv.wall = lambda: start + next(ticks) / 1000  # a real clock moves on: only the first question starts the hold
     first = await _web_prompt(env, pk, sid, 1, "Was läuft gerade?")
     session = await pk.session(sid)
     assert session.vm_id not in (None, old)
