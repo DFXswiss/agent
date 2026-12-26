@@ -201,6 +201,7 @@
   "auto-merge.reason.not_core": "das Repository gehört nicht mehr zu den Kern-Repositorys, die der Hub selbst liest",
   "auto-merge.reason.not_read_yet": "der Hub hat den Pull Request noch nicht gelesen",
   "auto-merge.reason.unread": "der Zustand des Pull Requests konnte noch nicht gelesen werden",
+  "auto-merge.reason.not_admin": "nicht von einem Admin: von selbst merget der Hub nur Pull Requests eines Admins; diesen merget eine Person, oder ein Admin setzt einen Merge-Auftrag",
   "auto-merge.reason.not_eligible": "nicht zulässig: Auto-Merge nur für Änderungen ohne Wirkung in Produktion",
   "auto-merge.reason.not_eligible.why": "nicht zulässig: {why}",
   "auto-merge.class-reason.unread": "die Klasse des Stands konnte nicht gelesen werden; eine Person merget ihn",
