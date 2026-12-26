@@ -743,7 +743,7 @@
 - names: `agent_runner.github.merge_base:LIMIT_S`, `agent_runner.github.merge_base:MAX_BLOB_READS`, `agent_runner.github.merge_base:BLOB_READS_CHEAP`, `agent_runner.github.merge_base:BLOB_PARALLEL`, `agent_runner.github.merge_base:MAX_CONFLICTS_LISTED`, `agent_runner.github.merge_base:fill`
 - kind: threshold, choose
 - decides: a merge fails after 600 s, after more than 1000 single reads; archives instead of blobs above 20 missing contents; 8 reads at once.
-- inputs: counts, the device's archive cache (GA-06), elapsed time on the device.
+- inputs: counts, elapsed time on the device.
 - hub knows today: nothing.
 - two devices differ: a slow or cold device times out a merge that another completes.
 - verdict: moves

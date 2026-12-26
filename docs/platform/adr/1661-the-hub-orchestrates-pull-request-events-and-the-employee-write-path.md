@@ -168,7 +168,7 @@ The job of step 2 runs outside every request, each pull request in a statement o
 
 The second review of this ADR's first pull request found seven defects, and the second review of its follow-up five more; the follow-ups change the behaviour as follows.
 
-- Triggers: the inventory also names the comment event (`event:issue_comment`) that starts `ci-after-review-1.yml` and the release gate, the workflows `pull_request` and `schedule` start, and the guard's reporting records `PR-GUARD:APPROVAL:v1`, `PR-GUARD:CI-CANCEL:v1`, `PR-GUARD:CI-MANUAL:v1` and `PR-GUARD:CI-RESULT:v1`, none of which acts today.
+- Triggers: the inventory also names the comment event (`event:issue_comment`) that starts `ci-after-review-1.yml` (until 2026-12-26 also the release gate), the workflows `pull_request` and `schedule` start, and the guard's reporting records `PR-GUARD:APPROVAL:v1`, `PR-GUARD:CI-CANCEL:v1`, `PR-GUARD:CI-MANUAL:v1` and `PR-GUARD:CI-RESULT:v1`, none of which acts today.
 - The trigger test reads the `on` of every workflow as YAML in every form and compares the inventory both ways with the events of the workflows and with the record markers of the workflows and of `src/agent_cli`.
 - Draft holds: a recorded hold is repeated no more only until a view of the head showed its draft (`Done.transition_shown`); a person's next Ready click on the same held head is returned to draft again.
 - CI recovery: a light check that the assessment still reports `missing` `CI_WAIT_SECONDS` after the dispatch is recovered once, also when a run of the head was seen and is gone.
