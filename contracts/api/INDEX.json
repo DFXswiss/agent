@@ -5430,6 +5430,40 @@
     },
     {
       "method": "GET",
+      "path": "/v1/device/release-update",
+      "name": "device-release-update",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-release-update.request.json",
+      "response": "api/device-release-update.response.json",
+      "read_resource": "device.release_update",
+      "streaming": false,
+      "owner": "ADR-1821"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/release-update/report",
+      "name": "device-release-update-report",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-release-update-report.request.json",
+      "response": "api/device-release-update-report.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1821"
+    },
+    {
+      "method": "GET",
       "path": "/v1/device/launcher/orders",
       "name": "device-launcher-orders",
       "section": "6.1",
@@ -8530,6 +8564,64 @@
       "owner": "ADR-904"
     },
     {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/measuring-runs",
+      "name": "measuring-runs",
+      "section": "4.22",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/measuring-runs.request.json",
+      "response": "api/measuring-runs.response.json",
+      "read_resource": "org.measuring_runs",
+      "streaming": false,
+      "owner": "ADR-2852"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/measuring-runs",
+      "name": "measuring-runs-start",
+      "section": "4.22",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/measuring-runs-start.request.json",
+      "response": "api/measuring-runs-start.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2852"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/measuring-runs/{id}/stop",
+      "name": "measuring-runs-stop",
+      "section": "4.22",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/measuring-runs-stop.request.json",
+      "response": "api/measuring-runs-stop.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2852"
+    },
+    {
       "method": "POST",
       "path": "/v1/orgs/{org}/milestones",
       "name": "milestones-post",
@@ -10309,6 +10401,46 @@
       "read_resource": "org.pull_todos",
       "streaming": false,
       "owner": "TASK-TODOS"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/github/{owner}",
+      "name": "org-github",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "owner": "github_owner"
+      },
+      "request_kind": "query",
+      "request": "api/org-github.request.json",
+      "response": "api/org-github.response.json",
+      "read_resource": "org.github",
+      "streaming": false,
+      "owner": "ADR-2895"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/github/{owner}/entries",
+      "name": "org-github-entries",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "owner": "github_owner"
+      },
+      "request_kind": "query",
+      "request": "api/org-github-entries.request.json",
+      "response": "api/org-github-entries.response.json",
+      "read_resource": "org.github_entries",
+      "streaming": false,
+      "owner": "ADR-2895"
     },
     {
       "method": "GET",

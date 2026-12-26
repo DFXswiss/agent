@@ -28,12 +28,14 @@ answers of `agent-runner` per release. Every command the script runs goes throug
 | images before the switch | `not_switched`, nothing built |
 | a plan without a decision | `release.plan.output <cause>`, then `plan_failed`; 1 |
 | the caller's working directory | every command runs in `/` |
+| the update service of a Mac | installed once a release command names the approval keys, kept current without them |
 | usage | exit 64 |
 """
 
 from __future__ import annotations
 
 import dataclasses
+import errno
 import gzip
 import hashlib
 import importlib.util
@@ -41,6 +43,7 @@ import io
 import json
 import os
 import plistlib
+import re
 import runpy
 import shutil
 import signal
@@ -51,7 +54,7 @@ import tarfile
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -127,6 +130,12 @@ def program_pin(build: str) -> Any:
     url = PROGRAM_URLS[build]
     data = tarball([(ru.program_member(url), program_content(build))])
     return ru.ProgramPin(PROGRAM_VERSION, url, hashlib.sha256(data).hexdigest(), ru.program_member(url))
+
+
+def git_checksum(text: str) -> str:
+    """What Git itself names a file of this text (`git hash-object`)."""
+    argv = ["git", "hash-object", "--stdin", "--no-filters"]
+    return subprocess.run(argv, input=text, capture_output=True, text=True, check=True).stdout.strip()
 
 
 class FakeDevice:
@@ -229,7 +238,24 @@ class FakeDevice:
         self.admin: str | None = "admin"
         self.installs: list[list[str]] = []
         """Every `workvm install` (as root)."""
+        self.sources: list[list[str]] = []
+        """Every checkout of the update service's own clone (as root)."""
+        self.source_tries: list[int] = []
+        """The return codes of the next checkouts, before `fail` counts."""
+        self.asked: list[str] = []
+        """What root asked the update service's own clone about files of the release."""
+        self.clone_lies = False
+        """The runner account changed its clone: it names another version, script and checksum."""
         self.workvm_rc = 0
+        self.workvm_stderr = ""
+        self.checks: list[str] = []
+        """What `current` named at every check of the slots (`workvm_check`); `-running`: the runner runs on."""
+        self.check_from = 0
+        """The first check (1-based) that answers `check_rc`; those before it are green."""
+        self.check_rc = 0
+        self.check_stderr = ""
+        self.pip_takes = 0.0
+        """The clock time the packages of a new release take."""
         self.accounts = {"HOME": "/var/runner-home", "USER": "runner", "LOGNAME": "runner", "SHELL": "/bin/zsh"}
         """What launchd sets for the runner account (`System.account`)."""
         self.looked_up: list[str] = []
@@ -255,6 +281,17 @@ class FakeDevice:
         self.lock_text: str | None = None
         """What `git show <sha>:scripts/macos-package/lock.json` prints instead (None: `lock`; "": missing)."""
         self.fetched: list[str] = []
+        self.service = base.parent / "service"
+        """The directory of the update service (`System.update_base`), with its LaunchDaemon beside it."""
+        self.service_script = "# self_update.py\n"
+        """`scripts/release/self_update.py` of every commit, at GitHub and in the device's clone."""
+        self.service_checksum: str | None = None
+        """The checksum the clone names for it: its own (None), another one, or none ("")."""
+        self.service_loaded = False
+        self.service_calls: list[str] = []
+        """The `launchctl` actions on the update service that change something."""
+        self.python_foreign = True
+        self.path_foreign = True
 
     @property
     def pid(self) -> Path:
@@ -290,11 +327,20 @@ class FakeDevice:
             system_name=lambda: "Darwin",
             host_tools=self.tools,
             mounted=lambda path: path in self.mounts,
+            update_base=self.service,
+            update_plist=self.service.with_suffix(".plist"),
+            foreign_python=lambda _python, _home, _admin: self.python_foreign,
+            foreign_path=lambda _path, _home, _admin: self.path_foreign,
         )
 
     def fetch(self, url: str, limit: int) -> bytes:
-        assert limit == ru.MAX_TARBALL
         self.fetched.append(url)
+        if url.endswith("/" + ru.UPDATE_SCRIPT):
+            assert limit == ru.MAX_SCRIPT
+            if "download" in self.fail:
+                raise ru.Red("download")
+            return self.service_script.encode()
+        assert limit == ru.MAX_TARBALL
         return self.tarballs[url]
 
     def account(self, name: str) -> dict[str, str]:
@@ -329,7 +375,7 @@ class FakeDevice:
                 return self.fail.pop(word)
         return None
 
-    def run(self, argv: Sequence[str]) -> Any:
+    def run(self, argv: Sequence[str]) -> Any:  # noqa: PLR0911 - one answer per kind of command
         argv = list(argv)
         self.calls.append(argv)
         if argv[:2] == ["sudo", "-u"] and argv[2] != "runner":  # the administrator: Claude Code on the host
@@ -345,14 +391,32 @@ class FakeDevice:
             assert argv[2:5] == ["runner", "-H", "--"]
             return self.as_user(argv[5:])
         if argv[:2] == ["/usr/bin/env", "-i"]:  # `workvm install` as root with the daemon's settings
+            if "read-tree" in argv:  # the source a device that updates itself installs from
+                self.sources.append(argv)
+                return ru.Done(self.source_tries.pop(0) if self.source_tries else self.fail.get("read-tree", 0))
+            if ru.GIT in argv:
+                own = argv.index("--git-dir") + 1
+                assert argv[own] == str(self.service / "repo.git")
+                if ":" in argv[-1]:
+                    self.asked.append(argv[-1])
+                return self.as_user(["git", "-C", *argv[own:]])
             assert f"AGENT_RUNNER_HOME={self.home}" in argv
-            self.installs.append(argv[argv.index("agent_runner") + 1 :])
-            return ru.Done(self.workvm_rc)
+            own = ru.INSTALL_BOOT in argv
+            if argv[-1] in ("--check", "--check-running"):
+                assert own
+                self.checks.append(current(self) + argv[-1].removeprefix("--check"))
+                if len(self.checks) < self.check_from:
+                    return ru.Done(0)
+                return ru.Done(self.check_rc, "", self.check_stderr)
+            self.installs.append(argv[argv.index(sys.executable) if own else argv.index("agent_runner") + 1 :])
+            return ru.Done(self.workvm_rc, "", self.workvm_stderr)
         assert argv[0] == "launchctl"
         return self.launchctl(argv[1:])
 
     def launchctl(self, args: list[str]) -> Any:
         action = args[0]
+        if any(ru.UPDATE_LABEL in arg or arg == str(self.service.with_suffix(".plist")) for arg in args[1:]):
+            return self.launch_service(action, args)
         failed = self.once(args)
         if failed is not None:
             return ru.Done(failed)
@@ -377,6 +441,20 @@ class FakeDevice:
             self.connect()
         return ru.Done(0)
 
+    def launch_service(self, action: str, args: list[str]) -> Any:
+        """`launchctl` on the update service, never on the runner's daemon."""
+        if action == "print":
+            return ru.Done(0 if self.service_loaded else 113)
+        self.service_calls.append(action)
+        if action == "bootstrap":
+            assert args[1:] == ["system", str(self.service.with_suffix(".plist"))]
+            assert not self.service_loaded  # launchd refuses a loaded one
+            self.service_loaded = "service_bootstrap" not in self.fail
+            return ru.Done(0 if self.service_loaded else 5)
+        assert args == ["bootout", f"system/{ru.UPDATE_LABEL}"]
+        was, self.service_loaded = self.service_loaded, False
+        return ru.Done(0 if was else 3)
+
     def as_user(self, argv: list[str]) -> Any:  # noqa: PLR0911, PLR0912, PLR0915 - one branch per command
         word = Path(argv[0]).name
         failed = self.once(argv)
@@ -384,7 +462,9 @@ class FakeDevice:
             return ru.Done(failed)
         if word == "git":
             sub = argv[3] if argv[1] == "-C" else argv[1]
-            if sub == "clone":
+            if self.clone_lies and argv[2] == str(self.base / "repo.git") and ":" in argv[-1] and sub != "fetch":
+                return ru.Done(0, json.dumps({"claude_code": "9.9.9"}))
+            if sub in ("clone", "init"):
                 Path(argv[-1]).mkdir(parents=True)
             elif sub == "worktree" and argv[4] == "add":  # a release of this change: it has the drain
                 (Path(argv[-2]) / ru.DRAIN_MODULE).parent.mkdir(parents=True)
@@ -394,6 +474,8 @@ class FakeDevice:
                 self.known.add(argv[-1])
             elif sub == "cat-file":
                 return ru.Done(0 if argv[-1].split("^")[0] in self.known else 128)
+            elif sub == "show" and argv[-1].endswith(":" + ru.UPDATE_SCRIPT):
+                return ru.Done(0, self.service_script)
             elif sub == "show" and argv[-1].endswith(":" + ru.PROGRAM_LOCK):
                 if self.lock_text == "":
                     return ru.Done(128, "", "path does not exist")
@@ -403,6 +485,10 @@ class FakeDevice:
                 if self.pin_text == "":
                     return ru.Done(128, "", "path does not exist")
                 return ru.Done(0, self.pin_text if self.pin_text is not None else json.dumps({"claude_code": self.pin}))
+            elif sub == "rev-parse" and argv[-1].endswith(":" + ru.UPDATE_SCRIPT):
+                if self.service_checksum == "":
+                    return ru.Done(128, "", "path does not exist")
+                return ru.Done(0, (self.service_checksum or git_checksum(self.service_script)) + "\n")
             elif sub == "rev-parse":  # the checkout of the installation the legacy daemon runs from
                 return ru.Done(0, self.source_sha + "\n")
             elif sub == "status":
@@ -446,6 +532,8 @@ class FakeDevice:
         assert word in ("python", "python3.12"), argv
         if argv[1:3] == ["-m", "venv"]:
             (Path(argv[3]) / "bin").mkdir(parents=True)
+        elif argv[1:3] == ["-m", "pip"]:
+            self.now += self.pip_takes
         elif argv[1:3] == ["-c", ru.PLAN_BOOT]:
             return self.components(argv[3:])
         elif argv[1] == "-c" and "write" in argv[2]:  # `record_built`
@@ -714,6 +802,126 @@ def test_a_release_touches_only_what_it_changes(
             # the plan, which every release runs on every device, says so before anything else
             assert main(device, "plan", "--commit", NEW) == 3
             assert device.lines[-1] == "release.red phase=plan reason=current_not_running exit=3"
+
+
+def test_an_exact_release_switches_a_runner_it_does_not_change(device: FakeDevice) -> None:
+    """The device's own update service: afterwards the runner names the release commit itself."""
+    device.service.mkdir(exist_ok=True)
+    device.changes = {"runner": False, "golden": False, "workvm": False}
+    assert main(device, "all", "--commit", NEW, "--exact") == 0
+    assert current(device) == NEW
+    assert any("drain" in call for call in device.calls)
+    assert line(device, "release.plan").startswith(f"release.plan commit={NEW[:12]} runner=switch golden=keep")
+    device.lines.clear()
+    device.calls.clear()
+    assert main(device, "all", "--commit", NEW, "--exact") == 0  # the runner is on it: no second restart
+    assert line(device, "release.switch").startswith(f"release.switch commit={NEW[:12]} state=current")
+    assert not any(call[:2] == ["launchctl", "bootout"] for call in device.calls)
+
+
+def test_a_run_the_service_would_end_begins_no_switch(device: FakeDevice) -> None:
+    """The service ends a run after two hours: a preparation that took half of it leaves the runner as it is, while a
+    release command, which nothing ends, switches."""
+    device.service.mkdir()
+    device.pip_takes = ru.SWITCH_BY_S + 1
+    assert main(device, "all", "--commit", NEW, "--exact") == 1
+    assert device.lines[-1] == "release.red phase=all reason=switch_too_late exit=1"
+    assert (current(device), device.bootouts) == (OLD, [])
+    assert not any("drain" in call for call in device.calls)
+    assert main(device, "all", "--commit", OTHER) == 0
+    assert current(device) == OTHER
+
+
+def test_a_switch_begun_in_time_ends_before_the_service_would_end_it(device: FakeDevice) -> None:
+    """The slowest one: begun at the last moment, every command of it takes as long as it may, the new runner does not
+    connect and the way back is as slow."""
+    text = (SCRIPT.parent / "self_update.py").read_text(encoding="utf-8")
+    [limit] = re.findall(r"^INSTALL_S = (\d+) \* 60 \* 60$", text, re.MULTILINE)
+    conf = device.base.parent / "release.conf"
+    conf.write_text(conf.read_text(encoding="utf-8").replace("HEALTH_TIMEOUT_S=20\n", ""), encoding="utf-8")
+    device.service.mkdir()
+    device.healthy[NEW] = False
+    device.pip_takes = ru.SWITCH_BY_S - 1
+    probe, began = device.probe, device.now
+    seen: list[float] = []
+
+    def slow(argv: Sequence[str], timeout: float) -> Any:
+        seen.append(timeout)
+        device.now += timeout - 0.01
+        return probe(argv, timeout)
+
+    device.probe = slow  # type: ignore[method-assign]
+    assert main(device, "all", "--commit", NEW, "--exact") == 2
+    assert (current(device), device.started) == (OLD, OLD)
+    assert max(seen) == int(ru.DEFAULTS["DRAIN_WAIT_S"]) + ru.STEP_S
+    assert device.now - began < int(limit) * 3600
+
+
+@pytest.mark.parametrize("word", ["drain", "-cpR", ru.SWITCH_PENDING])
+def test_a_command_of_a_switch_that_hangs_leaves_the_old_runner_running(device: FakeDevice, word: str) -> None:
+    """The time limit of the command ends it, and the old release goes on. A release command waits as before."""
+    device.service.mkdir()
+    probe = device.probe
+    hung: list[float] = []
+
+    def hangs(argv: Sequence[str], timeout: float) -> Any:
+        if not hung and any(part == word or part.endswith("/" + word) for part in argv):
+            hung.append(timeout)
+            device.now += timeout
+            return ru.Done(ru.TIMED_OUT)
+        return probe(argv, timeout)
+
+    device.probe = hangs  # type: ignore[method-assign]
+    assert main(device, "all", "--commit", NEW, "--exact") == 1
+    assert hung == [ru.STEP_S + (int(ru.DEFAULTS["DRAIN_WAIT_S"]) if word == "drain" else 0)]
+    assert (current(device), device.started, device.loaded) == (OLD, OLD, True)
+    assert device.resumed == [OLD]
+    assert not (device.base / ru.SWITCH_PENDING).exists()
+    hung.clear()
+    assert main(device, "all", "--commit", NEW) == 0
+    assert hung == []
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (False, 9, "daemon_did_not_stop", 1),  # it stopped, and launchd never says so
+        (True, 2, "daemon_did_not_stop", 1),  # it runs on, and launchd says so once the start was refused
+        (True, 9, "daemon_did_not_stop+bootstrap", 3),  # it runs on, and launchd never says so
+    ],
+)
+def test_a_launchd_that_does_not_answer_never_leaves_the_old_runner_stopped(
+    device: FakeDevice, case: tuple[bool, int, str, int]
+) -> None:
+    """Its silence never counts as a stopped runner, whose store would be copied, nor as one that runs, which nobody
+    would start again. Each case: the daemon ignores the stop, how many questions stay without an answer, the reason
+    and how often the old one was started."""
+    stuck, silences, reason, starts = case
+    device.service.mkdir()
+    device.stuck = stuck
+    probe = device.probe
+    asked: list[list[str]] = []
+    tried: list[list[str]] = []
+
+    def silent(argv: Sequence[str], timeout: float) -> Any:
+        words = list(argv)
+        if words[:2] == ["launchctl", "print"]:
+            asked.append(words)
+            if len(asked) <= silences:
+                device.now += timeout
+                return ru.Done(ru.TIMED_OUT)
+        if words[:2] == ["launchctl", "bootstrap"]:
+            tried.append(words)
+            if device.loaded:  # launchd refuses a loaded one
+                return ru.Done(5)
+        return probe(argv, timeout)
+
+    device.probe = silent  # type: ignore[method-assign]
+    assert main(device, "all", "--commit", NEW, "--exact") == 3
+    assert device.lines[-1] == f"release.red phase=all reason={reason} exit=3"
+    assert not any("-cpR" in call for call in device.calls)
+    assert (current(device), device.loaded, device.started, device.resumed) == (OLD, True, OLD, [OLD])
+    assert len(tried) == starts
 
 
 def with_workvms(device: FakeDevice, quota: str = "400") -> None:
@@ -1139,6 +1347,235 @@ def test_the_host_gets_the_pinned_program_login_of_its_architecture(
     assert main(device, "images", "--commit", NEW) == 0
     assert "release.host workvm=not_installed claude=current program=current" in stripped(device)
     assert device.fetched == [PROGRAM_URLS[build]]
+
+
+def test_a_device_that_updates_itself_gets_no_other_program_from_github(device: FakeDevice) -> None:
+    """KONZEPT E-93 point 11: with `--exact` the second program's login program stays as it is, missing or older; the
+    release command brings it to the pin."""
+    with_workvms(device, "")
+    remove_program(device)
+    assert main(device, "all", "--commit", NEW, "--exact") == 0
+    assert current(device) == NEW
+    assert "program=left" in line(device, "release.host workvm=")
+    assert not program_link(device).exists()
+    assert device.fetched == []
+    device.lines.clear()
+    assert main(device, "plan", "--commit", NEW, "--exact") == 0
+    assert "host=keep" in line(device, "release.plan ")
+    assert main(device, "images", "--commit", NEW) == 0
+    assert device.fetched == [PROGRAM_URLS["darwin-arm64"]]
+    assert program_link(device).exists()
+
+
+def test_a_device_that_updates_itself_loads_no_other_branch(device: FakeDevice) -> None:
+    """KONZEPT E-93 point 11: without a clone, `--exact` starts an empty one and fetches the release commit alone; the
+    release command clones as before."""
+    shutil.rmtree(device.base / "repo.git", ignore_errors=True)
+    device.known.clear()
+    assert main(device, "plan", "--commit", NEW, "--exact") == 0
+    git = [call[5:] for call in device.calls if call[5:6] == ["git"]]
+    assert ["git", "init", "--bare", "--quiet", str(device.base / "repo.git")] in git
+    assert not any("clone" in call for call in git)
+    [fetched] = [call for call in git if "fetch" in call]
+    assert fetched[-1] == NEW
+
+
+def test_a_device_that_updates_itself_runs_no_file_of_the_runner_account_as_root(device: FakeDevice) -> None:
+    """`workvm install` runs from the update service's own clone, in a directory of root's that goes afterwards."""
+    with_workvms(device)
+    device.service.mkdir(exist_ok=True)
+    assert main(device, "all", "--commit", NEW, "--exact") == 0
+    [_checked, _again, source], [install] = device.sources, device.installs
+    assert device.checks == [OLD, OLD]  # the slots are checked before the switch, and again after its drain
+    folder = source[source.index("--work-tree") + 1]
+    assert source[source.index("--git-dir") + 1] == str(device.service / "repo.git")
+    assert source[-1] == f"{NEW}:src"
+    assert Path(folder).is_relative_to(device.service)
+    assert install == [sys.executable, "-I", "-c", ru.INSTALL_BOOT, folder, "--runner-account", "runner"]
+    assert not any(str(device.base) in word for word in [*source, *install])
+    assert not Path(folder).exists()
+    assert "workvm=installed" in line(device, "release.host workvm=")
+
+
+@pytest.mark.parametrize("code", ["workvm_slots_busy name=wvm02", "workvm_sudoers_invalid"])
+def test_an_installation_that_would_end_a_running_vm_names_that(device: FakeDevice, code: str) -> None:
+    """The runner runs the release; the work VM part waits until a person ended the VMs (runbook §4)."""
+    with_workvms(device)
+    device.service.mkdir(exist_ok=True)
+    device.workvm_rc, device.workvm_stderr = 1, f"runner.error code={code}\n"
+    assert main(device, "all", "--commit", NEW, "--exact") == 4
+    reason = "workvm_slots_busy" if "busy" in code else "workvm_install"
+    assert device.lines[-1] == f"release.red phase=all reason={reason} exit=4"
+    assert f"release.host workvm_install_output runner.error code={code}" in device.lines
+    assert current(device) == NEW
+
+
+@pytest.mark.parametrize("code", ["workvm_slots_busy name=wvm00", "workvm_slots_self name=WORKVM_SLOTS_SELF"])
+def test_a_switch_that_would_end_a_running_vm_does_not_begin(mac: FakeDevice, code: str) -> None:
+    """The settings on disk give the device other slots than its boundary serves (ADR-1821 section 14)."""
+    assert main(mac, "all", "--commit", NEW) == 0
+    mac.bootouts.clear()
+    mac.check_rc, mac.check_stderr = 1, f"runner.error code={code}\n"
+    assert main(mac, "all", "--commit", OTHER, "--exact") == 1
+    reason = "workvm_slots_busy" if "busy" in code else "workvm_check"
+    assert mac.lines[-1] == f"release.red phase=all reason={reason} exit=1"
+    assert f"release.host workvm_check_output runner.error code={code}" in mac.lines
+    assert (current(mac), mac.bootouts, mac.checks) == (NEW, [], [NEW])
+    assert (mac.service / "floor").read_text(encoding="ascii") == NEW
+
+
+def test_a_vm_started_during_the_drain_stops_the_switch(mac: FakeDevice) -> None:
+    """The operation the drain waited for started it, after the first look at the slots."""
+    assert main(mac, "all", "--commit", NEW) == 0
+    mac.bootouts.clear()
+    mac.resumed.clear()
+    mac.installs.clear()
+    mac.check_from, mac.check_rc = 2, 1
+    mac.check_stderr = "runner.error code=workvm_slots_busy name=wvm00\n"
+    assert main(mac, "all", "--commit", OTHER, "--exact") == 1
+    assert mac.lines[-1] == "release.red phase=all reason=workvm_slots_busy exit=1"
+    assert mac.checks == [NEW, NEW]
+    assert (current(mac), mac.loaded, mac.bootouts, mac.installs) == (NEW, True, [], [])
+    assert mac.resumed == [NEW]  # the old runner executes again
+    assert not (mac.base / ru.SWITCH_PENDING).exists()
+
+
+def test_a_release_the_runner_already_runs_installs_no_other_slots(mac: FakeDevice) -> None:
+    """An operator installed the release before the rollout ordered it: the runner is not restarted, so it would not
+    know the boundary of another number of slots. A release command does as before."""
+    assert main(mac, "all", "--commit", NEW) == 0
+    assert mac.checks == []
+    mac.bootouts.clear()
+    mac.installs.clear()
+    mac.check_rc, mac.check_stderr = 1, "runner.error code=workvm_slots_changed name=wvm02\n"
+    assert main(mac, "all", "--commit", NEW, "--exact") == 1
+    assert mac.lines[-1] == "release.red phase=all reason=workvm_slots_changed exit=1"
+    assert (mac.checks, mac.installs, mac.bootouts) == ([f"{NEW}-running"], [], [])
+    mac.check_rc = 0
+    assert main(mac, "all", "--commit", NEW, "--exact") == 0
+    assert (len(mac.installs), mac.bootouts) == (1, [])
+
+
+def test_the_clone_of_the_runner_account_decides_nothing_root_does(mac: FakeDevice) -> None:
+    """A device that updates itself takes the version of Claude Code and the service's checksum from root's own clone,
+    and installs the work VM part whatever the runner account's plan and record say (ADR-1821 section 14)."""
+    with_workvms(mac)
+    assert main(mac, "all", "--commit", NEW) == 0
+    mac.installs.clear()
+    mac.asked.clear()
+    mac.claude = "2.0.9"
+    mac.service_script = "# self_update.py of the next release\n"
+    mac.changes = {"runner": True}
+    mac.clone_lies = True
+    assert main(mac, "all", "--commit", OTHER, "--exact") == 0
+    assert mac.claude == mac.pin
+    assert (mac.service / "self_update.py").read_text(encoding="utf-8") == mac.service_script
+    assert len(mac.installs) == 1
+    files = ("images/versions.json", ru.PROGRAM_LOCK, ru.UPDATE_SCRIPT)
+    assert set(mac.asked) == {f"{OTHER}:{file}" for file in files}
+
+
+def test_a_script_of_the_service_root_cannot_read_is_red_and_never_left_out(mac: FakeDevice) -> None:
+    assert main(mac, "all", "--commit", NEW) == 0
+    run = mac.run
+
+    def unreadable(argv: Sequence[str]) -> Any:
+        return ru.Done(128) if ru.GIT in argv and argv[-1].endswith(ru.UPDATE_SCRIPT) else run(argv)
+
+    mac.run = unreadable  # type: ignore[method-assign]
+    assert main(mac, "all", "--commit", OTHER, "--exact") == 4
+    assert "reason=update_checksum" in line(mac, "release.red ")
+    assert current(mac) == OTHER
+
+
+def test_a_source_that_does_not_come_at_once_is_asked_for_again(device: FakeDevice) -> None:
+    with_workvms(device)
+    device.service.mkdir(exist_ok=True)
+    device.source_tries = [128, 128]
+    assert main(device, "all", "--commit", NEW, "--exact") == 0
+    # for the check before the switch, then once each for the check after its drain and for the installation
+    assert len(device.sources) == ru.OWN_TRIES + 2
+    assert len(device.installs) == 1
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_a_source_that_cannot_be_removed_does_not_change_the_result(
+    device: FakeDevice, monkeypatch: pytest.MonkeyPatch, installed: bool
+) -> None:
+    """The installation's own result counts; the next run removes what is left."""
+    with_workvms(device)
+    device.service.mkdir(exist_ok=True)
+    device.workvm_rc = 0 if installed else 1
+    rmdir = os.rmdir
+
+    def busy(path: Any, *args: Any, **kwargs: Any) -> None:
+        if ".source." in str(path) or str(path) == "src":
+            raise OSError(errno.EBUSY, "busy")
+        rmdir(path, *args, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "rmdir", busy)
+        assert main(device, "all", "--commit", NEW, "--exact") == (0 if installed else 4)
+    if installed:
+        assert "workvm=installed" in line(device, "release.host workvm=")
+    else:
+        assert device.lines[-1] == "release.red phase=all reason=workvm_install exit=4"
+    assert list(device.service.glob(".source.*"))
+    device.workvm_rc = 0
+    assert main(device, "all", "--commit", OTHER, "--exact") == 0
+    assert not list(device.service.glob(".source.*"))
+
+
+@pytest.mark.parametrize("trouble", ["git", "directory", "git after the switch"])
+def test_a_source_that_cannot_be_read_installs_nothing(device: FakeDevice, trouble: str) -> None:
+    with_workvms(device)
+    later = trouble == "git after the switch"
+    if trouble != "directory":
+        device.service.mkdir(exist_ok=True)
+        device.fail["read-tree"] = 128
+        device.source_tries = [0, 0] if later else []
+    code = 4 if later else 1
+    assert main(device, "all", "--commit", NEW, "--exact") == code
+    assert device.lines[-1] == f"release.red phase=all reason=workvm_source exit={code}"
+    assert device.installs == []
+    assert current(device) == (NEW if later else OLD)
+
+
+def test_the_source_of_the_commit_runs_without_the_packages_of_the_release(tmp_path: Path) -> None:
+    """With real Git and Python: exactly the commit's files run, and the repository's own module needs no package."""
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", str(tmp_path / "work")]
+    package = tmp_path / "work/src/agent_runner/workvm"
+    package.mkdir(parents=True)
+    (package.parent / "__init__.py").touch()
+    (package / "__init__.py").touch()
+    said = tmp_path / "said"
+    module = "import os\nfrom pathlib import Path\ndef main(argv):\n    Path({!r}).write_text({!r} + ' '.join(argv))\n"
+    (package / "cli.py").write_text(module.format(str(said), "approved "), encoding="utf-8")
+    subprocess.run(["git", "init", "--quiet", str(tmp_path / "work")], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "--quiet", "-m", "release"], check=True)
+    sha = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    base = tmp_path / "service"
+    base.mkdir()
+    subprocess.run(["git", "clone", "--quiet", "--bare", str(tmp_path / "work"), str(base / "repo.git")], check=True)
+    device = ru.Device(
+        conf=ru.load_conf([]),
+        system=ru.System(update_base=base),
+        user="runner",
+        env={"PATH": "/usr/bin"},
+        plist=tmp_path / "plist",
+        base=tmp_path / "runner",
+        python="python3",
+        exact=True,
+    )
+    ru.workvm_install(device, sha)
+    assert said.read_text(encoding="utf-8") == "approved --runner-account runner"
+    assert [path.name for path in base.iterdir()] == ["repo.git"]
+    boot = [sys.executable, "-I", "-S", "-c", ru.INSTALL_BOOT, str(ROOT / "src"), "--runner-account", "runner"]
+    # as another account than root: the module loads, then refuses
+    other = None if os.geteuid() else 65534
+    done = subprocess.run(boot, env={}, capture_output=True, text=True, check=False, user=other)
+    assert (done.returncode, done.stderr) == (1, "runner.error code=workvm_root_required\n")
 
 
 def test_a_download_whose_digest_is_not_the_pin_is_refused(device: FakeDevice) -> None:
@@ -3359,3 +3796,440 @@ def test_a_new_release_on_the_hub_host_without_hub_connection_goes_back(hub_host
     assert (current(hub_host), hub_host.started) == (OLD, OLD)
     services = [call[1] for call in hub_host.calls if call[0] == "systemctl" and call[1] != "show"]
     assert services == ["stop", "daemon-reload", "start", "stop", "daemon-reload", "start"]
+
+
+# -- the update service of a Mac (ADR-1821 section 14) ------------------------------------------------------------
+
+KEY, SECOND_KEY = "SHA256:" + "A" * 43, "SHA256:" + "B" * 42 + "+"
+DEVICE_ID = "0193002d-0000-7000-8000-0000000000d1"
+
+
+def names(device: FakeDevice, *keys: str) -> None:
+    """The release command names the approval keys from now on."""
+    conf = device.base.parent / "release.conf"
+    kept = [found for found in conf.read_text(encoding="utf-8").splitlines() if "RELEASE_APPROVERS" not in found]
+    conf.write_text("\n".join([*kept, f"RELEASE_APPROVERS={','.join(keys)}"]) + "\n", encoding="utf-8")
+
+
+@pytest.fixture
+def mac(device: FakeDevice) -> FakeDevice:
+    """A device whose operator named one approval key."""
+    (device.home / "device.json").write_text(json.dumps({"device_id": DEVICE_ID}), encoding="utf-8")
+    names(device, KEY)
+    return device
+
+
+def test_the_first_release_command_that_names_the_keys_installs_the_update_service(mac: FakeDevice) -> None:
+    assert main(mac, "all", "--commit", NEW) == 0
+    assert "release.host update=installed" in mac.lines
+    url = f"https://raw.githubusercontent.com/DFXswiss/agent/{NEW}/scripts/release/self_update.py"
+    assert url in mac.fetched  # as root from GitHub, never from the runner account's clone
+    assert (mac.service / "self_update.py").read_text(encoding="utf-8") == mac.service_script
+    assert json.loads((mac.service / "config.json").read_bytes()) == {
+        "approvers": [KEY],
+        "device_id": DEVICE_ID,
+        "order": str(mac.home / "release" / "order.json"),
+        "current": str(mac.base / "current"),
+    }
+    plist = plistlib.loads(mac.service.with_suffix(".plist").read_bytes())
+    assert plist["Label"] == "swiss.dfx.agent-runner.update"
+    assert plist["ProgramArguments"] == ["/opt/python3.12", "-I", str(mac.service / "self_update.py")]
+    assert plist["EnvironmentVariables"] == {"PATH": "/usr/bin", "SUDO_USER": "admin"}
+    assert (plist["StartInterval"], plist["RunAtLoad"], "UserName" in plist) == (60, True, False)
+    assert mac.service_loaded
+    assert (mac.service / "floor").read_text(encoding="ascii") == NEW
+    files = [mac.service / name for name in ("self_update.py", "config.json", "floor")]
+    for path in (*files, mac.service.with_suffix(".plist")):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o644
+
+
+@pytest.mark.parametrize("value", [None, ""], ids=["no setting", "an empty one"])
+def test_without_named_keys_a_device_gets_no_update_service(device: FakeDevice, value: str | None) -> None:
+    if value is not None:
+        names(device)
+    assert main(device, "all", "--commit", NEW) == 0
+    assert not device.service.exists()
+    assert device.service_calls == []
+    assert not any("update=" in found for found in device.lines)
+
+
+def test_a_release_without_keys_keeps_whom_the_device_trusts_and_the_running_service(mac: FakeDevice) -> None:
+    """The service's own run names no key: it takes the new script along and never ends itself."""
+    assert main(mac, "all", "--commit", NEW) == 0
+    trusted = (mac.service / "config.json").read_bytes()
+    conf = mac.base.parent / "release.conf"
+    conf.write_text(conf.read_text(encoding="utf-8").replace(f"RELEASE_APPROVERS={KEY}\n", ""), encoding="utf-8")
+    mac.service_calls.clear()
+    mac.service_script = "# self_update.py of the next release\n"
+    assert main(mac, "all", "--commit", OTHER) == 0
+    assert (mac.service / "self_update.py").read_text(encoding="utf-8") == mac.service_script
+    assert (mac.service / "config.json").read_bytes() == trusted
+    assert mac.service_calls == []
+    assert mac.service_loaded
+
+
+@pytest.mark.parametrize("comes_up", [True, False])
+def test_a_release_command_notes_the_release_it_starts_to_install(mac: FakeDevice, comes_up: bool) -> None:
+    """The update service then takes no older one, also when this release goes back (ADR-1821 section 14)."""
+    assert main(mac, "all", "--commit", NEW) == 0
+    mac.healthy[OTHER] = comes_up
+    assert main(mac, "all", "--commit", OTHER) == (0 if comes_up else 2)
+    assert current(mac) == (OTHER if comes_up else NEW)
+    assert (mac.service / "floor").read_text(encoding="ascii") == OTHER
+
+
+def test_a_release_that_keeps_the_runner_is_noted_too(mac: FakeDevice) -> None:
+    """Its images and host parts are installed; one that waits for its switch is not started yet."""
+    assert main(mac, "all", "--commit", NEW) == 0
+    assert main(mac, "images", "--commit", OTHER) == 1
+    assert "reason=not_switched" in line(mac, "release.red ")
+    assert (mac.service / "floor").read_text(encoding="ascii") == NEW
+    mac.changes = {"runner": False, "golden": True, "workvm": False}
+    assert main(mac, "all", "--commit", OTHER) == 0
+    assert current(mac) == NEW
+    assert (mac.service / "floor").read_text(encoding="ascii") == OTHER
+
+
+def test_the_next_release_command_repairs_a_service_that_cannot_read_its_files(mac: FakeDevice) -> None:
+    assert main(mac, "all", "--commit", NEW) == 0
+    floor, left, result = (mac.service / name for name in ("floor", "not-ready", "result.json"))
+    floor.write_text("damaged", encoding="ascii")
+    result.write_text("{", encoding="utf-8")
+    left.touch()
+    mac.lines.clear()
+    assert main(mac, "plan", "--commit", NEW) == 0
+    assert "host=do" in line(mac, "release.plan ")
+    assert main(mac, "images", "--commit", NEW) == 0
+    assert "release.host update=installed" in mac.lines
+    assert floor.read_text(encoding="ascii") == NEW
+    assert not left.exists()
+    assert not result.exists()
+    mac.lines.clear()
+    assert main(mac, "plan", "--commit", NEW) == 0
+    assert "host=keep" in line(mac, "release.plan ")
+
+
+def _writable_by_others(config: Path) -> None:
+    config.chmod(0o666)
+
+
+def _through_a_link(config: Path) -> None:
+    config.rename(config.with_name("elsewhere"))
+    config.symlink_to(config.with_name("elsewhere"))
+
+
+def _no_file(config: Path) -> None:
+    config.unlink()
+    config.mkdir()
+
+
+def _content(**changed: Any) -> Callable[[Path], None]:
+    def change(config: Path) -> None:
+        document = {**json.loads(config.read_bytes()), **changed}
+        config.write_text(json.dumps(document), encoding="utf-8")
+
+    return change
+
+
+@pytest.mark.parametrize("marked", [True, False])
+@pytest.mark.parametrize(
+    "breaks",
+    [
+        _writable_by_others,
+        _through_a_link,
+        _no_file,
+        lambda config: config.write_text("[]", encoding="utf-8"),
+        lambda config: config.write_text("{", encoding="utf-8"),
+        _content(more="x"),
+        _content(approvers=[]),
+        _content(approvers=["SHA256:short"]),
+        _content(approvers=[7]),
+        _content(device_id="x"),
+        _content(order="order.json"),
+    ],
+)
+def test_a_release_command_without_keys_never_makes_an_untrusted_configuration_trusted(
+    mac: FakeDevice, breaks: Callable[[Path], None], marked: bool
+) -> None:
+    """Someone else may have chosen its approval keys: it stays as it is, and only a command that names the keys
+    replaces it."""
+    assert main(mac, "all", "--commit", NEW) == 0
+    config, left = mac.service / "config.json", mac.service / "not-ready"
+    breaks(config)
+    if marked:
+        left.touch()
+    before = config.lstat()
+    names(mac)
+    assert main(mac, "images", "--commit", NEW) == 4
+    assert mac.lines[-1] == "release.red phase=images reason=update_config_untrusted exit=4"
+    assert (config.lstat().st_ino, config.lstat().st_mode) == (before.st_ino, before.st_mode)
+    assert left.exists() is marked
+    if config.is_dir():
+        config.rmdir()
+    names(mac, KEY)
+    assert main(mac, "images", "--commit", NEW) == 0
+    assert json.loads(config.read_bytes())["approvers"] == [KEY]
+    assert stat.S_IMODE(config.lstat().st_mode) == 0o644
+    assert not left.exists()
+
+
+def test_a_configuration_of_another_account_is_not_trusted(mac: FakeDevice, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert main(mac, "all", "--commit", NEW) == 0
+    names(mac)
+    own = os.geteuid()
+    monkeypatch.setattr(os, "geteuid", lambda: own + 1)
+    assert main(mac, "images", "--commit", NEW) == 4
+    assert "reason=update_config_untrusted" in line(mac, "release.red phase=images")
+
+
+def test_a_file_that_cannot_be_read_is_never_a_missing_one(mac: FakeDevice, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without the note the service could take an older release later, so the switch does not begin."""
+    assert main(mac, "all", "--commit", NEW) == 0
+    stat_of = Path.stat
+
+    def broken(name: str) -> Callable[..., Any]:
+        def answer(path: Path, **kwargs: Any) -> Any:
+            if path == mac.service / name:
+                raise OSError(errno.EIO, "input/output error")
+            return stat_of(path, **kwargs)
+
+        return answer
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "stat", broken("config.json"))
+        assert main(mac, "all", "--commit", OTHER) == 1
+    assert mac.lines[-1] == "release.red phase=all reason=update_floor exit=1"
+    assert current(mac) == NEW
+    mac.lines.clear()
+    assert main(mac, "plan", "--commit", NEW) == 0
+    assert "host=keep" in line(mac, "release.plan ")
+    mac.lines.clear()
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "stat", broken("not-ready"))
+        assert main(mac, "plan", "--commit", NEW) == 0
+    assert "host=do" in line(mac, "release.plan ")
+
+
+def test_a_note_that_cannot_be_read_again_stops_the_update_before_the_runner_stops(mac: FakeDevice) -> None:
+    assert main(mac, "all", "--commit", NEW) == 0
+    mac.bootouts.clear()
+    (mac.service / "floor").unlink()
+    (mac.service / "floor").mkdir()
+    assert main(mac, "all", "--commit", OTHER, "--exact") == 1
+    assert mac.lines[-1] == "release.red phase=all reason=update_floor exit=1"
+    assert (current(mac), mac.bootouts) == (NEW, [])
+
+
+def test_a_newer_release_started_meanwhile_stops_an_update_the_device_began(mac: FakeDevice) -> None:
+    """A release command noted a newer release after the service's checks and went back; this run asks once more."""
+    assert main(mac, "all", "--commit", NEW) == 0
+    mac.fail["merge-base"] = 1  # what is noted is no part of the release
+    assert main(mac, "all", "--commit", OTHER, "--exact") == 1
+    assert "reason=older_than_installed" in line(mac, "release.red ")
+    assert (mac.service / "floor").read_text(encoding="ascii") == NEW
+    assert current(mac) == NEW
+    [asked] = [call for call in mac.calls if "merge-base" in call]
+    assert asked[-3:] == ["--is-ancestor", NEW, OTHER]
+    assert asked[asked.index("--git-dir") + 1] == str(mac.service / "repo.git")
+    assert main(mac, "all", "--commit", OTHER, "--exact") == 0
+    assert (mac.service / "floor").read_text(encoding="ascii") == OTHER
+
+
+def test_a_release_that_cannot_be_noted_changes_nothing(mac: FakeDevice) -> None:
+    assert main(mac, "all", "--commit", NEW) == 0
+    (mac.service / "floor").unlink()
+    (mac.service / "floor").mkdir()
+    assert main(mac, "all", "--commit", OTHER) == 1
+    assert "reason=update_floor" in line(mac, "release.red ")
+    assert current(mac) == NEW
+
+
+def test_a_changed_key_list_alone_is_work_for_the_host(mac: FakeDevice) -> None:
+    """The release command skips a device whose plan has nothing to do, so the plan names a changed list."""
+    assert main(mac, "all", "--commit", NEW) == 0
+    mac.lines.clear()
+    assert main(mac, "plan", "--commit", NEW) == 0
+    assert "host=keep" in line(mac, "release.plan ")
+    names(mac, SECOND_KEY)
+    mac.lines.clear()
+    assert main(mac, "plan", "--commit", NEW) == 0
+    assert "host=do" in line(mac, "release.plan ")
+    assert main(mac, "images", "--commit", NEW) == 0
+    assert json.loads((mac.service / "config.json").read_bytes())["approvers"] == [SECOND_KEY]
+    assert mac.service_calls[-2:] == ["bootout", "bootstrap"]
+    assert mac.service_loaded
+
+
+def test_a_key_of_another_form_stops_the_release_command(mac: FakeDevice) -> None:
+    names(mac, KEY, "SHA256:short")
+    assert main(mac, "all", "--commit", NEW) == 1
+    assert "reason=conf_invalid" in line(mac, "release.red ")
+    assert current(mac) == OLD
+
+
+def _python_of_the_runner(mac: FakeDevice) -> None:
+    mac.python_foreign = False
+
+
+def _path_of_the_runner(mac: FakeDevice) -> None:
+    mac.path_foreign = False
+
+
+def _no_device(mac: FakeDevice) -> None:
+    (mac.home / "device.json").unlink()
+
+
+def _no_download(mac: FakeDevice) -> None:
+    mac.fail["download"] = 1
+
+
+def _another_checksum(mac: FakeDevice) -> None:
+    mac.service_checksum = git_checksum("# another self_update.py\n")
+
+
+def _no_checksum(mac: FakeDevice) -> None:
+    mac.service_checksum = ""
+
+
+def _no_bootstrap(mac: FakeDevice) -> None:
+    mac.fail["service_bootstrap"] = 1
+
+
+@pytest.mark.parametrize(
+    ("breaks", "reason", "loaded"),
+    [
+        (_python_of_the_runner, "update_python", False),
+        (_path_of_the_runner, "update_path", False),
+        (_no_device, "update_device_unknown", False),
+        (_no_download, "update_download", False),
+        (_another_checksum, "update_checksum", False),
+        (_no_checksum, "update_checksum", False),
+        (_no_bootstrap, "update_bootstrap", False),
+    ],
+)
+def test_a_service_that_cannot_be_installed_is_red_and_the_new_runner_stays(
+    mac: FakeDevice, breaks: Callable[[FakeDevice], None], reason: str, loaded: bool
+) -> None:
+    breaks(mac)
+    assert main(mac, "all", "--commit", NEW) == 4
+    assert f"reason={reason}" in line(mac, "release.red ")
+    assert current(mac) == NEW
+    assert mac.service_loaded is loaded
+    assert (mac.service / "self_update.py").exists() is (reason == "update_bootstrap")  # nothing unproven is written
+
+
+RUNNER_UID, ADMIN_UID, OTHER_UID, OTHER_GID = 501, 502, 503, 20
+PYTHON = "/opt/homebrew/bin/python3"
+
+
+def _path_found(uid: int = 0, gid: int = 0, mode: int = 0o755) -> Any:
+    return SimpleNamespace(st_uid=uid, st_gid=gid, st_mode=mode)
+
+
+@pytest.mark.parametrize(
+    ("found", "groups", "admin", "trusted"),
+    [
+        ({}, [OTHER_GID], None, True),
+        ({"/opt/homebrew": _path_found(ADMIN_UID, 80, 0o775)}, [OTHER_GID], "operator", True),
+        ({"/opt/homebrew": _path_found(ADMIN_UID, 80, 0o775)}, [OTHER_GID], None, False),  # no administrator is named
+        ({"/opt/homebrew": _path_found(ADMIN_UID, 80, 0o775)}, [OTHER_GID, 80], "operator", False),
+        ({"/opt/homebrew": _path_found(ADMIN_UID, OTHER_GID, 0o775)}, [80], "operator", False),
+        ({"/opt/homebrew/bin": _path_found(OTHER_UID)}, [OTHER_GID], "operator", False),
+        ({"/opt/homebrew/bin": _path_found(RUNNER_UID)}, [OTHER_GID], "operator", False),
+        ({"/opt": _path_found(mode=0o1777)}, [OTHER_GID], "operator", False),
+        ({}, [OTHER_GID], "runner", False),  # the runner account is no administrator
+    ],
+)
+def test_root_starts_only_a_python_of_root_or_the_administrator(
+    monkeypatch: pytest.MonkeyPatch,
+    found: dict[str, Any],
+    groups: list[int],
+    admin: str | None,
+    trusted: bool,
+) -> None:
+    home = Path("/var/runner/agent-runner")
+    paths = {str(home): _path_found(RUNNER_UID), **found}
+    people = {"runner": RUNNER_UID, "operator": ADMIN_UID}
+    for name in ("stat", "lstat"):
+        monkeypatch.setattr(ru.Path, name, lambda path, **_more: paths.get(str(path), _path_found()))
+    monkeypatch.setattr(ru.os, "getgrouplist", lambda _name, _gid: groups)
+    monkeypatch.setattr(ru.pwd, "getpwuid", lambda uid: SimpleNamespace(pw_uid=uid, pw_name="runner", pw_gid=OTHER_GID))
+    monkeypatch.setattr(ru.pwd, "getpwnam", lambda name: SimpleNamespace(pw_uid=people[name]))
+    result = ru.foreign_python(PYTHON, home, admin)
+    monkeypatch.undo()
+    assert result is trusted
+
+
+class Owners:
+    """Real directories and links whose owner is root, or the runner account for the paths in `runners`."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.home, self.monkeypatch = tmp_path / "home", monkeypatch
+        self.home.mkdir()
+        self.runners = {str(self.home)}
+
+    def _state(self, path: Path, **more: Any) -> Any:
+        found = os.stat(path, **more)
+        mode = stat.S_IFMT(found.st_mode) | (0o777 if stat.S_ISLNK(found.st_mode) else 0o755)  # a link's says nothing
+        return _path_found(RUNNER_UID if str(path) in self.runners else 0, mode=mode)
+
+    def ask(self, question: Callable[[str, Path, str | None], bool], value: str) -> bool:
+        def state(path: Path, *, follow_symlinks: bool = True) -> Any:
+            return self._state(path, follow_symlinks=follow_symlinks)
+
+        person = SimpleNamespace(pw_uid=RUNNER_UID, pw_name="runner", pw_gid=OTHER_GID)
+        with self.monkeypatch.context() as patched:
+            patched.setattr(ru.Path, "stat", state)
+            patched.setattr(ru.Path, "lstat", lambda path: self._state(path, follow_symlinks=False))
+            patched.setattr(ru.os, "getgrouplist", lambda _name, _gid: [OTHER_GID])
+            patched.setattr(ru.pwd, "getpwuid", lambda _uid: person)
+            return question(value, self.home, None)
+
+
+@pytest.fixture
+def owners(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Owners:
+    return Owners(tmp_path, monkeypatch)
+
+
+def test_every_link_on_the_way_to_the_python_counts(tmp_path: Path, owners: Owners) -> None:
+    """A link of the runner account between two trusted places could be pointed elsewhere later."""
+    first, middle, last = (tmp_path / name / "python3" for name in ("first", "middle", "last"))
+    for path in (first, middle, last):
+        path.parent.mkdir()
+    last.touch()
+    middle.symlink_to(last)
+    first.symlink_to(middle)
+    assert owners.ask(ru.foreign_python, str(first))
+    for path in (middle, middle.parent):
+        owners.runners = {str(owners.home), str(path)}
+        assert not owners.ask(ru.foreign_python, str(first))
+
+
+def test_a_link_between_two_directories_counts(tmp_path: Path, owners: Owners) -> None:
+    """`opt/python3` where `opt` is a link into a directory of the runner account that links on to a trusted one."""
+    real, between, opt = tmp_path / "real", tmp_path / "between", tmp_path / "opt"
+    (real / "bin").mkdir(parents=True)
+    (real / "python3").touch()
+    between.mkdir()
+    (between / "link").symlink_to("../real/bin/..")
+    opt.symlink_to("between/link")
+    assert owners.ask(ru.foreign_python, str(opt / "python3"))
+    for path in (between, between / "link", opt, real / "bin"):
+        owners.runners = {str(owners.home), str(path)}
+        assert not owners.ask(ru.foreign_python, str(opt / "python3"))
+
+
+def test_a_python_that_is_not_there_or_links_in_a_circle_is_not_started(tmp_path: Path, owners: Owners) -> None:
+    (tmp_path / "circle").symlink_to("circle")
+    for value in (str(tmp_path / "missing"), str(tmp_path / "circle"), "python3"):
+        assert not owners.ask(ru.foreign_python, value)
+
+
+def test_root_looks_programs_up_only_where_the_runner_account_cannot_write(tmp_path: Path, owners: Owners) -> None:
+    good, bad, missing = (tmp_path / name for name in ("good", "bad", "missing"))
+    good.mkdir()
+    bad.mkdir()
+    owners.runners.add(str(bad))
+    assert owners.ask(ru.foreign_path, f"{good}:{missing}/bin")
+    for value in (f"{good}:{bad}", f"{bad}/none:{good}", f"{good}:", "", "bin"):
+        assert not owners.ask(ru.foreign_path, value)

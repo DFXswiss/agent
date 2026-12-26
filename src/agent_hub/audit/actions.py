@@ -88,6 +88,9 @@ AUDIT_ACTIONS = frozenset(
         "read.org.pull_ignores",
         "pull_ignore.add",
         "pull_ignore.remove",
+        "read.org.measuring_runs",  # ADR-2852
+        "measuring_run.start",
+        "measuring_run.stop",
         "read.org.pull_open_counts",  # ADR-1516
         "read.org.pull_open_history",  # the history of the open pull requests (`agent_hub.pulls.history`)
         "read.org.pull_open_list",  # ADR-1516 section 5
@@ -259,6 +262,8 @@ AUDIT_ACTIONS = frozenset(
         "read.task.todos",
         "read.org.pull_todos",
         "read.org.repairs",  # ADR-2778
+        "read.org.github",  # ADR-2895
+        "read.org.github_entries",  # ADR-2895
         "task.due",
         "read.org.topic.timeline",
         "task.model_consent",
@@ -444,6 +449,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.fix_orders",  # ADR-1088 section 6
         "read.device.ci_starts",  # pull-request-records.md "The comments end"
         "read.device.launcher_orders",  # ADR-2020 section 4, ML-03
+        "read.device.release_update",  # ADR-1821 section 14
         "read.device.guest_links",  # ADR-2020 D-2020-7, ML-06
         "read.device.images",  # ADR-2020 D-2020-8, ML-05
         "read.device.notices",  # ADR-1316 P4

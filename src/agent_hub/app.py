@@ -63,6 +63,7 @@ from agent_hub.notifications import kinds as notification_kinds
 from agent_hub.notifications import preferences
 from agent_hub.operations import limits as operation_limits
 from agent_hub.orgs import logs as org_logs
+from agent_hub.platform import fleet_store
 from agent_hub.prflow import ready_writer
 from agent_hub.registry import (
     DECISION_FIELDS,
@@ -80,6 +81,7 @@ from agent_hub.scheduler import load as scheduler_load
 from agent_hub.scheduler import occupancy as scheduler_occupancy
 from agent_hub.sessions import rows as session_rows
 from agent_hub.stream.service import StreamService
+from agent_hub.subscriptions.rehearsal import Rehearsal
 from agent_hub.tasks import completion
 from agent_hub.tasks import days as task_days
 from agent_hub.tasks import fields as task_fields
@@ -235,13 +237,19 @@ def _context_started(app: FastAPI, context: HubContext) -> None:
     runplace_store.started()
 
 
-async def _pools(given: Pool | None, config: HubConfig) -> tuple[Pool, HubPool | None]:
+async def _pools(given: Pool | None, config: HubConfig, clock: Clock) -> tuple[Pool, HubPool | None]:
     """The pool the hub works with, and the same pool once more when the hub opened it itself and closes it at its
     stop: None for a pool of the caller."""
     if given is not None:
         return given, None
     # the device calls and every other borrower each get their own connections (`agent_hub.db.pool.HubPool`)
-    own_pool = await asyncio.to_thread(open_served_pool, config.database, timeout=POOL_OPEN_TIMEOUT_SECONDS)
+    # and what the summary reads is read once before the hub serves (ADR-2721)
+    own_pool = await asyncio.to_thread(
+        open_served_pool,
+        config.database,
+        timeout=POOL_OPEN_TIMEOUT_SECONDS,
+        rehearse=Rehearsal(config, clock),
+    )
     return own_pool, own_pool
 
 
@@ -281,7 +289,7 @@ def create_app(
 
     @asynccontextmanager
     async def serving(app: FastAPI) -> AsyncIterator[None]:
-        active, own_pool = await _pools(pool, config)
+        active, own_pool = await _pools(pool, config, clock)
         read_log = ReadLog(active, window=read_log_window, clock=clock)
         context = HubContext(
             config=config,
@@ -322,6 +330,7 @@ def create_app(
             await runner.stop()
             _merging_stopped(installed=installed)
             await read_log.stop()
+            await fleet_store.stop(app.state)  # a running build of the fleet's answer ends before its pool closes
             if own_pool is not None:
                 await asyncio.to_thread(own_pool.close)
 
