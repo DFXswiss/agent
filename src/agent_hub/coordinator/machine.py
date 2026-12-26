@@ -135,8 +135,10 @@ decision is the one above):
   (`_quick`). Its test runs are operations of the task, whose results are sealed for the hub: it waits while one runs
   (`Facts.operating`) or has just ended and the session has not taken it yet (`Facts.operated_at`), at most `FIX_WAIT`,
   then orders Review 1; a red check brings a new head, whose steps start again. No first job comes while the task still
-  works on an operation or in a subagent (`WORK_RUNNING`), at most `FIX_WAIT`. A head pushed out of the quick checks
-  counts a round, so they never repeat without a bound: past `ROUNDS` the machine asks the person.
+  works on an operation or in a subagent (`WORK_RUNNING`), at most `FIX_WAIT`. Only work on this pull request counts,
+  never that on another one of the task: an operation or a subagent belongs to the pull request its session wrote to or
+  got a job of last (`store.worked_on`). A head pushed out of the quick checks counts a round, so they never repeat
+  without a bound: past `ROUNDS` the machine asks the person.
 - One conflict is ordered once: a head whose conflict got its job gets no second one, neither here nor from auto-fix
   (`State.conflict_given`, `conflict_ordered`), whatever its label, its merge state in between or the machine's question
   say since; and while an order auto-fix gave before still stands (`Facts.fix_open`) the machine waits for it
@@ -566,11 +568,15 @@ class Facts:
     operating: bool = False
     """An operation of the task is `accepted` or `executing` (`store.operating`): the session works on its job - the
     full suite of a `review_2` job's step 0b, for example - although no session runs, so a review run is not judged
-    ended (`_run_ended`)."""
+    ended (`_run_ended`). While the hub leads only an operation on this pull request counts (`store.work_of`)."""
     leads: bool = False
     """The switch `hub_leads_pulls` is on (module docstring, "The hub leads"); false, every decision is as before."""
     operated_at: datetime | None = None
-    """When the newest operation of the task ended (`store.operated_at`), read only while the hub leads."""
+    """When the newest operation of the task on this pull request ended (`store.work_of`; only one that ended within
+    `DELIVERY_BOUND`), read only while the hub leads."""
+    helper_elsewhere: bool = False
+    """Every running subagent of the task works on another pull request (`store.work_of`), so none can change this head;
+    read only while the hub leads."""
     held: bool = False
     """The pull request waits for a person by its label `waits-for:<login>` (ADR-1517), read only while the hub
     leads."""
@@ -1482,7 +1488,8 @@ def _run_ended(facts: Facts, began: datetime, now: datetime) -> bool:
     (the GitHub quota), or none started at all (a failed start). The session's turn has ended too: the machine decides
     only then (`decide`). An operation of the task that has not ended keeps the run open (`Facts.operating`): the
     platform wakes the session when it ends, and `REVIEW_WAIT` still bounds the wait."""
-    if not facts.helpers_read or facts.helper_busy_since is not None or facts.operating:
+    helping = facts.helper_busy_since is not None and not facts.helper_elsewhere
+    if not facts.helpers_read or helping or facts.operating:
         return False
     quiet = began if facts.helper_quiet_since is None else max(began, facts.helper_quiet_since)
     return now - quiet > REVIEW_IDLE
@@ -1493,7 +1500,7 @@ def _review_running(facts: Facts, state: State, now: datetime) -> bool:
     created since the step began still runs, within `REVIEW_WAIT` of the step's start - so the first job of a run does
     not start the run a second time (test (a) of 2026-12-23: the hub's `review_2` job came while the review it ordered
     ran on another order)."""
-    busy = facts.helper_busy_since
+    busy = None if facts.helper_elsewhere else facts.helper_busy_since
     since = cast(datetime, state.since)
     return facts.helpers_read and busy is not None and busy >= since and now - since <= REVIEW_WAIT
 
@@ -1528,7 +1535,8 @@ def _quick(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State 
     busy = facts.operating or (facts.operated_at is not None and _settling(facts, facts.operated_at, now))
     if not state.quick:
         since = cast(datetime, state.since)
-        if (busy or facts.helper_busy_since is not None) and now - since <= FIX_WAIT:
+        helping = facts.helper_busy_since is not None and not facts.helper_elsewhere
+        if (busy or helping) and now - since <= FIX_WAIT:
             return _waiting(state, (WORK_RUNNING, None, ()))
         if state.rounds > ROUNDS:  # only heads pushed out of the quick checks count past it (`_observed`)
             return _ask(state, now, make_id, ROUNDS_REASON)

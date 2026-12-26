@@ -3,7 +3,7 @@ every pull request"; `agent_hub.coordinator.enrol`, `agent_hub.coordinator.store
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -35,6 +35,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _set,
     _state,
     _sweep,
+    _turn,
 )
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
@@ -135,6 +136,97 @@ def test_a_conflict_goes_ahead_of_the_task_s_other_work(ops: Ops) -> None:
     assert (newest["order"], newest["wait_reason"]) == (None, "other_job")
     [older] = newest["others"].values()
     assert older["order"]["kind"] == "conflict"
+
+
+def _wrote(ops: Ops, task: str, session: str, repo: str, *, number: int, at: datetime) -> None:
+    """The session pushed to the pull request at `at`: the row a device's `github.push` writes."""
+    operation = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
+        " at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'pushed', 'operation', %s)",
+        *(operation, ops.desk.org, repo, number, task, session, operation, at),
+    )
+
+
+def _test_run(ops: Ops, session: str, at: datetime) -> None:
+    """A test run of the session, started at `at`, that has not ended."""
+    ops.desk.execute(
+        "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+        " created_at) SELECT %s, org_id, wg_id, task_id, id, device_id, owner_id, 'test.run', 'executing', %s"
+        " FROM hub.session WHERE id = %s",
+        *(str(uuid7()), at, session),
+    )
+
+
+def _two_pulls(ops: Ops, now: datetime) -> tuple[str, str]:
+    """A task whose session pushed the older pull request `NUMBER`, then the newest one: `(task, session)`."""
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    _another(ops, task, repo, NUMBER + 1, "d" * 40)
+    _wrote(ops, task, session, repo, number=NUMBER, at=now - timedelta(minutes=20))
+    _wrote(ops, task, session, repo, number=NUMBER + 1, at=now - timedelta(minutes=10))
+    _session(ops, session, "idle")
+    return task, session
+
+
+def test_a_test_run_of_one_pull_request_holds_no_review_of_another(ops: Ops) -> None:
+    """The owner's order of 2026-12-26 (#2798, app#2427 and wallet-api#285 waited behind test runs of other pull
+    requests of their task): the pull request the run belongs to waits, the other one gets its quick checks and then
+    its Review 1 while the run goes on. Red on the old state: both waited `work_running`."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    _test_run(ops, session, now - timedelta(minutes=5))
+    _sweep(ops, now)
+    newest = _driver(ops, task)
+    assert (newest["number"], newest["order"], newest["wait_reason"]) == (NUMBER + 1, None, "work_running")
+    [older] = newest["others"].values()
+    assert (older["number"], older["order"]["kind"]) == (NUMBER, "quick_checks")
+    [job] = _jobs(ops)
+    _post(ops, job["id"], session)
+    _turn(ops, session)
+    _sweep(ops, now + timedelta(minutes=1))
+    newest = _driver(ops, task)
+    assert (newest["order"], newest["wait_reason"]) == (None, "work_running")
+    [older] = newest["others"].values()
+    assert older["order"]["kind"] == "review_1"
+
+
+def test_a_test_run_of_the_quick_checks_still_holds_review_1(ops: Ops) -> None:
+    """The run started after the job of the older pull request was delivered, so it belongs to that one, although the
+    session pushed the other one last."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    ops.desk.execute("UPDATE hub.core_pull SET labels = ARRAY['waits-for:someone'] WHERE number = %s", NUMBER + 1)
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    _post(ops, job["id"], session)
+    _test_run(ops, session, now + timedelta(minutes=1))
+    _turn(ops, session)
+    _sweep(ops, now + timedelta(minutes=2))
+    [older] = _driver(ops, task)["others"].values()
+    assert (older["order"]["kind"], older["wait_reason"]) == ("quick_checks", "quick_running")
+
+
+def test_work_belongs_to_the_pull_request_its_session_turned_to_last() -> None:
+    now = datetime(2026, 12, 26, 12, tzinfo=UTC)
+    main, helper, reviewer = UUID(int=1), UUID(int=2), UUID(int=3)
+
+    def at(minute: int) -> datetime:
+        return now + timedelta(minutes=minute)
+
+    written = [
+        store.Touch(main, "o/r#1", at(1)),
+        store.Touch(helper, "o/r#2", at(2)),
+        store.Touch(main, "o/r#3", at(5)),
+    ]
+    assert store.worked_on(written, main, at(4)) == "o/r#1"
+    assert store.worked_on(written, main, at(6)) == "o/r#3"
+    assert store.worked_on(written, helper, None) == "o/r#2"
+    assert store.worked_on(written, main, at(0)) is None
+    assert store.worked_on(written, reviewer, None) is None  # it wrote nothing: the hub cannot tell
+    given = [*written, store.Touch(main, "o/r#1", at(7), job=True)]
+    assert store.worked_on(given, main, at(8)) == "o/r#1"
+    assert store.worked_on(given, reviewer, None) == "o/r#1"  # the subagent of the task's newest job
 
 
 def test_the_hub_leads_a_pull_request_once_its_machine_drives_it(ops: Ops) -> None:
