@@ -5,7 +5,7 @@
 // subscription equivalent). For each, the hub's counters hold the tokens of every answered request, the cost with
 // its basis and the context of the latest request, and the task view's usage strip shows them. After the
 // subscription session the runner polls the owner's quota at the usage double (subscription credential and the
-// oauth beta only); the overview "My subscriptions" shows the windows to the owner (ADR-642). No credential value
+// oauth beta only); the list "All subscriptions" shows the windows to the owner (ADR-642). No credential value
 // leaks (M2c scan). T1 only.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
@@ -145,12 +145,10 @@ test('@E2E-16 @R-6.4 @R-6.5 @R-14.4 @R-P.5 @needs-vm counters, cost basis and co
     { window: 'five_hour', used_percent: 37.5 },
     { window: 'seven_day', used_percent: 12 },
   ]);
-  // the own subscription is a row of the overview "My subscriptions"; its windows are on the third level of its full
-  // list (ADR-642, ADR-796; the section "My own subscription" of the settings is gone)
+  // the own subscription is a row of the list "All subscriptions"; a click opens its windows (ADR-642, ADR-796; the
+  // section "My own subscription" of the settings is gone)
   await openAllSubscriptions(page);
-  const category = page.getByTestId('subscriptions.section');
-  await category.getByTestId('subscriptions.section.toggle').click();
-  const account = category.getByTestId('subscriptions.account');
+  const account = page.getByTestId('subscriptions.account');
   await expect(account).toHaveCount(1, { timeout: 60_000 });
   await account.getByTestId('subscriptions.account.toggle').click();
   const windows = account.getByTestId('subscriptions.account.window');

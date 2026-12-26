@@ -959,6 +959,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Diagramme („Netto frei im Verlauf“ und „Tokenverbrauch pro Stunde“) offen oben auf der Seite, darunter nur die (bis
   zu drei) Abos, die eine Anmeldung oder Prüfung brauchen; die Liste der Abos ist hinter einer Zeile „Abos anzeigen
   (n)“ zugeklappt, die volle Liste `/subscriptions/all` bleibt ([ADR-796](adr/796-calm-pages.md) §8, Ausnahmen von C6 und C2 für diese Seite: die beiden Diagramme stehen untereinander in voller Breite, die Seite darf höher sein).
+  **Geändert 2026-12-26** (der Owner zur Kachel „Abos“ auf dieser Seite: „diese Abos kachel hat auf dieser website nichts verloren, das gehört auf eine eigene website“): `/subscriptions` zeigt keine Liste mehr, nur die Kennzahlen, die Summen je Kategorie und Anbieter, wie viele Abos auf die Person warten, und die zwei Diagramme; alle Abos stehen in der einen Liste `/subscriptions/all` ([ADR-796](adr/796-calm-pages.md) §12).
   **Ausnahme von [E-61](#e-61)** (2026-12-14): Solange der Schalter `start_net_free` an ist, stehen die Kennzahl „Netto frei (DFX Workspace)“ und das Diagramm „Netto frei im Verlauf“ auch auf der Startseite; alles andere der Abos bleibt auf „Meine Abos“ ([ADR-1189](adr/1189-start-page-net-free.md)).
 
 <a id="e-31"></a>
@@ -3019,6 +3020,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Entscheide des Auftraggebers (Anrede, Begriffe, Grenzwerte und weitere) nennt ADR-796.
   **Geändert 2026-12-11** für „Meine Abos“ (`/subscriptions`): die zwei Diagramme stehen offen oben, die Liste ist
   zugeklappt, die Diagramme stehen untereinander in voller Breite – Ausnahmen von C6 und C2 für diese Seite ([ADR-796](adr/796-calm-pages.md) §8, [E-30](#e-30)).
+  **Geändert 2026-12-26** für „Meine Abos“: die Liste steht nicht mehr auf der Seite, sondern auf ihrer eigenen, `/subscriptions/all` ([ADR-796](adr/796-calm-pages.md) §12).
   **Geändert 2026-12-19** für die Übersicht der offenen Pull Requests (`/o/:org/open-pulls`, mit #1828 `/o/:org/pulls`): das Liniendiagramm „Offene Pull Requests im Verlauf“ steht offen ganz oben, über der Zusammenfassung – Ausnahmen von C6 und C14 für diese Seite ([ADR-796](adr/796-calm-pages.md) §10, [ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) §8).
   Wortlaut des Auftrags: „line chart at the very top of the unified Pull Requests page /o/:org/pulls“.
 

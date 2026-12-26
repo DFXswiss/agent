@@ -1,7 +1,7 @@
 """The figures of "My subscriptions", computed once (ADR-091 sections 3, 3b-3d as of 2026-12-04; 03-api.md section
 4.8): `GET /v1/me/subscriptions/summary`.
 
-The page "My subscriptions" (`web/src/ui/screens/subscriptions/SubscriptionsScreen.tsx`) and the agent tool
+The pages "My subscriptions" and "All subscriptions" (`web/src/ui/screens/subscriptions/`) and the agent tool
 (`agent-platform subscriptions summary`, the line of `subscriptions list`, `subscriptions history`) show these figures
 as they are; neither computes one of its own (2026-12-04: "Ich erwarte nicht von dir, dass du das berechnest. Ich
 erwarte von dir, dass du das nachguckst.").
@@ -1684,7 +1684,7 @@ def org_owner_keys(
     """The keys of the organization's subscriptions that ask its admins to act (ADR-1892): `owner_keys` over the
     organization's records (`_records` with the organization as owner), with `programs` (the switch `multi_agent` on)
     those of the second agent program alike (`orgowned.asked_records`) - the rule of the tile (`org_requests`) and of
-    `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, which the page "My subscriptions" lists to every admin."""
+    `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, which the page "All subscriptions" lists to every admin."""
     stored = orgowned.asked_records(connection, org, programs=programs)
     return owner_keys(subscription_rows(_records(connection, org, Query({}, None), now, platform, stored=stored), []))
 

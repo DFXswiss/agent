@@ -516,7 +516,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "command again."
     ),
     ("invalid_argument", "human_only"): (
-        'A check for humans is done by a person: the user clicks into the picture in the web ("Meine Abos") or takes '
+        'A check for humans is done by a person: the user clicks into the picture in the web ("Alle Abos") or takes '
         "the screen over with `agent-platform vnc`, both with this tool signed in as the user; an agent may only give "
         "the automation up (`subscriptions check --relay`)."
     ),

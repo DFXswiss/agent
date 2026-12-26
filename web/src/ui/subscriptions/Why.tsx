@@ -20,6 +20,13 @@ import { NameWithId } from '../calm/NameWithId';
 import { Explain as ExplainSheet } from '../responsive/Explain';
 import { useTexts } from './texts';
 
+/** A subscription a total counts: the hub's figures and, on the list, the row that names it (`Entry`); on the overview,
+ *  which reads no list, null. */
+export interface Listed {
+  readonly account: Account;
+  readonly row: SubscriptionRow | null;
+}
+
 /** The (i) of a figure of this page: the shared (i) (`responsive/Explain.tsx`) with the texts of this page. */
 export function Explain({
   figure,
@@ -134,7 +141,7 @@ export function WhyAccount({
   return (
     <Explain
       figure={shown}
-      // of another owner's subscription the sentence alone: the copy control of its ID is on its line (ADR-796, C9)
+      // of another owner's subscription the sentence alone: its ID is copied in its row menu (ADR-796, C9)
       title={t('subscriptions.why.title', { figure: shown, name: title(row) })}
       testId="subscriptions.account.why"
     >
@@ -245,7 +252,8 @@ export function WhyWindow({
 /**
  * The (i) of "net x% free" of a total – a category of the page or a provider: the mean of the figures of the
  * subscriptions it counts, each weighted equally, with every figure, the sum and the count, and the subscriptions left
- * out and why (`parts` of the hub's totals). `view`: the total of the subscriptions only to look at.
+ * out and why (`parts` of the hub's totals). `view`: the total of the subscriptions only to look at. On the overview,
+ * which has no rows (`Listed.row` null), without a line per subscription: nothing there names one.
  */
 export function WhyTotal({
   name,
@@ -258,8 +266,8 @@ export function WhyTotal({
 }: {
   readonly name: string;
   readonly totals: Totals;
-  /** The subscriptions of the page by key (`entries` of the summary). */
-  readonly entries: ReadonlyMap<string, Entry>;
+  /** The subscriptions of the page by key. */
+  readonly entries: ReadonlyMap<string, Listed>;
   /** The total as the line shows it. */
   readonly free: number;
   readonly view: boolean;
@@ -274,7 +282,9 @@ export function WhyTotal({
     return entry === undefined ? [] : [{ ...part, entry }];
   });
   const counted = parts.flatMap((part) => (part.left === null ? [{ ...part, free: part.freePercent! }] : []));
-  const left = (reason: LeftOut) => parts.filter((part) => part.left === reason);
+  // the subscriptions the page can name, for the two lists
+  const named = parts.flatMap((part) => (part.entry.row === null ? [] : [{ ...part, row: part.entry.row }]));
+  const left = (reason: LeftOut) => named.filter((part) => part.left === reason);
   const shown = netText(free);
   // which windows the figures combine: a reading's figure is a product, a token file's its one fullest window – each
   // rule named only for the figures it made (a total stands only when it counts a figure)
@@ -293,15 +303,19 @@ export function WhyTotal({
         </p>
       )}
       <p>{t('subscriptions.why.mean')}</p>
-      <ul className="list-disc pl-6">
-        {counted.map((part) => (
-          <Item key={part.key} testId="subscriptions.why.item">
-            <Named row={part.entry.row}>
-              {t('subscriptions.why.item', { name: title(part.entry.row), p: percent(part.free) })}
-            </Named>
-          </Item>
-        ))}
-      </ul>
+      {named.length > 0 && (
+        <ul className="list-disc pl-6">
+          {named
+            .filter((part) => part.left === null)
+            .map((part) => (
+              <Item key={part.key} testId="subscriptions.why.item">
+                <Named row={part.row}>
+                  {t('subscriptions.why.item', { name: title(part.row), p: percent(part.freePercent!) })}
+                </Named>
+              </Item>
+            ))}
+        </ul>
+      )}
       <p className="font-semibold tabular-nums [overflow-wrap:anywhere]" data-testid="subscriptions.why.sum">
         {t('subscriptions.why.sum', {
           terms: counted.map((part) => percent(part.free)).join(' + '),
@@ -309,7 +323,7 @@ export function WhyTotal({
           p: percent(free),
         })}
       </p>
-      {parts.some((part) => part.left !== null) && (
+      {named.some((part) => part.left !== null) && (
         <>
           <p>{t('subscriptions.why.left')}</p>
           <ul className="list-disc pl-6">
@@ -317,11 +331,8 @@ export function WhyTotal({
               left(reason).map((part) => (
                 <Item key={part.key} testId="subscriptions.why.left">
                   {/* never "not readable" (2026-12-01): one without a measurement says what it needs */}
-                  <Named row={part.entry.row}>
-                    {t(`subscriptions.why.left.${reason}`, {
-                      name: title(part.entry.row),
-                      status: statusText(part.entry.row),
-                    })}
+                  <Named row={part.row}>
+                    {t(`subscriptions.why.left.${reason}`, { name: title(part.row), status: statusText(part.row) })}
                   </Named>
                 </Item>
               )),

@@ -31,7 +31,7 @@ address in the record itself. The hub holds no key: it stores the sealed text, c
 - **Limit 1** (`clear_for_login`): a person's login with a new account (`claude.login` with `request_id`) runs on a
   platform device that holds no member key, so the device cannot seal the new address. The hub clears the current
   addresses of the record in the same transaction (a row without `sealed`, `reason` `login`), and the owner's client -
-  for an organization's record an admin's client - writes new ones with its next visit of "My subscriptions", one
+  for an organization's record an admin's client - writes new ones with its next visit of "All subscriptions", one
   request for every organization. Until then the row names the reason (`admins_login`, `owner_login`).
   Only a login that stored a new version clears; an idempotent repeat of stored bytes clears nothing.
   The owner's own upload of the primary record (`PUT /v1/me/credentials/claude_subscription`) clears the same way when

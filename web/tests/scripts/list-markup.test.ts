@@ -816,14 +816,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the number of sessions per model in the header of "Who started whom" (one entry per model, a handful)',
   },
   'src/ui/subscriptions/ProviderList.tsx': {
-    count: 5,
+    count: 3,
     reason:
-      "the user's own subscriptions (at most 200, subscriptions-list.response.json), the groups of the ones of other " +
-      "owners the user's sessions may use - one per organization of the user they are usable through and the pool " +
-      '(a handful, ADR-754), each group itself a WindowedList, as the hub cuts none (ADR-788) -, by provider (a ' +
-      'closed set) within a category of the page, the two categories ' +
-      'of the page (DFX Workspace, View only), and the counted windows of one subscription (5 hours and week, or the ' +
-      'week of Fable: at most 3)',
+      'the providers (a closed set) within a category, the two categories (DFX Workspace, View only), and the counted ' +
+      'windows of one subscription (5 hours and week, or the week of Fable: at most 3); the subscriptions themselves ' +
+      'are one WindowedList on their page',
   },
   'src/ui/subscriptions/Why.tsx': {
     count: 3,

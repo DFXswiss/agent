@@ -21,6 +21,7 @@ amended by the owner's decision of 2026-12-11 ([ADR-796](796-calm-pages.md) sect
 of the subscriptions the figure "Action needed" counts below them, the milestones of §3d folded behind their line and
 the switch "Fable" (§3a) in the head of the page, the list of the ten least free closed behind one line (`?list=1`); `?charts=1` is no longer read
 Amended 2026-12-14 by the owner's order in [ADR-1189](1189-start-page-net-free.md): while the feature `start_net_free` is on, the figure "Net free (DFX Workspace)" and the course of §3c in the general variant also stand on the start page, from the same reads and components as this page.
+Amended 2026-12-26 by the owner's decision in [ADR-796](796-calm-pages.md) section 12: §3 - `/subscriptions` shows the totals per category and provider and the charts, no single subscription; those are the rows of one list, `/subscriptions/all`, each opening to its windows and facts.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -457,11 +458,8 @@ subscriptions of the operator, records measured by the central executor, and end
      when its entry of `subscriptions list` has that command as `next`; the line never holds a command.
      Those names and that command are the tool's own: the page's sentence below the chart gives the count per reason, a
      written exception of `docs/platform/agent-parity.md` (`subscriptions-summary`, `subscriptions-preview`), because the
-     page names the subscriptions in lists of their own – on the landing page the list "Waiting for your login or
-     check" with three of those that ask their owner for a login or a check in the open, up to ten more behind its own
-     closed line and all of them on `/subscriptions/all?waiting=1`, and behind one closed line the ten least free of
-     the others, each with its state, and every one in its full list `/subscriptions/all`, its status among its facts on
-     a click –, while the tool's summary is one answer of its own, and an agent must know which one to log in without a
+     page names the subscriptions in a list of its own, `/subscriptions/all` (the ones that ask their owner for a login
+     or a check with `?waiting=1`), each with its state and its facts on a click –, while the tool's summary is one answer of its own, and an agent must know which one to log in without a
      second call.
      `subscriptions summary` also gives the hub's `owner_requests` – the figure "Action needed" and the subscriptions behind it, each named with `next` as above – as `owner_requests` and as its line "Action needed: n (names)", which `subscriptions list` carries as well; from an older hub neither.
      A written exception (`docs/platform/agent-parity.md`): the tool does not

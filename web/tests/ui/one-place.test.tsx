@@ -62,10 +62,9 @@ const OUTSIDE: Readonly<Record<string, string>> = {
 
 /** Each view and the one module that renders it. */
 const VIEWS: Readonly<Record<string, string>> = {
-  SectionList: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
-  // the subscriptions of the user's organizations that wait for an admin (ADR-1892): on the landing page of "My
-  // subscriptions" (the first ten) and on its full list of the waiting ones (`?waiting=1`, all of them), one module
-  OrgSubscriptions: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+  // the subscriptions of the user's organizations that wait for an admin (ADR-1892): on the list of the subscriptions
+  // only, all of them with the waiting ones (`?waiting=1`)
+  OrgSubscriptions: 'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
   // the course of net free, inside the one section both pages that show it share (`NetFreeChart`, ADR-1189)
   FreeChart: 'src/ui/subscriptions/NetFree.tsx',
   // the token use per hour (SUB-HOURS): its one place is the chooser of WS-HOURS (ADR-896 section 8), which the page
@@ -213,6 +212,9 @@ const ROWS: Readonly<Record<string, string>> = {
   MonitorRow: 'src/ui/screens/monitors/MonitorsScreen.tsx',
   // every responsible person of the old pull requests of a workgroup (PR-STALE-BY-PERSON), one row each
   StalePersonRow: 'src/ui/screens/pulls/PullsPeopleScreen.tsx',
+  // one subscription as a row (`subscriptions/SubscriptionRows.tsx`): in the one list of the subscriptions only
+  // (owner, 2026-12-26)
+  ListRow: 'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */
@@ -601,15 +603,11 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/notifications/useOpen.ts',
   ],
   '/subscriptions': [
-    // the start page's "Needs a decision", and the sub-page of that situation while the start page of net free is on
-    // (ADR-1189): "Show all {n} subscriptions that need you"
-    'src/ui/screens/home/HomeScreen.tsx',
     // "AI subscriptions" in the head of the card "Model availability" of the start page (the prototype's Home)
     'src/ui/screens/home/ModelAvailability.tsx',
     'src/ui/settings/sections/model-quotas/index.tsx',
     'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
-    'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
-    'src/ui/subscriptions/ProviderList.tsx',
+    // a notification that names no subscription
     'src/ui/screens/notifications/useOpen.ts',
     // why a session runs on its subscription: the line names the chosen one and counts the others, whose list is
     // "My subscriptions" (ADR-818 section 8)
@@ -632,7 +630,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/subscriptions/WorkspaceHoursChart.tsx',
   ],
   '/subscriptions/manage': [
-    'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+    // "Add subscription" of the list
+    'src/ui/screens/subscriptions/parts.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
     // the way back of its full list
     'src/ui/subscriptions/SubscriptionManager.tsx',
@@ -640,7 +639,7 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/subscriptions/access': [
     'src/ui/screens/home/Actions.tsx',
     'src/ui/task-tabs/chat/ModelAccessCard.tsx',
-    'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+    'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
     // the way back of the full list of the organizations' KAS logins
     'src/ui/settings/sections/credentials/OrgKas.tsx',
@@ -760,8 +759,9 @@ const SUB_PAGES: Readonly<
 > = {
   '/subscriptions/all': {
     landing: '/subscriptions',
-    // the shared shell around a body of its own: the three levels of `SectionList` (ADR-091 section 3)
-    module: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+    // the shared shell around a body of its own: the totals and the one windowed list (ADR-091 section 3, ADR-796
+    // section 12)
+    module: 'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
   },
   // the refusals and limits of one own subscription (SUB-LIMITS), from its third level on the full list
   '/subscriptions/limits/:subscription': {

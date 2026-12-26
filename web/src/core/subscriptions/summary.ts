@@ -335,7 +335,8 @@ export const leadRange = (range: HistoryRange): HistoryRange => ({ ...range, sec
  *  with its lead step (`leadRange`) and the chart's preview as long as the range (`ahead`). The course comes in pages
  *  (SUB-COURSE-PAGED): the pages are read one after the other with the cursor of the one before, each answer handed to
  *  `onPage` while more follow (its course that of the pages so far, `courseIncomplete`), and the answer of the last
- *  page returned; `live` false stops after the page in flight (the read was replaced). */
+ *  page returned; `live` false stops after the page in flight (the read was replaced). `addressed` false: no address of
+ *  the second program's own login is read and opened (the overview `/subscriptions`, which names no subscription). */
 export async function loadSummary(
   context: RequestsContext,
   rows: readonly SubscriptionRow[],
@@ -344,6 +345,7 @@ export async function loadSummary(
   only: VariantName | null = null,
   onPage: (partial: Summary) => void = () => undefined,
   live: () => boolean = () => true,
+  addressed = true,
 ): Promise<Summary> {
   const window = range === null ? null : historyWindow(leadRange(range), now);
   const named = operatorOrgs(context).length > 0;
@@ -356,7 +358,7 @@ export async function loadSummary(
     const found = parseSummary(await context.client.request('GET', target));
     // the variant asked for must be there (the other one is null only when one was asked for)
     if (only !== null ? found[only] === null : found.general === null || found.fable === null) return unavailable();
-    const shown = await withProgramAddress(found, address);
+    const shown = addressed ? await withProgramAddress(found, address) : found;
     if (!courseIncomplete(shown) || !live()) return shown;
     onPage(shown);
     cursor = shown.coursePage!.next;
@@ -735,12 +737,6 @@ export function withFiles(rows: readonly SubscriptionRow[], summary: Summary | n
     return row === null ? [] : [row];
   });
   return [...rows, ...named];
-}
-
-/** The choice of the orders of "Sort by" on `/subscriptions/all` with the hub's orders of its variant. */
-export interface Ordering {
-  readonly order: SortOrder;
-  readonly orders: Orders;
 }
 
 /** The orders of "Sort by" (2026-12-04): `name` alphabetical (the own subscription first, then by name, then by key:

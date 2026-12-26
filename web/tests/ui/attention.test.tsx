@@ -556,7 +556,7 @@ describe('situation view', () => {
     expect(entry).toHaveTextContent('Check needed – pass the check now');
     expect(within(entry).getByTestId('subscriptions.need.action')).toHaveAttribute(
       'href',
-      `/subscriptions?login=${SUB}`,
+      `/subscriptions/all?login=${SUB}`,
     );
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '1'));
     expect(within(group).queryByTestId('attention.empty')).toBeNull();
@@ -784,7 +784,7 @@ describe('situation view', () => {
     const all = screen.getByTestId('home.situation.subscriptions');
     expect(within(many.group).queryByTestId('attention.subscriptions.all')).toBeNull();
     expect(all).toHaveTextContent(/^Show all 5 subscriptions that need you$/);
-    expect(all).toHaveAttribute('href', '/subscriptions');
+    expect(all).toHaveAttribute('href', '/subscriptions/all?waiting=1');
     expect(all).toHaveAttribute('data-total', '5');
     expect(within(many.group).queryByTestId('attention.empty')).toBeNull();
     expect(within(many.group).queryByTestId('attention.overview.show-all')).toBeNull();

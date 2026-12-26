@@ -106,12 +106,12 @@ describe('the one name of every subscription', () => {
       `Address not stored (pool subscription ${POOLED}) – only the platform operator who owns this subscription ` +
         `can store it, and that operator is no member of this organization; an admin of this organization asks ` +
         `the platform's support, naming the subscription's ID, to add that operator as a member, whose next visit ` +
-        `to “My subscriptions” stores it.`,
+        `to “All subscriptions” stores it.`,
     );
     // Limit 1: a login with a new account cleared it; the next visit of an admin stores the new one
     expect(titleOf(CLEARED)).toBe(
       `Address cleared by a login with a new account (subscription ${CLEARED}) – an admin of the ` +
-        `organization opens “My subscriptions”, which stores the new one for every member.`,
+        `organization opens “All subscriptions”, which stores the new one for every member.`,
     );
     // the own record by its address, "own sessions" its second line
     expect(titleOf(OWN)).toBe('mine@example.com');
@@ -151,11 +151,11 @@ describe('the one name of every subscription', () => {
     );
     expect(titleOf(PERSON_SHARE)).toBe(
       `Address not stored yet (subscription ${PERSON_SHARE}) – the person who owns the subscription opens ` +
-        `“My subscriptions”, which stores it for the members.`,
+        `“All subscriptions”, which stores it for the members.`,
     );
     expect(titleOf(CLEARED)).toBe(
       `Address cleared by a login with a new account (subscription ${CLEARED}) – the person who owns the ` +
-        `subscription opens “My subscriptions”, which stores the new one for the members.`,
+        `subscription opens “All subscriptions”, which stores the new one for the members.`,
     );
     expect(titleOf(PROGRAM)).toBe(
       `No address known (subscription ${PROGRAM}) – its ChatGPT login names no address; log it in again ` +
@@ -192,7 +192,7 @@ describe('the one name of every subscription', () => {
     );
     expect(titleOf(PERSON_SHARE)).toBe(
       `Address cannot be opened (subscription ${PERSON_SHARE}) – reload the page; if it stays, whoever ` +
-        `stores it (an admin for an organization's subscription, else its owner) opens “My subscriptions”, ` +
+        `stores it (an admin for an organization's subscription, else its owner) opens “All subscriptions”, ` +
         `which stores it anew.`,
     );
     expect(document.body).not.toHaveTextContent('elsewhere@example.com');
@@ -253,7 +253,7 @@ describe('the one name of every subscription', () => {
     mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/', 'de');
     await waitFor(() =>
       expect(titleOf(ORG_OWNED)).toBe(
-        `Adresse noch nicht hinterlegt (Abo ${ORG_OWNED}) – ein Admin der Organisation öffnet „Meine Abos“, ` +
+        `Adresse noch nicht hinterlegt (Abo ${ORG_OWNED}) – ein Admin der Organisation öffnet „Alle Abos“, ` +
           `dann wird sie für alle Mitglieder hinterlegt.`,
       ),
     );

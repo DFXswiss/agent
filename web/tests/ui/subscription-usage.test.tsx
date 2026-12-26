@@ -1076,8 +1076,8 @@ describe('the pages of "Who used how much"', () => {
     const t = await world();
     onUsage(t, () => answer('five_hour', [entry(t)], peopleOf(t)));
     const { router } = mount(t, PAGES, '/subscriptions');
-    // the subscriptions are read and shown: the page has everything it shows, and still no request of the overview
-    expect(await screen.findByTestId('subscriptions.add')).toBeVisible();
+    // the totals are read and shown: the page has everything it shows, and still no request of the overview
+    expect(await screen.findByTestId('subscriptions.all.link')).toBeVisible();
     expect(screen.queryByTestId('subusage.section')).toBeNull();
     expect(t.client.of(USAGE)).toHaveLength(0);
     const link = screen.getByTestId('subscriptions.usage.link');

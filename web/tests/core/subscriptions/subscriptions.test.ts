@@ -32,7 +32,6 @@ import {
   providerName,
   reading,
   RECORD_READS,
-  sharedGroups,
   sharedOrg,
   sharedRows,
   shownEmail,
@@ -481,14 +480,6 @@ describe('loadSubscriptions', () => {
     ]);
     expect(rows.map(sharedOrg)).toEqual([null, orgB, orgA, orgA]);
     expect(sharedOrg({ ...rows[0]!, use: null })).toBeNull();
-    expect(sharedGroups(rows).map((group) => [group.org, group.rows.map((row) => row.key)])).toEqual([
-      [orgA, [id(72), id(73)]],
-      [orgB, [id(71)]],
-      [null, [id(70)]],
-    ]);
-    // without a pool row there is no pool group; nothing at all, no group
-    expect(sharedGroups(rows.slice(1)).map((group) => group.org)).toEqual([orgA, orgB]);
-    expect(sharedGroups([])).toEqual([]);
   });
 
   it('reads the log of every organization a shared one is listed under, once per load, also when it fails (ADR-754)', async () => {

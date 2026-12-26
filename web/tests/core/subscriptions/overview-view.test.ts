@@ -1,13 +1,19 @@
-// U-WEB-subscriptions (KOR-68, calm pages ADR-796): how the landing page of "My subscriptions" presents the hub's
-// figures – the hub's order "least free first", the one word a row says about its use, the login a row offers and the
-// figures the page opens with. Every share and count is the hub's, also who asks the owner to act (`owner_requests`).
+// U-WEB-subscriptions (KOR-68, calm pages ADR-796): how "My subscriptions" presents the hub's figures – the hub's order
+// "least free first", the one word a row says about its use, the login a row offers, the figures the overview opens
+// with, where its former addresses of the list lead and the orders of the list. Every share and count is the hub's, also
+// who asks the owner to act (`owner_requests`).
 import { describe, expect, it } from 'vitest';
 import {
+  hubCounts,
+  inOrder,
   leastFreeFirst,
+  LIST_ORDERS,
+  movedToList,
   overviewCounts,
   rowAction,
   rowState,
   waiting,
+  WAITING_ORDERS,
 } from '../../../src/core/subscriptions/overview-view';
 import type { Status, SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
 import { entries, parseSummary } from '../../../src/core/subscriptions/summary';
@@ -267,5 +273,115 @@ describe('the figures of the overview', () => {
       view: 0,
       asking: 0,
     });
+  });
+});
+
+describe('the figures of the overview from the summary alone', () => {
+  it("are the hub's: every subscription it names, its totals and its number of the waiting ones", () => {
+    const { variant: general } = page();
+    const counts = hubCounts(general, 7);
+    // also the one the browser has not listed: the page reads no list and leaves none out
+    expect(counts.all).toBe(general.accounts.length);
+    expect(counts.all).toBe(13);
+    expect(counts.workspace).toMatchObject({ counted: 10, usable: 4, headline: { freePercent: 35 } });
+    expect(counts.view).toBe(2);
+    expect(counts.asking).toBe(7);
+  });
+
+  it('stand without the sections', () => {
+    const summary = parseSummary(unchecked(NOW, variant(NOW, [account('a')], { sections: [] })));
+    expect(hubCounts(summary.general!, 0)).toEqual({ all: 1, workspace: null, view: 0, asking: 0 });
+  });
+});
+
+describe('an address of before that names something of the list', () => {
+  const to = (query: string) => movedToList(new URLSearchParams(query));
+
+  it('leads to the list with every parameter the list reads', () => {
+    expect(to('login=a%20b')).toBe('/subscriptions/all?login=a+b');
+    expect(to('waiting=1')).toBe('/subscriptions/all?waiting=1');
+    expect(to('sort=least-free')).toBe('/subscriptions/all?sort=least-free');
+    expect(to('waiting=1&fable=1')).toBe('/subscriptions/all?waiting=1&fable=1');
+    // what only opened a part of the former page is dropped
+    expect(to('list=1')).toBe('/subscriptions/all');
+    expect(to('list=1&charts=1&login=x')).toBe('/subscriptions/all?login=x');
+  });
+
+  it('stays on the overview when it names nothing of the list', () => {
+    expect(to('')).toBeNull();
+    expect(to('charts=1')).toBeNull();
+    expect(to('fable=1')).toBeNull();
+    expect(to('charts=1&fable=1')).toBeNull();
+  });
+});
+
+describe('the orders of the list', () => {
+  const ORG_A = '0193002d-0000-7000-8000-00000000000a';
+  const ORG_B = '0193002d-0000-7000-8000-00000000000b';
+  const reset = (hours: number) => NOW + hours * 3600_000;
+
+  /** Three own subscriptions, one without a figure, two of organizations and one of the pool. */
+  function list() {
+    const shared = (key: string, org: string | null) =>
+      row(key, 'measured', { source: 'shared', use: { pool: org === null, orgs: org === null ? [] : [org] } });
+    const rows = [
+      row('c-own'),
+      row('a-own'),
+      row('b-own'),
+      row('none', 'logged_in'),
+      shared('a-pool', null),
+      shared('z-org', ORG_A),
+      shared('b-org', ORG_B),
+    ];
+    const read = (key: string, free: number, at: number) =>
+      account(key, {
+        measured_at: iso(NOW - 600_000),
+        state: 'usable',
+        figure: figure(free, true, at),
+        factors: [factor('five_hour', 100 - free, at, free)],
+        ...(key.endsWith('own') ? {} : { source: 'shared' }),
+      });
+    const subs = [
+      read('c-own', 10, reset(3)),
+      read('a-own', 50, reset(2)),
+      read('b-own', 90, reset(1)),
+      account('none'),
+      read('a-pool', 1, reset(0.1)),
+      read('z-org', 2, reset(0.2)),
+      read('b-org', 3, reset(0.3)),
+    ];
+    const summary = parseSummary(
+      unchecked(
+        NOW,
+        variant(NOW, subs, {
+          orders: {
+            least_free: ranked(['a-pool', 'z-org', 'b-org', 'c-own', 'a-own', 'b-own', 'none']),
+            usable_again: ranked([['a-pool', 'z-org', 'b-org', 'a-own', 'b-own', 'c-own'], 'none']),
+          },
+        }),
+      ),
+    );
+    return { found: entries(rows, summary.general!), orders: summary.general!.orders };
+  }
+
+  it('put the own ones first in every order, then those of the organizations, the pool last (ADR-703)', () => {
+    const { found, orders } = list();
+    const word = (key: string) => ({ 'a-own': 'z', 'b-own': 'm', 'c-own': 'a' })[key] ?? 'n';
+    const keys = (order: (typeof LIST_ORDERS)[number]) =>
+      inOrder([...found.values()], order, orders, (entry) => word(entry.row.key), 'en').map((entry) => entry.row.key);
+    const others = ['z-org', 'b-org', 'a-pool'];
+    expect(keys('name')).toEqual(['a-own', 'b-own', 'c-own', 'none', ...others]);
+    // the hub's rank, one without a figure last also the other way round
+    expect(keys('least-free')).toEqual(['c-own', 'a-own', 'b-own', 'none', ...others]);
+    expect(keys('most-free')).toEqual(['b-own', 'a-own', 'c-own', 'none', ...others]);
+    expect(keys('usable-again')).toEqual(['a-own', 'b-own', 'c-own', 'none', ...others]);
+    expect(keys('reset')).toEqual(['b-own', 'a-own', 'c-own', 'none', ...others]);
+    expect(keys('state')).toEqual(['c-own', 'b-own', 'none', 'a-own', ...others]);
+  });
+
+  it('offer the same choices for the waiting ones, "least free" first', () => {
+    expect(new Set(WAITING_ORDERS)).toEqual(new Set(LIST_ORDERS));
+    expect(LIST_ORDERS[0]).toBe('name');
+    expect(WAITING_ORDERS[0]).toBe('least-free');
   });
 });

@@ -118,13 +118,12 @@ test('two subscriptions log in side by side with progress, a check for humans an
   await expect(manualRow.getByTestId('subbatch.done')).toBeVisible();
   expect(await page.content()).not.toContain(PASSWORD);
   await page.getByTestId('subbatch.close').click();
-  // both are listed once on the overview – its figure counts them – and on its full list, each in its category: the
-  // categories count them
+  // the overview counts both - in its link to the list and in its categories -, and the list holds each once
   await page.getByTestId('shell.subnav.subscriptions').click();
-  // the list's card names no number of its rows (rule E-58): its figure counts them
-  await expect(page.getByTestId('subscriptions.list.row')).toHaveCount(2);
-  await expect(page.getByTestId('subscriptions.list.card.count')).toHaveCount(0);
-  await page.getByTestId('subscriptions.details').click();
+  await expect(page.getByTestId('subscriptions.all.link')).toHaveText('Show all 2 subscriptions');
+  await expect(page.getByTestId('subscriptions.account')).toHaveCount(0);
+  await page.getByTestId('subscriptions.all.link').click();
+  await expect(page.getByTestId('subscriptions.account')).toHaveCount(2);
   await expect
     .poll(async () =>
       (await page.getByTestId('subscriptions.section.total').allTextContents()).reduce(
@@ -174,11 +173,10 @@ test('one subscription with its own mailbox and a new account is written first a
   await answer(user.device, [{ body: { step: 'done', email: 'seat-3@example.com' }, final: true }], {
     request_id: started.request_id,
   });
-  // its use names an organization: it is in DFX Workspace of the overview's full list, listed once
+  // its use names an organization: it counts in DFX Workspace and is listed once
   await page.getByTestId('shell.subnav.subscriptions').click();
-  await page.getByTestId('subscriptions.details').click();
+  await page.getByTestId('subscriptions.all.link').click();
   await expect(page.getByTestId('subscriptions.section')).toHaveAttribute('data-category', 'workspace');
-  await page.getByTestId('subscriptions.section.toggle').click();
   await expect(page.getByTestId('subscriptions.account')).toHaveCount(1);
   expect(await page.content()).not.toContain(PASSWORD);
 });

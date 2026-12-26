@@ -227,7 +227,7 @@ The hub is operated as exactly one process
     Never a member's record, also not one released to the organization's sessions, never the operator's token files, never a record of another organization.
     A subscription waits by the rule of the list "Waiting for your login or check" of "My subscriptions": a verified record whose need names a blocker.
     The answer holds counts and the hub's fixed words of cause and blocker only - no name, label, record ID, owner, device or organization ID.
-    The protected page "My subscriptions" (`/subscriptions?waiting=1`) shows every admin of the organization, with the rights it always had, each case of the count.
+    The protected list of the subscriptions (`/subscriptions/all?waiting=1`; the former address `/subscriptions?waiting=1` leads there) shows every admin of the organization, with the rights it always had, each case of the count.
     The job `health.subscription_state` computes it every 60 seconds and keeps it in the process; the request only reads that state (ADR-1191 §4); every answer carries `Cache-Control: no-store`.
     No state younger than 300 seconds: `503 unavailable`.
     The route takes no query parameter.

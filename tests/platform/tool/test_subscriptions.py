@@ -620,7 +620,7 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
     )
     assert first["title"] == (
         f"Address not stored yet (subscription {org_share}) - the person who owns the subscription runs"
-        " `agent-platform subscriptions addresses` or opens “My subscriptions”, which stores it for the members."
+        " `agent-platform subscriptions addresses` or opens “All subscriptions”, which stores it for the members."
     )
     assert (middle["title"], "address_missing" in middle) == ("both@example.com", False)
     assert middle["use"] == {"pool": True, "orgs": [beta, acme]}

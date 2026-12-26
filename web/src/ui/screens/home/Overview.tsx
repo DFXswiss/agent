@@ -17,16 +17,15 @@
 // reconnect and every `OTHER_ORGS_MS` for the other orgs (the live channel runs for one org at a time, 03-api.md
 // section 5) – at most once a second (`refreshAcross`).
 import '../../../core/i18n/lazy/home';
-import { type ReactNode, useEffect } from 'react';
+import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { refreshAcross } from '../../../core/attention/load';
 import { FIRST_TILE, TILE_FIELD, TILES, type Tile, tileCount, tileSplit } from '../../../core/attention/tiles';
 import { formatNumber, type I18n } from '../../../core/i18n';
 import type { AttentionAcross, AttentionSummary } from '../../../core/store/slices/attention';
 import { orgEntry } from '../../../core/store/slices/orgs';
 import { PERSON } from '../../../core/tasks/people';
 import { workManagementOn } from '../../../core/work/features';
-import { useLiveReload } from '../../hooks/useLiveReload';
+import { useAcross } from '../../hooks/useAcross';
 import { useStore } from '../../hooks/useStore';
 import { Disclosure } from '../../calm/Disclosure';
 import { useI18n } from '../../i18n';
@@ -34,8 +33,7 @@ import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { useAppEnv } from '../../shell/context';
 import { useDirectory } from '../tasks/hooks';
 
-/** The counters of the other orgs are loaded again this often. */
-export const OTHER_ORGS_MS = 30_000;
+export { OTHER_ORGS_MS, useAcross } from '../../hooks/useAcross';
 
 /** The grouping of the list below the overview (`?by=person`; anything else is "by situation"). */
 export type GroupBy = 'situation' | 'person';
@@ -184,26 +182,6 @@ export interface OverviewProps {
   readonly links?: ReactNode;
   /** The situations stand open (their own sub-page, where they are the switch of its list). */
   readonly open?: boolean;
-}
-
-/**
- * The hub's counters over every org of the user (`attention.across`), kept current: read when shown, after every batch
- * of `attention` frames of the shown org's live channel, after every reconnect and every `OTHER_ORGS_MS` for the other
- * orgs – at most once a second (`refreshAcross`). The overview on the sub-page of the situations reads them, and the
- * organization card of Home its number of open tasks (`OrgCard.tsx`).
- */
-export function useAcross(): AttentionAcross | null {
-  const { app } = useAppEnv();
-  const changes = useStore((state) => state.attention.changes, app.store);
-  useEffect(() => {
-    refreshAcross(app.tasks);
-  }, [app, changes]);
-  useEffect(() => {
-    const timer = setInterval(() => refreshAcross(app.tasks), OTHER_ORGS_MS);
-    return () => clearInterval(timer);
-  }, [app]);
-  useLiveReload(app.store, () => refreshAcross(app.tasks));
-  return useStore((state) => state.attention.across, app.store);
 }
 
 /**

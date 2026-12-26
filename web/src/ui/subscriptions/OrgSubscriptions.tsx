@@ -10,7 +10,7 @@
 // anything of it. The admin's writes of the members' addresses (`syncOrgAddresses`) are counted per kind with the step
 // above the rows (`AddressOutcomes`), and each record whose address was not stored says why on its own row
 // (`AddressNote`): a waiting one on its row, any other one on a row of its own after the waiting ones, titled by the
-// address its opened record names, without actions. On the landing page at most `limit` rows, then "Show all" to the
+// address its opened record names, without actions. With a `limit` at most that many rows, then "Show all" to the
 // full list, where every row stands in a windowed list with the page's search and order and its count line (calm
 // pages C4).
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -390,9 +390,9 @@ function OrgSection({
   );
 }
 
-/** The waiting subscriptions of every organization the user is an active admin of (module comment): on the landing page
- *  `limit` rows per organization at most with "Show all"; with `view` the full list of the waiting ones with the
- *  page's search and order (`FullList`). */
+/** The waiting subscriptions of every organization the user is an active admin of (module comment), on the list
+ *  `/subscriptions/all`: `limit` rows per organization at most with "Show all"; with `view` (`?waiting=1`) all of the
+ *  waiting ones with the page's search and order (`FullList`). */
 export function OrgSubscriptions({
   now,
   limit = OVERVIEW_LIMIT,

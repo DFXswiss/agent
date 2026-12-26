@@ -68,17 +68,13 @@ export async function navTo(page: Page, id: string): Promise<void> {
 }
 
 /**
- * Opens the full list of "My subscriptions" (`/subscriptions/all`, ADR-796) the way a user does: the page of the
- * navigation, a calm landing page with the ten least free subscriptions, then its way on – "Show all {n}" for more
- * than ten, else the link to the categories and details. The three levels of ADR-091 (the categories with their
- * totals, the subscriptions, their windows and facts) are on that list.
+ * Opens the list of the subscriptions (`/subscriptions/all`, ADR-796) the way a user does: the page "My subscriptions"
+ * of the navigation, then its one link to the list ("Show all {n} subscriptions"). The list shows the totals of the
+ * categories and below them one row per subscription, which opens to its windows and facts.
  */
 export async function openAllSubscriptions(page: Page): Promise<void> {
   await navTo(page, 'subscriptions');
-  await page
-    .getByTestId('subscriptions.overview.show-all')
-    .or(page.getByTestId('subscriptions.details'))
-    .click({ timeout: 60_000 });
+  await page.getByTestId('subscriptions.all.link').click({ timeout: 60_000 });
   await expect(page).toHaveURL(/\/subscriptions\/all(\?|$)/);
   await expect(page.getByTestId('subscriptions.sections')).toBeVisible({ timeout: 60_000 });
 }

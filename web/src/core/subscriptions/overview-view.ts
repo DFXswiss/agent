@@ -1,9 +1,18 @@
-// How the landing page of "My subscriptions" presents the hub's figures (`summary.ts`, ADR-091) as a calm page
-// (ADR-796): every subscription once in the hub's order "least free first", what one says in a word about whether it
-// can be used, and the figures the page opens with. Only presentation: every share, count and time is the hub's, also
-// which subscriptions ask their owner to act (`waiting`, the hub's `owner_requests`).
-import { asksOwner, ownerAsks, type SubscriptionRow, unverifiable } from './subscriptions';
-import { type Entry, type Section, sorted, type Variant } from './summary';
+// How "My subscriptions" presents the hub's figures (`summary.ts`, ADR-091) as calm pages (ADR-796): the figures the
+// overview `/subscriptions` opens with and where its former addresses of the list lead (`movedToList`), and for the list
+// `/subscriptions/all` its orders (`inOrder`) and what one subscription says in a word about whether it can be used.
+// Only presentation: every share, count and time is the hub's, also which subscriptions ask their owner to act
+// (`waiting`, the hub's `owner_requests`).
+import {
+  asksOwner,
+  byName,
+  LOGIN_PARAM,
+  ownerAsks,
+  sharedOrg,
+  type SubscriptionRow,
+  unverifiable,
+} from './subscriptions';
+import { type Entry, type Orders, type Section, SORT_ORDERS, sorted, type SortOrder, type Variant } from './summary';
 
 /** Every subscription of the page, the least free first (the hub's order `least-free`; within one rank by name). */
 export function leastFreeFirst(entries: ReadonlyMap<string, Entry>, variant: Variant): Entry[] {
@@ -73,6 +82,87 @@ export interface OverviewCounts {
 export function countsNeedAttention(counts: OverviewCounts): boolean {
   const { workspace } = counts;
   return (workspace !== null && workspace.counted > 0 && workspace.usable === 0) || counts.asking > 0;
+}
+
+/** The figures of the overview `/subscriptions`, which reads no list: from the hub's summary alone, whose
+ *  `subscriptions` and totals name every subscription and are never cut. `requests`: the hub's number of the ones that
+ *  wait for the reader (`subscription_requests`, `useOverviewRead`). */
+export const hubCounts = (variant: Variant, requests: number): OverviewCounts => ({
+  all: variant.accounts.length,
+  workspace: variant.sections.find((section) => section.category === 'workspace') ?? null,
+  view: variant.sections.find((section) => section.category === 'view')?.parts.length ?? 0,
+  asking: requests,
+});
+
+/** The keys of the address that named something of the list while it stood on `/subscriptions`: a login to open, the
+ *  waiting ones, the order and the opened list. */
+const LIST_KEYS: readonly string[] = [LOGIN_PARAM, 'waiting', 'sort', 'list'];
+
+/**
+ * Where an address of `/subscriptions` of before leads that names something of the list (`LIST_KEYS`): the list on its
+ * own page with every parameter it reads (`login`, `waiting`, `sort`, `fable`, …); `list` and `charts`, which only
+ * opened a part of the former page, are dropped. Null for every other address: the overview itself, also with
+ * `?charts=1` (the charts are always open) and `?fable=1`.
+ */
+export function movedToList(search: URLSearchParams): string | null {
+  if (!LIST_KEYS.some((key) => search.has(key))) return null;
+  const kept = new URLSearchParams(search);
+  kept.delete('list');
+  kept.delete('charts');
+  const query = kept.toString();
+  return `/subscriptions/all${query === '' ? '' : `?${query}`}`;
+}
+
+/** The orders of "Sort by" on `/subscriptions/all`: the ones of the hub and the alphabetical one (`SORT_ORDERS`), and
+ *  the ones the heads of the former table gave: the most left first, the next reset or release first, by the state. */
+export type ListOrder = SortOrder | 'most-free' | 'reset' | 'state';
+export const LIST_ORDERS: readonly ListOrder[] = [...SORT_ORDERS, 'most-free', 'reset', 'state'];
+/** The same of the waiting ones: the hub's "least free first" without a choice. */
+export const WAITING_ORDERS: readonly ListOrder[] = [
+  'least-free',
+  'name',
+  'usable-again',
+  'most-free',
+  'reset',
+  'state',
+];
+
+/**
+ * The entries in `order` (sorting only, none is left out; within one place by name, `byName`). In every order the own
+ * subscriptions come first, then those of other owners by the organization they are usable through and the operator's
+ * pool last (`sharedOrg`), as the agent tool lists them (ADR-703, `subscriptions-parity.test.tsx`). The figures and times
+ * an order uses are the hub's, one without a figure or a time last. `label`: the state of a row in words.
+ */
+export function inOrder(
+  entries: readonly Entry[],
+  order: ListOrder,
+  orders: Orders,
+  label: (entry: Entry) => string,
+  locale: string,
+): Entry[] {
+  const last = Number.POSITIVE_INFINITY;
+  const rank = (ranks: ReadonlyMap<string, number>) => (entry: Entry) => ranks.get(entry.account.key) ?? last;
+  const by = (value: (entry: Entry) => number) => (a: Entry, b: Entry) => {
+    const [left, right] = [value(a), value(b)];
+    return left === right ? byName(a.row, b.row) : left - right;
+  };
+  // the own ones '', a shared one its organization's ID, the pool's after every ID
+  const owner = ({ row }: Entry) => (row.source === 'shared' ? (sharedOrg(row) ?? '~') : '');
+  const compare: Readonly<Record<ListOrder, (a: Entry, b: Entry) => number>> = {
+    name: (a, b) => byName(a.row, b.row),
+    'least-free': by(rank(orders.leastFree)),
+    'usable-again': by(rank(orders.usableAgain)),
+    // the hub's rank the other way round; one without a figure stays last
+    'most-free': by((entry) =>
+      entry.account.figure === null ? last : -(orders.leastFree.get(entry.account.key) ?? 0),
+    ),
+    reset: by((entry) => entry.account.figure?.at ?? last),
+    state: (a, b) => label(a).localeCompare(label(b), locale) || byName(a.row, b.row),
+  };
+  return [...entries].sort((a, b) => {
+    const [left, right] = [owner(a), owner(b)];
+    return left === right ? compare[order](a, b) : left < right ? -1 : 1;
+  });
 }
 
 export function overviewCounts(

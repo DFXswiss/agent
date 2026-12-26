@@ -1,20 +1,21 @@
-// U-WEB-ui-subscriptions (KOR-68, rule E-30; calm pages ADR-796): the landing page `/subscriptions` – the figures
-// first (subscriptions, usable now, net free of DFX Workspace, action needed, next release, view only), then the
-// charts open (owner, 2026-12-11; `?charts=1` of older links harmless), with a visible label on their range switch,
-// then only the subscriptions that offer a login or a check, and the list closed behind one line (`?list=1`): opened,
-// at most ten subscriptions, the least free first, one line each (name, usable or not, the share left as a bar with
-// the percentage of the locale, the time to the reset); "Show all {n}" or the link to the categories and details in
-// sight, and the switch "Fable" in the address.
-// Every figure comes from the fake `GET /v1/me/subscriptions/summary`; the full list with its three levels is the
-// subject of `subscriptions.test.tsx`.
+// U-WEB-ui-subscriptions (KOR-68, rule E-30; calm pages ADR-796): the overview `/subscriptions` – the figures first
+// (net free and usable now of DFX Workspace, the next release), the totals of every category, the one way to the list
+// with the hub's number of subscriptions, then the charts open (owner, 2026-12-11; `?charts=1` of older links
+// harmless) –, how many wait for the reader with the way to exactly them, and the switch "Fable" in the address. It
+// holds no list and reads none (owner, 2026-12-26): an address that named something of it leads to `/subscriptions/all`,
+// whose rows (every state in a word, the login a subscription asks for, the second agent program's login) are the
+// second part of this file; its search, orders and filters are the subject of `subscriptions.test.tsx`.
+// Every figure comes from the fake `GET /v1/me/subscriptions/summary` and `GET /v1/me/attention/summary`.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prefs } from '../../src/core/account/prefs';
 import { type CollapseLocks, prefsCollapseLocks } from '../../src/core/calm/collapse';
+import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
 import { CollapseLocksProvider } from '../../src/ui/calm/collapse';
-import { SubscriptionsAllScreen, SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
+import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
+import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
 import {
@@ -42,6 +43,7 @@ const H = 3600_000;
 const FRESH = NOW - 5 * 60_000;
 const iso = (at: number) => new Date(at).toISOString();
 const LIST = 'GET /v1/me/subscriptions';
+const ACROSS = 'GET /v1/me/attention/summary';
 const POOL = { pool: true, orgs: [] };
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-/;
 const id = (n: number) => `0190f000-0000-7000-8000-0000000008${String(n).padStart(2, '0')}`;
@@ -138,34 +140,84 @@ async function manyWorld(): Promise<CredWorld> {
 
 const TEAM_GPT = 'team-gpt@example.com';
 
-/** Waits until the records of the list are opened: the page stands before (owner rule 2026-12-12: within 100 ms), the
- *  names follow (`subscriptions.opening`). */
-async function opened(): Promise<void> {
+/** The hub's counters over every organization, with its number of the subscriptions that wait for the reader: the own
+ *  ones and, for an admin, those of the organizations (`subscription_requests`, ADR-1892). */
+const COUNTERS = {
+  needs_decision: 0,
+  needs_decision_mine: 0,
+  blocked: 0,
+  working: 0,
+  done_since: 0,
+  open_working: 0,
+  open_waiting: 0,
+  open_no_agent: 0,
+  closed_since: 0,
+  open_answer: 0,
+  open_person: 0,
+  open_merge: 0,
+  open_decision: 0,
+  open_stuck: 0,
+  open_paused: 0,
+  open_result: 0,
+  open_todo: 0,
+  open_total: 0,
+};
+const across = (t: CredWorld, requests: number) =>
+  t.client.on(ACROSS, () => ({
+    total: COUNTERS,
+    orgs: [{ org_id: t.org, summary: COUNTERS }],
+    subscription_requests: requests,
+  }));
+
+/** The reads of the list and of its records: none may come from the overview. */
+const listReads = (t: CredWorld) => [
+  ...t.client.of(LIST),
+  ...t.client.calls.filter((call) => call.target.startsWith('/v1/subscriptions/')),
+];
+
+/** Waits until the list stands with its records opened: the page stands before (owner rule 2026-12-12: within 100 ms),
+ *  the names follow (`subscriptions.opening`). */
+async function listed(): Promise<void> {
+  await screen.findByTestId('subscriptions.all.rows');
   await waitFor(() => expect(screen.queryByTestId('subscriptions.opening')).toBeNull());
 }
 
 const figureOf = (name: string) => screen.getByTestId(`subscriptions.overview.figure.${name}`);
-const keys = (list = 'subscriptions.list') =>
-  within(screen.getByTestId(list))
-    .queryAllByTestId(`${list}.row`)
-    .map((node) => node.dataset.key);
-/** A row of the card table "Subscriptions". */
-const row = (key: string) =>
-  screen
-    .getByTestId('subscriptions.page')
-    .querySelector<HTMLElement>(`[data-testid="subscriptions.list.row"][data-key="${key}"]`)!;
-/** Opens the row menu of a row (its one action, "Copy ID"). */
+/** The rows of the list `/subscriptions/all`, in their order. */
+const rows = () => [
+  ...(screen.queryByTestId('subscriptions.all.rows')?.querySelectorAll<HTMLElement>('li[data-key]') ?? []),
+];
+const keys = () => rows().map((node) => node.dataset.key);
+const row = (key: string) => rows().find((node) => node.dataset.key === key)!;
+/** Opens the row menu of a row. */
 const openMenu = (key: string) => fireEvent.click(within(row(key)).getByTestId('subscriptions.row.actions.more'));
 /** Each element follows the one before it in the document. */
 const inOrder = (...nodes: HTMLElement[]) =>
   nodes.slice(1).every((node, index) => nodes[index]!.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING);
 const address = (router: ReturnType<typeof mount>['router']) =>
   `${router.state.location.pathname}${router.state.location.search}`;
+/** Nothing of the list: no row, no search, no order, no row menu, no way to add one beside the figures. */
+const noList = () => {
+  for (const testId of [
+    'subscriptions.list.card',
+    'subscriptions.list',
+    'subscriptions.all.rows',
+    'subscriptions.account',
+    'subscriptions.search',
+    'subscriptions.all.sort',
+    'subscriptions.row.actions.more',
+    'subscriptions.overview.show-all',
+    'subscriptions.details',
+  ])
+    expect(screen.queryByTestId(testId)).toBeNull();
+  expect(screen.queryByRole('searchbox')).toBeNull();
+  expect(screen.queryByRole('table', { name: 'The subscriptions with the least left' })).toBeNull();
+};
 
 beforeEach(() => vi.useFakeTimers({ now: NOW, toFake: ['Date'] }));
 afterEach(() => vi.useRealTimers());
 
-describe('My subscriptions: the landing page', () => {
+describe('My subscriptions: the overview', () => {
   it('keeps the charts a collapsible section: closed by hand and locked, across a reload, the figures in sight', async () => {
     const t = await manyWorld();
     const storage = new Map<string, string>();
@@ -193,9 +245,9 @@ describe('My subscriptions: the landing page', () => {
     fireEvent.click(screen.getByTestId('subscriptions.charts.section.toggle'));
     expect(section).toHaveAttribute('data-open', 'false');
     expect(screen.queryByTestId('subscriptions.history')).toBeNull();
-    // the figures, the warnings and the card table of the subscriptions stay
+    // the figures and the way to the list stay
     expect(figureOf('free')).toBeVisible();
-    expect(screen.getByTestId('subscriptions.list.card')).toBeVisible();
+    expect(screen.getByTestId('subscriptions.all.link')).toBeVisible();
     fireEvent.click(screen.getByTestId('subscriptions.charts.section.lock'));
     expect(locksOf().pin('subscriptions.charts')).toBe('closed');
     cleanup();
@@ -212,7 +264,7 @@ describe('My subscriptions: the landing page', () => {
     expect(await screen.findByTestId('subscriptions.history')).toBeVisible();
   });
 
-  it('opens with the figures, the charts side by side and the card table of the subscriptions', async () => {
+  it('opens with the figures, the one way to the list and the charts, and holds no list', async () => {
     const t = await manyWorld();
     const { router } = mount(t, PAGES, '/subscriptions');
     const figures = await screen.findByTestId('subscriptions.overview.figures');
@@ -252,106 +304,161 @@ describe('My subscriptions: the landing page', () => {
     expect(side).toContainElement(within(charts).getByTestId('subscriptions.hours'));
     expect(within(charts).getAllByRole('radiogroup', { name: 'Time range' })).toHaveLength(1);
     expect(screen.queryByTestId('subscriptions.charts.toggle')).toBeNull();
-    // the card table "Subscriptions" below them as the prototype's: its title and count, the search, "Add
-    // subscription" in its head, sortable heads, the first ten rows and "Show all 13"; no list of its own for the
-    // ones that wait for their owner
-    const card = screen.getByTestId('subscriptions.list.card');
-    expect(inOrder(figures, charts, card)).toBe(true);
-    expect(within(card).getByRole('heading', { level: 2 })).toHaveTextContent('Subscriptions');
-    // no number of the rows beside the title, which the search narrows in the browser (rule E-58)
-    expect(screen.queryByTestId('subscriptions.list.card.count')).toBeNull();
-    expect(keys()).toHaveLength(10);
-    expect(within(card).getAllByTestId('subscriptions.list.sort').length).toBeGreaterThanOrEqual(4);
-    expect(screen.queryByTestId('subscriptions.acting')).toBeNull();
-    expect(screen.getByTestId('subscriptions.overview.show-all')).toHaveAttribute('href', '/subscriptions/all');
-    const tools = screen.getByTestId('subscriptions.list.card.head');
-    expect(tools).toContainElement(screen.getByTestId('subscriptions.add'));
-    expect(tools).toContainElement(screen.getByTestId('subscriptions.search'));
-    expect(screen.getAllByTestId('subscriptions.add')).toHaveLength(1);
+    // the one way to the list, named by the hub's number of subscriptions, between the totals and the charts; the list
+    // itself is a page of its own (owner, 2026-12-26)
+    const link = screen.getByTestId('subscriptions.all.link');
+    expect(link).toHaveTextContent(/^Show all 13 subscriptions$/);
+    expect(link).toHaveAttribute('data-total', '13');
+    expect(link).toHaveAttribute('href', '/subscriptions/all');
+    expect(inOrder(figures, screen.getByTestId('subscriptions.sections'), link, charts)).toBe(true);
+    noList();
+    expect(screen.queryByTestId('subscriptions.add')).toBeNull();
+    // the totals stand open: no category opens to single subscriptions here
+    expect(screen.getByTestId('subscriptions.section.total')).toHaveTextContent('13 subscriptions');
+    expect(screen.getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 12 of 13');
+    expect(screen.queryByTestId('subscriptions.section.toggle')).toBeNull();
     expect(address(router)).toBe('/subscriptions');
-    // the search in the card's head narrows the rows the page holds, in the card's state only (never the address)
-    fireEvent.change(screen.getByTestId('subscriptions.search'), { target: { value: 'Seat 01' } });
-    expect(address(router)).toBe('/subscriptions');
-    expect(router.state.location.hash).toBe('');
-    await opened();
-    expect(keys()).toEqual([id(1)]);
-  });
-
-  it('opened, shows the ten subscriptions with the least left, one line each', async () => {
-    const t = await manyWorld();
-    const { router } = mount(t, PAGES, '/subscriptions?list=1');
-    await screen.findByTestId('subscriptions.list');
-    await opened();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('My subscriptions');
-    // the summary first
-    expect(figureOf('free')).toHaveTextContent('Net free (DFX Workspace): 48.8% free');
-    expect(figureOf('usable')).toHaveTextContent('12 of 13 subscriptions usable');
-    expect(figureOf('release')).toHaveTextContent('Next releasein 1 hr 30 min');
-    // ten rows in the hub's order, the least free first
-    expect(screen.getByRole('table', { name: 'The subscriptions with the least left' })).toBe(
-      screen.getByTestId('subscriptions.list'),
-    );
-    expect(keys()).toEqual([id(1), SHARED, ...[2, 3, 4, 5, 6, 7, 8, 9].map(id)]);
-    const used = within(row(id(1)));
-    expect(row(id(1))).toHaveTextContent('Seat 01');
-    expect(row(id(1))).toHaveAttribute('data-state', 'unusable');
-    expect(used.getByTestId('subscriptions.row.state')).toHaveTextContent(/^not usable$/);
-    expect(used.getByTestId('subscriptions.row.state')).toHaveAttribute('data-tone', 'bad');
-    // the share left as the design's meter, its figure named
-    expect(used.getByTestId('subscriptions.row.bar')).toHaveAccessibleName('Net free of claude@example.com: 0 %');
-    expect(used.getByTestId('subscriptions.row.free')).toHaveTextContent(/net 0% free$/);
-    expect(used.getByTestId('subscriptions.row.when')).toHaveTextContent('usable again in 1 hr 30 min');
-    expect(used.queryByTestId('subscriptions.row.login')).toBeNull();
-    const free = within(row(id(9)));
-    expect(free.getByTestId('subscriptions.row.state')).toHaveTextContent(/^usable$/);
-    expect(free.getByTestId('subscriptions.row.state')).toHaveAttribute('data-tone', 'good');
-    expect(free.getByTestId('subscriptions.row.free')).toHaveTextContent('net 45% free');
-    expect(free.getByTestId('subscriptions.row.when')).toHaveTextContent('Reset in 9 hr');
-    // another owner's subscription (the operator's pool): by the address the operator sealed for the members, its ID
-    // copied in the row's menu only
-    const shared = within(row(SHARED));
-    expect(shared.getByTestId('subscriptions.row.name')).toHaveTextContent(/^pool-seat@example\.com$/);
-    expect(shared.queryByRole('button', { name: 'Copy the ID of pool-seat@example.com' })).toBeNull();
-    openMenu(SHARED);
-    expect(shared.getByTestId('subscriptions.row.copy-id')).toHaveTextContent('Copy ID');
-    expect(shared.getByTestId('subscriptions.row.free')).toHaveTextContent('net 23.5% free');
-    expect(screen.getByTestId('subscriptions.page').textContent).not.toMatch(UUID);
-    // the categories stand in the card "Model availability" (one row each, closed); the orders are the full list's
-    expect(
-      within(screen.getByTestId('subscriptions.availability')).getByTestId('subscriptions.sections'),
-    ).toBeVisible();
-    expect(screen.queryByTestId('subscriptions.all.sort')).toBeNull();
-    expect(screen.queryByTestId('subscriptions.details')).toBeNull();
-    const all = screen.getByTestId('subscriptions.overview.show-all');
-    expect(all).toHaveTextContent('Show all 13');
-    expect(all).toHaveAttribute('href', '/subscriptions/all');
-    // the charts stand open above the list
-    expect(inOrder(screen.getByTestId('subscriptions.charts'), screen.getByTestId('subscriptions.list'))).toBe(true);
-    // the range switch says what it switches
-    expect(screen.getByTestId('subscriptions.history.range.label')).toHaveTextContent('Time range');
-    expect(screen.getByRole('radiogroup', { name: 'Time range' })).toBeInTheDocument();
-    // the links stay
-    expect(screen.getByTestId('subscriptions.usage.link')).toHaveAttribute('href', '/subscriptions/usage');
-    expect(screen.getByTestId('subscriptions.add')).toHaveAttribute('href', '/subscriptions/manage');
-    fireEvent.click(all);
+    fireEvent.click(link);
     expect(address(router)).toBe('/subscriptions/all');
-    expect(await screen.findAllByTestId('subscriptions.section')).toHaveLength(1);
+    await listed();
+    expect(keys()).toHaveLength(13);
   });
 
-  it('opens an old link with "?charts=1" as it is: charts open, the list as always, the parameter harmless', async () => {
+  it('lives from the figures of the hub alone: neither the list nor a record is read', async () => {
+    const t = await manyWorld();
+    // the list would fail: the overview does not ask for it, so it stands all the same
+    t.client.on(LIST, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, PAGES, '/subscriptions');
+    await screen.findByTestId('subscriptions.overview.figures');
+    await act(() => new Promise<void>((done) => setTimeout(done, 50)));
+    expect(listReads(t)).toEqual([]);
+    expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
+    // without the names of the list the (i) of a total names none: it says the rule and the counts only
+    const why = screen.getByTestId('subscriptions.section.why');
+    why.focus();
+    fireEvent.click(why);
+    const sheet = screen.getByTestId('subscriptions.section.why.sheet');
+    expect(within(sheet).queryAllByTestId('subscriptions.why.item')).toEqual([]);
+    expect(sheet.textContent).not.toMatch(UUID);
+    expect(listReads(t)).toEqual([]);
+  });
+
+  it('names how many wait for the reader and leads straight to exactly them', async () => {
+    const t = await manyWorld();
+    // one more than the own ones: a subscription of the organization that waits for its admin (ADR-1892)
+    across(t, 4);
+    const { router } = mount(t, PAGES, '/subscriptions');
+    const link = await screen.findByTestId('subscriptions.waiting.link');
+    expect(link).toHaveTextContent(/^Waiting for you: 4$/);
+    expect(link).toHaveAttribute('data-total', '4');
+    expect(link).toHaveAttribute('href', '/subscriptions/all?waiting=1');
+    // directly below the heading, before the card, in red
+    expect(link).toHaveClass('text-red-800');
+    expect(
+      inOrder(screen.getByTestId('subscriptions.head'), link, await screen.findByTestId('subscriptions.availability')),
+    ).toBe(true);
+    fireEvent.click(link);
+    expect(address(router)).toBe('/subscriptions/all?waiting=1');
+    expect(await screen.findByTestId('subscriptions.all.title')).toHaveTextContent('Waiting for your login or check');
+  });
+
+  it('names nobody waiting while the hub counts none', async () => {
+    const t = await manyWorld();
+    across(t, 0);
+    mount(t, PAGES, '/subscriptions');
+    await screen.findByTestId('subscriptions.overview.figures');
+    await waitFor(() => expect(t.client.of(ACROSS).length).toBeGreaterThan(0));
+    await act(() => new Promise<void>((done) => setTimeout(done, 20)));
+    expect(screen.queryByTestId('subscriptions.waiting.link')).toBeNull();
+  });
+
+  it("names the waiting ones also while the figures failed, and without a subscription of one's own", async () => {
+    const t = await manyWorld();
+    across(t, 2);
+    const good = t.client.routes.get(SUMMARY)!;
+    t.client.on(SUMMARY, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, PAGES, '/subscriptions');
+    const failed = await screen.findByTestId('subscriptions.load-failed');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(failed).toHaveTextContent('The subscriptions could not be loaded');
+    expect(await screen.findByTestId('subscriptions.waiting.link')).toHaveAttribute('data-total', '2');
+    expect(screen.queryByTestId('subscriptions.availability')).toBeNull();
+    t.client.on(SUMMARY, good);
+    fireEvent.click(screen.getByTestId('subscriptions.reload'));
+    expect(await screen.findByTestId('subscriptions.availability')).toBeVisible();
+    expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
+    cleanup();
+    // an admin without an own subscription: the organization's ones wait (ADR-1892)
+    t.client.on(SUMMARY, () => answer(NOW, variant(NOW, [])));
+    mount(t, PAGES, '/subscriptions');
+    expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
+    expect(await screen.findByTestId('subscriptions.waiting.link')).toHaveAttribute(
+      'href',
+      '/subscriptions/all?waiting=1',
+    );
+  });
+
+  it('says that it loads until the figures are there', async () => {
+    const t = await manyWorld();
+    const good = t.client.routes.get(SUMMARY)!;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    t.client.on(SUMMARY, async (body: unknown, target: string) => {
+      await held;
+      return good(body, target);
+    });
+    mount(t, PAGES, '/subscriptions');
+    expect(screen.getByTestId('subscriptions.loading')).toHaveTextContent('Loading the subscriptions…');
+    expect(screen.queryByTestId('subscriptions.empty')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.all.link')).toBeNull();
+    await act(async () => release());
+    expect(await screen.findByTestId('subscriptions.all.link')).toBeVisible();
+    expect(screen.queryByTestId('subscriptions.loading')).toBeNull();
+  });
+
+  it.each([
+    ['?waiting=1', '?waiting=1'],
+    ['?waiting=1&fable=1', '?waiting=1&fable=1'],
+    ['?sort=usable-again', '?sort=usable-again'],
+    ['?list=1', ''],
+    ['?list=1&charts=1&fable=1', '?fable=1'],
+  ])('leads an old address of its list (%s) to the list with its parameters', async (old, search) => {
+    const t = await manyWorld();
+    const { router } = mount(t, PAGES, `/subscriptions${old}`);
+    await screen.findByTestId('subscriptions.all.title');
+    expect(address(router)).toBe(`/subscriptions/all${search}`);
+    if (search.includes('sort'))
+      expect(await screen.findByTestId('subscriptions.all.sort')).toHaveValue('usable-again');
+    if (search.includes('fable')) expect(await screen.findByTestId('subscriptions.fable')).toBeChecked();
+    // the charts of the overview were never read on the way
+    expect(t.client.of('GET /v1/me/subscriptions/usage/hours')).toHaveLength(0);
+  });
+
+  it('opens the login an old address names (?login=<id>) at its new place at once', async () => {
+    const t = await manyWorld();
+    const { router } = mount(t, PAGES, `/subscriptions?login=${id(2)}`);
+    expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-key', id(2));
+    await waitFor(() => expect(address(router)).toBe('/subscriptions/all'));
+  });
+
+  it('opens an old link with "?charts=1" as it is: the overview with its charts, the parameter harmless', async () => {
     const t = await manyWorld();
     const { router } = mount(t, PAGES, '/subscriptions?charts=1&fable=1');
     expect(await screen.findByTestId('subscriptions.history')).toBeVisible();
     expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
-    expect(screen.getByTestId('subscriptions.list.card')).toBeVisible();
+    noList();
     expect(address(router)).toBe('/subscriptions?charts=1&fable=1');
   });
 
-  it('"Fable" switches every figure to the variant, in the address, and the way to the full list keeps it', async () => {
+  it('"Fable" switches every figure to the variant, in the address, and the way to the list keeps it', async () => {
     const t = await manyWorld();
-    const { router } = mount(t, PAGES, '/subscriptions?list=1');
-    await screen.findByTestId('subscriptions.list');
-    await opened();
+    across(t, 1);
+    const { router } = mount(t, PAGES, '/subscriptions');
+    await screen.findByTestId('subscriptions.overview.figures');
     const fable = screen.getByTestId('subscriptions.fable');
     expect(fable).not.toBeChecked();
     // the other variant is read behind the shown one (SUB-VARIANT): the switch shows it at once once it is there
@@ -360,7 +467,7 @@ describe('My subscriptions: the landing page', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     fireEvent.click(fable);
-    expect(address(router)).toBe('/subscriptions?list=1&fable=1');
+    expect(address(router)).toBe('/subscriptions?fable=1');
     // the variant read behind the shown one (SUB-VARIANT): shown at once, and read again for the switch
     expect(t.client.of(SUMMARY).map((call) => new URLSearchParams(call.target.split('?')[1]).get('variant'))).toContain(
       'fable',
@@ -369,15 +476,132 @@ describe('My subscriptions: the landing page', () => {
     expect(figureOf('free')).toHaveTextContent('12.5%');
     // no release in the variant: no line of it
     expect(screen.queryByTestId('subscriptions.overview.figure.release')).toBeNull();
-    expect(within(row(id(1))).getByTestId('subscriptions.row.state')).toHaveTextContent(/^usable$/);
-    expect(within(row(id(1))).getByTestId('subscriptions.row.free')).toHaveTextContent('net 5% free');
-    expect(screen.getByTestId('subscriptions.overview.show-all')).toHaveAttribute('href', '/subscriptions/all?fable=1');
-    fireEvent.click(screen.getByTestId('subscriptions.overview.show-all'));
+    expect(await screen.findByTestId('subscriptions.waiting.link')).toHaveAttribute(
+      'href',
+      '/subscriptions/all?waiting=1&fable=1',
+    );
+    expect(screen.getByTestId('subscriptions.all.link')).toHaveAttribute('href', '/subscriptions/all?fable=1');
+    fireEvent.click(screen.getByTestId('subscriptions.all.link'));
     expect(await screen.findByTestId('subscriptions.fable')).toBeChecked();
+    await listed();
+    expect(within(row(id(1))).getByTestId('subscriptions.account.state')).toHaveTextContent(/^usable$/);
+    expect(within(row(id(1))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 5% free');
     expect(screen.getByTestId('subscriptions.all.back')).toHaveAttribute('href', '/subscriptions?fable=1');
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
     expect(address(router)).toBe('/subscriptions/all');
     expect(screen.getByTestId('subscriptions.all.back')).toHaveAttribute('href', '/subscriptions');
+  });
+
+  it('has neither usable ones nor a total without a category of DFX Workspace', async () => {
+    const t = await world();
+    t.client.on(LIST, () => ({ subscriptions: [item(1)] }));
+    await serve(t, 1, 'Look', { use: { pool: false, orgs: [] } });
+    // kept as it was, no answer the hub sends (`unchecked`): without any section and line, which the hub sends for
+    // the category of every row; the page must say "–" for the figures of DFX Workspace all the same
+    t.client.on(SUMMARY, () =>
+      unchecked(NOW, variant(NOW, [sub(id(1), { category: 'view' })], { sections: [], preview: preview(NOW) })),
+    );
+    await assertServedOrder(t.client);
+    mount(t, PAGES, '/subscriptions');
+    await screen.findByTestId('subscriptions.overview.figures');
+    // one subscription: the way to the list in the singular
+    expect(screen.getByTestId('subscriptions.all.link')).toHaveTextContent(/^Show 1 subscription$/);
+    expect(screen.queryByTestId('subscriptions.overview.figure.usable')).toBeNull();
+    expect(figureOf('free')).toHaveTextContent(/–$/);
+    expect(screen.queryByTestId('subscriptions.overview.figure.release')).toBeNull();
+  });
+
+  it('speaks German, with the percentages of the locale and one name for the page', async () => {
+    const t = await manyWorld();
+    across(t, 3);
+    mount(t, PAGES, '/subscriptions', 'de');
+    await screen.findByTestId('subscriptions.overview.figures');
+    expect(screen.getByTestId('subscriptions.charts')).toHaveAttribute(
+      'aria-label',
+      'Netto frei im Verlauf und Tokenverbrauch pro Stunde',
+    );
+    expect(screen.getByTestId('subscriptions.history.range.label')).toHaveTextContent('Zeitraum');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Meine Abos');
+    expect(figureOf('free')).toHaveTextContent(/48,8\s% frei$/);
+    expect(figureOf('usable')).toHaveTextContent('12 von 13 Abos nutzbar');
+    expect(await screen.findByTestId('subscriptions.waiting.link')).toHaveTextContent(/^Wartet auf dich: 3$/);
+    expect(screen.getByTestId('subscriptions.all.link')).toHaveTextContent(/^Alle 13 Abos anzeigen$/);
+    expect(screen.getByTestId('subscriptions.usage.link')).toHaveTextContent('Wer hat wie viel genutzt');
+    fireEvent.click(screen.getByTestId('subscriptions.all.link'));
+    await listed();
+    expect(within(row(SHARED)).getByTestId('subscriptions.account.free')).toHaveTextContent(/netto 23,5\s% frei$/);
+    expect(within(row(SHARED)).getByTestId('subscriptions.account.shared')).toHaveTextContent('Pool des Betreibers');
+    expect(within(row(id(1))).getByTestId('subscriptions.account.state')).toHaveTextContent('nicht nutzbar');
+  });
+
+  it('shows the token use per hour of a person without a subscription open, without a list', async () => {
+    const t = await world();
+    t.client.on(LIST, () => ({ subscriptions: [] }));
+    t.client.on(SUMMARY, () => answer(NOW, variant(NOW, [])));
+    await assertServedPair(t.client);
+    mount(t, PAGES, '/subscriptions');
+    expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
+    expect(screen.queryByTestId('subscriptions.availability')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.fable')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.all.link')).toBeNull();
+    noList();
+    expect(screen.queryByTestId('subscriptions.charts.toggle')).toBeNull();
+    expect(screen.getByRole('region', { name: 'Token use per hour' })).toBe(screen.getByTestId('subscriptions.charts'));
+    const hours = screen.getByTestId('subscriptions.hours');
+    expect(within(hours).getByTestId('subscriptions.hours.range.label')).toHaveTextContent('Time range');
+    await waitFor(() => expect(t.client.of('GET /v1/me/subscriptions/usage/hours').length).toBeGreaterThan(0));
+    expect(screen.getByTestId('subscriptions.add')).toHaveAttribute('href', '/subscriptions/manage');
+  });
+});
+
+describe('All subscriptions: the rows of the list', () => {
+  it('shows every subscription once, one row each, with its figure, its time and its menu', async () => {
+    const t = await manyWorld();
+    const { router } = mount(t, PAGES, '/subscriptions/all');
+    await listed();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('All subscriptions');
+    expect(screen.getByTestId('subscriptions.all.count')).toHaveTextContent(/^13 entries$/);
+    // the own ones by name, the one of another owner last; without a control for more
+    expect(keys()).toEqual([...Array.from({ length: 12 }, (_, index) => id(index + 1)), SHARED]);
+    // the hub's order "least free first"
+    fireEvent.change(screen.getByTestId('subscriptions.all.sort'), { target: { value: 'least-free' } });
+    expect(address(router)).toBe('/subscriptions/all?sort=least-free');
+    // another owner's stays behind the own ones in every order, as the agent tool lists it (ADR-703)
+    expect(keys().slice(0, 3)).toEqual([id(1), id(2), id(3)]);
+    expect(keys().at(-1)).toBe(SHARED);
+    const used = within(row(id(1)));
+    expect(row(id(1))).toHaveTextContent('Seat 01');
+    expect(row(id(1))).toHaveAttribute('data-state', 'unusable');
+    expect(used.getByTestId('subscriptions.account.state')).toHaveTextContent(/^not usable$/);
+    expect(used.getByTestId('subscriptions.account.free')).toHaveTextContent(/^net 0% free$/);
+    expect(used.getByTestId('subscriptions.account.when')).toHaveTextContent(/^usable again .*\(in 1 hr 30 min\)$/);
+    // nothing to do and nothing to copy: no menu
+    expect(used.queryByTestId('subscriptions.row.actions.more')).toBeNull();
+    const free = within(row(id(9)));
+    expect(free.getByTestId('subscriptions.account.state')).toHaveTextContent(/^usable$/);
+    expect(free.getByTestId('subscriptions.account.free')).toHaveTextContent('net 45% free');
+    expect(free.getByTestId('subscriptions.account.when')).toHaveTextContent(/\(in 9 hr\)$/);
+    // another owner's subscription (the operator's pool): by the address the operator sealed for the members, with
+    // where it comes from, its ID copied in the row's menu only
+    const shared = within(row(SHARED));
+    expect(shared.getByTestId('subscriptions.account.title')).toHaveTextContent(/^pool-seat@example\.com$/);
+    expect(shared.getByTestId('subscriptions.account.shared')).toHaveAttribute('data-org', 'pool');
+    expect(shared.getByTestId('subscriptions.account.free')).toHaveTextContent('net 23.5% free');
+    const copy = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: copy }, configurable: true });
+    openMenu(SHARED);
+    expect(shared.queryByTestId('subscriptions.row.login')).toBeNull();
+    expect(shared.getByTestId('subscriptions.row.copy-id')).toHaveTextContent('Copy ID');
+    fireEvent.click(shared.getByTestId('subscriptions.row.copy-id'));
+    expect(copy).toHaveBeenCalledWith(SHARED);
+    expect(screen.getByTestId('subscriptions.all').textContent).not.toMatch(UUID);
+    // adding one is a link beside "Fable only", the totals stand above the list
+    expect(screen.getByTestId('subscriptions.add')).toHaveAttribute('href', '/subscriptions/manage');
+    expect(inOrder(screen.getByTestId('subscriptions.sections'), screen.getByTestId('subscriptions.all.rows'))).toBe(
+      true,
+    );
+    // no chart here
+    expect(screen.queryByTestId('subscriptions.charts')).toBeNull();
   });
 
   it('says every state of a row in a word and offers the login a subscription asks for', async () => {
@@ -435,46 +659,54 @@ describe('My subscriptions: the landing page', () => {
     // (`variant`): "DFX Workspace" with six counted and no figure, "View only" with Look's 100 %
     t.client.on(SUMMARY, () => asked(NOW, [id(3)], variant(NOW, subs)));
     await assertServedPair(t.client);
+    // the overview: no usable one of six; no head figure without the hub's headline
     mount(t, PAGES, '/subscriptions');
-    // every subscription is a row of the card table, each once; the one that asks its owner for a login says so in
-    // its row (a ring with its word), no list of its own
-    await screen.findByTestId('subscriptions.list');
-    await opened();
-    expect(screen.queryByTestId('subscriptions.acting')).toBeNull();
+    await screen.findByTestId('subscriptions.overview.figures');
+    expect(figureOf('usable')).toHaveTextContent('0 of 6 subscriptions usable');
+    expect(figureOf('free')).toHaveTextContent(/^Net free \(DFX Workspace\): –$/);
+    expect(screen.getByTestId('subscriptions.all.link')).toHaveAttribute('data-total', '8');
+    expect(screen.getByTestId('subscriptions.waiting.link')).toHaveAttribute('data-total', '1');
+    cleanup();
+    mount(t, PAGES, '/subscriptions/all');
+    // every subscription is a row, each once
+    await listed();
     expect(keys()).toHaveLength(8);
-    expect(keys()).toContain(id(3));
-    expect(keys()).toContain(id(7));
-    expect(inOrder(screen.getByTestId('subscriptions.charts'), screen.getByTestId('subscriptions.list'))).toBe(true);
-    const state = (n: number) => within(row(id(n))).getByTestId('subscriptions.row.state');
-    expect(state(1)).toHaveTextContent(/^view only$/);
-    expect(state(1)).toHaveAttribute('data-tone', 'neutral');
-    expect(within(row(id(1))).getByTestId('subscriptions.row.when')).toHaveTextContent('Reset in 4 hr');
-    expect(state(2)).toHaveTextContent(/^not usable$/);
-    expect(within(row(id(2))).getByTestId('subscriptions.row.when')).toHaveTextContent('not known when usable again');
-    expect(state(3)).toHaveTextContent(/^Login needed$/);
-    expect(state(3)).toHaveAttribute('data-tone', 'bad');
-    expect(within(row(id(3))).queryByTestId('subscriptions.row.bar')).toBeNull();
-    // why, in place of the time: the cause of the hub's `need`
-    expect(within(row(id(3))).getByTestId('subscriptions.row.when')).toHaveTextContent(/^the login has ended$/);
-    expect(state(4)).toHaveTextContent(/^Login being renewed$/);
-    expect(state(4)).toHaveAttribute('data-tone', 'busy');
-    expect(within(row(id(4))).getByTestId('subscriptions.row.when')).toHaveTextContent(
-      /^the provider refuses the login$/,
+    const cell = (n: number, name: string) => within(row(id(n))).getByTestId(`subscriptions.${name}`);
+    const missing = (n: number, name: string) =>
+      expect(within(row(id(n))).queryByTestId(`subscriptions.${name}`)).toBeNull();
+    expect(rows().map((node) => [node.dataset.key, node.dataset.state])).toEqual(
+      expect.arrayContaining([
+        [id(1), 'view'],
+        [id(2), 'unusable'],
+        [id(3), 'needs'],
+        [id(4), 'needs'],
+        [id(5), 'no-data'],
+        [id(6), 'not-measured'],
+        [id(7), 'not-measured'],
+        [id(8), 'unverifiable'],
+      ]),
     );
-    expect(state(5)).toHaveTextContent(/^no data$/);
-    expect(state(6)).toHaveTextContent(/^not measured yet$/);
-    expect(state(7)).toHaveTextContent(/^not measured yet$/);
-    expect(state(8)).toHaveTextContent(/^not verifiable$/);
-    expect(state(8)).toHaveAttribute('data-tone', 'bad');
+    // only to look at: what is left and when it resets, never "usable"
+    expect(cell(1, 'account.view')).toHaveTextContent(/^view only$/);
+    expect(cell(1, 'account.when')).toHaveTextContent(/\(in 4 hr\)$/);
+    missing(1, 'account.state');
+    expect(cell(2, 'account.state')).toHaveTextContent(/^not usable$/);
+    expect(cell(2, 'account.when')).toHaveTextContent('not known when usable again');
+    // what it needs, and why: the cause of the hub's `need`
+    expect(cell(3, 'need.status')).toHaveTextContent(/^Login needed$/);
+    expect(cell(3, 'need.why')).toHaveTextContent(/^the login has ended · /);
+    missing(3, 'account.bar');
+    // the platform logs this one in again by itself: no button
+    expect(cell(4, 'need.status')).toHaveTextContent(/^Login being renewed$/);
+    expect(cell(4, 'need.why')).toHaveTextContent(/^the provider refuses the login · /);
+    missing(4, 'need.action');
+    expect(cell(5, 'account.none')).toHaveTextContent(/^no data$/);
+    expect(cell(6, 'account.none')).toHaveTextContent(/^not measured yet$/);
+    expect(cell(7, 'account.none')).toHaveTextContent(/^not logged in$/);
+    expect(cell(8, 'account.none')).toHaveTextContent(/^not verifiable/);
     expect(row(id(8))).toHaveTextContent(
       `Address cannot be read: the subscription does not verify (subscription ${id(8)})`,
     );
-    // no usable one of six; no head figure without the hub's headline
-    expect(figureOf('usable')).toHaveTextContent('0 of 6 subscriptions usable');
-    expect(figureOf('free')).toHaveTextContent(/^Net free \(DFX Workspace\): –$/);
-    // eight subscriptions: all are rows, the full list is reached by its own link
-    expect(screen.queryByTestId('subscriptions.overview.show-all')).toBeNull();
-    expect(screen.getByTestId('subscriptions.details')).toHaveAttribute('href', '/subscriptions/all');
     // the one action of a row in its menu: the login it asks for, opened on this page
     expect(within(row(id(4))).queryByTestId('subscriptions.row.actions.more')).toBeNull();
     openMenu(id(7));
@@ -486,7 +718,7 @@ describe('My subscriptions: the landing page', () => {
     expect(within(flow).getByRole('heading', { level: 2 })).toHaveTextContent('Night');
   });
 
-  it('shows every one that needs an action as a row of the card table, each with its login in its menu', async () => {
+  it('shows exactly the ones that need an action behind "Waiting for you", each with its login', async () => {
     const t = await world();
     const numbers = [1, 2, 3, 4, 5];
     // five subscriptions whose login expired without a mailbox: each asks its owner, "Log in now"
@@ -513,74 +745,15 @@ describe('My subscriptions: the landing page', () => {
     );
     await assertServedPair(t.client);
     mount(t, PAGES, '/subscriptions');
-    await screen.findByTestId('subscriptions.list');
-    await opened();
+    fireEvent.click(await screen.findByTestId('subscriptions.waiting.link'));
+    await listed();
     expect(new Set(keys())).toEqual(new Set(numbers.map(id)));
-    expect(screen.queryByTestId('subscriptions.acting')).toBeNull();
     for (const key of numbers.map(id)) {
-      expect(within(row(key)).getByTestId('subscriptions.row.state')).toHaveTextContent(/^Login needed$/);
+      expect(within(row(key)).getByTestId('subscriptions.need.status')).toHaveTextContent(/^Login needed$/);
+      expect(within(row(key)).getByTestId('subscriptions.need.action')).toHaveTextContent('log in now');
       openMenu(key);
       expect(within(row(key)).getByTestId('subscriptions.row.login')).toHaveTextContent('Log in now');
     }
-  });
-
-  it('has neither usable ones nor a total without a category of DFX Workspace', async () => {
-    const t = await world();
-    t.client.on(LIST, () => ({ subscriptions: [item(1)] }));
-    await serve(t, 1, 'Look', { use: { pool: false, orgs: [] } });
-    // kept as it was, no answer the hub sends (`unchecked`): without any section and line, which the hub sends for
-    // the category of every row; the page must say "–" for the figures of DFX Workspace all the same
-    t.client.on(SUMMARY, () =>
-      unchecked(NOW, variant(NOW, [sub(id(1), { category: 'view' })], { sections: [], preview: preview(NOW) })),
-    );
-    await assertServedOrder(t.client);
-    mount(t, PAGES, '/subscriptions?list=1');
-    await screen.findByTestId('subscriptions.list');
-    await opened();
-    expect(screen.queryByTestId('subscriptions.overview.figure.usable')).toBeNull();
-    expect(figureOf('free')).toHaveTextContent(/–$/);
-    expect(screen.queryByTestId('subscriptions.overview.figure.release')).toBeNull();
-  });
-
-  it('speaks German, with the percentages of the locale and one name for the page', async () => {
-    const t = await manyWorld();
-    mount(t, PAGES, '/subscriptions', 'de');
-    await screen.findByTestId('subscriptions.overview.figures');
-    expect(screen.getByTestId('subscriptions.charts')).toHaveAttribute(
-      'aria-label',
-      'Netto frei im Verlauf und Tokenverbrauch pro Stunde',
-    );
-    expect(screen.getByTestId('subscriptions.history.range.label')).toHaveTextContent('Zeitraum');
-    expect(within(screen.getByTestId('subscriptions.list.card')).getByRole('heading', { level: 2 })).toHaveTextContent(
-      'Abos',
-    );
-    await screen.findByTestId('subscriptions.list');
-    await opened();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Meine Abos');
-    expect(figureOf('free')).toHaveTextContent(/48,8\s% frei$/);
-    expect(figureOf('usable')).toHaveTextContent('12 von 13 Abos nutzbar');
-    expect(within(row(SHARED)).getByTestId('subscriptions.row.free')).toHaveTextContent(/netto 23,5\s% frei$/);
-    expect(within(row(id(1))).getByTestId('subscriptions.row.state')).toHaveTextContent('nicht nutzbar');
-    expect(screen.getByTestId('subscriptions.overview.show-all')).toHaveTextContent('Alle 13 anzeigen');
-    expect(screen.getByTestId('subscriptions.usage.link')).toHaveTextContent('Wer hat wie viel genutzt');
-  });
-
-  it('shows the token use per hour of a person without a subscription open, without a list', async () => {
-    const t = await world();
-    t.client.on(LIST, () => ({ subscriptions: [] }));
-    t.client.on(SUMMARY, () => answer(NOW, variant(NOW, [])));
-    await assertServedPair(t.client);
-    mount(t, PAGES, '/subscriptions');
-    expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
-    expect(screen.queryByTestId('subscriptions.overview')).toBeNull();
-    expect(screen.queryByTestId('subscriptions.fable')).toBeNull();
-    expect(screen.queryByTestId('subscriptions.list')).toBeNull();
-    expect(screen.queryByTestId('subscriptions.charts.toggle')).toBeNull();
-    expect(screen.getByRole('region', { name: 'Token use per hour' })).toBe(screen.getByTestId('subscriptions.charts'));
-    const hours = screen.getByTestId('subscriptions.hours');
-    expect(within(hours).getByTestId('subscriptions.hours.range.label')).toHaveTextContent('Time range');
-    await waitFor(() => expect(t.client.of('GET /v1/me/subscriptions/usage/hours').length).toBeGreaterThan(0));
-    expect(screen.getByTestId('subscriptions.add')).toHaveAttribute('href', '/subscriptions/manage');
   });
 });
 
@@ -616,34 +789,31 @@ describe("My subscriptions: the second agent program's own subscription", () => 
 
   it('shows it as a row of its own with its figure, beside the first one', async () => {
     const t = await programWorld({});
-    mount(t, PAGES, '/subscriptions?list=1');
-    await screen.findByTestId('subscriptions.list');
-    await opened();
+    mount(t, PAGES, '/subscriptions/all');
+    await listed();
     expect(keys()).toEqual(expect.arrayContaining([id(1), PROGRAM]));
     const own = row(PROGRAM);
     expect(own).toHaveTextContent('Your ChatGPT subscription');
-    expect(within(own).getByTestId('subscriptions.row.state')).toHaveTextContent(/^usable$/);
-    expect(within(own).getByTestId('subscriptions.row.state')).toHaveAttribute('data-tone', 'good');
-    expect(within(own).getByTestId('subscriptions.row.free')).toHaveTextContent('net 48% free');
-    expect(within(own).getByTestId('subscriptions.row.when')).toHaveTextContent('Reset in 2 hr');
+    expect(within(own).getByTestId('subscriptions.account.state')).toHaveTextContent(/^usable$/);
+    expect(within(own).getByTestId('subscriptions.account.free')).toHaveTextContent('net 48% free');
+    expect(within(own).getByTestId('subscriptions.account.when')).toHaveTextContent(/\(in 2 hr\)$/);
     // nothing to do: no login
     expect(within(own).queryByTestId('subscriptions.row.actions.more')).toBeNull();
-    expect(figureOf('usable')).toHaveTextContent('2 of 2');
+    expect(screen.getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 2 of 2');
   });
 
   it('asks for its login like the own subscription and leads to "Model access"', async () => {
     const t = await programWorld({ state: 'exhausted', figure: figure(0, false), program: { need: refused } }, [
       PROGRAM,
     ]);
-    const { router } = mount(t, PAGES, '/subscriptions');
-    await screen.findByTestId('subscriptions.list');
-    await opened();
+    const { router } = mount(t, PAGES, '/subscriptions/all');
+    await listed();
     expect(keys()).toContain(PROGRAM);
     const own = row(PROGRAM);
     expect(own).toHaveTextContent('Your ChatGPT subscription');
-    expect(within(own).getByTestId('subscriptions.row.state')).toHaveTextContent(/^Login needed$/);
-    expect(within(own).getByTestId('subscriptions.row.when')).toHaveTextContent(
-      /^the provider refused the subscription$/,
+    expect(within(own).getByTestId('subscriptions.need.status')).toHaveTextContent(/^Login needed$/);
+    expect(within(own).getByTestId('subscriptions.need.why')).toHaveTextContent(
+      /^the provider refused the subscription · /,
     );
     openMenu(PROGRAM);
     fireEvent.click(within(own).getByTestId('subscriptions.row.login'));
@@ -653,11 +823,10 @@ describe("My subscriptions: the second agent program's own subscription", () => 
 
   it('names it in German', async () => {
     const t = await programWorld({});
-    mount(t, PAGES, '/subscriptions?list=1', 'de');
-    await screen.findByTestId('subscriptions.list');
-    await opened();
+    mount(t, PAGES, '/subscriptions/all', 'de');
+    await listed();
     expect(row(PROGRAM)).toHaveTextContent('Dein ChatGPT-Abo');
-    expect(within(row(PROGRAM)).getByTestId('subscriptions.row.free')).toHaveTextContent('netto 48 % frei');
+    expect(within(row(PROGRAM)).getByTestId('subscriptions.account.free')).toHaveTextContent('netto 48 % frei');
   });
 
   it('shows a login the hub does not verify as "not verifiable" on the full list, without a code or an error', async () => {
@@ -670,20 +839,10 @@ describe("My subscriptions: the second agent program's own subscription", () => 
       factors: [],
     });
     mount(t, PAGES, '/subscriptions/all');
-    await opened();
+    await listed();
     const workspace = () =>
       screen.getAllByTestId('subscriptions.section').find((found) => found.dataset.category === 'workspace')!;
-    const programRow = () =>
-      screen.queryAllByTestId('subscriptions.account').find((found) => found.dataset.key === PROGRAM);
-    // the category, then each provider's group in it (a category with a line per provider), once the page is loaded
-    await waitFor(() => {
-      for (const button of workspace().querySelectorAll<HTMLButtonElement>('[aria-expanded="false"]'))
-        fireEvent.click(button);
-      expect(programRow()).toBeDefined();
-    });
-    const shown = programRow()!;
-    const details = shown.querySelector<HTMLButtonElement>('[aria-expanded]')!;
-    if (details.getAttribute('aria-expanded') !== 'true') fireEvent.click(details);
+    const shown = row(PROGRAM);
     const unreadable = `Address cannot be read: the subscription does not verify (subscription ${PROGRAM}) – log it in again.`;
     expect(shown).toHaveTextContent(unreadable);
     expect(within(shown).getByTestId('subscriptions.account.none')).toHaveTextContent(/^not verifiable$/);
@@ -725,31 +884,28 @@ describe("My subscriptions: the second agent program's own subscription", () => 
 
   it("shows the organization's login as a subscription of the organization, not as the person's own", async () => {
     const t = await orgWorld();
-    mount(t, PAGES, '/subscriptions?list=1');
-    await screen.findByTestId('subscriptions.list');
-    await opened();
+    mount(t, PAGES, '/subscriptions/all');
+    await listed();
     expect(keys()).toEqual(expect.arrayContaining([id(1), PROGRAM]));
     const shared = row(PROGRAM);
-    expect(within(shared).getByTestId('subscriptions.row.name')).toHaveTextContent(TEAM_GPT);
+    expect(within(shared).getByTestId('subscriptions.account.title')).toHaveTextContent(TEAM_GPT);
     expect(shared).not.toHaveTextContent('Your ChatGPT subscription');
-    expect(within(shared).getByTestId('subscriptions.row.free')).toHaveTextContent('net 48% free');
+    expect(within(shared).getByTestId('subscriptions.account.free')).toHaveTextContent('net 48% free');
     expect(screen.queryByText('Your ChatGPT subscription')).toBeNull();
   });
 
   it("names the organization's login in German as a shared one, never as the person's own", async () => {
     const t = await orgWorld();
-    mount(t, PAGES, '/subscriptions?list=1', 'de');
-    await screen.findByTestId('subscriptions.list');
-    await opened();
-    expect(within(row(PROGRAM)).getByTestId('subscriptions.row.name')).toHaveTextContent(TEAM_GPT);
+    mount(t, PAGES, '/subscriptions/all', 'de');
+    await listed();
+    expect(within(row(PROGRAM)).getByTestId('subscriptions.account.title')).toHaveTextContent(TEAM_GPT);
     expect(row(PROGRAM)).not.toHaveTextContent('Dein ChatGPT-Abo');
   });
 
   it('shows no such row while the hub names none (the switch off)', async () => {
     const t = await programWorld(null);
-    mount(t, PAGES, '/subscriptions?list=1');
-    await screen.findByTestId('subscriptions.list');
-    await opened();
+    mount(t, PAGES, '/subscriptions/all');
+    await listed();
     expect(keys()).toEqual([id(1)]);
     expect(screen.queryByText('Your ChatGPT subscription')).toBeNull();
   });
@@ -767,9 +923,8 @@ describe('no e-mail address of a subscription leaves the browser (review of pull
 
   it('keeps an address typed into a search out of the whole URL, the history, the storage and every request', async () => {
     const t = await manyWorld();
-    const { router } = mount(t, PAGES, '/subscriptions');
-    await screen.findByTestId('subscriptions.search');
-    await opened();
+    const { router } = mount(t, PAGES, '/subscriptions/all');
+    await listed();
     const typed = 'searched-seat@example.com';
     /** Nothing of the typed address in the address, the history entry or the storage, and no new history entry. */
     const untouched = (key: string, pathname: string) => {
@@ -785,18 +940,12 @@ describe('no e-mail address of a subscription leaves the browser (review of pull
         expect(held.join('\n')).not.toContain('searched-seat');
       }
     };
-    // the card's search on the landing page: in the card's state only
-    const landing = router.state.location.key;
-    fireEvent.change(screen.getByTestId('subscriptions.search'), { target: { value: typed } });
-    expect(screen.getByTestId('subscriptions.search')).toHaveValue(typed);
-    expect(keys()).toEqual([]);
-    untouched(landing, '/subscriptions');
-    // the full list's search: in the page's state only
-    await act(() => router.navigate('/subscriptions/all'));
-    const full = router.state.location.key;
-    fireEvent.change(await screen.findByTestId('calm.filter.search'), { target: { value: typed } });
+    // the search of the list, the one search over the names: in the page's state only
+    const entry = router.state.location.key;
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: typed } });
     expect(screen.getByTestId('calm.filter.search')).toHaveValue(typed);
-    untouched(full, '/subscriptions/all');
+    expect(keys()).toEqual([]);
+    untouched(entry, '/subscriptions/all');
     await settle();
     expect(sent(t, typed)).toEqual([]);
   });

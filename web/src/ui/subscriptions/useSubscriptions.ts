@@ -45,8 +45,9 @@ export interface SubscriptionsState {
 }
 
 /** `hold`: the records of a list are opened only once it is false - a page whose figures come first (`useSummary`)
- *  holds them until the figures are there, so the hub answers the figures first; the list itself is read at once. */
-export function useSubscriptions(hold = false): SubscriptionsState {
+ *  holds them until the figures are there, so the hub answers the figures first; the list itself is read at once.
+ *  `wanted` false: nothing is read at all (the overview `/subscriptions`, whose figures need no row). */
+export function useSubscriptions(hold = false, wanted = true): SubscriptionsState {
   const { app } = useAppEnv();
   const [rows, setRows] = useState<readonly SubscriptionRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -57,6 +58,7 @@ export function useSubscriptions(hold = false): SubscriptionsState {
   const reload = useCallback(() => setRound((value) => value + 1), []);
   const signal = useStore(selectSubscriptionSignal, app.store);
   useEffect(() => {
+    if (!wanted) return;
     let live = true;
     const read = () =>
       listSubscriptions(app.tasks).then(
@@ -74,7 +76,7 @@ export function useSubscriptions(hold = false): SubscriptionsState {
       live = false;
       clearInterval(timer);
     };
-  }, [app, round, signal]);
+  }, [app, round, signal, wanted]);
   useEffect(() => {
     if (list === null || hold) return;
     let live = true;
@@ -140,11 +142,13 @@ const merged = (shown: Summary, other: Summary): Summary => ({
  *  home page's "Needs a decision"). Read at once, side by side with the list: only the holder of the role `operator`
  *  with a granted organization sends the keys of the names (`summaryTarget`), so only then the figures wait for the
  *  opened `rows` (null or still `opening`: nothing is read yet) and are read again with every new list. An answer that
- *  arrives after the rows, the range or the view changed is dropped. */
+ *  arrives after the rows, the range or the view changed is dropped. `addressed` false: a page that names no
+ *  subscription, so no address is opened for it (`loadSummary`). */
 export function useSummary(
   rows: readonly SubscriptionRow[] | null,
   rangeId: string | null,
   only: VariantName | null = null,
+  addressed = true,
 ): SummaryState {
   const { app } = useAppEnv();
   // `cycle`: the read whose answers `summary` holds (the shown variant, then the other one of the same read)
@@ -186,14 +190,14 @@ export function useSummary(
         );
         setError(null);
       };
-      return loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only, onPage, () => live).then(
+      return loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only, onPage, () => live, addressed).then(
         (summary) => {
           if (!live) return;
           setFound({ summary, range: rangeId, cycle });
           setError(null);
           if (only === null) return;
           const rest = only === 'fable' ? 'general' : 'fable';
-          loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), rest, undefined, () => live).then(
+          loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), rest, undefined, () => live, addressed).then(
             (other) =>
               live &&
               setFound((known) =>
@@ -211,6 +215,6 @@ export function useSummary(
       live = false;
       if (timer !== null) clearInterval(timer);
     };
-  }, [app, basis, rangeId, round, trigger, only]);
+  }, [app, basis, rangeId, round, trigger, only, addressed]);
   return { summary: found?.summary ?? null, range: found?.range ?? null, error, reload };
 }

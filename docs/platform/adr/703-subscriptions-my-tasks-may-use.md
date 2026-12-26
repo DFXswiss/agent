@@ -88,7 +88,7 @@ The user decided (2026-12-03):
    100 with `shared_truncated` - what a session may be placed on is shown), and so do `subscriptions list` and the
    counts.
    The page shows them grouped (amended by ADR-754: one list per organization they are usable through, the
-   operator's pool last), each group a windowed list (ADR-086 §1, list `subscriptions.shared`).
+   operator's pool last, each group a windowed list, ADR-086 §1; since 2026-12-26 as rows of the one windowed list `subscriptions.all`, each naming its organization or the pool, [ADR-796](796-calm-pages.md) §12).
 2. **What is shown: numbers, never the owner** (amended by
    [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md), 2026-12-07: one shared with an organization
    the caller and the owner are both active members of names its owner, `owner_id`, shown by the member name; the

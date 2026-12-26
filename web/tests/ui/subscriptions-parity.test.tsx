@@ -18,7 +18,7 @@ import { appendPlatform } from '../../src/core/log/platform';
 import { setPlatform } from '../../src/core/store/slices/orgs';
 import { KIND, OPERATOR_ROLE } from '../../src/core/subscriptions/subscriptions';
 import { nameKey } from '../../src/core/subscriptions/summary';
-import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
+import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { assertHubAnswer, assertServedPair, listedReading, SUMMARY } from '../core/subscriptions/answer';
 import { actor, seed } from '../core/log/world';
@@ -179,6 +179,17 @@ const expected = (variant: Shown): Shown => ({
   accounts: expect.arrayContaining(variant.accounts.map((found) => expect.objectContaining(found))),
 });
 
+/** The keys of "DFX Workspace" in the one list of the page once "Sort by" is set to `choice` (the tool prints a list per
+ *  category, the page one list, so the ones of "View only" are left out here). */
+function order(choice: string): (string | undefined)[] {
+  const view = new Set(ANSWER.general.subscriptions.filter((one) => one.category === 'view').map((one) => one.key));
+  fireEvent.change(screen.getByTestId('subscriptions.all.sort'), { target: { value: choice } });
+  return screen
+    .getAllByTestId('subscriptions.account')
+    .map((line) => line.dataset.key)
+    .filter((key) => key === undefined || !view.has(key));
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
 });
@@ -192,8 +203,7 @@ describe('the page shows the figures of the hub as they are', () => {
     const t = await world();
     mount(t, [{ path: '/subscriptions/all', element: <SubscriptionsAllScreen /> }], '/subscriptions/all');
     await screen.findAllByTestId('subscriptions.section');
-    for (const line of screen.getAllByTestId('subscriptions.section'))
-      fireEvent.click(within(line).getByTestId('subscriptions.section.toggle'));
+    await screen.findAllByTestId('subscriptions.account');
     const general = rendered();
     expect(general).toEqual(expected(SHOWN.general));
     expect(general.accounts).toHaveLength(SHOWN.general.accounts.length);
@@ -218,16 +228,7 @@ describe('the page shows the figures of the hub as they are', () => {
   it('orders "DFX Workspace" for every choice of "Sorted by" exactly as the tool does', async () => {
     const t = await world();
     mount(t, [{ path: '/subscriptions/all', element: <SubscriptionsAllScreen /> }], '/subscriptions/all');
-    const workspace = (await screen.findAllByTestId('subscriptions.section')).find(
-      (line) => line.dataset.category === 'workspace',
-    )!;
-    fireEvent.click(within(workspace).getByTestId('subscriptions.section.toggle'));
-    const order = (choice: string) => {
-      fireEvent.change(screen.getByTestId('subscriptions.all.sort'), { target: { value: choice } });
-      return within(workspace)
-        .getAllByTestId('subscriptions.account')
-        .map((line) => line.dataset.key);
-    };
+    await screen.findAllByTestId('subscriptions.account');
     // the orders of `tests/platform/tool/test_subsummary.py`, "Fable" off
     expect(order('name')).toEqual([a(1), a(5), a(3), 'operator:seat-b', a(2)]);
     expect(order('least-free')).toEqual(['operator:seat-b', a(2), a(3), a(1), a(5)]);
@@ -236,7 +237,7 @@ describe('the page shows the figures of the hub as they are', () => {
 
   it('lists a subscription of another owner after the own ones for every choice, exactly as the tool does', async () => {
     // ADR-703: the hub counts a shared subscription in "DFX Workspace"; page and tool list the own ones in the
-    // chosen order and then, apart, the shared ones (`test_subsummary.py`, the same expected orders)
+    // chosen order and then the shared ones (`test_subsummary.py`, the same expected orders)
     const other = '0193002d-0000-7000-8000-00000000b0b0';
     const withShared = structuredClone(ANSWER) as unknown as Record<'general' | 'fable', SharedVariant>;
     for (const variant of [withShared.general, withShared.fable]) {
@@ -268,19 +269,10 @@ describe('the page shows the figures of the hub as they are', () => {
     t.client.on(SUMMARY, () => withShared);
     await assertServedPair(t.client);
     mount(t, [{ path: '/subscriptions/all', element: <SubscriptionsAllScreen /> }], '/subscriptions/all');
-    const workspace = (await screen.findAllByTestId('subscriptions.section')).find(
-      (line) => line.dataset.category === 'workspace',
-    )!;
-    fireEvent.click(within(workspace).getByTestId('subscriptions.section.toggle'));
-    const order = (choice: string) => {
-      fireEvent.change(screen.getByTestId('subscriptions.all.sort'), { target: { value: choice } });
-      return within(workspace)
-        .getAllByTestId('subscriptions.account')
-        .map((line) => line.dataset.key);
-    };
+    await screen.findAllByTestId('subscriptions.account');
     expect(order('name')).toEqual([a(1), a(5), a(3), 'operator:seat-b', a(2), other]);
     expect(order('least-free')).toEqual(['operator:seat-b', a(2), a(3), a(1), a(5), other]);
     expect(order('usable-again')).toEqual([a(1), a(3), a(2), 'operator:seat-b', a(5), other]);
-    expect(within(screen.getByTestId('subscriptions.shared')).getAllByTestId('subscriptions.account')).toHaveLength(1);
+    expect(screen.getAllByTestId('subscriptions.account.shared')).toHaveLength(1);
   });
 });

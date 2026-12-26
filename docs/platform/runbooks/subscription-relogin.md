@@ -28,7 +28,7 @@ that answers them moves.
 
 ## 0. In the web: an organization's subscription, by an admin (the way for everyone)
 
-An active admin of the organization does this on "My subscriptions", in the box "Waiting for your login or check as an admin
+An active admin of the organization does this on "All subscriptions" (`/subscriptions/all`; "Waiting for you" of "My subscriptions" leads there), in the box "Waiting for your login or check as an admin
 of the organization – <organization>", one row at a time.
 While the device's browser gets through, it needs no mailbox access and no password of the person.
 
