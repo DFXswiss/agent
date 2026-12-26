@@ -870,6 +870,9 @@
    "MAX_HOLDERS": "time",
    "PREFERENCES_MAX": "answer"
   },
+  "src/agent_hub/monitoring/capacity.py": {
+   "MISSING_MAX": "page"
+  },
   "src/agent_hub/monitoring/read.py": {
    "MAX_POINTS": "page",
    "SESSIONS_MAX": "page"
@@ -3868,7 +3871,8 @@
    "/$defs/free_points/maxItems": "answer",
    "/properties/available/items/maxItems": "answer",
    "/properties/available/maxItems": "answer",
-   "/properties/devices/maxItems": "page"
+   "/properties/devices/maxItems": "page",
+   "/properties/total_missing/anyOf/0/properties/devices/maxItems": "page"
   },
   "contracts/api/monitoring-job.response.json": {
    "/properties/cores/items/anyOf/0/maximum": "integer",

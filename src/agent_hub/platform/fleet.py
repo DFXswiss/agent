@@ -135,7 +135,7 @@ from agent_hub import vm_size
 from agent_hub.capacity import starts
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
-from agent_hub.device.features import CENTRAL_HOST
+from agent_hub.device.features import CENTRAL_HOST, central_host_sql
 from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.monitoring.read import (
@@ -216,12 +216,12 @@ KIND_SQL = (
 
 CENTRAL_HOSTS_MAX = paging.CAP_LARGE
 CENTRAL_HOSTS_SQL = (
-    "SELECT d.id FROM hub.device d WHERE d.state <> 'removed' AND (%s = ANY(d.features)"
-    " OR EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = d.id)) ORDER BY d.id LIMIT %s"
+    f"SELECT d.id FROM hub.device d WHERE d.state <> 'removed' AND {central_host_sql('d')} ORDER BY d.id LIMIT %s"
 )
-"""The central executors' hosts (module docstring, "Runner devices only"): a device that announced
-`host.central_executor`, or that a central certificate names (a probe of the certificate's primary key, whose first
-column is the device). One small read per answer; the reads of the list then leave these IDs out by `NOT (d.id =
+"""The central executors' hosts (module docstring, "Runner devices only") that are not removed, by the shared rule
+`agent_hub.device.features.central_host_sql`: a device that announced `host.central_executor`, or that a central
+certificate names (a probe of the certificate's primary key, whose first column is the device). One small read per
+answer; the reads of the list then leave these IDs out by `NOT (d.id =
 ANY(...))` - an empty array while there is none - so their plans stay those of the reads without the rule (measured for
 #1945: the rule as a predicate per VM row took the summary's read over 100 ms)."""
 

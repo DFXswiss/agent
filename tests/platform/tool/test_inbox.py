@@ -371,9 +371,19 @@ def test_monitoring_prints_the_device_capacity_charts(tool: Tool, hub: HubFake, 
         {key: value for key, value in capacity.items() if key != "device_points"},
         {**capacity, "available": None},
         {**capacity, "step": True},
+        # `total_missing`, null or an object (contracts/changes/DEVICE-CAPACITY.md)
+        {**capacity, "total_missing": []},
+        {**capacity, "total_missing": "no_cores"},
     ):
         hub.hooks[("GET", "/v1/monitoring/capacity")] = answering(broken)
         assert tool.run("monitoring", "--org", org, "--capacity")[1]["reason"] == "response_invalid", broken
+    # why the total is missing, printed as it came; a hub of before the field sends none, which reads as null
+    missing = json.loads((FIXTURES / "monitoring-capacity.response/valid/total-missing-all.json").read_text())
+    hub.hooks[("GET", "/v1/monitoring/capacity")] = answering(missing)
+    assert tool.run("monitoring", "--org", org, "--capacity")[1]["total_missing"] == missing["total_missing"]
+    older = {key: value for key, value in capacity.items() if key != "total_missing"}
+    hub.hooks[("GET", "/v1/monitoring/capacity")] = answering(older)
+    assert tool.run("monitoring", "--org", org, "--capacity")[1]["total_missing"] is None
     person = usage["people"][0]
     for broken in (
         {**usage, "people": [{**person, "share": 1.5}]},

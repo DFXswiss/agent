@@ -27,7 +27,8 @@
   without `--range` both read the chart's default range, 24 hours. The hub computes every figure and the tool prints
   it as it came, read as `capacity.ts` reads it: malformed points are left out (`rows_of_points`, as `series.ts`
   `parsePoints`); a malformed window (`_hub_window`, as for a series), a device without `cpus` (a count or null), a
-  person whose `share` is above 1, a malformed total, a `pending` of the runner usage that is neither null nor
+  person whose `share` is above 1, a malformed total, a `total_missing` of the free capacity that is neither null
+  (also when absent) nor an object, a `pending` of the runner usage that is neither null nor
   `{from, to}` of two times (`_pending`), an answer without its lists or without the boolean `device_points` of the
   contract is `response_invalid`.
 - `monitoring --org --runner-hours --range`: the hourly charts of the used device capacity (ADR-1291, feature
@@ -297,16 +298,20 @@ def capacity(account: Account, org: str, range_id: str) -> dict[str, Any]:
     the hub's; malformed points are left out, a malformed device or answer is `response_invalid`. `device_points` (the
     required boolean of contracts/changes/DEVICE-CAPACITY.md: false when more devices are listed than the chart draws
     lines for, each device's `points` then empty) is printed as the hub sent it; the web client draws from the points
-    alone and does not read the field, the tool checks it as the contract requires it."""
+    alone and does not read the field, the tool checks it as the contract requires it. `total_missing` (why a total is
+    missing, contracts/changes/DEVICE-CAPACITY.md) is printed as it came, null or an object; a hub of before the field
+    sends none, which reads as null, and any other value is `response_invalid`."""
     uuid_argument(org)
     answer = account.call("GET", f"/v1/monitoring/capacity?{urlencode({'org': org, 'range': range_id})}")
     window = _hub_window(answer)
     devices = answer.get("devices")
+    missing = answer.get("total_missing")
     if not (
         isinstance(answer.get("available"), list)
         and isinstance(devices, list)
         and isinstance(answer.get("devices_truncated"), bool)
         and isinstance(answer.get("device_points"), bool)
+        and (missing is None or isinstance(missing, dict))
     ):
         raise unverified("response_invalid")
     return {
@@ -314,6 +319,7 @@ def capacity(account: Account, org: str, range_id: str) -> dict[str, Any]:
         **window,
         "points": rows_of_points(answer),
         "available": rows_of_points({"points": answer["available"]}),
+        "total_missing": missing,
         "devices": [_capacity_device(item) for item in devices],
         "devices_truncated": answer["devices_truncated"],
         "device_points": answer["device_points"],

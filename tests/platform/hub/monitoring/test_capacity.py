@@ -11,6 +11,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.device.features import CENTRAL_HOST
 from agent_hub.monitoring import capacity
 from agent_hub.monitoring.rollup import NEVER, backfill_coarse, backfill_steps, bucket_start, coarse_start, roll_up
 from agent_hub.workgroups import read as workgroups_read
@@ -125,6 +126,22 @@ def test_free_capacity_from_raw_samples_with_its_gaps(watch: Watch) -> None:
     assert (devices[own.id]["cpus"], devices[shared.id]["cpus"]) == (8, 4)
     assert values(devices[own.id]["points"]) == [25.0, 0.0, 0.0, 100.0, None, None, *rest]
     assert values(devices[shared.id]["points"]) == [75.0, None, None, None, None, None, *rest]
+    # why the totals of steps 3 and 5 are missing: shared measured no CPU, own measured more than its cores; step 4
+    # has no available device and counts not; one step each, so in the order of the device list
+    assert body["total_missing"] == {
+        "steps": 2,
+        "all": False,
+        "devices": [
+            {
+                "device_id": device["device_id"],
+                **({"name_hint": "Mac mini M6"} if device["device_id"] == own.id else {}),
+                "reason": "no_measurement",
+                "steps": 1,
+            }
+            for device in body["devices"]
+        ],
+        "devices_total": 2,
+    }
     # the order of the overview's devices
     overview = watch.member.browser.get("/v1/monitoring/overview", params={"org": watch.mine.id}).json()
     assert [device["device_id"] for device in body["devices"]] == [
@@ -142,6 +159,13 @@ def test_a_device_without_cpus_has_no_figure(watch: Watch) -> None:
     assert values(own["points"])[0] is None
     assert (values(body["points"])[0], values(body["available"])[0]) == (None, 1)
     assert (body["step"], body["rollup"], len(body["points"])) == (300, False, 60)
+    # no step of the window has a total, and the reason is the missing cores
+    assert body["total_missing"] == {
+        "steps": 1,
+        "all": True,
+        "devices": [{"device_id": watch.own.id, "reason": "no_cores", "steps": 1}],
+        "devices_total": 1,
+    }
 
 
 def test_free_capacity_from_rollups_weighted_by_their_samples(watch: Watch) -> None:
@@ -473,17 +497,22 @@ def test_the_free_values_from_the_database_equal_the_loop_over_the_device_steps(
             assert len(listed) == 5
             plan = capacity.device_plan(found, *capacity.progress(connection), capacity.steps_progress(connection))
             steps = capacity.device_steps(connection, [device.device_id for device in listed], found, plan)
-            loop: dict[int, list[capacity.Weighted]] = {}
-            for member in listed:
+            loop: dict[int, capacity.Counted] = {}
+            for order, member in enumerate(listed):
                 for index, values in steps.get(member.device_id, {}).items():
                     if any(index in counted for counted in member.steps(found)):
                         share = capacity.device_free(values[0], member.cpus, *values[1:])
-                        loop.setdefault(index, []).append((member.cpus, share))
+                        pairs, missing = loop.setdefault(index, ([], []))
+                        pairs.append((member.cpus, share))
+                        if share is None:
+                            missing.append(order)
             frees = capacity.device_frees(connection, listed, found, plan)
             assert frees == loop, range_id
             assert len(frees) > 0
-            totals = {index: capacity.total_free(values) for index, values in frees.items()}
-            assert totals == {index: capacity.total_free(values) for index, values in loop.items()}
+            # the device without CPUs is without a figure wherever it counts, by its order number on both paths
+            assert any(missing for _, missing in frees.values()), range_id
+            totals = {index: capacity.total_free(values) for index, (values, _) in frees.items()}
+            assert totals == {index: capacity.total_free(values) for index, (values, _) in loop.items()}
         assert capacity.device_frees(connection, [], found, plan) == {}
     body = answer(watch.admin, PATHS[0], watch.mine.id, "90d")
     assert body["device_points"] is False
@@ -506,6 +535,256 @@ def test_an_org_without_devices_has_only_gaps(watch: Watch) -> None:
     assert body["devices"] == []
     assert set(values(body["points"])) == {None}
     assert set(values(body["available"])) == {0}
+    # no step has an available device: no total is missing for a reason
+    assert body["total_missing"] is None
+
+
+# --- the central executor's host and the reason of a missing total ---
+
+
+def host_member(watch: Watch, migrated_db: HubDatabase) -> Any:
+    """A device member of `mine` for 100 days whose reported capacity names no cores, as the central executor's host
+    reports it - not yet known as such (`central`)."""
+    host = watch.world.device()
+    watch.world.join(watch.mine, host, wgs={watch.mine.default_wg: "device"})
+    _restamp(
+        migrated_db,
+        "UPDATE hub.membership_entry SET received_at = received_at - interval '100 days' WHERE received_at > %s",
+        watch.now() - timedelta(days=1),
+    )
+    cpus(watch, host, None)
+    return host
+
+
+def central(watch: Watch, host: Any, by: str) -> None:
+    """`host` becomes known as the central executor's host: by its announced feature or by a stored central
+    certificate, each alone (the rule of `agent_hub.device.features.central_host_sql`)."""
+    if by == "feature":
+        watch.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [CENTRAL_HOST], host.id)
+    else:
+        watch.desk.execute(
+            "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, 0, %s, %s)",
+            host.id,
+            bytes(64),
+            watch.now(),
+        )
+
+
+RUNNER_CPUS = (8, 4, 16, 2)
+"""The cores of the runner devices of the central-host scenes, in the order `org_devices` gives them."""
+
+
+def expected_total(counts: tuple[int, ...]) -> float:
+    """The total of devices that each use one core and 1000 of 4000 bytes: the core-weighted average of
+    (1 - 1/cpus) x 0.75."""
+    return 100 * sum(count * (1 - 1 / count) * 0.75 for count in counts) / sum(counts)
+
+
+def both_paths(watch: Watch, monkeypatch: pytest.MonkeyPatch, range_id: str) -> dict[str, Any]:
+    """The answer of `range_id`, after checking that the loop over the device steps (device lines for every device)
+    gives the same total, available devices and `total_missing` as the database's path, and the reverse."""
+    body = answer(watch.admin, PATHS[0], watch.mine.id, range_id)
+    with monkeypatch.context() as patched:
+        patched.setattr(capacity, "DEVICE_LINES", 0 if body["device_points"] else 10_000)
+        other = answer(watch.admin, PATHS[0], watch.mine.id, range_id)
+    assert other["device_points"] is not body["device_points"]
+    for key in ("points", "available", "total_missing", "devices_truncated"):
+        assert other[key] == body[key], (range_id, key)
+    assert [device["device_id"] for device in other["devices"]] == [device["device_id"] for device in body["devices"]]
+    return body
+
+
+@pytest.mark.parametrize("by", ["feature", "certificate"])
+@pytest.mark.parametrize("runners", [2, 3, 4])
+def test_the_central_host_is_no_device_of_the_chart_raw(
+    watch: Watch, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, by: str, runners: int
+) -> None:
+    """Range `1h`: a central host without cores that sends samples made every step null; known by its feature or by
+    its certificate alone, it is in no list, counted in no step and takes no place under the device lines (three
+    runner devices and the host had no lines), and the total is the core-weighted one of the runner devices - on the
+    loop's path (up to 3 devices) and the database's (more) alike."""
+    devices = org_devices(watch, migrated_db, runners)
+    for device, count in zip(devices, RUNNER_CPUS, strict=False):
+        cpus(watch, device, count)
+    host = host_member(watch, migrated_db)
+    found = window(watch, "1h")
+    for index in range(3):
+        for device in (*devices, host):
+            device_sample(watch, device, found.start + timedelta(seconds=300 * index), 1.0, 1000)
+    before = both_paths(watch, monkeypatch, "1h")
+    assert values(before["points"])[:3] == [None] * 3
+    assert values(before["available"])[:3] == [runners + 1] * 3
+    assert before["total_missing"] == {
+        "steps": 3,
+        "all": True,
+        "devices": [{"device_id": host.id, "reason": "no_cores", "steps": 3}],
+        "devices_total": 1,
+    }
+    central(watch, host, by)
+    body = both_paths(watch, monkeypatch, "1h")
+    runner_ids = [device["device_id"] for device in before["devices"] if device["device_id"] != host.id]
+    assert [device["device_id"] for device in body["devices"]] == runner_ids
+    assert len(body["devices"]) == runners
+    assert body["device_points"] is (runners <= capacity.DEVICE_LINES)
+    assert values(body["available"]) == [runners] * 3 + [0] * (found.points - 3)
+    assert values(body["points"])[:3] == pytest.approx([expected_total(RUNNER_CPUS[:runners])] * 3)
+    assert values(body["points"])[3:] == [None] * (found.points - 3)
+    assert body["total_missing"] is None
+
+
+def test_the_central_host_takes_no_place_under_the_cap(
+    watch: Watch, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The newest device of the list is the host: under a cap of two the host would push a runner device out."""
+    host = host_member(watch, migrated_db)
+    central(watch, host, "feature")
+    monkeypatch.setattr(workgroups_read, "DEVICES_MAX", 2)
+    body = answer(watch.admin, PATHS[0], watch.mine.id, "1h")
+    assert {device["device_id"] for device in body["devices"]} == {watch.own.id, watch.shared.id}
+    assert body["devices_truncated"] is False
+
+
+def test_a_retired_central_host_stays_out_of_the_past_steps(watch: Watch, migrated_db: HubDatabase) -> None:
+    """A central host retired within the window (state `removed`, which the fleet's own read leaves out anyway) is
+    still no device of the steps before its retirement."""
+    cpus(watch, watch.own, 8)
+    cpus(watch, watch.shared, 4)
+    host = host_member(watch, migrated_db)
+    found = window(watch, "1h")
+    for index in range(6):
+        for device in (watch.own, watch.shared, host):
+            device_sample(watch, device, found.start + timedelta(seconds=300 * index), 1.0, 1000)
+    central(watch, host, "feature")
+    retire(watch, host, found.start + timedelta(seconds=300 * 5 + 100))
+    body = answer(watch.admin, PATHS[0], watch.mine.id, "1h")
+    assert host.id not in {device["device_id"] for device in body["devices"]}
+    assert values(body["available"])[:6] == [2] * 6
+    assert values(body["points"])[:6] == pytest.approx([expected_total((8, 4))] * 6)
+    assert body["total_missing"] is None
+
+
+@pytest.mark.parametrize("runners", [2, 4])
+def test_past_rolled_up_steps_with_stored_rows_of_the_central_host_show_the_runner_devices(
+    watch: Watch, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, runners: int
+) -> None:
+    """Nothing stored needs a repair: the 5-minute rollups, the two-hour rollups and the device steps keep their rows
+    of the host, and once it is known as the central host every rolled-up range reads the runner devices alone - the
+    total is computed per request."""
+    devices = org_devices(watch, migrated_db, runners)
+    for device, count in zip(devices, RUNNER_CPUS, strict=False):
+        cpus(watch, device, count)
+    host = host_member(watch, migrated_db)
+    rolled_to(watch, watch.now())
+    fill_history(watch, [("device", device.id) for device in (*devices, host)], 8)
+    back_fill(watch)
+    back_fill_steps(watch)
+    for table, column in (
+        ("device_capacity_step", "device_id::text"),
+        ("metric_rollup_2h", "entity_id"),
+        ("metric_rollup", "entity_id"),
+    ):
+        assert watch.desk.rows(f"SELECT count(*) > 0 FROM hub.{table} WHERE {column} = %s", host.id) == [(True,)]
+    ranges = ("24h", "7d", "30d", "90d")
+    for range_id in ranges:
+        before = both_paths(watch, monkeypatch, range_id)
+        assert before["total_missing"] is not None
+        assert before["total_missing"]["all"] is True, range_id
+        assert host.id in {device["device_id"] for device in before["total_missing"]["devices"]}
+    central(watch, host, "certificate")
+    for range_id in ranges:
+        body = both_paths(watch, monkeypatch, range_id)
+        assert host.id not in {device["device_id"] for device in body["devices"]}
+        counted = [index for index, (_, count) in enumerate(body["available"]) if count]
+        assert counted, range_id
+        assert {body["available"][index][1] for index in counted} == {runners}, range_id
+        missing = body["total_missing"]
+        if range_id == "24h":
+            # a 5-minute step of the history may hold no CPU or no memory of a runner device: it stays null, and the
+            # reason names that runner device, never the host
+            assert missing is not None
+            assert missing["all"] is False
+            assert {device["reason"] for device in missing["devices"]} == {"no_measurement"}
+            assert host.id not in {device["device_id"] for device in missing["devices"]}
+            assert missing["steps"] == sum(1 for index in counted if body["points"][index][1] is None)
+        else:
+            # every longer step averages several buckets: each has the figure of the runner devices
+            assert missing is None, range_id
+            assert all(body["points"][index][1] is not None for index in counted), range_id
+
+
+@pytest.mark.parametrize("runners", [2, 4])
+def test_total_missing_names_each_device_with_its_reason_and_steps(
+    watch: Watch, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, runners: int
+) -> None:
+    """A runner device without cores and one without a measurement keep their steps null; `total_missing` counts those
+    steps, says that some step has a total, and names each device with its reason and steps, ties in the order of the
+    device list - on both paths."""
+    devices = org_devices(watch, migrated_db, runners)
+    coreless, unmeasured = watch.own, watch.shared
+    cpus(watch, coreless, None)
+    for device, count in zip(devices[1:], RUNNER_CPUS[1:], strict=False):
+        cpus(watch, device, count)
+    watch.desk.execute("UPDATE hub.device SET name_hint = 'Mac mini M6' WHERE id = %s", coreless.id)
+    found = window(watch, "1h")
+    at = [found.start + timedelta(seconds=300 * index) for index in range(found.points)]
+    for index in range(4):
+        for device in devices[2:]:
+            device_sample(watch, device, at[index], 1.0, 1000)
+    # step 0 misses the coreless device, step 1 the unmeasured one, step 3 both; step 2 has a total
+    device_sample(watch, coreless, at[0], 1.0, 1000)
+    device_sample(watch, unmeasured, at[0], 1.0, 1000)
+    device_sample(watch, unmeasured, at[1], None, 1000)
+    device_sample(watch, unmeasured, at[2], 1.0, 1000)
+    device_sample(watch, coreless, at[3], 1.0, 1000)
+    device_sample(watch, unmeasured, at[3], 1.0, None)
+    body = both_paths(watch, monkeypatch, "1h")
+    totals = values(body["points"])
+    assert totals[:3] == [None, None, pytest.approx(expected_total(RUNNER_CPUS[1:runners]))]
+    assert totals[3:] == [None] * (found.points - 3)
+    named = {
+        coreless.id: {"device_id": coreless.id, "name_hint": "Mac mini M6", "reason": "no_cores", "steps": 2},
+        unmeasured.id: {"device_id": unmeasured.id, "reason": "no_measurement", "steps": 2},
+    }
+    assert body["total_missing"] == {
+        "steps": 3,
+        "all": False,
+        "devices": [named[device["device_id"]] for device in body["devices"] if device["device_id"] in named],
+        "devices_total": 2,
+    }
+    # one more step of the unmeasured device puts it first
+    device_sample(watch, unmeasured, at[4], None, None)
+    again = both_paths(watch, monkeypatch, "1h")["total_missing"]
+    assert again is not None
+    assert [device["device_id"] for device in again["devices"]] == [unmeasured.id, coreless.id]
+    assert (again["steps"], again["devices"][0]["steps"]) == (4, 3)
+
+
+def test_total_missing_names_at_most_ten_devices(
+    watch: Watch, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Twelve devices without a figure: the ten with the most steps, most first, and all twelve counted; the loop's
+    path gives the same as the database's."""
+    devices = org_devices(watch, migrated_db, 12)
+    found = window(watch, "1h")
+    for order, device in enumerate(devices):
+        # even: no cores; odd: cores, but no CPU measured; device `order` is available in the first `order + 1` steps
+        cpus(watch, device, None if order % 2 == 0 else 4)
+        for index in range(order + 1):
+            device_sample(
+                watch, device, found.start + timedelta(seconds=300 * index), None if order % 2 else 1.0, 1000
+            )
+    body = both_paths(watch, monkeypatch, "1h")
+    assert body["device_points"] is False
+    missing = body["total_missing"]
+    assert missing is not None
+    assert (missing["steps"], missing["all"], missing["devices_total"]) == (12, True, 12)
+    assert len(missing["devices"]) == capacity.MISSING_MAX
+    by_id = {device.id: order for order, device in enumerate(devices)}
+    assert [by_id[device["device_id"]] for device in missing["devices"]] == list(range(11, 1, -1))
+    assert [device["steps"] for device in missing["devices"]] == list(range(12, 2, -1))
+    assert [device["reason"] for device in missing["devices"]] == [
+        "no_measurement" if by_id[device["device_id"]] % 2 else "no_cores" for device in missing["devices"]
+    ]
 
 
 # --- GET /v1/monitoring/runner-usage ---

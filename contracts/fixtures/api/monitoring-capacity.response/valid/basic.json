@@ -13,6 +13,14 @@
     ["2026-12-14T11:05:00.000Z", 1],
     ["2026-12-14T11:10:00.000Z", 0]
   ],
+  "total_missing": {
+    "steps": 1,
+    "all": false,
+    "devices": [
+      {"device_id": "01930014-0000-7000-8000-000000000071", "reason": "no_measurement", "steps": 1}
+    ],
+    "devices_total": 1
+  },
   "devices": [
     {
       "device_id": "01930014-0000-7000-8000-000000000071",
