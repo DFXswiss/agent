@@ -26,10 +26,12 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.starts.support import (
     FABLE,
     OPUS,
+    REFUSED_LIMITS,
     agent,
     captured,
     meta,
     pin,
+    refused_cursors,
     session,
     starts,
     task,
@@ -577,7 +579,20 @@ def test_the_pages_of_the_tree_are_the_one_read(situation: Situation) -> None:
     assert second["next_before"] is None
 
 
-def test_a_page_after_the_last_task_is_empty_and_keeps_the_total(situation: Situation) -> None:
+def test_a_page_after_the_last_task_is_empty_and_keeps_the_total(
+    situation: Situation, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The figures of an empty page come from the list's own statement: it runs as many statements as a full one."""
+    original = read.starts
+    statements: list[int] = []
+
+    def counted(connection: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        wrapped = _Counted(connection)
+        body = original(cast(Any, wrapped), *args, **kwargs)
+        statements.append(wrapped.statements)
+        return body
+
+    monkeypatch.setattr(read, "starts", counted)
     reader = situation.scene.reader
     now = situation.hub.clock()
     made = [task(situation, at=now - timedelta(minutes=n)) for n in range(2)]
@@ -590,6 +605,7 @@ def test_a_page_after_the_last_task_is_empty_and_keeps_the_total(situation: Situ
     )
     page = tree(situation, reader, before=first["next_before"])
     assert (page["tasks"], page["sessions"], page["more"], page["total"]) == ([], [], 0, 1)
+    assert statements[1] == statements[0]
     assert page["next_before"] is None
     empty = tree(situation, situation.scene.admin)
     assert empty["total"] == len(empty["tasks"])
@@ -623,6 +639,8 @@ def test_the_pages_refuse_what_the_hub_did_not_write(situation: Situation) -> No
     beside = starts(reader, org, {"before": good, "task": created})
     assert beside.status_code == 400
     assert beside.json()["detail"] == {"pointers": ["/before"]}
-    for limit in ("0", "201"):
-        refused = starts(reader, org, {"limit": limit}, extensions=NOT_CONTRACT)
-        assert refused.status_code == 400, limit
+    for name, values in (("limit", REFUSED_LIMITS), ("before", refused_cursors(place))):
+        for value in values:
+            refused = starts(reader, org, {name: value}, extensions=NOT_CONTRACT)
+            assert refused.status_code == 400, (name, value[:20], len(value))
+            assert refused.json()["detail"] == {"pointers": [f"/{name}"]}, (name, value[:20], len(value))

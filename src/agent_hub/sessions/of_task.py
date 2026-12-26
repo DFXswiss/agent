@@ -4,9 +4,9 @@
 and does not say that there are more. `list_sessions` answers every session of the task, newest first (`created_at DESC,
 id DESC`, the list rule of CONTRIBUTING.md), a page at a time:
 
-- `sessions`: per session its row (`session_row`, the same as in the task's answer, with `parent_session_id`, `depth` and
-  `agent_path`, so a client names it - `#42.1.2` - without the rows of the other pages), its usage counter (null before
-  its first report) and `children`, the number of sessions it started itself;
+- `sessions`: per session its row (`session_row`, the same as in the task's answer, with `parent_session_id`, `depth`
+  and `agent_path`, so a client names it - `#42.1.2` - without the rows of the other pages), its usage counter (null
+  before its first report) and `children`, the number of sessions it started itself;
 - `next_before`: the cursor of the next, older page, null on the last one;
 - `total`: how many sessions the whole list holds, the same on every page, counted up to `TOTAL_MAX` (a figure of
   `TOTAL_MAX` means "that many or more").

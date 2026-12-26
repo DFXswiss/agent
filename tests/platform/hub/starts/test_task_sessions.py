@@ -15,7 +15,7 @@ from agent_hub.sessions import of_task
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.mainagents.support import NOT_CONTRACT, hidden_workgroup
 from tests.platform.hub.orgs.support import Actor, new_id
-from tests.platform.hub.starts.support import session, task
+from tests.platform.hub.starts.support import REFUSED_LIMITS, refused_cursors, session, task
 from tests.platform.hub.tasks.support import audit_rows
 
 
@@ -133,9 +133,12 @@ def test_what_is_refused(situation: Situation, scene: tuple[str, list[str]]) -> 
     assert _get(situation.scene.stranger, created).status_code == 404
     bad = _get(reader, created, before="AAAA")
     assert (bad.status_code, bad.json()["detail"]) == (400, {"pointers": ["/before"]})
-    for name, value in (("parent", "no-session"), ("limit", "0"), ("limit", "201")):
+    wrong = [("parent", "no-session"), *(("limit", text) for text in REFUSED_LIMITS)]
+    wrong += [("before", text) for text in refused_cursors({"at": 0, "id": created})]
+    for name, value in wrong:
         refused = _get(reader, created, extensions=NOT_CONTRACT, **{name: value})
-        assert (refused.status_code, refused.json()["detail"]) == (400, {"pointers": [f"/{name}"]})
+        assert refused.status_code == 400, (name, value[:20], len(value))
+        assert refused.json()["detail"] == {"pointers": [f"/{name}"]}, (name, value[:20], len(value))
 
 
 def test_the_read_is_in_the_read_log(situation: Situation, scene: tuple[str, list[str]]) -> None:

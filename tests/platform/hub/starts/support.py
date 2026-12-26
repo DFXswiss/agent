@@ -4,16 +4,30 @@ session - and the calls of the routes, on top of the situation helper of the att
 
 from __future__ import annotations
 
+import json
 import secrets
 from datetime import datetime, timedelta
 from typing import Any
 
 import httpx
 
+from agent_hub.crypto.encoding import b64u_encode
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.orgs.support import Actor, new_id
 
 OPUS, FABLE = "claude-opus-5-5", "claude-fable-5-2"
+REFUSED_LIMITS = ("", "0", "201", "-1", "1.5", "010", "9" * 4400)
+"""Texts of `limit` both lists refuse at `/limit`; the last is beyond the 4300 digits Python's `int()` converts."""
+
+
+def refused_cursors(place: dict[str, Any]) -> list[str]:
+    """Texts of `before` that no list wrote, each refused at `/before`: an empty one, nested brackets (closed and
+    open), and `place`, the fields of the list's cursor, with a time of more than a hundred digits (one within the
+    longest cursor, one beyond it)."""
+    texts = ["[" * 90 + "]" * 90, "[" * 180]
+    for digits in (120, 500):
+        texts.append(json.dumps({**place, "at": 0}, separators=(",", ":")).replace('"at":0', '"at":' + "9" * digits))
+    return ["", *(b64u_encode(text.encode()) for text in texts)]
 
 
 def session(

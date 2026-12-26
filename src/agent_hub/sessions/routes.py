@@ -4,8 +4,8 @@ reaches the device, the runner reports the resulting transitions), and who start
 `agent_hub.sessions.starts`): `GET /v1/orgs/{org}/session-starts` (`org:member`, `404 not_found` for an unknown org, a
 malformed ID and a non-member alike; `task` outside the UUID form is `400 request_invalid` with the pointer `/task`;
 `before` and `limit` page through it) and the caller's pin of a task, `PUT` / `DELETE /v1/tasks/{task}/pin`
-(`task:read`). `GET /v1/tasks/{task}/sessions` (`task:read`, `agent_hub.sessions.of_task`) pages through every session of
-a task. The read logs (`read.org.session_starts`, `read.task.sessions`) are written by the pipeline."""
+(`task:read`). `GET /v1/tasks/{task}/sessions` (`task:read`, `agent_hub.sessions.of_task`) pages through every session
+of a task. The read logs (`read.org.session_starts`, `read.task.sessions`) are written by the pipeline."""
 
 from __future__ import annotations
 
@@ -70,6 +70,18 @@ async def control_session(
     return await asyncio.to_thread(_run, context, service.control, user, path_id(session), body.action)
 
 
+def _limit(text: str | None, default: int, maximum: int) -> int:
+    """The page size of a list, its length judged before the conversion (`agent_hub.reports.routes._count`): a
+    malformed or out-of-range one, of any length, is `400 request_invalid` at `/limit`."""
+    invalid = HubError("request_invalid", detail={"pointers": ["/limit"]})
+    if text is not None and len(text) > len(str(maximum)):
+        raise invalid
+    try:
+        return parse_count(text, default, 1, maximum)
+    except HubError as refused:
+        raise invalid from refused
+
+
 def _of_task(
     context: HubContext, user: UUID, task: UUID, parent: UUID | None, before: str | None, limit: int
 ) -> dict[str, Any]:
@@ -94,7 +106,7 @@ async def list_task_sessions(
         started_by = parse_uuid(parent)
     except ValueError:
         raise HubError("request_invalid", detail={"pointers": ["/parent"]}) from None
-    count = parse_count(limit, of_task.LIST_DEFAULT, 1, of_task.LIST_MAX)
+    count = _limit(limit, of_task.LIST_DEFAULT, of_task.LIST_MAX)
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_of_task, context, user, path_id(task), started_by, before, count)
 
@@ -124,7 +136,7 @@ async def get_session_starts(
         focus = parse_uuid(task)
     except ValueError:
         raise HubError("request_invalid", detail={"pointers": ["/task"]}) from None
-    count = parse_count(limit, starts.TASKS_MAX, 1, starts.TASKS_MAX)
+    count = _limit(limit, starts.TASKS_MAX, starts.TASKS_MAX)
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_starts, context, user, path_id(org), focus, before, count)
 

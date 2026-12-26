@@ -120,8 +120,8 @@ _OVERVIEW = " UNION ALL ".join(
     )
 )
 """The tasks of the list with the caller's pin and their last activity: the open ones, those closed within the window
-and the pinned ones closed before it. A closed task and no other has a `closed_at` (a check of `hub.task`), so no task is
-in two parts. Three parts rather than one condition with `OR`, which no index answers: each reads its own rows by an
+and the pinned ones closed before it. A closed task and no other has a `closed_at` (a check of `hub.task`), so no task
+is in two parts. Three parts rather than one condition with `OR`, which no index answers: each reads its own rows by an
 index (`task_open_owner`, `task_org_closed`, the caller's open pins), so the tasks closed long ago cost nothing."""
 _ONE = _BRANCH.format(pin=_PIN, scope="t.id = %(task)s")
 Place = tuple[datetime | None, datetime, UUID]
@@ -245,25 +245,22 @@ def starts(
         values.update({"at_pin": place[0], "at_activity": place[1], "at_id": place[2]})
     # the listed tasks first (pin, activity, limit), then their rows and creators: nothing is looked up for a task the
     # limit leaves out. The tasks of the whole list are read once and counted in the same statement: `total`, and `left`
-    # from this page on
+    # from this page on; an empty page is one row with these figures and no task
     counted = f"WITH u AS MATERIALIZED ({listing}), n AS (SELECT count(*) AS total, count(*) FILTER (WHERE {after})"
-    found = connection.execute(
+    answered = connection.execute(
         f"{counted} AS rest FROM u)"
         " SELECT l.pinned_at, CASE WHEN o.id IS NULL THEN c.author_id ELSE t.owner_id END,"
         " CASE WHEN o.id IS NULL THEN c.author_kind ELSE 'user' END, o.session_id,"
-        f" n.total, n.rest, {rows.TASK_COLUMNS} FROM n CROSS JOIN (SELECT u.id, u.pinned_at, u.last_activity_at FROM u"
+        f" n.total, n.rest, {rows.TASK_COLUMNS} FROM n LEFT JOIN (SELECT u.id, u.pinned_at, u.last_activity_at FROM u"
         f" WHERE {after} ORDER BY u.pinned_at DESC NULLS LAST, u.last_activity_at DESC, u.id DESC LIMIT %(limit)s) l"
-        f" JOIN hub.task t ON t.id = l.id {_REQUEST} {_CREATOR}"
+        f" ON true LEFT JOIN hub.task t ON t.id = l.id {_REQUEST} {_CREATOR}"
         " ORDER BY l.pinned_at DESC NULLS LAST, l.last_activity_at DESC, l.id DESC",
         {**values, "limit": size},
     ).fetchall()
+    total, left = int(answered[0][4]), int(answered[0][5])
+    found = [row for row in answered if row[_TASK] is not None]
     if task is not None and not found:
         raise HubError("not_found")
-    if found:
-        total, left = int(found[0][4]), int(found[0][5])
-    else:  # an empty page names no figure: an empty list, or a place after its last task
-        total = cast(tuple[int], connection.execute(f"SELECT count(*) FROM ({listing}) u", values).fetchone())[0]
-        left = 0
     creators = _creators(connection, user, {(row[1], row[2], row[3]) for row in found if row[1] is not None})
     listed = [row[_TASK] for row in found]
     taken = connection.execute(_SESSIONS, (listed, SESSIONS_MAX + 1)).fetchall()
