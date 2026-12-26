@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/github-identities-list.request.json",
   "title": "GET /v1/me/github-identities request",
-  "description": "Query parameters, all optional (03-api.md section 4.8, contracts/changes/LISTS-ACCOUNT.md): without one of them the whole list; with any of them one page and the total: the caller's primary record and the defaults of the organizations first, then the defaults of the workgroups the caller reads, then the other records, each newest change first. owner: only the records of this owner, the caller or an organization the caller is an active member of; before the cursor of the previous page; limit 1 to 200 (default 50).",
+  "description": "Query parameters, all optional (03-api.md section 4.8, contracts/changes/LISTS-ACCOUNT.md): without one of them the whole list; with any of them one page and the total: the caller's primary record first, then the defaults of the organizations, then the defaults of the workgroups the caller reads, then the other records, each group newest change first. owner: only the records of this owner, the caller or an organization the caller is an active member of; before the cursor of the previous page; limit 1 to 200 (default 50).",
   "type": "object",
   "properties": {
     "owner": {

@@ -6,10 +6,11 @@ the total of the list (`agent_hub.events.totals`): the own records and the compa
 the user is an active member of, or with `owner` those of one owner alone (the user, or one of those organizations; any
 other owner is `404 not_found`, so its existence does not leak).
 
-The records that act without a choice come first, so a short list always shows them however old they are: the caller's
-primary record and the defaults of the organizations, then the defaults of the workgroups the caller reads, then every
-other record; each of the three newest change first. The rights are those of `defaults`: a default the caller does not
-see gives its record no place either.
+The records that act without a choice come first, however old they are: the caller's primary record, then the defaults
+of the organizations, then the defaults of the workgroups the caller reads, then every other record; each group newest
+change first. So the first page without `owner` always shows the primary record and as many defaults of organizations
+as fit behind it; with `owner` it always shows the primary record of the caller or the default of that organization. The
+rights are those of `defaults`: a default the caller does not see gives its record no place either.
 
 `defaults` and `enablement` name only the identities of the page: with the rules of `list_for`, the defaults that name
 one of them and the workgroups each of them is enabled for. `choices` is not answered: what a task may choose is a
@@ -33,7 +34,10 @@ LISTED = totals.Listing(
     columns=IDENTITY_COLUMNS,
     where=identities.LISTED_WHERE,
     at="updated_at",
-    rank="CASE WHEN is_primary OR id = ANY(%(org)s::uuid[]) THEN 2 WHEN id = ANY(%(wg)s::uuid[]) THEN 1 ELSE 0 END",
+    rank=(
+        "CASE WHEN is_primary THEN 3 WHEN id = ANY(%(org)s::uuid[]) THEN 2 WHEN id = ANY(%(wg)s::uuid[]) THEN 1"
+        " ELSE 0 END"
+    ),
 )
 """The records `list_for` shows, by the same condition, over an index that leads with the owner, at most 20 of each
 (`agent_hub.credentials.records`); several owners have no common order in an index, so their few records are sorted."""

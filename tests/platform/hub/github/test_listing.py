@@ -1,6 +1,6 @@
 """U-HUB-github (the paged list, 03-api.md section 4.8, contracts/changes/LISTS-ACCOUNT.md):
 `GET /v1/me/github-identities` with `owner`, `before` or `limit` answers one page of the same rows with their total: the
-primary record and the defaults first, each group newest change first. It names the defaults and enablement of the
+primary record first, then the defaults, each group newest change first. It names the defaults and enablement of the
 page's identities alone."""
 
 from __future__ import annotations
@@ -62,8 +62,8 @@ def test_the_pages_read_on_and_name_the_total(studio: Studio) -> None:
         if page["next_before"] is None:
             break
         before = {"before": page["next_before"]}
-    first, then = {own[0], company[0]}, {company[1]}
-    assert read == sorted(whole["identities"], key=lambda item: (item["id"] not in first, item["id"] not in then))
+    places = {own[0]: 0, company[0]: 1, company[1]: 2}
+    assert read == sorted(whole["identities"], key=lambda item: places.get(item["id"], 3))
 
 
 def test_an_owner_has_its_own_list(studio: Studio) -> None:
@@ -110,6 +110,36 @@ def test_a_short_list_shows_the_primary_record_and_the_defaults(studio: Studio) 
     rest = _get(scene.writer, owner=studio.org, limit="10", before=theirs["next_before"])
     assert (len(rest["identities"]), rest["defaults"], rest["next_before"]) == (3, [], None)
     assert len({*_ids(theirs), *_ids(rest)}) == 13
+
+
+def test_the_primary_record_stands_before_more_newer_defaults_than_a_page_holds(studio: Studio) -> None:
+    """Without `owner` the defaults of organizations are shown only as far as they fit, the primary record always."""
+    writer = studio.scene.writer
+    own = studio.created(writer)["header"]["id"]
+    defaults: list[str] = []
+    for _ in range(11):
+        studio.hub.clock.advance(1)
+        draft = studio.desk.world.org(writer)
+        created = draft.create()
+        assert created.status_code == 200, created.text
+        defaults.insert(0, studio.raw_identity(draft.id, owner_kind="org"))
+        studio.execute(
+            "INSERT INTO hub.github_default (scope, scope_id, identity_id, set_by, set_at)"
+            " VALUES ('org', %s, %s, %s, %s)",
+            draft.id,
+            defaults[0],
+            writer.id,
+            studio.hub.clock(),
+        )
+    first = _get(writer, limit="10")
+    assert (_ids(first), first["total"]) == ([own, *defaults[:9]], 12)
+    assert {entry["identity_id"] for entry in first["defaults"]} == set(defaults[:9])
+    rest = _get(writer, limit="10", before=first["next_before"])
+    assert (_ids(rest), rest["total"], rest["next_before"]) == (defaults[9:], 12, None)
+    # the page ends right behind the primary record: its place in the cursor is its own
+    alone = _get(writer, limit="1")
+    assert _ids(alone) == [own]
+    assert _ids(_get(writer, limit="1", before=alone["next_before"])) == [defaults[0]]
 
 
 def test_a_page_goes_on_when_the_default_changed_meanwhile(studio: Studio) -> None:

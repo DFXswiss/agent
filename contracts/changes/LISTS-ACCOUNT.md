@@ -22,8 +22,9 @@ A request without one of the new parameters gets exactly the answer of before, e
 - `GET /v1/me/agents`: `state=live` holds the active agents and the confirmed ones before their claim deadline, `state=ended` the revoked and the expired ones.
   `live_held` says whether any live agent of the caller held a copy of the caller's identity, because the question before all agents are disconnected needs it for agents outside the page.
 - `GET /v1/me/github-identities`: `owner` is the caller or an organization the caller is an active member of, else `404 not_found`.
-  A page has an order of its own: the caller's primary record and the defaults of the organizations first, then the defaults of the workgroups the caller reads, then the other records, each newest change first.
-  So a list of 10 always shows the primary record and the default of an organization, also when they are older than 10 others.
+  A page has an order of its own: the caller's primary record first, then the defaults of the organizations, then the defaults of the workgroups the caller reads, then the other records, each group newest change first.
+  So the first page without `owner` always shows the primary record, however old it is, and as many defaults of organizations as fit behind it.
+  With `owner` it always shows the primary record of the caller or the default of that organization.
   `defaults` and `enablement` of a page name only its identities; `choices`, which grows with the workgroups and not with the page, is left out.
 - The GitHub records and the mailboxes are ordered by their newest change, so a record that changes between two pages moves.
   In front of the cursor it is missing on the later pages until the list is read again, behind the cursor it comes a second time; so it is with a GitHub record that becomes or stops being a default or the primary one.
