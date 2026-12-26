@@ -59,6 +59,8 @@ PLACES: Mapping[str, str] = {
     # the pull request itself
     "closed": "open",
     "not_open": "open",
+    "waits_for": "no_person_wait",
+    "earlier_open": "earlier_done",
     "draft": "no_draft",
     "draft_hold": "no_hold",
     "fork": "own_branch",
@@ -415,6 +417,7 @@ FOUND: frozenset[str] = frozenset(
         *(f"driver_job_{job}" for job in DRIVER_JOBS), *(f"driver_waits_{reason}" for reason in DRIVER_WAITS),
         "unread", "part", "more", "checks_part",
         "open", "closed", "no_draft", "draft", "not_held", "held",
+        "waits_for_nobody", "waits_for_person", "none_earlier", "earlier_open",
         "own_branch", "fork", "base_allowed", "base_not_allowed", "no_release", "release", "on_path", "off_path",
         "head_allowed", "head_not_allowed",
         "no_conflict", "conflict", "conflict_unjudged", "method_merge", "method_squash", "no_method",
@@ -520,6 +523,8 @@ class Tree:
         found = [self.rule("closed", "open", "closed", link=PULL), self.rule("draft", "no_draft", "draft", link=PULL)]
         if self.stage == FEATURE:
             found.append(self.rule("draft_hold", "not_held", "held", link=PULL))
+            found.append(self.rule("waits_for", "waits_for_nobody", "waits_for_person", link=PULL))
+            found.append(self.rule("earlier_open", "none_earlier", "earlier_open", link=PULL))
         return group("ready", found)
 
     def target(self) -> Node:
