@@ -8,8 +8,9 @@ body or query; the user's own rights apply in every handler, so an agent is neve
 apart from the exceptions below. Equality is the default: a browser route added later is open to agents without any
 change here.
 
-The only exceptions are the WebAuthn ceremonies themselves, which cannot be performed without an authenticator; each
-entry of `EXCEPTIONS` names its reason. The confirmation of a main orchestrator (`POST /v1/me/agents`) is admitted
+The only exceptions are the WebAuthn ceremonies themselves, which cannot be performed without an authenticator, and the
+pass to a sandbox's screen (ADR-106 section 3a), because only the person takes a screen over; each entry of
+`EXCEPTIONS` names its reason. The confirmation of a main orchestrator (`POST /v1/me/agents`) is admitted
 too, and its handler decides: for an account with a passkey its essence is the person's passkey approval (concept
 idea 34), so an agent gets `403 forbidden` there; the agent of an account without a passkey (an account of an agent
 alone, rule E-27, KOR-62) confirms a further orchestrator itself (ADR-432: next to the user's other agents, none is
@@ -69,6 +70,8 @@ EXCEPTIONS: Mapping[tuple[str, str], str] = {
         "/v1/workgroups/{wg}/release-approvals",
     ): "gives a release approval of DFXswiss/agent (ADR-1821): a WebAuthn "
     "get() of the person's approval passkey in the browser; no agent, local or hosted, signs or approves",
+    ("POST", "/v1/vnc/{request}/passes"): "gives a pass to the screen of a sandbox (ADR-106 section 3a): only the "
+    "person takes a screen over, from the signed-in browser; no agent, local or hosted, gets a pass",
 }
 
 

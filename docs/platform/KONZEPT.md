@@ -2010,6 +2010,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ein Browser kann kein Programm starten; deshalb registriert `agent-platform window install` einmal
   einen kleinen Handler für Links `dfx-agent://open?task=<id>&session=<id>`, der nur genau diese Form annimmt und
   nichts anderes ausführt als `window open <task> --session <session>` in einem neuen Terminal-Fenster.
+  Seit dem 2026-12-26 nimmt derselbe Handler eine zweite Form an, den Link `dfx-agent://screen?…` des Buttons
+  „Bildschirm übernehmen“, und öffnet damit genau diesen einen Bildschirm in der Bildschirmfreigabe von macOS
+  ([ADR-106](adr/106-vnc-when-a-human-is-needed.md) Abschnitt 3a).
   Ist der Handler
   nicht installiert, sagt die Seite in Worten, wie man ihn installiert. macOS fragt beim ersten Klick einmal, ob „DFX
   Agent Link“ das Terminal steuern darf (der Browser fragt einmal, ob er den Link öffnen darf); wird das verweigert,
@@ -4960,6 +4963,12 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Welche Aufrufe offen sind und was ein Pull Request zeigen muss, der einen Aufruf berührt, steht in ADR-1191 Abschnitt 6.
     Keine Ausnahme ist erteilt oder angedeutet; jede Route, Grund und Vorschlag stehen in [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) Abschnitt 5
   - Schließt: Entscheid des Auftraggebers je Aufruf (Ausnahme oder Umbau)
+- Regel / Stelle: [E-87](#e-87) Der offene Kanal des Buttons „Bildschirm übernehmen“ (Pull Request #2883)
+  - Gebauter Stand heute: Das WebSocket `GET /v1/vnc/{request}/helper` ist das Ende des Fernbildschirms für den Helfer auf dem Computer der Person ([ADR-106](adr/106-vnc-when-a-human-is-needed.md) Abschnitt 3a).
+    Es bleibt offen wie `GET /v1/vnc/{request}`: Nach dem Upgrade wartet es bis zu 120 s auf das andere Ende (`agent_hub.vnc.relay.PAIR_SECONDS`) und trägt dann den Bildschirm bis zu 15 Minuten.
+    Das Upgrade mit dem einmaligen Pass antwortet innerhalb von 100 ms (die Messung steht in [M-PR2883](hub-call-inventory/M-PR2883.md)).
+    Keine Ausnahme ist erteilt oder angedeutet.
+  - Schließt: Entscheid des Auftraggebers für diesen Aufruf (Ausnahme oder Umbau)
 - Regel / Stelle: [E-87](#e-87) Grenzen und Timeouts des Hubs, die der Regel widersprechen
   - Gebauter Stand heute: Eine Anweisung einer Aufgabenabfrage darf 10 s dauern (`agent_hub.tasks.query.STATEMENT_TIMEOUT_MS`, [03-api.md Abschnitt 4.6](spec/03-api.md#46-tasks-and-sessions), [ADR-906](adr/906-work-management.md) §6).
     Der Pool des Hub-Prozesses hat 10 Verbindungen (die Voreinstellung `max_size` von `agent_hub.db.pool.open_pool`), und eine Anfrage wartet bis zu 30 s auf eine (`agent_hub.app.POOL_OPEN_TIMEOUT_SECONDS`, als `timeout` an `open_pool` übergeben).

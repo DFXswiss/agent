@@ -3790,6 +3790,12 @@ and status only and not retried; the notification stays in the app.
 - Endpoint: `GET /v1/vnc/{request}` (WebSocket)
   - Right: user (owner) of an active `vnc.open` root signed with the user's own identity (never an agent's), connecting with a key that acts with that identity (a browser session or an agent that signs with its user's identity; never an agent with its own identity)
   - Request → Response: the client's end of a VNC tunnel (ADR-106 §3): `{"type":"paired"}` once the device joined, then binary records relayed unchanged (end to end encrypted, at most 16 400 bytes each); refused before anything is relayed otherwise
+- Endpoint: `POST /v1/vnc/{request}/passes`
+  - Right: user (owner) as for `GET /v1/vnc/{request}`, and never an agent, local or hosted (`403 forbidden` at the gate, `agent_hub.agents.scope.EXCEPTIONS`)
+  - Request → Response: `{}` → `{pass,expires_in}`: a pass to this one screen for the helper on the person's computer (ADR-106 §3a), 32 random bytes, valid for 60 seconds and one use; a new one replaces the one before; the hub keeps only its SHA-256, in memory
+- Endpoint: `GET /v1/vnc/{request}/helper` (WebSocket)
+  - Right: anon: whoever presents the unused pass of an active `vnc.open` root in the header `Agent-Screen-Pass` (the pass is used up)
+  - Request → Response: the client's end of the VNC tunnel, as `GET /v1/vnc/{request}`; refused before anything is relayed without the right pass
 - Endpoint: `GET /v1/sessions/{session}/terminal/{request}` (WebSocket)
   - Right: task:read on the session's task, the user of an active `terminal.attach` root (signed by the user or the user's agent, E-49)
   - Request → Response: the person's end of a terminal tunnel (ADR-544): `{"type":"paired","session","access"}` once the device joined - `access` `write` for `task:write` (a support `write` release included), else `read` -, then binary records relayed unchanged (one SSH connection inside the records of ADR-106);

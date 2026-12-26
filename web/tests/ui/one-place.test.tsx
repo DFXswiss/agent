@@ -688,6 +688,9 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the tab "Pull requests": the line of the start page and the numbers of the task's pull requests in the sub-line of
   // the task page's head (the DFX Work design)
   '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/screens/task/TaskHeadLine.tsx'],
+  // the tab "Browser" of a session, the one place of the live picture and the record: the cards of the browser in the two
+  // looks of the conversation, and a question that waits for a sign-in, which mostly stands in that browser (ADR-106)
+  '?tab=browser': ['src/ui/browser/ClaudeState.tsx', 'src/ui/browser/StateCard.tsx', 'src/ui/screens/home/Actions.tsx'],
   // the task's tab "Details": the rows of the task lists
   '?tab=details': [
     'src/ui/screens/tasks/TableView.tsx',

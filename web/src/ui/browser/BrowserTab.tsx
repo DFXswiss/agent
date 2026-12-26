@@ -4,6 +4,8 @@
 // - the **live picture**: the live frame of the session's newest open browser session, labelled "Live" (with its age
 //   once it is older than 30 s), scaled to the width (phones included); without a live frame a short note. Watch
 //   only: the picture has no input handler, nothing reaches the page;
+// - the button **"Take over the screen"** for the task's owner while the browser is open (`TakeOver.tsx`): it opens the
+//   screen in the VNC viewer of the person's own computer;
 // - the **bandwidth choice** (Economical, Standard, Sharp), kept in this browser and sent as `browser_kbps`;
 // - the **action record**, newest first, in a window of `RECORD_ROWS` rows (never the whole record in the page):
 //   time, tool and action, target, typed text (as stored: passwords are masked by the runner), page, title, result or
@@ -19,7 +21,7 @@ import { type ChangeEvent, useEffect, useMemo, useState, useSyncExternalStore } 
 import { type Bandwidth, BANDWIDTH_IDS, bandwidthOf, kbpsOf } from '../../core/browser/bandwidth';
 import { frameAge, showsAge } from '../../core/browser/live';
 import { rangeKey, type RecordEntry } from '../../core/browser/record';
-import { newestOpen, selectBrowserStates } from '../../core/browser/sessions';
+import { currentStates, newestOpen, selectBrowserStates } from '../../core/browser/sessions';
 import { BrowserWatch } from '../../core/browser/watch';
 import { formatRuntime } from '../../core/chat/workvm';
 import { localTimeZone } from '../../core/i18n';
@@ -28,6 +30,7 @@ import { useNow } from '../countdown/useNow';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
+import { TakeOver } from './TakeOver';
 
 /** `aria-live` of the record's position: off until the user moved the window, then polite. */
 const ANNOUNCE = ['off', 'polite'] as const;
@@ -344,6 +347,7 @@ export default function BrowserTab({ org, wg, task, session }: BrowserTabProps) 
           </select>
         </label>
       </div>
+      <TakeOver session={session} open={current !== null && currentStates(states).get(current)!.state !== 'starting'} />
       {refused && (
         <p role="alert" className="text-sm text-red-800" data-testid="browser.refused">
           {t('browser.tab.refused')}

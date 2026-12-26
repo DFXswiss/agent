@@ -3,8 +3,11 @@ will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss 
 
 `agent-platform vnc (--login REQUEST | --session ID | --task ID | --mac SESSION) [--wait S]`:
 
-1. Only the user's own identity opens a screen (`invalid_argument` `human_only` for an agent without it): a check for
-   humans is answered by the person, never by a model. The device and the hub check it again.
+1. Only the user's own identity opens a screen: a check for humans is answered by the person, never by a model. The
+   device and the hub check it again. A tool paired since ADR-082 has an identity of its own and never the user's: for
+   an open platform browser (`--session`, `--task`) it opens the page of the session in the web, where the person takes
+   the screen over with a button (`open_page`, ADR-106 section 3a); for the other targets it is refused
+   (`invalid_argument` `human_only`). The points below are the way of a tool that still holds the user's identity.
 2. The target: `--login` the `claude.login` request whose check for humans waits (its device), `--session` the
    session whose platform browser is open (the session's device), `--task` the newest open platform browser of the
    task's sessions, `--mac` the dedicated Mac a session works on (the session's device, ADR-325 section 4).
@@ -39,8 +42,9 @@ import shutil
 import struct
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
+from urllib.parse import quote
 
 from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES
 from cryptography.hazmat.primitives.ciphers import Cipher, modes
@@ -48,11 +52,21 @@ from cryptography.hazmat.primitives.ciphers import Cipher, modes
 from agent_platform import browser
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
-from agent_platform.devicereq import Keys, device_keys, finish, org_device_keys, resume, submit, wait
+from agent_platform.devicereq import (
+    Keys,
+    device_keys,
+    finish,
+    org_device_keys,
+    resume,
+    show_in_browser,
+    submit,
+    wait,
+)
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 from agent_platform.sessions import session_row
+from agent_platform.weblinks import org_of
 from agent_platform.wsclient import connect as websocket_connect
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.vnc.tunnel import (
@@ -73,6 +87,8 @@ STEPS = frozenset({"vnc", "done", "failed"})
 HOST = "127.0.0.1"
 ACCEPT_SECONDS = 120.0
 PAIR_SECONDS = 120.0
+HAND_OVER_PAIR_SECONDS = 15.0
+"""How long `hand_over` waits for the device, which offered the screen before the person's page made the link."""
 DEFAULT_WAIT_S = 60
 PAIRED = '{"type":"paired"}'
 RFB_VERSION = b"RFB 003.008\n"
@@ -109,26 +125,79 @@ async def admit(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, pass
     """The tool's own RFB handshake with a local connection (module docstring point 5): version 3.8, the single
     security type VNC authentication and a fresh challenge. True when the answer is the one-time password; a wrong
     answer is told the RFB failure. The security result of a right answer follows once the device accepted too."""
-    writer.write(RFB_VERSION)
-    await writer.drain()
-    if await reader.readexactly(len(RFB_VERSION)) != RFB_VERSION:
-        return False
-    writer.write(bytes([1, VNC_AUTH]))
-    await writer.drain()
-    if await reader.readexactly(1) != bytes([VNC_AUTH]):
-        return False
     challenge = os.urandom(CHALLENGE_BYTES)
-    writer.write(challenge)
-    await writer.drain()
-    if hmac.compare_digest(await reader.readexactly(CHALLENGE_BYTES), vnc_response(password, challenge)):
+    answer = await challenged(reader, writer, challenge)
+    if answer is None:
+        return False
+    if hmac.compare_digest(answer, vnc_response(password, challenge)):
         return True
     refuse(writer)
     return False
 
 
+async def challenged(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, challenge: bytes) -> bytes | None:
+    """The answer of a local connection to `challenge` in the RFB handshake (version 3.8, the single security type VNC
+    authentication); None when it speaks another version or chooses another type."""
+    writer.write(RFB_VERSION)
+    await writer.drain()
+    if await reader.readexactly(len(RFB_VERSION)) != RFB_VERSION:
+        return None
+    writer.write(bytes([1, VNC_AUTH]))
+    await writer.drain()
+    if await reader.readexactly(1) != bytes([VNC_AUTH]):
+        return None
+    writer.write(challenge)
+    await writer.drain()
+    return await reader.readexactly(CHALLENGE_BYTES)
+
+
 def refuse(writer: asyncio.StreamWriter, reason: bytes = REFUSED) -> None:
     """The RFB 3.8 security result "failed" with its reason; the connection is closed afterwards."""
     writer.write(struct.pack(">II", 1, len(reason)) + reason)
+
+
+Chosen = tuple[asyncio.StreamReader, asyncio.StreamWriter, bytes]
+"""The local connection that is joined, with its answer to the challenge (empty where the tool checked it itself)."""
+
+
+class Viewers:
+    """The local connections on a free port of the loopback, until the first one `answer` takes is `chosen`; every
+    other one is closed, and once the listening stops no further one is accepted."""
+
+    def __init__(self, answer: Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[bytes | None]]) -> None:
+        self.answer = answer
+        self.chosen: asyncio.Future[Chosen] = asyncio.get_running_loop().create_future()
+        self.waiting: set[asyncio.StreamWriter] = set()
+        self.server: asyncio.Server | None = None
+
+    async def listen(self) -> int:
+        self.server = await asyncio.start_server(self._arrive, HOST, 0)
+        return int(self.server.sockets[0].getsockname()[1])
+
+    async def _arrive(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self.waiting.add(writer)
+        try:
+            taken = await self.answer(reader, writer)
+        except LOCAL_ERRORS:
+            taken = None
+        finally:
+            self.waiting.discard(writer)
+        if taken is not None and not self.chosen.done():
+            self.chosen.set_result((reader, writer, taken))
+            return
+        await close_writer(writer)  # a wrong answer, or one viewer per connection
+
+    def stop(self) -> None:
+        if self.server is not None:
+            self.server.close()
+        self.chosen.cancel()  # a connection that answers later is closed
+        for other in list(self.waiting):
+            other.close()  # a handshake still open ends
+
+    async def close(self) -> None:
+        self.stop()
+        if not self.chosen.cancelled():
+            await close_writer(self.chosen.result()[1])
 
 
 class DeviceStream:
@@ -157,12 +226,11 @@ class DeviceStream:
             raise Refused("closed")
         self.buffer += chunk
 
-    async def hold(
-        self, chosen: asyncio.Future[tuple[asyncio.StreamReader, asyncio.StreamWriter]]
-    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    async def hold(self, chosen: asyncio.Future[Chosen]) -> Chosen:
         """Read the stream until a connection is `chosen`. The server says only its version before the tool answers
-        it; a stream that ends, does not open or says more raises that reason at once (`Refused`, `SocketClosed`,
-        `TunnelBroken`), so the bridge does not wait for a viewer of a device that is gone."""
+        it, and nothing between its challenge and the answer; a stream that ends, does not open or says more raises that
+        reason at once (`Refused`, `SocketClosed`, `TunnelBroken`), so the bridge does not wait for a viewer of a
+        device that is gone."""
         while not chosen.done():
             await asyncio.wait((self._receiving(), chosen), return_when=asyncio.FIRST_COMPLETED)
             if self._receiving().done():
@@ -187,8 +255,15 @@ class DeviceStream:
 
 
 async def authenticate(device: DeviceStream, password: str) -> None:
-    """The tool's handshake as the client of the device's VNC server: version 3.8 (a server of 3.8 or later),
-    VNC authentication with the one-time password, security result "ok"; `Refused` otherwise."""
+    """The tool's handshake as the client of the device's VNC server with the one-time password (`greet`,
+    `accepted`); `Refused` when the server does not take it."""
+    if not await accepted(device, vnc_response(password, await greet(device))):
+        raise Refused("password")
+
+
+async def greet(device: DeviceStream) -> bytes:
+    """The handshake with the device's VNC server up to its challenge: version 3.8 (a server of 3.8 or later) and VNC
+    authentication; `Refused` otherwise."""
     version = SERVER_VERSION.fullmatch(await device.read(len(RFB_VERSION)))
     if version is None or (int(version[1]), int(version[2])) < (3, 8):
         raise Refused("version")
@@ -197,9 +272,13 @@ async def authenticate(device: DeviceStream, password: str) -> None:
     if VNC_AUTH not in types:
         raise Refused("security_type")
     await device.send(bytes([VNC_AUTH]))
-    await device.send(vnc_response(password, await device.read(CHALLENGE_BYTES)))
-    if await device.read(len(ACCEPTED)) != ACCEPTED:
-        raise Refused("password")
+    return await device.read(CHALLENGE_BYTES)
+
+
+async def accepted(device: DeviceStream, response: bytes) -> bool:
+    """Whether the device's VNC server takes `response` as the answer to its challenge."""
+    await device.send(response)
+    return await device.read(len(ACCEPTED)) == ACCEPTED
 
 
 def human_only(account: Account, reason: str = "human_only") -> None:
@@ -254,33 +333,12 @@ async def bridge(
     5); why it ended locally: `unpaired` (the device did not join), `not_opened` (no connection answered the password
     in time), `refused` (the device's VNC server did not accept the tool's handshake, or its stream ended or did not
     open before or during it), or the end of `splice`."""
-    chosen: asyncio.Future[tuple[asyncio.StreamReader, asyncio.StreamWriter]] = (
-        asyncio.get_running_loop().create_future()
-    )
-    waiting: set[asyncio.StreamWriter] = set()
 
-    async def arrive(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        waiting.add(writer)
-        try:
-            admitted = await admit(reader, writer, password)
-        except LOCAL_ERRORS:
-            admitted = False
-        finally:
-            waiting.discard(writer)
-        if admitted and not chosen.done():
-            chosen.set_result((reader, writer))
-            return
-        await close_writer(writer)  # a wrong password, or one viewer per connection
+    async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> bytes | None:
+        return b"" if await admit(reader, writer, password) else None
 
-    server = await asyncio.start_server(arrive, HOST, 0)
-    port = int(server.sockets[0].getsockname()[1])
-
-    def stop_listening() -> None:
-        server.close()
-        chosen.cancel()  # a connection that answers later is closed
-        for other in list(waiting):
-            other.close()  # a handshake still open ends
-
+    viewers = Viewers(answer)
+    port = await viewers.listen()
     _tell(port, password, opener(port))
     try:
         async with connect(url, dict(headers)) as socket:
@@ -289,13 +347,13 @@ async def bridge(
             device = DeviceStream(socket, Tunnel(key, request_id, CLIENT))
             try:
                 try:
-                    reader, writer = await asyncio.wait_for(device.hold(chosen), accept_seconds)
+                    reader, writer, _answer = await asyncio.wait_for(device.hold(viewers.chosen), accept_seconds)
                 except TimeoutError:
                     return "not_opened"
                 except (Refused, SocketClosed, TunnelBroken):
                     return "refused"  # the device's stream ended or did not open before a viewer answered
                 finally:
-                    stop_listening()
+                    viewers.stop()
                 try:
                     await asyncio.wait_for(authenticate(device, password), pair_seconds)
                 except (Refused, SocketClosed, TunnelBroken, TimeoutError):
@@ -306,9 +364,67 @@ async def bridge(
             finally:
                 device.stop()
     finally:
-        stop_listening()
-        if not chosen.cancelled():
-            await close_writer(chosen.result()[1])
+        await viewers.close()
+
+
+async def hand_over(
+    url: str,
+    headers: Mapping[str, str],
+    key: bytes,
+    request_id: str,
+    *,
+    opener: Opener,
+    connect: Connect = websocket_connect,
+    accept_seconds: float = ACCEPT_SECONDS,
+    pair_seconds: float = HAND_OVER_PAIR_SECONDS,
+) -> str:
+    """The bridge of the web's button (`agent_platform.screenlink`), which does not know the one-time password: it
+    joins the hub's tunnel first and starts the viewer only when the device's VNC server sent its challenge; every
+    local connection gets that same challenge, and the first answer goes to the device, whose server alone decides it.
+    Why it ended: `password` (the device's server refused the answer; the viewer is told so, and the person presses
+    the button again), else as `bridge`. A refused upgrade raises `wsclient.HandshakeFailed`."""
+    async with connect(url, dict(headers)) as socket:
+        if not await _paired(socket, pair_seconds):
+            return "unpaired"
+        device = DeviceStream(socket, Tunnel(key, request_id, CLIENT))
+        try:
+            try:
+                challenge = await asyncio.wait_for(greet(device), pair_seconds)
+            except (Refused, SocketClosed, TunnelBroken, TimeoutError):
+                return "refused"
+            return await _answered(device, challenge, opener, accept_seconds, pair_seconds)
+        finally:
+            device.stop()
+
+
+async def _answered(
+    device: DeviceStream, challenge: bytes, opener: Opener, accept_seconds: float, pair_seconds: float
+) -> str:
+    """The viewer's part of `hand_over`: start it, give the device its answer to `challenge` and join the two."""
+    viewers = Viewers(lambda reader, writer: challenged(reader, writer, challenge))
+    port = await viewers.listen()
+    try:
+        opener(port)
+        try:
+            reader, writer, response = await asyncio.wait_for(device.hold(viewers.chosen), accept_seconds)
+        except TimeoutError:
+            return "not_opened"
+        except (Refused, SocketClosed, TunnelBroken):
+            return "refused"
+        finally:
+            viewers.stop()
+        try:
+            taken = await asyncio.wait_for(accepted(device, response), pair_seconds)
+        except (Refused, SocketClosed, TunnelBroken, TimeoutError):
+            refuse(writer, UNREACHABLE)
+            return "refused"
+        if not taken:
+            refuse(writer)
+            return "password"
+        writer.write(ACCEPTED + device.buffer)
+        return await splice(reader, writer, device.socket, device.tunnel)
+    finally:
+        await viewers.close()
 
 
 async def join(
@@ -419,12 +535,18 @@ def _open_browser_session(account: Account, task: str) -> str:
     raise PlatformError("device_request_failed", failure="no_screen")
 
 
-def target_of(account: Account, args: Any) -> tuple[str, str, str, str | None]:
-    """`(kind, id, device, org)` of the options (module docstring point 2): `org` the organization whose
-    subscription's login it is (ADR-1892, the hub names it with the request: `devicereq.resume`), else None."""
+def one_target(args: Any) -> str:
+    """The one option that names the screen; `vnc_target` for none or several."""
     given = [name for name in ("login", "session", "task", "mac") if getattr(args, name, None) is not None]
     if len(given) != 1:
         raise PlatformError("invalid_argument", reason="vnc_target")
+    return given[0]
+
+
+def target_of(account: Account, args: Any) -> tuple[str, str, str, str | None]:
+    """`(kind, id, device, org)` of the options (module docstring point 2): `org` the organization whose
+    subscription's login it is (ADR-1892, the hub names it with the request: `devicereq.resume`), else None."""
+    one_target(args)
     if args.login is not None:
         prepared = resume(account, args.login, ("claude.login",))
         return "login", str(prepared["id"]), str(prepared["device"]), prepared.get("org")
@@ -435,12 +557,27 @@ def target_of(account: Account, args: Any) -> tuple[str, str, str, str | None]:
     return "session", session, _session_device(account, session), None
 
 
-def command(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+def open_page(account: Account, session: str, environ: Mapping[str, str]) -> dict[str, Any]:
+    """The page of the session's platform browser in the person's web browser: there the person, signed in as usual,
+    presses "Bildschirm übernehmen" (ADR-106 section 3a). The tool itself takes nothing over."""
+    org = org_of(account, session_row(account, session)["session"])
+    url = f"{account.origin.rstrip('/')}/o/{quote(org, safe='')}/s/{quote(session, safe='')}?tab=browser"
+    show_in_browser(environ, url, 'the user presses "Bildschirm übernehmen" on')
+    return {"session_id": session, "opened": "web_page", "url": url}
+
+
+def command(account: Account, args: Any, context: Context) -> dict[str, Any]:
     """`agent-platform vnc` (module docstring); the login of an organization's subscription goes to the device of the
-    organization's key, as its login did (ADR-1892)."""
-    human_only(account)
+    organization's key, as its login did (ADR-1892). An agent with an identity of its own - every pairing since
+    ADR-082 - takes no screen over: for a platform browser it opens the page where the person does, for the other
+    targets it is refused."""
     if not 1 <= args.wait <= 600:
         raise PlatformError("invalid_argument")
+    given = one_target(args)
+    if account.identity is None and given in ("session", "task"):
+        session = uuid_argument(args.session) if given == "session" else _open_browser_session(account, args.task)
+        return open_page(account, session, context.environ)
+    human_only(account)
     kind, target, device, org = target_of(account, args)
     keys = device_keys(account, device) if org is None else org_device_keys(account, org, device)
     if keys is None:
@@ -454,8 +591,9 @@ def register(tree: Tree) -> None:
         group,
         "vnc",
         command,
-        "take over the screen of a sandbox that waits for a person (a check for humans) by VNC; only the user",
-        example="agent-platform vnc --login <request_id>",
+        "the screen of a sandbox for the person, never an agent: opens the page of an open platform browser, where the "
+        'user presses "Bildschirm übernehmen", or takes it over itself where the tool is signed in as the user',
+        example="agent-platform vnc --session <session_id>",
         words="vnc bildschirm fernsteuerung bildschirmfreigabe eingreifen captcha prüfung mensch übernehmen screen "
         "sharing remote control take over human check",
         then="agent-platform subscriptions check --request <request_id>",

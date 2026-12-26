@@ -12,6 +12,7 @@ import type { BrowserListener } from '../../src/core/browser/watchlist';
 import { CryptoError } from '../../src/core/crypto/errors';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putEvents } from '../../src/core/store/slices/events';
+import { putSession, putTasks } from '../../src/core/store/slices/tasks';
 import BrowserTab, { RECORD_ROWS } from '../../src/ui/browser/BrowserTab';
 import { chatItem } from '../../src/ui/chat-items/browser.state';
 import { KNOWN_TYPES } from '../../src/ui/chat-items/operation/Card';
@@ -223,6 +224,21 @@ const live = (seq: number, ts = new Date().toISOString(), browser = BROWSER) => 
 });
 
 describe('browser tab', () => {
+  it("offers the task's owner to take the screen over while the browser is open", async () => {
+    const { t } = await tab([]);
+    expect(screen.queryByTestId('browser.takeover.start')).toBeNull(); // the store knows no task of this person yet
+    act(() => {
+      putTasks(t.store, [taskRow(t, { task_id: BROWSER_TASK, main_session_id: SESSION }) as never]);
+      putSession(t.store, sessionRow(t, { session_id: SESSION, task_id: BROWSER_TASK }) as never, [], 0);
+    });
+    expect(within(screen.getByTestId('browser.tab')).getByTestId('browser.takeover.start')).toBeInTheDocument();
+    act(() => {
+      const body = state({ state: 'closed', reason: 'browser_idle' });
+      putEvents(t.store, WG, [read(1_000_100, { kind: 'browser.state', body })]);
+    });
+    expect(screen.queryByTestId('browser.takeover.start')).toBeNull();
+  });
+
   it('shows the record newest first with every field and without any picture', async () => {
     const t = await tab([
       read(1, { body: action(1, { tool: 'browser_navigate', action: 'navigate', target: null }) }),

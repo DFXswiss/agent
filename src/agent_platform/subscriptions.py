@@ -820,7 +820,10 @@ def _next(request_id: str, found: dict[str, Any]) -> str | None:
             'show this login\'s picture (it is sealed to this tool): there, "Log in now" starts a new login instead'
         )
     if found["step"] == "needs_human":
-        return f"a person takes the screen over with `agent-platform vnc --login {request_id}`"
+        return (
+            'a person answers the check for humans: in the picture in the web ("Meine Abos"), or, where this tool is '
+            f"signed in as the user, on its screen with `agent-platform vnc --login {request_id}`"
+        )
     if found["step"] in ("progress", "waiting"):
         return f"agent-platform subscriptions check --request {request_id}"
     return None

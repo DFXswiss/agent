@@ -232,8 +232,10 @@ describe('github.pull_status (ADR-1316 work package P2)', () => {
 });
 
 describe('vnc.open (ADR-106)', () => {
-  it('is never sent by the browser, which reads only its failure', () => {
+  it('is neither sent nor read before its code registered (core/browser/takeover.ts), except its failure', () => {
     expect(isRequestKind('vnc.open')).toBe(true);
+    const session = { kind: 'session', id: '0190f000-0000-7000-8000-0000000000e1' };
+    expect(validRequestBody('vnc.open', session, false)).toBe(false);
     expect(validRequestBody('vnc.open', { kind: 'login', id: '0190f000-0000-7000-8000-0000000000e1' }, false)).toBe(
       false,
     );

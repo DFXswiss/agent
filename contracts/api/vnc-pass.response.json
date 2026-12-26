@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/vnc-pass.response.json",
+  "title": "POST /v1/vnc/{request}/passes response",
+  "description": "Response of POST /v1/vnc/{request}/passes (03-api.md section 4.10, ADR-106 section 3a): pass opens the client end of this one tunnel once (GET /v1/vnc/{request}/helper, header Agent-Screen-Pass), expires_in the seconds until it ends unused. The hub keeps only its SHA-256, in memory.",
+  "type": "object",
+  "properties": {
+    "pass": {
+      "$ref": "../common.json#/$defs/b64u_32"
+    },
+    "expires_in": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 60
+    }
+  },
+  "required": [
+    "pass",
+    "expires_in"
+  ],
+  "additionalProperties": false
+}
