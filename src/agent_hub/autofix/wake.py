@@ -84,11 +84,9 @@ def wake(decision: store.Decision, order: store.Order, *, online_seconds: int) -
     task = cast(TaskRow, lock_task(connection, order.task, audit_tried=decision.try_lock))
     # closed meanwhile, or moved or handed over since the placement was decided: the next pass decides it again
     moved = before is not None and (task.wg_id, task.owner_id) != (before.wg_id, before.owner_id)
-    if task.state == "closed" or moved:
-        return
-    # a person's prompt committed while the placement read or waited for the audit lock: its session does the work, so
-    # the wake stops unless the newest main session, read again under the task's row, is still the same ended one
-    if store.newest_session(connection, order.task) != newest:
+    # or a person's prompt committed while the placement read or waited for the audit lock: its session does the work,
+    # so the wake stops unless the newest main session, read again under the task's row, is still the same ended one
+    if task.state == "closed" or moved or store.newest_session(connection, order.task) != newest:
         return
     watch._start(
         connection,

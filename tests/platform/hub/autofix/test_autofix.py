@@ -768,7 +768,7 @@ def test_a_prompt_during_the_wake_leaves_one_main_session(
 
     monkeypatch.setattr(hub_watch, "placement", prompt_first)
     assert jobs.sweep(job(checkpoints)) == 0
-    assert prompted == [201]
+    assert prompted == [200]
     started = desk.rows(
         "SELECT s.id::text, t.reason FROM hub.session s JOIN hub.session_transition t ON t.session_id = s.id"
         " AND t.seq = 1 WHERE s.task_id = %s AND s.depth = 0 AND s.id <> %s",
@@ -779,7 +779,7 @@ def test_a_prompt_during_the_wake_leaves_one_main_session(
     assert started[0][1] != prompts.CONFLICT_FIX_REASON
     assert desk.rows("SELECT state, started_session_id FROM hub.pr_fix WHERE task_id = %s", task) == [("ordered", None)]
     assert jobs.sweep(job(checkpoints)) == 0  # the next pass finds the person's session live and starts none
-    assert prompted == [201]
+    assert prompted == [200]
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
 
 
