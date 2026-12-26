@@ -52,8 +52,8 @@ def later(context: Any, org: UUID, records: Sequence[UUID]) -> None:
 
 async def answered(context: Any, org: UUID, records: Sequence[UUID]) -> None:
     """`later` as the task of the list's response, which runs once its last byte was handed to the server: started
-    before, the thread would share the interpreter with the rest of the same request, the record of its read included,
-    and cost it about as much time as the checks themselves (`docs/platform/hub-call-inventory/M73.md`)."""
+    before, the thread would share the interpreter with the rest of the same request, the record of its read
+    included."""
     later(context, org, records)
 
 
