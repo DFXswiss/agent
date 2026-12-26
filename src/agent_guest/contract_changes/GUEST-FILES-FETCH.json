@@ -1,0 +1,8 @@
+{
+  "summary": "The control socket takes POST /v1/sessions/{id}/files/fetch with the short-lived codeload link of a commit's tarball: the control process downloads it without proxy and redirects, repacks it as the runner's checkout does and imports it, and answers the file listing, so the repository bytes of a github.checkout no longer pass through the runner (ML-06, pull request #2902).",
+  "parts": [
+    "contracts/guest/INDEX.json",
+    "contracts/guest/session-files-fetch.request.json",
+    "contracts/guest/session-files-fetch.response.json"
+  ]
+}

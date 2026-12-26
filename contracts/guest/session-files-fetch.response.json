@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/session-files-fetch.response.json",
+  "title": "guest POST /v1/sessions/{id}/files/fetch response",
+  "description": "ML-06 (guest change GUEST-FILES-FETCH): the counts of the import (as files/import answers them), the members left out (links, devices and protected names) and per imported file its path below dir, its git blob in the request's object_format and git's mode, which the runner records as the workspace's base",
+  "type": "object",
+  "properties": {
+    "files": {
+      "$ref": "../common.json#/$defs/count"
+    },
+    "bytes": {
+      "$ref": "../common.json#/$defs/count"
+    },
+    "skipped": {
+      "$ref": "../common.json#/$defs/count"
+    },
+    "listing": {
+      "type": "array",
+      "maxItems": 100000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "$ref": "objects.json#/$defs/rel_path"
+          },
+          "blob": {
+            "type": "string",
+            "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "100644",
+              "100755"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "blob",
+          "mode"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "files",
+    "bytes",
+    "skipped",
+    "listing"
+  ],
+  "additionalProperties": false
+}

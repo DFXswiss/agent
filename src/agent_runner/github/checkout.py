@@ -20,6 +20,18 @@ does, so `github.commit` finds it whatever case the session writes. The scratch 
 the event loop's thread (HOT-52, `bulkio`). A file whose owner may execute it (git's `100755`) is `0700` in the plain
 tar, so the guest's import keeps that bit (HOT-62).
 
+The session VM fetches the archive itself (ADR-2020 ML-06, the pattern of D-2020-14) when the client reads GitHub
+(`GUEST_WEB`) and the guest of the session's VM has `guest_features.FILES_FETCH` (`guest_fetches`): the runner asks
+GitHub for `/repos/{r}/tarball/{sha}` without following the redirect (`GitHubClient.location`, as ML-20's
+`ci.github.archive_url`) and hands the guest only that short-lived link of GitHub's codeload host
+(`files/fetch`, `agent_guest.fetch`); the token stays on the runner. The guest checks the link, downloads it without
+proxy and redirects, repacks it with the rules of `tarsafe.repack`, imports it as above and answers the file listing
+(path, git blob in the commit's object format, mode), which is parsed in the pool (`answer_of`) and recorded as below,
+so the repository's bytes never pass the runner's event loop. A link the guest would refuse (`guest_link`), or a guest
+that could not download the archive (`FALLBACK_CAUSES`), leaves the checkout to the runner's way, logged as
+`runner.github checkout_fetch ... state=runner cause=<cause>`; the guest's refusals of the archive keep the runner's
+codes (`fetch_refusal`). That way costs one request per checkout and keeps no archive on the runner's disk.
+
 Result `{repo, commit_sha, dir, files, bytes}` (the guest's counts). The base SHA per (session, repository) that
 `github.commit` needs when its branch does not exist yet is this stored result (`base_sha`), so it survives restarts
 without a table of its own; so is whether the directory holds git's modes (`modes_kept`, HOT-62): the `modes` of the
@@ -30,10 +42,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 from collections.abc import AsyncGenerator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, cast
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from agent_runner import bulkio, sealfile
 from agent_runner.contexts import gittree
@@ -54,7 +68,18 @@ from agent_runner.subagents import guest_features
 ARCHIVE_LIMIT = archives.ARCHIVE_LIMIT
 CONTENT_LIMITS = archives.CONTENT_LIMITS
 TOO_LARGE = "The repository archive is larger than 512 MiB."
+REFUSED = "The repository archive was refused."
 CHUNK = 1024 * 1024
+GUEST_WEB = "https://github.com"
+"""The web host whose tarballs a guest downloads itself: GitHub's, whose tarball links name `CODELOAD` (a GitHub double
+or another web host keeps the runner's way)."""
+CODELOAD = "codeload.github.com"
+LINK_MAX = 4096
+FALLBACK_CAUSES = frozenset({"fetch_failed", "fetch_refused"})
+"""The causes of a guest's `unavailable` answer to `files/fetch` after which the runner's way takes the checkout: the
+guest could not download the archive (no connection, TLS, a read, its deadline, or an answer other than `200`)."""
+EXEC_MODE = "100755"
+GIT_MODES = frozenset({"100644", EXEC_MODE})
 
 
 def directory(repo: str) -> str:
@@ -184,9 +209,40 @@ async def import_tar(ctx: OperationContext, target: str, packed: Path, *, change
     return {"files": files, "bytes": size}
 
 
+@dataclass(frozen=True)
+class Fetched:
+    """A checkout in the workspace: the guest's counts, `path -> blob` of its files, their executable paths and the
+    facts of the log line."""
+
+    imported: dict[str, Any]
+    files: dict[str, str]
+    executable: frozenset[str]
+    facts: str
+
+
 async def checkout(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     repo = str(ctx.params["repo"])
     sha = ops.text(ctx.data.get("commit_sha"), ops.SHA_RE)
+    fetched = await _through_guest(ctx, github, repo, sha) if await guest_fetches(ctx, github) else None
+    if fetched is None:
+        fetched = await _through_runner(ctx, github, repo, sha)
+    target = directory(repo)
+    ref = ctx.params.get("ref")
+    branch = ref if isinstance(ref, str) and not ops.SHA_RE.fullmatch(ref) else None
+    files = fetched.files
+    async with store_session(ctx.context.pool) as conn:
+        await merge_prep.end(conn, ctx.session.id, repo)
+        # with the execute bits where the guest keeps them (HOT-62): the directory then holds git's modes
+        kept = fetched.executable if ctx.data.get("modes") is True else frozenset()
+        await merge_prep.remember(conn, ctx.session.id, target, merge_prep.known_of(files, executable=kept))
+        # what git holds of the directory now: the reference a checkpoint names (ADR-072 addendum 2026-12-12)
+        await gittree.record_checkout(conn, ctx.session.id, gittree.Base(target, repo, sha, branch, files))
+    ctx.env.log(f"runner.github checkout operation_id={ctx.operation.id} {fetched.facts}")
+    return {"repo": repo, "commit_sha": sha, "dir": target, **fetched.imported}
+
+
+async def _through_runner(ctx: OperationContext, github: GitHubClient, repo: str, sha: str) -> Fetched:
+    """The archive downloaded, repacked and streamed into the guest by the runner (module docstring)."""
     await bulkio.run(snapshot.sweep, ctx.context)
     scratch = await bulkio.run(snapshot.fresh, ctx.context, ctx.operation.id, ctx.session.task_id)
     try:
@@ -195,24 +251,115 @@ async def checkout(ctx: OperationContext, github: GitHubClient) -> dict[str, Any
         raise OperationFailed("size_exceeded", message=TOO_LARGE) from None
     except tarsafe.UnsafeArchive as error:
         code = "upstream_error" if error.code == "archive_invalid" else error.code
-        raise OperationFailed(code, message="The repository archive was refused.") from None
+        raise OperationFailed(code, message=REFUSED) from None
     finally:
         await bulkio.run(snapshot.remove, ctx.context, ctx.operation.id)
-    target = directory(repo)
-    ref = ctx.params.get("ref")
-    branch = ref if isinstance(ref, str) and not ops.SHA_RE.fullmatch(ref) else None
+    facts = f"files={found.stats.files} skipped={found.stats.skipped} cached={int(found.cached)}"
+    return Fetched(imported, files, executable, facts)
+
+
+# -- the session VM fetches the archive itself (ML-06) -----------------------------------------------------------------
+
+
+def guest_link(url: str) -> bool:
+    """A tarball link the guest downloads (module docstring): `https://codeload.github.com/...`, no user info, no port,
+    at most `LINK_MAX` characters - what the guest checks once more (`agent_guest.fetch.link_ok`)."""
+    if len(url) > LINK_MAX:
+        return False
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return False
+    named = parts.username is not None or parts.password is not None or port is not None
+    return parts.scheme == "https" and parts.netloc == CODELOAD and not named
+
+
+async def guest_fetches(ctx: OperationContext, github: GitHubClient) -> bool:
+    """Whether the session's guest downloads the archive itself: the client reads GitHub (`GUEST_WEB`, whose tarball
+    links name `CODELOAD`) and the guest of the session's VM has `guest_features.FILES_FETCH`; a session without a VM
+    takes the runner's way, which refuses it as before."""
+    if github.web_url.rstrip("/") != GUEST_WEB or ctx.session.vm_id is None:
+        return False
     async with store_session(ctx.context.pool) as conn:
-        await merge_prep.end(conn, ctx.session.id, repo)
-        # with the execute bits where the guest keeps them (HOT-62): the directory then holds git's modes
-        kept = executable if ctx.data.get("modes") is True else frozenset()
-        await merge_prep.remember(conn, ctx.session.id, target, merge_prep.known_of(files, executable=kept))
-        # what git holds of the directory now: the reference a checkpoint names (ADR-072 addendum 2026-12-12)
-        await gittree.record_checkout(conn, ctx.session.id, gittree.Base(target, repo, sha, branch, files))
-    ctx.env.log(
-        f"runner.github checkout operation_id={ctx.operation.id} files={found.stats.files}"
-        f" skipped={found.stats.skipped} cached={int(found.cached)}"
-    )
-    return {"repo": repo, "commit_sha": sha, "dir": target, **imported}
+        return await guest_features.current_guest(conn, ctx.session.vm_id, guest_features.FILES_FETCH)
+
+
+async def _through_guest(ctx: OperationContext, github: GitHubClient, repo: str, sha: str) -> Fetched | None:
+    """The guest downloads the archive behind the tarball's short-lived codeload link and imports it (module
+    docstring); None when the runner's way takes over: a link the guest would refuse, or a download the guest could
+    not make (`FALLBACK_CAUSES`), each logged with its cause."""
+    url = await github.location(f"/repos/{repo}/tarball/{sha}")
+    if not guest_link(url):
+        ctx.env.log(f"runner.github checkout_fetch operation_id={ctx.operation.id} state=runner cause=link_refused")
+        return None
+    fmt = gitobj.object_format(sha)
+    try:
+        guest = await snapshot.guest_for(ctx.env, ctx.session)
+    except snapshot.NoGuest:
+        raise OperationFailed("not_found", message="The session has no VM on this device.") from None
+    try:
+        async with guest:
+            raw = await guest.fetch_files(ctx.session.id, directory(repo), url, fmt)
+    except GuestRefused as error:
+        if error.error == "unavailable" and error.cause in FALLBACK_CAUSES:
+            ctx.env.log(
+                f"runner.github checkout_fetch operation_id={ctx.operation.id} state=runner cause={error.cause}"
+            )
+            return None
+        raise fetch_refusal(error) from None
+    except GuestError as error:
+        code, retryable = snapshot.guest_code(error)
+        raise OperationFailed(code, retryable=retryable, message="The workspace import failed.") from None
+    try:
+        imported, files, executable, skipped = await bulkio.run(answer_of, raw, fmt)
+    except ValueError:
+        raise OperationFailed("upstream_error", message="The workspace import answered unexpectedly.") from None
+    return Fetched(imported, files, executable, f"files={len(files)} skipped={skipped} fetched=guest")
+
+
+def fetch_refusal(error: GuestRefused) -> OperationFailed:
+    """The operation's failure for a refused `files/fetch`: the codes of the runner's own refusals of an archive
+    (`size_exceeded`, `path_invalid`, an archive that is none `upstream_error`), else those of a refused import."""
+    if error.error == "size_exceeded":
+        return OperationFailed("size_exceeded", message=TOO_LARGE)
+    if error.error == "path_invalid":
+        return OperationFailed("path_invalid", message=REFUSED)
+    if error.error == "request_invalid" and error.cause == "archive_invalid":
+        return OperationFailed("upstream_error", message=REFUSED)
+    code, retryable = snapshot.guest_code(error)
+    return OperationFailed(code, retryable=retryable, message="The workspace import failed.")
+
+
+def answer_of(raw: bytes, fmt: str) -> tuple[dict[str, Any], dict[str, str], frozenset[str], int]:
+    """The guest's counts, `path -> blob` and the executable paths of a `files/fetch` answer and the number of members
+    it left out; `ValueError` for an answer outside its contract (`guest/session-files-fetch.response.json`). Runs in
+    the pool: the listing names every file of the repository."""
+    try:
+        data = json.loads(raw)
+    except RecursionError:
+        raise ValueError("nesting") from None
+    if not isinstance(data, dict) or not isinstance(data.get("listing"), list):
+        raise ValueError("answer")
+    count, size, skipped = (data.get(key) for key in ("files", "bytes", "skipped"))
+    if any(type(value) is not int or value < 0 for value in (count, size, skipped)):
+        raise ValueError("counts")
+    files: dict[str, str] = {}
+    executable: set[str] = set()
+    for item in data["listing"]:
+        if not isinstance(item, dict):
+            raise ValueError("listing")
+        path, blob, mode = item.get("path"), item.get("blob"), item.get("mode")
+        if not isinstance(path, str) or not path or path in files or mode not in GIT_MODES:
+            raise ValueError("listing")
+        if not isinstance(blob, str) or len(blob) != gitobj.OID_LENGTHS[fmt] or not gitobj.OID_RE.fullmatch(blob):
+            raise ValueError("blob")
+        files[path] = blob
+        if mode == EXEC_MODE:
+            executable.add(path)
+    if len(files) != count:
+        raise ValueError("files")
+    return {"files": count, "bytes": size}, files, frozenset(executable), skipped
 
 
 async def _fetch_and_import(

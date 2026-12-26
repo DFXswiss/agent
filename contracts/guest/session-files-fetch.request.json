@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/guest/session-files-fetch.request.json",
+  "title": "guest POST /v1/sessions/{id}/files/fetch request",
+  "description": "ML-06 (contracts/changes/ML-06.md, guest change GUEST-FILES-FETCH): the short-lived link of GitHub's codeload host to the tarball of one commit, which the runner read from GitHub without following the redirect; the control process downloads it without proxy and without redirects (at most 512 MiB), repacks it as files/import takes a checkout and imports it into dir with replace; object_format is the format of the commit's ID, in which the answer names the blobs",
+  "type": "object",
+  "properties": {
+    "dir": {
+      "$ref": "objects.json#/$defs/rel_path"
+    },
+    "url": {
+      "type": "string",
+      "description": "https://codeload.github.com/... without user info or port; the guest checks the host once more",
+      "pattern": "^https://codeload\\.github\\.com/[!-~]*$",
+      "maxLength": 4096
+    },
+    "object_format": {
+      "type": "string",
+      "enum": [
+        "sha1",
+        "sha256"
+      ]
+    }
+  },
+  "required": [
+    "dir",
+    "url",
+    "object_format"
+  ],
+  "additionalProperties": false
+}

@@ -14,6 +14,7 @@ Transport: the Unix socket `<lima instance dir>/sock/agent-guest.sock` that Lima
 | `control(session_id, action)` | `POST /v1/sessions/{id}/control` |
 | `import_files(session_id, dir, data, replace=)` | `POST /v1/sessions/{id}/files/import` (tar body) |
 | `export_files(session_id, dir, write, paths=, known=)` | `POST /v1/sessions/{id}/files/export` (tar chunks) |
+| `fetch_files(session_id, dir, url, object_format)` | `POST /v1/sessions/{id}/files/fetch` (the guest downloads, ML-06) |
 | `export_context(session_id, write, ...)` | `POST /v1/sessions/{id}/context/export` (tar chunks to `write`, KOR-33) |
 | `stage_context(session_id, data, size)` | `POST /v1/contexts/{id}/stage` (tar body, KOR-33) |
 | `ping(session_id, ping)` | `POST /v1/sessions/{id}/pings` |
@@ -70,6 +71,8 @@ JOURNAL_WAIT_MAX_S = 25
 JOURNAL_MARGIN_S = 10.0
 DEFAULT_JOURNAL_LIMIT = 200
 FILES_TIMEOUT_S = 600.0
+FETCH_ANSWER_MAX_BYTES = 64 * 1024 * 1024
+"""Bound of the answer of `files/fetch`: the listing of at most 100 000 files with their paths and blobs."""
 CONTEXT_TIMEOUT_S = 3600.0
 """Read and write limit of a context export or stage (archives of several GiB through the forwarded socket)."""
 RESTORE_CREATE_TIMEOUT_S = 300.0
@@ -415,6 +418,25 @@ class GuestClient:
         except httpx.TransportError:
             raise GuestUnreachable("files_export") from None
         return manifest
+
+    async def fetch_files(self, session_id: str, directory: str, url: str, object_format: str) -> bytes:
+        """`POST /v1/sessions/{id}/files/fetch` (guest change `GUEST-FILES-FETCH`, ADR-2020 ML-06): the guest downloads
+        the archive behind the short-lived codeload link `url` itself and imports it into `directory`. The answer's
+        body as it came, at most `FETCH_ANSWER_MAX_BYTES`: its listing names every file of the repository, so the
+        caller parses it outside the event loop's thread (`agent_runner.github.checkout`)."""
+        path = f"/v1/sessions/{_segment(session_id, 'files_fetch')}/files/fetch"
+        body = {"dir": directory, "url": url, "object_format": object_format}
+        answer = bytearray()
+        try:
+            async with self._client.stream("POST", path, json=body, timeout=FILES_TIMEOUT_S) as response:
+                await self._check("files_fetch", response)
+                async for chunk in response.aiter_bytes():
+                    answer += chunk
+                    if len(answer) > FETCH_ANSWER_MAX_BYTES:
+                        raise GuestProtocolError("files_fetch")
+        except httpx.TransportError:
+            raise GuestUnreachable("files_fetch") from None
+        return bytes(answer)
 
     async def export_context(
         self,

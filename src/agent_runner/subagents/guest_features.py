@@ -565,6 +565,11 @@ FSCRYPT = Change("GUEST-FSCRYPT")
 """The guest change that encrypts a session's folder with the key of its start or resume (`fs_key`) and of the stage of
 its restored context (`X-Folder-Key`), ADR-776 section 4 (`taskwipe.folders`)."""
 
+FILES_FETCH = Change("GUEST-FILES-FETCH")
+"""The guest change that downloads the archive of a `github.checkout` itself behind the short-lived codeload link the
+runner hands it (`files/fetch`, ADR-2020 ML-06): only such a guest gets the link (`agent_runner.github.checkout`); an
+older one gets the archive through the runner as before."""
+
 APP_LOGINS = Change("ADR-681")
 """The guest change that knows the bot login `<slug>[bot]` of a company account's GitHub App in the result of
 `github.list_identities` (`contracts/changes/ADR-681.md`)."""
