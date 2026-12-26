@@ -814,8 +814,8 @@ Operation types and parameter examples:
   does not read) or `{"kind": "pull", "repo": …, "number": …}`.
   `not_found` means that the repository is no core repository of the organization or the named target is not open or not
   of your workgroup.
-  Your own task never waits for the target, and at most 50 entries your task assigned have an open one
-  (`limit_exceeded` beyond):
+  Your own task never waits for the target.
+  A new assignment is refused with `limit_exceeded` while 50 of the newest 200 your task made have an open target:
   `{"type": "task.capture", "params": {"repo": "example-org/example-repo", "list": "test-results", "entry": "hub/tasks", "title": "Repair the test run hub/tasks", "text": "The run is red on develop as well: two tests of the queue fail."}}`
 - `pull.note` – write what you found about a pull request, your own task's or another one's, on its page of the platform.
   `class` is `merge_blocker` (the target branch would be worse after the merge), `task_todo` (its task is not finished),

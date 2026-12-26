@@ -4,6 +4,8 @@
 // every link.
 //
 // - The heading names the pull request (`owner/name#n` as the address spells it) with "Open on GitHub" (https only).
+// - "Merge by the hub" is the first card, one per workgroup that links it (`MergeSections`); what follows is shown with
+//   its first answer, so it does not jump.
 // - Its links in every organization and workgroup the user reads (`core/pulls/deeplink.ts` `findPull`), newest first,
 //   each with its organization and workgroup (a link to that workgroup's pull requests) and the one row of a link
 //   (`PullRow`: the state - also merged or closed as the hub keeps it -, the conflict state, the linked task, the
@@ -210,22 +212,54 @@ function Notes({ found, onRetry }: { readonly found: DeepLinkFound; readonly onR
   );
 }
 
+/** How long the page below "Merge by the hub" waits for the first answer of its cards at most. */
+export const MERGE_WAIT_MS = 2000;
+
 /** "Merge by the hub" once per organization and workgroup that links the pull request (ADR-1660: a queued merge names
- *  the workgroup of the task the pull request is linked to), only while the hub has the switch `merge_requests` on. */
-export function MergeSections({ pull, hits }: { readonly pull: PullRef; readonly hits: readonly DeepLinkHit[] }) {
+ *  the workgroup of the task the pull request is linked to), only while the hub has the switch `merge_requests` on, and
+ *  below it `children`, the rest of the page. The height of a card is known only with its first answer, so the rest
+ *  loads meanwhile but is shown with that answer, at most `MERGE_WAIT_MS` later: it does not jump. */
+export function MergeSections({
+  pull,
+  hits,
+  children,
+}: {
+  readonly pull: PullRef;
+  readonly hits: readonly DeepLinkHit[];
+  readonly children?: ReactNode;
+}) {
   const { app } = useAppEnv();
   const on = useStore(mergeRequestsOn, app.store);
+  const [answered, setAnswered] = useState<ReadonlySet<string>>(() => new Set());
+  const onAnswered = useCallback((wg: string) => setAnswered((known) => new Set(known).add(wg)), []);
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setLate(true), MERGE_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
   const places = useMemo(() => {
     const seen = new Map<string, { readonly org: string; readonly wg: string }>();
     for (const hit of hits) seen.set(`${hit.org} ${hit.link.wg}`, { org: hit.org, wg: hit.link.wg });
     return [...seen.values()];
   }, [hits]);
-  if (!on) return null;
+  const waits = on && !late && places.some(({ wg }) => !answered.has(wg));
   return (
     <>
-      {places.map(({ org, wg }) => (
-        <MergeRequestSection key={`${org} ${wg}`} org={org} wg={wg} repo={pull.repo} number={pull.number} />
-      ))}
+      {on &&
+        places.map(({ org, wg }) => (
+          <MergeRequestSection
+            key={`${org} ${wg}`}
+            org={org}
+            wg={wg}
+            repo={pull.repo}
+            number={pull.number}
+            onAnswered={onAnswered}
+          />
+        ))}
+      {/* no box of its own: the blocks keep the gaps of the page */}
+      <div className={waits ? 'invisible contents' : 'contents'} data-testid="deeplink.rest" data-waits={waits}>
+        {children}
+      </div>
     </>
   );
 }
@@ -268,44 +302,46 @@ function Found({
           {t('pulls.deeplink.none')}
         </p>
       )}
-      {hits.length > 0 && (
-        // the design's card table of the links (the columns of the pull request lists, `PullHead`)
-        <section className={CARD} aria-label={t('pulls.deeplink.links')} data-testid="deeplink.links">
-          <div className="flex min-h-10 min-w-0 flex-wrap items-center gap-2 px-4 pt-4 pb-2">
-            <h2 className={CARD_TITLE}>{t('pulls.deeplink.links')}</h2>
-            <span className="font-mono text-xs text-gray-500">{formatNumber(hits.length, locale)}</span>
-          </div>
-          <div className="border-t border-gray-200 [&>section>div]:px-4 [&>section>div]:pb-2">
-            <PullHead />
-            <Overview total={hits.length} allTo={`${deepLinkPath(pull)}/all`} testId="deeplink.overview">
-              <OverviewList
-                items={hits}
-                getKey={hitKey}
-                Row={Hit}
-                label={t('pulls.deeplink.links')}
-                framed={false}
-                testId="deeplink.list"
-              />
-            </Overview>
-          </div>
-        </section>
-      )}
-      {/* the records of the pull request and the to-dos of its tasks, behind `pull_records` and `task_todos` */}
-      <PullRecords pull={pull} hits={hits} />
-      {/* what tasks noted about the pull request (ADR-2925); no card without a note */}
-      <PullNotes pull={pull} found={found} />
-      <MergeSections pull={pull} hits={hits} />
-      <CiStartSections pull={pull} hits={hits} />
-      <ReleaseSections pull={pull} hits={hits} />
-      {tasks.map(({ org, responsible }) => (
-        <section key={org} className={CARD_SECTION} data-testid="deeplink.tasks" data-org={org}>
-          <OrgName org={org} />
-          {/* every other task that took part is named here, whatever its workgroup; what did not verify is counted
-              once below for the whole page */}
-          <ResponsibleAnswer org={org} wg={null} found={{ ...responsible, unverified: 0 }} />
-        </section>
-      ))}
-      <Notes found={found} onRetry={onRetry} />
+      {/* the first card of the page, above everything else */}
+      <MergeSections pull={pull} hits={hits}>
+        {hits.length > 0 && (
+          // the design's card table of the links (the columns of the pull request lists, `PullHead`)
+          <section className={CARD} aria-label={t('pulls.deeplink.links')} data-testid="deeplink.links">
+            <div className="flex min-h-10 min-w-0 flex-wrap items-center gap-2 px-4 pt-4 pb-2">
+              <h2 className={CARD_TITLE}>{t('pulls.deeplink.links')}</h2>
+              <span className="font-mono text-xs text-gray-500">{formatNumber(hits.length, locale)}</span>
+            </div>
+            <div className="border-t border-gray-200 [&>section>div]:px-4 [&>section>div]:pb-2">
+              <PullHead />
+              <Overview total={hits.length} allTo={`${deepLinkPath(pull)}/all`} testId="deeplink.overview">
+                <OverviewList
+                  items={hits}
+                  getKey={hitKey}
+                  Row={Hit}
+                  label={t('pulls.deeplink.links')}
+                  framed={false}
+                  testId="deeplink.list"
+                />
+              </Overview>
+            </div>
+          </section>
+        )}
+        {/* the records of the pull request and the to-dos of its tasks, behind `pull_records` and `task_todos` */}
+        <PullRecords pull={pull} hits={hits} />
+        {/* what tasks noted about the pull request (ADR-2925); no card without a note */}
+        <PullNotes pull={pull} found={found} />
+        <CiStartSections pull={pull} hits={hits} />
+        <ReleaseSections pull={pull} hits={hits} />
+        {tasks.map(({ org, responsible }) => (
+          <section key={org} className={CARD_SECTION} data-testid="deeplink.tasks" data-org={org}>
+            <OrgName org={org} />
+            {/* every other task that took part is named here, whatever its workgroup; what did not verify is counted
+                once below for the whole page */}
+            <ResponsibleAnswer org={org} wg={null} found={{ ...responsible, unverified: 0 }} />
+          </section>
+        ))}
+        <Notes found={found} onRetry={onRetry} />
+      </MergeSections>
     </>
   );
 }
