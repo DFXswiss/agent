@@ -429,11 +429,11 @@ GET /v1/device/github-identities/{id},3.5,2026-12-26T11:10:29.056Z,
 
 PUT /v1/device/github-identities/{id},5.4,2026-12-26T10:54:47.527Z,
 
-GET /v1/device/guest-links,2.9,2026-12-26T10:15:24.575Z,
+GET /v1/device/guest-links,4.9,2026-12-26T16:58:44.818Z,
 
-POST /v1/device/guest-links,1.8,2026-12-26T09:30:38.726Z,
+POST /v1/device/guest-links,6.3,2026-12-26T16:58:43.476Z,
 
-POST /v1/device/guest-links/end,3.3,2026-12-26T10:15:24.959Z,
+POST /v1/device/guest-links/end,5.4,2026-12-26T16:58:49.130Z,
 
 POST /v1/device/host/request,2.5,2026-12-26T11:10:36.939Z,
 
@@ -623,9 +623,9 @@ PUT /v1/github-identities/{id}/workgroups,2.5,2026-12-26T09:27:00.924Z,
 
 POST /v1/github/webhooks,2.8,2026-12-26T11:11:32.758Z,
 
-POST /v1/guest/enroll,2.2,2026-12-26T09:30:38.724Z,
+POST /v1/guest/enroll,2.9,2026-12-26T16:58:46.326Z,
 
-POST /v1/guest/health,1.8,2026-12-26T09:30:38.729Z,
+POST /v1/guest/health,3.1,2026-12-26T16:58:47.354Z,
 
 GET /v1/health,1.4,2026-12-26T10:58:02.281Z,
 

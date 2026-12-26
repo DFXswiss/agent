@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-26T14:18:47Z,183.822,2,pass,
+hub/crypto and db,2026-12-26T16:55:39Z,207.732,4,pass,
 
 hub/dates and events,2026-12-25T18:35:10Z,217.419,2,pass,
 
@@ -115,7 +115,7 @@ hub/github,2026-12-26T13:32:56Z,201.892,4,fail,2027-01-10T00:00:00Z
 
 hub/github mirror,2026-12-25T04:27:07Z,176.139,4,pass,
 
-hub/guest link and host bridge,2026-12-26T14:03:05Z,177.726,2,fail,2027-01-09T00:00:00Z
+hub/guest link and host bridge,2026-12-26T16:53:22Z,159.722,4,pass,
 
 hub/launcher and mac booking,2026-12-26T10:46:07Z,112.732,2,pass,
 
