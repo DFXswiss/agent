@@ -164,6 +164,12 @@ describe('the read of a workspace', () => {
     ]);
   });
 
+  it('says whether the hub summed every hour; an older hub, which sends nothing, did', () => {
+    expect(parseWorkspaceHours(answer).prepared).toBe(true);
+    expect(parseWorkspaceHours({ ...answer, prepared: true }).prepared).toBe(true);
+    expect(parseWorkspaceHours({ ...answer, prepared: false }).prepared).toBe(false);
+  });
+
   it('knows every access kind of the hub', () => {
     expect(ACCESS_KINDS).toEqual(['pool', 'shared', 'own_subscription', 'own_key', 'platform', 'unknown']);
     for (const category of ACCESS_KINDS) {
@@ -182,6 +188,8 @@ describe('the read of a workspace', () => {
       { ...answer, categories: {} },
       { ...answer, total: -1 },
       { ...answer, total: 1.5 },
+      { ...answer, prepared: null },
+      { ...answer, prepared: 0 },
       { ...answer, hours: [{ start: 'never', tokens: 1 }] },
       { ...answer, hours: [{ start: 7, tokens: 1 }] },
       { ...answer, hours: [null] },

@@ -79,6 +79,17 @@ export function useHours(range: HistoryRange, read = true) {
 
 export type HoursState = ReturnType<typeof useHours>;
 
+/** The line above the bars while the hub still sums hours of the span (`Hours.prepared`): they are drawn as far as they
+ *  are summed and named incomplete, never shown as the complete ones. */
+export function HoursUnprepared() {
+  const { t } = useTexts();
+  return (
+    <p className="text-sm text-gray-600" role="status" data-testid="subscriptions.hours.incomplete">
+      {t('subscriptions.hours.unprepared')}
+    </p>
+  );
+}
+
 /** The chart. `onRange`: the page shows no course of "net free" (it lists no subscription), so the chart has the
  *  range switch itself; absent, it follows the switch of the course above it. */
 export function HoursChart({
@@ -137,6 +148,7 @@ export function HoursChart({
           </button>
         </p>
       )}
+      {read !== null && !read.hours.prepared && <HoursUnprepared />}
       {data === null ? (
         error === null && (
           <p className="text-sm text-gray-600" data-testid="subscriptions.hours.loading">

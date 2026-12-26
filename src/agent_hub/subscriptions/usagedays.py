@@ -21,7 +21,9 @@ the job sums an hour only under the exclusive one, which it only tries.
 
 **What a request reads**, in one statement and so at one moment (`Span`, `RANGES`): the day rows, the five-minute rows
 of the slots that are not summed, the late rows, and for an hour the span's end cuts the five-minute rows alone. So the
-figures are those of the five-minute rows at every moment, also while the job is not done."""
+figures are those of the five-minute rows at every moment. Only while more than `RAW_HOURS` of the span are not summed,
+which a start that ended early leaves for the job's next passes, the older ones of them are missing: a request that read
+them all would take longer than ADR-1191 allows. The answer then says so (`PREPARED`, its field `prepared`)."""
 
 from __future__ import annotations
 
@@ -145,23 +147,26 @@ BACKWARD = "UPDATE hub.usage_day_fill SET folded_from = %(hour)s WHERE source = 
 
 def _sum(days: Days, rows: str) -> str:
     """Add the rows of the statement `rows` to the day rows of `days`: each slot to its hour for each of the twelve
-    minutes. In the order of the minute first, so the rows a request reads of a day lie side by side. The hours are
-    counted from 1970 in whole numbers and summed before they are spread over the 24 columns, so no row's time is
-    computed once per column."""
+    minutes. In the order of the minute first, so the rows a request reads of a day lie side by side. The minutes are
+    counted from 1970 in whole numbers and their day is rounded down, so a slot before 1970 has its own day and an hour
+    from 0 to 23 as every other one (a division of whole numbers rounds towards 1970). They are summed per hour before
+    they are spread over the 24 columns, so no row's time is computed once per column."""
     keys = ", ".join(days.keys)
     named = {place: ", ".join(f"{place}.{key}" for key in days.keys) for place in "hr"}
     figures = ", ".join(
-        f"coalesce(sum(h.tokens) FILTER (WHERE h.hour % 24 = {hour}), 0)::bigint" for hour in range(DAY_HOURS)
-    ).replace("%", "%%")
+        f"coalesce(sum(h.tokens) FILTER (WHERE h.hour = {hour}), 0)::bigint" for hour in range(DAY_HOURS)
+    )
     added = ", ".join(f"{name} = t.{name} + EXCLUDED.{name}" for name in COLUMNS)
-    order = ", ".join(str(place + 3) for place in range(len(days.keys)))
+    grouped = [str(place + 3) for place in range(len(days.keys) + 1)]
+    order, hourly = ", ".join(grouped[:-1]), ", ".join(grouped)
+    day = f"floor((r.at - g.minute) / {DAY_HOURS * 60}::float8)::int"
     return (
         f"INSERT INTO {days.table} AS t (minute, day, {keys}, {', '.join(COLUMNS)})"
-        f" SELECT h.minute, date '1970-01-01' + (h.hour / 24)::int, {named['h']},"
-        f" {figures} FROM (SELECT g.minute, (r.at - g.minute) / 60 AS hour, {named['r']},"
-        f" sum(r.tokens) AS tokens FROM (SELECT {keys}, extract(epoch FROM slot)::bigint / 60 AS at,"
+        f" SELECT h.minute, date '1970-01-01' + h.day, {named['h']},"
+        f" {figures} FROM (SELECT g.minute, {day} AS day, (r.at - g.minute - {DAY_HOURS * 60} * {day}) / 60 AS hour,"
+        f" {named['r']}, sum(r.tokens) AS tokens FROM (SELECT {keys}, extract(epoch FROM slot)::bigint / 60 AS at,"
         f" sum(tokens) AS tokens FROM ({rows}) s WHERE tokens <> 0 GROUP BY {keys}, slot) r"
-        f" CROSS JOIN generate_series(0, 55, 5) AS g(minute) GROUP BY 1, 2, {order}) h"
+        f" CROSS JOIN generate_series(0, 55, 5) AS g(minute) GROUP BY 1, 2, {hourly}) h"
         f" GROUP BY 1, 2, {order} ORDER BY 1, 2, {order}"
         f" ON CONFLICT ({keys}, minute, day) DO UPDATE SET {added}"
     )
@@ -197,14 +202,15 @@ def _held(connection: Connection, statement: str | None, params: Mapping[str, An
     return held if len(held) == len(wanted) else None
 
 
-def _late(connection: Connection, source: Source) -> bool:
-    """Move the oldest late rows into the day rows; false when there is none or a subscription of them is not free."""
+def _late(connection: Connection, source: Source) -> bool | None:
+    """Move the oldest late rows into the day rows; false when there is none, None when a subscription of them is not
+    free."""
     found = connection.execute(source.oldest).fetchall()
     if not found:
         return False
     params = {"ids": [row[0] for row in found]}
     if _held(connection, source.late_held, params) is None:
-        return False
+        return None
     for statement in LATE_SUMS[source.name]:
         connection.execute(statement, params)
     connection.execute(source.drop, params)
@@ -227,36 +233,56 @@ def _hours(connection: Connection, source: Source, hour: datetime, end: datetime
     return True
 
 
-def step(connection: Connection, source: Source, now: datetime) -> bool:
+def step(connection: Connection, source: Source, now: datetime) -> bool | None:
     """One step of the job, in its own transaction: the late rows, else the next hour that ended, else the next
-    `BACK_HOURS` of the past. It waits for nobody: false when nothing is left, or when a writer holds an hour, a request
-    one of its subscriptions or another hub process the mark (the job's next pass goes on; meanwhile a request reads
-    what is not summed from the five-minute rows)."""
+    `BACK_HOURS` of the past; true when it moved one of them, false when nothing is left. It waits for nobody: None when
+    something is left that is not free now, as a writer holds an hour, a request one of its subscriptions or another hub
+    process the mark - the caller tries again, soon (`agent_hub.subscriptions.jobs`)."""
     connection.execute(NO_DISK_WAIT)
     connection.execute(NO_JIT)
     row = connection.execute(f"{STATE} FOR UPDATE SKIP LOCKED", {"source": source.name}).fetchone()
     if row is None:
-        return False
+        return None
     folded_from, folded_to, goal = row
-    if _late(connection, source):
+    late = _late(connection, source)
+    if late:
         return True
-    if folded_to + HOUR <= now and _hours(connection, source, folded_to, folded_to + HOUR, FORWARD):
-        return True
-    if folded_from <= goal:
-        return False
-    return _hours(connection, source, max(goal, folded_from - BACK_HOURS * HOUR), folded_from, BACKWARD)
+    held = late is None
+    if folded_to + HOUR <= now:
+        if _hours(connection, source, folded_to, folded_to + HOUR, FORWARD):
+            return True
+        held = True
+    if folded_from > goal:
+        if _hours(connection, source, max(goal, folded_from - BACK_HOURS * HOUR), folded_from, BACKWARD):
+            return True
+        held = True
+    return None if held else False
 
 
+RAW_HOURS = 6
+"""The hours a request reads at most from the five-minute rows of the past, and at most of the hours after the summed
+ones: its reads stay bounded whatever is not summed yet (ADR-2880)."""
 RANGES = (
     "f AS MATERIALIZED (SELECT coalesce(min(folded_from), 'infinity'::timestamptz) AS lo,"
-    " coalesce(min(folded_to), 'infinity'::timestamptz) AS hi FROM hub.usage_day_fill WHERE source = '{source}'),"
-    " r AS MATERIALIZED (SELECT v.lo, v.hi FROM f CROSS JOIN LATERAL (VALUES"
-    " (%(since)s::timestamptz, least(f.lo, %(cut)s::timestamptz)),"
-    " (greatest(f.hi, %(since)s::timestamptz), %(cut)s::timestamptz),"
-    " (%(cut)s::timestamptz, %(until)s::timestamptz)) AS v(lo, hi) WHERE v.lo < v.hi)"
+    " coalesce(min(folded_to), 'infinity'::timestamptz) AS hi,"
+    " coalesce(min(fill_to), '-infinity'::timestamptz) AS goal FROM hub.usage_day_fill WHERE source = '{source}'),"
+    " r AS MATERIALIZED (SELECT v.begins, greatest(v.begins, v.newest - interval"
+    f" '{RAW_HOURS} hours') AS lo, v.hi FROM f CROSS JOIN LATERAL (VALUES"
+    " (%(since)s::timestamptz, '-infinity'::timestamptz, least(f.goal, %(cut)s::timestamptz)),"
+    " (greatest(f.goal, %(since)s::timestamptz), least(f.lo, %(newest)s::timestamptz),"
+    " least(f.lo, %(cut)s::timestamptz)),"
+    " (greatest(f.hi, %(since)s::timestamptz), %(newest)s::timestamptz, %(cut)s::timestamptz),"
+    " (%(cut)s::timestamptz, '-infinity'::timestamptz, %(until)s::timestamptz)) AS v(begins, newest, hi)"
+    " WHERE v.begins < v.hi)"
 )
-"""The stretches `r` of the span a request reads from the five-minute rows of `source`: before and after the summed
-hours, and the hour the end of the span cuts (from `cut`). No mark: the whole span."""
+"""The stretches `r` of the span a request reads from the five-minute rows of `source`, `lo` to `hi`: the slots older
+than the past the job sums (a slot that came later; as good as none), the past that is not summed, the hours after the
+summed ones, and the hour the end of the span cuts (from `cut`). Of the second and the third only the newest
+`RAW_HOURS` up to `newest` are read; what lies before them, from `begins` on, is missing in the answer, which then says
+so (`PREPARED`). No mark: nothing is summed."""
+PREPARED = "ARRAY[coalesce((SELECT bool_and(r.lo = r.begins) FROM r), true)::int::bigint]"
+"""Whether the answer holds every slot of the span, of the same moment as its figures: 1, or 0 while hours of it are
+neither summed nor read (`RANGES`), which ends by itself (ADR-2880)."""
 IN_DAYS = "d.minute = %(minute)s AND d.day BETWEEN %(first_day)s AND %(last_day)s"
 """The day rows `d` that hold hours of the span."""
 DAY_AT = "(d.day - %(first_day)s::date) * 24 - %(shift)s"
@@ -280,13 +306,15 @@ estimate of the rows is a guess, so it may ask for one)."""
 
 @dataclass(frozen=True)
 class Span:
-    """The hours of an answer: `count` of them from `since`, of which the first `whole` end by `until`."""
+    """The hours of an answer: `count` of them from `since`, of which the first `whole` end by `until`; `now` the time of
+    the request (None: the span does not end after it)."""
 
     since: datetime
     until: datetime
     minute: int
     count: int
     whole: int
+    now: datetime | None = None
 
     @property
     def start(self) -> datetime:
@@ -304,6 +332,8 @@ class Span:
             "since": self.since,
             "until": self.until,
             "cut": cut,
+            # a span may end after now, where no slot is: the newest hours of the use are those before now
+            "newest": cut if self.now is None else min(cut, self.now),
             "minute": self.minute,
             "first_day": start.date(),
             "last_day": end.date(),
@@ -367,7 +397,7 @@ class Line:
         return ",".join(texts), total
 
 
-def span_of(since: datetime, until: datetime, minute: int) -> Span:
+def span_of(since: datetime, until: datetime, minute: int, now: datetime | None = None) -> Span:
     """The hours from `since`, the start of an hour that begins at `minute`, that begin before `until`."""
     length = until - since
-    return Span(since, until, minute, -(-length // HOUR), length // HOUR)
+    return Span(since, until, minute, -(-length // HOUR), length // HOUR, now)

@@ -30,6 +30,10 @@
       },
       "minItems": 0,
       "maxItems": 3
+    },
+    "prepared": {
+      "type": "boolean",
+      "description": "false while the hub still sums hours of the span: tokens of older hours may be missing in every figure (SUB-HOURS-PREPARED, ADR-2880); an older hub sends none, and its figures miss none"
     }
   },
   "required": ["since", "until", "minute", "hours", "lines"],

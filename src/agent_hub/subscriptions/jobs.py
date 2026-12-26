@@ -17,8 +17,8 @@ after that a pass reads only its row; `subscriptions.sum_usage_days` sums the to
 day rows of the two bar charts (`agent_hub.subscriptions.usagedays`, ADR-2880): each hour that ended and the late rows,
 `DAY_STEPS` steps per source and pass, each in its own transaction with a pause after it, and at every start all that is
 not summed, at the first one the whole past, before the hub serves a request (`at_start`, as
-`subscriptions.fill_usage_hours`: no request reads the five-minute rows of a whole span), for at most
-`DAY_START_SECONDS` - what is left then follows in the passes and at the next start;
+`subscriptions.fill_usage_hours`), for at most `DAY_START_SECONDS` - what is left then follows in the passes, and until
+then an answer that lacks some of it says so (`prepared`, `usagedays.PREPARED`);
 `subscriptions.warm_signatures` makes the signature checks of the stored subscription records before the hub serves its
 first request (`at_start`, `agent_hub.jobs.runner.JobRunner.prepare`), again right after the start and every hour after
 (`agent_hub.subscriptions.verdict.warm`, ADR-1191: the access decision and the lists of an organization with both agent
@@ -63,9 +63,12 @@ DAY_SECONDS = 1.0
 summed (ADR-2880). A pass without work reads its two marks and the late rows."""
 DAY_START_SECONDS = 30.0
 """How long `start_usage_days` holds up a start at most, so no volume keeps the hub from serving (measured: 12 s for
-1.27 million five-minute rows of each source, ADR-2880). The release judges a new hub by its health check, which gives
-up about 65 s after the container started, so the rest of the start keeps the other half; raise it only with that
-check."""
+1.27 million five-minute rows of each source, ADR-2880). A release turns red when the new hub does not answer the
+health check of its environment's stack in time (`docs/platform/runbooks/platform-release.md`, step 6); how long that
+check waits is set there and not in this repository, so raise this only after reading it."""
+DAY_HELD_SECONDS = 0.05
+"""The pause of `start_usage_days` before it tries again what somebody holds now: a lock of a push, of a request or of
+another hub process, each short."""
 DAY_STEPS = 100
 """The steps per source of one pass of `sum_usage_days`, so a pass ends before the hub's stop gives up on it
 (`agent_hub.jobs.runner.STOP_GRACE_SECONDS`)."""
@@ -175,38 +178,48 @@ def fill_usage_hours(context: Any) -> int:
 
 def sum_usage_days(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
     """One pass of the sums per day beside the requests (module docstring): for each source its mark when it is missing,
-    then one step after the other until none is left now or `DAY_STEPS`, each followed by `sleep` of the pause; the
-    number of steps."""
+    then one step after the other until none is left, what is left is not free now (the next pass, `DAY_SECONDS` later,
+    tries it again) or `DAY_STEPS`, each followed by `sleep` of the pause; the number of steps."""
     done = 0
     for source in usagedays.SOURCES:
         with transaction(context.pool) as connection:
             usagedays.enter(connection, source, context.clock())
         for _ in range(DAY_STEPS):
             with transaction(context.pool) as connection:
-                left = usagedays.step(connection, source, context.clock())
-            if not left:
+                moved = usagedays.step(connection, source, context.clock())
+            if not moved:
                 break
             done += 1
             sleep(DAY_PAUSE_SECONDS)
     return done
 
 
-def start_usage_days(context: Any) -> int:
+def start_usage_days(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
     """The pass of the sums per day before the hub serves (module docstring): all that is not summed, the whole past at
-    the first start of the release, and what a start that was cut off, the former hub code or `DAY_START_SECONDS` left
-    at a later one. Nothing runs beside it, so it makes no pause. The sources take turns, each from its newest hours
-    back, so when the time ends the newest hours of both are summed; the number of steps."""
+    the first start of the release, and what a start that was cut off or `DAY_START_SECONDS` left at a later one. No
+    request runs beside it, so it makes no pause after a step. The sources take turns, each from its newest hours back,
+    so when the time ends the newest hours of both are summed. A source of which something is not free now keeps its
+    turn; when nothing that is left is free, `sleep` of `DAY_HELD_SECONDS` goes before the next try. The number of
+    steps."""
     done, ends = 0, time.monotonic() + DAY_START_SECONDS
     for source in usagedays.SOURCES:
         with transaction(context.pool) as connection:
             usagedays.enter(connection, source, context.clock())
-    left = list(usagedays.SOURCES)
+    left, held = list(usagedays.SOURCES), 0
     while left and time.monotonic() < ends:
         source = left.pop(0)
         with transaction(context.pool) as connection:
-            if usagedays.step(connection, source, context.clock()):
-                left.append(source)
-                done += 1
+            moved = usagedays.step(connection, source, context.clock())
+        if moved is False:
+            continue
+        left.append(source)
+        if moved:
+            done, held = done + 1, 0
+            continue
+        held += 1
+        if held >= len(left):
+            sleep(DAY_HELD_SECONDS)
+            held = 0
     return done
 
 

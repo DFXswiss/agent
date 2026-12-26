@@ -11,7 +11,15 @@ import type { ChartData } from '../monitoring/series';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
-import { type Hour, browserOffset, hoursWindow, type HoursWindow, zoneMinute, type ZoneOffset } from './hours';
+import {
+  type Hour,
+  browserOffset,
+  hoursWindow,
+  type HoursWindow,
+  preparedOf,
+  zoneMinute,
+  type ZoneOffset,
+} from './hours';
 import type { HistoryRange } from './summary';
 
 /** The access kinds of the hub (`agent_hub.subscriptions.tokens.ACCESS`), in its order. */
@@ -42,6 +50,8 @@ export interface WorkspaceHours {
   readonly peopleRest: WorkspaceRest | null;
   /** The same for the access kinds. */
   readonly categoriesRest: WorkspaceRest | null;
+  /** False while the hub still sums hours of the span (`Hours.prepared`). */
+  readonly prepared: boolean;
 }
 
 /** The hub's sum of the lines of a split beyond its first `SERIES - 1` (`people_rest`, `categories_rest`). */
@@ -135,6 +145,7 @@ export function parseWorkspaceHours(body: unknown): WorkspaceHours {
     categories: body.categories.map((line: unknown) => lineOf(line, 'category', order, isAccess)),
     peopleRest: restOf(body.people_rest, order),
     categoriesRest: restOf(body.categories_rest, order),
+    prepared: preparedOf(body.prepared),
   };
 }
 

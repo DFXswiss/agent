@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-26), on the owner's order that the endpoint of the bar chart and each of its statements stay within 100 ms on every single request, for the longest range too.
 It amends [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §6 and §8 in how the figures are read; the figures stay the same.
+Amended by #3097 (2026-12-27): the first pass tries again what is held, a request reads a bounded number of hours that are not summed and says when others are missing, and slots before 1970 are summed into their own hour.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
@@ -28,17 +29,22 @@ It amends [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §6 a
    The job `subscriptions.sum_usage_days` alone writes them, every second: each UTC hour that ended, one per transaction, and before that the past.
    `usage_day_fill` names per source the hours that are summed, and moves in the same transaction.
    The past, back to the oldest stored slot, is summed by the job's first pass before the hub serves a request (`at_start`), as `subscriptions.fill_usage_hours` does ([ADR-103](103-subscription-usage-per-person.md) §6): six hours per transaction, without a pause.
-   Every later start does the same with what is not summed then: the hours that ended while the hub or its former code did not sum, or what a start that was cut off left.
+   Every later start does the same with what is not summed then: the hours that ended while the hub stood still, or what a start that was cut off left.
    That pass takes no new step after 30 seconds (`DAY_START_SECONDS`); what is left then follows in the passes beside the requests or at the next start.
    Both sources take turns, each from its newest hours back, so the newest hours of both are summed first.
-   The limit follows from the deploy: its health check gives up on a new hub about 65 seconds after the container started, so the rest of the start keeps about 35 seconds.
+   A mark, an hour or a subscription somebody holds costs a source only its turn: the pass goes on with the other source and tries the held one again, after a pause of 50 ms when nothing else is left.
+   The 30 seconds are more than twice what the larger measured volume took (Measured).
+   They are no figure of the deploy: how long its health check waits for a new hub is set in the stack of the environment, outside this repository ([platform-release](../runbooks/platform-release.md), step 6), so whoever raises the limit reads that first.
 3. **Late rows.**
-   A write of an hour that is summed already is appended as its difference to `token_usage_late` or `subscription_usage_late` by a trigger, for every writer, also the previous hub code; the job moves these rows into the day rows.
+   A write of an hour that is summed already is appended as its difference to `token_usage_late` or `subscription_usage_late` by a trigger, for every writer; the job moves these rows into the day rows.
 4. **No row twice, none left out.**
    A writer holds the shared transaction lock of its slot's hour and reads the mark after it; the job sums an hour only under the exclusive lock, which it only tries.
    A step also leaves an hour, or the late rows, when a request holds one of their subscriptions: the job waits for nobody.
 5. **One statement reads everything**: the day rows, the five-minute rows of the hours that are not summed, the late rows, and the five-minute rows of the hour the span's end cuts.
-   So the answer equals the sum of the five-minute rows before, during and after the back-fill.
+   So the answer equals the sum of the five-minute rows of one moment.
+   Of the past that is not summed and of the hours after the summed ones it reads only the newest six each (`usagedays.RAW_HOURS`), whatever the volume and the span.
+   When others are left, their tokens are missing in every figure, and the answer says so: `prepared` is false ([SUB-HOURS-PREPARED](../../../contracts/changes/SUB-HOURS-PREPARED.md)), as the course of "net free" says it ([ADR-2721](2721-read-the-course-from-prepared-rows-only.md)).
+   The web names it above the bars, the command line adds a note, and the state ends by itself with the passes of the job.
 6. **Nothing received is deleted** ([E-66](../KONZEPT.md#e-66)): the five-minute rows stay, and a late row is a derived difference that goes once it is in the day rows.
    A subscription's day rows and late rows go with its record, as its five-minute rows do.
 7. No export carries the seven tables: a restored hub has no mark and sums the five-minute rows again at its first start.
@@ -58,18 +64,21 @@ It amends [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §6 a
 - **No end of the first pass**: a hub with far more rows than measured would not serve for an unknown time, and the deploy would take it for a failed one.
 - **Holding up a start only for the hours a request can name** (92 days back): a request may name any end of its span, so older hours count as well.
 - **Removing the day rows of a deleted subscription after the request**: without the foreign key a request would have to leave out the rows of deleted subscriptions in every line, and so would the job, the late rows and the withdrawal of a registration; the deletion would still take about as long as without this change.
-- **A shorter span, a timeout or an answer in parts**: the owner's order rules them out.
+- **A shorter span, a timeout, an error or a raised limit**: the owner's order rules them out.
+- **Reading all that is not summed**, as this decision first had it: it kept the figures whole after a first pass that was cut off, but such a request took up to 6,128.7 ms (Measured), and the bound holds for every single request.
 
 ## Consequences
 
 - Each five-minute row costs one more trigger call per write; a write of a summed hour also inserts one row.
 - The day tables hold up to twelve rows per day and line, whatever the number of sessions.
 - The first start of the release takes longer by the first pass (Measured).
-  Only a hub whose past takes more than 30 seconds serves requests before it is summed; until then a span that reaches into the part that is not summed reads its five-minute rows and can take over 100 ms (Measured, "A first pass that is cut off").
+  Only a hub whose past takes more than 30 seconds, or of which something stays held that long, serves requests before it is summed; until then an answer over a span that reaches into the older part lacks tokens and says so.
   Every step is kept, so each later pass and each later start has less to sum, and that state ends by itself.
 - While the job stands still, the hours that end stay in the five-minute rows and leave no late row; only a write of an hour summed before does, one row per write.
 - The migration takes `SHARE ROW EXCLUSIVE` on `token_usage`, `subscription_usage` and `credential`: it waits for their open writers and holds new ones until it commits, never a reader.
-- A hub rolled back to the code before keeps the triggers: its writes are appended as late rows, and the next start of this code sums on.
+- A rollback of the release restores the database of before its migration first ([platform-release](../runbooks/platform-release.md), step 6): triggers, marks and day rows are gone with it, the previous code never runs on them, and the next release sums the past again at its first start.
+- A slot before 1970 is summed into its own day and hour.
+  The first version of the sum rounded towards 1970, so it put such a slot into a wrong day or lost it; it was corrected before any release, so no stored day row holds that mistake.
 - The deletion of a subscription also removes its day rows, which makes it longer (Measured).
   It is over 100 ms without this change too, because the history of its five-minute rows is written row by row (E-66); moving the day rows alone out of the request would not bring it under 100 ms.
   A repair moves the whole deletion out of the request ([V-PR2880](../hub-call-inventory/V-PR2880.md)); it is not part of this decision.

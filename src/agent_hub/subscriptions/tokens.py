@@ -30,7 +30,8 @@ the hours, and the hours to `total`: the hub sums, the client sums nothing. A ba
 colour each: a split with more lines is drawn as its first `SERIES - 1` lines and `people_rest` / `categories_rest`,
 the hub's sum of all further lines (`count`, `total`, `tokens` per hour); null while a split has at most `SERIES`
 lines. The figures come from the stored day rows (`agent_hub.subscriptions.usagedays`, ADR-2880) and equal the sums of
-the five-minute rows at every moment. The use of a person's sessions in another
+the five-minute rows; `prepared` is false while the hub still sums hours of the span, so that tokens of older hours may
+be missing (SUB-HOURS-PREPARED). The use of a person's sessions in another
 organization never counts here (`org_id`), so a member's own subscription stays private outside the workspace.
 """
 
@@ -96,13 +97,14 @@ HOURS = (
     " FROM r JOIN hub.token_usage u ON u.slot >= r.lo AND u.slot < r.hi WHERE u.org_id = %(org)s GROUP BY 1, 2, 3"
     f" UNION ALL SELECT u.user_id, u.access, {usagedays.SLOT_AT}, ARRAY[sum(u.tokens)::bigint], NULL, NULL"
     f" FROM hub.token_usage_late u WHERE u.org_id = %(org)s AND {usagedays.LATE_IN} GROUP BY 1, 2, 3"
+    f" UNION ALL SELECT NULL, NULL, NULL, {usagedays.PREPARED}, NULL, NULL"
 )
 """The tokens of the organization's sessions over the span, in one statement and so at one moment
 (`agent_hub.subscriptions.usagedays`): one row per person and one per access kind with all of their days, and one per
 day with the 24 hours of all of them, by the primary keys; per hour, person and access kind the slots that are not
 summed, by the index `token_usage_org`, and the late rows, by `token_usage_late_org`. Each row: person, access kind, the
 place of its first hour in the span and the tokens of its hours - of a line's days their places, their figures as text
-and their sum (`usagedays.DAYS`)."""
+and their sum (`usagedays.DAYS`); one row without a place holds whether nothing is missing (`usagedays.PREPARED`)."""
 
 
 Key = tuple[datetime, UUID, UUID, str, str, str]
@@ -216,15 +218,19 @@ def rest(lines: Sequence[Written], hours: Sequence[int]) -> str:
 def answer(connection: Connection, org: UUID, query: Query) -> bytes:
     """`GET /v1/orgs/{org}/usage/hours` (module docstring) for the checked span `query`, as JSON. It is put together
     from the days' text (`usagedays.Line`), not from its numbers (ADR-2880 point 8)."""
-    span = usagedays.span_of(query.since, query.until, query.minute)
+    span = usagedays.span_of(query.since, query.until, query.minute, query.now)
     people: dict[UUID, usagedays.Line] = defaultdict(partial(usagedays.Line, span))
     kinds: dict[str, usagedays.Line] = defaultdict(partial(usagedays.Line, span))
     hours = span.line()  # every token has one person and one access kind, so the lines of either split add up to it
+    prepared = True
     connection.execute(usagedays.NO_JIT)
     for user, access, at, figures, text, total in connection.execute(HOURS, {"org": org, **span.params}).fetchall():
         if text is not None:
             line = kinds[access] if user is None else people[user]
             line.put(figures, text, total)
+            continue
+        if at is None:
+            prepared = figures == [1]
             continue
         span.put(hours, at, figures)
         if user is not None:
@@ -239,5 +245,5 @@ def answer(connection: Connection, org: UUID, query: Query) -> bytes:
         f'{{"since":"{format_time(query.since)}","until":"{format_time(query.until)}","minute":{query.minute},'
         f'"total":{sum(hours)},"hours":[{",".join(bars)}],"people":{_lines("user_id", persons)},'
         f'"categories":{_lines("category", categories)},"people_rest":{rest(persons, hours)},'
-        f'"categories_rest":{rest(categories, hours)}}}'
+        f'"categories_rest":{rest(categories, hours)},"prepared":{"true" if prepared else "false"}}}'
     ).encode()

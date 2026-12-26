@@ -114,6 +114,16 @@ export interface Hours {
   readonly hours: readonly Hour[];
   /** In the hub's order (the categories of the page, `OTHER` last), their tokens in the order of `hours`. */
   readonly lines: readonly HoursLine[];
+  /** False while the hub still sums hours of the span: tokens of older hours may be missing (SUB-HOURS-PREPARED); an
+   *  older hub sends none, and its hours miss nothing. */
+  readonly prepared: boolean;
+}
+
+/** The hub's `prepared` of an answer with token use per hour (`Hours.prepared`); a malformed one is `unavailable`. */
+export function preparedOf(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (typeof value !== 'boolean') throw new HubError('unavailable', 200);
+  return value;
 }
 
 const isCount = (value: unknown): value is number =>
@@ -149,6 +159,7 @@ export function parseHours(body: unknown): Hours {
   return {
     hours: order.map((index) => listed[index]!),
     lines: body.lines.map((line) => lineOfAnswer(line, order)),
+    prepared: preparedOf(body.prepared),
   };
 }
 
@@ -168,7 +179,7 @@ export async function loadHours(
  *  free" in its order – they come first, in that order, a line the hours do not hold with no use, so every line keeps
  *  the position, and with it the colour, it has in the course (ADR-896 section 6); the hub's other lines follow in its
  *  order (`OTHER` last). */
-export function hoursChart(found: Hours, course: readonly string[] = []): ChartData {
+export function hoursChart(found: Pick<Hours, 'hours' | 'lines'>, course: readonly string[] = []): ChartData {
   const x = found.hours.map((hour) => hour.start / 1000);
   const used = found.lines.some((line) => line.tokens.some((tokens) => tokens > 0));
   if (!used) return { x, series: [] };

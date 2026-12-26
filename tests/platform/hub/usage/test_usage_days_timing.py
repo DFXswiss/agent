@@ -3,9 +3,9 @@ the bar chart "Token use per hour" at a production-like volume, and so do every 
 that sums the hours and every write of a five-minute row (ADR-2880, ADR-1191).
 
 Volume: 90 days of use of 40 people, `SESSIONS` sessions at a time, so `DAYS` x 288 x `SESSIONS` five-minute rows of
-each source, on `RECORDS` subscriptions of the caller. The job sums them first, step by step, each step measured. Then
-each route is read for 1 h, 5 h, 24 h, 7, 30 and 90 days, with hours that begin at :00, :30 and :45, beside late rows,
-by one reader. Every request and every statement must hold the bound, no percentile (ADR-1191 section 2). Marked
+each source, on `RECORDS` subscriptions of the caller. Each route is read for 1 h, 5 h, 24 h, 7, 30 and 90 days, with
+hours that begin at :00, :30 and :45, by one reader: while no hour is summed, then, once the job summed them all step by
+step, each step measured, beside late rows. Every request and every statement must hold the bound, no percentile (ADR-1191 section 2). Marked
 `timing`: CI runs it without coverage tracing."""
 
 from __future__ import annotations
@@ -29,6 +29,8 @@ from tests.platform.hub.usage.test_subscription_usage import _record
 
 DAYS, SESSIONS, PEOPLE, RECORDS = 90, 10, 40, 40
 SPANS = tuple(timedelta(hours=hours_) for hours_ in (1, 5, 24, 7 * 24, 30 * 24, 90 * 24))
+UNSUMMED_READ = timedelta(hours=usagedays.RAW_HOURS - 1)
+"""The longest of `SPANS` a request reads whole while no hour is summed; the hours of the clock add up to one hour."""
 MINUTES = ("0", "30", "45")
 ROUNDS = 5
 BOUND_MS = 100.0
@@ -98,7 +100,7 @@ def _sum(meter: Meter) -> float:
     for source in usagedays.SOURCES:
         with transaction(meter.hub.pool) as connection:
             usagedays.enter(connection, source, meter.hub.clock())
-        left = True
+        left: bool | None = True
         while left:
             begun = time.perf_counter()
             with transaction(meter.hub.pool) as connection:
@@ -124,7 +126,8 @@ def _late(meter: Meter) -> float:
     return longest
 
 
-def _read(meter: Meter) -> None:
+def _read(meter: Meter, *, unsummed: bool = False) -> None:
+    """Every case once; `unsummed`: no hour is summed yet, so an answer over more than a few hours says it lacks some."""
     writer, now = meter.scene.writer, meter.hub.clock()
     for path in (f"/v1/orgs/{meter.desk.org}/usage/hours", "/v1/me/subscriptions/usage/hours"):
         for span in SPANS:
@@ -134,6 +137,7 @@ def _read(meter: Meter) -> None:
                 assert response.status_code == 200, response.text
                 answer: dict[str, Any] = response.json()
                 assert sum(item["tokens"] for item in answer["hours"]) > 0
+                assert answer["prepared"] is (not unsummed or span <= UNSUMMED_READ)
 
 
 @pytest.mark.timing
@@ -143,6 +147,14 @@ def test_the_bar_charts_stay_below_100_ms_for_every_span(
 ) -> None:
     _seed(meter, migrated_db)
     quiet(migrated_db, *TABLES)
+    # no hour summed: the most a request can meet when the hub serves before its first pass is through
+    _read(meter, unsummed=True)  # the warm-up, not measured
+    unsummed = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", unsummed)
+    for _ in range(ROUNDS):
+        _read(meter, unsummed=True)
+    print("\nno hour summed:")
+    _report(unsummed)
     step, late = _sum(meter), _late(meter)
     print(f"\nthe job's longest step {step:.1f} ms, the longest write of a summed slot {late:.1f} ms")
     quiet(migrated_db, *TABLES)

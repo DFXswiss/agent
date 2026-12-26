@@ -194,6 +194,13 @@ describe('the answer of the hub', () => {
     }
   });
 
+  it('says whether the hub summed every hour; an older hub, which sends nothing, did', () => {
+    expect(parseHours(answer).prepared).toBe(true);
+    expect(parseHours({ ...answer, prepared: true }).prepared).toBe(true);
+    expect(parseHours({ ...answer, prepared: false }).prepared).toBe(false);
+    expect(() => parseHours({ ...answer, prepared: 'yes' })).toThrow(HubError);
+  });
+
   it('keys a line by its category and provider, as the course keys its lines', () => {
     expect(hoursLineOf('workspace', 'claude')).toBe('workspace:claude');
     expect(hoursLineOf(OTHER, 'claude')).toBe('other:claude');

@@ -63,6 +63,10 @@ def test_the_hours_of_a_workspace_as_the_hub_sums_them(tool: Tool, hub: HubFake,
     found = tool.run("subscriptions", "workspace-hours", "--org", ORG, "--range", "7d", "--minute", "30")[1]
     assert state.workspace_queries[-1][1]["since"] == "2026-11-25T11:30:00.000Z"
     assert (found["minute"], found["total"], found["people_rest"], found["categories_rest"]) == (30, 1600, None, None)
+    assert "note" not in found
+    # while the hub still sums hours of the span the answer says so (SUB-HOURS-PREPARED)
+    state.workspace_hours = _fixture("not-prepared")
+    assert tool.run("subscriptions", "workspace-hours", "--org", ORG)[1]["note"] == subhours.UNPREPARED
     assert tool.run("subscriptions", "workspace-hours", "--org", ORG, "--range", "1y")[1]["reason"] == "range"
     assert tool.run("subscriptions", "workspace-hours", "--org", ORG, "--minute", "7")[1]["reason"] == "minute"
 
@@ -97,6 +101,7 @@ def _broken(path: tuple[str | int, ...], value: object) -> dict[str, Any]:
         _broken(("categories",), {}),
         _broken(("since",), "noon"),
         _broken(("total",), -1),
+        _broken(("prepared",), "yes"),
         _broken(("hours", 0, "tokens"), True),
         _broken(("people", 0), "noise"),
         _broken(("people", 0, "user_id"), ""),

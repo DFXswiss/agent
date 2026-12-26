@@ -87,6 +87,13 @@ def test_the_span_of_a_range_and_the_hours_of_the_hub(tool: Tool, hub: HubFake, 
     state.hours = {**SPAN, "hours": [{"start": "2026-12-01T12:00:00.000Z", "tokens": 3}]}
     found = tool.run("subscriptions", "hours", "--minute", "0")[1]
     assert (found["total"], found["lines"]) == (3, [])
+    # while the hub still sums hours of the span the answer says so (SUB-HOURS-PREPARED)
+    assert "note" not in found
+    state.hours = {**state.hours, "lines": [], "prepared": False}
+    found = tool.run("subscriptions", "hours", "--minute", "0")[1]
+    assert (found["total"], found["note"]) == (3, subhours.UNPREPARED)
+    state.hours = {**state.hours, "prepared": True}
+    assert "note" not in tool.run("subscriptions", "hours", "--minute", "0")[1]
     assert tool.run("subscriptions", "hours", "--range", "1y")[1]["reason"] == "range"
     assert tool.run("subscriptions", "hours", "--minute", "7")[1]["reason"] == "minute"
     assert tool.run("subscriptions", "hours", "--minute", "60")[1]["reason"] == "minute"
@@ -129,6 +136,7 @@ SPAN = {"since": "2026-12-01T12:00:00.000Z", "until": "2026-12-01T13:00:00.000Z"
         {**SPAN, "hours": [{"start": "2026-12-01T12:00:00.000Z", "tokens": True}]},
         {**SPAN, "hours": [{"start": "2026-12-01T12:00:00.000Z", "tokens": 1.5}]},
         {**SPAN, "hours": [{"start": "2026-12-01T12:00:00.000Z", "tokens": -1}]},
+        {**SPAN, "hours": [], "lines": [], "prepared": 0},
         {**SPAN, "hours": [], "lines": "noise"},
         {**SPAN, "hours": [], "lines": ["noise"]},
         {**SPAN, "hours": [], "lines": [{"category": "pool", "provider": "claude", "tokens": []}]},

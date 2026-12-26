@@ -29,7 +29,8 @@ The span: `since` (required) and `until` (default now), at most 92 days (`agent_
 exactly one hour, so the figures are exact; the last hour counts only the slots before `until`.
 
 The figures come from the stored day rows (`agent_hub.subscriptions.usagedays`, ADR-2880) and equal the sums of the
-five-minute rows at every moment.
+five-minute rows. `prepared` is false while the hub still sums hours of the span: until then tokens of older hours may
+be missing (SUB-HOURS-PREPARED).
 
 Numbers only: no person, no session, no subscription.
 """
@@ -102,22 +103,25 @@ HOURS = (
     + _single("r JOIN hub.subscription_usage u ON u.slot >= r.lo AND u.slot < r.hi", usagedays.TOKENS, "true")
     + " UNION ALL "
     + _single("hub.subscription_usage_late u", "u.tokens", usagedays.LATE_IN)
+    + f" UNION ALL SELECT NULL, NULL, {usagedays.PREPARED}"
 )
 """The tokens of the rows the module docstring counts over the span, in one statement and so at one moment
 (`agent_hub.subscriptions.usagedays`). The 24 hours of each day and line: the caller's records and the workspace's with
 their workspace organizations (`seen`: one pair of record and organization each) by the rows per record, the caller's
 use of the workspace's records beyond these and of every other record by the rows per person. Then the slots that are
 not summed and the late rows, by their record or person and slot. Each row: line, the place of its first hour in the
-span, the tokens of its hours."""
+span, the tokens of its hours; one row without a line holds whether nothing is missing (`usagedays.PREPARED`)."""
 
 
 @dataclass(frozen=True)
 class Query:
-    """The checked span of a request: the start of its first hour, its end and the minute its hours begin at."""
+    """The checked span of a request: the start of its first hour, its end, the minute its hours begin at and the time
+    of the request (`usagedays.Span.now`)."""
 
     since: datetime
     until: datetime
     minute: int
+    now: datetime | None = None
 
 
 def hour_of(at: datetime, minute: int) -> datetime:
@@ -143,7 +147,7 @@ def checked(since: str | None, until: str | None, minute: str | None, now: datet
     if minute is not None and minute not in MINUTES:
         raise HubError("request_invalid", detail={"pointers": ["/minute"]})
     shift = 0 if minute is None else int(minute)
-    return Query(hour_of(found.since, shift), found.until, shift)
+    return Query(hour_of(found.since, shift), found.until, shift, now)
 
 
 @dataclass(frozen=True)
@@ -181,7 +185,7 @@ def answer(connection: Connection, caller: UUID, query: Query, platform: Platfor
     operator's pool counts for the caller's workspace only with it)."""
     found = listed(connection, caller, platform)
     pairs = [(record, org) for record, orgs in found.shared.items() for org in orgs]
-    span = usagedays.span_of(query.since, query.until, query.minute)
+    span = usagedays.span_of(query.since, query.until, query.minute, query.now)
     params = {
         "caller": caller,
         "own": list(found.own),
@@ -193,8 +197,12 @@ def answer(connection: Connection, caller: UUID, query: Query, platform: Platfor
         **span.params,
     }
     used: dict[str, list[int]] = defaultdict(span.line)
+    prepared = True
     connection.execute(usagedays.NO_JIT)
     for line, at, figures in connection.execute(HOURS, params).fetchall():
+        if line is None:
+            prepared = figures == [1]
+            continue
         span.put(used[line], at, figures)
     categories = found.categories() + ([OTHER] if any(used[OTHER]) else [])
     return {
@@ -206,4 +214,5 @@ def answer(connection: Connection, caller: UUID, query: Query, platform: Platfor
             for start, *values in zip(starts(query, span.count), *used.values(), strict=True)
         ],
         "lines": [{"category": category, "provider": PROVIDER, "tokens": used[category]} for category in categories],
+        "prepared": prepared,
     }
