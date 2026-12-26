@@ -3183,8 +3183,8 @@ covers that.
   - Risk: medium
   - Verdict: stays
   - Kind: policy-check, admit, local-state
-  - Where: `src/agent_runner/inbox/pull.py` `Inbox._check` (266), `Inbox._refresh_log` (236), `Inbox._verify` (318), `Inbox.remember` (230), `Inbox._page` (175), `Inbox._note`
-  - Decides: Whether an event of the hub is accepted, rejected (audited, cursor advances), held (key not here yet), skipped (`key_missing`: an epoch before the device's assignment) or whether the whole organization is stopped on this device (`log_fork`), and whether the wraps are asked for again for a missing key (local state `Inbox.missing`, `generation`, `asked`).
+  - Where: `src/agent_runner/inbox/pull.py` `Inbox._check` (266), `Inbox._refresh_log` (236), `Inbox._verify` (318), `Inbox.remember` (230), `Inbox._handled`, `Inbox._commit`, `Inbox._page` (175), `Inbox._note`
+  - Decides: Whether an event of the hub is accepted, rejected (audited; a pull's cursor advances), passed (seen before), held (key not here yet), skipped (`key_missing`: an epoch before the device's assignment) or whether the whole organization is stopped on this device (`log_fork`), and whether the wraps are asked again for a missing key (local state `Inbox.missing`, `generation`, `_Refresh`).
   - Package: -
 - ID: MI-20
   - Risk: medium

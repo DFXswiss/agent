@@ -198,6 +198,7 @@ def test_the_light_workflows_run_on_staging_and_on_develop() -> None:
 @pytest.mark.parametrize(
     "name",
     [
+        "due-tests.yml",
         "heavy-results.yml",
         "platform-guest-linux.yml",
         "platform-heavy-results-check.yml",
