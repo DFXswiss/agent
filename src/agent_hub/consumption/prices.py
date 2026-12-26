@@ -198,8 +198,9 @@ def entries(connection: Connection) -> list[dict[str, Any]]:
 
 TOTAL_MAX = 10_000
 """The most entries `page` counts exactly; a total of `TOTAL_MAX` + 1 says "more than `TOTAL_MAX`"."""
+_LISTED = ", ".join(f"r.{name.strip()}" for name in _COLUMNS.split(","))
 _PAGE = (
-    "SELECT t.total, r.* FROM (SELECT count(*) AS total FROM (SELECT 1 FROM hub.market_price"
+    f"SELECT t.total, {_LISTED} FROM (SELECT count(*) AS total FROM (SELECT 1 FROM hub.market_price"
     " ORDER BY resource, valid_from LIMIT %(bound)s) AS c)"
     f" AS t LEFT JOIN LATERAL (SELECT {_COLUMNS} FROM hub.market_price WHERE %(at)s::timestamptz IS NULL"
     " OR valid_from < %(at)s::timestamptz OR (valid_from = %(at)s::timestamptz AND resource > %(resource)s::text)"

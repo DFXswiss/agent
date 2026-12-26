@@ -27,6 +27,8 @@ from agent_hub.orgs import rights
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
+CURSOR_MAX = 256
+"""The most characters of a cursor (`q_before` of contracts/common.json)."""
 
 
 def _read(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:
@@ -54,12 +56,15 @@ def market_prices(connection: Any, now: Any) -> dict[str, Any]:
 
 def _window(before: str | None, limit: str | None) -> paging.Window | None:
     """The page a request with a parameter asks for, None without one. A `limit` longer than the largest one is
-    refused before its conversion, which does not convert a text of thousands of digits; the cursor names a resource of
-    the price list."""
+    refused before its conversion, which does not convert a text of thousands of digits, and so is a cursor longer than
+    the contract allows before it is decoded: a deeply nested text would end the decoder with a RecursionError. The
+    cursor names a resource of the price list."""
     if before is None and limit is None:
         return None
     if limit is not None and len(limit) > len(str(paging.LIST_MAX)):
         raise HubError("request_invalid")
+    if before is not None and len(before) > CURSOR_MAX:
+        raise HubError("request_invalid", detail={"pointers": ["/before"]})
     return paging.window(before, limit, paging.LIST_MAX, _resource)
 
 

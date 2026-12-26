@@ -12,7 +12,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.consumption import prices
+from agent_hub.consumption import prices, routes
 from agent_hub.crypto.encoding import b64u_encode, canonical
 from agent_hub.events import paging
 from tests.platform.hub import statement_budget
@@ -84,9 +84,12 @@ def test_the_total_stops_at_the_bound(priced: Bill, monkeypatch: pytest.MonkeyPa
         ({"before": "x"}, "/before"),
         ({"before": b64u_encode(b'{"at":' + b"9" * 400 + b',"id":"vcpu"}')}, "/before"),
         ({"before": b64u_encode(canonical({"at": 1, "id": "other"}))}, "/before"),
+        ({"before": "A" * (routes.CURSOR_MAX + 1)}, "/before"),
+        ({"before": b64u_encode(b"[" * 12_000)}, "/before"),
     ],
 )
 def test_other_values_are_refused(bill: Bill, params: dict[str, str], pointer: str | None) -> None:
+    """The last one is nested too deep to read: its length refuses it before it is decoded."""
     response = bill.scene.admin.browser.get(
         f"/v1/orgs/{bill.org}/market-prices", params=params, extensions={"contract": False}
     )

@@ -21,7 +21,7 @@ A request without one of the new parameters gets exactly the answer of before.
   The workgroups and people are ordered by their amount, as the cost monitoring orders the tasks of a person.
   A row may move between two pages: one whose amount rises above the cursor is missing until the list is read again, and one whose amount falls below it, because the oldest day left the 30 days, comes a second time.
   The pages of the token prices stay in the price list of the first page, because a stored price list never changes.
-  A cursor of a price list that has not begun yet answers `400 request_invalid` like one of an unknown price list.
+  A cursor of a price list that was never in force answers `400 request_invalid` like one of an unknown price list: one that has not begun yet, and one that a higher version with the same `valid_from` replaced.
 - `GET /v1/orgs/{org}/market-prices` with `before` or `limit` answers one page in the order of before, with the total.
   `in_force` stays that of the whole list.
 - A total is counted in the statement of its rows, under the same condition, up to 10001: 10001 means more than 10000.

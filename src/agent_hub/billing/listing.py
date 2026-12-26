@@ -10,8 +10,8 @@ contracts/changes/LISTS-BILLING.md), and the rows the billing answers share.
 - **With `part`** (`page`): one page of that list alone (`limit`, default `paging.LIST_DEFAULT`) with its `total` and
   `next_before`, in the order of the preview. The cursor names the last row by what orders the list: the number of the
   credit entry, the day, the amount and the ID, or the version and place in the price list. A price list never changes,
-  so its pages stay in the version the first page showed; a cursor of a version that has not begun is refused like one
-  of an unknown version.
+  so its pages stay in the version the first page showed; a cursor of a version that was never in force - it has not
+  begun, or a higher version with the same `valid_from` replaced it - is refused like one of an unknown version.
 
 The total and the rows of a list come from one statement and are counted under the same condition. The credit entries
 are counted up to `TOTAL_MAX` + 1, which says "more than `TOTAL_MAX`"; the other lists are grouped rows the statement
@@ -56,11 +56,12 @@ SUMS = ", ".join(_EACH.values())
 CREDIT_COLUMNS = (
     "e.at, e.kind, e.amount_micro_usd, e.balance_micro_usd, e.reason, e.actor,"
     " (SELECT array_agg(DISTINCT r.invite_id ORDER BY r.invite_id) FROM hub.referral_earning r"
-    " WHERE r.org_id = e.org_id AND r.booked_entry_n = e.n)"
+    " WHERE r.org_id = e.org_id AND r.booked_entry_n = e.n) AS invites"
 )
 """The columns of `credit_entry` of a row `e` of `hub.credit_entry`."""
 _CREDITS = (
-    "SELECT t.total, r.* FROM (SELECT count(*) AS total FROM (SELECT 1 FROM hub.credit_entry WHERE org_id = %(org)s"
+    "SELECT t.total, r.n, r.at, r.kind, r.amount_micro_usd, r.balance_micro_usd, r.reason, r.actor, r.invites"
+    " FROM (SELECT count(*) AS total FROM (SELECT 1 FROM hub.credit_entry WHERE org_id = %(org)s"
     " ORDER BY n DESC LIMIT %(bound)s) AS c) AS t"
     f" LEFT JOIN LATERAL (SELECT e.n, {CREDIT_COLUMNS} FROM hub.credit_entry e WHERE e.org_id = %(org)s"
     " AND (%(n)s::bigint IS NULL OR e.n < %(n)s::bigint) ORDER BY e.n DESC LIMIT %(limit)s) AS r ON true"
@@ -68,7 +69,8 @@ _CREDITS = (
 _GROUPED = (
     "WITH g AS (SELECT {key} AS id, {sums} FROM hub.{table} WHERE org_id = %(org)s AND day >= %(first)s{where}"
     " GROUP BY {key}), s AS (SELECT id, tokens_usd + runtime_usd AS spent, tokens_usd, runtime_usd, tokens, runtime_ms"
-    " FROM g) SELECT t.total, r.* FROM (SELECT least(count(*), %(bound)s) AS total FROM s) AS t"
+    " FROM g) SELECT t.total, r.id, r.spent, r.tokens_usd, r.runtime_usd, r.tokens, r.runtime_ms"
+    " FROM (SELECT least(count(*), %(bound)s) AS total FROM s) AS t"
     " LEFT JOIN LATERAL (SELECT * FROM s WHERE %(spent)s::numeric IS NULL OR spent < %(spent)s::numeric"
     " OR (spent = %(spent)s::numeric AND id > %(id)s::uuid) ORDER BY spent DESC, id LIMIT %(limit)s) AS r ON true"
 )

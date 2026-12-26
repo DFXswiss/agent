@@ -164,24 +164,64 @@ def test_the_pages_of_the_prices_stay_in_their_price_list(spent: Bill) -> None:
     assert _get(spent, part="token_prices")["total"] == 1
 
 
-def test_a_price_list_that_has_not_begun_is_as_unknown(spent: Bill) -> None:
-    """A cursor written by hand names a version scheduled for later: it answers as an unknown one until the version
-    begins. The version before it stays readable."""
-    models = price_list()["tokens"]["models"]
-    later = price_list(tokens={**price_list()["tokens"], "models": dict(list(models.items())[:1])})
-    spent.add_prices(later, spent.hub.clock() + timedelta(seconds=60), version=2)
+def _first_models(count: int) -> dict[str, Any]:
+    """The test's price list with its first `count` models alone, so that the total names the list."""
+    tokens = price_list()["tokens"]
+    return price_list(tokens={**tokens, "models": dict(list(tokens["models"].items())[:count])})
 
-    def refusal(before: str) -> tuple[int, Any]:
-        params = {"part": "token_prices", "before": before}
-        response = spent.scene.reader.browser.get(f"/v1/orgs/{spent.org}/billing", params=params)
-        return response.status_code, response.json()
 
+def _of_version(bill: Bill, version: int) -> int | None:
+    """The total of the token prices behind a cursor written by hand for the version; None when it is refused, which
+    is the answer to an unknown version."""
+    params = {"part": "token_prices", "before": f"{version}_0"}
+    response = bill.scene.reader.browser.get(f"/v1/orgs/{bill.org}/billing", params=params)
+    if response.status_code == 200:
+        return int(response.json()["total"])
     unknown = (400, {"error": "request_invalid", "detail": {"pointers": ["/before"]}})
-    assert [refusal(before) for before in ("9_0", "2_0", "2_1")] == [unknown] * 3
-    assert _get(spent, part="token_prices", before="1_0")["total"] == len(models)
+    assert (response.status_code, response.json()) == unknown
+    return None
+
+
+def test_a_price_list_that_has_not_begun_is_as_unknown(spent: Bill) -> None:
+    """A version scheduled for later answers as an unknown one until it begins. The version in force before it stays
+    readable."""
+    models = len(price_list()["tokens"]["models"])
+    spent.add_prices(_first_models(1), spent.hub.clock() + timedelta(seconds=60), version=2)
+    assert [_of_version(spent, version) for version in (1, 2, 9)] == [models, None, None]
     spent.hub.clock.advance(60)
-    assert _get(spent, part="token_prices", before="2_0")["total"] == 1
-    assert _get(spent, part="token_prices", before="1_0")["total"] == len(models)
+    assert [_of_version(spent, version) for version in (1, 2, 9)] == [models, 1, None]
+
+
+def test_a_price_list_replaced_before_it_began_stays_as_unknown(spent: Bill) -> None:
+    """Version 2 is corrected by version 3 with the same `valid_from`: 3 is in force from then on and 2 never was, also
+    after a later version follows."""
+    models = len(price_list()["tokens"]["models"])
+    begins = spent.hub.clock() + timedelta(seconds=60)
+    spent.add_prices(_first_models(1), begins, version=2)
+    spent.add_prices(_first_models(2), begins, version=3)
+    spent.add_prices(_first_models(3), begins + timedelta(seconds=60), version=4)
+    assert [_of_version(spent, version) for version in (1, 2, 3, 4)] == [models, None, None, None]
+    spent.hub.clock.advance(60)
+    assert _get(spent, part="token_prices")["total"] == 2
+    assert [_of_version(spent, version) for version in (1, 2, 3, 4)] == [models, None, 2, None]
+    spent.hub.clock.advance(60)
+    assert _get(spent, part="token_prices")["total"] == 3
+    assert [_of_version(spent, version) for version in (1, 2, 3, 4)] == [models, None, 2, 3]
+
+
+def test_a_price_list_overtaken_by_an_earlier_one_is_readable_once_it_is_in_force(spent: Bill) -> None:
+    """Version 3 begins before version 2: each is readable from the moment the hub charges by it, not before."""
+    models = len(price_list()["tokens"]["models"])
+    now = spent.hub.clock()
+    spent.add_prices(_first_models(1), now + timedelta(seconds=120), version=2)
+    spent.add_prices(_first_models(2), now + timedelta(seconds=60), version=3)
+    assert [_of_version(spent, version) for version in (1, 2, 3)] == [models, None, None]
+    spent.hub.clock.advance(60)
+    assert _get(spent, part="token_prices")["total"] == 2
+    assert [_of_version(spent, version) for version in (1, 2, 3)] == [models, None, 2]
+    spent.hub.clock.advance(60)
+    assert _get(spent, part="token_prices")["total"] == 1
+    assert [_of_version(spent, version) for version in (1, 2, 3)] == [models, 1, 2]
 
 
 def test_the_totals_stop_at_the_bound(spent: Bill, monkeypatch: pytest.MonkeyPatch) -> None:
