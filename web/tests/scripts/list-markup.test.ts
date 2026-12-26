@@ -1,10 +1,11 @@
 // U-WEB-list-markup (ADR-086 section 1): every list of the web client goes through the shared `WindowedList` or the
 // searchable `Picker` (`src/ui/lists`). This source test finds markup made by `.map(` – any keyed JSX element produced
 // in a map callback (`<option key>`, `<label key>`, `<div key>`, `<Row key>` …), `<li>`/`<tr>` produced in one, or a
-// map inside `<ul>`/`<ol>`/`<tbody>` – anywhere else under `src/ui`. The options of a field that come from data go
-// through `PickerSelect` of the same place: a native `<select>` elsewhere is a closed set of at most ten. Fixed small
-// lists are allowed by name with their number of places and the reason they stay small; a new unbounded list or
-// dialog choice fails here.
+// map inside `<ul>`/`<ol>`/`<tbody>` – anywhere else under `src/ui`. Fixed small lists are allowed by name with their
+// number of places and the reason they stay small; a new unbounded list or dialog choice fails here. The options of a
+// field that come from data go through `PickerSelect` of the same place: a native `<select>` elsewhere is a closed set
+// of at most ten. Every one of them is found, also with its options written out, and named with its bound
+// (`NATIVE_SELECTS`).
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -115,8 +116,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/invite/org/OrgInvite.tsx': { count: 1, reason: 'workgroups granted by one invitation' },
   'src/ui/screens/wg-settings/ProfilesSection.tsx': {
-    count: 2,
-    reason: 'the three read reaches and the operation types of the platform (closed list) of the profile form',
+    count: 1,
+    reason: 'the three read reaches of the profile form (closed list); its operation types are a CheckPicker',
   },
   'src/ui/settings/sections/credentials/CredentialList.tsx': {
     count: 1,
@@ -793,6 +794,72 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
 };
 
+/** Every native `<select>` outside `src/ui/lists`: a closed list of at most ten options, those for "all" and "none"
+ *  included. */
+const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
+  'src/ui/analysis/AnalysisButton.tsx': { count: 1, reason: 'the four periods of the process analysis' },
+  'src/ui/browser/BrowserTab.tsx': { count: 1, reason: 'the three bandwidths' },
+  'src/ui/composer/HandlingChoice.tsx': { count: 1, reason: 'the three ways a task is handled' },
+  'src/ui/pulls/AutoMerge.tsx': { count: 1, reason: 'the three settings of auto-merge' },
+  'src/ui/screens/audit/AuditView.tsx': { count: 1, reason: 'the four periods, "all" included' },
+  'src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx': { count: 1, reason: 'the six tiers and "none"' },
+  'src/ui/screens/devices/parts.tsx': { count: 1, reason: 'the seven expiries at most (EXPIRY_HOURS)' },
+  'src/ui/screens/members/AccessPicker.tsx': { count: 1, reason: 'the access to one workgroup: none, read, write' },
+  'src/ui/screens/members/AdmitSection.tsx': { count: 1, reason: 'the two roles' },
+  'src/ui/screens/members/InviteSection.tsx': {
+    count: 2,
+    reason: 'the two roles and the seven expiries at most (EXPIRY_HOURS)',
+  },
+  'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'the access of a grant: read, write' },
+  'src/ui/screens/milestones/MilestonesScreen.tsx': { count: 1, reason: 'the two orders' },
+  'src/ui/screens/offers/Offers.tsx': { count: 1, reason: 'the seven sizes of the memory' },
+  'src/ui/screens/open-pulls/EveryOpenPull.tsx': { count: 1, reason: 'the four orders (SORTS)' },
+  'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
+    count: 3,
+    reason: 'the filters of the devices, "all" included: the state (four), the kind (three) and the attention (two)',
+  },
+  'src/ui/screens/pulls/PullsScreen.tsx': {
+    count: 2,
+    reason: 'the five states with "all" and the three orders',
+  },
+  'src/ui/screens/task/TaskFields.tsx': { count: 1, reason: 'the three statuses of a task' },
+  'src/ui/screens/task/TaskLinks.tsx': { count: 1, reason: 'the five kinds of a link' },
+  'src/ui/screens/tasks/FieldsDialog.tsx': {
+    count: 2,
+    reason: 'the six types of a custom field, of a field not saved yet and of a new one',
+  },
+  'src/ui/screens/tasks/HandlingFilter.tsx': { count: 1, reason: 'the three ways a task is handled with "any"' },
+  'src/ui/screens/tasks/LabelsDialog.tsx': { count: 1, reason: 'the eight colours of a label and "none"' },
+  'src/ui/screens/tasks/OverviewScreen.tsx': {
+    count: 2,
+    reason: 'the nine situations with "all" and the nine orders',
+  },
+  'src/ui/screens/tasks/TableView.tsx': { count: 1, reason: 'the filter of a yes / no field: any, yes, no, empty' },
+  'src/ui/screens/tasks/TaskTable.tsx': { count: 1, reason: 'the six states of a task with "all"' },
+  'src/ui/screens/tasks/TasksFilterCard.tsx': { count: 1, reason: 'the five states of the work with "all"' },
+  'src/ui/screens/tasks/TicketForm.tsx': { count: 1, reason: 'the four urgencies' },
+  'src/ui/screens/topic-settings/BoardsSection.tsx': {
+    count: 1,
+    reason: 'one select for the closed lists of a board: two modes, four swimlanes, three units',
+  },
+  'src/ui/screens/wg-settings/ProfilesSection.tsx': { count: 2, reason: 'the three read reaches and the two scopes' },
+  'src/ui/screens/work-config/IssueTypesScreen.tsx': {
+    count: 2,
+    reason: 'the three levels of a task type, and its eight colours with "none"',
+  },
+  'src/ui/screens/workgroups/WorkgroupsScreen.tsx': {
+    count: 1,
+    reason: 'the access of one member: none, read, write',
+  },
+  'src/ui/settings/sections/language/index.tsx': { count: 1, reason: 'the two languages' },
+  'src/ui/settings/sections/vault/VaultForm.tsx': { count: 1, reason: 'the seven kinds of an item (KINDS)' },
+  'src/ui/settings/sections/vault/VaultReveal.tsx': {
+    count: 1,
+    reason: 'the fields of one item (at most seven, by its kind)',
+  },
+  'src/ui/vm/VmCpusSelect.tsx': { count: 1, reason: 'the five sizes of a VM (VM_CPUS)' },
+};
+
 const SKIP = 'src/ui/lists/';
 
 function sources(dir: string): string[] {
@@ -829,6 +896,22 @@ function listMarkup(text: string): number[] {
   return [...lines].sort((a, b) => a - b);
 }
 
+/** Lines of the native selects in `text`, whatever makes their options. */
+const nativeSelects = (text: string): number[] =>
+  [...text.matchAll(/<select[\s>]/g)].map((open) => lineOf(text, open.index));
+
+/** The places `find` names in each file outside the shared lists, counted by file. */
+const foundPlaces = (find: (text: string) => number[]): Record<string, number> =>
+  Object.fromEntries(
+    sources('src/ui')
+      .filter((path) => !path.startsWith(SKIP))
+      .map((path) => [path, find(readFileSync(join(WEB_DIR, path), 'utf8')).length] as const)
+      .filter(([, count]) => count > 0),
+  );
+
+const countsOf = (allowed: Readonly<Record<string, Allowed>>): Record<string, number> =>
+  Object.fromEntries(Object.entries(allowed).map(([path, entry]) => [path, entry.count]));
+
 describe('list markup', () => {
   it('finds lists made by map', () => {
     expect(listMarkup('<ul>\n{rows.map((row) => (\n  <li key={row}>{row}</li>\n))}\n</ul>')).toEqual([2]);
@@ -853,14 +936,17 @@ describe('list markup', () => {
   });
 
   it('allows list markup only in the shared component and the named small lists', () => {
-    const found = Object.fromEntries(
-      sources('src/ui')
-        .filter((path) => !path.startsWith(SKIP))
-        .map((path) => [path, listMarkup(readFileSync(join(WEB_DIR, path), 'utf8')).length] as const)
-        .filter(([, count]) => count > 0),
-    );
-    const allowed = Object.fromEntries(Object.entries(ALLOWED).map(([path, entry]) => [path, entry.count]));
-    expect(found).toEqual(allowed);
+    expect(foundPlaces(listMarkup)).toEqual(countsOf(ALLOWED));
+  });
+
+  it('finds every native select, also with its options written out or made by a component', () => {
+    expect(nativeSelects('<p />\n<select>\n  <option value="a">A</option>\n</select>')).toEqual([2]);
+    expect(nativeSelects('<select\n  value={x}\n>\n  <Options />\n</select>\n<select id="b" />')).toEqual([1, 6]);
+    expect(nativeSelects('<PickerSelect options={options} />\n<Select />\n<selection>')).toEqual([]);
+  });
+
+  it('allows a native select only for the named closed lists of at most ten options', () => {
+    expect(foundPlaces(nativeSelects)).toEqual(countsOf(NATIVE_SELECTS));
   });
 
   it('scans the shared component as the place of every other list', () => {

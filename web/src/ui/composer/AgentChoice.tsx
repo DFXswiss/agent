@@ -25,7 +25,7 @@ import {
 } from '../../core/tasks/combination';
 import { requestErrorCode } from '../../core/requests/client';
 import { useI18n } from '../i18n';
-import { PickerSelect } from '../lists/PickerSelect';
+import { type PickerOption, PickerSelect } from '../lists/PickerSelect';
 import { useAppEnv } from '../shell/context';
 import '../../core/i18n/lazy/combination';
 
@@ -126,7 +126,7 @@ export function AgentChoice({
   const heldText = useHeldText();
   const fallback: Combination | null = setup.default;
   const held = [...new Set(setup.combinations.filter((row) => !offered(row)).map((row) => row.held!))];
-  const options = [
+  const options: readonly PickerOption[] = [
     ...(current
       ? [
           {

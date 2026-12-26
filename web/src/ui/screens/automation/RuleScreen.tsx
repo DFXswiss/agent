@@ -16,7 +16,7 @@
 // and the actions - the name too - wait for the rule's read (`held`); an
 // open dialog closes when the rule is held or no longer editable. An archive the hub confirmed holds also when that
 // read fails: the rule is shown archived and offers no action.
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { requestErrorCode } from '../../../core/requests/client';
