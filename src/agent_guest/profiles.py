@@ -72,10 +72,10 @@ ORCHESTRATOR_WITHHELD = ("AskUserQuestion", "Edit", "NotebookEdit", "Write")
 its own chat, never as the operation ``human.question`` (ADR-320 section 3). ``Read``, ``Glob`` and ``Grep`` stay: it
 reads a repository it checked out into its own workspace (ADR-912), within the workspace like every session."""
 ORCHESTRATOR_READS = frozenset(
-    {"get_context", "get_notifications", "get_reference", "get_task", "get_task_messages", "list_tasks"}
+    {"get_context", "get_notifications", "get_reference", "get_task", "get_task_messages", "list_tasks", "read_skill"}
 )
-"""The platform tools the orchestrator keeps for its own work: reading its rules on demand (ADR-2944) and the state and
-messages of tasks."""
+"""The platform tools the orchestrator keeps for its own work: reading its rules on demand (ADR-2944), the state and
+messages of tasks and the organization's skills, which every session follows."""
 ORCHESTRATOR_LOOKUPS = frozenset({"get_operation", "list_operations", "request_operation"})
 """The platform tools of its read-only lookups (ADR-912): requesting one of the types the hub's profile allows it and
 reading their results; every other type is refused by hub, runner and guest."""

@@ -86,6 +86,7 @@ PLATFORM_TOOLS = frozenset(
         "get_whiteboard",
         "get_notifications",
         "get_reference",
+        "read_skill",
         "request_operation",
         "get_operation",
         "list_operations",

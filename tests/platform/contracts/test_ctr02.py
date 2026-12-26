@@ -322,6 +322,8 @@ SPEC_TOOLS = {
     "get_notifications": ("", "notifications=ping_id,kind,level,ref,at"),
     # ADR-2944: a text of the rules, or the names that exist (its objects are in SPEC_NESTED)
     "get_reference": ("operation topic", "found name text allowed parameters entries"),
+    # ADR-433 section 4 (contracts/changes/ADR-433-on-demand.md): the list, or a page of a file
+    "read_skill": ("skill path offset", "skills next_offset skill path text files"),
     # HOT-52: a pending answer names its GitHub wait (`waiting`)
     # contracts/changes/PARAMS-JSON.md: params also as the text of one JSON object
     "request_operation": (

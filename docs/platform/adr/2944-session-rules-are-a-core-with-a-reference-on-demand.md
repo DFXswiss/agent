@@ -72,11 +72,11 @@ The sizes of this step, the most of any combination of the switches, in lines / 
 
 | Role | Before | After |
 | --- | --- | --- |
-| `main` | 1900 / 156129 | 1265 / 97578 |
-| `subagent` | 1900 / 156174 | 1265 / 97623 |
-| `analysis` | 1904 / 156342 | 1298 / 99246 |
-| `hosted` | 1904 / 157520 | 1368 / 107581 |
-| `orchestrator` | 1904 / 156732 | 1305 / 100890 |
+| `main` | 1905 / 156692 | 1270 / 98107 |
+| `subagent` | 1905 / 156737 | 1270 / 98152 |
+| `analysis` | 1909 / 156905 | 1303 / 99775 |
+| `hosted` | 1909 / 158083 | 1373 / 108110 |
+| `orchestrator` | 1909 / 157295 | 1310 / 101419 |
 
 ## Consequences
 

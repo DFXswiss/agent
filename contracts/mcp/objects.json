@@ -147,6 +147,29 @@
       },
       "additionalProperties": false
     },
+    "input_read_skill": {
+      "type": "object",
+      "description": "without skill the names and descriptions of the organization's skills of this session, with it a page of a file of that skill (ADR-433 section 4)",
+      "properties": {
+        "skill": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "the name of a skill; absent: list the skills"
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "a file of the skill, as its SKILL.md answer names it (absent: SKILL.md); only with skill"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 262144,
+          "description": "the next_offset of the answer before (absent: 0)"
+        }
+      },
+      "additionalProperties": false
+    },
     "input_request_operation": {
       "type": "object",
       "properties": {
@@ -1310,6 +1333,101 @@
         }
       ]
     },
+    "output_read_skill": {
+      "oneOf": [
+        {
+          "type": "object",
+          "description": "the skills of the session, without the first offset ones; next_offset counts skills",
+          "properties": {
+            "skills": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "$ref": "../skills/manifest.json#/$defs/skill_name"
+                  },
+                  "description": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                },
+                "required": [
+                  "name",
+                  "description"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 0,
+              "maxItems": 64
+            },
+            "next_offset": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 262144
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "skills",
+            "next_offset"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "a page of a file: at most 20000 characters from offset on, less when they take more than 36000 bytes; next_offset counts characters",
+          "properties": {
+            "skill": {
+              "$ref": "../skills/manifest.json#/$defs/skill_name"
+            },
+            "path": {
+              "$ref": "../skills/manifest.json#/$defs/skill_file_path"
+            },
+            "text": {
+              "type": "string",
+              "maxLength": 20000
+            },
+            "next_offset": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 262144
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "files": {
+              "type": "array",
+              "description": "every file of the skill; only with the first page of its SKILL.md",
+              "items": {
+                "$ref": "../skills/manifest.json#/$defs/skill_file_path"
+              },
+              "minItems": 1,
+              "maxItems": 64,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "skill",
+            "path",
+            "text",
+            "next_offset"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "output_list_operations": {
       "type": "object",
       "properties": {
@@ -1893,6 +2011,9 @@
           "$ref": "#/$defs/output_get_reference"
         },
         {
+          "$ref": "#/$defs/output_read_skill"
+        },
+        {
           "$ref": "#/$defs/output_request_operation"
         },
         {
@@ -1981,7 +2102,7 @@
     },
     "session_notice": {
       "type": "string",
-      "description": "platform session notice of a resumed or restored session (ADR-072 section 7, 05-runner.md section 5.5): what changed and the current session facts, attached once to the first decorated hook answer after the resume; a changed block of the organization's skills (ADR-433 section 4) follows as further notices, one piece of at most 3000 characters on each following decorated hook answer, so it fits Claude Code's 10 000 characters of a hook's context next to the other texts of that answer; a ping notice may follow after a blank line",
+      "description": "platform session notice of a resumed or restored session (ADR-072 section 7, 05-runner.md section 5.5): what changed and the current session facts, attached once to the first decorated hook answer after the resume; it also tells which of the organization's skills changed (ADR-433 section 4) in at most 3000 characters, less when the facts leave less room, so it fits Claude Code's 10 000 characters of a hook's context next to the other texts of that answer; a ping notice may follow after a blank line",
       "minLength": 1,
       "maxLength": 131072,
       "pattern": "^agent\\.dfx\\.swiss session notice: (.|\\n)+$"

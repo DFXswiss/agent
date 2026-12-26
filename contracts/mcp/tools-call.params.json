@@ -198,6 +198,27 @@
       "properties": {
         "name": {
           "type": "string",
+          "const": "read_skill"
+        },
+        "arguments": {
+          "$ref": "objects.json#/$defs/input_read_skill"
+        },
+        "_meta": {
+          "type": "object",
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "name",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
           "const": "request_operation"
         },
         "arguments": {

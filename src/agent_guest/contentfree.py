@@ -152,6 +152,7 @@ PLATFORM_FACTS: Mapping[str, tuple[str, ...]] = {
     "get_context": (),
     "get_notifications": (),
     "get_reference": ("operation", "topic"),
+    "read_skill": ("offset",),
     "get_task": ("task_id",),
     "get_task_messages": ("task_id", "after", "limit"),
     "get_whiteboard": ("level", "task_id", "workgroup_id"),

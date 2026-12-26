@@ -360,6 +360,7 @@
       "mcp__platform__get_whiteboard",
       "mcp__platform__get_notifications",
       "mcp__platform__get_reference",
+      "mcp__platform__read_skill",
       "mcp__platform__request_operation",
       "mcp__platform__get_operation",
       "mcp__platform__list_operations",

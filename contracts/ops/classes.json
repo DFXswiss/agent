@@ -131,7 +131,8 @@
     "list_audit": "read",
     "list_workgroup_operations": "read",
     "get_metrics": "read",
-    "dfx_debug": "dfx.debug"
+    "dfx_debug": "dfx.debug",
+    "read_skill": "read"
   },
   "head_changing": [
     "github.commit",

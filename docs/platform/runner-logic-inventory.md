@@ -80,10 +80,10 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 |---|---|---|---|---|
 | high | 139 | 16 | 4 | 159 |
 | medium | 193 | 29 | 14 | 236 |
-| low | 92 | 24 | 89 | 205 |
-| total | 424 | 69 | 107 | 600 |
+| low | 92 | 24 | 91 | 207 |
+| total | 424 | 69 | 109 | 602 |
 
-600 items in 997 modules; 496 modules decide nothing (their line in the module table names why).
+602 items in 1016 modules; 513 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -103,6 +103,7 @@ It adds no item: while the hub's local CI records decide, `local_ci_gate` writes
 They were counted again on 2026-12-24 by #2399 from the summary and the module table at its head, which no count above included in full: 600 items, 991 module lines, of which 490 name no item.
 On 2026-12-24 the GitHub approval of a release (ADR-1821 section 7) added four module lines (`release_review.py` and `release_text.py` of `github/`, `__init__.py` and `sshsig.py` of `crypto/deploysig/`), none of which names an item: 600 items, 995 module lines, of which 494 name no item.
 On 2026-12-26 #2802 (ML-18, the device a placed work VM runs on) added the module line of `src/agent_runner/workvm/placed_target.py`, which names no item.
+On 2026-12-26 the module lines of `release_order.py` and `tasks.py` of `src/agent_runner/install/` (#2774, neither names an item) were added and the figures counted again from the summary and the module table, with what no count above included: 602 items, 1016 module lines, of which 513 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -1537,14 +1538,14 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: retry-policy, threshold, policy-check, local-state
-  - Where: `src/agent_runner/skills/fetch.py` `load` (280), `pin` (141), `_take` (175), `trim` (222); `src/agent_runner/skills/manifest.py` `plan` (225), `check_skill` (299), `fits_guest` (316)
+  - Where: `src/agent_runner/skills/fetch.py` `load` (287), `pin` (144), `_take` (178), `trim` (225); `src/agent_runner/skills/manifest.py` `plan` (229), `check_skill` (282), `fits_guest` (294)
   - Decides: that the set is pinned and read with the task owner's own GitHub connection, how long one request, one attempt and the whole load may take (30, 300, 480 s), that `source_unreachable` is tried again after 5 and 20 s, which files of the repository form a valid set (the manifest's limits and checks), and which sets the device keeps per commit.
   - Package: WP-33
 - ID: AD-03
   - Risk: medium
   - Verdict: moves
   - Kind: choose, admit, threshold
-  - Where: `src/agent_runner/skills/session_request.py` `amend` (131), `_caught_up` (52); `src/agent_runner/skills/settings.py` `load` (86)
+  - Where: `src/agent_runner/skills/session_request.py` `amend` (136), `_caught_up` (57); `src/agent_runner/skills/settings.py` `load` (86)
   - Decides: the source of a session (the workgroup's override, else the organization's source), how long the device catches up on the settings before it fails the start `settings_unreadable` (20 s), and that a start fails `skills_unavailable` or `guest_outdated` instead of starting without the set.
   - Package: WP-33
 - ID: AS-01
@@ -3239,8 +3240,8 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: policy-check
-  - Where: `src/agent_guest/skills.py` `check` (106), `imitates` (89)
-  - Decides: that the guest refuses a set with duplicate names or paths, a protected path segment, content that is not canonical, files or a set over the size bounds, or a `SKILL.md` that imitates a line only the platform writes.
+  - Where: `src/agent_guest/skills.py` `check` (168), `imitates` (111)
+  - Decides: that the guest refuses a set with duplicate names or paths, a protected path segment, content that is not canonical, files, a set, a description, the paths of a skill or the harness block over the bounds, or a `SKILL.md` that imitates a line only the platform writes.
   - Package: WP-33
 - ID: AG-01
   - Risk: low
@@ -4918,6 +4919,8 @@ covers that.
   - Items: none - names the session's role and switches to the API process
 - Module: `src/agent_guest/control_routes/sessions.py`
   - Items: none - routes to manager
+- Module: `src/agent_guest/control_routes/skills.py`
+  - Items: none - answers a page of the installed skills and journals it
 - Module: `src/agent_guest/control_routes/tools.py`
   - Items: none - records a fact
 - Module: `src/agent_guest/control_routes/turns.py`
@@ -5043,6 +5046,8 @@ covers that.
   - Items: none - one-line read forwarder
 - Module: `src/agent_guest/mcp_tools/list_workgroups.py`
   - Items: none - one-line read forwarder
+- Module: `src/agent_guest/mcp_tools/read_skill.py`
+  - Items: none - asks control for a page of the installed skills
 - Module: `src/agent_guest/mcp_tools/request_operation.py`
   - Items: AG-01, GU-06, GU-22
 - Module: `src/agent_guest/mcp_tools/workvm_browse.py`
@@ -5805,6 +5810,8 @@ covers that.
   - Items: none - signature and manifest checks (`FEED_MAX_DAYS` is part of the signed-feed check, zero trust)
 - Module: `src/agent_runner/install/release_keys.py`
   - Items: none - trust anchor list (zero trust, stays)
+- Module: `src/agent_runner/install/release_order.py`
+  - Items: none - carries the hub's order to the update service and its result back (`PERIOD_S`, `OPEN_S` are transport: the poll of that exchange)
 - Module: `src/agent_runner/install/root.py`
   - Items: MI-36, MI-38
 - Module: `src/agent_runner/install/runnerctl.py`
@@ -5813,6 +5820,8 @@ covers that.
   - Items: MI-35
 - Module: `src/agent_runner/install/system.py`
   - Items: none - host calls (`RUN_TIMEOUT_S`, `FETCH_TIMEOUT_S` are transport)
+- Module: `src/agent_runner/install/tasks.py`
+  - Items: none - starts the task of `release_order.py`
 - Module: `src/agent_runner/install/update.py`
   - Items: MI-35
 - Module: `src/agent_runner/lifecycle.py`
@@ -6838,6 +6847,8 @@ covers that.
   - Items: WV-01, WV-03, WV-17, WV-23, WV-27, WV-47
 - Module: `src/agent_runner/workvm/unquota.py`
   - Items: WV-50
+- Module: `src/agent_runner/workvm/unsaved.py`
+  - Items: WV-15
 - Module: `src/agent_runner/workvm/volume.py`
   - Items: WV-22
 - Module: `src/agent_runner/workvm/work_cap.py`
