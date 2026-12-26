@@ -432,6 +432,10 @@ def close_tasks(
     from agent_hub.agents.keys import key_id_of  # noqa: PLC0415 - as above
 
     revoked = orchestrator.drop_parked_of_tasks_sent(connection, [task.id for task in tasks], now)
+    # ADR-1106: a closed task's sessions hold no booked Mac any more; the booking goes on without a holder
+    from agent_hub.macbooking import store as mac_store  # noqa: PLC0415 - the booking modules read session rows
+
+    mac_store.end_holds(connection, tasks=[task.id for task in tasks], reason=mac_store.TASK_CLOSED, at=now)
 
     def close_keys() -> None:
         for user, agent in revoked():
