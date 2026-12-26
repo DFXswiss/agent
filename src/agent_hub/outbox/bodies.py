@@ -105,6 +105,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "vault.ssh",
     "vault.telegram",
     "mail.write",
+    "read.session.read_skill",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
 OPERATION_ERROR_CODES = (
@@ -1581,6 +1582,7 @@ class AuditBody(Strict):
         "vault.ssh",
         "vault.telegram",
         "mail.write",
+        "read.session.read_skill",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]
     task_id: Uuid7 | None = None
