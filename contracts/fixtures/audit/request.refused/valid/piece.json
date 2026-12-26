@@ -1,0 +1,7 @@
+{
+  "method": "PUT",
+  "route": "/v1/device/contexts/{object}/chunks/{index}",
+  "status": 409,
+  "code": "id_conflict",
+  "piece": "3"
+}

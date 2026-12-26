@@ -249,7 +249,8 @@ export interface Variant {
   readonly ahead: Preview | null;
   /** The course of the range asked for (x the start of each step in Unix seconds, a series per line), null without. */
   readonly history: ChartData | null;
-  /** How far the pages of `history` reach (`Summary.coursePage`): with `next` set the course is incomplete. */
+  /** How far the pages of `history` reach (`Summary.coursePage`): with `next` set, or not `prepared`, the course is
+   *  incomplete. */
   readonly historyPage: CoursePage | null;
 }
 
@@ -278,6 +279,9 @@ export interface CoursePage {
   readonly next: string | null;
   readonly counted: number;
   readonly total: number;
+  /** False while the hub still prepares the course of older measurements: a step may miss its value
+   *  (SUB-COURSE-PREPARED). An older hub names none, and its course misses none. */
+  readonly prepared: boolean;
 }
 
 /** Whether the course of `summary` is still being read (more pages to come). */
@@ -681,10 +685,11 @@ function coursePage(value: unknown): CoursePage | null {
     !(value.next === null || typeof value.next === 'string') ||
     !count(value.counted) ||
     !count(value.total) ||
-    value.counted > value.total
+    value.counted > value.total ||
+    !(value.prepared === undefined || typeof value.prepared === 'boolean')
   )
     return unavailable();
-  return { next: value.next, counted: value.counted, total: value.total };
+  return { next: value.next, counted: value.counted, total: value.total, prepared: value.prepared !== false };
 }
 
 /** The answer of `GET /v1/me/subscriptions/summary` (module comment). */

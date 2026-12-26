@@ -374,6 +374,34 @@ describe('My subscriptions: the overview', () => {
     expect(screen.queryByTestId('subscriptions.waiting.link')).toBeNull();
   });
 
+  it('asks the hub for that number once when shown, and again when a subscription starts asking', async () => {
+    const t = await manyWorld();
+    across(t, 0);
+    mount(t, PAGES, '/subscriptions');
+    await screen.findByTestId('subscriptions.overview.figures');
+    // longer than the throttle of the counters (`SUMMARY_MS`), behind which a second read would follow
+    await act(() => new Promise<void>((done) => setTimeout(done, 1200)));
+    expect(t.client.of(ACROSS)).toHaveLength(1);
+    across(t, 1);
+    act(() =>
+      t.store.update('notifications', (notifications) => ({
+        ...notifications,
+        rows: {
+          ...notifications.rows,
+          signal: {
+            notification_id: 'signal',
+            kind: 'subscription.attention',
+            created_at: '2099-01-01T00:00:00.000Z',
+          } as never,
+        },
+      })),
+    );
+    await waitFor(() => expect(screen.getByTestId('subscriptions.waiting.link')).toHaveAttribute('data-total', '1'), {
+      timeout: 3000,
+    });
+    expect(t.client.of(ACROSS)).toHaveLength(2);
+  });
+
   it("names the waiting ones also while the figures failed, and without a subscription of one's own", async () => {
     const t = await manyWorld();
     across(t, 2);

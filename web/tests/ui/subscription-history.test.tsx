@@ -642,6 +642,22 @@ describe('the course of "net free"', () => {
     expect(screen.getByTestId('subscriptions.history')).toHaveAttribute('data-complete', 'true');
   });
 
+  it('names a course the hub still prepares, its last page read (SUB-COURSE-PREPARED)', async () => {
+    const t = await world();
+    const served = t.client.routes.get(SUMMARY)!;
+    t.client.on(SUMMARY, async (body, target) => ({
+      ...((await served(body, target)) as Record<string, unknown>),
+      history_page: { next: null, counted: 1, total: 1, restarted: false, prepared: false },
+    }));
+    page(t);
+    const section_ = await screen.findByTestId('subscriptions.history');
+    expect(await within(section_).findByTestId('subscriptions.history.incomplete')).toHaveTextContent(
+      'The course is still being prepared: some of its values may be missing.',
+    );
+    expect(section_).toHaveAttribute('data-complete', 'false');
+    expect(within(section_).getByTestId('uplot')).toBeVisible();
+  });
+
   it('drops answers that arrive after the page was left', async () => {
     const t = await world();
     page(t);

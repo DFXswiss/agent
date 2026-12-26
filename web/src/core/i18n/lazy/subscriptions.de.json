@@ -52,6 +52,7 @@
   "history.title": "Netto frei im Verlauf",
   "history.title.fable": "Netto frei für Fable im Verlauf",
   "history.incomplete": "Wird noch geladen: Der Verlauf zählt bisher {counted} von {total} Abos, der Rest folgt.",
+  "history.unprepared": "Der Verlauf wird noch vorbereitet: Einzelne Werte können fehlen.",
   "hours.title": "Tokenverbrauch pro Stunde",
   "hours.note": "Jeder Balken ist eine Stunde deiner Uhr im Zeitraum oben, ein Teil je Linie des Verlaufs: die Tokens allen Verbrauchs der hier gelisteten Abos – deiner eigenen und derer deines Workspace – und deines eigenen Verbrauchs fremder Abos.",
   "hours.note.own": "Jeder Balken ist eine Stunde deiner Uhr im gewählten Zeitraum: die Tokens deines eigenen Verbrauchs fremder Abos.",

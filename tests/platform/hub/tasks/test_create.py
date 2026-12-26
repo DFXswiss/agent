@@ -1,5 +1,7 @@
 """U-HUB-tasks (create): `POST /v1/tasks` - one transaction, the scheduler's device and estimate, waiting tasks,
-`no_device`, idempotency, rights and the request form (03-api.md sections 4.6, 4.6.1; R-0.2, R-0.3, R-2.6, R-4.8)."""
+`no_device`, idempotency, rights and the request form (03-api.md sections 4.6, 4.6.1; R-0.2, R-0.3, R-2.6, R-4.8).
+The answer names the main session waiting; the scheduler's worker places it right after the answer (ADR-2431 decision 9
+as amended), so the device, the estimate and a reason of the placement are read once it ran (`Desk.placed`)."""
 
 from __future__ import annotations
 
@@ -26,11 +28,13 @@ def test_first_task_is_placed_with_an_estimate(
     assert response.status_code == 200, response.text
     body = response.json()
     session_id = body["session"]["session_id"]
+    # the answer names the session waiting ("queued"); the scheduler's worker places it right after the answer
+    # (ADR-2431 decision 9 as amended), with the device and the estimate the request named before
     assert body["session"] == {
         "session_id": session_id,
         "state": "requested",
-        "device_id": device.id,
-        "estimate_ms": 3000,
+        "device_id": None,
+        "estimate_ms": None,
     }
     assert "replayed" not in body
     task = body["task"]
@@ -40,7 +44,10 @@ def test_first_task_is_placed_with_an_estimate(
         desk.org,
         writer.id,
     )
-    assert (task["state"], task["state_reason"], task["closed_at"]) == ("starting", None, None)
+    assert (task["state"], task["state_reason"], task["closed_at"]) == ("scheduling", None, None)
+    placed = desk.placed(response)
+    assert (placed["session"]["device_id"], placed["session"]["estimate_ms"]) == (device.id, 3000)
+    assert (placed["task"]["state"], placed["task"]["state_reason"]) == ("starting", None)
     assert task["main_session_id"] == session_id
     assert task["title_event_id"] == events[0]["header"]["id"]
     assert task["created_at"] == task["state_at"] == task["last_activity_at"] == "2026-11-21T12:00:00.123Z"
@@ -52,7 +59,8 @@ def test_first_task_is_placed_with_an_estimate(
     transitions = desk.rows(
         "SELECT state, reason, by_id FROM hub.task_transition WHERE task_id = %s ORDER BY seq", task_id
     )
-    assert transitions == [("scheduling", None, UUID(writer.id)), ("starting", None, UUID(writer.id))]
+    # the placement is the hub's, made by its worker (`by_id` none, as every placement of the worker)
+    assert transitions == [("scheduling", None, UUID(writer.id)), ("starting", None, None)]
     assert desk.rows("SELECT state, reported_by FROM hub.session_transition WHERE session_id = %s", session_id) == [
         ("requested", None)
     ]
@@ -80,7 +88,7 @@ def test_estimate_follows_the_vm_of_the_workgroup(desk: Desk, vm_state: str, est
     there the workgroup's running VM (2500 ms), its stopped one (6500 ms) or a VM from the pool (3000 ms)."""
     desk.measure(desk.scene.device, 10, 12)
     desk.vm(desk.scene.device, vm_state)
-    body = desk.create(desk.scene.writer).json()
+    body = desk.placed(desk.create(desk.scene.writer))
     assert (body["session"]["device_id"], body["session"]["estimate_ms"]) == (desk.scene.device.id, estimate)
 
 
@@ -93,13 +101,13 @@ def test_the_vm_of_the_workgroup_attracts_no_session(desk: Desk, vm_state: str) 
     assert other is not None
     assert other[0] == 25
     desk.vm(desk.scene.other_device, vm_state)
-    body = desk.create(desk.scene.writer).json()
+    body = desk.placed(desk.create(desk.scene.writer))
     assert (body["session"]["device_id"], body["session"]["estimate_ms"]) == (desk.scene.device.id, 3000)
 
 
 def test_without_pool_the_estimate_is_a_clone(desk: Desk) -> None:
     desk.set_capacity(desk.scene.device, {**_capacity(free=7), "pool_ready": 0})
-    assert desk.create(desk.scene.writer).json()["session"]["estimate_ms"] == 8000
+    assert desk.placed(desk.create(desk.scene.writer))["session"]["estimate_ms"] == 8000
 
 
 def _capacity(free: int) -> dict[str, int]:
@@ -116,8 +124,7 @@ def test_offline_devices_leave_the_task_scheduling(desk: Desk, published: Memory
     desk.offline(desk.scene.device)
     desk.online(desk.scene.other_device, seen=desk.hub.clock().replace(year=2025))
     response = desk.create(desk.scene.writer)
-    assert response.status_code == 200, response.text
-    body = response.json()
+    body = desk.placed(response)
     assert body["session"]["device_id"] is None
     assert body["session"]["estimate_ms"] is None
     assert (body["task"]["state"], body["task"]["state_reason"]) == ("scheduling", "device_offline")
@@ -131,11 +138,13 @@ def test_offline_devices_leave_the_task_scheduling(desk: Desk, published: Memory
 def test_full_devices_leave_the_task_scheduling_with_capacity_exhausted(desk: Desk) -> None:
     desk.set_capacity(desk.scene.device, _capacity(free=0))
     desk.set_capacity(desk.scene.other_device, _capacity(free=0))
-    body = desk.create(desk.scene.writer).json()
+    body = desk.placed(desk.create(desk.scene.writer))
     assert (body["task"]["state"], body["task"]["state_reason"]) == ("scheduling", "capacity_exhausted")
-    # a ready pool VM is a place for a new VM even without a free slot (it holds its slot already, ADR-075 section 3)
+    # a ready pool VM is a place for a new VM even without a free slot (it holds its slot already, ADR-075 section 3):
+    # the worker that a new task wakes places the waiting sessions of the workgroup there, the oldest first
     desk.set_capacity(desk.scene.device, {**_capacity(free=0), "pool_ready": 1})
-    assert desk.create(desk.scene.writer).json()["session"]["device_id"] == desk.scene.device.id
+    desk.placed(desk.create(desk.scene.writer))
+    assert desk.session(body["session"]["session_id"])["device_id"] == desk.scene.device.id
 
 
 def test_without_an_active_device_the_task_waits_for_the_operator(desk: Desk, published: MemoryPublisher) -> None:
@@ -147,8 +156,7 @@ def test_without_an_active_device_the_task_waits_for_the_operator(desk: Desk, pu
     )
     task_id = new_id()
     response = desk.create(desk.scene.writer, task_id)
-    assert response.status_code == 200
-    body = response.json()
+    body = desk.placed(response)
     assert (body["task"]["state"], body["task"]["state_reason"]) == ("scheduling", "platform_access_required")
     assert body["session"]["device_id"] is None
     assert len(desk.rows("SELECT 1 FROM hub.event WHERE task_id = %s", task_id)) == 2
@@ -165,8 +173,9 @@ def test_a_private_org_without_assigned_devices_waits_for_an_assignment(world: W
     meta = draft.event(founder, "task.meta", scope="wg", scope_id=draft.default_wg, wg=draft.default_wg, task=task_id)
     prompt = draft.event(founder, "prompt", scope="wg", scope_id=draft.default_wg, wg=draft.default_wg, task=task_id)
     response = desk.create(founder, task_id, wg=draft.default_wg, events=[meta, prompt])
-    assert response.status_code == 200
-    assert response.json()["task"]["state_reason"] == "no_device"
+    assert response.status_code == 200, response.text
+    # the worker sets the reason right after the answer (ADR-2431 decision 9 as amended); the founder's task row
+    assert desk.rows("SELECT state, state_reason FROM hub.task WHERE id = %s", task_id) == [("scheduling", "no_device")]
 
 
 def test_reader_and_stranger_may_not_create(desk: Desk) -> None:
@@ -238,8 +247,14 @@ def test_repeated_create_is_replayed(desk: Desk, published: MemoryPublisher) -> 
     assert again.status_code == 200
     body = again.json()
     assert body["replayed"] is True
-    assert body["task"] == first["task"]
-    assert body["session"] == first["session"]
+    # the replay answers the task and its session as they stand now, placed by the worker after the first answer
+    # (ADR-2431 decision 9 as amended): what differs from the first answer is the current value, and nothing else
+    now = {"task": desk.task(task_id), "session": desk.session(first["session"]["session_id"])}
+    for part in ("task", "session"):
+        changed = {key for key in first[part].keys() | body[part].keys() if body[part].get(key) != first[part].get(key)}
+        assert {key: body[part].get(key) for key in changed} == {key: now[part].get(key) for key in changed}
+    assert body["task"]["state"] == "starting"
+    assert body["session"]["device_id"] is not None
     assert [item["scope_seq"] for item in body["events"]] == [item["scope_seq"] for item in first["events"]]
     assert all(item["replayed"] for item in body["events"])
     assert published.items() == []

@@ -21,6 +21,7 @@ amended by the owner's decision of 2026-12-11 ([ADR-796](796-calm-pages.md) sect
 of the subscriptions the figure "Action needed" counts below them, the milestones of §3d folded behind their line and
 the switch "Fable" (§3a) in the head of the page, the list of the ten least free closed behind one line (`?list=1`); `?charts=1` is no longer read
 Amended 2026-12-14 by the owner's order in [ADR-1189](1189-start-page-net-free.md): while the feature `start_net_free` is on, the figure "Net free (DFX Workspace)" and the course of §3c in the general variant also stand on the start page, from the same reads and components as this page.
+Amended 2026-12-24 by [ADR-2721](2721-read-the-course-from-prepared-rows-only.md): §3c - the hub reads every value of the course from rows it prepares with each sample and none from a sample in the request; an own record counts the caller's own samples alone.
 Amended 2026-12-26 by the owner's decision in [ADR-796](796-calm-pages.md) section 12: §3 - `/subscriptions` shows the totals per category and provider and the charts, no single subscription; those are the rows of one list, `/subscriptions/all`, each opening to its windows and facts.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)

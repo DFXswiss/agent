@@ -1689,12 +1689,13 @@ describe('the page', () => {
     expect(list.closest('[data-list]')).toHaveAttribute('data-list', 'subscriptions.all');
     expect(shownKeys().length).toBeLessThan(150);
     expect(shownKeys()).toEqual(keys.slice(0, shownKeys().length));
+    // the name stands there once the browser opened the row's sealed address
+    await waitFor(() => expect(account(keys[0]!)).toHaveTextContent('shared-0@example.com'));
     // no ID on the page, "Copy ID" in the menu of the row
     expect(list).not.toHaveTextContent(keys[0]!);
     openRowMenu(account(keys[0]!));
     expect(within(account(keys[0]!)).getByTestId('subscriptions.row.copy-id')).toBeEnabled();
     // the search reaches the ones the window does not render yet
-    await waitFor(() => expect(account(keys[0]!)).toHaveTextContent('shared-0@example.com'));
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'shared-149@' } });
     expect(shownKeys()).toEqual([keys[149]]);
   });

@@ -6,7 +6,7 @@
 // record of its name by the keys of the sealed names (`summaryTarget`). Without them such a file would count twice, so
 // the overview would show other totals than the list; only for that holder the list is read and opened here as well
 // (`useNamedSummary`).
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import { refreshAcross } from '../../core/attention/load';
 import { selectSubscriptionSignal } from '../../core/store/slices/notifications';
@@ -25,9 +25,15 @@ import { useNamedSummary, useSubscriptions, useSummary } from './useSubscription
 function useRequests(own: number): number {
   const { app } = useAppEnv();
   const across = useAcross();
-  // a subscription just started or stopped asking: the number follows at once, as the figures do
+  // a subscription just started or stopped asking: the number follows at once, as the figures do. Only a new signal
+  // reads: `useAcross` reads when the page is shown, and a second call then would be one more request a second later
   const signal = useStore(selectSubscriptionSignal, app.store);
-  useEffect(() => refreshAcross(app.tasks), [app, signal]);
+  const answered = useRef(signal);
+  useEffect(() => {
+    if (answered.current === signal) return;
+    answered.current = signal;
+    refreshAcross(app.tasks);
+  }, [app, signal]);
   const all = across?.subscription_requests ?? 0;
   return all > 0 ? all : own;
 }
