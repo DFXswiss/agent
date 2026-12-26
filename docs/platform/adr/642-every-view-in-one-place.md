@@ -148,7 +148,7 @@ other items of the top level, the settings and the security page.
   - View: The usage through DFX access per person
   - Was shown in: "Who used how much" (`/subscriptions/usage`)
   - Now shown in: "Credit and usage" (`/o/:org/billing`)
-  - In its former place: its heading, sentence and the link
+  - In its former place: its heading, sentence and the link (amended 2026-12-26: the sentence stands behind the i symbol of the heading, `subusage.dfx.info`)
 - #: 5
   - View: The charges of a task (total and per session)
   - Was shown in: task tab "Consumption"

@@ -1428,7 +1428,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Its reason in plain words: "Paused by its urgency – the organization's free subscription quota is low" / "Pausiert wegen ihrer Dringlichkeit – das freie Abo-Kontingent der Organisation ist knapp" (`attention.reason.urgency_hold`).
   Its next step (the hub's `next_action` `urgency`) is no control but one sentence (`attention.urgency.hint`, `ui/screens/home/Actions.tsx`): "Continues by itself once the free subscription quota is enough for its urgency, after a pause of at least 15 minutes." /
   "Geht von selbst weiter, sobald das freie Abo-Kontingent für die Dringlichkeit reicht, frühestens nach 15 Minuten Pause."
-  Its second sentence, as conditional as the task's line (§5.1c): "A higher urgency on the task can lift the pause at once, and “Urgent” always does." / "Eine höhere Dringlichkeit in der Aufgabe kann die Pause sofort aufheben, „Dringend“ immer."
+  Its second sentence, as conditional as the task's line (§5.1c): "A higher urgency on the task lifts the pause at once if the quota is enough for it, and “Urgent” always does." / "Eine höhere Dringlichkeit in der Aufgabe hebt die Pause sofort auf, wenn das Kontingent für sie reicht, „Dringend“ immer."
   The urgency is raised in the task's fields (§5.2b), which the entry's title opens; a raise whose new threshold the figure reaches at that moment, and always a raise to `urgent`, releases the task at once; a figure that reaches the threshold only later releases it after the minimum hold (ADR-1148 §3).
   Users without write access see the entry without controls.
 - **New task**: "New task with agent" in the head of Home (`home.new.toggle`) is the one control of the composer
