@@ -159,6 +159,7 @@ from agent_runner.github import (
     merge_base,
     merge_commit,
     merge_prep,
+    objects,
     ops,
     people,
     signing,
@@ -882,6 +883,7 @@ async def _marked(
     if not suspects:
         return
     known: dict[str, frozenset[bytes]] = {}
+    await objects.fetch(github, repo, {files[path][1] for path in suspects for files in sides if path in files})
     for path in suspects:
         lines: set[bytes] = set()
         for files in sides:

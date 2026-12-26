@@ -118,7 +118,7 @@ def test_the_meter_counts_by_type_endpoint_and_outcome_and_per_session(monkeypat
 
 
 def test_the_response_cache_keeps_the_newest_within_its_bytes() -> None:
-    cache = quota.ResponseCache(limit=100)
+    cache = quota.ResponseCache(limit=100, object_limit=40)
     small = quota.Cached(200, b"x" * 30, (), "e1")
     assert small.size == 30
     cache.put(("t", "a"), small)
@@ -126,11 +126,44 @@ def test_the_response_cache_keeps_the_newest_within_its_bytes() -> None:
     assert cache.get(("t", "a")) is small  # now the newest
     cache.put(("t", "c"), quota.Cached(200, b"y" * 50, (("etag", "e"),), "e"))  # 55 bytes: b goes
     assert set(cache.entries) == {("t", "a"), ("t", "c")}
-    cache.put(("t", "a"), quota.Cached(200, b"z" * 10, (), None))  # replaced, not added
+    cache.put(("t", "a"), quota.Cached(200, b"z" * 8, (), "e2"))  # replaced, not added
     assert cache.size == 65
-    cache.put(("t", "huge"), quota.Cached(200, b"h" * 101, (), None))  # larger than the cache: never kept
+    cache.put(("t", "huge"), quota.Cached(200, b"h" * 101, (), "e"))  # larger than the cache: never kept
     assert cache.get(("t", "huge")) is None
     assert cache.size == 65
+    # objects named by their SHA have a bound of their own and never drive out an answer with an `ETag`
+    for name in ("o1", "o2", "o3"):
+        cache.put(("t", name), quota.Cached(200, b"o" * 20, (), None))
+    assert set(cache.objects) == {("t", "o2"), ("t", "o3")}
+    assert (cache.objects_size, cache.size, set(cache.entries)) == (40, 65, {("t", "a"), ("t", "c")})
+    cache.put(("t", "o2"), quota.Cached(200, b"o" * 41, (), None))  # larger than its bound: the old one went
+    assert (cache.get(("t", "o2")), cache.objects_size) == (None, 20)
+    cache.put(("t", "o3"), quota.Cached(200, b"o" * 10, (), "e"))  # an answer has one place
+    assert (cache.objects_size, cache.size) == (0, 76)
+    cache.clear()
+    assert (cache.size, cache.objects_size, cache.get(("t", "a"))) == (0, 0, None)
+
+
+def test_an_object_is_kept_compressed_and_without_headers() -> None:
+    headers = (("x-request", "1"),)
+    small = quota.pack(quota.Cached(200, b"a" * 10, headers, None))
+    assert (small.raw, small.body, small.body_bytes, small.headers) == (b"a" * 10, b"a" * 10, 10, ())
+    listing = b'{"path":"src/a.py"},' * 1000
+    packed = quota.pack(quota.Cached(200, listing, headers, None))
+    assert len(packed.raw) < len(listing) // 10
+    assert (packed.body, packed.body_bytes, packed.headers) == (listing, len(listing), ())
+    assert quota.pack(packed).raw is packed.raw  # packed once
+    noise = random.Random(1).randbytes(4096)
+    assert quota.pack(quota.Cached(200, noise, headers, None)).raw == noise  # it would not shrink
+
+
+def test_the_commits_github_named_are_known_by_repository(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(quota, "COMMITS_KEPT", 2)
+    cache = quota.ResponseCache()
+    for sha in ("a", "b", "a", "c"):
+        cache.saw_commit("Octo/Hello", sha)
+    assert [cache.knows_commit("octo/hello", sha) for sha in ("a", "b", "c")] == [True, False, True]
+    assert not cache.knows_commit("octo/other", "a")
 
 
 def test_a_sample_leaves_out_what_github_never_named() -> None:
@@ -487,8 +520,9 @@ def test_a_second_checkout_of_a_commit_costs_only_its_download(store_dsn: str, g
 
 
 def test_a_merge_with_many_missing_contents_takes_the_base_archive(
-    store_dsn: str, start_github: Any, tmp_path: Path
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(objects, "fetch", no_fetch)
     github = start_github(world=world())
     advance(github, "main", {f"docs/{n:02d}.md": f"{n}\n" for n in range(merge_base.BLOB_READS_CHEAP + 5)})
 
@@ -523,6 +557,11 @@ def test_more_contents_than_any_merge_reads_are_size_exceeded(
         assert op.error_code == "size_exceeded"
 
     run10(store_dsn, github, tmp_path, body)
+
+
+async def no_fetch(*args: Any) -> int:
+    """A Git fetch that brings no blob (stands in for `objects.fetch`): GitHub refused it."""
+    return 0
 
 
 async def empty_archive(*args: Any, task_id: Any = None) -> Path:

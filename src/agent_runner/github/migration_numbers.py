@@ -100,7 +100,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
-from agent_runner.github import merge_base
+from agent_runner.github import merge_base, objects
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.store.migration_files import FIRST_ID, STEM_RE, requirements, version_text
 
@@ -831,7 +831,9 @@ async def read_requires(
 ) -> dict[str, tuple[str, ...] | None]:
     """The requirements of the new files of ID series (`wanted`), one blob each."""
     found: dict[str, tuple[str, ...] | None] = {}
-    for change in wanted(series, changes):
+    new = wanted(series, changes)
+    await objects.fetch(client, repo, {str(change.sha) for change in new})
+    for change in new:
         assert change.sha is not None  # `wanted` takes only files with a blob
         found[change.path] = requirements_of(await merge_base.blob(client, repo, change.sha))
     return found

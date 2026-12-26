@@ -82,7 +82,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 import httpx
 
 from agent_runner import bulkio, hub_binding
-from agent_runner.github import quota, ready_shapes, vendor_names
+from agent_runner.github import gitobj, objects, quota, ready_shapes, vendor_names
 from agent_runner.httpshare import tls_context
 
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
@@ -104,7 +104,7 @@ LARGE_ANSWER_BYTES = 1024 * 1024
 work (`bulkio.PIECE_BYTES`) - is parsed in the `bulkio` pool (`request`): the recursive tree listing of a whole
 repository (about 9 MB for 36 000 entries). Ordinary answers of a few KiB are parsed in place, without the pool."""
 PACK_INLINE_BYTES = 64 * 1024
-"""An answer of fewer bytes is compressed for the cache in place (well under 1 ms), a larger one in the `bulkio` pool."""
+"""An answer of fewer bytes is compressed for the cache in place (under 1 ms), a larger one in the `bulkio` pool."""
 RATE_WAIT_MAX_S = 60.0
 DEFAULT_RETRY_AFTER_S = quota.DEFAULT_WAIT_S
 RETRY_AFTER_MAX_S = 3600.0
@@ -639,13 +639,16 @@ class GitHubClient:
         if key is not None and fixed:
             self.cache.put(key, await _packed(quota.Cached(200, raw, (), None, at=self.wall())))
 
-    def saw_commit(self, repo: str, sha: str) -> None:
-        """GitHub named `sha` as a commit of `repo` in an answer to this client (`quota.ResponseCache.commits`)."""
-        self.cache.saw_commit(self._token_key, repo, sha)
+    def saw_commit(self, repo: str, sha: object) -> None:
+        """Remember a commit of `repo` that an answer other than a REST answer of GitHub names (`_saw`): the state the
+        hub keeps of a pull request, a GraphQL answer."""
+        if isinstance(sha, str) and gitobj.OID_RE.fullmatch(sha) is not None:
+            self.cache.saw_commit(repo, sha)
 
     def knows_commit(self, repo: str, sha: str) -> bool:
-        """Whether an answer to a client of the same cache key named `sha` as a commit of `repo` before."""
-        return self.cache.knows_commit(self._token_key, repo, sha)
+        """Whether GitHub named the full SHA `sha` as a commit of `repo` to this daemon before
+        (`quota.ResponseCache.commits`)."""
+        return self.cache.knows_commit(repo, sha)
 
     async def aclose(self) -> None:
         self._token = self._read_token = None
@@ -901,6 +904,12 @@ class GitHubClient:
             self.flights.land(flight, future, answer)
         return response
 
+    def _saw(self, relative: str, data: object) -> None:
+        """Remember the commits an answer of GitHub names (`objects.commits_named`)."""
+        repo, commits = objects.commits_named(relative, data)
+        for sha in commits:
+            self.cache.saw_commit(repo, sha)
+
     async def _asked(self, ask: _Ask) -> tuple[GitHubResponse, quota.Cached | None]:
         """`_ask`, with the request named in a failure it raises (`GitHubError.call`, its endpoint)."""
         try:
@@ -940,6 +949,7 @@ class GitHubClient:
             self.gate.budget(resource).spend(*quota.CALLER.get(), lane=lane)
             if 200 <= status < 300:
                 data = _parse(raw)
+                self._saw(self._relative(target), data)
                 etag = answer_headers.get("etag")
                 entry = quota.Cached(
                     status,

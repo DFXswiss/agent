@@ -1322,15 +1322,15 @@ def test_a_client_keeps_only_an_answer_named_by_its_sha_with_a_token() -> None:
 
     async def body() -> None:
         async with mock_client(httpx.MockTransport(no_request)) as client:
-            assert client.kept(KEPT_PATH, merge_base.LISTING_QUERY) is None
-            client.keep(KEPT_PATH, merge_base.LISTING_QUERY, b'{"sha":"x"}')
-            assert client.kept(KEPT_PATH, merge_base.LISTING_QUERY) == b'{"sha":"x"}'
+            assert await client.kept(KEPT_PATH, merge_base.LISTING_QUERY) is None
+            await client.keep(KEPT_PATH, merge_base.LISTING_QUERY, b'{"sha":"x"}')
+            assert await client.kept(KEPT_PATH, merge_base.LISTING_QUERY) == b'{"sha":"x"}'
             assert (await client.request("GET", KEPT_PATH, params=merge_base.LISTING_QUERY)).data == {"sha": "x"}
-            client.keep(f"/repos/{REPO}/pulls/1", {}, b"{}")  # not named by a SHA
-            assert client.kept(f"/repos/{REPO}/pulls/1", {}) is None
-            [key] = client.cache.entries
-            client.cache.put(key, replace(client.cache.entries[key], etag='"tag"'))
-            assert client.kept(KEPT_PATH, merge_base.LISTING_QUERY) is None
+            await client.keep(f"/repos/{REPO}/pulls/1", {}, b"{}")  # not named by a SHA
+            assert await client.kept(f"/repos/{REPO}/pulls/1", {}) is None
+            [key] = client.cache.objects
+            client.cache.put(key, replace(client.cache.objects[key], etag='"tag"'))
+            assert await client.kept(KEPT_PATH, merge_base.LISTING_QUERY) is None
         anonymous = GitHubClient(
             api_url="https://api.example/api/v3",
             web_url="https://ghe.example",
@@ -1341,9 +1341,9 @@ def test_a_client_keeps_only_an_answer_named_by_its_sha_with_a_token() -> None:
             transport=httpx.MockTransport(no_request),
         )
         async with anonymous:
-            anonymous.keep(KEPT_PATH, merge_base.LISTING_QUERY, b"{}")
-            assert anonymous.kept(KEPT_PATH, merge_base.LISTING_QUERY) is None
-            assert anonymous.cache.entries == {}
+            await anonymous.keep(KEPT_PATH, merge_base.LISTING_QUERY, b"{}")
+            assert await anonymous.kept(KEPT_PATH, merge_base.LISTING_QUERY) is None
+            assert (anonymous.cache.entries, anonymous.cache.objects) == ({}, {})
 
     asyncio.run(body())
 
@@ -1364,13 +1364,15 @@ def test_only_a_large_kept_answer_is_parsed_in_the_bulkio_pool(monkeypatch: pyte
 
     async def body() -> None:
         async with mock_client(httpx.MockTransport(no_request)) as client:
-            client.keep(KEPT_PATH, merge_base.LISTING_QUERY, b'{"sha":"x"}')
+            await client.keep(KEPT_PATH, merge_base.LISTING_QUERY, b'{"sha":"x"}')
             assert (await client.request("GET", KEPT_PATH, params=merge_base.LISTING_QUERY)).data == {"sha": "x"}
             assert pooled == []
-            client.keep(KEPT_PATH, merge_base.LISTING_QUERY, large)
+            await client.keep(KEPT_PATH, merge_base.LISTING_QUERY, large)
             answer = await client.request("GET", KEPT_PATH, params=merge_base.LISTING_QUERY)
             assert answer.data == {"sha": "x", "padding": padding}
-            assert len(pooled) == 1
+            assert len(pooled) == 2  # compressed once when it was kept, unpacked and parsed once
+            assert await client.kept(KEPT_PATH, merge_base.LISTING_QUERY) == large
+            assert len(pooled) == 3
 
     asyncio.run(body())
 
@@ -1378,10 +1380,10 @@ def test_only_a_large_kept_answer_is_parsed_in_the_bulkio_pool(monkeypatch: pyte
 def evict(r: R10, commit_sha: str) -> None:
     """Drop the kept listing of `commit_sha` from the daemon's response cache, as its bound or a restart does."""
     cache = github_client.settings_for(r.ok.env.context).cache
-    keys = [key for key in cache.entries if f"/git/trees/{commit_sha}?" in key[1]]
+    keys = [key for key in cache.objects if f"/git/trees/{commit_sha}?" in key[1]]
     assert keys  # the commit kept it
     for key in keys:
-        cache.size -= cache.entries.pop(key).size
+        cache.objects_size -= cache.objects.pop(key).size
 
 
 def test_a_second_commit_reads_the_listing_again_once_it_left_the_cache(
@@ -1457,7 +1459,7 @@ def test_the_listing_of_a_repository_of_this_size_is_kept(
         made = first.result["commit_sha"]
         await pushed(r, sid, "topic", made)
         cache = github_client.settings_for(r.ok.env.context).cache
-        [kept] = [entry for key, entry in cache.entries.items() if f"/git/trees/{made}?" in key[1]]
+        [kept] = [entry for key, entry in cache.objects.items() if f"/git/trees/{made}?" in key[1]]
         (root / "new" / "a.txt").write_text("second\n")
         start = len(r.journal())
         second = await r.run(sid, "github.commit", {**params, "message": "Second."})
@@ -1466,13 +1468,14 @@ def test_the_listing_of_a_repository_of_this_size_is_kept(
         assert not [line for line in r.journal()[start:] if line.startswith(f"GET /repos/{REPO}/git/trees/")]
         assert files_of(github, second.result["commit_sha"])["new/a.txt"] == (gitobj.FILE_MODE, b"second\n")
         started = time.perf_counter()
-        listing = json.loads(kept.raw)
+        listing = json.loads(kept.body)
         parsed = time.perf_counter() - started
         entries = len(listing["tree"])
         assert entries > 36_000
-        assert len(kept.raw) > 9_000_000
+        assert kept.body_bytes > 9_000_000
+        assert len(kept.raw) < kept.body_bytes // 4  # as the cache keeps it
         assert len(timed) == 2
         built = " ".join(f"{seconds:.3f}" for seconds in timed)
-        print(f"kept listing: entries={entries} bytes={len(kept.raw)} build_s={built} parse_s={parsed:.3f}")
+        print(f"kept listing: entries={entries} bytes={kept.body_bytes} kept={len(kept.raw)} build_s={built} parse_s={parsed:.3f}")
 
     run10(store_dsn, github, tmp_path, body)

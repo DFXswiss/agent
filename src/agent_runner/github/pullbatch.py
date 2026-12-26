@@ -38,15 +38,20 @@ request was read again with REST, up to three counted `core` requests per pull r
 of such a query leaves those pull requests to REST.
 
 **A reader of the title and text** (`text`, the watch's read of a pull request whose title and text the hub asks for,
-`watch._hub_text`) gets the entry only when it holds what `GET /pulls/{n}` would give that judgement: GitHub had settled
-`mergeable` for it (while the merge state is `UNKNOWN`, GraphQL answers a new head's `changedFiles` as 0, which REST's
-`changed_files` is not), the entry holds the title, the text and the changed file count, each in its form (`textual`),
-and its author is a user or a bot (`AUTHORS`: `rest` names every other kind a `User`, which REST names as it is).
-Otherwise that reader reads with REST as before. The body is taken as GraphQL answers it, which is REST's `body` field,
-with an empty text `""` given as `null` as REST gives it (`rest`). Such a reader names its pull request only once its
-identity is picked and its client exists (`want`): the number is kept for that client's key and repository alone
-(`Batch.keyed`), so only that key's query asks for it, and a reader whose identity is ruled out names nothing. A number
-named after that key's query was sent is not in it: that reader reads with REST.
+`watch._hub_text`) gets the entry only when it holds what `GET /pulls/{n}` would give that judgement: the entry holds
+the title, the text and the changed file count, each in its form (`textual`), and its author is a user or a bot
+(`AUTHORS`: `rest` names every other kind a `User`, which REST names as it is). Otherwise that reader reads with REST as
+before. While the merge state is `UNKNOWN`, GraphQL answers a new head's `changedFiles` as 0, which REST's
+`changed_files` is not: such an entry carries `changed_files` None, "not counted yet" (ADR-2032 S11). Head, base, title,
+text and author are GitHub's all the same, and they alone say whether the text was judged before; only a judgement that
+needs the count reads it (`pulls.read_counted`: the query asked again until GitHub settled the merge state, then REST).
+The body is taken as GraphQL answers it, which is REST's `body` field, with an empty text `""` given as `null` as REST
+gives it (`rest`). Such a reader names its pull request only once its identity is picked and its client exists (`want`):
+the number is kept for that client's key and repository alone (`Batch.keyed`), so only that key's query asks for it, and
+a reader whose identity is ruled out names nothing. The links of a round run a few at a time, so most numbers are named
+after that key's first query was sent: the first reader of such a number sends the query again for every number named
+since and not asked yet, one at a time per key and repository (`Batch.late`, ADR-2032 S11), and only a number whose
+query failed is read with REST.
 """
 
 from __future__ import annotations
@@ -103,6 +108,8 @@ class Facts:
     refs: dict[str, str] = field(default_factory=dict)
     kinds: dict[int, str | None] = field(default_factory=dict)
     """The author's kind GitHub named per pull request (`author.__typename`; None without an author or a name)."""
+    numbers: set[int] = field(default_factory=set)
+    """The pull requests a query of the round asked for, answered or not: none is asked for twice (`Batch.late`)."""
     asked: bool = False
     """The query asked again for the pull requests GitHub had not settled (`Batch.settle`): what is still unknown is
     passed on as `null`, as REST does after its last read."""
@@ -201,6 +208,8 @@ class Batch:
     loads: dict[tuple[str, str], asyncio.Future[Facts | None]] = field(default_factory=dict)
     settles: dict[tuple[str, str], asyncio.Future[bool]] = field(default_factory=dict)
     """The asks again of a repository and key for the pull requests GitHub had not settled (`settle`)."""
+    locks: dict[tuple[str, str], asyncio.Lock] = field(default_factory=dict)
+    """One query at a time for the numbers of a key and repository named after its first query (`late`)."""
     queries: int = 0
     """The queries the round sent (the monitoring of the meter counts them too, as `POST /graphql`)."""
 
@@ -214,9 +223,10 @@ class Batch:
         if key and REPO_RE.fullmatch(repo):
             self.keyed.setdefault((key, repo.lower()), set()).add(number)
 
-    async def facts(self, client: GitHubClient, repo: str) -> Facts | None:
-        """What the round's query told of `repo` for the client's key, the query sent now when it is the first read;
-        None when there is nothing to give (module docstring, "REST stays the fallback")."""
+    async def facts(self, client: GitHubClient, repo: str, number: int | None = None) -> Facts | None:
+        """What the round's query told of `repo` for the client's key, the query sent now when it is the first read, and
+        again for `number` when it was named after that (`late`); None when there is nothing to give (module docstring,
+        "REST stays the fallback")."""
         lower = repo.lower()
         if not client.cache_key:
             return None
@@ -233,15 +243,29 @@ class Batch:
             finally:
                 running.set_result(found)
         found = await asyncio.shield(running)
+        if found is not None and number is not None and number not in found.numbers:
+            await self.late(client, repo, found)
         if found is None or client.cache.generation(f"/repos/{lower}") != found.generation:
             return None  # a write of this daemon to the repository since the query: REST again
         return found
 
-    async def _load(self, client: GitHubClient, repo: str) -> Facts | None:
+    def _named(self, client: GitHubClient, repo: str) -> set[int]:
+        """The numbers the query of the client's key asks for: those of the repository and those of the key alone."""
         lower = repo.lower()
-        found = Facts(client.cache.generation(f"/repos/{lower}"))
-        numbers = self.wanted.get(lower, set()) | self.keyed.get((client.cache_key, lower), set())
-        return found if await self._ask(client, repo, sorted(numbers), found) else None
+        return self.wanted.get(lower, set()) | self.keyed.get((client.cache_key, lower), set())
+
+    async def _load(self, client: GitHubClient, repo: str) -> Facts | None:
+        found = Facts(client.cache.generation(f"/repos/{repo.lower()}"))
+        found.numbers |= self._named(client, repo)
+        return found if await self._ask(client, repo, sorted(found.numbers), found) else None
+
+    async def late(self, client: GitHubClient, repo: str, found: Facts) -> None:
+        """Ask the query for the numbers named after the ones `found` holds were asked for, all of them in one query and
+        one query at a time (module docstring); a number whose query failed is not in `found`: REST."""
+        async with self.locks.setdefault((client.cache_key, repo.lower()), asyncio.Lock()):
+            numbers = self._named(client, repo) - found.numbers
+            found.numbers |= numbers
+            await self._ask(client, repo, sorted(numbers), found)  # sends nothing for no number
 
     async def _ask(self, client: GitHubClient, repo: str, numbers: list[int], found: Facts) -> bool:
         """Ask the query for `numbers` of `repo` and keep what it answered in `found`; False when a query failed."""
@@ -322,11 +346,9 @@ def want(client: GitHubClient, repo: str, number: int) -> None:
 
 def _judgeable(found: Facts, number: int) -> bool:
     """Whether the entry of `number` holds what `GET /pulls/{n}` gives a reader of the title and text (module
-    docstring, "A reader of the title and text"): GitHub had settled `mergeable` (it had not counted the changed files
-    of the head before), the title, the text and the changed file count are there in their form (`textual`), and
-    `rest` named the author's kind as REST does (`AUTHORS`)."""
-    settled, kind = found.settled[number], found.kinds.get(number)
-    return settled and textual(found.pulls[number]) and kind in AUTHORS
+    docstring, "A reader of the title and text"): the title, the text and the changed file count are there in their
+    form (`textual`), and `rest` named the author's kind as REST does (`AUTHORS`)."""
+    return textual(found.pulls[number]) and found.kinds.get(number) in AUTHORS
 
 
 async def pull(
@@ -341,11 +363,11 @@ async def pull(
     """The pull request from the round's batch in the form of `GET /pulls/{n}` (a copy of its own), None when the
     caller reads it with REST (module docstring); `settled`: the caller reads `mergeable`, so for an open pull request
     whose `mergeable` GitHub had not settled the query is asked again first, after each of `delays` (`Batch.settle`);
-    `text`: the caller judges the title and text, so an entry whose `mergeable` GitHub had not settled, that lacks a
-    part of the text (`textual`) or whose author is of another kind than `AUTHORS` is not given (module docstring, "A
-    reader of the title and text")."""
+    `text`: the caller judges the title and text, so an entry that lacks a part of the text (`textual`) or whose author
+    is of another kind than `AUTHORS` is not given, and one whose `mergeable` GitHub had not settled has
+    `changed_files` None (module docstring, "A reader of the title and text")."""
     batch = ROUND.get()
-    found = None if batch is None else await batch.facts(client, repo)
+    found = None if batch is None else await batch.facts(client, repo, number)
     if batch is None or found is None or number not in found.pulls:
         return None
     if text and not _judgeable(found, number):
@@ -355,9 +377,11 @@ async def pull(
             return None  # the query failed: REST, which reads it again until GitHub settled it
         if client.cache.generation(f"/repos/{repo.lower()}") != found.generation:
             return None  # a write of this daemon to the repository meanwhile: REST again
-    answer = found.pulls[number]
+    answer = copy.deepcopy(found.pulls[number])
+    if text and not found.settled[number]:
+        answer["changed_files"] = None  # GitHub has not counted the files of this head yet
     client.count("graphql", "POST /graphql", "batched")
-    return copy.deepcopy(answer)
+    return answer
 
 
 async def ref(client: GitHubClient, repo: str, branch: str) -> str | None:

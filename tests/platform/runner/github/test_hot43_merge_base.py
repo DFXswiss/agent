@@ -55,7 +55,7 @@ def test_a_clean_workspace_needs_no_tarball(store_dsn: str, start_github: Any, t
             "merged",
             "imported",
         ]
-        assert any("source=blobs" in line and "local=" in line for line in phases)
+        assert any("source=fetch" in line and "local=" in line for line in phases)
         assert any("elapsed_ms=" in line and "phases=started:" in line for line in r.ok.lines)
         assert r.scratch() == []  # nothing left behind
 

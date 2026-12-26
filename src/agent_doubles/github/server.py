@@ -1630,7 +1630,7 @@ class _Handler(DoubleHandler):
         """Git's smart HTTP fetch, protocol version 2 (HOT-58, `gitpack`): HTTP Basic with the token as password;
         a private repository needs a token that reaches it (``401`` without a usable credential, ``404`` when the
         token does not reach it). Every commit reachable from a ref or a pull request head of the repository is
-        served; another ``want`` is an ``ERR not our ref`` line, and a request whose ``object-format`` (``sha1`` when
+        served, and every blob of it by its SHA (as to a partial clone); another ``want`` is an ``ERR not our ref`` line, and a request whose ``object-format`` (``sha1`` when
         it names none) is not the repository's is an ``ERR mismatched object format`` line, as git answers."""
         double = self.double
         if call.headers.get("git-protocol") != "version=2":
@@ -1651,7 +1651,7 @@ class _Handler(DoubleHandler):
             for head in heads:
                 if head is not None and head not in served:
                     served |= repo.ancestors(head)
-            missing = [want for want in wants if want not in served]
+            missing = [want for want in wants if want not in served and repo.objects.kind(want) != "blob"]
             if gitpack.requested_format(call.raw) != repo.objects.object_format:
                 data = gitpack.error("upload-pack: mismatched object format")
             elif missing:

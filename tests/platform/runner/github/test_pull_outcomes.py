@@ -8,10 +8,12 @@ long done on 2026-12-01 and stayed open until a person closed each one.
 
 from __future__ import annotations
 
+import asyncio
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -22,7 +24,7 @@ from agent_runner.contexts.cache import Cache
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import identity, ops, watch
+from agent_runner.github import hubpull, identity, ops, watch
 from agent_runner.github.app import NotInstalled
 from agent_runner.github.client import GitHubError
 from agent_runner.orgs.keys import load_scope_key
@@ -694,3 +696,129 @@ def test_the_state_of_an_answer() -> None:
         with pytest.raises(GitHubError):
             outcomes.state_of(invalid)
     assert outcomes.utc_time(datetime(2026, 12, 1, 11, 2, 3, 456789, tzinfo=UTC)) == "2026-12-01T11:02:03.456Z"
+
+
+# -- the hub's answer by the pull request's name (ADR-2032 S11) --------------------------------------------------------
+
+KEPT = {
+    "number": 1,
+    "title": "Feature",
+    "state": "open",
+    "ended_at": None,
+    "draft": False,
+    "labels": [],
+    "author": "someone",
+    "node_id": None,
+    "head": {"ref": "feature", "sha": "a" * 40},
+    "base": "main",
+    "changed_files": None,
+    "release": False,
+    "default_branch": "main",
+    "as_of": "2026-12-26T10:00:00.000Z",
+}
+
+
+def names(monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any]) -> list[str]:
+    """The hub answers `GET /v1/device/core-pulls/...` with `answer` (checked against the contract); its calls."""
+    contract_check("api/device-core-pull.response.json", answer)
+    calls: list[str] = []
+
+    async def request(_method: str, target: str) -> dict[str, Any]:
+        calls.append(target)
+        return answer
+
+    monkeypatch.setattr(hubpull, "runtime", lambda _context: SimpleNamespace(client=SimpleNamespace(request=request)))
+    return calls
+
+
+@pytest.mark.parametrize("state", ["open", "merged", "closed"])
+def test_a_pull_request_the_hub_keeps_costs_no_request_to_github(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    """B-032: a link no watch item of this daemon names (watched on another device, or its task closed) is asked of the
+    hub with its session and the operation that opened it; its state and GitHub's time are the outcome, and no request
+    reaches GitHub. The double shows another state, so a read would have reported something else."""
+    github = start_github(world=world())
+    if state == "open":
+        merge(github)
+    ended = None if state == "open" else "2026-12-23T10:00:00.000Z"
+    calls = names(monkeypatch, {"kept": True, "facts": {**KEPT, "state": state, "ended_at": ended}})
+    hub = Hub()
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        op_id = await opened(r, sid)
+        env = contexts(r, hub, tmp_path)
+        before = len(github.paths())
+        assert await outcomes.round(env) == (0 if state == "open" else 1)
+        assert len(github.paths()) == before
+        assert calls == [f"/v1/device/core-pulls/{REPO}/1?session={sid}&operation={op_id}"]
+        assert [(item["outcome"], item["at"]) for sent in hub.sent for item in sent["items"]] == (
+            [] if state == "open" else [(state, ended)]
+        )
+        [row] = await rows(r)
+        assert row[0] == state
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+@pytest.mark.parametrize("reason", ["stale", "not_core", "written"])
+def test_a_pull_request_the_hub_does_not_keep_current_is_read_as_before(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    github = start_github(world=world())
+    merge(github)
+    calls = names(monkeypatch, {"kept": False, "reason": reason})
+    hub = Hub()
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        await opened(r, sid)
+        env = contexts(r, hub, tmp_path)
+        before = reads(github)
+        assert await outcomes.round(env) == 1
+        assert (reads(github), len(calls)) == (before + 1, 1)
+        assert hub.sent[0]["items"][0]["outcome"] == "merged"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_the_merged_head_and_base_come_from_the_hub(monkeypatch: pytest.MonkeyPatch) -> None:
+    """B-033: what the watch covers first, then the hub's answer by name, asked only while the head and base are not
+    kept yet; a pull request the hub names as anything but merged gives none."""
+    env: Any = SimpleNamespace(sessions=SimpleNamespace(context=None))
+    known: set[str] = set()
+    monkeypatch.setattr(outcomes.obligations, "merged_known", lambda _env, op: op in known)
+    covered: list[tuple[str, str] | None] = [("b" * 40, "develop"), None, None, None]
+    fake = SimpleNamespace(covered_pull=lambda _context, _key: covered.pop(0))
+    monkeypatch.setattr(outcomes, "_watch", lambda: fake)
+    ended = {**KEPT, "state": "merged", "ended_at": "2026-12-23T10:00:00.000Z"}
+    calls = names(monkeypatch, {"kept": True, "facts": ended})
+    pull = outcomes.Pull("op", "s", TASK, WG, REPO, 1, "merged", SERVED_AT, None, 1, TAG, False)
+
+    def merged(found: outcomes.Pull = pull) -> tuple[str, str] | None:
+        return asyncio.run(outcomes._merged_pull(env, found))
+
+    assert (merged(), calls) == (("b" * 40, "develop"), [])
+    assert (merged(), len(calls)) == (("a" * 40, "main"), 1)
+    assert merged(replace(pull, epoch=None, tag=None)) == ("a" * 40, "main")  # a link without its tag
+    names(monkeypatch, {"kept": True, "facts": KEPT})
+    assert merged() is None
+    names(monkeypatch, {"kept": False, "reason": "stale"})
+    assert merged() is None
+    known.add("op")
+    calls = names(monkeypatch, {"kept": True, "facts": ended})
+    monkeypatch.setattr(outcomes, "_watch", lambda: SimpleNamespace(covered_pull=lambda _context, _key: None))
+    assert (merged(), calls) == (None, [])
+
+
+def test_the_merged_head_is_known_once_its_rule_loaded() -> None:
+    env: Any = SimpleNamespace()
+    assert outcomes.obligations.merged_known(env, "op") is False
+    kept = outcomes.obligations.kept(env)
+    kept.merged["op"] = outcomes.obligations.Merged("a" * 40, "main", None, loaded=False)
+    assert outcomes.obligations.merged_known(env, "op") is False
+    kept.merged["op"] = outcomes.obligations.Merged("a" * 40, "main", None)
+    assert outcomes.obligations.merged_known(env, "op") is True

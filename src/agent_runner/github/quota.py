@@ -938,9 +938,9 @@ def pack(entry: Cached) -> Cached:
 class ResponseCache:
     """`GET` answers by token digest and URL (module docstring): those that may change (`entries`, at most `limit`
     bytes) and the objects named by their SHA (`objects`, at most `object_limit` bytes), the commits the daemon has seen
-    by token digest, repository and SHA (`commits`, at most `COMMITS_KEPT`), the write generation of every repository this daemon wrote to (`generations`, "Fresh answers"), the event generations of GitHub's webhooks
-    (`events`, per repository and per scope of `scope_of`) and the GitHub owners whose webhooks are live until a time
-    (`live`, ADR-798 A1)."""
+    by repository and SHA (`commits`, at most `COMMITS_KEPT`), the write generation of every repository this daemon
+    wrote to (`generations`, "Fresh answers"), the event generations of GitHub's webhooks (`events`, per repository and
+    per scope of `scope_of`) and the GitHub owners whose webhooks are live until a time (`live`, ADR-798 A1)."""
 
     limit: int = CACHE_BYTES
     entries: OrderedDict[tuple[str, str], Cached] = field(default_factory=OrderedDict)
@@ -948,7 +948,7 @@ class ResponseCache:
     object_limit: int = OBJECT_BYTES
     objects: OrderedDict[tuple[str, str], Cached] = field(default_factory=OrderedDict)
     objects_size: int = 0
-    commits: OrderedDict[tuple[str, str, str], None] = field(default_factory=OrderedDict)
+    commits: OrderedDict[tuple[str, str], None] = field(default_factory=OrderedDict)
     generations: dict[str, int] = field(default_factory=dict)
     repo_events: dict[str, int] = field(default_factory=dict)
     events: OrderedDict[tuple[str, str], int] = field(default_factory=OrderedDict)
@@ -1018,17 +1018,17 @@ class ResponseCache:
         self.commits.clear()
         self.size = self.objects_size = 0
 
-    def saw_commit(self, key: str, repo: str, sha: str) -> None:
-        """GitHub named `sha` as a commit of `repo` to the token of `key`: a commit never becomes anything else."""
-        named = (key, repo.lower(), sha)
+    def saw_commit(self, repo: str, sha: str) -> None:
+        """GitHub named `sha` as a commit of `repo`: a commit never becomes anything else (`objects.commit_sha`)."""
+        named = (repo.lower(), sha)
         self.commits[named] = None
         self.commits.move_to_end(named)
         while len(self.commits) > COMMITS_KEPT:
             self.commits.popitem(last=False)
 
-    def knows_commit(self, key: str, repo: str, sha: str) -> bool:
-        """Whether GitHub named `sha` as a commit of `repo` to the token of `key` before (`saw_commit`)."""
-        return (key, repo.lower(), sha) in self.commits
+    def knows_commit(self, repo: str, sha: str) -> bool:
+        """Whether GitHub named the full SHA `sha` as a commit of `repo` before (`saw_commit`)."""
+        return (repo.lower(), sha) in self.commits
 
     def generation(self, repo: str | None, scope: str | None = None) -> int:
         """The write generation of `repo` (0 before the first write and outside a repository); of its own answer

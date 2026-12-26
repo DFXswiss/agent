@@ -27,6 +27,7 @@ import pytest
 
 from agent_runner.crypto import prnotice
 from agent_runner.github import merge_base, ops, pullbatch, pulls, stand_in, text_rules, watch
+from agent_runner.github.client import GitHubError
 from agent_runner.sessions import records
 from agent_runner.sync.http import HubTransportError
 
@@ -156,14 +157,15 @@ def test_the_hubs_state_is_reported_and_github_is_read_only_when_the_hub_asks(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
-def test_a_due_text_is_read_from_the_rounds_query_once_github_settled_the_pull_request(
+def test_a_due_text_is_read_from_the_rounds_query_also_before_github_settled_the_pull_request(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-809 section 3 for the read of step 10: a link with the hub's state whose title and text are due names
     itself to the round's GraphQL batch only once its identity is picked (`pullbatch.want`), never by repository in
-    `run_once`. In the first round GitHub has not settled its merge state, so the query's answer is not taken for the
-    text (`pullbatch.pull` with `text`) and the pull request is read with REST; once GitHub settled it, the next round
-    takes the pull request and the base tip from its one query. The judgement goes back with the hub's mark both
+    `run_once`. In the first round GitHub has not settled its merge state, so the query names no count of changed files
+    (`pullbatch.pull` with `text`): the text is new, so the query is asked again for the count (`pulls.read_counted`)
+    and nothing is read with REST (ADR-2032 S11); the next round takes the pull request and the base tip from its one
+    query. The judgement goes back with the hub's mark both
     times, and a round the hub asks for nothing sends no query.
 
     Red on the old state: `run_once` named every due covered link by repository, so every key's query asked for it,
@@ -188,8 +190,8 @@ def test_a_due_text_is_read_from_the_rounds_query_once_github_settled_the_pull_r
         before = len(r.journal())
         await watch.run_once(deliverer)
         first = r.journal()[before:]
-        assert first[0] == "POST /graphql"
-        assert f"GET /repos/{REPO}/pulls/1" in first  # not settled yet: REST
+        assert first.count("POST /graphql") == 2  # not settled yet: the query again, never REST
+        assert f"GET /repos/{REPO}/pulls/1" not in first
         assert hub.reports[-1]["pull"]["text_mark"] == MARK
         core(hub, hub_pull(github, text_mark=NEWER))
         before = len(r.journal())
@@ -697,3 +699,64 @@ def test_a_new_conflict_read_at_github_is_confirmed_by_a_second_report_in_a_row(
     assert watch._confirmed(context, item, "d" * 40, "f" * 40) is True
     assert watch._unconfirmed(context) == {}
     assert watch._confirmed(context, item, "d" * 40, "f" * 40) is False
+
+
+# -- the count of changed files GitHub has not named yet (ADR-2032 S11) ------------------------------------------------
+
+
+def unsettled(title: str = "T", base: str = "main", *, counted: int | None = None) -> dict[str, Any]:
+    head = {"ref": "feature", "sha": SHA, "repo": {"full_name": "octo-org/hello"}}
+    pull = {"number": 1, "state": "open", "head": head, "base": {"ref": base, "sha": SHA}, "title": title}
+    return {**pull, "body": None, "user": {"type": "User"}, "changed_files": counted}
+
+
+@synced
+async def test_a_text_judged_before_needs_no_count_and_a_new_one_reads_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A text judged before under the same key costs no read while GitHub has not counted the changed files; a new one
+    is judged on the pull request read with its count, under that pull request's own key; a read that fails or a pull
+    request retargeted meanwhile is judged in a later round."""
+    deliverer = faked(monkeypatch, Fakes())
+    monkeypatch.undo()
+    counts: list[Any] = []
+    judged: list[Any] = []
+
+    async def tip(*_args: Any) -> str:
+        return SHA
+
+    async def rule_of(*_args: Any) -> tuple[Any, str]:
+        return "rule", "digest"
+
+    async def read_counted(*_args: Any) -> dict[str, Any]:
+        found = counts.pop(0)
+        if isinstance(found, BaseException):
+            raise found
+        return dict(found)
+
+    async def facts_of(_client: Any, _repo: str, _number: int, pull: Any, *, rule: Any) -> Any:
+        judged.append((pull["title"], pull["changed_files"], rule))
+        return "facts"
+
+    async def tell(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(watch.merge_base, "_tip", tip)
+    monkeypatch.setattr(watch, "_rule_of", rule_of)
+    monkeypatch.setattr(pulls, "read_counted", read_counted)
+    monkeypatch.setattr(watch.pull_text, "facts_of", facts_of)
+    monkeypatch.setattr(watch.pull_text, "written", lambda _facts: False)
+    monkeypatch.setattr(watch, "_text_tell", tell)
+
+    async def read(pull: dict[str, Any]) -> str | None:
+        found = watch.Found(watch.CLEAN)
+        client: Any = SimpleNamespace(cache_key="key")
+        session: Any = SimpleNamespace(id="s", state="idle")
+        return await watch._text_round(deliverer, client, session, link(), pull=pull, found=found)
+
+    counts += [GitHubError("unreachable"), unsettled(base="other", counted=3), unsettled("Newer", counted=3)]
+    assert await read(unsettled()) is None
+    assert await read(unsettled()) is None
+    assert judged == []
+    assert await read(unsettled()) == watch._text_key(unsettled("Newer"), "")
+    assert judged == [("Newer", 3, "rule")]
+    assert await read(unsettled("Newer")) == watch._text_key(unsettled("Newer"), "")  # judged before: no count read
+    assert (len(judged), counts) == (1, [])

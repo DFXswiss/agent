@@ -24,7 +24,10 @@ this device, also of tasks that ended long ago - the one-time catch-up the owner
    `agent_runner.github.watch.served_outcome`: a merge with GitHub's time, or an open state, until the hub's
    `served_until`) is taken from there with no read (`_served`); a close (a pull request may be reopened) and every pull
    request without it - an older hub, the switch off, a link the hub does not cover or whose reader's row is not
-   current, a `served_until` that passed - is read as above;
+   current, a `served_until` that passed - is asked of the hub by its name first (`_hub_outcome`, ADR-2032 S11:
+   `agent_runner.github.hubpull.outcome`, one hub call): for a pull request of a core repository whose reader keeps it
+   current - one another device watches, or one whose task closed - the hub answers open, merged or closed with
+   GitHub's time, and nothing is read at GitHub. For every other answer it is read as above;
 3. **report**: the pull requests that ended, as `{session_id, epoch, tag, outcome, at}` in pages of `PAGE` items. A
    link registered before the runner kept its epoch and tag is named under every epoch of the workgroup the device
    holds; the hub answers `found` for the one it knows, which is kept. The hub's answer per task is stored for every
@@ -50,13 +53,14 @@ stored stays (final), a close stored turns open again when the hub
 names the open state (a reopen, which ends the reports of the close). When the hub names nothing current of it, the
 round reads nothing, logs `pr_outcome_unread` with the reason `hub_not_current` (once per `RECHECK`, never with
 repository or number) and asks again next round; a close stored stays then. The review facts of a covered merged pull
-request take its head and base from what the hub named (`obligations.read`, `pulled`). A link the hub does not cover
-is read as in step 2, also one the hub covered whose assignment names no state of it any more (its reader's state is no
-longer served; the hub then takes the device's report again) or no longer names it at all (the hub books its end
-without the watch's report), unless the hub named its merge; the round logs `pr_outcome_uncovered` with why the
-coverage ended once (`_uncovered`, never with repository or number). After a start the
-first round waits for the watch's first assignment, at most one `ROUND_S` (`after_first_assignment`), so it reads no
-link the hub covers before the hub named it.
+request take its head and base from what the hub named (`obligations.read`, `pulled`), and those of any other merged
+pull request from the hub's answer by its name while the hub keeps it current (`_merged_pull`). A link the hub does not
+cover is read as in step 2, also one the hub covered whose assignment names no state of it any more (its reader's state
+is no longer served; the hub then takes the device's report again) or no longer names it at all (the hub books its end
+without the watch's report), unless the hub named its merge; the round logs `pr_outcome_uncovered` with why the coverage
+ended once (`_uncovered`, never with repository or number). After a start the first round waits for the watch's first
+assignment, at most one `ROUND_S` (`after_first_assignment`), so it reads no link the hub covers before the hub named
+it.
 """
 
 from __future__ import annotations
@@ -74,7 +78,7 @@ from agent_runner.contexts import obligations
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.credentials import acting
 from agent_runner.crypto import context as crypto
-from agent_runner.github import app, identity, merge, ops, quota
+from agent_runner.github import app, hubpull, identity, merge, ops, quota
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest
@@ -183,15 +187,43 @@ async def _read(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None]:
 
 async def _reviews(env: ContextEnv, pull: Pull) -> None:
     """The review facts at the merged head of a pull request (module docstring, step 4; `obligations.read`), with the
-    merged head and base the hub named of a covered link (`pulled`); `Unread` when they cannot be read."""
-    key = _key(pull)
-    pulled: tuple[str, str] | None = None if key is None else _watch().covered_pull(env.sessions.context, key)
+    merged head and base the hub named (`_merged_pull`); `Unread` when they cannot be read."""
+    pulled = await _merged_pull(env, pull)
 
     async def read(client: GitHubClient) -> None:
         await obligations.read(env, pull.operation_id, client, pull.repo, pull.number, pulled=pulled)
 
     # the review rule's reads: the pull request, its files, commits and comments, `REVIEW.md` and the trusted files
     await _with_client(env, pull, ops.READ_CONTENTS, tuple(merge.REVIEW_READS), read)
+
+
+async def _merged_pull(env: ContextEnv, pull: Pull) -> tuple[str, str] | None:
+    """The merged head and base of a merged pull request as the hub names them: of a covered link from the conflict
+    watch (`covered_pull`), else from the hub's answer by its name, asked only while this daemon has not read them yet
+    (`obligations.merged_known`); None: `obligations.read` takes what it kept or reads GitHub."""
+    key = _key(pull)
+    covered: tuple[str, str] | None = None if key is None else _watch().covered_pull(env.sessions.context, key)
+    if covered is not None or obligations.merged_known(env, pull.operation_id):
+        return covered
+    found = await _hub_outcome(env, pull)
+    return None if found is None or found.state != "merged" else (found.head_sha, found.base)
+
+
+async def _hub_outcome(env: ContextEnv, pull: Pull) -> hubpull.Outcome | None:
+    """The outcome of the pull request the hub keeps current, asked by its name (module docstring, step 2), None when
+    it must be read at GitHub. The hub alone decides whether its state stands in for GitHub's (E-76); it answers only
+    a session of the core organization placed on this device."""
+    return await hubpull.outcome(env.sessions.context, pull.session_id, pull.operation_id, pull.repo, pull.number)
+
+
+async def _state(env: ContextEnv, pull: Pull) -> tuple[str, datetime | None]:
+    """The state of a due pull request (module docstring, step 2): what the hub served the conflict watch, else what
+    the hub keeps of it, else GitHub's; `Unread` when it cannot be read."""
+    served = _served(env, pull)
+    if served is not None:
+        return served
+    kept = await _hub_outcome(env, pull)
+    return (kept.state, kept.at) if kept is not None else await _read(env, pull)
 
 
 async def _with_client[T](
@@ -321,8 +353,7 @@ async def read_due(env: ContextEnv, pulls: Sequence[Pull]) -> list[Pull]:
             found[pull.operation_id] = await _take(env, pull, taken)
     for pull in due(uncovered, env.now()):
         try:
-            served = _served(env, pull)
-            outcome, at = served if served is not None else await _read(env, pull)
+            outcome, at = await _state(env, pull)
         except Unread as unread:
             env.line(f"pr_outcome_unread operation_id={pull.operation_id} reason={unread}")
             await _store_read(env, pull, None, None)
