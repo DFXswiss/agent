@@ -7,9 +7,12 @@ steps of the samples kept before the write path existed, `FILL_STEPS` steps of `
 per pass, each in its own transaction with a pause after it (the job runs in the hub's process beside its requests),
 then the rows of the newest samples kept before, until its cursor is done - after that a pass reads only the cursor's
 row, and until then the course says it is not complete (`history_page.prepared`, ADR-2721);
-`subscriptions.fill_usage_hours` sums the hours of the token use stored before its trigger existed
-(`agent_hub.subscriptions.usagehours`), one hour per transaction, at the first start of this release before the hub
-serves a request (`at_start`, as `orgs.fill_member_spans`: no request reads the five-minute rows of a whole week) -
+`subscriptions.fill_gaps` writes, every `GAP_SECONDS`, the steps a request left to it after a gap
+(`agent_hub.subscriptions.steps.fill_gap`, migration `20261226092037_subscription_step_gap`), at most `GAP_STEPS`
+samples per pass, each in its own transaction with the pause of the backfill after it - with no gap left a pass is one
+transaction of two probes; `subscriptions.fill_usage_hours` sums the hours of the token use stored before its trigger
+existed (`agent_hub.subscriptions.usagehours`), one hour per transaction, at the first start of this release before the
+hub serves a request (`at_start`, as `orgs.fill_member_spans`: no request reads the five-minute rows of a whole week) -
 after that a pass reads only its row; `subscriptions.sum_usage_days` sums the token use per hour of the clock into the
 day rows of the two bar charts (`agent_hub.subscriptions.usagedays`, ADR-2880): each hour that ended and the late rows,
 `DAY_STEPS` steps per source and pass, each in its own transaction with a pause after it, and the past at the first
@@ -44,13 +47,17 @@ FILL_STEPS = 20
 """The steps of one pass of the backfill."""
 FILL_PAUSE_SECONDS = 0.05
 """The pause after each step of the backfill (as `agent_hub.tasks.kept.PAUSE_SECONDS`)."""
-
+GAP_SECONDS = 5.0
+"""The time between two passes of `subscriptions.fill_gaps`: how long at most a step a request left after a gap waits
+for its row while no pass is behind."""
+GAP_STEPS = 20
+"""The samples one pass of `subscriptions.fill_gaps` completes, each in its own transaction."""
 DAY_SECONDS = 1.0
 """The time between two passes of `sum_usage_days`: short, so a request finds few late rows and hours that are not
 summed (ADR-2880). A pass without work reads its two marks and the late rows."""
 DAY_START_SECONDS = 30.0
 """How long the first pass of `sum_usage_days`, which holds up the first start of its release, sums the past at most, so
-no volume keeps the hub from serving (measured: 13 s for 1.27 million five-minute rows of each source, ADR-2880)."""
+no volume keeps the hub from serving (measured: 12 s for 1.27 million five-minute rows of each source, ADR-2880)."""
 DAY_STEPS = 100
 """The steps per source of one pass of `sum_usage_days`, so a pass ends before the hub's stop gives up on it
 (`agent_hub.jobs.runner.STOP_GRACE_SECONDS`)."""
@@ -96,6 +103,20 @@ def fill_steps(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> 
     for _ in range(FILL_STEPS):
         with transaction(context.pool) as connection:
             found = steps.fill(connection, context.clock())
+        if found is None:
+            break
+        written += found
+        sleep(FILL_PAUSE_SECONDS)
+    return written
+
+
+def fill_gaps(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
+    """One pass of `subscriptions.fill_gaps` (module docstring): steps of `steps.fill_gap` until no gap is left or
+    `GAP_STEPS`, each in its own transaction and followed by `sleep` of the pause; the number of rows written."""
+    written = 0
+    for _ in range(GAP_STEPS):
+        with transaction(context.pool) as connection:
+            found = steps.fill_gap(connection)
         if found is None:
             break
         written += found
@@ -162,6 +183,7 @@ JOBS = (
     Job("subscriptions.prune_history", float(SAMPLE_SECONDS), prune_history, initial_delay_seconds=60.0),
     Job("subscriptions.prune_steps", float(SAMPLE_SECONDS), StepSweep(), initial_delay_seconds=90.0),
     Job("subscriptions.fill_steps", FILL_SECONDS, fill_steps, initial_delay_seconds=0.0),
+    Job("subscriptions.fill_gaps", GAP_SECONDS, fill_gaps, initial_delay_seconds=GAP_SECONDS),
     Job("subscriptions.fill_usage_hours", FILL_SECONDS, fill_usage_hours, at_start=True),
     Job("subscriptions.sum_usage_days", DAY_SECONDS, sum_usage_days, at_start=True),
     Job("subscriptions.warm_signatures", WARM_SECONDS, warm_signatures, initial_delay_seconds=0.0, at_start=True),

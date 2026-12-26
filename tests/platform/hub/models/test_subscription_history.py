@@ -23,6 +23,7 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import history, jobs, stepcourse, summary
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.kept import history as kept_history
+from tests.platform.hub.models.steps_support import drained
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -347,12 +348,17 @@ def test_samples_older_than_the_retention_are_pruned(keys: Keys) -> None:
         "subscriptions.prune_history",
         "subscriptions.prune_steps",
         "subscriptions.fill_steps",
+        "subscriptions.fill_gaps",
         "subscriptions.fill_usage_hours",
         "subscriptions.sum_usage_days",
         "subscriptions.warm_signatures",
         "subscriptions.prune_rotations",
     ]
     assert jobs.JOBS[0].interval_seconds == history.SAMPLE_SECONDS
+    # the new samples came more than the retention after the old ones: their steps wait for the job
+    # subscriptions.fill_gaps, which writes them from the old samples, so the pruning keeps those until its pass
+    assert jobs.prune_history(keys.hub) == 0
+    drained(keys.hub)
     assert jobs.prune_history(keys.hub) == 2
     assert [row[1] for row in _samples(meter, record)] == [parse_time(kept)]
     assert keys.rows("SELECT at FROM hub.operator_sample") == [(parse_time(kept),)]

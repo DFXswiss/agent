@@ -20,12 +20,14 @@
 import { meOrgs } from '../account/session';
 import { openCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
+import { isUuid7 } from '../encoding/ids';
 import { parseJson } from '../encoding/json';
 import { isProgramSubscriptionBody, type ProgramSubscriptionBody } from '../credentials/records';
 import { isMailbox, openSubscription, type Program } from '../credentials/subscriptions';
 import { adminLog, orgAuthorKey, type OrgKey, orgKeys } from '../credentials/orgkeys';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
+import { keysAre } from '../requests/bodies';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
 import type { StoreState } from '../store';
 import type { TasksContext } from '../tasks/pull';
@@ -119,14 +121,20 @@ function askingOf(body: Record<string, unknown>): string[] | null {
   return found.subscriptions.filter((item): item is string => typeof item === 'string');
 }
 
+/** The most records `unchecked` names (`contracts/api/org-subscriptions.response.json`): the limits of both programs. */
+const MAX_UNCHECKED = 401;
+
 /** The records whose signature the hub has not checked yet (`unchecked`), none from an older hub, which sends no such
- *  field; a malformed one is refused like every malformed answer of this route. */
-function uncheckedOf(body: Record<string, unknown>): ReadonlySet<unknown> {
+ *  field; one that breaks the contract, also one without `owner_requests` beside it, is refused like every malformed
+ *  answer of this route. */
+function uncheckedOf(body: Record<string, unknown>): ReadonlySet<string> {
   const found = body.unchecked;
   if (found === undefined) return new Set();
-  const named = isRecord(found) ? found.subscriptions : null;
-  if (!Array.isArray(named) || !named.every((item) => typeof item === 'string')) throw new HubError('unavailable', 200);
-  if ((found as Record<string, unknown>).count !== named.length) throw new HubError('unavailable', 200);
+  if (!isRecord(found) || !keysAre(found, ['count', 'subscriptions']) || askingOf(body) === null)
+    throw new HubError('unavailable', 200);
+  const { count, subscriptions: named } = found;
+  if (!Array.isArray(named) || named.length > MAX_UNCHECKED || !named.every(isUuid7) || count !== named.length)
+    throw new HubError('unavailable', 200);
   return new Set(named);
 }
 
@@ -152,7 +160,7 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
   // the ones whose need names a blocker
   const named = asking === null ? null : new Set(asking);
   const listed = listedItems(body).filter((item) =>
-    named === null ? item.need !== null && item.need.blocker !== null && !unchecked.has(item.id) : named.has(item.id),
+    named === null ? item.need !== null && item.need.blocker !== null : named.has(item.id),
   );
   const sealed = sealedOf(body);
   const entries = addressEntries(body.addresses);

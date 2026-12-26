@@ -17,7 +17,7 @@ Section 3 stays as it is.
   A feature pull request goes into `develop`; after the defect-free Review 1 comment of its head the light checks run as before and cover every light test the change touches, selected fail-closed.
   The release pull request `develop` -> `staging` runs only the light checks.
   Before every merge of the release pull request `staging` -> `main`, every heavy suite of the repository (full CI, end-to-end, visual and the others), each started by hand (in `DFXswiss/agent` through its release suites, sections 9 and 11), has passed on exactly its head, together with a release review and the Cloudflare security review of the released range.
-  A core repository without `staging` needs neither review for its release pull request `develop` -> `main` (owner decision of 2026-12-15).
+  A core repository without `staging` needs neither review for its release pull request `develop` -> `main` (owner decision of 2026-12-15); `DFXswiss/packages` has `staging` since 2026-12-26 (section 12).
   Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): in `DFXswiss/agent` fresh results of the heavy tests take the place of the heavy runs on a release head.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -76,6 +76,7 @@ Only the light checks as today: in `DFXswiss/agent` from the push run of its hea
 from the release pull request's own run.
 No review comments and no heavy suite: unchanged.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): nothing of it for `DFXswiss/agent`; the status `heavy results check` a person can post there informs and is required nowhere.
+Changed by section 12 for `DFXswiss/packages`.
 
 ### 4. Stage 3: release pull request into `main`
 
@@ -100,6 +101,7 @@ A core repository without `staging` (`DFXswiss/packages`, `DFXswiss/docs`) reach
 It needs only its own checks of that pull request: items 3 and 4 and the release gate (section 7) do not apply to it, and item 2 has nothing to run, since neither repository has a heavy suite.
 This is the owner's decision of 2026-12-15, asked whether to remove the release gate from `DFXswiss/packages` and whether that holds for `DFXswiss/docs` too: "ja, entfernen, auch für docs".
 Until then this section asked for both reviews there.
+Changed by section 12 for `DFXswiss/packages`, which has `staging` and a release gate since the owner's order of 2026-12-26; for `DFXswiss/docs` this stays.
 
 ### 5. The Cloudflare security review
 
@@ -303,6 +305,18 @@ So, superseding only the automatic starts of sections 8 and 9:
   so no gate file on `main`, `staging` or `develop` starts a suite.
 - Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): `platform-web` of the release suites also holds the checks that no push runs any more, the web and E2E static checks, the web consistency and UI tests and the release build checks of the web client, in its jobs `web`, `vitest` and the new `e2e static`.
   The gate requires `web` and `e2e static` by name (`REQUIRED_JOBS`), so a run of `platform-web` without one of them never passes; every job of the run must succeed, as before.
+
+### 12. Amendment of 2026-12-26: DFXswiss/packages releases through staging
+
+The owner's order of 2026-12-26: `DFXswiss/packages` gets the same release process as `DFXswiss/agent`.
+So the decision of 2026-12-15 in section 4 no longer holds for that repository; for `DFXswiss/docs` it stays.
+
+- Its changes reach `main` through `develop` -> `staging` -> `main`, and stage 3 asks there for the light checks, the release review and the Cloudflare security review of exactly the head.
+- In stage 2 its release pull request `develop` -> `staging` has only the source check `release source branch`; the merge into `staging` runs `PR CI` whole on the `staging` head, and stage 3 reads that run.
+  A merge through the hub also needs a green `PR CI` run of the `develop` head, which a person starts by hand on `develop` where the head has none.
+- Its gate, `.github/workflows/release-gate.yml`, has no item for heavy results, since the repository has no heavy suite.
+- It sets a commit status per item (`release gate / <item>`) next to `release gate`, as section 7 describes and the order asks; section 10 does not apply there.
+- The merge into `main` publishes nothing: the stable npm release stays a person's own dispatch.
 
 ## Consequences
 
