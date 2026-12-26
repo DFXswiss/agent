@@ -44,7 +44,6 @@
     "what": "sorted.rows.length",
     "count": 1
   },
-  { "file": "src/ui/screens/home/AttentionGroup.tsx", "kind": "limit", "what": "limit", "count": 1 },
   { "file": "src/ui/screens/home/AttentionGroup.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
   {
     "file": "src/ui/screens/home/DeployApprovals.tsx",

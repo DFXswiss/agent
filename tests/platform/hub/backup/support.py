@@ -303,6 +303,7 @@ class Estate:
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
         repo_watch, repo_item, core_repo, core_pull = new_id(), new_id(), new_id(), new_id()
+        measuring_run, measuring_job = new_id(), new_id()
         pull_record, todo_item = new_id(), new_id()
         outside_pull, outside_record = new_id(), new_id()
         merge_obligation, release_id, approval_id = new_id(), new_id(), new_id()
@@ -527,6 +528,22 @@ class Estate:
                 "INSERT INTO hub.entry_repair (org_id, repo_id, list, entry, task_id, asking_task_id, operation_id,"
                 " assigned_at) VALUES (%s, %s, 'test-results', 'hub/tasks', %s, %s, %s, %s)",
                 (org, core_repo, self.task, self.task, new_id(), now),
+            ),
+            # a measuring run of the repository with one VM and one finished row (ADR-2852)
+            (
+                "INSERT INTO hub.measuring_run (id, org_id, repo_id, head, night, state, created_at)"
+                " VALUES (%s, %s, %s, %s, '2026-12-27', 'measuring', %s)",
+                (measuring_run, org, core_repo, "a" * 40, now),
+            ),
+            (
+                "INSERT INTO hub.measuring_job (id, org_id, run_id, kind, state, cores, seconds)"
+                " VALUES (%s, %s, %s, 'test', 'waiting', 4, 12.5)",
+                (measuring_job, org, measuring_run),
+            ),
+            (
+                "INSERT INTO hub.measuring_row (org_id, run_id, list, entry, job_id, report, verdict, at)"
+                " VALUES (%s, %s, 'test-results', 'hub/tasks', %s, 'a line', 'pass', %s)",
+                (org, measuring_run, measuring_job, now),
             ),
             (
                 # the repositories its installation reaches as GitHub last answered (ADR-1316 D-2)
@@ -1182,6 +1199,14 @@ class Estate:
                 (new_id(), release_id, org, wg, writer.id, new_id(), now, now, now, now, now, now),
             ),
             (
+                # a done update of a runner device in the rollout of that request (ADR-1821 section 14): `reason`
+                # belongs to a failed one alone
+                "INSERT INTO hub.release_update (release_id, device_id, org_id, wg_id, commit_sha, state, exit_status,"
+                " runner_sha, ordered_at, updated_at) VALUES (%s, %s, %s, %s, repeat('e', 40), 'done', 0,"
+                " repeat('e', 40), %s, %s)",
+                (release_id, new_id(), org, wg, now, now),
+            ),
+            (
                 # the merge constraints the hub keeps of the workgroup, every column filled (ADR-1316 D-7)
                 "INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts,"
                 " verdict_profile, checks_green, github_approvals, separate_duties, protected_branches,"
@@ -1745,6 +1770,11 @@ class Estate:
                 " VALUES (%s, 1800, '2026-11-21T12:00:00Z', %s, '2026-11-21T12:10:00Z', 42.5, NULL)",
                 (self.subscription, writer.id),
             ),
+            # that sample's steps left to the job (migration 20261226092037_subscription_step_gap)
+            (
+                "INSERT INTO hub.subscription_step_gap (credential_id, bucket) VALUES (%s, %s)",
+                (self.subscription, now),
+            ),
             # and the figures of its newest sample (migration 20261224221700_subscription_newest)
             (
                 "INSERT INTO hub.subscription_newest (credential_id, owner_id, at, starts, general, fable)"
@@ -1916,6 +1946,10 @@ class Estate:
                 "INSERT INTO hub.operator_step (device_id, label, step, ts, at, read, general, fable)"
                 " VALUES (%s, 'seat-a', 300, '2026-11-21T12:00:00Z', '2026-11-21T12:01:00Z', true, 10.0, 0.0)",
                 (device.id,),
+            ),
+            (
+                "INSERT INTO hub.operator_step_gap (device_id, label, bucket) VALUES (%s, 'seat-a', %s)",
+                (device.id, now),
             ),
             (
                 "INSERT INTO hub.operator_newest (device_id, label, read, at, starts, general, fable)"

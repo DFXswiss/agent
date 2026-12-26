@@ -33,6 +33,7 @@ event grew with the length of the chat (quadratic in total); the tab hung and fi
    (`<ol>`), keyboard order and find-in-page for everything rendered.
    "Jump to the latest item" (shown with the
    "Show earlier items" button) resets the window and scrolls to and focuses the last row (`tabIndex=-1`).
+   Amended 2026-12-26 by [ADR-1516](../adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 12: "Show earlier items" no longer exists; earlier items come while scrolling, and "Jump to the latest item" stays.
 3. **Patches only when open, at most 20 000 characters at a time** (`ui/chat-items/file/FilePatch.tsx`): a button with
    `aria-expanded` replaces `<details>` (a closed `<details>` keeps its content in the DOM).
    The Playwright chat spec

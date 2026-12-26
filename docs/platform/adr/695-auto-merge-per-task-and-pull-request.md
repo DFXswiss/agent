@@ -428,6 +428,12 @@ Each pass builds the changes first, then up to 24 of all after its reads, four a
 A pull request that cannot be merged as it is is built again after eight minutes instead of five.
 A build that failed after the last change is not built again for a minute (`hubfacts.FAILED_RETRY_S`), so the second call of a pass does not read it again.
 The reader measures what waits and logs an error for a head whose change waits longer than two minutes (`hubfacts.LATE_S`).
+Amendment of 2026-12-26 (#2864 and its follow-up): the facts of a pull request with two clean reviews of its head are renewed once they are older than seven minutes (`hubfacts.RENEW_S`), in turns with the changes of others: every second build puts such a renewal before them.
+Where Review 2 follows the merge (`selfmerge.REVIEW2_AFTER`), a clean Review 1 alone is enough for the renewal.
+A pull request that cannot be merged as it is and did not change, for example with a failed check or a conflict, is renewed after eight minutes instead (`hubfacts.REBUILD_UNMERGEABLE_S`).
+A merge request, a finished or readied pull request that changed and a head without facts come before both and use up neither's turn, so neither the renewals nor the changes starve.
+Before, those rebuilds waited until no change was left, which on a busy day never came: the facts passed their limit of ten minutes, and the hub neither merged the finished pull requests nor took them out of draft.
+While the guard is slow, only changes are built, as before.
 Amended on 2026-12-24 (the follow-up of #2576): a build that failed with nothing changed since keeps the last rank for as long as nothing changes, and is counted as failing (`agent_hub_pull_facts_failing`), never as a late change.
 A pull request without any build waits from the later of its change and the time the hub process first found it due, so one that only now became due is not measured late for an old change.
 The measure runs also while the guard holds the reader, and the alert rule `agent-hub-pull-facts-late` fires as soon as the oldest wait passes two minutes.
@@ -706,6 +712,45 @@ While a hold stands, auto-merge starts no missing light checks of the head eithe
 Outside the core repositories the same two marks count on the hub's own read of the pull request; there an earlier pull request holds only while the hub keeps a row of it, and a quiet pull request is read every half hour, so its hold may end that much later.
 For the same reason a new label may hold up to half an hour late there.
 There the hub asks for the merge of a head once: a hold that appears between that request and the write ends the request, and a person merges that head after the hold.
+
+## Addendum of 2026-12-26: the hub merges by itself only the pull requests of an admin, and those at once
+
+The owner, 2026-12-26, verbatim; the first sentence quotes the rule of 2026-12-24, and a name is replaced by its role in brackets:
+
+> - Einen Entwurf nimmt der Hub erst heraus, wenn keine Session mehr daran arbeitet.
+> das ist falsch, sobald review 2 ohne merge blockierende mängel ist soll direkt gemerged werden, wenn der pr von mir kommt.
+> wichtig: das gilt für alle repos, auch für agent: das automatische mergen gilt nur, wenn der pr bzw die dazugehörende session von mir erstellt worden ist oder von [dem anderen Admin] (der auch admin ist)
+> es gilt nicht für tasks und pr von [einem Mitglied]
+
+**Whose pull request it is** (`agent_hub.automerge.admins`).
+The new condition `not_admin` holds a pull request that comes from no admin of the organization.
+
+- The task that created the pull request counts (`hub.core_pull_task`, role `created`): its person must be an admin of the organization of the pull request.
+- With several creating tasks, each of them must be an admin's.
+- A task that adopted, pushed, rebased, resolved, reviewed or asked for the pull request does not make it an admin's, and neither does a title: everybody can write one.
+- Without a creating task it is no admin's: the hub keeps no record of which GitHub account belongs to which person, and the author GitHub shows is often the App or a shared account, which say nothing.
+- The role is read from `hub.org_member` in the statement that decides, so a role given or taken counts at once; no name and no login stands in the code.
+
+**What it holds.**
+The hub's own merge and its own Ready, in every repository, DFXswiss/agent included: by the switch `hub_self_merge`, by the setting `on`, by the working mode `auto_merge` and by a class.
+It is the first condition on the facts of a head, so the pull request's page, the agent tool and the audit name it at once, together with who can merge.
+The start of missing light checks and the notices about red checks stay as they are for everybody; the task is told `not_admin` once per head when nothing else holds the head any more.
+
+**What stays possible.**
+A merge order lifts the condition, because only an admin sets one (ADR-1433).
+A request under a merge grant (ADR-1905) and a Ready a session asks for are decided as before.
+
+**At once.**
+The rule that a draft waits while a session works on it is gone (`selfmerge.worked_on` is removed): the two reviews name exactly the head, and a new commit starts the conditions anew.
+Everything else holds unchanged: the checks, a conflict, a change request, the protected paths, forks, `off`, a person's draft hold, `waits_for`, `earlier_open` and the freeze.
+
+**Outside the core repositories.**
+The merge reads the creating task from the rows its session wrote (`hub.pr_link_pull`, `hub.pr_involvement`) and keeps `held:not_admin` for every other pull request.
+There a draft still leaves draft only when a session asks for it.
+
+Reads: index probes on the rows of one pull request, in the statements that decide already (ADR-1191).
+Data: hub migration `20261226091500_auto_merge_not_admin` adds the reason to the reason check; no row changes.
+There is no new feature switch, since the owner asked for none.
 
 ## Consequences
 
