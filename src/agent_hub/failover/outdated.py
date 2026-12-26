@@ -109,7 +109,8 @@ def devices(
     connection: Connection, now: datetime, online_seconds: int, *, lock: bool = False, moving: bool = False
 ) -> dict[str, failed.Failed]:
     """The online active devices whose runner is below the minimum runner version, by ID (as a failed device of the
-    device-failure sweep, `offline_since` the hub's time); `lock` holds their rows `FOR UPDATE SKIP LOCKED`, so a
+    device-failure sweep, `offline_since` the hub's time); `lock` holds their rows `FOR NO KEY UPDATE SKIP LOCKED`
+    (`failed.failed_devices`: never `FOR UPDATE`, which a foreign key's share blocks), so a
     device that is connecting - its runner may just have been updated - is not taken in this transaction. Only a
     connection whose version the live channel of this release judged counts (`device_presence.runner_reported`): a
     presence row from before the migration names a version nobody reported yet, so its sessions are not ended for it.
@@ -121,7 +122,7 @@ def devices(
         "SELECT d.id, d.kind, d.owner_org FROM hub.device d JOIN hub.device_presence p ON p.device_id = d.id"
         " WHERE d.state = 'active' AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %s AND p.runner_reported"
         f" AND NOT {runner_version.meets_sql('d')}{grace}"
-        + (" ORDER BY d.id FOR UPDATE OF d SKIP LOCKED" if lock else ""),
+        + (" ORDER BY d.id FOR NO KEY UPDATE OF d SKIP LOCKED" if lock else ""),
         (load.online_after(now, online_seconds), *((now - GRACE,) if moving else ())),
     ).fetchall()
     return {

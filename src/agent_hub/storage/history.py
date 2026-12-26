@@ -781,6 +781,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # who repairs an ignored entry of a repository's lists (ADR-2778, 20261225111114_entry_repair): taken over by
         # the entry's next target once its target is closed or merged, never deleted
         "entry_repair": (Kept(ORG, ("repo_id", "list", "entry")),),
+        # the measuring runs (ADR-2852, 20261226105500_measuring_runs): a run and its VMs move from state to state, a
+        # row gets its report once
+        "measuring_run": (Kept(ORG, ("id",)),),
+        "measuring_job": (Kept(ORG, ("id",)),),
+        "measuring_row": (Kept(ORG, ("run_id", "list", "entry")),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted
         "wg_merge_constraints": (Kept(WG, ("wg_id",)),),
@@ -1150,6 +1155,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the same per device and token file; the samples are in operator_sample and row_history"
             " (subscriptions.steps, 20261224091001_subscription_step)",
+        ),
+        "subscription_step_gap": (
+            "3c",
+            "the key of a record's sample whose steps a request wrote only near it, deleted when the job"
+            " subscriptions.fill_gaps has written the rest; the samples are in subscription_sample and row_history"
+            " (subscriptions.steps, 20261226092037_subscription_step_gap)",
+        ),
+        "operator_step_gap": (
+            "3c",
+            "the same per device's sample of a token file; the samples are in operator_sample and row_history"
+            " (subscriptions.steps, 20261226092037_subscription_step_gap)",
         ),
         "subscription_newest": (
             "3c",

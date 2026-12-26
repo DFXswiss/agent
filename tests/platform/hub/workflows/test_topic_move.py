@@ -38,6 +38,7 @@ from agent_hub.automation import engine
 from agent_hub.db.pool import transaction
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
+from agent_hub.tasks.fields import STATUS_KEPT
 from agent_hub.workflows import moves, store
 from agent_hub.workitems import follow
 from tests.platform.hub import lock_waits
@@ -908,38 +909,40 @@ def _step_held_after_its_append(desk: Desk, monkeypatch: pytest.MonkeyPatch, mea
         worker.join(timeout=30.0)
 
 
-def _step_held_before_its_append(desk: Desk, monkeypatch: pytest.MonkeyPatch, meanwhile: Any) -> None:
-    """One pass of the job whose step stops right before its audit append - every lock it takes for its tasks held,
-    the global audit lock not yet - while `meanwhile` runs; then the step goes on."""
+def _step_held_before_its_tasks(desk: Desk, monkeypatch: pytest.MonkeyPatch, meanwhile: Any) -> None:
+    """One pass of the job whose step stops right before it moves its tasks - its topic's configuration rows and the
+    move's row held, the global audit lock and the task rows not yet - while `meanwhile` runs; then the step goes on."""
     reached, release = threading.Event(), threading.Event()
+    real = moves._move
 
-    def append(*args: Any, **kwargs: Any) -> Any:
+    def move_tasks(*args: Any, **kwargs: Any) -> Any:
         reached.set()
         assert release.wait(timeout=30.0)
-        return append_audits(*args, **kwargs)
+        return real(*args, **kwargs)
 
-    monkeypatch.setattr(moves, "append_audits", append)
+    monkeypatch.setattr(moves, "_move", move_tasks)
     monkeypatch.setattr(moves, "PASS_STEPS", 1)
     worker = threading.Thread(target=lambda: moves.run(_context(desk)))
     worker.start()
     try:
-        assert reached.wait(timeout=10.0), "the step did not come to its append"
+        assert reached.wait(timeout=10.0), "the step did not come to its tasks"
         meanwhile()
     finally:
         release.set()
         worker.join(timeout=30.0)
 
 
-def test_before_its_append_a_step_holds_nothing_a_configuration_request_of_another_topic_or_workflow_waits_for(
+def test_before_its_tasks_a_step_holds_nothing_a_configuration_request_of_another_topic_or_workflow_waits_for(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-1191 section 3, the window of a step before its audit append. The step holds the configuration it moves by -
-    the topic's row of `hub.topic_workflow` and its workflow's row, `FOR SHARE` as a status change holds them - never
-    the organization's lock of the configuration, so in that window a configuration request of another workflow or
-    topic of the organization goes on (a step of 5 tasks held the organization's lock up to 228.5 ms at 100,000 tasks
+    """ADR-1191 section 3, the window of a step before it takes the audit lock and its tasks. The step holds the
+    configuration it moves by - the topic's row of `hub.topic_workflow` and its workflow's row, `FOR SHARE` as a status
+    change holds them - never the organization's lock of the configuration, so in that window a configuration request of
+    another workflow or topic of the organization goes on (a step of 5 tasks held the
+    organization's lock up to 228.5 ms at 100,000 tasks
     before, inventory M-PR2190). A change of the moving topic itself waits for the step's commit
-    (`test_a_change_of_the_moving_topic_waits_for_the_steps_commit_and_is_then_taken`). From the append to the commit
-    every audited request waits for the step's audit lock
+    (`test_a_change_of_the_moving_topic_waits_for_the_steps_commit_and_is_then_taken`). From the audit lock to the
+    commit every audited request waits for that lock
     (`test_after_its_append_a_change_of_another_topic_waits_for_the_steps_audit_lock_until_its_commit`)."""
     subject, tasks, _new, own = _changed(desk, count=2)
     other, _other_own = _flow(desk)
@@ -957,7 +960,7 @@ def test_before_its_append_a_step_holds_nothing_a_configuration_request_of_anoth
         writer.join(timeout=5.0)
         assert not writer.is_alive(), "a configuration request of the organization waited for the step"
 
-    _step_held_before_its_append(desk, monkeypatch, meanwhile)
+    _step_held_before_its_tasks(desk, monkeypatch, meanwhile)
     assert answers == [200, 200]
     assert _held(desk, tasks) == [own[0]] * 2
     assert _row(desk, subject)[0] == "running"
@@ -993,7 +996,7 @@ def test_a_change_of_the_moving_topic_waits_for_the_steps_commit_and_is_then_tak
         assert writer.is_alive()
         assert answers == []
 
-    _step_held_before_its_append(desk, monkeypatch, meanwhile)
+    _step_held_before_its_tasks(desk, monkeypatch, meanwhile)
     writer.join(timeout=30.0)
     assert not writer.is_alive()
     assert answers == [200]
@@ -1439,7 +1442,9 @@ def test_a_sub_task_that_follows_its_parent_ends_where_a_move_in_one_go_takes_it
         followed(desk)
     assert desk.rows("SELECT topic_id::text, status_id::text FROM hub.task WHERE id = %s", sub) == [(target, y)]
     rows = [row for row in audited(desk, "task.fields")[before:] if row[2] == sub]
-    assert [row[3]["status_id"] for row in rows if "status_id" in row[3]] == [y]
+    # one row changes the status; a follow after it names the status it kept (`status_kept`), the same one
+    named = [(row[3]["status_id"], STATUS_KEPT in row[3]) for row in rows if "status_id" in row[3]]
+    assert named == ([(y, False)] if first == "follow" else [(y, False), (y, True)])
     assert _unannounced(desk) == []
 
 

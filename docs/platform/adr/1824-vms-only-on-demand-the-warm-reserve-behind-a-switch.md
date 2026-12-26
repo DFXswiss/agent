@@ -58,7 +58,7 @@ Which environment has the switch on is the business of `src/agent_hub/features.j
 
 ### 3. What stays
 
-- Goldens and work VM bases: the clean-up keeps the current and the previous golden whatever the pool holds (`vm.golden_cleanup`).
+- Goldens and work VM bases: the clean-up keeps the current golden whatever the pool holds (`vm.golden_cleanup`); until 2026-12-26 it kept the previous one as well, and a slot kept its base after its VM ended (rule E-96, amendment of 2026-12-26).
 - Every assigned VM: a warm VM that a session took is `assigning` and no longer `pool`, and the claim of `purge` takes only the state `pool`; a work VM pool entry that `_from_pool` assigned is no longer a row of the pool, and `_drop` deletes a VM only when its own removal took the row.
 - Live work, checkpoints and suspended sessions: no session VM, work VM, checkpoint or session is touched.
 - Placement, reuse and isolation: a workgroup's running VM is reused as before; a VM is cloned on demand exactly as when the pool is empty.
