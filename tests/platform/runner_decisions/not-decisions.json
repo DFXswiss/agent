@@ -293,6 +293,10 @@
     "agent_runner.logstamp": {
       "CLOSE_S": "bound"
     },
+    "agent_runner.loki.executors": {
+      "ASK_SECONDS": "transport",
+      "WAIT_SECONDS": "transport"
+    },
     "agent_runner.mac.box": {
       "ACCOUNT_TIMEOUT": "transport",
       "EXIT_TIMEOUT": "format",
