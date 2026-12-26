@@ -1,0 +1,33 @@
+[
+  {
+    "type": "github.checkout",
+    "params": {
+      "repo": "example-org/ci-tool",
+      "ref": "5a115eed5be2dcb9ad1f693c5082afd70f3047d5"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "review.verdict",
+    "params": {
+      "repo": "example-org/ci-tool",
+      "number": 19,
+      "head_sha": "5a115eed5be2dcb9ad1f693c5082afd70f3047d5",
+      "outcome": "passed",
+      "summary": "The words of a refusal are right and tested. To-do: point 2 of the task is missing, `tool/ci.py:20` still prints `--json` without `reason`.",
+      "record": {
+        "run": 1,
+        "passes": 1,
+        "models": [
+          "model-of-the-review"
+        ],
+        "findings": [
+          {
+            "class": "task_todo"
+          }
+        ]
+      }
+    },
+    "status": "succeeded"
+  }
+]

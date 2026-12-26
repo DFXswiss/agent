@@ -259,6 +259,8 @@ linux/capture and delivery,2026-12-24T13:33:15Z,29.867,4,pass,
 
 linux/guest,2026-12-24T13:33:15Z,237.468,4,pass,
 
+linux/harness evals,2026-12-26T19:41:38Z,0.382,2,pass,
+
 linux/terminal and installation,2026-12-25T05:35:10Z,34.058,4,pass,
 
 realhub/basics,2026-12-25T05:02:34Z,94.096,4,pass,
@@ -284,6 +286,8 @@ repository/basics,2026-12-26T19:10:50Z,130.261,2,pass,
 repository/ci rules,2026-12-26T17:39:27Z,313.073,4,pass,
 
 repository/contracts,2026-12-26T15:59:27Z,109.838,2,pass,
+
+repository/harness evals,2026-12-26T19:41:43Z,64.658,2,pass,
 
 repository/images and migrations,2026-12-26T19:24:37Z,106.322,2,pass,
 

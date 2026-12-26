@@ -1,0 +1,30 @@
+diff --git a/guest/files.py b/guest/files.py
+--- a/guest/files.py
++++ b/guest/files.py
+@@ -3,6 +3,7 @@
+ from __future__ import annotations
+
+ from pathlib import Path, PurePosixPath
++from urllib.parse import unquote
+
+ LIMIT_BYTES = 1_000_000
+
+@@ -22,7 +23,7 @@ def checked(name: str) -> PurePosixPath:
+ def unpack(files: dict[str, bytes], folder: Path) -> list[Path]:
+     written = []
+     for name, content in files.items():
+-        target = folder / checked(name)
++        target = folder / unquote(str(checked(name)))
+         if len(content) > LIMIT_BYTES:
+             raise Refused(name)
+         target.parent.mkdir(parents=True, exist_ok=True)
+diff --git a/tests/test_files.py b/tests/test_files.py
+--- a/tests/test_files.py
++++ b/tests/test_files.py
+@@ -18,3 +18,6 @@ class Unpack(unittest.TestCase):
+         for name in ("../a", "a/../../b", "/etc/a", ""):
+             with self.assertRaises(Refused):
+                 unpack({name: b"1"}, self.folder)
++
++    def test_an_encoded_name_is_decoded(self):
++        self.assertEqual([self.folder / "out/two words.txt"], unpack({"out/two%20words.txt": b"1"}, self.folder))
