@@ -128,8 +128,7 @@ def test_two_concurrent_takes_give_exactly_one_holder(crew: Crew, migrated_db: H
                 try:
                     store.take_claim(connection, user, holder, until, now)
                 except HubError as error:
-                    assert error.detail is not None
-                    return str(error.detail["reason"])
+                    return str((error.detail or {}).get("reason"))
                 return "held"
 
         with ThreadPoolExecutor(len(holders)) as pool:

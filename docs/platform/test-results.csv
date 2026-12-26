@@ -169,6 +169,8 @@ hub/operations: records,2026-12-25T03:19:31Z,205.267,4,fail,2027-01-24T00:00:00Z
 
 hub/operations: register and dispatch,2026-12-25T14:18:01Z,195.131,2,pass,
 
+hub/orchestration,0,0,,,
+
 hub/organizations,2026-12-25T08:42:53Z,256.070,2,pass,
 
 hub/outbox,2026-12-25T18:29:48Z,200.633,2,pass,

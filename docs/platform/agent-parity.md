@@ -2436,6 +2436,15 @@ persons.
 - Step: next:not_in_session
   - Way without a person: the account's own agent tool outside a session runs the step a session refuses (`agents confirm`, `recovery new`, `vault decide`, `host on`; an account of an agent alone needs no passkey, ADR-563 §10); in the hosted orchestrator's session it stays refused (ADR-1528 §3)
   - Kind: built
+- Step: next:claim_held
+  - Way without a person: `mission claim show` (who holds the passes and until when), `mission claim take` once the claim expired; the holder's own agent hands it over with `mission claim handover` (ADR-2807)
+  - Kind: built
+- Step: next:led_by_other
+  - Way without a person: `mission lead list` (who leads and until when); the holder's own agent hands it over with `mission lead handover` or ends it with `mission lead end`, and it expires by itself (ADR-2807)
+  - Kind: built
+- Step: next:lead_name_missing
+  - Way without a person: `mission lead set --as`, `mission claim take --as` (the agent names its own session; ADR-2807)
+  - Kind: built
 - Step: next:confirmation_required
   - Way without a person: `agents revoke --id`, `credentials rotate`, `passkey remove --id` (an account of an agent alone has no passkey, so the hub admits its agent's step without a confirmation, ADR-1750 gap G1); `confirmations list` shows the open confirmations of an account with a passkey, whose person confirms them in the web client
   - Kind: built

@@ -286,7 +286,7 @@ def _lead(context: HubContext, principal: Principal, caller: Holder | None, body
         else:
             before = store.end_lead(connection, user, target, holder, now, force=body.force)
         lead = store.leads_of(connection, user, [target], now).get(target.key)
-        detail = {"step": body.action, "forced": before is not None and before.holder != holder}
+        detail: dict[str, Any] = {"step": body.action, "forced": before is not None and before.holder != holder}
         detail |= {**_who("holder", holder), **_who("before", None if before is None else before.holder)}
         detail |= {**_who("to", to), **({} if lead is None else {"until": format_time(lead.until)})}
         kind = "pull" if target.task is None else "task"

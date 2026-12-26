@@ -1,4 +1,5 @@
-"""The leads per task and per pull request: one lead at a time, ended by its holder, a handover, its expiry or the user."""
+"""The leads per task and per pull request: one lead at a time, ended by its holder, a handover, its expiry or the
+user."""
 
 from __future__ import annotations
 
@@ -147,8 +148,7 @@ def test_two_concurrent_leads_of_one_target_give_exactly_one_holder(crew: Crew, 
                 try:
                     store.set_lead(connection, user, target, holder, now + timedelta(hours=1), now)
                 except HubError as error:
-                    assert error.detail is not None
-                    return str(error.detail["reason"])
+                    return str((error.detail or {}).get("reason"))
                 return "leads"
 
         with ThreadPoolExecutor(len(holders)) as threads:

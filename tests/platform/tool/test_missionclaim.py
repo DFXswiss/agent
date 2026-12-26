@@ -1,5 +1,6 @@
-"""`mission claim`, `mission lead` and `mission watch` (`agent_platform.missionclaim`) against a hub double: the requests
-each command sends, the name a session declares, who a handover names, and the hub's refusal with its holder and end."""
+"""`mission claim`, `mission lead` and `mission watch` (`agent_platform.missionclaim`) against a hub double: the
+requests each command sends, the name a session declares, who a handover names, and the hub's refusal with its holder
+and end."""
 
 from __future__ import annotations
 

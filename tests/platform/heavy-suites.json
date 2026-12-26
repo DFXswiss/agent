@@ -2813,6 +2813,9 @@
     "src/agent_platform/follow.py": [
       "tests/platform/tool/test_follow.py"
     ],
+    "src/agent_platform/missionclaim.py": [
+      "tests/platform/tool/test_missionclaim.py"
+    ],
     "src/agent_platform/reports.py": [
       "tests/platform/tool/test_reports.py",
       "tests/platform/hub/reports/test_tool_pages.py"
