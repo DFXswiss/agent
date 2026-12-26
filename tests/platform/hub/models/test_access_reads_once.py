@@ -20,6 +20,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.http import timing
 from agent_hub.models import access, candidate_rows, limits, quotas, verdict_key
+from agent_hub.scheduler import settings
 from agent_hub.scheduler.settings import AccessSettings
 from agent_hub.subscriptions import summary, verdict
 from agent_hub.subscriptions.shared import Shared, released_in
@@ -106,7 +107,7 @@ def test_a_decision_reads_the_limits_and_readings_of_the_subscriptions_once(
     config = keys.hub.config
     key = verdict_key.derive(config.signing_key, config.hub_key_id) if prepared else None
     bound = AccessSettings(config.platform_root_key, config.model_catalog, config.features, key)
-    monkeypatch.setattr(access.bound, "access", lambda: bound)
+    monkeypatch.setattr(settings, "access", lambda: bound)
     _settings(keys, "subscription")
     reader = keys.bill.scene.reader.id
     for used in (10.0, 20.0, 30.0):

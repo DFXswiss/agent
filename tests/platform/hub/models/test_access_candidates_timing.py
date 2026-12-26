@@ -59,7 +59,7 @@ from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
-from agent_hub.db.pool import transaction
+from agent_hub.db.pool import configure_warm, transaction
 from agent_hub.http import pipeline, timing
 from agent_hub.orgs import logs
 from agent_hub.scheduler import settings
@@ -253,8 +253,8 @@ def _restart(keys: Keys) -> None:
     every `functools` cache of the hub's modules (`summary.ms_text`, `summary._kind`, `quotas._reset` among them),
     the verified organization logs (`orgs.logs.ORG_LOGS`), the verified platform states (`orgs.logs.PLATFORM_LOGS`),
     the kept signature checks (`verdict._SIGNED`), the hub's other kept results (`KEPT`) and the shapes the request
-    timing has seen; then every connection of the pool is replaced by a new one, without a prepared plan and with cold
-    catalog caches. What stays warm: the imported modules, the hub context with its app, routes and configuration and
+    timing has seen; then every connection of the pool is replaced by a new one, without a prepared plan and warmed as
+    the served hub warms its own (`_new_connections`). What stays warm: the imported modules, the hub context with its app, routes and configuration and
     the bindings made at its start (which a start makes again before it serves), and the database server's buffers and
     the machine's file cache (the server is not restarted)."""
     for name, module in list(sys.modules.items()):
@@ -278,13 +278,20 @@ def _restart(keys: Keys) -> None:
 
 def _new_connections(keys: Keys) -> None:
     """Every connection of the pool closed and replaced by a new one, as after a restart: a closed connection given
-    back is discarded and the pool opens another (psycopg_pool); the requests open what they need beyond it."""
+    back is discarded and the pool opens another (psycopg_pool). Each new one is warmed before it is lent, as the
+    served hub warms every connection of its lanes before it serves (`open_served_pool`, `configure_warm`; the pool of
+    the scene opens them cold): the catalog caches know the tables of `hub`, no statement is prepared."""
     pool = keys.hub.pool
     held = [pool.getconn() for _ in range(int(pool.get_stats().get("pool_size", 1)))]
     for connection in held:
         connection.close()
         pool.putconn(connection)
     pool.wait()
+    opened = [pool.getconn() for _ in held]
+    for connection in opened:
+        configure_warm(connection)
+    for connection in opened:
+        pool.putconn(connection)
 
 
 def _decided(keys: Keys) -> int:
