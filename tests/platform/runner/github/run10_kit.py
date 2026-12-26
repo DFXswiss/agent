@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, ClassVar, Protocol
 
 import httpx
+import pytest
 
 from agent_guest import files
 from agent_guest.state import Session
@@ -24,7 +25,7 @@ from agent_runner.credentials.cache import _store
 from agent_runner.crypto import context as crypto_context
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.github import dispatch_facts, signing
-from agent_runner.github.client import GitHubOptions
+from agent_runner.github.client import GitHubClient, GitHubError, GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.guestlink.errors import GuestRefused
@@ -368,3 +369,12 @@ def known_user(handle: Callable[[httpx.Request], httpx.Response | None]) -> http
 async def no_fetch(*args: Any) -> int:
     """A Git fetch that brings no blob (stands in for `objects.fetch`): GitHub refused it."""
     return 0
+
+
+def no_pushes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """GitHub takes no Git push: what a push would carry goes over REST (`gitsend`)."""
+
+    async def refused_push(*_args: Any) -> int:
+        raise GitHubError("forbidden", status=403)
+
+    monkeypatch.setattr(GitHubClient, "receive_pack_refs", refused_push)

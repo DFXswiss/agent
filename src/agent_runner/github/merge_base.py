@@ -67,10 +67,10 @@ on both sides: `merge3.merge_text` for text (clean -> the merged version; confli
 Then the preparation is stored (`merge_prep.save`): every path whose result differs from the head, every conflict, the
 head's and base's entries of the conflicts without markers and the marker-like lines the head's and base's versions of
 every `content` conflict already contain; and the digest of the imported files. A protected text merged at blob level is
-uploaded as a blob (`POST /git/blobs` where the merge commit is written - the fork for a fork's head; the merge commit
-refers to it, the workspace never holds it). Result `{repo,
-number, branch, base, head_sha, base_sha, merge_base_sha, up_to_date, conflicts (at most 1 000, by path),
-conflicts_total, dir, files, bytes}`.
+uploaded where the merge commit is written - the fork for a fork's head - with one push over the Git protocol
+(`gitsend.held`; `POST /git/blobs` when GitHub takes none): the merge commit refers to it, the workspace never holds
+it. Result `{repo, number, branch, base, head_sha, base_sha, merge_base_sha, up_to_date, conflicts (at most 1 000, by
+path), conflicts_total, dir, files, bytes}`.
 """
 
 from __future__ import annotations
@@ -98,6 +98,7 @@ from agent_runner.github import (
     checkout,
     fork,
     gitobj,
+    gitsend,
     identity,
     merge3,
     merge_prep,
@@ -903,14 +904,29 @@ class Progress:
 
 
 async def _upload_hidden(
-    github: GitHubClient, repo: str, result: Mapping[str, tuple[str, str]], trees: tuple[Files, Files], store: Store
+    github: GitHubClient,
+    repo: str,
+    result: Mapping[str, tuple[str, str]],
+    trees: tuple[Files, Files],
+    store: Store,
+    *,
+    fmt: str,
 ) -> None:
     """Upload the merged blobs of entries the workspace never holds (a protected text merged at blob level): the
-    merge commit takes them from the preparation, not from the workspace (`merge_commit`)."""
+    merge commit takes them from the preparation, not from the workspace (`merge_commit`). They go in one push under a
+    temporary ref (`gitsend.held`), else one by one over REST; either way no ref holds them until the merge commit
+    does."""
     known = {sha for tree in trees for _, sha in tree.values()}
-    for path, (_, sha) in sorted(result.items()):
-        if tarsafe.protected(path) and sha not in known:
-            content = await bulkio.run(store.read, sha)
+    new = sorted({sha for path, (_, sha) in result.items() if tarsafe.protected(path) and sha not in known})
+    if not new:
+        return
+    contents = {sha: await bulkio.run(store.read, sha) for sha in new}
+    tree = gitobj.tree_content([(gitobj.FILE_MODE, sha, sha) for sha in new], fmt)
+    sent = [*(("blob", content) for content in contents.values()), ("tree", tree)]
+    async with gitsend.held(github, repo, gitobj.object_sha("tree", tree, fmt), sent, []) as failed:
+        pass
+    if failed is not None:
+        for sha, content in contents.items():
             body = {"content": base64.b64encode(content).decode("ascii"), "encoding": "base64"}
             answer = await github.request("POST", f"/repos/{repo}/git/blobs", body=body)
             if ops.obj(answer.data).get("sha") != sha:
@@ -985,7 +1001,7 @@ async def _compute(ctx: OperationContext, github: GitHubClient, progress: Progre
     outcome = await bulkio.run(lambda: resolve(plan, o, a, b, store=store, labels=labels))
     files = workspace_view(outcome.result)
     # written where the merge commit goes: the fork of a fork's head (`check`)
-    await _upload_hidden(github, str(data.get("fork", repo)), outcome.result, (a, b), store)
+    await _upload_hidden(github, str(data.get("fork", repo)), outcome.result, (a, b), store, fmt=fmt)
     progress.phase("merged", conflicts=len(outcome.conflicts))
     return Computed(a, b, outcome, files, scratch, store, executables(outcome.result))
 

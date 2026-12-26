@@ -37,11 +37,20 @@ from agent_runner.sessions import records as session_records
 
 from ..sync.fakehub import CONTRACTS
 from .conftest import REPO, GitHub
-from .run10_kit import R10, MockDouble, known_user, refused, run10, world
+from .run10_kit import R10, MockDouble, known_user, no_pushes, refused, run10, world
 from .test_client import answering, mock_client
 
 SCHEMAS = SchemaSet(CONTRACTS)
 README = "README.md"
+SENT = [
+    f"GET /{REPO}.git/info/refs",
+    f"POST /{REPO}.git/git-receive-pack",
+    f"POST /repos/{REPO}/git/commits",
+    f"POST /{REPO}.git/git-receive-pack",
+]
+"""What a commit sends (`gitsend.held`): the objects under a temporary ref, the one counted request, the ref's end."""
+PERSON = {"name": "octo-user", "email": "101+octo-user@users.noreply.github.com"}
+UNSIGNED = {"author": PERSON, "committer": PERSON, "co_authors": [], "signing": "none", "signer": {}}
 
 
 def repo(github: GitHub) -> Any:
@@ -80,13 +89,12 @@ def test_commit_of_a_new_branch_then_push_then_a_second_commit(
         assert op.result is not None
         assert SCHEMAS.errors("ops/github.commit.result.json", op.result) == []
         assert (op.result["parent_sha"], op.result["files_changed"]) == (main, 3)
-        # ADR-798: the repository is still fresh from the checkout, and both texts go inline into the tree; ADR-2032:
+        # ADR-798: the repository is still fresh from the checkout; the texts and the tree go in one push; ADR-2032:
         # the parent's tree and files come from one listing of the commit, no `GET /git/commits/{parent}` before it
         assert r.journal()[start:] == [
             f"GET /repos/{REPO}/git/ref/heads/work",
             f"GET /repos/{REPO}/git/trees/{main}",
-            f"POST /repos/{REPO}/git/trees",
-            f"POST /repos/{REPO}/git/commits",
+            *SENT,
         ]
         after = files_of(github, op.result["commit_sha"])
         assert after == {
@@ -117,7 +125,7 @@ def test_commit_of_a_new_branch_then_push_then_a_second_commit(
         assert not [line for line in r.journal()[start:] if line.startswith(f"GET /repos/{REPO}/git/trees/")]
         latest = files_of(github, second.result["commit_sha"])
         assert latest == {**after, "new.txt": (gitobj.FILE_MODE, b"newer\n"), "deep/x.txt": (gitobj.FILE_MODE, b"x\n")}
-        line = f"runner.github commit_blobs operation_id={second.id} uploads=0 binary=0 large=0 fallback=0"
+        line = f"runner.github commit_blobs operation_id={second.id} way=git uploads=0 binary=0 large=0 fallback=0"
         assert line in r.ok.lines
 
     run10(store_dsn, github, tmp_path, body)
@@ -247,8 +255,7 @@ def test_a_commit_whose_parent_the_runner_has_no_tree_of_records_its_full_tree(
         assert r.journal()[start:] == [
             f"GET /repos/{REPO}/git/ref/heads/topic",
             f"GET /repos/{REPO}/git/trees/{topic}",
-            f"POST /repos/{REPO}/git/trees",
-            f"POST /repos/{REPO}/git/commits",
+            *SENT,
         ]
         assert holds("runner.github commit_base_unknown operation_id=", f"head={topic}")
         await pushed(r, sid, "topic", made)
@@ -335,7 +342,10 @@ def test_dedupe_fields_follow_the_snapshot(store_dsn: str, start_github: Any, tm
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_tree_mismatch_and_a_retried_5xx(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+def test_tree_mismatch_and_a_retried_5xx(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    no_pushes(monkeypatch)
     github = start_github(world=world())
 
     async def body(r: R10) -> None:
@@ -374,6 +384,7 @@ def test_files_that_are_no_text_or_beyond_the_inline_room_go_as_blobs(
     UTF-8 and one beyond that room are posted as blobs of their own."""
     github = start_github(world=world())
     monkeypatch.setattr(commit, "INLINE_BYTES", 4)
+    no_pushes(monkeypatch)
 
     async def body(r: R10) -> None:
         sid = await r.session()
@@ -391,7 +402,7 @@ def test_files_that_are_no_text_or_beyond_the_inline_room_go_as_blobs(
         assert op.result is not None
         posted = [line for line in r.journal()[start:] if line.startswith("POST")]
         assert posted.count(f"POST /repos/{REPO}/git/blobs") == 5  # b, c, dup (once), latin, nul
-        line = f"runner.github commit_blobs operation_id={op.id} uploads=5 binary=3 large=2 fallback=0"
+        line = f"runner.github commit_blobs operation_id={op.id} way=rest uploads=5 binary=3 large=2 fallback=0"
         assert line in r.ok.lines  # counts only, no path and no content
         after = files_of(github, op.result["commit_sha"])
         assert after["a.txt"][1] == after["c.txt"][1] == b"abc\n"
@@ -410,6 +421,7 @@ def test_the_blobs_after_a_different_inline_tree_are_the_contents_not_yet_posted
     already posted goes as a blob, then the tree again: `a.txt` went as the blob of `c.txt`, `d.txt` is `b.txt`."""
     github = start_github(world=world())
     monkeypatch.setattr(commit, "INLINE_BYTES", 8)
+    no_pushes(monkeypatch)
 
     async def body(r: R10) -> None:
         sid = await r.session()
@@ -430,7 +442,10 @@ def test_the_blobs_after_a_different_inline_tree_are_the_contents_not_yet_posted
             f"POST /repos/{REPO}/git/trees",
             f"POST /repos/{REPO}/git/commits",
         ]
-        assert f"runner.github commit_blobs operation_id={op.id} uploads=2 binary=0 large=1 fallback=1" in r.ok.lines
+        assert (
+            f"runner.github commit_blobs operation_id={op.id} way=rest uploads=2 binary=0 large=1 fallback=1"
+            in r.ok.lines
+        )
         after = files_of(github, op.result["commit_sha"])
         assert after["a.txt"][1] == after["c.txt"][1] == b"abc\n"
         assert after["b.txt"][1] == after["d.txt"][1] == b"b\n"
@@ -465,7 +480,7 @@ def test_a_refused_tree_with_inline_texts_is_built_from_blobs(tmp_path: Path) ->
 
     async def body() -> None:
         async with mock_client(transport) as client:
-            await commit._upload(client, "o/r", data, tmp_path, tree_sha="t" * 40)
+            await commit._upload(client, "o/r", data, commit._reader(tmp_path, {}), tree_sha="t" * 40)
 
     asyncio.run(body())
     seen = transport.seen  # type: ignore[attr-defined]
@@ -482,7 +497,7 @@ def test_a_tree_refused_for_a_moment_or_without_inline_texts_fails_as_before(
 
     async def upload(*answers: httpx.Response) -> None:
         async with mock_client(answering(*answers)) as client:
-            await commit._upload(client, "o/r", data, tmp_path, tree_sha="t" * 40)
+            await commit._upload(client, "o/r", data, commit._reader(tmp_path, {}), tree_sha="t" * 40)
 
     with pytest.raises(GitHubError) as moment:  # retryable: the pipeline tries the commit again
         asyncio.run(upload(httpx.Response(502)))
@@ -854,6 +869,7 @@ def test_executor_without_or_with_an_altered_snapshot(store_dsn: str, start_gith
             "tree_sha": "c" * 40,
             "entries": [{"path": "f", "mode": "100644", "type": "blob", "sha": blob}],
             "files_changed": 1,
+            "commit": UNSIGNED,
         }
         with pytest.raises(OperationFailed) as failed:
             await commit.execute(executor_ctx(r, found, data))
@@ -890,6 +906,7 @@ def test_executor_refuses_a_blob_stored_under_another_sha(store_dsn: str, tmp_pa
             "tree_sha": "c" * 40,
             "entries": [{"path": "old", "mode": "100644", "type": "blob", "sha": None}, {"path": "f", "sha": blob}],
             "files_changed": 2,
+            "commit": UNSIGNED,
         }
         assert found is not None
         with pytest.raises(OperationFailed) as failed:

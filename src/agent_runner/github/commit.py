@@ -1182,6 +1182,21 @@ async def _content(
     return [*blobs, *(("tree", content) for content in trees)]
 
 
+async def _upload(
+    github: GitHubClient,
+    repo: str,
+    data: Mapping[str, Any],
+    read: Callable[[str], Awaitable[bytes]],
+    *,
+    tree_sha: str,
+    kinds: Counter[str] | None = None,
+) -> None:
+    """The new files and the tree of a commit over REST (`upload_tree`); `tree_mismatch` when GitHub's tree differs."""
+    entries, base = data["entries"], data["parent_tree"]
+    if not await upload_tree(github, repo, base, entries, new=_new(data), read=read, tree_sha=tree_sha, kinds=kinds):
+        raise OperationFailed("tree_mismatch", message="GitHub built another tree than the snapshot.")
+
+
 async def _commit(
     github: GitHubClient, repo: str, data: Mapping[str, Any], scratch: Any, *, body: Mapping[str, Any], sizes: Any
 ) -> tuple[Any, str, Counter[str]]:
@@ -1201,11 +1216,7 @@ async def _commit(
                 except GitHubError as error:
                     if refused_here(error) or error.kind not in ("unprocessable", "not_found"):
                         raise
-    entries, new, tree_sha = data["entries"], _new(data), str(body["tree"])
-    if not await upload_tree(
-        github, repo, data["parent_tree"], entries, new=new, read=read, tree_sha=tree_sha, kinds=kinds
-    ):
-        raise OperationFailed("tree_mismatch", message="GitHub built another tree than the snapshot.")
+    await _upload(github, repo, data, read, tree_sha=str(body["tree"]), kinds=kinds)
     return (await github.request("POST", path, body=body)).data, "rest", kinds
 
 
