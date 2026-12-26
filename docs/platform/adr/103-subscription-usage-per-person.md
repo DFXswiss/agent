@@ -10,7 +10,8 @@ amended by [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (202
 workspace sees the whole use of the workspace's subscriptions by the sessions of its organizations, with the total and
 every person; §7 added on 2026-12-11 (the owner's decision): the page lists the people across subscriptions, the
 subscription is a detail;
-section 6 added on 2026-12-25: sums per hour for the windows of a shared subscription
+section 6 added on 2026-12-25: sums per hour for the windows of a shared subscription;
+amended by [ADR-796](796-calm-pages.md#amendment-2026-12-26-explanations-stand-behind-the-i-symbol) (2026-12-26): §7 - the sentence that explains the unit stands behind the i symbol
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -191,6 +192,8 @@ although `hub.subscription_usage` keeps every row per session.
   "Who used how much" the sessions of a person are a list on the page of the subscription, behind a disclosure – ten
   at first, the rest by the list's own control, no longer "the latest ten" only –, and the ID of a shared
   subscription and of a session is handed out by a copy control beside the name instead of being shown.
+  Amended 2026-12-26 by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 12: the target is the first ten sessions and one link "Show all {n}" to their list page.
+  The list's own control for the rest stays only until the pull request of this area.
 - **Root cause of missing rows**: the runner took the record of a request from volatile state.
   The renewal drops the
   pool binding of every session that is not live any more (`model.operator.prune`: suspended, stopped, failed), while
@@ -270,6 +273,7 @@ detail".
   in total, who consumed most), one sentence that explains the unit, and the ten people who consumed most – name, the
   share of everything consumed as a bar with its value as text, "≈ x % of one subscription", tokens and sessions –;
   which subscriptions a person used is closed until asked for.
+  Amended 2026-12-26: the explanation of the unit is not visible; it stands behind the i symbol beside the figure of the consumption (criterion C15).
   `/subscriptions/usage/people` is the full list of the
   people.
   The view per subscription (`/subscriptions/usage/all` and the page of one subscription) stays, reached only

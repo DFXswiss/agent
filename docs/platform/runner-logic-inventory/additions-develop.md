@@ -20,6 +20,8 @@ Line numbers refer to fc9d22e.
 `src/agent_runner/skills/session_request.py` | AD-03
 `src/agent_runner/skills/settings.py` | AD-03
 `src/agent_guest/skills.py` | AD-04
+`src/agent_guest/control_routes/skills.py` | none - answers a page of the installed skills and journals it
+`src/agent_guest/mcp_tools/read_skill.py` | none - asks control for a page of the installed skills
 
 ## Items
 
@@ -37,7 +39,7 @@ Line numbers refer to fc9d22e.
 - risk: medium
 
 ### AD-02  The device reads an organization's skill set from GitHub with its own time limits and retries
-- where: `src/agent_runner/skills/fetch.py` `load` (280), `pin` (141), `_take` (175), `trim` (222); `src/agent_runner/skills/manifest.py` `plan` (225), `check_skill` (299), `fits_guest` (316)
+- where: `src/agent_runner/skills/fetch.py` `load` (287), `pin` (144), `_take` (178), `trim` (225); `src/agent_runner/skills/manifest.py` `plan` (229), `check_skill` (282), `fits_guest` (294)
 - names: `agent_runner.skills.fetch:load`, `agent_runner.skills.fetch:REQUEST_TIMEOUT_S`, `agent_runner.skills.fetch:LOAD_TIMEOUT_S`, `agent_runner.skills.fetch:TOTAL_TIMEOUT_S`, `agent_runner.skills.fetch:MIN_ATTEMPT_S`, `agent_runner.skills.fetch:RETRY_DELAYS_S`, `agent_runner.skills.fetch:CACHE_BYTES`, `agent_runner.skills.manifest:plan`, `agent_runner.skills.manifest:check_skill`,
   `agent_runner.skills.manifest:fits_guest`
 - kind: retry-policy, threshold, policy-check, local-state
@@ -51,7 +53,7 @@ Line numbers refer to fc9d22e.
 - risk: medium
 
 ### AD-03  Which skill source applies to a start, how long the device waits for it, and that the start fails without it
-- where: `src/agent_runner/skills/session_request.py` `amend` (131), `_caught_up` (52); `src/agent_runner/skills/settings.py` `load` (86)
+- where: `src/agent_runner/skills/session_request.py` `amend` (136), `_caught_up` (57); `src/agent_runner/skills/settings.py` `load` (86)
 - names: `agent_runner.skills.session_request:amend`, `agent_runner.skills.session_request:CATCH_UP_S`, `agent_runner.skills.session_request:_caught_up`, `agent_runner.skills.settings:load`
 - kind: choose, admit, threshold
 - decides: the source of a session (the workgroup's override, else the organization's source), how long the device catches up on the settings before it fails the start `settings_unreadable` (20 s), and that a start fails `skills_unavailable` or `guest_outdated` instead of starting without the set.
@@ -65,10 +67,11 @@ Line numbers refer to fc9d22e.
 - risk: medium
 
 ### AD-04  The guest's last check of the skill set it installs
-- where: `src/agent_guest/skills.py` `check` (106), `imitates` (89)
-- names: `agent_guest.skills:check`, `agent_guest.skills:imitates`, `agent_guest.skills:MAX_FILE_BYTES`, `agent_guest.skills:MAX_SET_BYTES`, `agent_guest.skills:MAX_BLOCK_CHARS`
+- where: `src/agent_guest/skills.py` `check` (168), `imitates` (111)
+- names: `agent_guest.skills:check`, `agent_guest.skills:imitates`, `agent_guest.skills:MAX_FILE_BYTES`, `agent_guest.skills:MAX_SET_BYTES`, `agent_guest.skills:MAX_BLOCK_CHARS`,
+  `agent_guest.skills:MAX_DESCRIPTION`, `agent_guest.skills:MAX_PATHS_BYTES`
 - kind: policy-check
-- decides: that the guest refuses a set with duplicate names or paths, a protected path segment, content that is not canonical, files or a set over the size bounds, or a `SKILL.md` that imitates a line only the platform writes.
+- decides: that the guest refuses a set with duplicate names or paths, a protected path segment, content that is not canonical, files, a set, a description, the paths of a skill or the harness block over the bounds, or a `SKILL.md` that imitates a line only the platform writes.
 - inputs: the `harness.skills` of the session request.
 - hub knows today: the outcome of the start.
 - two devices differ: guests of different goldens refuse different sets, so a set starts on one VM and fails on another.

@@ -48,6 +48,11 @@
   "handed": [
     "handed_to"
   ],
+  "triggers": [
+    ["operation_figure", "A", ["insert"], "session_figure_operation"],
+    ["operation_figure_change", "A", ["row", "update"], "session_figure_operation"],
+    ["operation_figure_delete", "A", ["delete"], "session_figure_operation"]
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [

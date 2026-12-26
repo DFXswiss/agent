@@ -7,13 +7,15 @@ Amended 2026-12-15 by [ADR-1291](1291-device-capacity-on-the-start-page.md) (sec
 The amendment of 2026-12-17 by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) (section 4), which let the page `/o/:org/open-pulls` go without a summary (C14) and without "Show all" (C3) and be higher (C2), is withdrawn by the owner's decision of 2026-12-18: that page keeps every criterion like every other page.
 Amended 2026-12-19 by the owner's order of the open pull requests over time ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 8; section 10): that page shows its chart open at the very top, above its summary (C6, C14); every other criterion stays.
 Amended 2026-12-21 by the owner's order of one complete page ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 9): while the feature `pulls_one_page` is on, `/o/:org/pulls` is the owner's exception to C6 and C14 and to the calm overview, the page that shows everything (`data-calm-page="full-list"`), and the workgroup pages lead there.
+Amended 2026-12-26 by the owner's order of at most ten entries per list ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 12; section 12 here): C3 holds for every page that shows anything else beside the list, C4 loads while scrolling, and `/o/:org/pulls` has no exception to C3 any more.
+Amended 2026-12-26 by the owner's order on explaining texts (the amendment at the end of the decision): a text that explains how something works stands behind an i symbol beside it, the new criterion C15.
 
 - [KONZEPT](../KONZEPT.md): [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
 - Summary: A page of the web client opens with a compact overview that answers its main question: at most six figures, then lists of at most ten items, within one and a half screens on a desktop and three on a phone.
   A full list exists only on request, on a sub-page with its own address, search, sort and discreet filters.
   Nothing is removed: details, IDs and commands move behind a disclosure, a sub-page or a copy control.
-  Fourteen measurable criteria (C1–C14) define it; shared building blocks in `web/src/ui/calm/` implement it; a guard in the volume suite enforces six of the criteria on every route (C2 not on `/subscriptions`, section 8), with an allow-list that only shrinks.
+  Fifteen criteria (C1–C15) define it; shared building blocks in `web/src/ui/calm/` implement it; a guard in the volume suite enforces six of the criteria on every route (C2 not on `/subscriptions`, section 8), with an allow-list that only shrinks.
   Four pages are converted here, every other route is planned in eight work packages.
 
 The owner, 2026-12-08 (quoted in [E-70](../KONZEPT.md#e-70)): "Jede Seite soll grundsätzlich, wenn man sie aufruft, nur
@@ -179,6 +181,7 @@ platform work leaves legacy files alone names it as a file that may change (`ORD
   place, and with the summary of C14 they fit the height of C2.
   The link names the total, so the overview never
   suggests it is complete.
+  *Amended 2026-12-26 (section 12):* the limit holds on every page that shows anything else beside the list, and no more than the ten are loaded.
 - **C4 – The sub-page.**
   A full list has its own route below its landing page (`<landing>/<name>`), a heading, a back
   link to the landing page, a search, a sort, the shared `WindowedList` for its rows (a window, more only on request,
@@ -189,6 +192,7 @@ platform work leaves legacy files alone names it as a file that may change (`ORD
   *Reason:* an address makes
   the full list shareable, restores it on reload and makes "back" lead to the overview; a route is the one place E-61
   asks for; `WindowedList` exists and is measured by the volume gate (REVIEW.md "Use what already exists").
+  *Amended 2026-12-26 (section 12):* the window moves and loads while scrolling; "more only on request" no longer holds.
 - **C5 – Discreet filters.**
   At most three filter controls are visible, the search included.
   Every other filter is
@@ -288,6 +292,11 @@ platform work leaves legacy files alone names it as a file that may change (`ORD
   From a hub that sends `owner_requests` with its summary that figure is the number of the page's rows whose key the hub names in `owner_requests`.
   *Reason:* that 21 of 61
   subscriptions were full could only be found by counting; the figure a person came for belongs at the top.
+- **C15 – Explanations behind the i symbol.**
+  A text that explains how a page, a figure, a filter or a control works is not visible on the page: it stands behind an i symbol beside the thing it explains (`web/src/ui/calm/Info`).
+  What stays visible and what the symbol has to do is in [06-web.md §12.3c](../spec/06-web.md#123c-calm-pages).
+  *Reason:* a person reads an explanation once and the page many times; visible, it stands between them and the data on every visit.
+  Added on 2026-12-26 (the amendment at the end of this decision).
 
 **Note on the search text (C4, C5).**
 Names and titles are sealed content the hub never sees (06-web.md, status
@@ -364,6 +373,7 @@ The list only shrinks:
 C1 defines the sizes.
 C4, C5, C6, C10, C11, C13 and C14 are checked by the review and by the tests of the building
 blocks and pages.
+C15 is checked by the review.
 
 ### 5. The pages converted here
 
@@ -588,6 +598,51 @@ The owner ordered on 2026-12-21 one page that shows everything about the pull re
 While the feature `pulls_one_page` is on, `/o/:org/pulls` is the owner's exception to C6 and C14 and to the compact overview of this ADR: it is the page that shows everything and says so (`data-calm-page="full-list"`), so C2 and C3 are not checked there, as on a full-list sub-page.
 Its long lists stay windowed with "Load more" (C4), its filters follow C5, and every other criterion stays.
 The workgroup pages `/o/:org/w/:wg/pulls` and their sub-pages lead there, so no reduced view of the pull requests remains.
+Amended 2026-12-26: section 12 ends the exception to C3, the marker `data-calm-page="full-list"`, "Load more" and the sub-pages that lead to the page.
+
+### 12. Amendment 2026-12-26: at most ten entries per list, and no control for more
+
+The owner ordered on 2026-12-26 that a list has at most ten entries unless its page has no other purpose than that list ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 12, quoted there).
+It widens C3 from the landing pages to every page and changes C4:
+
+- A list on a page that shows anything else as well has at most 10 entries, and no more than these are loaded from the Agent API.
+- If there are more, one link with the total leads to a page of its own for this list ("Alle 137 anzeigen" / "Show all 137"), which keeps the chosen filters.
+- Only two views have no limit of 10: a page whose single purpose is one list, which has search, filters and order (`FullListPage`), and a conversation.
+- A control such as "50 more entries – show", "Load more", "Load all" or "Search further" exists nowhere: a list page brings further entries by itself while scrolling, usable by keyboard and screen reader, with a bounded number of rows in the document.
+- Loading while scrolling is the one way for the whole client, not numbered pages.
+  The shared `WindowedList` already keeps a bounded window, the reading position, the focus and `aria-setsize`/`aria-posinset`, and the hub's lists page by cursor.
+- A failed read shows its error with "Try again"; that is no control for more.
+- The rule holds for tables, cards, trees and lists in dialogs alike; a selection field with search is no list.
+- The hub does the filter, the order or the grouping wherever it can.
+- Only where the content is sealed or the hub has no such order does a list page read the further pages by itself, one request at a time, and say how many it has read.
+- A search in sealed texts goes on by itself while scrolling, in bounded steps, and says how far it has searched.
+- A list page may also carry the actions on its own list, the one that adds an entry included, because they serve only that list; anything else (another list, figures that do not filter it, other content) makes it a mixed page.
+- A conversation (chat, transcript, messages) is the single purpose of its view; its older entries come while scrolling.
+- The task tabs Operations, Sessions and History stand on a page that also shows the head of the task and its other tabs, so each of their lists has at most 10 entries and a list page.
+
+`/o/:org/pulls` has no exception to C3 any more while the feature `pulls_one_page` is on: each of its lists gets at most ten entries and a list page, and the page is no full-list page.
+Its exceptions to C6 and C14 stay, and it may be higher than C2 allows.
+The list pages and the entry in `C2_ACCEPTED` of `web/e2e/volume/calm.ts` come with the pull request of that area.
+Where a section above or an older decision gives a list on a page with other content more entries, or names a control for more, this section holds.
+The web client is brought to the rule area by area; the guard's list of open places only shrinks, and a new list follows the rule from its first commit.
+Until that list is empty, an existing list or control that a change neither adds nor makes worse is no defect of the change, also on a route the guard does not name.
+
+### Amendment 2026-12-26: explanations stand behind the i symbol
+
+The owner's order of 2026-12-26, verbatim:
+
+> „die website beinhaltet sehr viel erklär text, sowas wie Die verantwortliche Person und das Alter filtern alles, was diese Seite zeigt: den Verlauf, die Zahlen, die Repositories, die Listen und die gemergten Pull Requests;
+> „Wer hat an einem Pull Request gearbeitet?“, „Pull Request verknüpfen“ und das Produktions-Release werden nicht gefiltert.
+> erklärtexte gehören in eine i symbol versteckt.
+> das einmal als pr als neue regel hinzufügen und einmal als pr im gesamten repo flächendeckend anwenden“
+
+- C15 is the new criterion, with its full text in [06-web.md §12.3c](../spec/06-web.md#123c-calm-pages).
+- It goes further than C6: an explanation does not stand in the open, and its place is the i symbol beside the thing it explains, on landing pages, sub-pages and in dialogs alike.
+- C11 stays: a sentence that is the only way to do something is no explanation and stays visible.
+- The exceptions of sections 8 to 12 concern charts, lists and the height of a page; none of them is an exception to C15.
+- Every earlier text of an ADR that asks for a visible sentence that only explains is replaced by the text behind the symbol; the ADRs concerned carry a dated note.
+- What a text says is kept where a person needs it, shortened; a text nobody needs is deleted, which section 1 rule 3 does not forbid, because it carries no information about the data and no function.
+- The existing pages are changed in pull requests of their own; until then a visible explanation is open work and no exception.
 
 ## Consequences
 

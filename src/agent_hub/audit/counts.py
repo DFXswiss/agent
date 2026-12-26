@@ -12,10 +12,12 @@ those without a workgroup are left out.
   the rows behind it. For the same reason the statement is never prepared (`prepare=False`, as
   `agent_hub.prflow.view.read`): a plan kept for all values knows neither the bound nor the period and read every
   row of the period, 83 to 110 ms instead of 4 to 5 ms at 500,000 rows.
+- `scoped` counts the rows of a task or a session from the index of that scope alone.
 - `page` reads one page. The counts name the actions that occur in the period and between which `seq` their rows lie, so
-  a rare or absent action, or a period far back, reads no row outside of it.
+  a rare or absent action, or a period far back, reads no row outside of it. A page of a task or session with an action
+  finds its rows in the index of that scope first and then reads only those from the table.
 
-Both answer exactly what the audit holds in the same snapshot."""
+All answer exactly what the audit holds in the same snapshot."""
 
 from __future__ import annotations
 
@@ -29,9 +31,10 @@ from agent_hub.audit.query import COLUMNS, HIDDEN, SEQ_MAX
 Connection = psycopg.Connection[Any]
 FOLD_SECONDS = 10.0
 """The interval of the job `audit.counts` (`run_fold`)."""
-FOLD_ROWS = 5_000
-"""At most this many audit rows go into the counts per statement (`hub.audit_count_fold`)."""
-FOLD_STEPS = 200
+FOLD_ROWS = 1_000
+"""At most this many audit rows go into the counts per statement (`hub.audit_count_fold`): the commit of a step of 5,000
+wrote so much at once that it took 151 ms on a busy disk (ADR-1191)."""
+FOLD_STEPS = 1_000
 """At most this many statements per pass of the job, each its own transaction: a million rows, so a restored hub, whose
 counts start empty, catches up within a few passes."""
 _ORIGIN = datetime(2000, 1, 1, tzinfo=UTC)
@@ -102,6 +105,40 @@ def grouped(
     ).fetchall()
 
 
+def scoped(
+    connection: Connection,
+    org: Any,
+    wg: Any,
+    since: datetime,
+    until: datetime,
+    *,
+    action: str | None,
+    task: Any,
+    session: Any,
+    limit: int,
+) -> list[tuple[Any, ...]]:
+    """The audit rows of a task, a session or both in the workgroup and `[since, until)` per action and result with
+    their number, largest first (ties by the values), at most `limit`.
+
+    The index of the task or of the session carries every column of the count, so its rows are counted from the index
+    alone (`20261226174500_audit_scope_indexes`); only `task.rank`, whose spread rows no list shows (`query.HIDDEN`), is
+    read from the table."""
+    where = "org_id = %(org)s AND wg_id = %(wg)s AND at >= %(since)s AND at < %(until)s"
+    where += "" if task is None else " AND task_id = %(task)s"
+    where += "" if session is None else " AND session_id = %(session)s"
+    where += "" if action is None else f" AND {_ACTION}"
+    arms = " UNION ALL ".join(
+        f"(SELECT action, result, count(*) AS rows FROM hub.audit WHERE {where} AND {part} GROUP BY 1, 2)"
+        for part in ("action <> 'task.rank'", f"action = 'task.rank' AND {HIDDEN}")
+    )
+    params = {"org": org, "wg": wg, "since": since, "until": until, "task": task, "session": session, "action": action}
+    return connection.execute(
+        f"SELECT action, result, sum(rows)::bigint FROM ({arms}) AS counted GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2"
+        " LIMIT %(limit)s",
+        {**params, "limit": limit},
+    ).fetchall()
+
+
 def page(
     connection: Connection,
     org: Any,
@@ -142,18 +179,24 @@ def page(
         lows=[item[2] for item in occurring],
         highs=[item[3] for item in occurring],
     )
-    rows = (
-        f"SELECT {COLUMNS} FROM hub.audit WHERE org_id = %(org)s AND wg_id = %(wg)s AND {HIDDEN} AND at >= %(since)s"
-        " AND at < %(until)s AND seq < %(before)s::bigint"
-        + ("" if task is None else " AND task_id = %(task)s")
-        + ("" if session is None else " AND session_id = %(session)s")
-    )
+    scope = "" if task is None else " AND task_id = %(task)s"
+    scope += "" if session is None else " AND session_id = %(session)s"
+    window = " AND at >= %(since)s AND at < %(until)s AND seq < %(before)s::bigint"
+    rows = f"SELECT {COLUMNS} FROM hub.audit WHERE org_id = %(org)s AND wg_id = %(wg)s AND {HIDDEN}{window}{scope}"
     newest = "ORDER BY seq DESC LIMIT %(limit)s"
     exact = "" if action is None else " AND action = part.name"
+    inside = f"{exact} AND seq >= part.low AND seq <= part.high AND seq <= %(folded)s::bigint"
+    if scope and action is not None:
+        found = (
+            f"SELECT {_PAGE} FROM (SELECT seq FROM hub.audit WHERE wg_id = %(wg)s{window}{scope}{inside}"
+            f" ORDER BY seq DESC OFFSET 0) AS named CROSS JOIN LATERAL (SELECT {COLUMNS} FROM hub.audit"
+            f" WHERE seq = named.seq AND org_id = %(org)s AND {HIDDEN}) AS page ORDER BY named.seq DESC LIMIT %(limit)s"
+        )
+    else:
+        found = f"{rows}{inside} {newest}"
     return connection.execute(
         f"SELECT {_PAGE} FROM (SELECT {_PAGE} FROM unnest(%(names)s::text[], %(lows)s::bigint[], %(highs)s::bigint[])"
-        f" AS part (name, low, high) CROSS JOIN LATERAL ({rows}{exact} AND seq >= part.low AND seq <= part.high"
-        f" AND seq <= %(folded)s::bigint {newest}) AS page"
+        f" AS part (name, low, high) CROSS JOIN LATERAL ({found}) AS page"
         f" UNION ALL ({rows}{only} AND seq > %(folded)s::bigint {newest})) AS page ORDER BY page.seq DESC"
         " LIMIT %(limit)s",
         params,

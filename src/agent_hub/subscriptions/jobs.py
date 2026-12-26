@@ -7,9 +7,12 @@ steps of the samples kept before the write path existed, `FILL_STEPS` steps of `
 per pass, each in its own transaction with a pause after it (the job runs in the hub's process beside its requests),
 then the rows of the newest samples kept before, until its cursor is done - after that a pass reads only the cursor's
 row, and until then the course says it is not complete (`history_page.prepared`, ADR-2721);
-`subscriptions.fill_usage_hours` sums the hours of the token use stored before its trigger existed
-(`agent_hub.subscriptions.usagehours`), one hour per transaction, at the first start of this release before the hub
-serves a request (`at_start`, as `orgs.fill_member_spans`: no request reads the five-minute rows of a whole week) -
+`subscriptions.fill_gaps` writes, every `GAP_SECONDS`, the steps a request left to it after a gap
+(`agent_hub.subscriptions.steps.fill_gap`, migration `20261226092037_subscription_step_gap`), at most `GAP_STEPS`
+samples per pass, each in its own transaction with the pause of the backfill after it - with no gap left a pass is one
+transaction of two probes; `subscriptions.fill_usage_hours` sums the hours of the token use stored before its trigger
+existed (`agent_hub.subscriptions.usagehours`), one hour per transaction, at the first start of this release before the
+hub serves a request (`at_start`, as `orgs.fill_member_spans`: no request reads the five-minute rows of a whole week) -
 after that a pass reads only its row; `subscriptions.warm_signatures` makes the
 signature checks of the stored subscription records before the hub serves its first request (`at_start`,
 `agent_hub.jobs.runner.JobRunner.prepare`), again right after the start and every hour after
@@ -17,7 +20,9 @@ signature checks of the stored subscription records before the hub serves its fi
 programs full find them made, ADR-1882). It only fills the kept checks, so a failure of it is logged and never stops the
 start; `subscriptions.prune_rotations` removes, every 5 minutes, the uploaded records no rotation of an organization's
 key can use any more (`agent_hub.subscriptions.orgowned.prune_uploads`). `subscriptions.fill_steps` is no job
-`at_start`: it begins right after the start, and the hub serves meanwhile."""
+`at_start`: it begins right after the start, and the hub serves meanwhile. `subscriptions.check_newest` goes once after
+each start over the rows of the newest samples (`agent_hub.subscriptions.steps.check_newest`): a hub of an older release
+that ran once more on this database, a rollback, stored samples without them, and deleted samples without their rows."""
 
 from __future__ import annotations
 
@@ -40,6 +45,14 @@ FILL_STEPS = 20
 """The steps of one pass of the backfill."""
 FILL_PAUSE_SECONDS = 0.05
 """The pause after each step of the backfill (as `agent_hub.tasks.kept.PAUSE_SECONDS`)."""
+CHECK_STEPS = 100
+"""The steps of one pass of the check of the newest rows: a pass ends within the time a stop of the hub waits for it
+(`agent_hub.jobs.runner.STOP_GRACE_SECONDS`)."""
+GAP_SECONDS = 5.0
+"""The time between two passes of `subscriptions.fill_gaps`: how long at most a step a request left after a gap waits
+for its row while no pass is behind."""
+GAP_STEPS = 20
+"""The samples one pass of `subscriptions.fill_gaps` completes, each in its own transaction."""
 
 
 def prune_history(context: Any) -> int:
@@ -87,6 +100,45 @@ def fill_steps(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> 
     return written
 
 
+class NewestCheck:
+    """The job `subscriptions.check_newest`: the check of `steps.check_newest` once after each start of the hub, at most
+    `CHECK_STEPS` steps per pass, each in its own transaction with the pause of the backfill after it. The place lives
+    in the hub's process; a pass after the end reads nothing. A step that could do nothing now (a push of the device or
+    another step runs) ends the pass, and the next one tries again."""
+
+    def __init__(self) -> None:
+        self.place = steps.Checked()
+
+    def __call__(self, context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
+        """One pass; the number of rows that were not up to their samples."""
+        changed = 0
+        for _ in range(CHECK_STEPS):
+            if self.place.done:
+                break
+            with transaction(context.pool) as connection:
+                place, found = steps.check_newest(connection, self.place)
+            if place == self.place:
+                break
+            self.place = place
+            changed += found
+            sleep(FILL_PAUSE_SECONDS)
+        return changed
+
+
+def fill_gaps(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
+    """One pass of `subscriptions.fill_gaps` (module docstring): steps of `steps.fill_gap` until no gap is left or
+    `GAP_STEPS`, each in its own transaction and followed by `sleep` of the pause; the number of rows written."""
+    written = 0
+    for _ in range(GAP_STEPS):
+        with transaction(context.pool) as connection:
+            found = steps.fill_gap(connection)
+        if found is None:
+            break
+        written += found
+        sleep(FILL_PAUSE_SECONDS)
+    return written
+
+
 def fill_usage_hours(context: Any) -> int:
     """One pass of the back-fill of the token use per hour (module docstring): its row when it is missing, then one hour
     after the other, each in its own transaction, until none is left (at most the hours of `usagehours.SPAN`) or one
@@ -124,7 +176,9 @@ JOBS = (
     Job("subscriptions.prune_history", float(SAMPLE_SECONDS), prune_history, initial_delay_seconds=60.0),
     Job("subscriptions.prune_steps", float(SAMPLE_SECONDS), StepSweep(), initial_delay_seconds=90.0),
     Job("subscriptions.fill_steps", FILL_SECONDS, fill_steps, initial_delay_seconds=0.0),
+    Job("subscriptions.fill_gaps", GAP_SECONDS, fill_gaps, initial_delay_seconds=GAP_SECONDS),
     Job("subscriptions.fill_usage_hours", FILL_SECONDS, fill_usage_hours, at_start=True),
     Job("subscriptions.warm_signatures", WARM_SECONDS, warm_signatures, initial_delay_seconds=0.0, at_start=True),
     Job("subscriptions.prune_rotations", float(SAMPLE_SECONDS), prune_rotations, initial_delay_seconds=150.0),
+    Job("subscriptions.check_newest", FILL_SECONDS, NewestCheck(), initial_delay_seconds=0.0),
 )

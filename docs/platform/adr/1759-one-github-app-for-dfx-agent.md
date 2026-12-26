@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-19, the owner's decision that one existing GitHub App, "DFX Agent" 6080269, serves every DFX GitHub function of the Agent).
 Amended the same day by the owner's rule that DEV and STG are development environments without any real access to DFX repositories (section 0), by its correction that this restricts real access and real credentials, never features, and by the owner's rule that access to a repository is a decision of the organization, never of repository code (sections 0, 1 and 3).
+Amended on 2026-12-26 by [ADR-2842](2842-the-hub-acts-through-further-installations-of-its-app.md): beside the installation it chose, the organization may name further installations of the App on other GitHub accounts, each with its own verification, tokens and rate limit.
 Decides [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) D-1 against its recommendation of a second App held only by the hub.
 Supersedes the separate merge App of [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7 and, once parity is verified (section 7), the separate read-only App of [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 2.
 It weakens no condition of [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md), [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) or [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md).
@@ -92,7 +93,7 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
     The reader App of ADR-1137 held it; the first catalogue of this operation left it out, so every private core repository read `forbidden` until #1820 restored it.
   - `merge.read` (writer, protected): metadata and pull requests at read, the merge writer's reads of a pull request and of the merge queue.
   - `merge` and `merge.workflows` (writer, protected): contents and pull requests at write, and workflows at write only for a merge that changes `.github/workflows/`.
-  - `status.hub`, `actions.dispatch`, `actions.runs`, `pull.comment` and `pull.lifecycle` (coordinator): exactly the writes of ADR-1661 - the status `agent/hub`, the dispatch of light workflows, cancel and re-run, a comment, and ready or draft.
+  - `status.hub`, `actions.dispatch`, `actions.runs`, `pull.comment` and `pull.lifecycle` (coordinator): exactly the writes of ADR-1661 - the status `agent/hub`, the dispatch of light workflows, cancel, re-run and (since #2801) the approval of a workflow run, a comment, and ready or draft.
     Since the owner's decision of 2026-12-21 (ADR-1316 D-1 as extended, [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 6) `pull.comment` also adds a label (`POST issues/{number}/labels`, never a replacement or a removal): the coordinator's comments and its label `ci`, written by `agent_hub.coordinator.writes`.
   - `approval.check` (approval): checks at write with contents, pull requests and statuses at read.
 - `pull.lifecycle` holds contents at write because GitHub refuses `markPullRequestReadyForReview` and `convertPullRequestToDraft` to an installation token without it; its client sends no REST write at all and no mutation but these two.
@@ -141,7 +142,8 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 Each consumer moves in its own pull request, behind its existing switch, and keeps its old path until parity is verified on that path:
 
 - The merge writer of #1682 (`agent_hub.merging.github_writer.AppWriter`, already on `develop`) takes its tokens from `context.github_tokens`, which this decision supplies (`HubTokens`, section 4) with the contract's own `merging.policy.TokenUnavailable`; no separate merge App is configured anywhere.
-- `agent_hub.prflow.live.GitHubWriter` takes its calls from the role `coordinator`: `status` through `status.hub`, `ready` and `draft_hold` through `pull.lifecycle`, `ci_cancel` and `ci_rerun` through `actions.runs`, `ci_dispatch` and `ci_recover` through `actions.dispatch`.
+- `agent_hub.prflow.live.GitHubWriter` takes its calls from the role `coordinator`: `status` through `status.hub`, `ready` and `draft_hold` through `pull.lifecycle`, `ci_cancel`, `ci_rerun` and `ci_approve` through `actions.runs`, `ci_dispatch` and `ci_recover` through `actions.dispatch`.
+  Since #2801 `agent_hub.prflow.full_writer` does so, registered by the hub's start while `hub_pr_live` is on; the path `actions/runs/<id>/approve` needs no permission `actions.runs` did not hold.
 - The approval gate of P10 writes `agent/approval` through the role `approval` when it moves into the hub process (ADR-1316 D-3).
 - The coordination part of the CI controller (P11a) moves to the hub and uses the role `coordinator`; its key copy on pool devices is then retired by the operator (ADR-538, rule E-62), never moved.
 - The reader of ADR-1137 moves to the role `reader` (#1765) and keeps its separate read-only App until then, on the production hub only.

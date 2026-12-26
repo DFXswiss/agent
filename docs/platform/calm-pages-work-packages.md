@@ -1,6 +1,6 @@
 # Calm pages: the routes still to convert and their work packages
 
-Rule [E-70](KONZEPT.md#e-70), [ADR-796](adr/796-calm-pages.md), criteria C1–C14 in
+Rule [E-70](KONZEPT.md#e-70), [ADR-796](adr/796-calm-pages.md), criteria C1–C15 in
 [spec/06-web.md §12.3c](spec/06-web.md#123c-calm-pages).
 ADR-796 converts four pages (`/subscriptions`,
 `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`, with their sub-pages).
@@ -43,12 +43,14 @@ listed as sub-views of their route.
    changes the building block in a small pull request of its own first, so that no two packages change it at once.
 4. **Inventory:** the pull request lists every piece of information and every control each of its pages had and the
    place each has afterwards (REVIEW.md "Calm pages").
-5. **Acceptance of every package:** each of its routes meets C1–C14 at both sizes; its routes are removed from
+5. **Acceptance of every package:** each of its routes meets C1–C15 at both sizes; its routes are removed from
    `web/e2e/volume/calm-allow.ts` and the guard passes without them; every sub-page it adds is a route in
    [spec/06-web.md §2.4](spec/06-web.md#24-routing), is served by the hub like every route of the web client and is
    in `web/tests/ui/one-place.test.tsx`; deep links that worked before still open their target; the unit, end-to-end
    and volume specs of its screens are updated in the same change.
 6. **Sub-page routes** follow `<landing>/<name>`; the package names them.
+7. **Lists** ([ADR-796](adr/796-calm-pages.md) section 12): a list on a page that shows anything else as well has at most 10 entries and one link with the total to its list page.
+   A list page loads while scrolling, and no control for more exists; where a target below says otherwise, this rule holds.
 
 ## 3. WP-1 – The task pages
 
@@ -102,9 +104,9 @@ Routes: `/o/:org/t/:task` with every tab, `/o/:org/s/:session` with every tab, `
   is a landing page of its own for C2 and C3.
 
 - Sub-view: Details (default, `?tab=details`)
-  - Target: the figures that answer "where does this task stand" (at most six), each money or usage figure with one line of what it is; ticket fields and links below; everything else collapsed
+  - Target: the figures that answer "where does this task stand" (at most six), what each money or usage figure is behind the i symbol beside it (C15); ticket fields and links below; everything else collapsed
 - Sub-view: Claude Code (`?tab=terminal`)
-  - Target: the conversation in the terminal look is a log: it may be long, its box may scroll (C12 exception), times `HH:MM:SS`; the start panel says in a sentence what starting does
+  - Target: the conversation in the terminal look is a log: it may be long, its box may scroll (C12 exception), times `HH:MM:SS`; what starting does stands behind the i symbol of the start panel (C15)
 - Sub-view: Chat (`?tab=chat`)
   - Target: a log as well: the window of the shared list at the newest end, times `HH:MM:SS`, heavy content collapsed as today
 - Sub-view: Sessions (`?tab=sessions`)
@@ -236,7 +238,7 @@ Routes: `/o/:org/members`, `/o/:org/workgroups`, `/o/:org/devices`, `/o/:org/git
   organization's ID written out; a state consists of an internal code in brackets; an introduction of six sentences
   stands before the list; "Arbeitsgruppen" here, "Workgroups" elsewhere; the navigation says "GitHub", the heading
   something longer.
-- **Target:** the accounts first (name, connected since, workgroups, default), the explanation behind a disclosure;
+- **Target:** the accounts first (name, connected since, workgroups, default), the explanation behind the i symbol (C15);
   registering opens with a sentence that it is done with the agent tool and a link to the guide, the command
   collapsed, the organization's ID behind the copy control (C11, D-796-5); states as sentences; "Remove" apart.
 
@@ -265,7 +267,7 @@ Routes: `/o/:org/members`, `/o/:org/workgroups`, `/o/:org/devices`, `/o/:org/git
   page says "no usage yet" three times while every task shows an equivalent in USD.
 - **Target:** the credit and the usage of the last 30 days as the summary; the usage per workgroup as a table with
   names, ten rows and "Show all {n}"; the days as a chart behind a disclosure; the credit history's last ten entries;
-  the price list and the market prices as tables behind disclosures, each with one sentence of what it is; numbers
+  the price list and the market prices as tables behind disclosures, what each is behind the i symbol beside it (C15); numbers
   and dates by locale.
 
 ### `/o/:org/w/:wg/settings`
@@ -338,7 +340,7 @@ Routes: `/o/:org/monitoring`, `/o/:org/monitoring/unassigned`, `/o/:org/audit`.
 - **Target:** the audit is a log, so it is its own full list: three visible filters (search, action group, period),
   the others behind "More filters" with chips and "Reset" (C5); task and session chosen by title or handle, the ID
   accepted as well; the action as a label with the code on demand; the parameters of a row behind a disclosure, IDs
-  behind the copy control; time `HH:MM:SS`; rows grouped by day; "Verify chain" with one sentence of what it checks.
+  behind the copy control; time `HH:MM:SS`; rows grouped by day; "Verify chain" with what it checks behind the i symbol (C15).
   The filters in the address keep working as today.
 
 ### Files, acceptance, dependencies
@@ -365,8 +367,8 @@ Routes: `/settings`, `/settings/preferences`, `/settings/connections`, `/subscri
   between sections; several technical terms without explanation.
 - **Target:** the summary: who is signed in, the passkeys and whether a recovery code exists, the number of connected
   agents; "Sign out" in the separated group, reachable without scrolling.
-  The two identifiers in one block, each with
-  one sentence what it is for, each behind a copy control.
+  The two identifiers in one block, each behind a copy control, what each
+  is for behind the i symbol beside it (C15).
   The security activity shows its ten newest entries and
   "Show all {n}" to its sub-page; former agents and "confirm organizations" behind disclosures.
   The anchors
@@ -459,8 +461,9 @@ Routes: `/notifications`, `/orchestrator`, `/community`, `/o/:org/pulls`, `/o/:o
   lives, not what it is for; "Aufgabe" and "Sitzung" here, "Task" and "Session" on the page it opens.
   The page has
   since become the entry of the one hosted orchestrator without a list; the package measures the current page first.
-- **Target:** one sentence what the orchestrator does for the person, its state in words with a relative time, and a
+- **Target:** the orchestrator's state in words with a relative time, and a
   control whose label says what it does in that state.
+  What the orchestrator does for the person stands behind the i symbol beside the heading (C15).
 
 ### `/community`
 
@@ -541,7 +544,7 @@ None of them holds a list of data, so C3, C4 and C5 rarely apply; C2, C10, C11 a
   - Target: one sentence on the invitation; no link to itself
 - Route: `/invite`
   - Defects: "private organization" unexplained; two passkey gestures without a step count; without a code the page explains a reload that never happened and offers no way on
-  - Target: a step indicator, one sentence on the private organization, a fitting text and a link when there is no code
+  - Target: a step indicator, what the private organization is behind the i symbol (C15), a fitting text and a link when there is no code
 - Route: `/recover`
   - Defects: four steps without a step count
   - Target: a step indicator

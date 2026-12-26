@@ -119,8 +119,9 @@ waits for the audit lock itself."""
 KEY_ROWS = f"{KEY_LOCK} NOWAIT"
 """`KEY_LOCK` as a key writer takes it, under the audit lock: without waiting. The only holder it can meet there is an
 insert that names the task (its `FOR KEY SHARE`, which waits for the audit lock next) or a job that only tries the
-audit lock: `psycopg.errors.LockNotAvailable`, which a move answers `409 conflict` (`agent_hub.boards.ranks.concurrent`)
-and the client sends again - a wait there would be a deadlock."""
+audit lock: `psycopg.errors.LockNotAvailable`, which a move answers `409 conflict` with `detail.reason` `rank`
+(`agent_hub.boards.ranks.concurrent`) and which the web client sends again by itself, at most twice (`withRankResend` of
+`web/src/core/work/dnd.ts`) - a wait there would be a deadlock."""
 
 
 def _task(row: tuple[Any, ...]) -> TaskRow:
@@ -134,6 +135,13 @@ def lock_task(
     for an unknown task (`lock_tasks` of the one task)."""
     task = UUID(str(task_id))
     return lock_tasks(connection, [task], key=key, audit_tried=audit_tried).get(task)
+
+
+def read_task(connection: Connection, task_id: UUID | str) -> TaskRow | None:
+    """The task as it is now, read without a lock (None for an unknown task): for the reads a writer does before it
+    takes the row (`agent_hub.autofix.wake`), never to write from."""
+    row = connection.execute(f"SELECT {_COLUMNS} FROM hub.task WHERE id = %s", (UUID(str(task_id)),)).fetchone()
+    return None if row is None else _task(row)
 
 
 def try_lock_task(connection: Connection, task_id: UUID | str) -> TaskRow | None:
@@ -176,7 +184,12 @@ def lock_tasks_sent(
 
     `audit_tried`: the caller's transaction never waits for the audit lock - it only tries it, after the rows
     (`agent_hub.audit.chain.try_audit_lock`, the sweep of `agent_hub.autofix.wake`) - so the rows are locked without it:
-    a try never waits, so it closes no cycle, and the job keeps its short hold of the audit lock (ADR-1191)."""
+    a try never waits, so it closes no cycle, and the job keeps its short hold of the audit lock (ADR-1191).
+
+    No task: nothing is locked and nothing is sent - an empty list never takes the global audit lock (Review 1 of
+    #2562), so a caller whose request changes no task never holds it for nothing."""
+    if not task_ids:
+        return lambda: {}
     if not audit_tried:
         connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     sent = connection.execute(

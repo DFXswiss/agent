@@ -22,6 +22,8 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_handoff_failures_total` | counter | `event` (failed hand-offs to the pull reader, ADR-1137) |
 | `agent_hub_github_handoff_skipped_total` | counter | `reason` (`app_hook`: left out on purpose, ADR-2032 S2) |
 | `agent_hub_device_start_failures` | gauge | `device` (failed starts there in the window, `scheduler.health`) |
+| `agent_hub_device_prompts_waiting` | gauge | `device` (prompts waiting over 10 s, `scheduler.delivery`) |
+| `agent_hub_device_prompt_wait_seconds` | gauge | `device` (how long the oldest of them waits) |
 | `agent_hub_github_budget_limit`, `_remaining` | gauge | `identity`, `resource` (the view of ADR-1051) |
 | `agent_hub_github_budget_reset_timestamp_seconds` | gauge | `identity`, `resource` |
 | `agent_hub_github_budget_floor` | gauge | `identity`, `resource`, `lane` (`read`, `background`: it waits below) |
@@ -132,6 +134,10 @@ The alert rule `agent-hub-device-start-failing` fires while a device has `health
 failures in the window: it takes no new work then while another device can (rule E-78 point 6), and the operator looks
 at it.
 
+The alert rule `agent-hub-device-prompts-late` fires while a prompt waits longer than 10 seconds for its delivery on a
+device for 2 minutes: the runner there is delayed, whatever the load of the machine. The two lines come from the
+memory of the process (`agent_hub.scheduler.delivery.STATE`, no statement), none without a fresh measurement.
+
 The alert rule `agent-hub-database-per-task` (`deploy/monitoring/alerting/agent-platform.yaml`) fires while
 `agent_hub_database_bytes_per_active_task` stays above 50 MiB for 30 minutes: what a task really needs - its
 conversation, one small checkpoint, its audit rows - is far below that, so the growth of a table without a working
@@ -164,7 +170,7 @@ from agent_hub.health import restarts
 from agent_hub.http import timing
 from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.handoff import HANDLERS
-from agent_hub.scheduler import health
+from agent_hub.scheduler import delivery, health
 from agent_hub.storage.sizes import Sizes, measure
 from agent_hub.webhooks.store import SKIP_REASONS, Measure
 from agent_hub.webhooks.store import measure as webhook_measure
@@ -398,6 +404,7 @@ def render(
     *,
     data: Volume | None = None,
     start_failures: Mapping[str, int] | None = None,
+    prompt_waits: Mapping[str, delivery.Waits] | None = None,
     budgets: Sequence[view.View] = (),
     quota_waits: Sequence[tuple[str, str, str, int]] = (),
     apps: Sequence[tuple[str, list[str]]] = (),
@@ -433,6 +440,7 @@ def render(
         *_volume_lines(data),
         *_webhooks(webhooks),
         *_start_failures(start_failures or {}),
+        *delivery.lines(prompt_waits or {}),
         *_budgets(budgets),
         *(_quota_waits(quota_waits) if quota_waits else []),
         *_webhook_alarms(apps, owners),
@@ -496,6 +504,7 @@ def write(
             webhook_measure(connection, now),
             data=volume(data_dir),
             start_failures=health.failures(connection, now),
+            prompt_waits=delivery.STATE.waits(now),
             budgets=budgets,
             quota_waits=defects.totals(
                 connection, [*((item.identity, item.resource) for item in budgets), *hub_meter.METER.known()]

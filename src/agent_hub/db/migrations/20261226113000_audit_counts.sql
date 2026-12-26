@@ -20,6 +20,11 @@
 -- 3c), no export carries them: a restored hub starts at the cursor 0 and the job counts its audit again. The
 -- functions run with the owner's rights, so the hub code reads the counts but cannot write them.
 --
+-- The primary key carries the number and the seq range, so a period is read from it alone: the 9,483 counts of a page's
+-- period lay on 4,312 table pages and took 300 ms when none of them was in memory. PostgreSQL reads a row from an index
+-- alone only where a vacuum has marked its table page, so `hub.audit_count` is vacuumed every 10,000 rows, and
+-- `hub.audit` too, for the indexes of 20261226174500_audit_scope_indexes.
+--
 -- Back-fill: the counts of every stored row, in one read of `hub.audit`. The hub is stopped while it migrates
 -- (runbooks/platform-release.md steps 4 and 5), so no request waits for it. The previous hub code runs on this schema
 -- unchanged: it does not read the new tables, and the fold catches up with the rows it writes.
@@ -33,7 +38,12 @@ CREATE TABLE hub.audit_count (
   rows      bigint      NOT NULL CHECK (rows >= 0),
   first_seq bigint      NOT NULL,
   last_seq  bigint      NOT NULL CHECK (last_seq >= first_seq),
-  PRIMARY KEY (wg_id, minutes, start, action, result)
+  PRIMARY KEY (wg_id, minutes, start, action, result) INCLUDE (rows, first_seq, last_seq)
+) WITH (
+  autovacuum_vacuum_scale_factor = 0,
+  autovacuum_vacuum_threshold = 10000,
+  autovacuum_vacuum_insert_scale_factor = 0,
+  autovacuum_vacuum_insert_threshold = 10000
 );
 
 CREATE TABLE hub.audit_count_cursor (
@@ -51,7 +61,8 @@ INSERT INTO hub.audit_count (wg_id, minutes, start, action, result, rows, first_
     WHERE wg_id IS NOT NULL AND NOT (action = 'task.rank' AND COALESCE(detail ->> 'cause', '') = 'spread')
     GROUP BY 1, 2, 3, 4) a
   CROSS JOIN (VALUES (10), (1440)) AS w (minutes)
-  GROUP BY 1, 2, 3, 4, 5;
+  GROUP BY 1, 2, 3, 4, 5
+  ORDER BY 1, 2, 3, 4, 5;
 
 -- One step of the job `audit.counts`: the next rows of the chain, at most `p_rows`, go into their ten minutes and their
 -- day and the cursor moves to the last of them, in one transaction. The number of rows taken, or -1 when another fold
@@ -116,6 +127,8 @@ BEGIN
   RETURN removed;
 END
 $$;
+
+ALTER TABLE hub.audit SET (autovacuum_vacuum_insert_scale_factor = 0, autovacuum_vacuum_insert_threshold = 10000);
 
 REVOKE ALL ON hub.audit_count FROM PUBLIC;
 GRANT SELECT ON hub.audit_count TO {writer};

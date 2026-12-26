@@ -219,6 +219,7 @@ def test_a_file_of_another_shape_is_never_written(tmp_path: Path, capsys: pytest
         "measured_at,duration_ms,endpoint\n2026-12-24T08:58:08.685Z,60.9,GET /v1/me\n",
         HEADER + "GET /v1/me,60.9,2026-12-24T08:58:08.685Z,,extra\n",
         HEADER + "GET /v1/me,60.9,2026-12-24T08:58:08.685Z,\nGET /v1/me,1.0,2026-12-24T08:58:09.000Z,\n",
+        HEADER + f"GET /v1/me,{'1' * 200_000},2026-12-24T08:58:08.685Z,\n",  # over the limit of the CSV reader
     ):
         code, text, _ = run(tmp_path, held, new)
         assert code == 2

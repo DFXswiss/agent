@@ -717,7 +717,7 @@ def test_a_short_disk_quota_does_not_loop_on_a_stopped_vm_that_lima_keeps(world:
         await vms.request(of(TASK_E), {"cpus": 4})  # the stopped VM's slot, the last one free
         assert (await vm_of(vms, TASK_E)).slot == stopped.slot
         await vms.release(of(TASK_C), {})  # a slot is free again; the disk of 2 running VMs and the stopped one is not
-        world.disk_free_gib = 120  # measured free disk (#1855)
+        world.disk_free_gib, world.disk_written_gib = 120, 30  # what is left is less than the reserve and a start
         world.fail.add("delete")
         with pytest.raises(OperationFailed) as waited:
             await vms.request(of(TASK_D), {"cpus": 4})
@@ -798,12 +798,12 @@ def test_a_stopped_vm_whose_slot_is_free_is_marked_deleting_as_before(one_slot: 
 
 
 def test_a_short_disk_quota_deletes_the_oldest_stopped_vm_visibly(world: World) -> None:
-    world.disk_free_gib = 120  # measured free disk (#1855)
+    world.disk_free_gib, world.disk_written_gib = 120, 45  # two disks leave less than the reserve and a start
 
     async def body(vms: WorkVms) -> dict[str, Any]:
         await vms.request(of(TASK), {"cpus": 4})
         await vms.request(of(TASK_B), {"cpus": 4})
-        await vms.stop(await vm_of(vms, TASK), reason="idle")  # its slot is free, its 60 GiB are not
+        await vms.stop(await vm_of(vms, TASK), reason="idle")  # its slot is free, its disk is not
         return await vms.request(of(TASK_C), {"cpus": 4})
 
     assert world.run(body)["created"] is True
@@ -1032,8 +1032,9 @@ def test_the_slot_accounts_follow_the_ram() -> None:
     from agent_runner.workvm import accounts  # noqa: PLC0415
 
     reserve = 32768
-    # what the admission admits: the RAM above the reserve with the bounded overcommit (ADR-364), twice 16
-    assert accounts.slot_count(reserve + 16 * 8400 + 100, reserve) == 32
+    # what the admission admits: work VMs of one core (2048 MiB and their host share of 208) in the RAM above the
+    # reserve with the bounded overcommit (ADR-364), twice 16
+    assert accounts.slot_count(reserve + 16 * 2256, reserve) == 32
     assert accounts.slot_count(reserve + 1000 * 8192, reserve) == accounts.MAX_SLOTS
     assert accounts.slot_count(16384, reserve) == 1  # a small machine still has one
 

@@ -1,0 +1,24 @@
+{
+  "owner": "example-org",
+  "now": "2026-12-26T10:00:00.000Z",
+  "branch": "develop",
+  "repos": [
+    {
+      "repo": "example-org/example-repo",
+      "read_at": "2026-12-26T10:00:00.000Z",
+      "problem": null,
+      "lists": {
+        "test-results": {
+          "state": "unread",
+          "reason": null,
+          "seen_at": null,
+          "written_at": null,
+          "counts": null
+        }
+      }
+    }
+  ],
+  "total": null,
+  "entries": [],
+  "next": null
+}

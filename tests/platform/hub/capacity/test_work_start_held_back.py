@@ -115,8 +115,8 @@ def test_a_grant_carries_no_reason(scene: Moves) -> None:
 
 
 def test_the_figures_follow_the_judgement_of_the_disk() -> None:
-    """The free disk is the room `disk.judge` weighs: the measured volumes less the hub's reservations plus what a
-    start takes back by itself, or an older runner's room; none for incomplete or missing figures."""
+    """The free disk is the room `disk.judge` weighs: the measured free space less the reserve and the hub's
+    promises, or an older runner's room with what a start takes back; none for incomplete or missing figures."""
     measured = {
         **ROOM,
         disk.CONTAINER_FREE: 50 * GIB,
@@ -124,11 +124,10 @@ def test_the_figures_follow_the_judgement_of_the_disk() -> None:
         disk.RECLAIM: 2 * GIB,
     }
     reserved = disk.Reserved(work_mib=5 * GIB)
-    room = 50 * GIB - 10 * GIB - disk.HEADROOM_MIB - reserved.container_mib + 2 * GIB
-    assert held.disk_free_mib(Capacity.of(measured), reserved) == max(room, 0)
+    assert held.disk_free_mib(Capacity.of(measured), reserved) == (50 - 20 - 5) * GIB
     assert held.disk_free_mib(Capacity.of({**ROOM, disk.ROOM: 8 * GIB, disk.RECLAIM: GIB}), disk.NONE) == 9 * GIB
     assert held.disk_free_mib(Capacity.of(ROOM), disk.NONE) is None
-    incomplete = {**ROOM, disk.CONTAINER_FREE: 50 * GIB}
+    incomplete = {**ROOM, disk.CONTAINER_GROWTH: 0}
     assert held.disk_free_mib(Capacity.of(incomplete), disk.NONE) is None
 
 

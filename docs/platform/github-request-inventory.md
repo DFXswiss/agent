@@ -6,7 +6,7 @@ Where this page and the code differ, the code holds, and the page is corrected.
 
 The parts with one line per call site:
 
-- [hub.md](github-request-inventory/hub.md): the hub, the platform's CLI and the legacy hub (rows H-01 to H-96).
+- [hub.md](github-request-inventory/hub.md): the hub, the platform's CLI and the legacy hub (rows H-01 to H-100).
 - [runner-operations.md](github-request-inventory/runner-operations.md): the runner's client and the session operations `github.*` (rows R-001 to R-139).
 - [runner-background.md](github-request-inventory/runner-background.md): the runner's background rounds, the CI controller and the central builds (rows B-001 to B-096).
 - [other-components.md](github-request-inventory/other-components.md): the legacy CLI, the scripts, the workflows, the web client and the guest (rows X-001 to X-250).
@@ -142,7 +142,7 @@ Verdicts that hold only once a query on the stored deliveries confirms them; unt
 
 Readers outside the plan whose facts deliveries carry ([other-components.md](github-request-inventory/other-components.md) section 7):
 
-- The release gate workflow, on a cron every 15 minutes and on four events, reads runs, jobs, comments and statuses with the workflow's own token.
+- The release gate workflow, on the events of the release pull request into `main`, reads runs, jobs, comments and statuses with the workflow's own token.
 - The Review 1 gate workflow, the release pull request automation, the run of every heavy suite and the monitoring host's exporter of the Actions queue.
 - A workflow cannot read the hub's stored deliveries, so these stay until the platform takes such a job over; they spend no budget of the platform.
 
@@ -725,6 +725,13 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
   The guard of the App's clients pauses every request below 200 (`PAUSE_BELOW`), and the floor is five times that, 800 points above the pause, which carries 800 mints in the hour of one reading; S0's counter measures the mints (`POST /app/installations/*/access_tokens`).
   Without a reading (an answer without GitHub's rate headers) no floor applies, so the ledger reads one page a pass and no more and the hook shows `budget_unknown` while the pass's last reading is missing.
   One page a pass covers about 4 000 listed attempts an hour (100 in the 90 seconds a pass compares); a hook listing more falls behind and shows `not_compared` as well, until a reading comes.
+  Amended on 2026-12-26 (#2887): a missing reading slows nothing any more, and the two lines above no longer hold.
+  One page a pass let the walks of a busy hook hardly ever end, and only a pass whose walk ended asks for a redelivery, so missing deliveries stayed open for hours.
+  Without a reading the hub's own bound takes the place of the floor: the ledger counts its own requests per identity in the hub process (list pages, reads of the address, redeliveries) and sends at most `OWN_PER_HOUR` = 2 040 in any 60 minutes.
+  The bound is the most the ledger's own design sends: 120 passes an hour, each with at most 13 pages and 4 redeliveries, which are 1 560 pages and 480 redeliveries.
+  Of the 5 000 requests an hour assumed for the App's JWT, it leaves 2 960 to the token mints and the providers' verification; no answer of GitHub confirmed the 5 000 so far.
+  At the bound the ledger stops as below the floor (`throttled`, the reason `list_failed`) and goes on as the hour rolls; the count begins anew with the hub process.
+  With a reading nothing changes, and `budget_unknown` is only recorded on the hook's row: it is no reason of an unhealthy hook.
   A rate limit answer to the ledger's own request holds only the ledger.
 - The import until S3: above 2 000 missing deliveries of one walk (`failed` and `unstored` gaps), above 2 000 open `signature` gaps once a delivery is accepted again, or after three days without a complete walk, the job records the import and closes those gaps `import`.
   What the pass's deadline leaves open stays recorded on the hook (`import_since`, `import_until`, `import_before`), and the next passes close it first; an import closes only the `failed` gaps its own walk listed.
@@ -738,6 +745,7 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
   the list's requests per hour per hook `sum by (exit, endpoint) (increase(agent_hub_github_requests_total{caller="job deliveryledger.compare"}[1h]))`, one exit per App; nothing is measured before the release.
 - What S1a does not verify yet: that GitHub lists a delivery within ten minutes (the measurement above), that a deactivated hook lists nothing (the double models it so, production's lists are read after the release) and the two premises of O-10, which stays open.
   Nor whether GitHub's answer to a request with the App's JWT carries the rate headers the budget is read from: without them the ledger reads one page a pass (above).
+  Amended on 2026-12-26 (#2887): without them the ledger keeps its pace within its own bound of 2 040 requests an hour (above).
   A listed `413` is recorded as a settled gap, and the read of its repository comes with the synchronizer (S3, S6).
 - Built on 2026-12-23 by #2177: S1b, the echo of own writes (signal 4 of section 5.1), in comparison only, behind a switch of its own, `github_write_echo`; it switches no read off and feeds no health, gate or decision.
   The writes are every write the hub itself sends, taken where every request of the hub leaves, at the clients of S0's exits (`agent_hub.github_calls.counted`), known by what their request and GitHub's answer name (`agent_hub.github_echo.classify`).
@@ -921,6 +929,13 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
 - Amended on 2026-12-23 (S9a, #2255): the contracts of the planned read routes enter `contracts/api/` with the slice that builds each route, since every row of `contracts/api/INDEX.json` names a built route; until then their fields and sources are those of session-reads.md section 2.
 - Amended on 2026-12-23 (S9a, #2255): S9 has no comparison phase; the line "Compared" above is not built, and a route answers from the mirror only while its facts are current and its table is complete for the repository, else `kept` false, and the operation reads GitHub (session-reads.md section 1).
 - Amended on 2026-12-23 (S9a, #2255): the fact reads inside writing operations, which the line "Changes" names, stay reads at GitHub; the routes serve only operations that write nothing on GitHub (session-reads.md section 2).
+- Amended on 2026-12-26 (#3054): S9b (a pull request and the comments of one) and S9c (its reviews) are built without a switch and without S5 and S3c's import; [session-reads.md](github-request-inventory/session-reads.md), status, says what proves access, completeness and currency instead.
+- Amended on 2026-12-26 (#3054): S9e, the checks of `github.get_checks` with its wait and the runs of `github.get_job_logs`, is built the same way; both witnesses must name the same state and counts, which is what gates the use of S4's answers.
+- Amended on 2026-12-26 (#3054): the list of open pull requests by their creation of `github.list_pull_requests` (R-074) is answered from the hub too; ended ones and any other order stay at GitHub.
+  Of S10, B-056 and B-057 are not sent while the hub offers the start of checks as an action, and a missing file costs the CI controller no repeated `404` ([runner-background.md](github-request-inventory/runner-background.md), notes 21 and 22).
+- Amended on 2026-12-26 (#3054): of S11, B-003, B-019 and B-020 send none for a text the hub judged itself, and B-034 is sent once per repository, identity and outcome round ([runner-background.md](github-request-inventory/runner-background.md), notes 19 and 20).
+- Amended on 2026-12-26 (#3054): a facts build takes a pull request's files from the comparison of its base and head SHA, once per pair (H-16, H-33, H-46), and a missing file costs no repeated `404` (H-18, H-19, H-36, H-45, H-50).
+  The checks of a draft's head come from the mirror while it is current (H-20 to H-24, H-26, H-29, H-30); a pull request that may merge, and the merge commit, are read from GitHub.
 - Amended on 2026-12-24 (S9a, #2255): the one switch `github_mirror_sessions` of the line "Switch" above is replaced by one switch per read route, so each replacement is switched on and off alone (session-reads.md sections 2 and 4).
   The planned switches are `github_mirror_read_pull`, `github_mirror_read_comments`, `github_mirror_read_pulls`, `github_mirror_read_issue`, `github_mirror_read_issues`, `github_mirror_read_reviews`, `github_mirror_read_commit`, `github_mirror_read_run` and `github_mirror_read_runs`.
 - Amended on 2026-12-24 (S9a, #2255): S5 is a prerequisite of every read route, since only GitHub's own installation facts prove that the operation's installation holds the repository and the permission of the read.
@@ -949,6 +964,9 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
   The review facts of a covered merge (B-035) take its head and base from the hub, with no read of the pull request, and the head, base and rule of the base are read once per merged head for every link; Review 1 and Review 2 of the comments are read again only while the hub asks, and while the review records decide not at all.
   An uncovered link (a repository outside the coordinated core list, a link watched on another device than the one that opened it) is read as before.
 - Status since #2610: a covered link the assignment no longer names is read again for B-032 (at most one read per `RECHECK`), unless the hub named its merge, and the device logs `pr_outcome_uncovered` once; a merge that left the assignment stays unread.
+- Status of 2026-12-26 (#3032): an uncovered link of a core repository is asked of the hub by its name before B-032 and B-033 (`GET /v1/device/core-pulls/{owner}/{name}/{number}`, the field `ended_at`), and only an answer that is not `kept` is read at GitHub.
+  A due title and text is read with REST (B-003) only when no query of the round answered it, no longer because GitHub computes the merge state.
+  Measured before it, in the hour 19:00 UTC of 2026-12-26: `outcomes` 244 counted `core` requests, 125 of them `GET pulls/*`, and `keeper` 185; the saving is at most those 125 plus the `GET pulls/*` part of `keeper`, whose split was not measured for that hour.
 - Tests: the allow-lists of `tests/platform/runner_coordination/` shrink; a conflict and a moved base reach their sessions within seconds in the end-to-end suite.
 - Measurement after the release: the background lanes of section 0, expected at F1 for `core` and 0 for `graphql`.
 - Removes: the reads of every row the parts assign to S11 (B-001 to B-048 and R-032) except the content of a real merge; the reads for repositories outside the anchor's scope stay.
@@ -1005,6 +1023,7 @@ What the packages add before anything is removed:
 - S1 adds 120 to 240 requests an hour per hook; for the App's hook they are sent with the App's JWT and are expected to count against the App's own identity, not against the installation whose `core` window runs low today.
   Amended on 2026-12-22 (Review 1 of #2090, the late margin of 600 seconds): 120 to 432 an hour per hook up to the measured peak, at most 1 560 while a walk catches up (13 pages a pass with a refused cursor), never below the App's budget floor (section 8, S1); S1a sends no redelivery.
   Amended on 2026-12-23 (#2187): S1c adds at most 4 redeliveries a pass and 240 in the estimated rolling hour per App, up to 360 in a real 60 minutes at a run every 30 seconds and always fewer than 480, only for deliveries found missing (section 8, S1).
+  Amended on 2026-12-26 (#2887): while GitHub's answers name no remaining budget, the ledger's own bound of 2 040 requests an hour per identity stands in for the floor (section 8, S1).
   GitHub's pages do not state the cost of these endpoints (V9 of [webhook-facts.md](github-request-inventory/webhook-facts.md)), so S1 measures it on its first day.
 - The anchor adds nothing before S7: until then the comparisons use the answers of the reconciliation that runs today.
 - S3 adds the import, once per repository, paced in the background lane, which ADR-1051 holds back whenever the steps a person waits for need the budget.

@@ -9,6 +9,8 @@ import gc
 import threading
 import time
 import weakref
+from collections import Counter
+from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import BinaryIO
 
@@ -102,6 +104,149 @@ def test_read_chunks_scratch_dir_and_run(tmp_path: Path) -> None:
     assert not scratch.exists()
     assert name.startswith("bulk-io")
     bulkio.shutdown()
+
+
+def test_all_transfers_share_the_places_of_a_pass_and_everything_else_runs_in_every_pass() -> None:
+    """2026-12-26: with 30 transfers at once every pass of the loop did the work of 30, and the steps of the sessions
+    waited that long each time. However many transfers run, a pass takes `PASS_BYTES` of them, in the order they
+    came, and a large piece is cut so that no transfer takes the turns of the others."""
+    transfers, pieces = 30, 4
+    per_pass = bulkio.PASS_BYTES // bulkio.TURN_BYTES
+
+    async def body() -> tuple[list[tuple[int, int]], int]:
+        passes = 0
+        taken: list[tuple[int, int]] = []  # (pass, transfer) of every piece
+
+        async def source() -> AsyncGenerator[bytes]:
+            yield bytes(pieces * bulkio.TURN_BYTES)
+
+        async def transfer(number: int) -> None:
+            async for piece in bulkio.in_turn(source()):
+                assert len(piece) == bulkio.TURN_BYTES
+                taken.append((passes, number))
+
+        running = [asyncio.ensure_future(transfer(number)) for number in range(transfers)]
+        while not all(task.done() for task in running):
+            await asyncio.sleep(0)  # a step of a session: one pass each
+            passes += 1
+        await asyncio.gather(*running)
+        return taken, passes
+
+    taken, passes = asyncio.run(body())
+    assert len(taken) == transfers * pieces
+    assert max(Counter(number for number, _ in taken).values()) <= per_pass
+    assert passes >= transfers * pieces // per_pass
+    # first come, first served: no transfer waits for its first piece behind one that came later
+    assert list(dict.fromkeys(number for _, number in taken)) == list(range(transfers))
+
+
+def test_a_transfer_alone_never_waits_for_a_turn() -> None:
+    async def body() -> int:
+        passes = 0
+
+        async def count() -> None:
+            nonlocal passes
+            while True:
+                await asyncio.sleep(0)
+                passes += 1
+
+        counting = asyncio.ensure_future(count())
+        await asyncio.sleep(0)
+        before = passes
+        for _ in range(bulkio.PASS_BYTES // bulkio.TURN_BYTES):
+            await bulkio.turn(bulkio.TURN_BYTES)  # a free place: not even one pass goes by
+        assert passes == before
+        await bulkio.turn(1)  # the places of this pass are taken: the next pass has one
+        waited = passes - before
+        counting.cancel()
+        return waited
+
+    assert asyncio.run(body()) <= 2
+
+
+def test_a_small_piece_counts_as_the_steps_it_costs() -> None:
+    async def taken_at_once(small_pieces: int) -> bool:
+        # made before the places are taken, so it runs in this pass, before the places are free again
+        one_more = asyncio.ensure_future(bulkio.turn(1))
+        for _ in range(small_pieces):
+            await bulkio.turn(1)
+        await asyncio.sleep(0)
+        done = one_more.done()
+        await one_more
+        return done
+
+    places = bulkio.PASS_BYTES // bulkio.PIECE_COST
+    assert asyncio.run(taken_at_once(places - 1)) is True
+    assert asyncio.run(taken_at_once(places)) is False
+
+
+def test_pieces_of_mixed_sizes_never_take_more_than_a_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A piece that no longer fits waits for the next pass and keeps its place; one larger than a pass goes alone."""
+    small, full = bulkio.PIECE_COST, bulkio.TURN_BYTES
+    sizes = [full] * 7 + [small, full, small, 2 * bulkio.PASS_BYTES, small, full]
+    passes: list[list[int]] = [[]]
+    real = bulkio._Turns.next_pass
+
+    def next_pass(self: bulkio._Turns, loop: asyncio.AbstractEventLoop) -> None:
+        passes.append([])
+        real(self, loop)
+
+    monkeypatch.setattr(bulkio._Turns, "next_pass", next_pass)
+
+    async def take(size: int) -> None:
+        await bulkio.turn(size)
+        passes[-1].append(size)
+
+    async def body() -> None:
+        await asyncio.gather(*(take(size) for size in sizes))
+
+    asyncio.run(body())
+    taken = [found for found in passes if found]
+    assert taken == [[full] * 7 + [small], [full, small], [2 * bulkio.PASS_BYTES], [small, full]]
+    assert all(sum(found) <= bulkio.PASS_BYTES or len(found) == 1 for found in taken)
+
+
+def test_a_file_sink_uses_up_its_turn_piece_by_piece(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stream out of a guest comes in pieces of 8 KiB on macOS: one turn each gave it an eighth of the others."""
+    turns: list[int] = []
+
+    async def turn(size: int) -> None:
+        turns.append(size)
+
+    monkeypatch.setattr(bulkio, "turn", turn)
+
+    async def body() -> None:
+        async with bulkio.FileSink(tmp_path / "out.bin") as sink:
+            for _ in range(16):
+                await sink.write(bytes(8 * 1024))
+            assert turns == [bulkio.TURN_BYTES] * 2
+            await sink.write(bytes(3 * bulkio.TURN_BYTES))  # larger than a turn: counted in full
+            assert turns[2:] == [3 * bulkio.TURN_BYTES]
+
+    asyncio.run(body())
+    assert (tmp_path / "out.bin").stat().st_size == 5 * bulkio.TURN_BYTES
+    bulkio.shutdown()
+
+
+def test_a_cancelled_transfer_leaves_its_place_to_the_next() -> None:
+    async def body() -> list[str]:
+        order: list[str] = []
+
+        async def wait(name: str) -> None:
+            await bulkio.turn(1)
+            order.append(name)
+
+        # made before the places are taken: all three wait for a place in this pass, and the second is cancelled there
+        waiting = [asyncio.ensure_future(wait(name)) for name in ("a", "b", "c")]
+        asyncio.get_running_loop().call_soon(waiting[1].cancel)
+        for _ in range(bulkio.PASS_BYTES // bulkio.TURN_BYTES):
+            await bulkio.turn(bulkio.TURN_BYTES)
+        async with asyncio.timeout(5):
+            await asyncio.gather(*waiting, return_exceptions=True)
+            await bulkio.turn(1)  # and the places are free again afterwards
+        return order
+
+    assert asyncio.run(body()) == ["a", "c"]
 
 
 def test_the_pool_grows_is_kept_and_started_anew_after_its_end() -> None:

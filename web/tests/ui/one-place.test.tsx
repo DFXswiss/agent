@@ -54,6 +54,11 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/github/:owner/:repo/pull/:number/all': 'every link of that pull request, below its overview: "Show all {n}"',
   '/github/:owner/:repo/pull/:number/ci-starts/:wg':
     'every start of checks of that pull request in one workgroup, below its section "Heavy checks": "Show all starts"',
+  '/github/:owner':
+    'the overview page of a GitHub owner, reached by its address: that of the owner on GitHub with this host',
+  '/github/:owner/tests': 'the test runs behind the figures of that page',
+  '/github/:owner/endpoints': 'the endpoints behind the figures of that page',
+  '/github/:owner/ignored': 'the ignored entries of both lists, below that page: "Show all {n}"',
   '/deploy/:target/:request':
     'the approval page of one production deploy request (ADR-849 section 7), reached by the link its people receive',
   '/deploy/:target/:request/keys':
@@ -247,8 +252,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'Home lists open tasks by situation (HOT-53); "All tasks" ' +
       'offers the situation ' +
       'filter and, in board mode, the ' +
-      "hub's attention.overview columns (ADR-108, E-58) – each classification shown once; a landing page shows the " +
-      'first ten entries of the list its sub-page shows in full (ADR-796)',
+      "hub's attention.overview columns (ADR-108, E-58) – each classification shown once",
   },
   AuditView: {
     modules: ['src/ui/screens/audit/AuditScreen.tsx', 'src/ui/task-tabs/audit/AuditTab.tsx'],
@@ -358,13 +362,6 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'the organization with the five task states as its tiles (the prototype of DFX Work): on the start page of ' +
       'either form the hub switch chooses (`start_net_free`, ADR-1189) - one component with the same counters, never ' +
       'both at once',
-  },
-  // the card table of the DFX Work design (`screens/tasks/TaskCardTable.tsx`)
-  TaskCardTable: {
-    modules: ['src/ui/screens/home/AttentionGroup.tsx', 'src/ui/screens/tasks/TaskTable.tsx'],
-    reason:
-      'the rows of a list of tasks as the design shows them: the task lists and the attention lists of Home ("Waiting ' +
-      'for you", "Finished today") - one table, the same cells',
   },
   ElsewhereList: {
     modules: ['src/ui/screens/home/Overview.tsx', 'src/ui/screens/home/people/PeopleScreen.tsx'],
@@ -1012,6 +1009,19 @@ const SUB_PAGES: Readonly<
   '/github/:owner/:repo/pull/:number/ci-starts/:wg': {
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/cistart/CiStartsAll.tsx',
+  },
+  // the rows behind the figures of a GitHub owner's page (ADR-2895)
+  '/github/:owner/tests': {
+    landing: '/github/:owner',
+    module: 'src/ui/screens/github-owner/EntriesScreen.tsx',
+  },
+  '/github/:owner/endpoints': {
+    landing: '/github/:owner',
+    module: 'src/ui/screens/github-owner/EntriesScreen.tsx',
+  },
+  '/github/:owner/ignored': {
+    landing: '/github/:owner',
+    module: 'src/ui/screens/github-owner/EntriesScreen.tsx',
   },
   // every approval key of the person below the approval page of a production deploy request (ADR-849 section 7)
   '/deploy/:target/:request/keys': {

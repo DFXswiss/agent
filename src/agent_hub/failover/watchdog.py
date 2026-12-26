@@ -20,6 +20,12 @@ every hub process) ends a session that stays longer:
   again while it ran, `working` -> `resuming`, unless a later prompt replaced it, `recovery.cut_by_platform`, ADR-371
   addendum of 2026-12-11); only when that
   does not help either does the task count as stuck.
+- **A start that gets no VM** (ADR-2928, KONZEPT E-78: no start depends on one certain device): a session still
+  `requested` or `vm_assigning` on its device after `PLACE_SECONDS` is placed again while the workgroup has another
+  device - long before `MAX_SECONDS`, which stays the limit where there is none. A main session ends `failed`/`stalled`
+  and its attempt starts at once (`recovery.planned` with `placing`: never the end of the task, however often), a child
+  ends `failed`/`capacity_exhausted`, the refusal its parent's device follows, and `agent_hub.sessions.child_retry`
+  creates its next attempt. Both leave the device out while another one is eligible (`health.avoided`).
 - **A resume of a resting session that does not end** (task 01a29cae, 2026-12-22: `idle` -> `suspended` ->
   `resuming`, and 20 minutes later `stalled` on a device that was online throughout; a resume that answers `retry`
   after its `resuming` transition leaves the session `resuming`, and no caller retries it by itself - the prompt
@@ -79,10 +85,11 @@ import psycopg
 
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.billing import credit
+from agent_hub.capacity import room
 from agent_hub.db.pool import transaction
 from agent_hub.monitor import store as monitors
 from agent_hub.scheduler import load
-from agent_hub.sessions import prompts, recovery
+from agent_hub.sessions import child_retry, prompts, recovery
 from agent_hub.sessions.derive import FAILED, INTERRUPTED_SQL, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow
@@ -102,6 +109,10 @@ MAX_SECONDS = {
 }
 """The maximum duration of each transitional state in seconds: well above a slow but working start (on 2026-12-01
 fourteen starts at once took 5 to 8 minutes, HOT-42), far below the hours a lost one stayed."""
+PLACE_SECONDS = {"requested": 120, "vm_assigning": 300}
+"""How long a placed session may wait for its VM while another device could take it (module docstring, "A start that
+gets no VM"): `requested` - its device did not take the start up; `vm_assigning` - no VM yet, more than a clone and a
+boot take. A runner that refuses by itself (`agent_runner.vm.lifecycle.LOCK_WAIT_S`) is faster."""
 PROMPT_DELIVERING = "prompt_delivering"
 RESUMING = "resuming"
 WAITING = ("idle", "suspended")
@@ -159,6 +170,12 @@ class Watched:
 def overdue(state: str, since: datetime, now: datetime) -> bool:
     """The session stayed longer in its transitional state than allowed (`MAX_SECONDS`; any other state: never)."""
     limit = MAX_SECONDS.get(state)
+    return limit is not None and since <= now - timedelta(seconds=limit)
+
+
+def unplaced(state: str, since: datetime, now: datetime) -> bool:
+    """The placed session waits longer for its VM than `PLACE_SECONDS`."""
+    limit = PLACE_SECONDS.get(state)
     return limit is not None and since <= now - timedelta(seconds=limit)
 
 
@@ -262,15 +279,57 @@ def _due(connection: Connection, task: TaskRow, found: Watched, now: datetime) -
     return overdue(found.state, found.since, now)
 
 
+def _again(
+    connection: Connection, task: TaskRow, found: Watched, now: datetime, effects: Effects, *, move: room.Plan | None
+) -> bool:
+    """Place a session that got no VM on its device again, on another one (module docstring, "A start that gets no
+    VM"); False when it is not that long, the workgroup has no other device, or no attempt would follow: then
+    `MAX_SECONDS` judges it."""
+    if not unplaced(found.state, found.since, now) or not child_retry.other_device(
+        connection, task.wg_id, found.device_id
+    ):
+        return False
+    row = SessionRow(found.id, task.id, found.device_id, found.state)
+    if found.depth > 0:
+        attempt = child_retry.planned(connection, task, found.id, now)
+        if attempt is None:
+            return False
+        reason = child_retry.REASON
+        record(connection, task, row, FAILED, reason, at=now, received_at=now, actor=HUB, effects=effects, derive=False)
+        child_retry.start(connection, task, attempt, now, effects)
+    else:
+        plan = recovery.planned(connection, task, found.id, STALLED, was=found.state, now=now, placing=True)
+        if plan is None:
+            return False
+        record(
+            connection, task, row, FAILED, STALLED, at=now, received_at=now, actor=HUB, effects=effects, derive=False
+        )
+        recovery.start(connection, task, found.id, plan, now=now, effects=effects, wait=plan.held)
+        prompts.carry_over(connection, task, found.id, now, effects, by_device=False, create=False, plan=move)
+    effects.hint(found.device_id, RECONCILE_HINT, {})
+    LOG.warning(
+        "session_replaced session_id=%s device=%s state=%s since=%s",
+        found.id,
+        found.device_id,
+        found.state,
+        found.since.isoformat(),
+    )
+    return True
+
+
 def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetime, effects: Effects) -> bool:
     """End one stalled session (module docstring); whether it ended."""
     # a session a move released (ADR-631): the room of its next session, before the locks (`prompts.move_plan`)
     planned = prompts.move_plan(connection, session_id, now)
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     locked = _locked(connection, task_id, session_id)
-    if locked is None or not _due(connection, locked[0], locked[1], now):
+    if locked is None:
         return False
     task, found = locked
+    if _again(connection, task, found, now, effects, move=planned):
+        return True
+    if not _due(connection, task, found, now):
+        return False
     row = SessionRow(found.id, task.id, found.device_id, found.state)
     if found.state == STOPPING:
         record(connection, task, row, STOPPED, STALLED, at=now, received_at=now, actor=HUB, effects=effects)
@@ -322,7 +381,8 @@ def run(context: Any) -> int:
                 due = not monitor_runs(connection, task_id, session_id, since, now)
         else:
             waited = waits.get(session_id)
-            due = overdue(state, delivering_since(since, waited), now) and not at_terminal(state, depth, waited)
+            late = overdue(state, delivering_since(since, waited), now) and not at_terminal(state, depth, waited)
+            due = late or unplaced(state, since, now)
         if not due:
             continue
         effects = Effects()

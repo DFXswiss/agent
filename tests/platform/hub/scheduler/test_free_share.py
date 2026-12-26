@@ -1,7 +1,8 @@
 """U-HUB-scheduler (free figure, ADR-2020 D-2020-15, the owner's change of E-71 of 2026-12-22, package ML-21): the free
 capacity of a device is the smallest of three free shares of the whole device - CPU, memory and disk -, each clamped to
 0..1 and kept in thousandths, with the resource that binds it; the disk share counts the hub's reservations on the
-device; without the container's size or the disk figures there is no figure (`agent_hub.scheduler.core.free_share`).
+device and the reserve no VM is placed into (ADR-2928); without the container's size or the disk figures there is no
+figure (`agent_hub.scheduler.core.free_share`).
 
 The owner's words: „die agent api muss doch wissen wie stark die runner frei sind, dafür braucht es doch diese zahl“."""
 
@@ -38,10 +39,11 @@ def disk(free_gib: int, growth_gib: int, size: int | None = SIZE) -> dict[str, i
 
 def test_the_disk_binds_the_device_the_score_called_81_percent_free() -> None:
     """The production measurement of 2026-12-22 13:44 UTC in the inventory: CPU 19 %, memory 14 % - the score calls
-    the device 81 % free - while its container holds 120 GiB free of which the disks may still take 115.5 GiB. The
-    figure is the disk share, and the disk is named as what binds it."""
+    the device 81 % free - while its container holds 120 GiB free. The figure is the disk share of what is free above
+    the reserve of a tenth, and the disk is named as what binds it; the 115.5 GiB the disks may still take decide
+    nothing (ADR-2928)."""
     found = free_share(19, 14, {**disk(120, 115), diskroom.CONTAINER_GROWTH: 115 * GIB + 512})
-    assert found == Free(milli=19, binding="disk", cpu_milli=810, memory_milli=860, disk_milli=19)
+    assert found == Free(milli=425, binding="disk", cpu_milli=810, memory_milli=860, disk_milli=425)
     assert found.milli == min(found.cpu_milli, found.memory_milli, found.disk_milli or 0)
 
 
@@ -49,31 +51,31 @@ def test_the_disk_binds_the_device_the_score_called_81_percent_free() -> None:
     ("cpu", "memory", "figures", "expected"),
     [
         # CPU binds
-        (90, 40, disk(200, 20), Free(100, "cpu", 100, 600, 788)),
+        (90, 40, disk(200, 20), Free(100, "cpu", 100, 600, 776)),
         # memory binds
-        (10, 75, disk(200, 20), Free(250, "memory", 900, 250, 788)),
+        (10, 75, disk(200, 20), Free(250, "memory", 900, 250, 776)),
         # all three equal: the first of cpu, memory, disk names it
         (
             50,
             50,
-            {diskroom.CONTAINER_FREE: 1000, diskroom.CONTAINER_GROWTH: 0, DISK_SIZE: 2000},
+            disk(600, 0, size=1000 * GIB),
             Free(500, "cpu", 500, 500, 500),
         ),
         # memory and disk equal below the CPU: memory comes first
         (
             0,
             50,
-            {diskroom.CONTAINER_FREE: 1000, diskroom.CONTAINER_GROWTH: 0, DISK_SIZE: 2000},
+            disk(600, 0, size=1000 * GIB),
             Free(500, "memory", 1000, 500, 500),
         ),
         # a device at the limit everywhere
         (100, 100, disk(10, 10), Free(0, "cpu", 0, 0, 0)),
-        # wholly free
+        # wholly free: the reserve is never offered
         (
             0,
             0,
             {diskroom.CONTAINER_FREE: SIZE, diskroom.CONTAINER_GROWTH: 0, DISK_SIZE: SIZE},
-            Free(1000, "cpu", 1000, 1000, 1000),
+            Free(900, "disk", 1000, 1000, 900),
         ),
     ],
 )
@@ -85,33 +87,41 @@ def test_the_figure_is_the_smallest_share_and_names_its_resource(
 
 
 def test_each_share_is_clamped_to_0_to_1_and_rounded_down() -> None:
-    """A room below zero (the disks may take more than is free) is 0, never negative; a measured free space above the
+    """A room below zero (less free than the reserve) is 0, never negative; a measured free space above the
     reported size (a size read before a resize) is 1, never more; thousandths are rounded down, so no rounding calls a
     device freer than it is."""
     over = free_share(0, 0, disk(10, 30))
     assert (over.disk_milli, over.milli, over.binding) == (0, 0, "disk")
-    above = free_share(0, 0, {diskroom.CONTAINER_FREE: 3000, diskroom.CONTAINER_GROWTH: 0, DISK_SIZE: 2000})
+    above = free_share(0, 0, disk(3000, 0, size=2000 * GIB))
     assert above.disk_milli == FREE_FULL_MILLI == 1000
     assert above.milli == 1000
-    # 1999/2000 is 999.5 thousandths: 999
-    rounded = free_share(0, 0, {diskroom.CONTAINER_FREE: 1999, diskroom.CONTAINER_GROWTH: 0, DISK_SIZE: 2000})
-    assert rounded.disk_milli == 999
+    # 100 GiB above the reserve of 1000 GiB less one MiB is 99.999 thousandths: 99
+    rounded = free_share(0, 0, {diskroom.CONTAINER_FREE: 200 * GIB - 1, DISK_SIZE: 1000 * GIB})
+    assert rounded.disk_milli == 99
 
 
 def test_the_hub_s_reservations_count_against_the_disk_share() -> None:
     """The room is the one the session placement reads (`diskroom.session_room_mib`): the measured free space less
-    the growth of every disk less every reservation the measurement does not hold yet - the work starts granted, the
-    session VMs created, the pending session VMs and the stopped VMs an occupying session names."""
+    the reserve less every reservation the measurement does not hold yet - the work starts granted, the session VMs
+    created, the pending session VMs and the stopped VMs a session restarts."""
     figures = disk(100, 20)
     reserved = diskroom.Reserved(
-        work_mib=10 * GIB, session_mib=15 * GIB, pending=(("wg", 15 * GIB),), restarts=(("vm-00000001", 10 * GIB),)
+        work_mib=10 * GIB,
+        session_mib=15 * GIB,
+        pending=(("wg", 15 * GIB, 8 * GIB),),
+        restarts=(("vm-00000001", 10 * GIB, 8 * GIB),),
     )
     assert reserved.container_mib == 50 * GIB
-    found = free_share(0, 0, figures, reserved)
-    assert diskroom.session_room_mib(figures, reserved) == 30 * GIB
-    assert found.disk_milli == 30 * GIB * 1000 // SIZE == 131
-    assert free_share(0, 0, figures).disk_milli == 80 * GIB * 1000 // SIZE == 350
-    assert found.binding == "disk"
+    left = 50 * GIB - SIZE // 10
+    assert diskroom.session_room_mib(figures, reserved) == left
+    assert free_share(0, 0, figures, reserved).disk_milli == left * 1000 // SIZE == 119
+    assert free_share(0, 0, figures).disk_milli == (100 * GIB - SIZE // 10) * 1000 // SIZE == 338
+
+
+def test_the_growth_of_the_disks_changes_no_figure() -> None:
+    """What the disks could still grow to is shown and decides nothing, reported or not (ADR-2928)."""
+    without = {diskroom.CONTAINER_FREE: 100 * GIB, DISK_SIZE: SIZE}
+    assert free_share(0, 0, without) == free_share(0, 0, disk(100, 0)) == free_share(0, 0, disk(100, 500))
 
 
 @pytest.mark.parametrize(
@@ -122,10 +132,9 @@ def test_the_hub_s_reservations_count_against_the_disk_share() -> None:
         # no disk figures at all (a runner before DISK-MEASURED, or a failed read)
         {DISK_SIZE: SIZE},
         {},
-        # incomplete figures: a free space without its growth is never read with a growth of 0
-        {diskroom.CONTAINER_FREE: 100 * GIB, DISK_SIZE: SIZE},
+        # incomplete figures: no container free space
         {diskroom.CONTAINER_GROWTH: 0, DISK_SIZE: SIZE},
-        {**disk(100, 20), diskroom.WORK_FREE: 10 * GIB},
+        {diskroom.WORK_FREE: 10 * GIB, DISK_SIZE: SIZE},
         # a size of 0, or one that is no whole number, gives no share
         disk(100, 20, size=0),
         {**disk(100, 20), DISK_SIZE: True},

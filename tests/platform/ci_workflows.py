@@ -80,7 +80,7 @@ NONE = "—"
 # measured before ADR-1998 (2026-12-22) and before its limit was 2 minutes on every event (the amendment of 2026-12-24),
 # so they are no evidence about that limit; since the amendment on runners of their own the limit of every light job is
 # 10 minutes, a safety net against a hung job, and tests/platform/test_ci_budget.py holds the budget by measurement.
-# Those of platform-release-gate.yml (mean 00:27) are older than its checkout and its heavy results check (ADR-2559):
+# Those of platform-release-gate.yml (mean 00:09) are older than its checkout and its heavy results check (ADR-2559):
 # to be measured again after its first runs with them.
 CUTOFF = "2026-12-17T22:14:17Z"
 SAMPLES: dict[str, tuple[tuple[int, str, int], ...]] = {
@@ -304,7 +304,7 @@ SAMPLE_COUNTS = {
     "ci-after-review-1.yml": 20,
     "platform-guest-linux.yml": 12,
     "platform-pr-check.yml": 20,
-    "platform-release-gate.yml": 20,
+    "platform-release-gate.yml": 3,
     "platform-release-source.yml": 20,
     "platform-runner.yml": 0,
     "platform-static.yml": 20,
@@ -348,6 +348,8 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "ci-cancel-platform-web.yml": {**OFF, "digest": "a8dbcae06856a4d8"},
     "ci-cancel-test.yml": {**OFF, "digest": "95cb2e89e49a3c80"},
     "ci-cancel.yml": {**OFF, "digest": "80147968f4a4355d"},
+    # the heavy test runs a branch touches, by hand only (ADR-2968)
+    "due-tests.yml": {**OFF, "digest": "064320f5e8d7b3f5"},
     # every heavy suite on one commit of develop, by hand only
     "heavy-results.yml": {**OFF, "digest": "b8ca6e803e720cff"},
     "platform-guest-linux.yml": {**SUITE, "digest": "b6118241afadf437"},
@@ -357,8 +359,8 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "platform-hub-volume.yml": {**OFF, "digest": "ecba9412e5040103"},
     "platform-pr-check.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "2824c69bfa3a2391"},
     "platform-release-gate.yml": {
-        **_cells("release PR", NONE, "schedule + comment + CI run"),
-        "digest": "f108ef764b671dc8",
+        **_cells("release PR", NONE, NONE),
+        "digest": "4ac646c6dec42ad6",
     },
     "platform-release-source.yml": {**_cells("PR", "PR + CI dispatch", "CI dispatch"), "digest": "059e5365e0e3d83f"},
     "platform-runner.yml": {**SUITE, "digest": "af6478fba7e7c8f4"},

@@ -5,6 +5,7 @@
     python3 scripts/due_tests.py check                      the same, and whether each of them was renewed and passed
     python3 scripts/due_tests.py run "<run>"...             start these runs, one after the other, and enter them
     python3 scripts/due_tests.py enter < <output>           enter the lines a run printed on another machine
+    python3 scripts/due_tests.py select --base origin/develop --runs "<run>; <run>"   what due-tests.yml starts
 
 `tests/platform/heavy-suites.json` defines the runs and what touches them (`scripts/heavy_tests.py`); the rule itself is
 in `images/harness/RULES.md`, "What a pull request tests and measures".
@@ -29,6 +30,11 @@ to be there (`suites`); a run whose `needs` are not here is refused before it st
 wait for each other on one machine. The result comes from the reports alone; a run whose commands failed
 although every test passed has failed. A run without a result (a program that is missing, a file that did not load, a
 test that was left out) is named and leaves its row as it is.
+
+`select` starts nothing. It prints for `.github/workflows/due-tests.yml` the runs that workflow starts and the suites
+whose preparation they need, as two lines `runs=` and `suites=` with a list in JSON: the runs `--runs` names, separated
+by `;` because a name may hold a comma, or without a name every run the change since `--base` touches. A name that is no
+run is refused.
 
 Every result is entered in `docs/platform/test-results.csv` and printed on standard output as one line of JSON;
 everything else goes to standard error. A test VM keeps no file, so the checkout that commits the row reads that line
@@ -240,6 +246,18 @@ def due_text(root: Path, now: datetime) -> str:
     return "\n".join(lines)
 
 
+def selected(root: Path, base: str, named: str) -> str:
+    """The runs `named` holds, or without one those the change since `base` touches, and the suites that prepare them,
+    in the form of a step's output on GitHub."""
+    definition = heavy.load(root)
+    suites = {run.name: definition.kinds[run.kind].suite for run in definition.runs}
+    names = list(dict.fromkeys(name.strip() for name in named.split(";") if name.strip()))
+    if unknown := [name for name in names if name not in suites]:
+        raise ValueError(f"no such run in {heavy.DEFINITION}: {'; '.join(unknown)}")
+    names = names or sorted(heavy.touched(definition, changed(root, base)[1]).runs)
+    return f"runs={json.dumps(names)}\nsuites={json.dumps(sorted({suites[name] for name in names}))}"
+
+
 # One run.
 
 
@@ -394,12 +412,18 @@ def main(
     judged = parts.add_parser("check", help="fail while a touched run is not renewed or did not pass")
     judged.add_argument("--base", default=BASE, help=f"the commit to compare with, {BASE} by default")
     parts.add_parser("run", help="start runs and enter them").add_argument("runs", nargs="+", metavar="run")
+    chosen = parts.add_parser("select", help="print the runs due-tests.yml starts and their suites; nothing is started")
+    chosen.add_argument("--base", default=BASE, help=f"the commit to compare with, {BASE} by default")
+    chosen.add_argument("--runs", default="", help="names of runs, separated by `;`; empty: every touched run")
     parts.add_parser("enter", help="enter the lines of runs, read from standard input")
     args = parser.parse_args(argv)
     try:
-        if args.part == "list":
+        if args.part in ("list", "select"):
             now = now or datetime.now(UTC)
-            print(touched_text(root, args.base, now)[0] if args.base else due_text(root, now))
+            if args.part == "select":
+                print(selected(root, args.base, args.runs))
+            else:
+                print(touched_text(root, args.base, now)[0] if args.base else due_text(root, now))
             return 0
         if args.part == "check":
             return touched_check(root, args.base, now or datetime.now(UTC))

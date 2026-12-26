@@ -72,10 +72,12 @@ def test_every_audit_request_stays_within_100_ms_at_volume(
         "page of a task and an action": {"task": task, "action": "area_k.kind_ba"},
         "page of a task and an action it has not": {"task": task, "action": "area_d.kind_d"},
         "page of a session": {"session": session, "limit": "200"},
+        "page of a session and an action it has not": {"session": session, "action": "area_d.kind_d"},
         "counts": {"group_by": "action"},
         "counts of a group": {"group_by": "action", "action": "area_d"},
         "counts of a week": {"group_by": "action", "since": format_time(reads.ago(days=7))},
         "counts of a task": {"group_by": "action", "task": task},
+        "counts of a session": {"group_by": "action", "session": session},
     }
     slowest: dict[str, float] = {}
     for label, query in calls.items():
@@ -87,7 +89,7 @@ def test_every_audit_request_stays_within_100_ms_at_volume(
             assert [row["seq"] for row in body["rows"]] == [oldest], label
         elif label == "counts of a group":
             assert sum(group["count"] for group in body["groups"]) == len(range(3, ROWS + 1, 12))
-        elif label == "counts of a task":
+        elif label in ("counts of a task", "counts of a session"):
             assert sum(group["count"] for group in body["groups"]) == ROWS // OF_TASK
     print("slowest request in ms:", {label: round(value, 1) for label, value in slowest.items()})
     assert {label: value for label, value in slowest.items() if value > BOUND_MS} == {}

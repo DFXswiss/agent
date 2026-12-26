@@ -156,6 +156,10 @@ Each runs in a thread of the serving process (`agent-hub-job`), none in the even
   - Every: 10 s.
   - What it computes: The steps of older samples, until they are all written.
   - Python time: **Measured**: a step at most 9.15 ms with its statements.
+- `subscriptions.fill_gaps`
+  - Every: 5 s.
+  - What it computes: The steps of a sample a request wrote only near the sample, up to 20 samples a pass with a pause of 50 ms after each.
+  - Python time: **Measured**: a step of a token file after a gap of 90 days 25.7 to 38.6 ms with its statements, of it 10 to 24 ms the upsert ([F-PR2792](../../hub-call-inventory/F-PR2792.md)).
 - `tasks.counts`
   - Every: 1 s.
   - What it computes: Counts tasks, almost all of it in PostgreSQL.
@@ -188,7 +192,7 @@ Each runs in a thread of the serving process (`agent-hub-job`), none in the even
 
 ## The other jobs
 
-The other 81 of the 103 registered jobs also run in threads of the serving process.
+The other 81 of the 104 registered jobs also run in threads of the serving process.
 By their descriptions they send a few statements or wait for GitHub, and hold the interpreter for a few ms a pass at most (**guess**; their code was not read line by line):
 
 - **Every 1 to 5 s:** `github_budgets.fold`, `pulls.sync_overview`, `workitems.follow`, `automation.rules`, `automerge.hub_decide`, `billing.settle`, `pulls.page_link`, `stream.presence_expire`.

@@ -23,6 +23,7 @@ import { idOf } from '../core/log/world';
 import { sealedRow } from '../core/pulls/rows';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { explained } from './explained';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
 const IDENTITY = '0190f000-0000-7000-8000-0000000000e1';
@@ -99,7 +100,8 @@ describe('the auto-merge of a linked pull request', () => {
     expect(opened().queryByTestId('pulls.auto-merge.form')).toBeNull();
     fireEvent.click(opened().getByTestId('pulls.auto-merge.settings.toggle'));
     const form = await waitFor(() => opened().getByTestId('pulls.auto-merge.form'));
-    expect(form).toHaveTextContent('never into staging or main');
+    expect(form).not.toHaveTextContent('changes nothing in production');
+    expect(explained('pulls.auto-merge.info', form)).toContain('every merge into staging or main');
     expect(within((openAll(), form)).getByTestId('pulls.auto-merge.setting')).toHaveValue('on');
     const route = `PUT /v1/workgroups/${t.wg}/pr-links/1/${row.tag}/auto-merge`;
     t.client.on(route, (body) => {
@@ -225,6 +227,15 @@ describe('the auto-merge of a linked pull request', () => {
     // the owner's correction of 2026-12-16: why a declared class does not hold
     expect(third).toHaveTextContent('not eligible: the change switches a feature on staging or production');
     expect(third).toHaveAttribute('data-class-reason', 'switch_on');
+  });
+
+  it('says that a person merges the pull request of no admin (owner, 2026-12-26)', async () => {
+    const t = await taskWorld();
+    const row = await sealedRow(t, { task: TASK, ref: REF });
+    await tab(t, [{ ...row, auto_merge: { ...MERGE, reason: 'not_admin' } }]);
+    expect(opened().getByTestId('pulls.auto-merge')).toHaveTextContent(
+      'Auto-merge: waiting – not from an admin: the hub merges only the pull requests of an admin by itself; a person merges this one, or an admin sets a merge order',
+    );
   });
 
   it('names why the hub has no facts of the head, with what it knows (ADR-1316 P5)', async () => {

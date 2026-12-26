@@ -164,10 +164,11 @@ def test_an_observation_and_a_refusal_decide_after_the_push_committed(
     assert len(_log(keys, session)) == 3
 
 
-def test_two_facts_of_one_push_lock_no_task_after_the_audit_chain(keys: Keys, watch: Watch) -> None:
+def test_two_facts_of_one_push_lock_their_task_rows_after_the_push(keys: Keys, watch: Watch) -> None:
     """Two sessions of two tasks on one subscription and two facts in the same push: inside the push the decisions
-    of the first fact would take the lock of the audit chain before the second fact locks a task row. After the
-    commit each fact has a transaction of its own, which locks its task rows first."""
+    of the first fact would hold the lock of the audit chain while the second fact waited for a task row. After the
+    commit each session of a fact is decided in a transaction of its own (`agent_hub.models.pending.decide`), which
+    takes the audit lock right before its task row (`taskstate.lock_tasks_sent`)."""
     writer = keys.bill.scene.writer.id
     first, second = _further(keys, writer, 20), _further(keys, writer, 25)
     one, _order = _placed(keys)
@@ -179,12 +180,13 @@ def test_two_facts_of_one_push_lock_no_task_after_the_audit_chain(keys: Keys, wa
     assert (_current(keys, one)[:4], _current(keys, other)[:4]) == ((2, "subscription", SHARED, second),) * 2
     assert [row[1] for row in _log(keys, other)] == ["start", "observation"]
     assert watch.pushed == [True, True]
-    # the observation locked both task rows, the refusal the row of its session again - each in a transaction of its
-    # own after the push: its first task lock finds the audit chain's lock free and takes it right before the rows
-    # (`taskstate.lock_tasks_sent`), so the second row of the observation comes after it
+    # the observation locked both task rows, the refusal the row of its session again - each session's decision in a
+    # transaction of its own after the push (`pending.decide`): its task lock finds the audit chain's lock free and
+    # takes it right before the row (`taskstate.lock_tasks_sent`), so no task row is locked after the audit lock
     tasks = sorted([_task(keys, one), _task(keys, other)])
-    assert sorted(watch.locked[:2]) == [(tasks[0], False), (tasks[1], True)]
+    assert sorted(watch.locked[:2]) == [(tasks[0], False), (tasks[1], False)]
     assert watch.locked[2:] == [(_task(keys, other), False)]
+    assert watch.late() == []
 
 
 def test_a_reading_decides_after_the_push_committed(keys: Keys, watch: Watch) -> None:

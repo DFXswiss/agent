@@ -14,12 +14,17 @@ every `fork` and the event loop slowed with it).
   socket and closes it after the answer, as every client per call did before, so nothing is bound to one event loop
   and a restarted guest never meets a stale connection. A client's `aclose` leaves it open (it serves the others).
   At most `GUEST_TRANSPORTS` sockets are kept; the least recently used goes first (it holds no connection, a request
-  still running on it ends normally).
+  still running on it ends normally). Its sockets get buffers of `GUEST_BUFFER_BYTES`: macOS gives a Unix socket
+  8 KiB, so a repository sent into a VM filled the buffer every 8 KiB and went through the event loop each time
+  (200 MiB into a guest: 0.15 s of CPU with 8 KiB, 0.02 s with 1 MiB; the runner of 2026-12-26 with 128 sessions
+  spent about a sixth of its loop there). What a guest sends is cut by the buffer of the other end, which Lima
+  owns.
 """
 
 from __future__ import annotations
 
 import os
+import socket
 import ssl
 from collections import OrderedDict
 
@@ -28,6 +33,13 @@ import httpx
 GUEST_TRANSPORTS = 256
 GUEST_LIMITS = httpx.Limits(max_connections=None, max_keepalive_connections=0)
 """No bound on concurrent requests to one guest (as with a client per call), no idle connection."""
+GUEST_BUFFER_BYTES = 1024 * 1024
+"""The send and receive buffer of a guest socket: one piece of a streamed file (`bulkio.PIECE_BYTES`). The system
+takes memory for what waits in it only."""
+GUEST_SOCKET_OPTIONS = (
+    (socket.SOL_SOCKET, socket.SO_SNDBUF, GUEST_BUFFER_BYTES),
+    (socket.SOL_SOCKET, socket.SO_RCVBUF, GUEST_BUFFER_BYTES),
+)
 
 _contexts: dict[tuple[bool, str | None, str | None], ssl.SSLContext] = {}
 _guests: OrderedDict[str, httpx.AsyncHTTPTransport] = OrderedDict()
@@ -58,7 +70,11 @@ def guest_transport(path: str) -> SharedTransport:
     found = _guests.pop(path, None)
     if found is None:
         found = httpx.AsyncHTTPTransport(
-            uds=path, verify=tls_context(trust_env=False), trust_env=False, limits=GUEST_LIMITS
+            uds=path,
+            verify=tls_context(trust_env=False),
+            trust_env=False,
+            limits=GUEST_LIMITS,
+            socket_options=GUEST_SOCKET_OPTIONS,
         )
     _guests[path] = found
     while len(_guests) > GUEST_TRANSPORTS:

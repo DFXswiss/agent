@@ -5,7 +5,7 @@ alone (contracts/changes/FLEET-ASSIGNMENT.md, `agent_hub.platform.fleet`)."""
 from __future__ import annotations
 
 import json
-import time
+import threading
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -15,8 +15,18 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.platform import fleet
 from agent_hub.sessions import work_cap
+from tests.platform.hub.fleet_beat import built
 from tests.platform.hub.monitoring.support import Watch
-from tests.platform.hub.monitoring.test_fleet import HeldOverview, admin, grant, in_thread, read, refused
+from tests.platform.hub.monitoring.test_fleet import HeldBuild, admin, grant, read, refused
+
+
+def in_thread(call: Any) -> tuple[threading.Thread, list[Any]]:
+    """`call` in a thread of its own: the thread, and the list its answer goes into."""
+    found: list[Any] = []
+    thread = threading.Thread(target=lambda: found.append(call()))
+    thread.start()
+    return thread, found
+
 
 CI_VM, RUN_VM, WORK_VM, OLD_RUNNER_VM, SILENT_VM, START_VM, STALE_CI_VM = (
     "wvm-c1000001",
@@ -227,8 +237,9 @@ def ci_check(watch: Watch) -> list[dict[str, Any]]:
 
 
 def test_a_removed_membership_or_a_device_membership_names_no_pull_request(watch: Watch) -> None:
-    """Review 1 of #1888: only an active user membership counts (`reader_orgs`): a platform admin whose membership of
-    the org was removed, and a membership row of the kind `device` under the reader's ID, give no head and no name."""
+    """Review 1 of #1888: only an active user membership counts (`fleet.READER_ORGS_SQL`): a platform admin whose
+    membership of the org was removed, and a membership row of the kind `device` under the reader's ID, give no head
+    and no name."""
     own_pull = ci_check(watch)
     grant(watch, watch.admin, "operator")
     assert read(watch.admin)["ci_pulls"] == own_pull  # a member while the membership holds
@@ -252,24 +263,27 @@ def test_a_removed_membership_or_a_device_membership_names_no_pull_request(watch
     assert SHA not in json.dumps(as_device)
 
 
-def test_readers_of_one_shared_computation_each_get_their_own_pull_requests(
+def test_readers_of_one_stored_answer_each_get_their_own_pull_requests(
     watch: Watch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 1 of #1888: a member and a non-member who join the same computation of the fleet get the same shared
-    answer, each with its own `ci_pulls` - the member its org's check, the non-member none - both by the contract."""
+    """Review 1 of #1888: a member and a non-member who read the same stored answer of the fleet - also at once, while
+    the next build runs - get the same shared answer, each with its own `ci_pulls` - the member its org's check, the
+    non-member none - both by the contract."""
     own_pull = ci_check(watch)
     grant(watch, watch.admin, "operator")
     stranger = admin(watch, "inviter")
-    held = HeldOverview()
+    built(watch.admin.browser)
+    held = HeldBuild()
     held.install(monkeypatch)
-    one, member = in_thread(lambda: watch.admin.browser.get("/v1/platform/fleet", extensions={"contract": True}))
-    assert held.started.wait(30)
-    two, other = in_thread(lambda: stranger.browser.get("/v1/platform/fleet", extensions={"contract": True}))
-    time.sleep(0.2)  # the second read waits for the running computation
-    held.released.set()
-    for thread in (one, two):
-        thread.join(30)
-    assert held.calls == 1
+    try:
+        assert watch.admin.browser.get("/v1/platform/fleet").status_code == 200  # the next build begins, held
+        assert held.started.wait(30)
+        one, member = in_thread(lambda: watch.admin.browser.get("/v1/platform/fleet", extensions={"contract": True}))
+        two, other = in_thread(lambda: stranger.browser.get("/v1/platform/fleet", extensions={"contract": True}))
+        for thread in (one, two):
+            thread.join(30)
+    finally:
+        held.released.set()
     mine, theirs = member[0].json(), other[0].json()
     assert (mine["ci_pulls"], theirs["ci_pulls"]) == (own_pull, [])
     assert SHA not in json.dumps(theirs)

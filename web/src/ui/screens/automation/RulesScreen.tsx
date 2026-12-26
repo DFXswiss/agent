@@ -29,6 +29,7 @@ import {
   type Template,
 } from '../../../core/work/automation';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { Info } from '../../calm/Info';
 import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
@@ -255,13 +256,21 @@ function Landing({
   const numbered = total !== null && total > OVERVIEW_LIMIT;
   return (
     <Page
-      head={<PageHead title={title} tools={newButton} testId={`${testId}.head`} />}
+      head={
+        <PageHead
+          title={title}
+          tools={newButton}
+          info={
+            <Info topic={title} testId={`${testId}.info`}>
+              {t(topic === undefined ? 'automation.intro.org' : 'automation.intro.topic')}
+            </Info>
+          }
+          testId={`${testId}.head`}
+        />
+      }
       testId={testId}
       data={{ 'data-read': String(read) }}
     >
-      <p className="text-sm text-theme-text-body">
-        {t(topic === undefined ? 'automation.intro.org' : 'automation.intro.topic')}
-      </p>
       {page.scope === 'none' ? (
         <NotOpen testId={`${testId}.not-open`} />
       ) : value === null ? (

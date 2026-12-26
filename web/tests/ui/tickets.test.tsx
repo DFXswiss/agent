@@ -34,6 +34,7 @@ import { record } from '../core/attention/rows';
 import { idOf } from '../core/log/world';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { explained } from './explained';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
 const TOPIC = '0190f000-0000-7000-8000-0000000000c1';
@@ -621,6 +622,7 @@ describe('the fields panel of the task page', () => {
     panel(t, row);
     fireEvent.click(screen.getByTestId('task.start.open'));
     expect(screen.getByTestId('task.start.prompt')).toHaveValue('Alpha\n\nText');
+    expect(explained('task.start.info')).toContain('The agent receives this text as its first prompt.');
     fireEvent.click(screen.getByTestId('task.start.cancel'));
     fireEvent.click(screen.getByTestId('task.start.open'));
     fireEvent.change(screen.getByTestId('task.start.prompt'), { target: { value: 'Do it' } });

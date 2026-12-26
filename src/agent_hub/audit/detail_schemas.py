@@ -1027,6 +1027,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "app_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
             "installation_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}, {"type": "null"}],
             "account_id": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}, {"type": "null"}],
+            "further": [
+                {
+                    "type": "string",
+                    "pattern": "^([1-9][0-9]{0,15}:[1-9][0-9]{0,15}(,[1-9][0-9]{0,15}:[1-9][0-9]{0,15}){0,3})?$",
+                }
+            ],
         },
         "required": ["app_id", "installation_id", "account_id"],
     },
@@ -1487,6 +1493,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ]
         },
         "required": ["operation_id"],
+    },
+    "measuring_run.start": {"properties": {}, "required": []},
+    "measuring_run.stop": {"properties": {}, "required": []},
+    "measuring_setting.set": {
+        "properties": {"free_percent": [{"type": "integer", "minimum": 0, "maximum": 90}]},
+        "required": ["free_percent"],
     },
     "milestone.cancel": {
         "properties": {"state_before": [{"type": "string", "enum": ["open", "at_risk", "overdue"]}]},
@@ -2984,6 +2996,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "not_core",
                         "not_read_yet",
                         "unread",
+                        "not_admin",
                         "not_eligible",
                         "closed",
                         "waits_for",
@@ -3333,6 +3346,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.github_events": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
+    "read.device.github_mirror_checks": {"properties": {}, "required": []},
+    "read.device.github_mirror_comments": {"properties": {}, "required": []},
+    "read.device.github_mirror_pull": {"properties": {}, "required": []},
+    "read.device.github_mirror_reviews": {"properties": {}, "required": []},
+    "read.device.github_mirror_runs": {"properties": {}, "required": []},
+    "read.device.github_mirror_pulls": {"properties": {}, "required": []},
     "read.device.guest_links": {"properties": {}, "required": []},
     "read.device.images": {"properties": {}, "required": []},
     "read.device.launcher_orders": {"properties": {}, "required": []},
@@ -3437,6 +3456,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.log": {"properties": {}, "required": []},
     "read.org.main_agents": {"properties": {}, "required": []},
     "read.org.market_prices": {"properties": {}, "required": []},
+    "read.org.measuring_runs": {"properties": {}, "required": []},
     "read.org.merge_freeze": {"properties": {}, "required": []},
     "read.org.merge_managers": {"properties": {}, "required": []},
     "read.org.models": {"properties": {}, "required": []},
@@ -3454,6 +3474,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pull_records": {"properties": {}, "required": []},
     "read.org.pull_todos": {"properties": {}, "required": []},
     "read.org.repairs": {"properties": {}, "required": []},
+    "read.org.github": {"properties": {}, "required": []},
+    "read.org.github_entries": {"properties": {}, "required": []},
     "read.org.pulls": {"properties": {}, "required": []},
     "read.org.pulls_auto_fix": {"properties": {}, "required": []},
     "read.org.pulls_summary": {"properties": {}, "required": []},
@@ -3539,6 +3561,20 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["result_count"],
     },
     "read.session.get_notifications": {
+        "properties": {
+            "result_count": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "read_wg_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "triggered_by": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["result_count"],
+    },
+    "read.session.read_skill": {
         "properties": {
             "result_count": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
             "read_wg_id": [

@@ -54,7 +54,7 @@ holds their cases)."""
 
 
 def rules_of(stage: str, **outcomes: tuple[str, str | None]) -> dict[str, Any]:
-    codes = [*tree.STAGE_RULES[stage], *(("not_eligible",) if stage == tree.FEATURE else ())]
+    codes = [*tree.STAGE_RULES[stage], *(("not_eligible", "not_admin") if stage == tree.FEATURE else ())]
     rules = [[code, *outcomes.get(code, ("pass", WORDS.get(code)))] for code in codes]
     return {"head": HEAD, "stage": stage, "authorization": "person_order", "rules": rules}
 
@@ -164,7 +164,7 @@ def test_without_rules_of_exactly_this_commit_nothing_that_rests_on_them_is_met(
     found = answer(source(**changes))
     assert_shape(found)
     assert found["judged"] is False
-    assert found["done"] == 1, "only the workgroup's own settings are read beside the decision"
+    assert found["done"] == 0, "whose pull request it is rests on the decision as well (`Tree.author`)"
     for code in tree.STAGE_RULES[tree.FEATURE]:
         if code not in ("merge_criteria", *OF_THE_LINK):
             assert path_of(found, tree.PLACES[code])[-1]["state"] == tree.UNKNOWN, code
@@ -305,6 +305,17 @@ def test_a_merge_order_of_a_person_lifts_the_kind_of_the_change() -> None:
     assert path_of(answer(source(rules=rules)), "change_class")[-1]["state"] == tree.OPEN
     lifted = path_of(answer(source(rules=rules, ordered=True)), "change_class")[-1]
     assert (lifted["state"], lifted["found"]["code"]) == (tree.MET, "class_ordered")
+
+
+def test_whose_pull_request_it_is_is_an_entry_an_admins_merge_order_lifts() -> None:
+    """The owner's decision of 2026-12-26: the hub merges by itself only an admin's pull request."""
+    own = path_of(answer(source()), "by_admin")[-1]
+    assert (own["state"], own["found"]["code"]) == (tree.MET, "from_admin")
+    rules = rules_of(tree.FEATURE, not_admin=("fail", None))
+    held = path_of(answer(source(rules=rules)), "by_admin")[-1]
+    assert (held["state"], held["found"]["code"]) == (tree.OPEN, "from_member")
+    lifted = path_of(answer(source(rules=rules, ordered=True)), "by_admin")[-1]
+    assert (lifted["state"], lifted["found"]["code"]) == (tree.MET, "ordered_by_admin")
 
 
 def test_a_blocker_is_an_entry_of_the_review_that_names_it_and_never_of_the_other() -> None:

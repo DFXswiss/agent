@@ -418,6 +418,15 @@ describe('the tab Details', () => {
     expect(mark.querySelector('svg[data-ring="merge"]')).not.toBeNull();
   });
 
+  it('names what the pull request lacks in place of "No agent", never "Waiting for merge"', async () => {
+    const reason = 'pull_review_missing';
+    await detailsPage({ attention: record({ category: 'done', reason, work_state: 'noagent' }) });
+    const mark = await screen.findByTestId('task.work-state');
+    expect(mark).toHaveTextContent(EN.t(`attention.reason.${reason}`));
+    expect(mark).not.toHaveTextContent('Waiting for merge');
+    expect(mark).toHaveAttribute('data-state', 'noagent');
+  });
+
   it('names the state of the agent the hub derives on the record and its frames', async () => {
     const { t } = await detailsPage({ attention: record({ category: 'needs_decision', reason: 'question' }) });
     await waitFor(() => expect(field('agent')).toHaveTextContent(EN.t('attention.state.question')));

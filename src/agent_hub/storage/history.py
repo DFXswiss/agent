@@ -781,6 +781,13 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # who repairs an ignored entry of a repository's lists (ADR-2778, 20261225111114_entry_repair): taken over by
         # the entry's next target once its target is closed or merged, never deleted
         "entry_repair": (Kept(ORG, ("repo_id", "list", "entry")),),
+        # the measuring runs (ADR-2852, 20261226105500_measuring_runs): a run and its VMs move from state to state, a
+        # row gets its report once
+        "measuring_run": (Kept(ORG, ("id",)),),
+        "measuring_job": (Kept(ORG, ("id",)),),
+        "measuring_row": (Kept(ORG, ("run_id", "list", "entry")),),
+        # 20261226190000_measuring_placements: the setting is overwritten by an admin's next change
+        "measuring_setting": (Kept(ORG, ("org_id",)),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted
         "wg_merge_constraints": (Kept(WG, ("wg_id",)),),
@@ -1124,10 +1131,26 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the number of audit rows per workgroup, ten minutes and UTC day, action and result with their seq range,"
             " counted by the job audit.counts; every row is in hub.audit (20261226113000_audit_counts)",
         ),
+        "session_figure": (
+            "3c",
+            "one row per session with the sums of its usage_counter, charge, session and operation rows, kept by their"
+            " triggers and the job analysis.session_figures (20261226123000_session_figures)",
+        ),
+        "session_figure_delta": (
+            "3c",
+            "the changes of the sessions' figures the triggers insert, deleted when the job analysis.session_figures"
+            " folds them into session_figure; their rows are in usage_counter, charge, session and operation",
+        ),
         "session_open_delta": (
             "3c",
             "the changes of the open sessions' numbers the triggers of hub.session insert, deleted when the job"
             " monitoring.session_counts folds them into session_open_count; every session is in hub.session",
+        ),
+        "fleet_answer": (
+            "3c",
+            "one row, the newest answer of GET /v1/platform/fleet the hub built, replaced by the next build"
+            " (platform.fleet_store, 20261226085904_fleet_answer); derived from the tables it reads, which keep their"
+            " own history",
         ),
         "metric_latest": (
             "3c",
@@ -1155,6 +1178,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the same per device and token file; the samples are in operator_sample and row_history"
             " (subscriptions.steps, 20261224091001_subscription_step)",
+        ),
+        "subscription_step_gap": (
+            "3c",
+            "the key of a record's sample whose steps a request wrote only near it, deleted when the job"
+            " subscriptions.fill_gaps has written the rest; the samples are in subscription_sample and row_history"
+            " (subscriptions.steps, 20261226092037_subscription_step_gap)",
+        ),
+        "operator_step_gap": (
+            "3c",
+            "the same per device's sample of a token file; the samples are in operator_sample and row_history"
+            " (subscriptions.steps, 20261226092037_subscription_step_gap)",
         ),
         "subscription_newest": (
             "3c",

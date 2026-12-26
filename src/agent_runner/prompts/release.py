@@ -70,6 +70,17 @@ at}`, in the order of the desired sessions:
   controller ends the children of an ended parent), its work VMs as `session_ended` and its final checkpoint as at
   every end (the observers of the guest's `stopped`). The leaving mark of a session goes once it ended.
 
+**Files git does not hold** (`saved`, `contexts.leaving.holds`): a checkpoint holds no workspace (ADR-072 addendum
+2026-12-12), so a move would lose them. Before either decision, without any lock and with no gate closed, the session's
+due checkpoint is taken - for a cut always a new one, its turn has worked since the last - within `SAVE_S`; unless it is
+complete the answer is `busy` with the hold reason of the switch to a new golden (`workspace_incomplete`,
+`checkpoint_due`, ...; ADR-093 section 1), and the task stays where its files are. An export takes seconds, so the
+answer is worked out beside the reconcile step (`deciding`): no other session waits for it. Under the locks both
+decisions look again (`_stays`, `kept`, `contexts.leaving.kept`: a read, no export): a turn that ended since the
+checkpoint made a new one due, and its files are in none yet. A subagent has no checkpoint at all, and its files and its
+conversation end with it: while a subagent of the task that worked here (`LocalSession.prompt_turn`) has not ended, the
+answer is `subagent_files` - before any export, and again under the locks.
+
 Each request is answered once (`answered`, keyed by the session and the request's `requested_at`, its identity: a
 request the hub asks again after `busy` or a timeout is a new one and is answered again); a request whose
 session this daemon does not run, or that ended or is ending, gets no answer (the hub's `RELEASE_TIMEOUT` ends it).
@@ -144,6 +155,8 @@ Every other type - also one this list does not know - is an effect."""
 JOBS_S = 5.0
 """How long the decision asks the task's work VMs for their jobs before it takes its locks; no answer in time is
 `busy` (nothing is ended on a guess)."""
+SAVE_S = 20.0
+"""How long a decision waits for the session's checkpoint before it takes its locks; none in time is `busy`."""
 WITHDRAW_S = 10.0
 """How long a cut waits for the withdrawn requests to leave the queue (they leave at their next look, at once)."""
 
@@ -188,6 +201,18 @@ class Scope:
 
 class Locks(Protocol):
     def lock(self, session_id: str) -> asyncio.Lock: ...
+
+
+class Saved(Protocol):
+    """Why the session must stay for what a move would lose, None when nothing holds it (`contexts.leaving.holds`)."""
+
+    async def __call__(self, session: LocalSession, *, fresh: bool) -> str | None: ...
+
+
+class Kept(Protocol):
+    """The same as the checkpoint stands now, without taking one (`contexts.leaving.kept`): asked under the locks."""
+
+    async def __call__(self, session: LocalSession) -> str | None: ...
 
 
 class Interrupts(Locks, Protocol):
@@ -272,6 +297,8 @@ class Releaser:
         workvms: Any,
         calls: Any,
         end: Callable[[str], Awaitable[bool]] | None = None,
+        saved: Saved | None = None,
+        kept: Kept | None = None,
     ) -> None:
         self.env = env
         self.moves: Moves = moves_of(env.context)
@@ -283,6 +310,12 @@ class Releaser:
         self.calls = calls
         """The daemon's `workvm.journal.Calls` (`running` per session)."""
         self.end = end or self._stop
+        self.saved = saved
+        """What a move would lose (module docstring); None on a device without checkpoints."""
+        self.kept = kept
+        """`saved` as it stands under the locks, None like it."""
+        self.deciding: dict[tuple[str, str], asyncio.Task[None]] = {}
+        """The requests (`Request.key`) whose decision waits for a checkpoint, beside the reconcile step."""
         self.seen: dict[tuple[str, str], Seen] = {}
         """Per request (`Request.key`) when this daemon first read it."""
         self.answered: set[tuple[str, str]] = set()
@@ -315,7 +348,7 @@ class Releaser:
 
     async def handle(self, request: Request) -> str | None:
         """Answer one request (module docstring); the outcome, None when it gets no answer (now or again)."""
-        if request.key in self.answered:
+        if request.key in self.answered or request.key in self.deciding:
             return None
         async with self.env.transaction() as conn:
             session = await records.get(conn, request.session_id)
@@ -324,9 +357,35 @@ class Releaser:
             if request.key not in self.seen:  # a new request: read now, on the store's clock
                 self.seen[request.key] = Seen(self.env.clock(), await _store_now(conn), attached.attaches(session.id))
         seen = self.seen[request.key]
+        if self.saved is None:
+            return await self._decide(session, request, seen)
+        task = asyncio.ensure_future(self._decide_saved(self.saved, session, request, seen))
+        self.deciding[request.key] = task
+        task.add_done_callback(lambda _task: self.deciding.pop(request.key, None))
+        return None
+
+    async def _decide(self, session: LocalSession, request: Request, seen: Seen) -> str:
         outcome = await (self._cut(session, request, seen) if request.cut else self._release(session, request, seen))
         self.answered.add(request.key)
         return outcome
+
+    async def _decide_saved(self, saved: Saved, session: LocalSession, request: Request, seen: Seen) -> None:
+        """The decision after the session's checkpoint (module docstring, "Files git does not hold"). A failure leaves
+        the request unanswered: the next reconcile step decides again."""
+        try:
+            why = self._child_files(await self._others(session))  # no export for a task that stays anyway
+            if why is None:
+                try:
+                    why = await asyncio.wait_for(saved(session, fresh=request.cut), SAVE_S)
+                except TimeoutError:
+                    why = "checkpoint_due"
+            if why is None:
+                await self._decide(session, request, seen)
+                return
+            await self._answer(session, BUSY, why, requested_at=request.requested_at)
+            self.answered.add(request.key)
+        except Exception as exc:
+            self.line(f"release_failed session_id={session.id} error={type(exc).__name__}")
 
     async def prune(self) -> None:
         """What moves keep per session goes when the session ended here (or is gone from the store): the leaving
@@ -339,7 +398,10 @@ class Releaser:
         self.moves.forget([session_id for session_id in known if session_id not in live])
 
     async def settle(self) -> None:
-        """Until every end begun here finished (tests, shutdown)."""
+        """Until every decision and every end begun here finished (tests, shutdown)."""
+        while self.deciding:
+            await asyncio.gather(*list(self.deciding.values()), return_exceptions=True)
+            await asyncio.sleep(0)  # the done callbacks take them out
         while self.ending:
             await asyncio.gather(*list(self.ending), return_exceptions=True)
 
@@ -358,8 +420,9 @@ class Releaser:
             session, children = fresh
             if self.moves.calls_ended(session.task_id) != ended:
                 return await self._answer(session, BUSY, "workvm", requested_at=request.requested_at)
+            why = await self._stays(session, children)
             judged = self.moves.turns.get(session.id)  # `_between_turns` judges the session with it, no await between
-            why = await self._between_turns(session, request, seen, children, scope) or self._acting(session)
+            why = why or await self._between_turns(session, request, seen, children, scope) or self._acting(session)
             if why is not None:
                 return await self._answer(session, BUSY, why, requested_at=request.requested_at)
             answer = self._body(session, RELEASING, requested_at=request.requested_at)
@@ -412,8 +475,9 @@ class Releaser:
                 if isinstance(fresh, str):
                     return await self._answer(session, BUSY, fresh, requested_at=request.requested_at)
                 session, children = fresh
+                why = await self._stays(session, children)
                 judged = self.moves.turns.get(session.id)  # the turn `_cuttable` reads first, no await between
-                why = await self._cuttable(session, request, seen, children, scope) or self._acting(session)
+                why = why or await self._cuttable(session, request, seen, children, scope) or self._acting(session)
                 if why is not None:
                     return await self._answer(session, BUSY, why, requested_at=request.requested_at)
                 # under the locks only `stopping` and `cutting`: the start is withdrawn after they are let go; the
@@ -485,6 +549,25 @@ class Releaser:
 
     # -- shared --------------------------------------------------------------------------------------------------
 
+    @staticmethod
+    def _child_files(children: Sequence[LocalSession]) -> str | None:
+        """`subagent_files` while a subagent that worked here has not ended (module docstring, "Files git does not
+        hold"): every accepted prompt of a subagent counts its turn (`subagents.session_state`)."""
+        return "subagent_files" if any(child.prompt_turn is not None for child in children) else None
+
+    async def _stays(self, session: LocalSession, children: Sequence[LocalSession]) -> str | None:
+        """Under the locks, before the other checks of either decision: why a move would lose files as things stand
+        now (module docstring, "Files git does not hold"), None when it would not. It reads and never exports. A prompt
+        accepted after it is still seen by those checks."""
+        found = self._child_files(children)
+        return found if found is not None or self.kept is None else await self.kept(session)
+
+    async def _others(self, session: LocalSession) -> list[LocalSession]:
+        """The other live sessions of the task on this device."""
+        async with self.env.transaction() as conn:
+            local = await records.listed(conn)
+        return [other for other in local if other.task_id == session.task_id and other.id != session.id]
+
     def _acting(self, session: LocalSession) -> str | None:
         """`browser` while a browser action of the task is in flight (`Moves.acting_of`). Read last, with no `await`
         between it and `_leave`'s leaving mark: an action that passes its leaving check after it is counted here,
@@ -502,9 +585,7 @@ class Releaser:
     async def _scope(self, session: LocalSession) -> Scope:
         """Before the locks (`Scope`): the other live sessions of the task here, the task's work VMs (also those of its
         subagents) and their jobs - asked with the bound `JOBS_S`, no answer in time counts as a running job."""
-        async with self.env.transaction() as conn:
-            local = await records.listed(conn)
-        children = [other for other in local if other.task_id == session.task_id and other.id != session.id]
+        children = await self._others(session)
         vms = [] if self.workvms is None else await self.workvms.task_vms(session.task_id)
         jobs = False
         if vms:
@@ -727,6 +808,7 @@ def releaser_for(context: Any) -> Releaser | None:
     found = existing(context)
     if found is not None:
         return found
+    from agent_runner.contexts import leaving  # noqa: PLC0415 - the checkpoints import the prompt area
     from agent_runner.prompts.deliver import deliverer_for  # noqa: PLC0415 - the delivery imports this area
     from agent_runner.subagents.controller import controller_for  # noqa: PLC0415
     from agent_runner.workvm.journal import calls_for  # noqa: PLC0415
@@ -736,11 +818,20 @@ def releaser_for(context: Any) -> Releaser | None:
     if deliverer is None:
         return None
     controller = controller_for(context)
+
+    async def saved(session: LocalSession, *, fresh: bool) -> str | None:
+        return await leaving.holds(context, session, fresh=fresh)
+
+    async def kept(session: LocalSession) -> str | None:
+        return await leaving.kept(context, session)
+
     built = Releaser(
         deliverer.env,
         deliverer=deliverer,
         turns=None if controller is None else controller.turns,
         workvms=workvms_for(context),
         calls=calls_for(context),
+        saved=saved,
+        kept=kept,
     )
     return install(context, built)

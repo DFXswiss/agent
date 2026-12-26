@@ -221,11 +221,19 @@ This is the owner's change of the rule of 2026-12-15, for merges into an allowed
 - `not_eligible` holds no pull request back: a head in no class, or one whose declared class does not hold, merges once every other condition holds, as a pull request a merge order covers does since ADR-1433.
 - The class stays recorded information: the hub still decides it as above, keeps it in the facts and writes it into the audit.
 - No other condition changes: Review 1 and Review 2 of exactly the head, the checks, no conflict, no change request, the protected paths, forks, the freeze, `off` and a person's draft hold hold as before (ADR-695 §3, ADR-1153).
-- A finished draft is taken out of draft by the hub itself once no session of a task works on it (`docs/pull-request-lifecycle.md`, "The hub merges by itself").
+- A finished draft is taken out of draft by the hub itself once both reviews are recorded at its head (`docs/pull-request-lifecycle.md`, "The hub merges by itself"); that it also waited for the sessions at work on it is superseded by the amendment below.
 - Nothing changes for a release pull request into `staging` or `main`.
 - Into `develop` of DFXswiss/agent, Review 2 follows the merge: Review 1 and the green checks decide there ([ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), "Amendment (2026-12-24)").
 - Built in: `agent_hub.automerge.selfmerge`, `conditions.Conditions.self_merge` and `review2_after`, `hubdecide._FINISHED_DRAFTS` and `_REVIEWED_ONCE`, migration `20261224130000_core_pull_finished_draft`.
 - Off, every decision is as before this amendment.
+
+## Amendment (2026-12-26): only for the pull requests of an admin
+
+The owner decided on 2026-12-26 that the hub merges by itself only the pull requests a task of an admin of the organization created, in every repository ([ADR-695](695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-26, with the owner's words).
+
+- Every other pull request waits `not_admin`, also in a class: a class authorizes the merge of an admin's pull request only.
+- An admin's finished draft is taken out of draft and merged at once, also while a session still works on it.
+- A merge order needs neither an admin's pull request nor a class, as before.
 
 ## Alternatives considered
 

@@ -128,6 +128,42 @@ def test_the_reads_equal_the_audit_before_between_and_after_the_steps(reads: Rea
     _assert_equal(reads)
 
 
+@pytest.mark.parametrize("folded", [False, True])
+def test_the_reads_of_a_task_and_a_session_equal_the_audit(reads: Reads, folded: bool) -> None:
+    """The counts and pages of a task, a session or both, which come from the indexes of these scopes, are those of the
+    rows themselves; the hidden rows of a move stay out, its other rows stay in."""
+    chosen, day = random.Random(7), _day(reads)
+    tasks = [reads.task(day - timedelta(days=9)) for _ in range(2)]
+    sessions = [reads.session(tasks[0], day - timedelta(days=9)) for _ in range(2)]
+    for index in range(120):
+        at = day - timedelta(days=8) + timedelta(minutes=chosen.random() * 8 * 1440)
+        scope: dict[str, Any] = {"task": chosen.choice((*tasks, None)), "session": chosen.choice((*sessions, None))}
+        reads.audit(chosen.choice(_ACTIONS), at, result=chosen.choice(("ok", "failed")), **scope)
+        if index % 10 == 0:
+            reads.audit("task.rank", at, detail={"cause": "spread", "shifted": 3}, **scope)
+            reads.audit("task.rank", at, **scope)
+            reads.audit("hook.denied", at, wg=reads.other_wg, **scope)
+    if folded:
+        counts.run_fold(reads.hub.app.state.hub)
+    org, wg = reads.scene.org, reads.wg
+    only = "(%(task)s::uuid IS NULL OR task_id = %(task)s) AND (%(session)s::uuid IS NULL OR session_id = %(session)s)"
+    seen = set()
+    for task, session in ((tasks[0], None), (tasks[1], None), (None, sessions[0]), (tasks[0], sessions[1])):
+        for action in (None, "operation", "operation.failed", "task.rank", "milestone"):
+            for since, until in ((day - timedelta(days=9), day), (day - timedelta(days=5, hours=3), day)):
+                params = {"org": org, "wg": wg, "since": since, "until": until, "action": action}
+                params |= {"task": task, "session": session, "before": None}
+                period, scope = (org, wg, since, until), {"task": task, "session": session}
+                with reads.hub.pool.connection() as connection:
+                    counted = counts.scoped(connection, *period, action=action, limit=1000, **scope)
+                    page = counts.page(connection, *period, action=action, limit=7, **scope)
+                case = (task, session, action, since)
+                assert counted == _rows(reads, _RAW_COUNTS.replace(" GROUP BY", f" AND {only} GROUP BY"), params), case
+                assert page == _rows(reads, _RAW_PAGE.replace(" ORDER BY", f" AND {only} ORDER BY"), params), case
+                seen |= {row[0] for row in counted}
+    assert seen == {*_ACTIONS, "task.rank"}
+
+
 def test_a_fold_between_the_two_statements_of_a_page_loses_no_row(
     reads: Reads, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -258,7 +258,8 @@ REPO_ORG: LiteralString = "SELECT org_id FROM hub.core_repo WHERE id = %s"
 """The organization of a repository (primary key), compared by the caller, also before a range of its pull request is
 read (every record and to-do of a pull request references its repository)."""
 NEXT_POSITION: LiteralString = "SELECT COALESCE(max(position), 0) FROM hub.task_todo_item WHERE task_id = %s"
-"""The task's highest position, read after its row is held (`task_todo_item_position`, one probe at its end)."""
+"""The task's highest position (`task_todo_item_position`, one probe at its end): read by a write after the task's row
+is held, and by the task's list as its total (`todos_total`)."""
 TODO_OF: LiteralString = "SELECT task_id, org_id FROM hub.task_todo_item WHERE id = %s"
 """The task and organization of a to-do, by its key alone (primary key); the caller compares them."""
 LOCK_PULL: LiteralString = "SELECT org_id FROM hub.core_pull WHERE repo_id = %s AND number = %s FOR NO KEY UPDATE"
@@ -1713,15 +1714,23 @@ def review_recorded_outside(connection: Any, pull: UUID, head: str, run: int) ->
     return None if row is None else (int(row[0]), int(row[1]), tuple(row[2]))
 
 
-def todos_of_task(connection: Any, org: UUID, task: UUID, after: int = 0) -> Page:
-    """A page of the to-dos of a task of the organization by position, each with the run of its review record
-    (`Todo.run`); `after` is the `next` of the page before (a position). A task of another organization is an empty
-    page, read by its key alone."""
+def todos_of_task(connection: Any, org: UUID, task: UUID, after: int = 0, limit: int = lists.PAGE) -> Page:
+    """A page of at most `limit` to-dos of a task of the organization by position, each with the run of its review
+    record (`Todo.run`); `after` is the `next` of the page before (a position). A task of another organization is an
+    empty page, read by its key alone."""
     if not _owns(connection, TASK_ORG, task, org):
         return Page([])
-    rows = connection.execute(TODOS_OF_TASK, (task, org, after, lists.PAGE + 1)).fetchall()
-    found = [_todo(row) for row in rows[: lists.PAGE]]
-    return Page(found, found[-1].position if len(rows) > lists.PAGE else None)
+    rows = connection.execute(TODOS_OF_TASK, (task, org, after, limit + 1)).fetchall()
+    found = [_todo(row) for row in rows[:limit]]
+    return Page(found, found[-1].position if len(rows) > limit else None)
+
+
+def todos_total(connection: Any, task: UUID) -> int:
+    """The number of to-dos `todos_of_task` lists over all its pages - open, done and dropped ones alike -: the task's
+    highest position (`NEXT_POSITION`, one probe of `task_todo_item_position`), not a count over the rows. It is exact:
+    every insert takes the next positions from 1 while it holds the task's row, a position is unique in its task, and
+    no to-do is ever deleted (the hub's roles hold no DELETE on the table). The caller read the task's right."""
+    return int(connection.execute(NEXT_POSITION, (task,)).fetchone()[0])
 
 
 def todos_of_pull(
