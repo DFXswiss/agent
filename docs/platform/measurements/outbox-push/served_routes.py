@@ -88,6 +88,15 @@ class Control:
         timing.TIMINGS.request = recorded  # type: ignore[method-assign]
         threading.Thread(target=self.run, daemon=True).start()
 
+    def opened(self) -> None:
+        """Called when a phase begins (`push_parts.py`)."""
+
+    def closed(self) -> None:
+        """Called when a phase ended, while its load still runs (`push_parts.py`)."""
+
+    def kept(self, result: Path, load: bursts.Bursts) -> None:
+        """Called once the load of the phase ended, before its figures are written (`push_parts.py`)."""
+
     def run(self) -> None:
         for line in sys.stdin:
             order = json.loads(line)
@@ -97,10 +106,13 @@ class Control:
             pool = self.server.hub_pool()
             with load, bursts.Windows() as windows:
                 self.requests.clear()
+                self.opened()
                 before, waits, started = base.usage(), dict(pool.get_stats()), time.perf_counter()
                 result.with_suffix(".ready").touch()
                 sys.stdin.readline()
                 after, waited, seconds = base.usage(), dict(pool.get_stats()), time.perf_counter() - started
+                self.closed()
+            self.kept(result, load)
             found: Json = {
                 "switch_interval_ms": sys.getswitchinterval() * 1000,
                 "seconds": seconds,
@@ -121,12 +133,12 @@ class Control:
             part.rename(result)
 
 
-def serve(order: Json) -> int:
+def serve(order: Json, control: Control | None = None) -> int:
     from agent_hub import cli
     from agent_hub.config import load_config
 
     cli.SWITCH_INTERVAL_S = order["interval_ms"] / 1000
-    cli.SERVER_OBSERVERS.append(Control().attach)
+    cli.SERVER_OBSERVERS.append((control or Control()).attach)
     return cli.serve(load_config(order["environ"]))
 
 
@@ -186,8 +198,17 @@ def drive(devices: list[Any], rounds: range, round_s: float) -> list[tuple[str, 
     return times
 
 
-def turn(interval_ms: float, every: float | None, options: argparse.Namespace) -> Json:
-    """One turn: both phases on a hub of its own. Without `every` its quiet phase decides how often the groups come."""
+def turn(
+    interval_ms: float,
+    every: float | None,
+    options: argparse.Namespace,
+    *,
+    script: str = __file__,
+    extra: Json | None = None,
+    environ_of_hub: dict[str, str] | None = None,
+) -> Json:
+    """One turn: both phases on a hub of its own. Without `every` its quiet phase decides how often the groups come.
+    `push_parts.py` starts its own `script` as the hub, with `extra` in its order."""
     from tests.platform.hub.conftest import hub_environ
 
     begun = time.monotonic()
@@ -196,10 +217,13 @@ def turn(interval_ms: float, every: float | None, options: argparse.Namespace) -
         devices = base.build_devices(database, DEVICES, options.quiet_rounds + options.rounds)
         order, log = folder / "order.json", folder / "hub.log"
         environ = hub_environ(database, AGENT_HUB_PORT=base.PORT)
-        order.write_text(json.dumps({"environ": environ, "interval_ms": interval_ms}), encoding="utf-8")
+        told_hub = {"environ": environ, "interval_ms": interval_ms, **(extra or {})}
+        order.write_text(json.dumps(told_hub), encoding="utf-8")
         with log.open("wb") as sink:
-            command = [sys.executable, __file__, "--serve", str(order)]
-            hub = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=sink, stderr=sink)  # noqa: S603
+            command = [sys.executable, script, "--serve", str(order)]
+            hub = subprocess.Popen(  # noqa: S603
+                command, stdin=subprocess.PIPE, stdout=sink, stderr=sink, env=environ_of_hub
+            )
         assert hub.stdin is not None
         phases: dict[str, Json] = {}
         try:
