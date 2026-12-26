@@ -878,26 +878,10 @@ STATES = {
 }
 WORKS = "The session works."
 WAITS = "The session waits for an answer of a person (in its window, the browser or `agent-platform task answer`)."
-PULL_LACKS = {
-    "pull_draft": "its pull request is still a draft",
-    "pull_conflict": "its pull request has a merge conflict",
-    "pull_checks_red": "checks of its pull request failed",
-    "pull_review_defects": "a review of its pull request found defects",
-    "pull_review_missing": "a review of the current head of its pull request is missing",
-    "pull_checks_missing": "checks of its pull request have not run yet",
-    "pull_checks_running": "checks of its pull request are running",
-    "pull_person": "its pull request waits for a named person",
-    "pull_held": "another merge condition of its pull request is not met",
-    "pull_undecided": "the hub has not decided on the merge of its pull request yet",
-    "pull_unread": "the hub does not know the state of its pull request",
-    "pull_hub_merge": "its pull request is ready, and the hub merges it by itself",
-}
-"""What the pull request furthest from its merge lacks, by the record's reason (`agent_hub.attention.derive`)."""
 RECORDS = {
     ("needs_decision", "question"): WAITS,
     ("needs_decision", "approval"): WAITS,
-    ("needs_decision", "merge"): "The session finished its turn; its pull request waits for a person's merge.",
-    **{("done", reason): f"The session finished its turn; {words}." for reason, words in PULL_LACKS.items()},
+    ("needs_decision", "merge"): "The session finished its turn; its pull request waits for the merge.",
     ("needs_decision", "quota_choice"): (
         "The session waits for model quota; a person may let it go on with DFX access (agent-platform task"
         " model-consent --task {task}), otherwise it goes on by itself when the quota is back."

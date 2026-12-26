@@ -30,9 +30,6 @@ export interface FilterDef {
   readonly key: string;
   readonly label: string;
   readonly options: readonly FilterOption[];
-  /** The value `onChange` gets for "All" (default ''): for an address in which a missing key does not mean all, or that
-   *  is linked with one in which it does not. */
-  readonly all?: string;
 }
 
 /** An active filter of the calling page as a chip: its name, its value in words and what removes it. */
@@ -118,7 +115,7 @@ function FilterSelect(props: {
         id={id}
         className={FIELD}
         value={value}
-        onChange={(event) => onChange(filter.key, event.target.value === '' ? (filter.all ?? '') : event.target.value)}
+        onChange={(event) => onChange(filter.key, event.target.value)}
         data-testid={`${testId}.select`}
         data-key={filter.key}
       >
@@ -153,7 +150,7 @@ export function FilterBar(props: FilterBarProps) {
         label: filter.label,
         // a value of an old link that is no choice any more is shown as it is, so it can be removed
         value: filter.options.find((option) => option.value === chosen)?.label ?? chosen,
-        onRemove: () => onChange(filter.key, filter.all ?? ''),
+        onRemove: () => onChange(filter.key, ''),
       };
     }),
     ...(custom?.chips ?? []),

@@ -40,8 +40,6 @@ class Hub:
     update: Any = None
     posted: list[Any] = field(default_factory=list)
     fails: Exception | None = None
-    refuses: Exception | None = None
-    """What a report alone is answered with."""
     unknown: bool = False
     """The hub has no update of the reported request."""
 
@@ -52,8 +50,6 @@ class Hub:
         if self.fails is not None:
             raise self.fails
         if method == "POST":
-            if self.refuses is not None:
-                raise self.refuses
             self.posted.append(body)
             if self.unknown:
                 raise HubRefusal(404, "not_found", {})
@@ -347,22 +343,6 @@ def test_a_report_the_hub_did_not_take_is_sent_again(bench: Bench) -> None:
     bench.hub.fails = None
     bench.round()
     assert len(bench.hub.posted) == 1
-
-
-@pytest.mark.parametrize("named", [True, False], ids=["the hub names the update", "it no longer does"])
-def test_a_report_the_hub_refused_for_now_is_sent_again(bench: Bench, named: bool) -> None:
-    bench.hub.update = UPDATE
-    bench.round()
-    bench.says(state="failed", reason="fetch_failed")
-    bench.hub.update = UPDATE if named else None
-    bench.hub.refuses = HubRefusal(503, "unavailable", {})
-    for _ in range(2):
-        with pytest.raises(HubRefusal):
-            bench.round()
-    bench.hub.refuses = None
-    bench.round()
-    bench.round()
-    assert [body["reason"] for body in bench.hub.posted] == ["fetch_failed"]
 
 
 @pytest.mark.parametrize(

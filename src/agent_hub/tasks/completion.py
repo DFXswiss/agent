@@ -79,9 +79,8 @@ never in the middle of it (closing stops every live session, also the one still 
 1. the task is `idle`, its newest `task.complete` of a main session was accepted (`accepted`, `executing` or
    `succeeded`) after the newest prompt and no prompt waits for delivery (`agent_hub.sessions.prompts.routing`) -
    somebody who wrote into the task, during the turn or after it, is answered first;
-2. no pull request the task opened is open, and none it created lacks its link (an open pull
-   request keeps it open - its record names what the pull request lacks, attention rule 6 - and the rule above
-   books it when the last one ended);
+2. no pull request the task opened is open, and none it created lacks its link (a pull request waiting for the merge
+   keeps it open - "waiting for the merge" - and the rule above books it when the last one ended);
 3. its attention record is `done/idle` and no session runs or starts, no question or approval was accepted after the
    newest input of a person (a prompt or a turn typed into the pane, `agent_hub.attention.store.person_input`, as the
    record reads it) and no task it captured for another person (`person.request`) is still open: nobody is asked.
@@ -645,7 +644,7 @@ def complete_all(
     # every task of a link exists (foreign key)
     tasks = lock_tasks(connection, ids) if locked is None else {task_id: locked[task_id] for task_id in ids}
     unclosed = [task_id for task_id in ids if tasks[task_id].state != CLOSED]
-    # the record reads the outcomes too: a pull request still open is what the record names (attention rule 6)
+    # the record reads the outcomes too: a pull request still open is "waiting for the merge" (attention rule 6)
     attention_store.refresh_all(connection, unclosed, now, effects)
     # the reads before the close go out together, after the refresh (`_CALM` reads the refreshed records)
     pulls, calm, running, reopened, todos = _before_close(connection, unclosed)
@@ -789,8 +788,7 @@ def _unanswered(connection: Connection, task_id: UUID) -> bool:
 def _link_pending(connection: Connection, task_id: UUID) -> bool:
     """A session of the task created a pull request whose link has not reached the hub yet: the runner registers links
     in the background (`agent_runner.contexts.prlinks`), so a link may arrive after the end of the turn. The task waits
-    for it (then its record names the pull request); fails safe - a link that never arrives keeps the task open for a
-    person."""
+    for it (then "waiting for the merge"); fails safe - a link that never arrives keeps the task open for a person."""
     found = connection.execute(
         "SELECT 1 FROM hub.operation o WHERE o.task_id = %(task)s AND o.type = 'github.create_pull_request'"
         " AND o.state = 'succeeded' AND o.created_at > COALESCE((SELECT max(l.created_at) FROM hub.pr_link l"

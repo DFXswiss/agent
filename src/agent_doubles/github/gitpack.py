@@ -5,8 +5,8 @@
 ``want`` SHAs and refuses a request without ``done`` (the double does not negotiate) or with another command.
 `requested_format(body)` is the ``object-format`` capability the request names (``sha1`` when it names none, as git
 assumes). `pack(objects, wants)` is a pack (version 2) of every object reachable from the wanted commits - commits,
-trees and blobs, each stored whole (zlib, no deltas) - with the trailer of the store's object format (the SHA-1 or
-SHA-256 of everything before it). `answer(pack_bytes)` frames it as GitHub does:
+trees and blobs, each stored whole (zlib, no deltas), and of the wanted blobs themselves - with the trailer of the
+store's object format (the SHA-1 or SHA-256 of everything before it). `answer(pack_bytes)` frames it as GitHub does:
 ``packfile``, side band 1 in pieces of at most `BAND_MAX` bytes, a flush packet. `error(text)` is an ``ERR`` line,
 GitHub's answer to a ``want`` it does not serve (``not our ref``).
 """
@@ -52,7 +52,7 @@ def lines(body: bytes) -> list[bytes | None]:
 
 
 def parse_fetch(body: bytes) -> list[str]:
-    """The wanted commits of a v2 fetch request with ``done`` (module docstring)."""
+    """The wanted objects of a v2 fetch request with ``done`` (module docstring)."""
     found = lines(body)
     if not found or found[0] != b"command=fetch":
         raise FetchError("only command=fetch is served")
@@ -79,9 +79,9 @@ def _payload(objects: ObjectStore, sha: str, kind: str) -> bytes:
 
 
 def reachable(objects: ObjectStore, wants: list[str]) -> list[tuple[str, str]]:
-    """`(sha, kind)` of every object reachable from the commits `wants`, each once, in the order found."""
+    """`(sha, kind)` of every object reachable from the commits and blobs `wants`, each once, in the order found."""
     seen: dict[str, str] = {}
-    todo: list[tuple[str, str]] = [(sha, "commit") for sha in reversed(wants)]
+    todo: list[tuple[str, str]] = [(sha, objects.kind(sha) or "commit") for sha in reversed(wants)]
     while todo:
         sha, kind = todo.pop()
         if sha in seen:

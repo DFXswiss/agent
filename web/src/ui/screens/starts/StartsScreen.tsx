@@ -142,12 +142,7 @@ interface NodeItem {
   readonly org: string;
   /** A task's main session: the task's ID, its title (or the title's fallback) and its state as the read names it
    *  (the ring and word of the row; null: none); null on every other node. */
-  readonly main: {
-    readonly id: string;
-    readonly title: string;
-    readonly state: WorkState | null;
-    readonly reason: string | null;
-  } | null;
+  readonly main: { readonly id: string; readonly title: string; readonly state: WorkState | null } | null;
   /** Whether a session node links to its session page (its task is one of the read's): a subagent always is, a
    *  creator's session at the top only when its own task is listed (the hub names `creator.session` apart from the
    *  capped `sessions`, so a cut read can list the task without the session). */
@@ -173,7 +168,7 @@ interface NodeItem {
 const key = (item: Item): string => (item.kind === 'group' ? item.key : item.row.node.key);
 
 const mainKey = (main: NodeItem['main']): string =>
-  main === null ? '' : `${main.id}\n${main.title}\n${main.state ?? ''}\n${main.reason ?? ''}`;
+  main === null ? '' : `${main.id}\n${main.title}\n${main.state ?? ''}`;
 
 const sameGroups = (a: CardCounts['groups'], b: CardCounts['groups']): boolean =>
   a === b || (a !== null && b !== null && START_GROUPS.every((group) => a[group] === b[group]));
@@ -478,7 +473,7 @@ function Node({ item }: { readonly item: NodeItem }) {
         // the ring and word from the read itself, the source of the row's group too (no state: an empty column)
         state={
           main === null ? undefined : main.state === null ? null : (
-            <WorkStateWord state={main.state} reason={main.reason ?? undefined} testId="starts.state" />
+            <WorkStateWord state={main.state} testId="starts.state" />
           )
         }
       />
@@ -766,7 +761,6 @@ function OrgStarts({ org }: { readonly org: string }) {
                       ? t('starts.task.unnamed')
                       : t('starts.task.untitled', { number: String(number) }),
                 state: main.state,
-                reason: main.reason,
               },
         linked: node.kind === 'session' && listed.has(node.session.task_id),
         label: origin === null ? '' : originLabel(t, origin, directory),

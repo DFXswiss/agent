@@ -143,7 +143,7 @@ The identity of a row is named by a letter.
 |---|---|---|---|---|---|---|---|---|---|
 | B-001 | src/agent_runner/github/pullbatch.py | `Batch._ask` | GraphQL | `query BackgroundPulls` with the fields of note 1 | watch tick, first read of a repository in a round | 1 batch per tick x repositories x keys x ceil(pulls/50) (2 before P9a) | background, `keeper`, graphql, T | state, head, base, both branch tips, title and text | one tick of 120 s, early after `push` or `pull_request` |
 | B-002 | src/agent_runner/github/pullbatch.py | `Batch._settle` | GraphQL | `BackgroundPulls` again for open pulls with `mergeable` UNKNOWN | watch round, after B-001 | up to 2 more per repository and key, after 1 s and 2 s | background, `keeper`, graphql, T | `mergeable` for the watch's conflict state | settled value of the current base tip |
-| B-003 | src/agent_runner/github/pulls.py | `read_pull` | REST | `GET {r}/pulls/{n}` | watch tick, REST fallback of B-001 (notes 2 and 16) | per pull per round, 1 to 3 reads when `settled` | background, `keeper`, core, T | open, merged, head, base, `mergeable` | one tick |
+| B-003 | src/agent_runner/github/pulls.py | `read_pull` | REST | `GET {r}/pulls/{n}` | watch tick, REST fallback of B-001 (notes 2 and 16) | per uncovered pull per round, 1 to 3 reads; a due text only when no query answered it (note 17) | background, `keeper`, core, T | open, merged, head, base, `mergeable` | one tick |
 | B-004 | src/agent_runner/github/merge_base.py | `_tip` | REST | `GET {r}/git/ref/heads/{branch}` | watch tick, a base tip `watch._github_round` or `watch._text_round` reads (note 16), REST fallback of `pullbatch.ref` | at most 1 per such link and round, none when batched | background, `keeper`, core, T | the base tip the conflict is told on | one tick, `304` while unchanged (not counted) |
 | B-005 | src/agent_runner/github/merge_base.py | `_merge_base` | REST | `GET {r}/compare/{base_tip}...{head}` | removed with the keeper (ADR-1316 P9a); was `keeper.read`, when a tip moved | per candidate per move of base or head | background, `keeper`, core, T | the merge base, so whether the branch is up to date | per base tip and head, immutable per SHA pair |
 | B-006 | src/agent_runner/github/merge_base.py | `tree_files` | REST | `GET {r}/git/commits/{sha}` | removed with the keeper (ADR-1316 P9a); was `keeper.act`, `keeper.compute`, `keeper.recall`, `watch._paths` | 3 commits per candidate that left the quiet path | background, `keeper`, core, T | the tree of head, base tip and merge base for the 3-way merge | immutable per SHA |
@@ -172,8 +172,8 @@ The identity of a row is named by a letter.
 | B-029 | src/agent_runner/github/automerge.py | `dispatch` | REST | `POST {r}/actions/workflows/{workflow}/dispatches` WRITE | as B-028 | once per order | write method under `auto_merge`, core, M | starts the CI gate of the head | not applicable |
 | B-030 | src/agent_runner/github/automerge.py | none | - | `automerge.ready` and `ready_rule.check` name no call site since WP-29b (#1939); the hub writes Ready | - | - | - | - | - |
 | B-031 | src/agent_runner/github/automerge.py | none | - | `pull_update.TO_READY` names no call site since WP-29b (#1939); the hub's `prflow.ready` writes Ready (H-73) | - | - | - | - | - |
-| B-032 | src/agent_runner/contexts/outcomes.py | `_read` | REST | `GET {r}/pulls/{n}` | `contexts` task, `ROUND_S` 300 s | at most `READS_PER_ROUND` 20 per round, a pull every `RECHECK` 15 min | background, `outcomes`, core, T | merged or closed, so the hub books the task completed | 15 minutes by the code's own rule |
-| B-033 | src/agent_runner/contexts/obligations.py | `facts_of` | REST | `GET {r}/pulls/{n}` | outcomes round, hub answered `read_reviews` | once per merged pull the hub asks for | background, `outcomes`, core, T | merged head and base of the obligation | immutable after the merge |
+| B-032 | src/agent_runner/contexts/outcomes.py | `_read` | REST | `GET {r}/pulls/{n}` | `contexts` task, `ROUND_S` 300 s | at most `READS_PER_ROUND` 20 per round, a pull every `RECHECK` 15 min; none while the hub keeps it current (note 18) | background, `outcomes`, core, T | merged or closed, so the hub books the task completed | 15 minutes by the code's own rule |
+| B-033 | src/agent_runner/contexts/obligations.py | `facts_of` | REST | `GET {r}/pulls/{n}` | outcomes round, hub answered `read_reviews` | once per merged pull the hub asks for; none while the hub keeps it current (note 18) | background, `outcomes`, core, T | merged head and base of the obligation | immutable after the merge |
 | B-034 | src/agent_runner/github/approval_gate.py | `rule_of` | REST | `GET {r}` and `GET {r}/contents/{override}?ref={default}` | B-033 and each `judge_repo` of the gate | 2 per call | as the caller, core, T or G | whether the base asks A38 reviews | per default-branch tip |
 | B-035 | src/agent_runner/github/review_rule.py | `facts` | REST | the guard's review reads (note 6) | B-033, B-030 | once per call | as the caller, core, T or M | Review 1 and Review 2 of exactly the head | comments as of now |
 | B-036 | src/agent_runner/github/approval_gate.py | `_open_numbers` | REST | `GET {r}/pulls`, up to 3 pages | gate sweep, `SWEEP_S` 600 s (note 4) | per repository an event named, per sweep | read, `other`, core, G | open pulls not judged within `REJUDGE_S` | 10 minutes, a fallback only |
@@ -264,12 +264,23 @@ Notes:
     That read changed with every push and was counted on almost every poll; the file's read stays conditional (`304` while unchanged), so B-067 is one request per read instead of two.
 16. ADR-2032 (#2442, hardened by #2326): `watch.run_once` names to its batch by repository only the links whose state it reads at GitHub.
     A covered link whose title and text the hub asks for names its pull request in `watch._hub_text` only once `watch._scope` picked its identity and its client exists, for that client's key and repository alone (`pullbatch.want`, `Batch.keyed`); a link whose identity is ruled out names nothing.
-    Only the query of that key asks for such a number; a number named after that key's query of the round was sent is not in it.
-    The read of such a covered link's pull request (`watch._hub_text`, `pulls.read_pull` with `text`) is answered from B-001 only when the query holds it, GitHub had settled `mergeable` for it, the entry holds the title, the text and the changed file count, each in its form (`pullbatch.textual`), and its author is a user or a bot (`pullbatch.pull`, `pullbatch.AUTHORS`).
-    Otherwise it is B-003, one `GET {r}/pulls/{n}` as before: while the merge state is `UNKNOWN`, GraphQL answers a new head's `changedFiles` as 0, a missing count would judge Markdown-only as false, and `pullbatch.rest` names every other author kind a `User`.
+    Only the query of that key asks for such a number; a number named after that key's query of the round was sent is asked by a further query (note 17).
+    The read of such a covered link's pull request (`watch._hub_text`, `pulls.read_pull` with `text`) is answered from B-001 only when the query holds it, the entry holds the title, the text and the changed file count, each in its form (`pullbatch.textual`), and its author is a user or a bot (`pullbatch.pull`, `pullbatch.AUTHORS`).
+    Otherwise it is B-003, one `GET {r}/pulls/{n}` as before: a missing count would judge Markdown-only as false, and `pullbatch.rest` names every other author kind a `User`.
     The base tip of that judgement (`merge_base._tip` in `watch._text_round`) comes from B-001 whenever the query names the base branch, else from B-004.
     The text is the `body` the query answers, taken as it is, with an empty one given as `null` as `GET {r}/pulls/{n}` gives it (`pullbatch.rest`).
-    A due covered link joins the query of its repository and key, 50 pulls per query (`MAX_PULLS`), and sends that query itself when it is the first read of that repository and key in the round; the asks again of B-002 include it while its `mergeable` is unknown and another read of that repository and key uses `mergeable`.
+    A due covered link joins the query of its repository and key, 50 pulls per query (`MAX_PULLS`), and sends that query itself when it is the first read of that repository and key in the round; the asks again of B-002 include it while its `mergeable` is unknown and another read of that repository and key uses `mergeable` or needs its count (note 17).
+17. ADR-2032 S11 (#3032): two causes of B-003 for a due text ended.
+    The hub asks for a text again when a base tip moves, exactly while GitHub computes the merge state (`UNKNOWN`) and GraphQL answers a new head's `changedFiles` as 0.
+    Such an entry is taken with its count named as unknown (`changed_files` None).
+    A text judged before under the same head, base, rule, title and text needs no count and costs no request.
+    A new one reads the count from the asks again of B-002, and from one `GET {r}/pulls/{n}` only when GitHub has still not settled it (`pulls.read_counted`).
+    The links of a round run eight at a time, so most numbers were named after the round's first query and read with REST.
+    They are now asked together by further `BackgroundPulls` queries, one at a time per repository and key (`pullbatch.Batch.late`).
+18. ADR-2032 S11 (#3032): a pull request no watch item of the daemon covers is first asked of the hub by its name (`outcomes._hub_outcome`, `hubpull.outcome`).
+    The route is `GET /v1/device/core-pulls/{owner}/{name}/{number}` with `session` and `operation`, the operation that opened the pull request.
+    The hub answers its state, GitHub's time of a merge or close (`ended_at`), the head and the base from its reader's row, at most 120 s old, and B-032 and B-033 send nothing.
+    Only a pull request of a repository the hub lists as a core one is named; every other one, and every `kept` false, is read at GitHub as before.
 
 ## 3. Timers and constants
 
@@ -352,7 +363,7 @@ Per tick of `github_pr_watch`, in this order:
 
 1. The watch (`watch.run_once`) runs for every link the hub assigns plus up to 200 local links.
    - A link the hub's reader covers is read nowhere: its state is the hub's (ADR-1316 P3), and GitHub is read only for its title and text while the hub asks (`watch._hub_text`), from the round's `BackgroundPulls` query (B-001).
-     - The query's entry is taken only when GitHub had settled `mergeable`, the entry holds the title, the text and the changed file count, and the author is a user or a bot, else that read is B-003; the link names its pull request only to the query of its identity's key (note 16).
+     - The query's entry is taken only when the entry holds the title, the text and the changed file count, and the author is a user or a bot, else that read is B-003; the link names its pull request only to the query of its identity's key (note 16), and an unsettled merge state costs no REST read by itself (note 17).
    - For the other links it sends one `BackgroundPulls` query per repository, cache key and 50 pulls (B-001), and up to two more while `mergeable` is unknown (B-002).
    - With the batch answered, a clean link costs no `core` request.
    - A base whose tip moved costs up to 4 `contents` reads per base and key (B-019), and a pull whose text key changed costs its files (B-020).
@@ -384,8 +395,8 @@ T is 30 at `TICK_S` alone and at most 240 with events.
 | B-021 | T x (1 to 3) x open pulls of sessions with a non-final case |
 | B-022, B-028, B-029 | per attempt row without outcome or order of the hub, no timer |
 | B-030, B-031 | 0 since WP-29b (#1939) (the device's Ready read and write) |
-| B-032 | at most 12 rounds x 20 = 240, and each open pull at most 4 |
-| B-033 to B-035 | per merged pull the hub asks facts for |
+| B-032 | at most 12 rounds x 20 = 240, and each open pull at most 4; 0 for a pull the hub keeps current (note 18) |
+| B-033 to B-035 | per merged pull the hub asks facts for; B-033 is 0 for one the hub keeps current (note 18) |
 | B-036 to B-048 | 0 while the gate is switched off (note 4) |
 | B-049, B-081 | 1 per App per hour, plus starts |
 | B-050, B-051, B-082 | about 1 mint per token key per hour, 1 installation read per repository per hour |

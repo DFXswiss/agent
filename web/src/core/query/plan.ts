@@ -77,7 +77,6 @@ export const SITUATIONS = [
   'decision',
   'stuck',
   'paused',
-  'pull',
   'result',
   'todo',
   'working',

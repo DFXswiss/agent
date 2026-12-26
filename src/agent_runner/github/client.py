@@ -82,7 +82,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 import httpx
 
 from agent_runner import bulkio, hub_binding
-from agent_runner.github import quota, ready_shapes, vendor_names
+from agent_runner.github import gitobj, objects, quota, ready_shapes, vendor_names
 from agent_runner.httpshare import tls_context
 
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
@@ -103,6 +103,8 @@ LARGE_ANSWER_BYTES = 1024 * 1024
 """A kept answer of an object named by its SHA of at least this many bytes - the size of one piece of the pool's file
 work (`bulkio.PIECE_BYTES`) - is parsed in the `bulkio` pool (`request`): the recursive tree listing of a whole
 repository (about 9 MB for 36 000 entries). Ordinary answers of a few KiB are parsed in place, without the pool."""
+PACK_INLINE_BYTES = 64 * 1024
+"""An answer of fewer bytes is compressed for the cache in place (under 1 ms), a larger one in the `bulkio` pool."""
 RATE_WAIT_MAX_S = 60.0
 DEFAULT_RETRY_AFTER_S = quota.DEFAULT_WAIT_S
 RETRY_AFTER_MAX_S = 3600.0
@@ -613,19 +615,40 @@ class GitHubClient:
         if self._token is not None:
             self._read_token, self._token_key = token, cache_key
 
-    def kept(self, path: str, params: Mapping[str, str | int]) -> bytes | None:
+    async def kept(self, path: str, params: Mapping[str, str | int]) -> bytes | None:
         """The kept answer of a `GET` of an object named by its SHA (`quota.immutable`; `path` below the API URL), as
         GitHub sent it (not parsed), without a request and without counting one; None when this client keeps none."""
         key, fixed = self._cache_key("GET", self.api_url + path, params)
         found = self.cache.get(key) if key is not None and fixed else None
-        return None if found is None or found.etag is not None else found.raw
+        if found is None or found.etag is not None:
+            return None
+        if found.length < LARGE_ANSWER_BYTES:
+            return found.body
+        return await bulkio.run(lambda: found.body)
 
-    def keep(self, path: str, params: Mapping[str, str | int], raw: bytes) -> None:
+    def holds(self, path: str, params: Mapping[str, str | int]) -> bool:
+        """Whether this client keeps that answer (`kept`), without unpacking it."""
+        key, fixed = self._cache_key("GET", self.api_url + path, params)
+        found = self.cache.get(key) if key is not None and fixed else None
+        return found is not None and found.etag is None
+
+    async def keep(self, path: str, params: Mapping[str, str | int], raw: bytes) -> None:
         """Keep `raw` as the answer of a `GET` of an object named by its SHA (`quota.immutable`; `path` below the API
         URL), which never changes: `request` gives it to this client's later reads without a request (`cached`)."""
         key, fixed = self._cache_key("GET", self.api_url + path, params)
         if key is not None and fixed:
-            self.cache.put(key, quota.Cached(200, raw, (), None, at=self.wall()))
+            self.cache.put(key, await _packed(quota.Cached(200, raw, (), None, at=self.wall())))
+
+    def saw_commit(self, repo: str, sha: object) -> None:
+        """Remember a commit of `repo` that an answer other than a REST answer of GitHub names (`_saw`): the state the
+        hub keeps of a pull request, a GraphQL answer."""
+        if isinstance(sha, str) and gitobj.OID_RE.fullmatch(sha) is not None:
+            self.cache.saw_commit(repo, sha)
+
+    def knows_commit(self, repo: str, sha: str) -> bool:
+        """Whether GitHub named the full SHA `sha` as a commit of `repo` to this daemon before
+        (`quota.ResponseCache.commits`)."""
+        return self.cache.knows_commit(repo, sha)
 
     async def aclose(self) -> None:
         self._token = self._read_token = None
@@ -828,10 +851,10 @@ class GitHubClient:
         cached = None if key is None else self.cache.get(key)
         if cached is not None and cached.etag is None:
             self.count(resource, endpoint, "cached")
-            if len(cached.raw) < LARGE_ANSWER_BYTES:
+            if cached.body_bytes < LARGE_ANSWER_BYTES:
                 return _from_cache(cached)
-            # the recursive tree listing of a whole repository (`commit.own_listing`): parsed in the `bulkio` pool,
-            # never in the event loop's thread
+            # the recursive tree listing of a whole repository (`commit.own_listing`): unpacked and parsed in the
+            # `bulkio` pool, never in the event loop's thread
             return await bulkio.run(_from_cache, cached)
         kept = None if cached is None else self._fresh(method, relative, repo, endpoint, cached)
         if kept is not None:
@@ -881,6 +904,12 @@ class GitHubClient:
             self.flights.land(flight, future, answer)
         return response
 
+    def _saw(self, relative: str, data: object) -> None:
+        """Remember the commits an answer of GitHub names (`objects.commits_named`)."""
+        repo, commits = objects.commits_named(relative, data)
+        for sha in commits:
+            self.cache.saw_commit(repo, sha)
+
     async def _asked(self, ask: _Ask) -> tuple[GitHubResponse, quota.Cached | None]:
         """`_ask`, with the request named in a failure it raises (`GitHubError.call`, its endpoint)."""
         try:
@@ -920,6 +949,7 @@ class GitHubClient:
             self.gate.budget(resource).spend(*quota.CALLER.get(), lane=lane)
             if 200 <= status < 300:
                 data = _parse(raw)
+                self._saw(self._relative(target), data)
                 etag = answer_headers.get("etag")
                 entry = quota.Cached(
                     status,
@@ -933,7 +963,7 @@ class GitHubClient:
                     touched=ask.touched,
                 )
                 if key is not None and (fixed or etag):
-                    self.cache.put(key, entry)
+                    self.cache.put(key, await _packed(entry) if fixed else entry)
                 return GitHubResponse(status, data, answer_headers), entry
             # once more after the gate's wait (`_gate_wait`, which a query with a REST fallback does not wait); a write
             # passes the gate unheld, so it waits for GitHub's reset here: GitHub refused it, no repeat comes before
@@ -1054,7 +1084,7 @@ class GitHubClient:
         try:
             response = await self._client.send(request, stream=True)
             try:
-                self.meter.count(self._endpoint("GET", self.api_url + path), "counted")
+                self.count("core", self._endpoint("GET", self.api_url + path), "counted")
                 exhausted = self._note_limit(response.headers)  # first: the request counts in the window it names
                 self.gate.budget("core").spend(*quota.CALLER.get(), lane=lane)
                 self._owned(quota.owner_of(self._relative(str(request.url)), b""))
@@ -1177,7 +1207,14 @@ class GitHubClient:
 
 
 def _from_cache(cached: quota.Cached) -> GitHubResponse:
-    return GitHubResponse(cached.status, _parse(cached.raw), httpx.Headers(list(cached.headers)))
+    return GitHubResponse(cached.status, _parse(cached.body), httpx.Headers(list(cached.headers)))
+
+
+async def _packed(entry: quota.Cached) -> quota.Cached:
+    """`quota.pack`, for a large answer in the `bulkio` pool."""
+    if len(entry.raw) < PACK_INLINE_BYTES:
+        return quota.pack(entry)
+    return await bulkio.run(quota.pack, entry)
 
 
 def _safe(raw: bytes) -> object:

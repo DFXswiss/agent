@@ -286,7 +286,6 @@ describe('selectors', () => {
       open_decision: 0,
       open_stuck: 0,
       open_paused: 0,
-      open_pull: 0,
       open_result: 0,
       open_todo: 0,
       open_total: 0,

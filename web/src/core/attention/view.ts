@@ -16,7 +16,7 @@
 //   `operation.params` event of the record's operation, and only for the two asking operation types;
 // - the window of a group (`groupWindow`): at most `WINDOW` entries in the DOM, moved by `STEP` (HOT-05).
 import { selectOperationParts } from '../operations/parts';
-import { type AttentionRow, type Category, type NextAction, PULL_LACKS } from '../store/slices/attention';
+import type { AttentionRow, Category, NextAction } from '../store/slices/attention';
 import type { TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 
@@ -32,7 +32,7 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // a task captured for another person waits for that person (ADR-351); it has no step of its own: the
     // entry's title is the link to the task
     'assigned',
-    // its own pull requests are finished and wait for a person's merge (HOT-53); the entry names them (`PullLine`)
+    // its own pull request waits for the merge (HOT-53); the entry names the pull request (`PullLine`)
     'merge',
   ],
   blocked: [
@@ -64,9 +64,8 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
   // by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21);
   // `model_retry`: the platform continues a turn a model rate limit or overload ended at a time (FIX-02)
   working: ['queued', 'starting', 'working', 'operation', 'subagents', 'github_wait', 'model_retry'],
-  // `unstarted`: nobody started an agent on the task (HOT-53); `pull_*`: what the own pull request furthest from its
-  // merge lacks when it does not wait for a person's merge (`agent_hub.attention.pulls`)
-  done: ['idle', 'closed', 'unstarted', ...PULL_LACKS],
+  // `unstarted`: nobody started an agent on the task (HOT-53)
+  done: ['idle', 'closed', 'unstarted'],
 };
 
 /** The message key of a reason's plain words (`attention` catalog). */

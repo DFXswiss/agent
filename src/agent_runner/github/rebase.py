@@ -69,7 +69,20 @@ from datetime import datetime
 from typing import Any, cast
 from urllib.parse import quote
 
-from agent_runner.github import access, app, commit, gitobj, identity, merge3, merge_base, ops, push, reach, signing
+from agent_runner.github import (
+    access,
+    app,
+    commit,
+    gitobj,
+    identity,
+    merge3,
+    merge_base,
+    objects,
+    ops,
+    push,
+    reach,
+    signing,
+)
 from agent_runner.github.client import GitHubClient, GitHubError, refused_here
 from agent_runner.operations import checks, results
 from agent_runner.operations.extensions import (
@@ -222,6 +235,8 @@ async def _merged(
     conflicts = sorted(plan.conflicts)
     result = dict(plan.result)
     texts: dict[str, bytes] = {}
+    versions = {side[path][1] for path in plan.content for side in (o, a, b) if path in side}
+    await objects.fetch(reads.github, reads.repo, versions)  # one uncounted fetch instead of a read per version
     for path in plan.content:
         base, ours, theirs = await reads.blob(o.get(path)), await reads.blob(a[path]), await reads.blob(b[path])
         assert ours is not None  # content paths are regular files on both sides

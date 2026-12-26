@@ -5,7 +5,6 @@ Spec: `docs/platform/runner-host-inventory.md` (ML-18, "Brief of ML-18"), `docs/
 - Behind the switch `work_vm_anywhere` (`GET /v1/config` `features`, off in every environment) `POST /v1/device/work-start` places a start of the kind `work` of a caller that announced `work.placed` on the first eligible device with room, the caller's own device one candidate among the others.
   It answers `placed` (`placement_id`, `device_id`, `placement_state`, `reason`) or `waiting`; a caller without `work.placed`, and every caller while the switch is off, keeps today's answers.
 - The switch gates only new placements: a ticket placed while it was on and polled after it went off is judged anew in the caller's class, never answered as the caller's own grant, and its unstarted placement ends `cancelled` with the reason `withdrawn`; a closed ticket whose VM started on a placement answers that placement.
-  While the switch is off the job `workplace.switched_off` ends every running placement, and an unstarted one whose source fell silent, `cancelled` with the reason `switched_off`.
 - New device routes, served whether the switch is on or off (a placement made while it was on is settled after it went off).
   `POST /v1/device/work-placements/report` (the target: `accepted`, `refused` with a reason, `alive`, `started`, `ended`; the answer `{state}`).
   `POST /v1/device/work-placements/cancel` (the source: `released`, `stopped`, `session_ended`, `task_closed`, `restart`; the answer `{state}`).

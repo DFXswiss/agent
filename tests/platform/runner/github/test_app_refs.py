@@ -247,8 +247,11 @@ def test_an_apps_push_and_new_branch_behind_a_workflow_change_of_the_default_bra
             sha = ok(made)["commit_sha"]
             assert made.checked is not None
             assert "workflows" not in made.checked["data"]
+            start = len(r.journal())
             op = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": sha, **named})
             assert ok(op)["sha"] == repo(github).refs["refs/heads/work"] == sha
+            # only the default branch's workflow files are asked for: the commit's own are in its kept listing
+            assert len([line for line in r.journal()[start:] if "/contents/.github/workflows" in line]) == 1
             return op.checked
 
         ok(await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "work", "from": "main", **named}))

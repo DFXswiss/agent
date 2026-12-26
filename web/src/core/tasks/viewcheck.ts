@@ -23,7 +23,6 @@ const OVERVIEWS = [
   'decision',
   'stuck',
   'paused',
-  'pull',
   'result',
   'todo',
 ];

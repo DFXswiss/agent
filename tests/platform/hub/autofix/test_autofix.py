@@ -751,38 +751,6 @@ def test_the_wake_waits_for_a_held_task(checkpoints: Checkpoints, pulls: PullsDo
     assert jobs.sweep(job(checkpoints)) == 1
 
 
-def test_a_prompt_during_the_wake_leaves_one_main_session(
-    checkpoints: Checkpoints, pulls: PullsDouble, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A person's prompt that starts the task's session after the wake read the ended one, and before the placement
-    has the audit lock: the wake starts no second main session beside it, and the order stays for the person's one."""
-    desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
-    pull, task, session = linked(checkpoints, pulls)
-    failed(checkpoints, session, "guest_unreachable")
-    assert decide(checkpoints, pull) == ["ordered"]
-    placement, prompted = hub_watch.placement, []
-
-    def prompt_first(*args: Any, **kwargs: Any) -> Any:
-        prompted.append(desk.prompt(writer, task).status_code)
-        return placement(*args, **kwargs)
-
-    monkeypatch.setattr(hub_watch, "placement", prompt_first)
-    assert jobs.sweep(job(checkpoints)) == 0
-    assert prompted == [200]
-    started = desk.rows(
-        "SELECT s.id::text, t.reason FROM hub.session s JOIN hub.session_transition t ON t.session_id = s.id"
-        " AND t.seq = 1 WHERE s.task_id = %s AND s.depth = 0 AND s.id <> %s",
-        task,
-        session,
-    )
-    assert len(started) == 1  # the person's session alone
-    assert started[0][1] != prompts.CONFLICT_FIX_REASON
-    assert desk.rows("SELECT state, started_session_id FROM hub.pr_fix WHERE task_id = %s", task) == [("ordered", None)]
-    assert jobs.sweep(job(checkpoints)) == 0  # the next pass finds the person's session live and starts none
-    assert prompted == [200]
-    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
-
-
 # -------------------------------------------------------------------------------- part C: what cannot be done
 
 

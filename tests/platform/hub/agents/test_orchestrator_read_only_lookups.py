@@ -18,8 +18,8 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub.db import migrate
-from agent_hub.db.migrate import run_migrate
-from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, ORCHESTRATOR_LOOKUPS
+from agent_hub.db.migrate import load_migrations, run_migrate
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, ORCHESTRATOR_OPERATIONS
 from tests.platform.hub.conftest import HubDatabase, uuid7
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
@@ -27,8 +27,7 @@ NAME = "orchestrator_read_only_lookups"
 AT = datetime(2026, 12, 10, 17, 0, tzinfo=UTC)
 ORG, WG, OWNER = uuid7(), uuid7(), uuid7()
 BEFORE = {"name": ORCHESTRATOR, "operations": [], "reads": "all"}
-AFTER = {"name": ORCHESTRATOR, "operations": sorted(ORCHESTRATOR_LOOKUPS), "reads": "all"}
-"""The snapshot this migration writes; a later one adds the writes of the mission (ADR-2807), so the test ends here."""
+AFTER = BUILTIN[ORCHESTRATOR].as_json()
 REVIEW = BUILTIN["review"].as_json()
 
 
@@ -55,6 +54,7 @@ def _session(writer: psycopg.Connection[Any], task: UUID, profile: dict[str, Any
 def test_the_migration_gives_the_old_orchestrator_snapshots_the_read_only_lookups(
     hub_db: HubDatabase, tmp_path: Path
 ) -> None:
+    assert {"name": ORCHESTRATOR, "operations": sorted(ORCHESTRATOR_OPERATIONS), "reads": "all"} == AFTER
     previous = tmp_path / "previous"
     previous.mkdir()
     own = next(path.name for path in MIGRATIONS.glob("*.sql") if NAME in path.name)
@@ -111,8 +111,7 @@ def test_the_migration_gives_the_old_orchestrator_snapshots_the_read_only_lookup
             browser_session: browsing_after,
             _session(writer, looking, AFTER): AFTER,
         }
-    shutil.copy(MIGRATIONS / own, previous / own)
-    assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(files) + 1}", 0)
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         found_tasks = dict(writer.execute("SELECT id, agent_profile FROM hub.task").fetchall())
         found_sessions = dict(writer.execute("SELECT id, agent_profile FROM hub.session").fetchall())
@@ -145,4 +144,4 @@ def test_the_migration_gives_the_old_orchestrator_snapshots_the_read_only_lookup
         "acting": ["browser.input", "browser.open"],
     }
     assert "browser.input" in REVIEW["operations"]  # the built-in roles with `run` carry it already
-    assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"unchanged {len(files) + 1}", 0)
+    assert run_migrate(hub_db.migrate_env()) == (f"unchanged {len(load_migrations())}", 0)

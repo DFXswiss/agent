@@ -957,6 +957,9 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
   The review facts of a covered merge (B-035) take its head and base from the hub, with no read of the pull request, and the head, base and rule of the base are read once per merged head for every link; Review 1 and Review 2 of the comments are read again only while the hub asks, and while the review records decide not at all.
   An uncovered link (a repository outside the coordinated core list, a link watched on another device than the one that opened it) is read as before.
 - Status since #2610: a covered link the assignment no longer names is read again for B-032 (at most one read per `RECHECK`), unless the hub named its merge, and the device logs `pr_outcome_uncovered` once; a merge that left the assignment stays unread.
+- Status of 2026-12-26 (#3032): an uncovered link of a core repository is asked of the hub by its name before B-032 and B-033 (`GET /v1/device/core-pulls/{owner}/{name}/{number}`, the field `ended_at`), and only an answer that is not `kept` is read at GitHub.
+  A due title and text is read with REST (B-003) only when no query of the round answered it, no longer because GitHub computes the merge state.
+  Measured before it, in the hour 19:00 UTC of 2026-12-26: `outcomes` 244 counted `core` requests, 125 of them `GET pulls/*`, and `keeper` 185; the saving is at most those 125 plus the `GET pulls/*` part of `keeper`, whose split was not measured for that hour.
 - Tests: the allow-lists of `tests/platform/runner_coordination/` shrink; a conflict and a moved base reach their sessions within seconds in the end-to-end suite.
 - Measurement after the release: the background lanes of section 0, expected at F1 for `core` and 0 for `graphql`.
 - Removes: the reads of every row the parts assign to S11 (B-001 to B-048 and R-032) except the content of a real merge; the reads for repositories outside the anchor's scope stay.

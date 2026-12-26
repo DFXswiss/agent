@@ -185,6 +185,16 @@ async def read_pull(
     return pull
 
 
+async def read_counted(client: GitHubClient, repo: str, number: int) -> dict[str, Any]:
+    """The pull request for a judgement of its title and text that needs the count of its changed files, which the
+    round's query had not named yet (`changed_files` None, `pullbatch.pull` with `text`): from the round's query, asked
+    again after `REREAD_DELAYS` while GitHub has not settled the merge state, else one `GET /pulls/{n}`."""
+    batched = await pullbatch.pull(client, repo, number, delays=REREAD_DELAYS, text=True)
+    if batched is not None and batched["changed_files"] is not None:
+        return batched
+    return ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
+
+
 def mergeability(pull: dict[str, Any]) -> dict[str, Any]:
     """`{mergeable, mergeable_state}` of GitHub's answer (a missing state is `unknown`); another form is invalid."""
     value = pull.get("mergeable")
@@ -222,10 +232,12 @@ async def _brief_read(ctx: OperationContext, client: GitHubClient, repo: str, nu
     kept = await hubpull.brief(ctx, repo, number)
     task = _task_of(ctx)
     if kept is not None:
+        client.saw_commit(repo, kept["head"]["sha"])  # the head a review reads next (`objects.commit_sha`)
         return {**kept, **review2_of(repo, kept, task)}
     queried = await pullquery.brief(client, repo, number)
     pull, state = queried if queried is not None else (await read_pull(client, repo, number, settled=False), None)
     result, cut_title, _cut_body = _header(pull)
+    client.saw_commit(repo, result["head"]["sha"])
     result.update(mergeability(pull))
     result.update(review2_of(repo, result, task))
     return await _brief(client, repo, result, cut_title, state)

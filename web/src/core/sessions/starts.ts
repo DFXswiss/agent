@@ -75,9 +75,6 @@ export interface StartTask {
   /** The task's state as this read names it (its attention record's `work_state`): the ring and word of its row;
    *  null without a record, with a state this client does not know, and from an older hub. */
   readonly state: WorkState | null;
-  /** The `reason` of the same record: what the pull request of a resting task lacks (`workStateKey`); null without a
-   *  state. */
-  readonly reason: string | null;
   /** The version of that record (`versionKey`), null without one; kept also for a record whose state this client does
    *  not know. */
   readonly record: string | null;
@@ -230,13 +227,11 @@ function startTask(item: ListedStart): StartTask {
   const { task, pinned_at, creator, group } = item;
   const { attention, ...row } = task;
   const record = ownVersion(attention, row.task_id);
-  const state = record !== null && isAttentionRow(attention) ? (attention.work_state ?? null) : null;
   return {
     task: row,
     pinned_at,
     creator,
-    state,
-    reason: state !== null && isAttentionRow(attention) ? attention.reason : null,
+    state: record !== null && isAttentionRow(attention) ? (attention.work_state ?? null) : null,
     record,
     recorded: Object.prototype.hasOwnProperty.call(task, 'attention'),
     group: group ?? null,

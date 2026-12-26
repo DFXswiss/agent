@@ -279,7 +279,6 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
   Such a row's step is a support request naming the ID, so that the owning operator becomes a member, because only that operator opens the record.
   A row never names both an address and a reason: `subscription_address` holds exactly one of `sealed` and `missing`.
   The summary rows of the agent tool and of its history carry the reason as `address_missing` beside `title`.
-  Where the token of a second-program login cannot be decoded and the agent tool takes the `email` the record keeps, its answers name that as `address_fallback` with the reason `token_unreadable` (`subaddresses.address_fallback`); a logged-out login has no token and names none.
 - Visible ID, a justified deviation from C9 of [ADR-796](796-calm-pages.md) (also on its sub-pages of C4): a row without an address shows its subscription's ID in the sentence, because the ID is the one fact that tells two such rows apart and the repair (an admin's or the owner's command, a support request) names it; the copy control stays beside the title.
   `web/tests/core/names-class.test.ts` lists each of these sentences in `ID_MESSAGES`.
 - Removed: the event kind `subscription.address` and everything around it - the hub's writer check and bound (`agent_hub.events.addresses`), the paged reads and the address book of the web (`web/src/ui/subscriptions/addressBook.ts`) and of the agent tool (`Account.subscription_addresses`).

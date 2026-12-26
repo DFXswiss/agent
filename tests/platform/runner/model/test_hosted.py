@@ -184,7 +184,7 @@ LOOKUPS = [
     "github.list_repositories",
     "github.list_reviews",
 ]
-"""The snapshot's types of ADR-912 (`agent_hub.profiles.model.ORCHESTRATOR_LOOKUPS`), before those of ADR-2807."""
+"""The built-in snapshot's types since ADR-912 (`agent_hub.profiles.model.ORCHESTRATOR_OPERATIONS`)."""
 
 
 @pytest.mark.parametrize("operations", [[], LOOKUPS, ["github.get_checks"], [*LOOKUPS, "github.push"]])

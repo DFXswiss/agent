@@ -2,9 +2,9 @@
 // an absolute stock, never creations, merges or net changes - in exactly the repositories and pull requests the page's
 // table counts, from the hub's own snapshots (`GET /v1/orgs/{org}/pulls/open-history`, `core/repos/openHistory.ts`).
 //
-// - Everyone, or with a chosen person (the responsible-person filter of the page, `filters.ts`: on the one page the
-//   reader's own pull requests by default) the hub's figures of that person, within the workgroups the reader reads. The
-//   page attributes nothing itself: no GitHub author and no person of today.
+// - Everyone by default; with `?person=<id>` in the address (the responsible-person filter of the page, the same key as
+//   the list of all pull requests) the hub's figures of that person, within the workgroups the reader reads. The page
+//   attributes nothing itself: no GitHub author and no person of today.
 // - The window is 24 hours, 7 or 30 days (`?history=`, default 30 days), with the monitoring's range switch.
 // - The shared chart of the monitoring (`ui/charts/Chart`): a time axis, a localized tooltip of date and count, the
 //   sparkline on a phone, the theme's colours in light and dark, and "Data table" as the accessible alternative. A
@@ -40,25 +40,30 @@ import { useFreshReload } from '../../hooks/useFreshReload';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useUnits } from '../monitoring/units';
-import { namedPerson } from '../../../core/pulls/filters';
-import { useAgeChoice, usePersonChoice } from './filters';
+import { useAgeChoice } from './age';
 
 /** The key of the window in the address. */
 export const HISTORY_KEY = 'history';
+/** The key of the responsible person in the address, the same as on the list of all pull requests. */
+export const PERSON_KEY = 'person';
 /** The fallback read while the page is visible. */
 export const HISTORY_FALLBACK_MS = 300_000;
 
 /** The windows as the monitoring's range switch names them. */
 const RANGE_OF: Readonly<Record<HistoryDays, string>> = { 1: '24h', 7: '7d', 30: '30d' };
 const RANGES: readonly Range[] = HISTORY_DAYS.map((days) => ({ id: RANGE_OF[days] }));
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function daysOf(id: string): HistoryDays {
   return HISTORY_DAYS.find((days) => RANGE_OF[days] === id) ?? DEFAULT_HISTORY_DAYS;
 }
 
-/** The person of the reads for a choice: an ID, or `mine` for the reader (the hub reads it as the caller, so the chart
- *  waits for nothing); null for everyone, also for any other value (the hub would refuse it). */
-export const personOf = (choice: string): string | null => namedPerson(choice) || null;
+/** The person of the address: an ID, or `mine` for the reader (the hub reads it as the caller); null for everyone,
+ *  also for any other value (the hub would refuse it). */
+export function personOf(value: string): string | null {
+  if (value === 'mine') return value;
+  return UUID_RE.test(value) ? value.toLowerCase() : null;
+}
 
 /** A label of the value axis: whole pull requests only, so the axis names no fraction between two counts and no
  *  value below zero. */
@@ -127,8 +132,9 @@ export function OpenPullHistory({ org }: { readonly org: string }) {
   const { t, locale } = useI18n();
   const units = useUnits();
   const [range, setRange] = useQueryParam(HISTORY_KEY);
+  const [personValue] = useQueryParam(PERSON_KEY);
   const days = daysOf(range);
-  const person = personOf(usePersonChoice().choice);
+  const person = personOf(personValue);
   const { age } = useAgeChoice();
   const read = useOpenHistory(org, days, person, age);
   const answer = read.answer;

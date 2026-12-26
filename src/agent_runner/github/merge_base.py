@@ -51,11 +51,12 @@ trees of the merge base, the head and the base tip (`GET /git/trees/{sha}?recurs
 `commit_listing`; a truncated listing is `size_exceeded`), merged by `merge3.merge_entries`. The contents
 the result needs - every regular file of the result outside protected names, and the three versions of every file
 changed on both sides - come first from the pre-check's export of the workspace (kept in the operation's scratch
-directory, already checked against the manifest), then, while more than `BLOB_READS_CHEAP` are missing, from the
-base's tarball and the head's (`archives.plain`, one request each; each archive at most 512 MiB, read as untrusted
-through `tarsafe`), **each member
-checked against its blob SHA**; the rest is read with `GET /git/blobs/{sha}`, up to `BLOB_PARALLEL` at once, and
-checked as well (at most `MAX_BLOB_READS`, else `size_exceeded`). Contents are stored once per blob SHA in the scratch
+directory, already checked against the manifest), then from one Git fetch of the missing blobs, which GitHub does not
+count (`objects.fetch`, rows R-103 and R-104 of the request inventory), and, when that brings too few, while more than
+`BLOB_READS_CHEAP` are missing, from the base's tarball and the head's (`archives.plain`, one request each; each
+archive at most 512 MiB, read as untrusted through `tarsafe`), **each member checked against its blob SHA**; the rest
+is read with `GET /git/blobs/{sha}`, up to `BLOB_PARALLEL` at once, and checked as well (at most `MAX_BLOB_READS`,
+else `size_exceeded`). Contents are stored once per blob SHA in the scratch
 directory; a content GitHub sent once is never asked again (`quota.ResponseCache`). Files changed
 on both sides: `merge3.merge_text` for text (clean -> the merged version; conflict -> the version with markers,
 `content`, or for a protected name the head's version, `protected`), the head's version for anything else (`binary`,
@@ -100,6 +101,7 @@ from agent_runner.github import (
     identity,
     merge3,
     merge_prep,
+    objects,
     ops,
     pullbatch,
     reach,
@@ -634,7 +636,7 @@ async def _archive(github: GitHubClient, repo: str, sha: str, scratch: Path) -> 
 
 
 async def blob(github: GitHubClient, repo: str, sha: str) -> bytes:
-    answer = await github.request("GET", f"/repos/{repo}/git/blobs/{sha}")
+    answer = await github.request("GET", objects.blob_path(repo, sha))
     data = ops.obj(answer.data)
     try:
         content = (
@@ -779,7 +781,8 @@ def write_import(
 
 
 async def _read_blobs(github: GitHubClient, repo: str, shas: list[str], store: Store) -> None:
-    """`GET /git/blobs/{sha}` for every SHA, at most `BLOB_PARALLEL` at once, each checked and stored."""
+    """The contents of `shas` (`blob`: kept answers, `GET /git/blobs/{sha}` for the rest), at most `BLOB_PARALLEL` at
+    once, each checked and stored."""
     limit = asyncio.Semaphore(BLOB_PARALLEL)
 
     async def one(sha: str) -> None:
@@ -788,6 +791,19 @@ async def _read_blobs(github: GitHubClient, repo: str, shas: list[str], store: S
         await bulkio.run(store.put, content)  # off the event loop's thread (HOT-52)
 
     await asyncio.gather(*(one(sha) for sha in shas))
+
+
+async def _fetched(github: GitHubClient, repo: str, wanted: set[str], store: Store) -> bool:
+    """Store the wanted contents still missing that one Git fetch or an earlier operation's kept answer gives
+    (`objects.fetch`); whether that was any. None is tried while more than `MAX_BLOB_READS` are missing: an archive
+    comes first."""
+    missing = wanted - store.known
+    if not missing or len(missing) > MAX_BLOB_READS:
+        return False
+    await objects.fetch(github, repo, missing)
+    held = sorted(sha for sha in missing if github.holds(objects.blob_path(repo, sha), {}))
+    await _read_blobs(github, repo, held, store)
+    return bool(held)
 
 
 class TooManyBlobs(Exception):
@@ -805,11 +821,14 @@ async def fill(
     """Fill `store` with every wanted content; the way it took (`source` of the log line, HOT-43, HOT-52).
 
     The pre-check's export already holds the head's files (the workspace equals the head or a pushed state of it), so
-    usually only what the base changed is missing. Up to `BLOB_READS_CHEAP` missing contents are read one by one
-    (`GET /git/blobs`, each a request against the account's quota); more than that take the archives of `commits` in
-    order (`archives.plain`: one request each) until at most that many are missing, then the rest one by one (at most
-    `MAX_BLOB_READS`, else `TooManyBlobs`)."""
+    usually only what the base changed is missing. Up to `MAX_BLOB_READS` missing contents come with one Git fetch that
+    costs no request against the account's quota (`_fetched`, `objects.fetch`). Only when that brings too few, or more
+    are missing: while more than `BLOB_READS_CHEAP` are missing the archives of `commits` in order (`archives.plain`:
+    one request each), then the rest one by one (`GET /git/blobs`, each a request; at most `MAX_BLOB_READS`, else
+    `TooManyBlobs`)."""
     source = "local"
+    if await _fetched(github, repo, wanted, store):
+        source = "fetch"
     for sha in commits:
         if len(wanted - store.known) <= BLOB_READS_CHEAP:
             break
@@ -817,12 +836,13 @@ async def fill(
         plain = await _archive(github, repo, sha, store.root.parent)
         await bulkio.run(_take, store, plain, wanted)
         await bulkio.run(plain.unlink)
+        await _fetched(github, repo, wanted, store)
     missing = sorted(wanted - store.known)
     if len(missing) > MAX_BLOB_READS:
         raise TooManyBlobs
     if missing:
         await _read_blobs(github, repo, missing, store)
-        source = "blobs" if source == "local" else source
+        source = "blobs" if source in ("local", "fetch") else source
     return source
 
 

@@ -52,8 +52,6 @@ export const SITUATIONS = [
   'decision',
   'stuck',
   'paused',
-  // an own pull request lacks something other than a person's merge; the reason names it
-  'pull',
   'result',
   'todo',
   'working',
@@ -67,25 +65,6 @@ export type Situation = (typeof SITUATIONS)[number];
  */
 export const WORK_STATES = ['merge', 'waiting', 'working', 'noagent', 'done'] as const;
 export type WorkState = (typeof WORK_STATES)[number];
-
-/**
- * The reasons of the situation `pull`: what the own pull request furthest from its merge lacks when it does not wait for
- * a person's merge (`agent_hub.attention.derive.PULL_LACKS`), in the hub's order.
- */
-export const PULL_LACKS: readonly string[] = [
-  'pull_draft',
-  'pull_conflict',
-  'pull_checks_red',
-  'pull_review_defects',
-  'pull_review_missing',
-  'pull_checks_missing',
-  'pull_checks_running',
-  'pull_person',
-  'pull_held',
-  'pull_undecided',
-  'pull_unread',
-  'pull_hub_merge',
-];
 
 /** The situations whose list is ordered like `needs_decision` (longest waiting first; the hub's list order). */
 const WAITING_SITUATIONS: ReadonlySet<Situation> = new Set(['answer', 'person', 'merge', 'decision']);
@@ -103,7 +82,6 @@ export const AGENT_STATES = [
   'result',
   'question',
   'merge',
-  'pull',
   'assigned',
   'starting',
   'failed',
@@ -115,16 +93,7 @@ export type AgentState = (typeof AGENT_STATES)[number];
 
 /** The words of the "since" line of a state (`attention.since.*`): `done` and `none` name a time, the others a
  *  duration. */
-export const SINCE_KINDS = [
-  'working',
-  'done',
-  'needs_decision',
-  'pull',
-  'starting',
-  'blocked',
-  'paused',
-  'none',
-] as const;
+export const SINCE_KINDS = ['working', 'done', 'needs_decision', 'starting', 'blocked', 'paused', 'none'] as const;
 export type SinceKind = (typeof SINCE_KINDS)[number];
 
 /** The next step a person may take on a record (ADR-076 section 8; `agent_hub.attention.derive.next_action`). */
@@ -234,7 +203,6 @@ export interface AttentionSummary {
   readonly open_decision: number;
   readonly open_stuck: number;
   readonly open_paused: number;
-  readonly open_pull: number;
   readonly open_result: number;
   readonly open_todo: number;
   /** Every open task, the sum of the situations – computed by the hub (HOME-TOTALS, rule E-58). */
@@ -370,7 +338,6 @@ const SUMMARY_FIELDS = [
   'open_decision',
   'open_stuck',
   'open_paused',
-  'open_pull',
   'open_result',
   'open_todo',
   'open_total',

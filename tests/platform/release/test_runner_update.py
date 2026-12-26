@@ -3946,8 +3946,6 @@ def _content(**changed: Any) -> Callable[[Path], None]:
         _content(approvers=[7]),
         _content(device_id="x"),
         _content(order="order.json"),
-        # the service reads no file of that size, so it would stay not ready
-        lambda config: config.write_text(config.read_text(encoding="utf-8") + " " * 300 * 1024, encoding="utf-8"),
     ],
 )
 def test_a_release_command_without_keys_never_makes_an_untrusted_configuration_trusted(

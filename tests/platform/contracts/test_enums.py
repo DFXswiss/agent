@@ -447,13 +447,7 @@ SPEC_ATTENTION = {
         " pulls_unfinished",  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
-    "done": (
-        "since_desc",
-        "idle closed unstarted"  # HOT-53: unstarted
-        # an open pull request of an idle task (contracts/changes/PULL-LACKS.md)
-        " pull_draft pull_conflict pull_checks_red pull_review_defects pull_review_missing pull_checks_missing"
-        " pull_checks_running pull_person pull_held pull_undecided pull_unread pull_hub_merge",
-    ),
+    "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted
 }
 # 04-crypto.md section 4.3: (kind, scope, author kind, right).
 SPEC_EVENT_MATRIX = [

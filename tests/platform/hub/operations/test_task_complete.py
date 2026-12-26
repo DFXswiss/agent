@@ -1,7 +1,7 @@
 """U-HUB-tasks (completion, HOT-53 stage 2): a main session books its own task as done with `task.complete`
-(`agent_hub.tasks.completion.agent_done`) - at the end of its turn, only while nothing is open; an open pull
-request keeps the task open (attention `done/pull_*`, or `needs_decision/merge` once only a person's merge is missing)
-until the system books it (`pulls_done`); a subagent may not book it."""
+(`agent_hub.tasks.completion.agent_done`) - at the end of its turn, only while nothing is open; a pull request that
+waits for the merge keeps the task open as "waiting for the merge" (attention `needs_decision/merge`) until the system
+books it (`pulls_done`); a subagent may not book it."""
 
 from __future__ import annotations
 
@@ -82,19 +82,18 @@ def test_the_agent_books_its_task_at_the_end_of_its_turn(ops: Ops) -> None:
     ]
 
 
-def test_an_open_pull_request_keeps_the_task_open(ops: Ops) -> None:
+def test_a_pull_request_waiting_for_the_merge_keeps_the_task_open(ops: Ops) -> None:
     task, session = ops.session()
     _link(ops, session)
     operation, _answer = ops.decide(session, COMPLETE)
     ops.finish(operation)
     _end_turn(ops, session)
     assert _task(ops, task)[0] == "idle"
-    # the start page's "Pull request open": the hub keeps no row of this pull request, so it claims no merge
-    assert _attention(ops, task)[:2] == ("done", "pull_unread")
+    # the start page's "Waiting for the merge", not "No agent"
+    assert _attention(ops, task)[:2] == ("needs_decision", "merge")
     summary = ops.scene.writer.browser.get(f"/v1/orgs/{ops.scene.org}/attention/summary").json()
-    counted = [summary[f"open_{name}"] for name in ("merge", "waiting", "pull", "result", "no_agent")]
-    assert counted == [0, 0, 1, 0, 1]
-    listed = ops.scene.writer.browser.get(f"/v1/orgs/{ops.scene.org}/attention?situation=pull").json()
+    assert (summary["open_merge"], summary["open_result"], summary["open_no_agent"]) == (1, 0, 0)
+    listed = ops.scene.writer.browser.get(f"/v1/orgs/{ops.scene.org}/attention?situation=merge").json()
     assert [entry["task"]["task_id"] for entry in listed["items"]] == [task]
     # merged: the system books it, with its own reason
     assert _outcome(ops, session) == {"task_id": task, "state": "completed"}
@@ -221,13 +220,13 @@ def test_an_open_person_request_keeps_the_task_open_until_that_task_is_closed(op
     assert _task(ops, other) == ("closed", "completed", "agent")
 
 
-def test_a_late_pull_request_link_shows_the_open_pull_request(ops: Ops) -> None:
+def test_a_late_pull_request_link_shows_the_task_waiting_for_the_merge(ops: Ops) -> None:
     task, session = ops.session()
     _end_turn(ops, session)
     assert _attention(ops, task)[:2] == ("done", "idle")
     # the runner posts the link in the background, after the end of the turn: the record follows at once
     _link(ops, session)
-    assert _attention(ops, task)[:2] == ("done", "pull_unread")
+    assert _attention(ops, task)[:2] == ("needs_decision", "merge")
 
 
 def _turn(ops: Ops, session: str) -> None:
@@ -264,7 +263,7 @@ def test_a_report_of_an_earlier_turn_does_not_book_the_next_one(ops: Ops) -> Non
 
 def test_a_pull_request_whose_link_comes_late_keeps_the_task_open(ops: Ops) -> None:
     """Review of #404 (B2): the runner registers the link after the end of the turn; until it arrives the task does
-    not close, and then it stays open with its pull request."""
+    not close, and then it waits for the merge."""
     task, session = ops.session()
     created, _answer = ops.decide(session, "github.create_pull_request")
     ops.finish(created)
@@ -274,7 +273,7 @@ def test_a_pull_request_whose_link_comes_late_keeps_the_task_open(ops: Ops) -> N
     assert _task(ops, task)[0] == "idle"
     ops.hub.clock.advance(1)
     _link(ops, session)
-    assert _attention(ops, task)[:2] == ("done", "pull_unread")
+    assert _attention(ops, task)[:2] == ("needs_decision", "merge")
     assert _task(ops, task)[0] == "idle"
     assert _outcome(ops, session) == {"task_id": task, "state": "completed"}
 
