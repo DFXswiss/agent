@@ -283,6 +283,11 @@ Notes:
    It is kept (`hubfacts.AppRead._file`): at a commit's SHA for good, once GitHub gave that commit after the `404`; at a branch as long as the listing of its directory, a conditional request, does not name it.
    A listing of `LISTING_MAX` 1000 entries may be cut, so the file is asked for as before.
    Measured in `tests/platform/hub/automerge/test_hubfacts_requests.py`.
+   Amended on 2026-12-27 (#3107): `hubfacts.SETTLED` also keeps git trees and files and directories at a commit's SHA, and keeps of a commit or a comparison only what the rules read.
+   After a push to the base the comparison of a pull (H-16, H-33, H-41, H-46) comes from the kept one and the comparison of the two bases, one counted read for all pulls of the base (`hubfacts._rebased`).
+   The repository and the rules of a branch (H-15, H-52, H-53 and the reads of H-56) are shared by all builds for `standing.STANDS_S` 300 s, or until a delivery of `standing.EVENTS`.
+   A file or directory of a branch (H-18, H-19, H-36, H-45, H-50) is shared by all builds while the tip of the branch is proven and the same (`agent_hub.automerge.standing`).
+   Measured in `tests/platform/hub/automerge/test_hubfacts_standing.py`.
    A pull request outside the core repositories is never due here: it has no row of `hub.core_pull`, and its facts come from H-97 alone (#2531).
 8. `release_gate` calls `check_lists` for the head a second time in the same build; the second call is a conditional request of the same address.
 9. `gate_passes` returns true before any request unless `gated` is passed, and `hubfacts._gate_holds` never passes it.
@@ -352,6 +357,7 @@ Notes:
 | `REBUILD_UNMERGEABLE_S`, `URGENT_PER_PASS`, `CONCURRENT` | `automerge/hubfacts.py` | 480 s, 24, 4 | Facts builds H-14 to H-56 (#2576) |
 | `FILE_PAGES`, `CHECK_PAGES`, `WORKFLOW_PAGES`, `PAGE` | `automerge/hubfacts.py` | 30, 10, 10, 100 | Page bounds of H-16, H-22, H-24 |
 | `COMPARE_FILES` | `automerge/hubfacts.py` | 300 | Most files of a pull taken from the comparison, H-16, H-33, H-46 (note 7) |
+| `STANDS_S`, `SETTLES_S`, `RECONCILED_S` | `automerge/standing.py` | 300 s, 10 s, 120 s | How long shared answers of a repository stand, and what proves a branch's tip (note 7) |
 | `LISTING_MAX` | `automerge/hubfacts.py` | 1000 | Entries from which a directory's listing no longer proves a file missing (note 7) |
 | `RECONCILED_S` | `automerge/heldchecks.py` | 120 s | Oldest reconciliation beside which the mirror's checks of a draft are taken (note 7) |
 | `COMMENT_PAGES`, `FILE_PAGES` | `automerge/rules/guard.py` | 20, 30 | H-32 to H-34 |

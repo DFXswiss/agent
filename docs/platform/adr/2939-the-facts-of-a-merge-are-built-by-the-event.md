@@ -50,8 +50,27 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
   The installation's quota is also the one the sessions' operations spend, and the job had no bound above 1,000 points.
   On 2026-12-26 from 23:00 to 23:17 UTC it sent 4,681 counted requests of the 7,850 of the hour, and since its release at 19:28 UTC the quota was spent before the end of every hour.
   Below the reserve the reader builds these pull requests in its pass, as before this decision.
+- Amended on 2026-12-27 (#3107): a build no longer asks what another build already knows ("Requests of a build" below).
 - No endpoint of the API waits for any of this; it all runs in jobs.
 - A restart loses the names and the remembered reads: the first build of each repository after it is as slow as before.
+
+## Requests of a build
+
+Added on 2026-12-27 with #3107, on the owner's order that the facts of a merge come from the webhook mirror and not from GitHub.
+
+On 2026-12-26 from 23:00 to 23:24 UTC the job sent 1,352 requests of `GET /repos/{r}/pulls/{n}` alone, 840 of them counted.
+In the same 24 minutes it sent 1,016 counted comparisons and 1,214 counted reads of check runs, and 4,208 free reads of files.
+
+1. What the SHAs of a read fix is asked once per process (`hubfacts.SETTLED`): a commit, a comparison of two commits, a git tree, a file or directory at a commit.
+   Only what the rules read of a commit or a comparison is kept, never code ([E-67](../KONZEPT.md#e-67)).
+   Before, the texts and signatures of up to 250 commits stayed in each comparison, so 16 MiB held only a few dozen of them.
+2. A push to a base costs one comparison for all of its open pull requests.
+   The comparison of the old base with the new one proves that the merge base and the files of a head stay the same, when the new base descends from the old one and none of its new commits is a commit of the head.
+   Where it does not prove that, the pair of the pull request is asked as before.
+3. The repository and the rules of a branch are asked at most once in 300 seconds, and again after a delivery of `repository`, `repository_ruleset` or `branch_protection_rule`.
+4. A file or directory of a branch is asked once per tip of the branch.
+   A tip is proven when the newest delivered push and the reader's own read name the same commit, the reader's last reconciliation is at most 120 seconds old and the hub merges nothing into the branch right now.
+   Without a proven tip, and for the migrations of a base, GitHub is asked as before.
 
 ## Alternatives
 

@@ -301,45 +301,32 @@ class Before(hubfacts.AppRead):
         return None
 
 
-PULLS = 5
-MEASURED = {"before": (22, 18), "after": (9, 7)}
-"""The requests of a build after a push to the base and the counted ones of them, the mean of `PULLS` pull requests
-with the same base, before and with this module."""
+MEASURED = {"before": {"again": (20, 0), "pushed": (24, 5)}, "after": {"again": (15, 0), "pushed": (20, 5)}}
+"""All requests of a build and the counted ones of them, before and with this module: of a build again with nothing
+changed, and of the first build after a push to the base. Of the 5 counted ones after a push, 4 now belong to the base
+and are asked once for all of its pull requests; before, the comparison was each pull request's own."""
 
 
-def test_the_requests_of_the_builds_after_a_push_to_the_base(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
-    clock, found, kept = stored.desk.hub.clock, {}, {}
-    for way in ("before", "after"):
-        if way == "before":
-            monkeypatch.setattr(hubfacts, "AppRead", Before)
-        else:
-            monkeypatch.undo()
+def test_the_requests_of_a_build_again_and_after_a_push_to_the_base(stored: Desk) -> None:
+    clock = stored.desk.hub.clock
+    found: dict[str, dict[str, tuple[int, int]]] = {}
+    kept: dict[str, dict[str, Any]] = {}
+    for way, read in (("before", Before), ("after", hubfacts.AppRead)):
         hubfacts.reset()
-        github = moved_world({**BEFORE_PUSH, **commits(NEW)})
-        pushed = {**parity.base("develop"), "sha": NEXT}
-        spent, asked = 0, 0
-        read = hubfacts.AppRead
-        for step in ("first", "seen", "pushed"):
-            clock.advance(standing.STANDS_S - 1 if step == "pushed" else standing.STANDS_S + 1)
-            github.world.answers[PULL] = parity.pull(number=NUMBER, additions=3, deletions=1) | (
-                {"base": pushed} if step == "pushed" else {}
-            )
-            branch(stored, NEXT if step == "pushed" else BASE, NEXT if step == "pushed" else BASE)
-            token = hubfacts.TIPS.set(proven(stored) | {"main": BASE})
+        github, counts = moved_world({**BEFORE_PUSH, **commits(NEW)}), dict[str, tuple[int, int]]()
+        for step, tip in (("first", BASE), ("settled", BASE), ("again", BASE), ("pushed", NEXT)):
+            clock.advance(60)
+            base = {**parity.base("develop"), "sha": tip}
+            github.world.answers[PULL] = parity.pull(number=NUMBER, additions=3, deletions=1, base=base)
+            branch(stored, tip, tip)
+            token, before = hubfacts.TIPS.set(proven(stored) | {"main": BASE}), github.asked
             github.spent()
-            before = github.asked
-            built = asyncio.run(
-                hubfacts.build(
-                    read(github, clock, settled=hubfacts.SETTLED, stands=standing.STANDING),  # type: ignore[arg-type]
-                    STORED,
-                    NUMBER,
-                    protected=(),
-                    now=parity.NOW,
-                )
-            )
+            app = read(github, clock, settled=hubfacts.SETTLED, stands=standing.STANDING)  # type: ignore[arg-type]
+            built = asyncio.run(hubfacts.build(app, STORED, NUMBER, protected=(), now=parity.NOW))
             hubfacts.TIPS.reset(token)
-            spent, asked = len(github.spent()), github.asked - before
-        found[way], kept[way] = (asked, spent), built.facts
+            counts[step] = (github.asked - before, len(github.spent()))
+        found[way] = {step: counts[step] for step in ("again", "pushed")}
+        kept[way] = built.facts
     assert kept["before"] == kept["after"]
     assert found == MEASURED
 
