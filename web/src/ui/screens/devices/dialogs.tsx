@@ -1,12 +1,13 @@
 // The device dialogs (06-web.md section 7.3): assign a platform device (a workgroup or the whole organization, then the
-// candidates the verified platform log certifies – for the organization those of the default workgroup –, read page after
-// page while the dialog is open, in a searchable picker that renders a bounded number of them; others are shown as not
-// certified and cannot be chosen), assign an org device to a further workgroup (every writable workgroup, ADR-058: key holders
+// candidates the verified platform log certifies – for the organization those of the default workgroup –, page by page
+// with "Load more", in a searchable picker that renders a bounded number of them; others are shown as not certified
+// and cannot be chosen), assign an org device to a further workgroup (every writable workgroup, ADR-058: key holders
 // deliver what the admin does not hold) or the whole organization, assign a listed device to the whole organization
 // (ADR-075 section 5, with the plain statement of what the device receives), and rename. Each runs through the
 // confirmation dialog with the batch progress of the member screen.
 import '../../../core/i18n/lazy/devices';
-import { useCallback, useEffect, useId, useState } from 'react';
+import '../../../core/i18n/lazy/lists';
+import { useCallback, useId, useState } from 'react';
 import type { OrgState } from '../../../core/log/state';
 import { keyRing } from '../../../core/org/batch';
 import {
@@ -94,7 +95,6 @@ interface CandidateChoice {
 
 const choiceKey = (choice: CandidateChoice) => choice.row.device_id;
 const choiceText = (choice: CandidateChoice) => choice.row.device_id;
-const choiceChosen = (choice: CandidateChoice) => (choice.chosen ? choice.row.device_id : null);
 
 function CandidateRowView({ item }: RowProps<CandidateChoice>) {
   const { t } = useI18n();
@@ -131,8 +131,8 @@ function CandidateRowView({ item }: RowProps<CandidateChoice>) {
 }
 
 /**
- * The candidates read so far as a radio group in a searchable picker: however many there are, a bounded number of rows
- * is rendered; the search matches the device ID.
+ * The loaded candidates (pages of 100, "Load more" below them) as a radio group in a searchable picker: however many
+ * pages are loaded, a bounded number of rows is rendered; the search matches the device ID.
  */
 function Candidates(props: {
   readonly rows: readonly CandidateRow[];
@@ -155,7 +155,6 @@ function Candidates(props: {
         Row={CandidateRowView}
         testId="devices.assign.candidates"
         label={t('devices.assign.candidates.search')}
-        chosen={choiceChosen}
       />
     </fieldset>
   );
@@ -186,12 +185,6 @@ export function AssignPlatformDialog(props: {
   );
   const list = usePagedList(read, candidateKey, source);
   const rows = list.rows;
-  // the search reaches only what is read, so the next pages follow by themselves while the dialog is open
-  const { loading, loadMore } = list.paging;
-  const next = list.more && !loading && list.code === null;
-  useEffect(() => {
-    if (next) loadMore();
-  }, [next, loadMore]);
   const code = list.code;
   const candidate = rows?.find((row) => row.device_id === chosen && row.verified);
   return (
@@ -237,19 +230,15 @@ export function AssignPlatformDialog(props: {
           </p>
         )}
         {list.more && (
-          <p role="status" className="text-gray-700" data-testid="devices.assign.reading">
-            {t(code === null ? 'devices.assign.reading' : 'devices.assign.unread')}
-          </p>
-        )}
-        {list.more && code !== null && (
           <button
             type="button"
             className={`${BUTTON} self-start`}
             disabled={list.paging.loading}
+            aria-busy={list.paging.loading}
             onClick={list.paging.loadMore}
-            data-testid="devices.assign.retry"
+            data-testid="devices.assign.load-more"
           >
-            {t('devices.assign.retry')}
+            {t(list.paging.loading ? 'lists.loading' : 'lists.load-more')}
           </button>
         )}
       </div>

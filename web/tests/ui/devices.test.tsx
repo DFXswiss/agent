@@ -622,45 +622,12 @@ describe('hub paging', () => {
     fireEvent.click(screen.getByTestId('devices.assign.open'));
     fireEvent.change(screen.getByTestId('devices.assign.scope'), { target: { value: one } });
     await waitFor(() => expect(screen.getAllByTestId('devices.assign.candidate')).toHaveLength(1));
-    // the next page follows by itself, and the dialog says so meanwhile
-    expect(screen.getByTestId('devices.assign.reading')).toHaveTextContent('Reading further platform devices…');
-    expect(screen.queryByTestId('devices.assign.retry')).toBeNull();
+    fireEvent.click(screen.getByTestId('devices.assign.load-more'));
+    await waitFor(() => expect(screen.getByTestId('devices.assign.load-more')).toHaveTextContent('Loading…'));
     release();
     await waitFor(() => expect(screen.getAllByTestId('devices.assign.candidate')).toHaveLength(2));
     expect(screen.getByTestId('devices.assign.truncated')).toHaveTextContent('only part');
-    expect(screen.queryByTestId('devices.assign.reading')).toBeNull();
-  });
-
-  it('stops at a page of candidates that cannot be read, says what the search misses and reads on by "Try again"', async () => {
-    const { w, one, pdev } = await deviceWorld({ private: true });
-    const candidate = (device: string) => ({
-      device_id: device,
-      platform_seq: 2,
-      pub: pdev.identity.public(),
-      online: true,
-      capacity: null,
-      capacity_low: false,
-    });
-    let broken = true;
-    w.client.on(`GET /v1/workgroups/${w.world.defaultWg}/device-candidates`, () => ({ candidates: [] }));
-    w.client.on(`GET /v1/workgroups/${one}/device-candidates`, (_body, target) => {
-      if (String(target).includes('before=k2')) return { candidates: [candidate('third')], next_before: null };
-      if (!String(target).includes('before=')) return { candidates: [candidate('first')], next_before: 'k1' };
-      if (broken) throw new HubError('unavailable', 503);
-      return { candidates: [candidate('second')], next_before: 'k2' };
-    });
-    mount(w, at, `/o/${w.org}/devices`);
-    fireEvent.click(screen.getByTestId('devices.assign.open'));
-    fireEvent.change(screen.getByTestId('devices.assign.scope'), { target: { value: one } });
-    expect(await screen.findByTestId('devices.assign.load-error')).toHaveAttribute('data-code', 'unavailable');
-    expect(screen.getAllByTestId('devices.assign.candidate')).toHaveLength(1);
-    expect(screen.getByTestId('devices.assign.reading')).toHaveTextContent('Not every platform device could be read');
-    broken = false;
-    // both remaining pages, one after the other
-    fireEvent.click(screen.getByTestId('devices.assign.retry'));
-    await waitFor(() => expect(screen.getAllByTestId('devices.assign.candidate')).toHaveLength(3));
-    expect(screen.queryByTestId('devices.assign.load-error')).toBeNull();
-    expect(screen.queryByTestId('devices.assign.reading')).toBeNull();
+    expect(screen.queryByTestId('devices.assign.load-more')).toBeNull();
   });
 
   it('renders a bounded number of candidates however many are loaded, searchable by device ID', async () => {
@@ -841,7 +808,7 @@ describe('admin controls', () => {
     expect(screen.getByTestId('devices.add.submit')).toBeDisabled();
     fireEvent.click(screen.getByTestId('devices.add.cancel'));
     fireEvent.click(screen.getByTestId('devices.assign.open'));
-    const choices = within(screen.getByTestId('devices.assign.wg')).getAllByRole('option');
+    const choices = within(screen.getByTestId('devices.assign.scope')).getAllByRole('option');
     expect(choices.map((option) => (option as HTMLOptionElement).value)).toEqual([w.world.defaultWg, one]);
     expect(screen.getByTestId('devices.assign')).toHaveTextContent('The device can then run tasks of this workgroup.');
     fireEvent.click(screen.getByTestId('devices.assign.cancel'));
