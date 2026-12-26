@@ -50,7 +50,7 @@ from agent_hub.events import store as events
 from agent_hub.failover import sweep as failover_sweep
 from agent_hub.scheduler import load
 from agent_hub.sessions import rows
-from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.conftest import HubDatabase, admin_params
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.placement.test_placement import grant_operator
@@ -96,6 +96,10 @@ DEVICES = 300
 TASKS = 100_000
 SESSIONS = 500_000
 RESTING = 20_000
+STEP = 50_000
+"""The sessions `_estate` writes per step. Written at once, the estate left 1.0 GB of write-ahead log beside 0.7 GB of
+data since every session has its row of `hub.session_figure` (#2866), more than the 1.5 GB a test VM leaves free on the
+disk of its database: the server stopped with "No space left on device" (#3004)."""
 SEEDED = (
     "hub.principal",
     "hub.device",
@@ -327,13 +331,30 @@ def _estate(desk: Desk, owner: psycopg.Connection[Any]) -> tuple[str, str]:
     with connection.transaction():
         connection.execute(_DEVICES, {**values, "count": DEVICES})
         connection.execute(_PRESENCE, values)
-        tasks = _copied(connection, _TASKS, "task", _TASK_VALUES)
-        sessions = _copied(connection, _SESSIONS, "session", _SESSION_VALUES)
-        connection.execute(tasks, {**values, "count": TASKS})
-        connection.execute(sessions, {**values, "count": SESSIONS, "state": "stopped"})
-        connection.execute(sessions, {**values, "count": RESTING, "state": "idle"})
-        connection.execute("ANALYZE hub.device, hub.session, hub.task, hub.wg_device, hub.org_member")
+        connection.execute(_copied(connection, _TASKS, "task", _TASK_VALUES), {**values, "count": TASKS})
+    _checkpoint()
+    sessions = _copied(connection, _SESSIONS, "session", _SESSION_VALUES)
+    _in_steps(connection, sessions, {**values, "state": "stopped"}, SESSIONS)
+    _in_steps(connection, sessions, {**values, "state": "idle"}, RESTING)
+    connection.execute("ANALYZE hub.device, hub.session, hub.task, hub.wg_device, hub.org_member")
     return task, session
+
+
+def _in_steps(connection: psycopg.Connection[Any], statement: str, values: dict[str, Any], count: int) -> None:
+    """The `count` rows of `statement` (its `generate_series` from 1 to `count`), the same rows in steps of `STEP`, each
+    committed and followed by a checkpoint."""
+    whole = "generate_series(1, %(count)s)"
+    assert statement.count(whole) == 1
+    step = statement.replace(whole, "generate_series(%(first)s::integer, %(last)s::integer)")
+    for first in range(1, count + 1, STEP):
+        connection.execute(step, {**values, "first": first, "last": min(first + STEP - 1, count)})
+        _checkpoint()
+
+
+def _checkpoint() -> None:
+    """Let the test server reuse its write-ahead log (`CHECKPOINT` needs its superuser); no setting changes."""
+    with psycopg.connect(**admin_params(), autocommit=True) as admin:
+        admin.execute("CHECKPOINT")
 
 
 def _rollout_figures(desk: Desk, now: Any, online: int, figures: dict[str, list[float]]) -> None:
