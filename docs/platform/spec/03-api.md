@@ -5790,6 +5790,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device, `device` (platform devices only, else `403 forbidden`)
   - Request → Response: body `{request, state, reason, exit, runner}` (`state` `started`, `done` or `failed`; `reason` exactly with `failed`, `exit` the exit code of the update, `runner` the release the runner runs after a done one) → `{}`.
     It moves the calling device's own update forward and writes `pr.release_approval` (`update_started`, `update_done`, `update_failed`, actor the device); a repeated report, or one after the end, changes nothing.
+    A report after a time limit - no start within 15 minutes, no end within 70 minutes after the start - ends the update as `failed` with `not_started` or `not_ended`, whatever it says; that row names the hub as actor.
     No update of that request for this device is `404 not_found`.
 - Endpoint: `GET /v1/device/launcher/orders` **(ML-03)**
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while the feature `vm_launcher` is on, else no route (`404`)

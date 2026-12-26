@@ -285,7 +285,7 @@ repository/ci rules,2026-12-26T17:39:27Z,313.073,4,pass,
 
 repository/contracts,2026-12-26T15:59:27Z,109.838,2,pass,
 
-repository/images and migrations,2026-12-26T15:47:18Z,91.850,2,pass,
+repository/images and migrations,2026-12-26T18:31:19Z,88.320,2,pass,
 
 runner/assignments and catch-up,2026-12-25T12:08:37Z,67.764,4,pass,
 
@@ -321,7 +321,7 @@ runner/github: watch,2026-12-25T04:32:20Z,69.892,4,pass,
 
 runner/guest link and inbox,2026-12-26T13:33:44Z,160.064,4,pass,
 
-runner/install and metrics,2026-12-26T13:34:30Z,35.127,4,pass,
+runner/install and metrics,2026-12-26T17:35:14Z,67.915,2,pass,
 
 runner/login,2026-12-25T02:58:33Z,215.116,2,pass,
 
@@ -365,7 +365,7 @@ runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
 runner/vm: pool and placement,2026-12-24T13:45:26Z,97.112,4,pass,
 
-runner/workvm,2026-12-26T18:10:25Z,331.393,2,pass,
+runner/workvm,2026-12-26T18:32:18Z,274.263,2,pass,
 
 runner/workvm: browser,2026-12-26T14:48:24Z,31.062,4,pass,
 
