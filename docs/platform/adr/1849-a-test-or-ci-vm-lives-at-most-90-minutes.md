@@ -46,6 +46,7 @@ The gap was the bound: `test.run` accepted `timeout_seconds` up to 86400 and its
 ## Limits
 
 - After a restart of the runner, runs still `running` end `error` (`restart`) and their VMs go as before; while the volume of the slot homes is away that reconciliation is held (HOT-25), and such a VM stays until the volume is back.
+  Changed by [ADR-3021](3021-a-restart-never-throws-away-a-test-run.md): a run whose VM and job still run goes on, and the VM's life keeps counting over the restart.
 - The bound needs the runner process: a device that is off stops its VMs with it.
 - The one-core rule of the ordinary work VMs and the routing of tests to test VMs are ADR-1836 and ADR-1594 with their own switches (`work_vm_one_core`, `tests_in_run_vm`); this decision neither needs nor changes them.
 

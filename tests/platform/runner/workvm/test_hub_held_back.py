@@ -9,6 +9,7 @@ judges nothing (rule E-76); an answer without the field behaves as before.
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -146,6 +147,35 @@ def test_the_start_logs_the_hubs_reason_as_held_back(world: World) -> None:
     actions = _central(world, [{"state": "waiting", "held_back": HELD}, "waiting"])
     assert actions == ["poll", "poll", "poll", "close"]
     assert phases(world)[-1].endswith(" held_back=disk")
+
+
+def test_a_wait_during_a_rollout_does_not_count_against_the_queue_time(world: World) -> None:
+    """PR 3021: red before - a start that waited while a rollout held its device closed ended `timeout` ("Central VM
+    admission timed out.") after `decisions.queue.workvm_s`, however long the hub kept its ticket."""
+
+    answers: list[Any] = [{"state": "waiting", "rollout": True}] * 4 + ["grant"]
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        async def send(data: Any) -> Any:
+            if data["action"] == "close":
+                return "closed"
+            world.now += timedelta(seconds=vms.deps.settings.queue_seconds * 0.6)
+            return answers.pop(0)
+
+        vms.deps.start_request = send
+        return await vms.request(session(), {"cpus": 4})
+
+    assert world.run(body)["created"]
+    assert answers == []
+
+
+def test_the_link_hands_on_that_a_rollout_holds_the_device_closed() -> None:
+    answered = asyncio.run(link({"state": "waiting", "held_back": HELD, "rollout": True}).start_request({}))
+    assert answered == {"state": "waiting", "held_back": HELD, "rollout": True}
+    assert asyncio.run(link({"state": "waiting", "rollout": True}).start_request({})) == {
+        "state": "waiting",
+        "rollout": True,
+    }
 
 
 def test_a_start_without_the_hubs_reason_logs_as_before(world: World) -> None:

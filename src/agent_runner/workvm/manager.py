@@ -2178,7 +2178,9 @@ class WorkVms:
     async def _central_start(
         self, waiter: Waiter, attempt: Callable[[], Awaitable[WorkVm | None]], memory_mib: int
     ) -> WorkVm:
-        """Collect the hub grant. A physical refusal gives it back without joining a local queue."""
+        """Collect the hub grant. A physical refusal gives it back without joining a local queue. The queue deadline
+        counts from the last answer that says a rollout holds the device closed (`rollout`, PR 3021): the hub decides
+        how long such a wait may last."""
         send = self.deps.start_request
         assert send is not None
         request = {
@@ -2190,11 +2192,15 @@ class WorkVms:
         self.hub_calls[waiter.ticket] = waiter
         _mark_queued(waiter.ticket)
         action = "poll"
-        deadline = self.deps.now() + timedelta(seconds=self.deps.settings.queue_seconds)
+        limit = timedelta(seconds=self.deps.settings.queue_seconds)
+        deadline = self.deps.now() + limit
         try:
             while self.deps.now() < deadline:
                 self._withdrawn_meanwhile(waiter)
-                state = _hub_held(waiter, await send({**request, "action": action}))
+                answer = await send({**request, "action": action})
+                state = _hub_held(waiter, answer)
+                if isinstance(answer, Mapping) and answer.get("rollout") is True:
+                    deadline = self.deps.now() + limit
                 self._withdrawn_meanwhile(waiter)
                 if state == NO_ANSWER:
                     # the hub did not answer this poll: the same ticket asks again, keeping its action and place

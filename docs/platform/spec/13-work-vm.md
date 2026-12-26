@@ -133,6 +133,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   Polls keep waiting tickets alive for thirty seconds, and every answer renews the lease.
   The disk decides like the RAM (WORK-DISK): a start whose disk does not fit the caller's device now gets no grant there, holds neither its grant nor its turn, and is weighed for a move to a device where it fits now.
   A start that no device the session may use can ever hold ends at once with `impossible` and a message that names the disk; a wait for the disk or for a move ends after 300 s with `impossible` and the reason `wait` (`starts.BACKSTOP`).
+  The time a release request holds the caller's device closed does not count for that bound nor for the runner's own queue deadline (`starts._rollout`, at most 60 minutes of the pause, [ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)).
   While neither ML-19 (`placed_test_runs`) nor ML-18 (`work_vm_anywhere`, for a device that announced `work.placed`) is on, a test VM is bound to the device of its session: the message of a disk wait names that device and says when another device had room (`starts.waited`).
   A waiting start of the kind `work` ends once the task of its session is closed.
   Until then it is kept while its session is working, idle, being prompted or resuming (`starts.LIVE`).
@@ -1565,11 +1566,14 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   "nowhere"}`, §12.3), the VM deleted (`run_ended`, or the cancel reason), then the row and the final event written.
   The complete output is kept nowhere: it goes with the run's VM and its scratch directory.
 - `runner.test_run` (migration 0022) keeps every run (`running` until it ended, then its result).
-  After a restart every run still `running` ends `error` (`restart`) with its final event, and the pipeline fails the operation found `executing` (`timeout`): a run is never executed twice.
+  An operation has one row per attempt since runner migration `20261226193000_test_run_taken_up`.
+  After a restart the pipeline takes the operation up again ([ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)): a run whose VM and job still run goes on, with its time limit and its VM's life counted over the restart.
+  A run whose VM or job is gone ends `error` (`restart`) with its final event and its output so far, and the next attempt of the operation runs the command again on the same exported workspace; its output begins with a note about the lost run.
+  What this needs lies sealed with the task's key in `<runner home>/run-files` as `<task>.<operation>.<kind>` (`workvm/runkeep.py`) until the operation ended.
   A run of this daemon (`active`) is never taken for such a leftover.
   While the volume of the slot homes is away (§6.1, HOT-25) `TestRuns.reconcile` judges nothing (`runner.testrun reconcile_held cause=volume_not_in_place`): the runs stay `running` and the daemon task asks again every round.
   The tail stays (ADR-087 §5): the daemon task `workvm` first takes the live VMs, then reconciles the runs, and only after that reconciliation ran the work VM reconciliation deletes the VMs it took (a VM obtained meanwhile stays).
-  For a run whose VM is still `running`, the newest job of the VM with the run's command is killed (`KILL`), its tail and log reference are taken as in a run's `finally`, the result carries `log`, `tail` and `summary` and the final event `log` and `summary`, and only then the VM is deleted (`restart`).
+  For a run that is not taken up again (its operation ended meanwhile) and whose VM is still `running`, the newest job of the VM with the run's command is killed (`KILL`), its tail and log reference are taken as in a run's `finally`, the result carries `log`, `tail` and `summary` and the final event `log` and `summary`, and only then the VM is deleted (`restart`).
   A VM that is gone or not running and a job that is not found leave the run without tail and log, as before.
   Log line `runner.testrun ended run_id= state=error reason=restart`.
 - A run of a session on a device that failed (ADR-087 §3.3) is ended by the hub: the operation `test.run` ends
@@ -1643,7 +1647,7 @@ it runs on the device whose controller holds its head archive.
   line `runner.alert run_vm_cleanup_pending` is written and the sweep of `deleting` rows repeats it.
 - The result of a `test.run` names `lifetime` (`limit_seconds`, `deadline_at`, `reached`, `cleanup`) while the bound
   applies; the operation's answer is the only way a session reads it (no route of its own).
-- After a restart the runs still `running` end `error` (`restart`) and their VMs go as before (§12.2); while the
+- After a restart a run that goes on keeps its deadline, and the VMs of the other runs go as before (§12.2); while the
   volume of the slot homes is away that reconciliation is held (HOT-25) and the VM stays until it is back.
 
 ### 12.2c Result files of a run (ADR-2488)

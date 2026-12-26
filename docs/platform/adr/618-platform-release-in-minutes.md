@@ -68,6 +68,7 @@ release commit):
    none is `executing` (`DRAIN_WAIT_S`, 300 s by default, within the marker's 20 minutes; a `busy` drain still
    switches, and what still executes ends with `timeout` as before; a refused drain is red and switches nothing) -, stop the daemon and its PostgreSQL, clone its store (APFS), switch `current`, start it, wait for a new
    hub connection, end the drain.
+   Changed by [ADR-3021](3021-a-restart-never-throws-away-a-test-run.md): the drain neither waits for nor counts test runs and the start and instructions of subagents; the new daemon takes them up again.
    Red before the clone is done: the old release runs on (started again), its drain
    ended.
    Red after it (link, start, connection): the way back - stopped cluster, the old `current` on the store the
@@ -177,7 +178,7 @@ differs.
 - A release without migration spends no time on a backup; a release with one spends the time of a physical copy
   (measured in the pull request of this ADR) instead of a dump with recompression and exports.
 - Operations no longer end with `timeout` at a release; only an operation that executes longer than the drain's wait
-  (a long test run) still does, and the drain names it.
+  still does, and the drain names it; a test run does not ([ADR-3021](3021-a-restart-never-throws-away-a-test-run.md)).
   Operations accepted before the stop wait until the new runner
   is healthy; after a way back the old runner executes them, and what the new one recorded stays in the store.
 - A device switch costs the daemon's stop and start plus its first hub connection; image builds no longer hold the

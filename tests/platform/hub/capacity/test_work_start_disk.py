@@ -378,6 +378,62 @@ def test_a_start_that_waits_for_disk_ends_at_the_backstop(scene: Moves) -> None:
     assert scene.desk.rows("SELECT count(*) FROM hub.work_start WHERE target IS NOT NULL") == [(0,)]
 
 
+def rollout(scene: Moves, *devices: Actor, closed: bool = True) -> None:
+    """A release request closes the devices for new sessions, or opens them again (`agent_hub.release.rollout`)."""
+    scene.desk.execute(
+        "UPDATE hub.device SET placement_paused_at = %s, placement_paused_release = %s, placement_pause_reason = %s"
+        " WHERE id = ANY(%s::uuid[])",
+        *((scene.now(), "a" * 64, "Production release") if closed else (None, None, None)),
+        [device.id for device in devices],
+    )
+
+
+def test_a_start_that_waits_during_a_rollout_is_not_ended_and_counts_from_its_end(scene: Moves) -> None:
+    """PR 3021: during a rollout every test run that waited five minutes for the disk ended `workvm_unavailable`,
+    although no device could take a session that would have made room. Red before: the poll past the backstop answered
+    `impossible`."""
+    _, session = scene.task(state="working")
+    scene.desk.online(scene.short, DFX26001)
+    rollout(scene, scene.short, scene.room)
+    client = scene.fleet.client(scene.short)
+
+    def poll() -> dict[str, Any]:
+        scene.desk.online(scene.short, DFX26001)
+        answer: dict[str, Any] = client.post(PATH, json=sized(session, 1, 8)).json()
+        return answer
+
+    for _ in range(3):
+        answer = poll()
+        assert (waits(answer), answer["rollout"]) == (("waiting", "disk"), True)
+        scene.desk.hub.clock.advance(BACKSTOP_S + 1)
+    scene.desk.offline(scene.room)
+    rollout(scene, scene.short, scene.room, closed=False)
+    scene.desk.hub.clock.advance(-2)  # just below the backstop since the last judgement of the rollout
+    answer = poll()
+    assert waits(answer) == ("waiting", "disk")
+    assert "rollout" not in answer
+    scene.desk.hub.clock.advance(4)
+    answer = poll()
+    assert (answer["state"], answer["reason"]) == ("impossible", "wait")
+
+
+def test_a_pause_that_stays_never_keeps_a_start_waiting_for_ever(scene: Moves) -> None:
+    """A rollout that ended early without opening the device, and the pause of a person, keep nothing waiting."""
+    _, session = scene.task(state="working")
+    scene.desk.offline(scene.room)
+    scene.desk.online(scene.short, DFX26001)
+    rollout(scene, scene.short)
+    scene.desk.hub.clock.advance(int(starts.ROLLOUT_MAX.total_seconds()) + 1)
+    scene.desk.online(scene.short, DFX26001)
+    client = scene.fleet.client(scene.short)
+    answer = client.post(PATH, json=sized(session, 1, 8)).json()
+    assert waits(answer) == ("waiting", "disk")
+    assert "rollout" not in answer
+    scene.desk.hub.clock.advance(BACKSTOP_S)
+    scene.desk.online(scene.short, DFX26001)
+    assert client.post(PATH, json=sized(session, 1, 8)).json()["state"] == "impossible"
+
+
 def test_a_release_answered_busy_is_not_asked_again_at_once_and_the_backstop_ends_the_wait(scene: Moves) -> None:
     """Production: the release to a Studio with room was answered `busy` again and again for ten minutes. After a
     `busy` the start asks no new release for `BUSY_HOLD`, waits with the reason `disk`, and the backstop ends it."""

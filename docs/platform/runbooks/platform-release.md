@@ -520,6 +520,7 @@ the command's key and settings outside agent.dfx.swiss are an open deviation fro
 `agent-runner operations drain [--wait <seconds>]` (runner account, daemon settings; at most 900 s) stops the pipeline
 from starting executors and waits until none executes: `runner.operations.drain state=drained`, or `state=busy
 executing=<n> types=<…> oldest_s=<n>` (exit 1) when the wait ended first - a restart now ends those with `timeout`.
+Test runs and the start and instructions of subagents (`test.run`, `subagent.request`, `subagent.instruct`) are neither waited for nor counted: the restarted runner takes them up again ([ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)).
 The drain lasts across a restart: `agent-runner operations resume` ends it once the restarted runner is healthy (a
 release does that itself); a drain older than 20 minutes holds nothing.
 While it lasts, accepted operations wait (log
@@ -723,7 +724,7 @@ The daily backup and the organization exports
   - Meaning: the running runner never reached the hub
   - Action: `agent-runner status`, `doctor hub`
 - Line: `release.drain busy …`
-  - Meaning: operations still executed when the drain's wait ended
+  - Meaning: operations other than test runs and subagent starts still executed when the drain's wait ended
   - Action: none: they end with `timeout` as before; a longer `DRAIN_WAIT_S` (within the limit of §2) waits for them
 - Line: `release.drain resume_failed release=… expires_s=1200`
   - Meaning: the drain could not be ended after the switch
