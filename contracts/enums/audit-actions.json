@@ -1622,6 +1622,10 @@
       "group": "read"
     },
     {
+      "action": "read.task.sessions",
+      "group": "read"
+    },
+    {
       "action": "task.due",
       "group": "task"
     },

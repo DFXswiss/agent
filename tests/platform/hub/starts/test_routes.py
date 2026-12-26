@@ -12,12 +12,13 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 from typing import Any, cast
+from uuid import UUID
 
 import pytest
 
 from agent_hub.attention.derive import WORK_STATES
 from agent_hub.attention.read import DONE_WINDOW
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import b64u_encode, canonical, format_time
 from agent_hub.sessions import starts as read
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.mainagents.support import NOT_CONTRACT, hidden_workgroup
@@ -25,10 +26,12 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.starts.support import (
     FABLE,
     OPUS,
+    REFUSED_LIMITS,
     agent,
     captured,
     meta,
     pin,
+    refused_cursors,
     session,
     starts,
     task,
@@ -538,4 +541,154 @@ def test_the_read_sees_one_snapshot(situation: Situation, monkeypatch: pytest.Mo
 def test_the_limits_of_the_contract() -> None:
     assert read.TASKS_MAX == 200
     assert read.SESSIONS_MAX == 5000
+    assert read.COUNT_MAX == 1001
     assert timedelta(hours=24) == DONE_WINDOW  # the window of the situation view, reused
+
+
+def test_the_pages_of_the_tree_are_the_one_read(situation: Situation) -> None:
+    """Pages in the order of the whole list over pinned tasks, open ones and those closed within the window; `more`
+    counts the tasks after the page, `total` is the same on every page, and the sessions are those of its tasks."""
+    reader = situation.scene.reader
+    now = situation.hub.clock()
+    made = [task(situation, at=now - timedelta(minutes=n)) for n in range(5)]
+    made.append(task(situation, state="closed", at=now - timedelta(minutes=9), closed=now - timedelta(hours=1)))
+    long_ago = task(situation, state="closed", at=now - timedelta(days=9), closed=now - timedelta(days=9))
+    mains = {created: session(situation, created) for created in [*made, long_ago]}
+    for pinned in (made[3], long_ago):
+        situation.hub.clock.advance(1)
+        assert pin(reader, pinned).status_code == 200
+    whole = tree(situation, reader)
+    order = [long_ago, made[3], made[0], made[1], made[2], made[4], made[5]]
+    assert _ids(whole) == order
+    assert (whole["more"], whole["total"], whole["next_before"]) == (0, 7, None)
+    assert whole["creators"] is not None
+    seen: list[str] = []
+    before: dict[str, str] = {}
+    for left in (6, 5, 4, 3, 2, 1, 0):  # one task a page: a cursor after a pin, after the last pin and without one
+        page = tree(situation, reader, limit="1", **before)
+        assert (len(page["tasks"]), page["more"], page["total"]) == (1, left, 7)
+        assert _ids(page, "sessions") == [mains[_ids(page)[0]]]
+        assert page["totals"]["sessions"] == 1
+        assert page["creators"] is None  # the page does not hold the whole list
+        assert (page["next_before"] is None) == (left == 0)
+        seen += _ids(page)
+        before = {"before": page["next_before"]}
+    assert seen == order
+    first = tree(situation, reader, limit="3")
+    second = tree(situation, reader, limit="4", before=first["next_before"])
+    assert _ids(first) + _ids(second) == order
+    assert second["next_before"] is None
+
+
+def test_the_counts_end_at_their_bound(situation: Situation, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`total` and `more` end at `COUNT_MAX`, which means that many or more; below it they are exact, the list itself is
+    the same, and only a page that holds the whole list counts per creator."""
+    reader = situation.scene.reader
+    now = situation.hub.clock()
+    made = [task(situation, at=now - timedelta(minutes=n)) for n in range(5)]
+    for created in made:
+        session(situation, created)
+    monkeypatch.setattr(read, "COUNT_MAX", 3)
+    seen: list[str] = []
+    before: dict[str, str] = {}
+    for more in (3, 3, 2, 1, 0):  # 4, 3, 2, 1 and no task after the page
+        page = tree(situation, reader, limit="1", **before)
+        assert (page["more"], page["total"], page["creators"]) == (more, 3, None)
+        assert (page["next_before"] is None) == (more == 0)
+        seen += _ids(page)
+        before = {"before": page["next_before"]}
+    assert seen == made
+    whole = tree(situation, reader)
+    assert (_ids(whole), whole["more"], whole["total"]) == (made, 0, 3)
+    assert sum(entry["tasks"] for entry in whole["creators"]) == 5
+
+
+def test_the_pages_merge_the_workgroups_of_the_caller(situation: Situation) -> None:
+    """The open tasks of all workgroups in one order, however they are spread over them: one workgroup holds most of the
+    newest tasks, tasks of both share a time (the ID decides), and a page of every size walks the same list."""
+    writer, hidden = situation.scene.writer, hidden_workgroup(situation)
+    now = situation.hub.clock()
+    placed: list[tuple[int, str]] = []
+    for minutes, wg in ((0, None), (1, None), (2, None), (3, hidden), (3, None), (4, None), (5, hidden), (6, None)):
+        created = task(situation, wg=wg, at=now - timedelta(minutes=minutes))
+        session(situation, created, wg=wg)
+        placed.append((minutes, created))
+    placed.sort(key=lambda item: (-item[0], item[1]), reverse=True)
+    order = [created for _, created in placed]
+    assert _ids(tree(situation, writer)) == order
+    for size in range(1, len(order) + 1):
+        seen: list[str] = []
+        before: dict[str, str] = {}
+        while len(seen) < len(order):
+            page = tree(situation, writer, limit=str(size), **before)
+            seen += _ids(page)
+            assert (page["more"], page["total"]) == (len(order) - len(seen), len(order))
+            before = {"before": page["next_before"]}
+        assert seen == order
+
+
+def test_a_page_after_the_last_task_is_empty_and_keeps_the_total(
+    situation: Situation, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The figures of an empty page come from the list's own statement: it runs as many statements as a full one."""
+    original = read.starts
+    statements: list[int] = []
+
+    def counted(connection: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        wrapped = _Counted(connection)
+        body = original(cast(Any, wrapped), *args, **kwargs)
+        statements.append(wrapped.statements)
+        return body
+
+    monkeypatch.setattr(read, "starts", counted)
+    reader = situation.scene.reader
+    now = situation.hub.clock()
+    made = [task(situation, at=now - timedelta(minutes=n)) for n in range(2)]
+    for created in made:
+        session(situation, created)
+    first = tree(situation, reader, limit="1")
+    # the task after the page is closed long before the window meanwhile
+    situation.desk.execute(
+        "UPDATE hub.task SET state = 'closed', closed_at = %s WHERE id = %s", now - timedelta(days=3), made[1]
+    )
+    page = tree(situation, reader, before=first["next_before"])
+    assert (page["tasks"], page["sessions"], page["more"], page["total"]) == ([], [], 0, 1)
+    assert statements[1] == statements[0]
+    assert page["next_before"] is None
+    empty = tree(situation, situation.scene.admin)
+    assert empty["total"] == len(empty["tasks"])
+
+
+def test_the_pages_refuse_what_the_hub_did_not_write(situation: Situation) -> None:
+    reader, org = situation.scene.reader, situation.desk.org
+    now = situation.hub.clock()
+    created = task(situation, at=now)
+    session(situation, created)
+    good = read.encode_place((now, now, UUID(created)))
+    assert read.decode_place(good) == (now, now, UUID(created))
+    place = {"at": 1, "id": created, "pin": None}
+    wrong: list[dict[str, Any]] = [
+        {"at": 1, "id": created},
+        {**place, "at": True},
+        {**place, "at": "1"},
+        {**place, "pin": "1"},
+        {**place, "id": 1},
+        {**place, "id": "no"},
+    ]
+    beyond = json.dumps({**place, "at": 10**30}, separators=(",", ":")).encode()  # no time of the calendar
+    cursors = ["AAAA", "A", b64u_encode(beyond), *(b64u_encode(canonical(item)) for item in wrong)]
+    for cursor in cursors:
+        refused = starts(reader, org, {"before": cursor})
+        assert refused.status_code == 400, cursor
+        assert refused.json()["detail"] == {"pointers": ["/before"]}
+    too_long = starts(reader, org, {"before": "A" * 1000}, extensions=NOT_CONTRACT)
+    assert too_long.status_code == 400
+    # a place has no meaning beside the view of one task
+    beside = starts(reader, org, {"before": good, "task": created})
+    assert beside.status_code == 400
+    assert beside.json()["detail"] == {"pointers": ["/before"]}
+    for name, values in (("limit", REFUSED_LIMITS), ("before", refused_cursors(place))):
+        for value in values:
+            refused = starts(reader, org, {name: value}, extensions=NOT_CONTRACT)
+            assert refused.status_code == 400, (name, value[:20], len(value))
+            assert refused.json()["detail"] == {"pointers": [f"/{name}"]}, (name, value[:20], len(value))

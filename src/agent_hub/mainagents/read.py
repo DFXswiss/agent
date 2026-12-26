@@ -4,7 +4,8 @@ A main agent is open while its task is not `closed` and has a main session (a ca
 has no agent, ADR-107 section 6); its responsible person is the task's owner. Only tasks of the
 workgroups the caller reads count (the rule of the situation view, `agent_hub.attention.read.readable_workgroups`) - in
 the rows and in every counter. Both reads use the partial index `task_open_owner` (`org_id`, `owner_id`,
-`last_activity_at DESC`, `id DESC`) of the open tasks.
+`last_activity_at DESC`, `id DESC`) of the open tasks; for the counts of the other people the planner may take
+`task_wg_open`, the open tasks by workgroup, instead.
 
 - `people`: one row per owner with open main agents - `agents` (their number), `needs_decision`, `blocked` and
   `working` (by the category of the task's attention record; a task without a record counts in none of them) and

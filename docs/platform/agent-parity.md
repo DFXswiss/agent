@@ -1437,6 +1437,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
     pin a task, which the hub lists first among its creator's tasks, stored on the hub; ADR-715)
   - Command: `session starts --org --task`, `task pin --task`, `task unpin --task`
   - State: done
+- Action: task-sessions-all
+  - Screen: – (no page calls it yet: every session of a task page by page, newest first, with the total of the list, or those one session started; the pages of the web client follow; #2892)
+  - Command: `api GET /v1/tasks/{task}/sessions`
+  - State: done
 - Action: repo-overview
   - Screen: screens/repos (the central repository overview: per core repository open pull requests, drafts, conflicts, red CI, ready to merge, open issues, CI of develop / staging / main, the reader's state, the total row; one repository's pull requests with filters and pages; live; ADR-1035 section 7, ADR-1137 sections 7 and 9; `repo watch`, retired there, has no screen)
   - Command: `repo overview --org --repo --summary --fields --class --author --no-task --release --since`, `repo watch list --org`, `repo watch add --org --wg`, `repo watch remove --org`
@@ -1836,6 +1840,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: agents-by-person
 - Route: `GET /v1/orgs/{org}/session-starts`
   - Actions: session-starts
+- Route: `GET /v1/tasks/{task}/sessions`
+  - Actions: task-sessions-all
 - Route: `PUT /v1/tasks/{task}/watch`
   - Actions: task-watchers
 - Route: `DELETE /v1/tasks/{task}/watch`

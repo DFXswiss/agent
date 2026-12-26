@@ -17,6 +17,11 @@ and the pins of a person (a pinned task is listed first).
   the listed tasks oldest first (`created_at, id`) with what the tree needs and nothing else: ID, task, parent, model
   and start time (`start_session`), at most `SESSIONS_MAX`, taken task by task in the order of the list, so a cut
   (`sessions_cut`) leaves out the sessions of the last tasks, never of the pinned or most active ones.
+  `limit` lists fewer tasks (1 to `TASKS_MAX`, the default) and `before`, the `next_before` of the page before, the
+  tasks after them in the same order; `next_before` is null on the last page and `total` the number of tasks of the
+  whole list, the same on every page. `total` and `more`, the tasks after the page, are counted up to `COUNT_MAX`,
+  which means that many or more. A page is a cut read: `creators` is null on every page but one that holds the whole
+  list. `before` has no meaning beside `task` (`400 request_invalid`).
   `generated_at` is the time of the data. `totals` are the figures of the page's head, counted by the hub over every
   session of the listed tasks, the cut ones included (owner rule 2026-12-10: the client counts nothing): the number of
   sessions and per model (`model` null: none known) its number, most used first, then by model. An uncut read counts
@@ -43,8 +48,9 @@ Rows hold metadata only; the titles stay in the tasks' sealed `task.meta` events
 
 from __future__ import annotations
 
+import json
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -54,8 +60,10 @@ from agent_hub.attention.derive import WORK_DONE, WORK_MERGE, WORK_NO_AGENT, WOR
 from agent_hub.attention.read import DONE_WINDOW, readable_workgroups
 from agent_hub.attention.store import with_attention
 from agent_hub.audit.recorder import unchanged
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
+from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device.tasks import CURSOR_MAX, EPOCH
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
 from agent_hub.orgs import rights
@@ -68,6 +76,9 @@ TASKS_MAX = 200
 """The most tasks one answer lists (`contracts/api/session-starts.response.json`)."""
 SESSIONS_MAX = 5000
 """The most sessions one answer lists (`contracts/api/session-starts.response.json`)."""
+COUNT_MAX = 1001
+"""The highest figure of `total` and of `more`, which means that many or more: the counts end there, so a read costs the
+same however many tasks the organization has open."""
 USER, AGENT = "user", "agent"
 GROUPS = ("waiting", "running", "noagent", "finished")
 """The groups of a creator's tasks on the page (06-web.md section 5.3a), in their order."""
@@ -99,13 +110,53 @@ _SESSIONS = (
 )
 """The sessions of the listed tasks task by task in the order of the list (a cut leaves out the last tasks'); the IDs
 as text, as the answer carries them (the text of a UUID sorts like the UUID)."""
-_LISTED = (
-    "t.org_id = %(org)s AND t.wg_id = ANY(%(wgs)s) AND EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id)"
-    " AND {scope}"
+_STARTED = "EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id)"
+_READ = "t.org_id = %(org)s AND t.wg_id = ANY(%(wgs)s)"
+_PIN = "hub.task_pin p ON p.task_id = t.id AND p.user_id = %(user)s AND p.unpinned_at IS NULL"
+_ONE = (
+    f"WITH page AS (SELECT t.id, p.pinned_at, t.last_activity_at FROM hub.task t LEFT JOIN {_PIN}"
+    f" WHERE {_READ} AND t.id = %(task)s AND {_STARTED}), n AS (SELECT count(*) AS rest, count(*) AS total FROM page)"
 )
-_OVERVIEW = "(p.task_id IS NOT NULL OR t.state <> 'closed' OR t.closed_at >= %(since)s)"
-_ONE = "t.id = %(task)s"
-_PIN = "LEFT JOIN hub.task_pin p ON p.task_id = t.id AND p.user_id = %(user)s AND p.unpinned_at IS NULL"
+"""The view of one task: that task, whatever its state and age, and its count."""
+_PINS = (
+    f"WITH pins AS MATERIALIZED (SELECT t.id, p.pinned_at, t.last_activity_at FROM hub.task t JOIN {_PIN}"
+    f" WHERE {_READ} AND {_STARTED})"
+)
+"""The caller's pinned tasks, of every state."""
+_FREE = f"t.id <> ALL(ARRAY(SELECT id FROM pins)) AND {_STARTED}"
+_RECENT = (
+    "SELECT o.id, NULL::timestamptz AS pinned_at, o.last_activity_at FROM unnest(%(wgs)s::uuid[]) w(id)"
+    " CROSS JOIN LATERAL (SELECT t.id, t.last_activity_at FROM hub.task t"
+    f" WHERE t.wg_id = w.id AND t.closed_at >= %(since)s AND {{after}} AND {_FREE} OFFSET 0) o"
+)
+"""The tasks closed within the window without a pin, workgroup by workgroup by the index `task_wg_closed`, so the read
+examines the closes of the window and not the whole history of a workgroup (`OFFSET 0` keeps the read of a workgroup a
+read of its own). An open task has no `closed_at` (a check of `hub.task`), so no task is in two of the three parts
+(`_PINS`, `_RECENT`, `_OPEN`)."""
+_OPEN = (
+    "SELECT o.id, NULL::timestamptz AS pinned_at, o.last_activity_at FROM unnest(%(wgs)s::uuid[]) w(id)"
+    " CROSS JOIN LATERAL (SELECT t.id, t.last_activity_at FROM hub.task t"
+    f" WHERE t.wg_id = w.id AND t.state <> 'closed' AND {{after}} AND {_FREE}"
+    " ORDER BY t.last_activity_at DESC, t.id DESC LIMIT {most}) o"
+)
+"""The open tasks without a pin, workgroup by workgroup, at most `most` of each. The index `task_wg_open` holds them in
+this order, so the read of a workgroup ends with the last task it needs, and no task of a workgroup the caller does not
+read is touched. `wgs` are workgroups of the organization, so the task's own `org_id` decides nothing."""
+Place = tuple[datetime | None, datetime, UUID]
+"""The place of a task in the list: the caller's pin (None without one), its last activity and its ID."""
+_AFTER_PIN = "(pinned_at, last_activity_at, id) < (%(at_pin)s, %(at_activity)s, %(at_id)s)"
+_AFTER = "(t.last_activity_at, t.id) < (%(at_activity)s, %(at_id)s)"
+"""The tasks after a place of the list: after a pinned one the older pins and every task without a pin, after one
+without a pin the older ones without a pin (`_overview`)."""
+_ABOVE = (
+    "(t.last_activity_at, t.id) >= (coalesce((SELECT last_activity_at FROM floor), '-infinity'),"
+    " coalesce((SELECT id FROM floor), '00000000-0000-0000-0000-000000000000'))"
+)
+"""The tasks down to the floor of the page, all of them without one (`_overview`)."""
+_TASK = 6
+"""Where the raw task row begins in a row of the list, after its pin, creator (three) and the two figures."""
+_ACTIVITY = rows.TASK_FIELDS.index("last_activity_at")
+"""The place of a task's last activity in its raw row (`rows.TASK_COLUMNS`)."""
 Creator = tuple[UUID, str, UUID | None]
 """`(author, kind, asking session)` of a task (module docstring)."""
 
@@ -120,6 +171,41 @@ def start_session(row: tuple[Any, ...]) -> dict[str, Any]:
         "model_id": model,
         "created_at": format_time(created),
     }
+
+
+def _micros(at: datetime) -> int:
+    return (at - EPOCH) // timedelta(microseconds=1)
+
+
+def encode_place(place: Place) -> str:
+    """The opaque cursor of a place of the list (its times in microseconds since the epoch)."""
+    pinned, activity, task = place
+    pin_at = None if pinned is None else _micros(pinned)
+    return b64u_encode(canonical({"at": _micros(activity), "id": str(task), "pin": pin_at}))
+
+
+def _integer(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def decode_place(text: str) -> Place:
+    """The place a cursor names; anything the hub did not write is `400 request_invalid` at `/before` (the shape is
+    checked before anything of it is used, as `agent_hub.device.tasks.decode_cursor` does)."""
+    try:
+        if len(text) > CURSOR_MAX:
+            raise ValueError("not a cursor")
+        data = json.loads(b64u_decode(text))
+        if not isinstance(data, dict) or set(data) != {"at", "id", "pin"} or not isinstance(data["id"], str):
+            raise ValueError("not a cursor")
+        if not _integer(data["at"]) or not (data["pin"] is None or _integer(data["pin"])):
+            raise ValueError("not a cursor")
+        pinned = None if data["pin"] is None else EPOCH + timedelta(microseconds=data["pin"])
+        place = (pinned, EPOCH + timedelta(microseconds=data["at"]), UUID(data["id"]))
+        if encode_place(place) != text:
+            raise ValueError("not a cursor")
+    except (CryptoError, ValueError, OverflowError):
+        raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
+    return place
 
 
 def _creators(connection: Connection, user: UUID, creators: set[Creator]) -> dict[Creator, dict[str, Any]]:
@@ -151,39 +237,88 @@ def _creators(connection: Connection, user: UUID, creators: set[Creator]) -> dic
     }
 
 
-def starts(connection: Connection, org: UUID, user: UUID, *, task: UUID | None, now: datetime) -> dict[str, Any]:
-    """The start tree of the org (module docstring); the caller checked `org:member`."""
+def _overview(place: Place | None) -> str:
+    """The page of the overview after `place` as `page`, and as `n` its two counts: `rest`, the tasks from the page on,
+    counted up to `COUNT_MAX` beyond a full page, and `total`, the tasks of the whole list, up to `COUNT_MAX`. A count
+    needs no order and stops at its bound.
+
+    The page takes the open tasks of every workgroup in one order without reading a full page of each: `looked` takes
+    the first few of each (`share`), and the last place of a full page among them is the `floor` of the page. At least
+    that many tasks come before the floor, so none after it belongs to the page, and the read of each workgroup ends
+    there. Without a floor the workgroups looked at hold less than a full page, and each is read up to one."""
+    pins, after = "true", "true"
+    if place is not None:
+        pins, after = ("false", _AFTER) if place[0] is None else (_AFTER_PIN, "true")
+    pinned = f"SELECT id, pinned_at, last_activity_at FROM pins WHERE {pins}"
+    recent = _RECENT.format(after=after)
+    looked = _OPEN.format(after=after, most="%(share)s")
+    opened = _OPEN.format(after=f"{after} AND {_ABOVE}", most="%(limit)s")
+    rest = f"{pinned} UNION ALL {recent} UNION ALL {_OPEN.format(after=after, most='%(rest)s')}"
+    whole = (
+        "SELECT id, pinned_at, last_activity_at FROM pins"
+        f" UNION ALL {_RECENT.format(after='true')} UNION ALL {_OPEN.format(after='true', most='%(total)s')}"
+    )
+    # the first page begins with the first task, so its rest is the whole list
+    total = "NULL::bigint" if place is None else f"(SELECT count(*) FROM ({whole} LIMIT %(total)s) w)"
+    parts = f"{pinned} UNION ALL {recent} UNION ALL {opened}"
+    return (
+        f"{_PINS}, looked AS ({looked}),"
+        " floor AS MATERIALIZED (SELECT last_activity_at, id FROM looked"
+        " ORDER BY last_activity_at DESC, id DESC OFFSET %(limit)s - 1 LIMIT 1),"
+        f" page AS (SELECT u.id, u.pinned_at, u.last_activity_at FROM ({parts}) u"
+        " ORDER BY u.pinned_at DESC NULLS LAST, u.last_activity_at DESC, u.id DESC LIMIT %(limit)s),"
+        f" n AS (SELECT (SELECT count(*) FROM ({rest} LIMIT %(rest)s) r) AS rest, {total} AS total)"
+    )
+
+
+def starts(
+    connection: Connection,
+    org: UUID,
+    user: UUID,
+    *,
+    task: UUID | None,
+    now: datetime,
+    before: str | None = None,
+    limit: int | None = None,
+) -> dict[str, Any]:
+    """The start tree of the org (module docstring); the caller checked `org:member`. `limit` None: `TASKS_MAX`."""
+    if task is not None and before is not None:
+        raise HubError("request_invalid", detail={"pointers": ["/before"]})
+    size = TASKS_MAX if limit is None else limit
+    place = None if before is None else decode_place(before)
+    wgs = readable_workgroups(connection, org, user)
+    share = 1 + 2 * size // max(1, len(wgs))  # about two pages over all workgroups (`_overview`)
     values: dict[str, Any] = {
         "org": org,
         "user": user,
-        "wgs": readable_workgroups(connection, org, user),
+        "wgs": wgs,
         "since": now - DONE_WINDOW,
         "task": task,
     }
-    where = _LISTED.format(scope=_OVERVIEW if task is None else _ONE)
+    if place is not None:
+        values.update({"at_pin": place[0], "at_activity": place[1], "at_id": place[2]})
     # the listed tasks first (pin, activity, limit), then their rows and creators: nothing is looked up for a task the
-    # limit leaves out
-    found = connection.execute(
-        "SELECT l.pinned_at, CASE WHEN o.id IS NULL THEN c.author_id ELSE t.owner_id END,"
+    # limit leaves out. The same statement counts them; an empty page is one row with the counts and no task
+    answered = connection.execute(
+        f"{_overview(place) if task is None else _ONE}"
+        " SELECT l.pinned_at, CASE WHEN o.id IS NULL THEN c.author_id ELSE t.owner_id END,"
         " CASE WHEN o.id IS NULL THEN c.author_kind ELSE 'user' END, o.session_id,"
-        f" {rows.TASK_COLUMNS} FROM (SELECT t.id, p.pinned_at, t.last_activity_at FROM hub.task t {_PIN}"
-        f" WHERE {where} ORDER BY p.pinned_at DESC NULLS LAST, t.last_activity_at DESC, t.id DESC LIMIT %(limit)s) l"
-        f" JOIN hub.task t ON t.id = l.id {_REQUEST} {_CREATOR}"
+        f" n.rest, coalesce(n.total, n.rest), {rows.TASK_COLUMNS} FROM n LEFT JOIN page l ON true"
+        f" LEFT JOIN hub.task t ON t.id = l.id {_REQUEST} {_CREATOR}"
         " ORDER BY l.pinned_at DESC NULLS LAST, l.last_activity_at DESC, l.id DESC",
-        {**values, "limit": TASKS_MAX},
+        {**values, "limit": size, "share": share, "rest": size + COUNT_MAX, "total": COUNT_MAX},
     ).fetchall()
+    left, total = int(answered[0][4]), min(int(answered[0][5]), COUNT_MAX)
+    found = [row for row in answered if row[_TASK] is not None]
     if task is not None and not found:
         raise HubError("not_found")
-    total = cast(
-        tuple[int], connection.execute(f"SELECT count(*) FROM hub.task t {_PIN} WHERE {where}", values).fetchone()
-    )[0]
     creators = _creators(connection, user, {(row[1], row[2], row[3]) for row in found if row[1] is not None})
-    listed = [row[4] for row in found]
+    listed = [row[_TASK] for row in found]
     taken = connection.execute(_SESSIONS, (listed, SESSIONS_MAX + 1)).fetchall()
     sessions = sorted(taken[:SESSIONS_MAX], key=lambda row: (row[4], row[0]))
     # each listed task's row carries its attention record as the rows of a task list do (`with_attention`: one read
     # for the page, null without a record), so the page shows the hub's state of every task from this read alone
-    task_rows = with_attention(connection, [rows.task_row_json(row[4:]) for row in found])
+    task_rows = with_attention(connection, [rows.task_row_json(row[_TASK:]) for row in found])
     # the figures of the page's head, counted by the hub over every session of the listed tasks (also those the cut
     # left out of `sessions`): the client counts nothing (owner rule 2026-12-10). Uncut, `taken` holds every one of
     # them and the hub counts them here; only a cut read asks the database
@@ -209,7 +344,8 @@ def starts(connection: Connection, org: UUID, user: UUID, *, task: UUID | None, 
         }
         for row, task_row in zip(found, task_rows, strict=True)
     ]
-    more = total - len(found)
+    more = left - len(found)
+    last = found[-1] if more > 0 else None
     return {
         "generated_at": format_time(now),
         "tasks": tasks,
@@ -218,7 +354,9 @@ def starts(connection: Connection, org: UUID, user: UUID, *, task: UUID | None, 
         "sessions_cut": cut,
         "totals": {"sessions": sum(item["count"] for item in models), "models": models},
         # a cut read counts nothing per creator (rule E-58: never a figure that undercounts)
-        "creators": None if more > 0 or cut else creator_counts(tasks),
+        "creators": None if len(found) < total or cut else creator_counts(tasks),
+        "next_before": None if last is None else encode_place((last[0], last[_TASK + _ACTIVITY], last[_TASK])),
+        "total": total,
     }
 
 

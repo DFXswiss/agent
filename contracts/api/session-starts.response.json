@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/session-starts.response.json",
   "title": "GET /v1/orgs/{org}/session-starts response",
-  "description": "Body of a successful response to GET /v1/orgs/{org}/session-starts (03-api.md section 4.6, ADR-715): who started whom. The tasks of the workgroups the caller reads that have a session - open, closed within 24 hours or pinned by the caller; with `task` only that task - pinned first (newest pin first), then newest activity first, at most 200 (`more` counts the rest), each with its creator, its row with the task's attention record (`task.attention`, null without a record; absent from an older hub) and its group on the page; `creators` the figures of each creator's card; the sessions of these tasks oldest first with ID, task, parent, model and start time only, at most 5000, taken task by task in the list's order, so a cut (`sessions_cut`) leaves out the last tasks' sessions. Structure only: no title, prompt or output.",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/session-starts (03-api.md section 4.6, ADR-715): who started whom. The tasks of the workgroups the caller reads that have a session - open, closed within 24 hours or pinned by the caller; with `task` only that task - pinned first (newest pin first), then newest activity first, at most `limit` (200 without it; `more` counts the tasks after the page), each with its creator, its row with the task's attention record (`task.attention`, null without a record; absent from an older hub) and its group on the page; `creators` the figures of each creator's card; the sessions of these tasks oldest first with ID, task, parent, model and start time only, at most 5000, taken task by task in the list's order, so a cut (`sessions_cut`) leaves out the last tasks' sessions. Structure only: no title, prompt or output.",
   "type": "object",
   "properties": {
     "generated_at": {
@@ -18,7 +18,9 @@
     },
     "more": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 1001,
+      "description": "the tasks of the list after this page, counted up to 1001, which means that many or more; a hub before #2892 counted all of them"
     },
     "sessions": {
       "type": "array",
@@ -32,7 +34,7 @@
       "type": "boolean"
     },
     "creators": {
-      "description": "the figures of each creator's card, counted by the hub over the listed tasks (owner rule 2026-12-10: the client counts nothing), in the order of each creator's first task; null in a cut read (`more` above 0 or `sessions_cut`), absent from an older hub",
+      "description": "the figures of each creator's card, counted by the hub over the listed tasks (owner rule 2026-12-10: the client counts nothing), in the order of each creator's first task; null in a cut read (a page that does not hold the whole list, or `sessions_cut`), absent from an older hub",
       "anyOf": [
         {
           "type": "array",
@@ -87,6 +89,16 @@
         "models"
       ],
       "additionalProperties": false
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before",
+      "description": "the cursor of the next page of tasks, null on the last one; absent from a hub before #2892"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1001,
+      "description": "the tasks of the whole list, the same on every page, counted up to 1001, which means that many or more; absent from a hub before #2892"
     }
   },
   "required": [
