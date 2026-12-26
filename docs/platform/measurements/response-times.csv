@@ -1,11 +1,11 @@
 endpoint,duration_ms,measured_at,ignored_until
-GET /,0.4,2026-12-24T17:56:02.871Z,
+GET /,0.9,2026-12-26T10:15:18.447Z,
 
-GET /agents.md,1.3,2026-12-24T19:16:06.431Z,
+GET /agents.md,0.7,2026-12-26T10:15:18.988Z,
 
 GET /app,0.7,2026-12-26T09:30:36.486Z,
 
-GET /assets/{name:path},0.7,2026-12-24T19:16:06.431Z,
+GET /assets/{name:path},0.7,2026-12-26T10:15:19.339Z,
 
 GET /build-manifest.json,1.5,2026-12-26T10:52:52.242Z,
 
@@ -25,11 +25,11 @@ GET /github/{owner}/{repo}/pull/{number}/all,0.5,2026-12-26T09:30:36.613Z,
 
 GET /github/{owner}/{repo}/pull/{number}/ci-starts/{wg},0.7,2026-12-26T09:30:36.614Z,
 
-GET /icons/{name},0.5,2026-12-24T19:16:06.431Z,
+GET /icons/{name},0.4,2026-12-26T10:15:19.631Z,
 
 GET /invite,0.6,2026-12-26T09:30:36.487Z,
 
-GET /login,0.9,2026-12-24T18:25:47.691Z,
+GET /login,0.6,2026-12-26T10:15:18.452Z,
 
 GET /manifest.webmanifest,0.4,2026-12-26T10:52:53.946Z,
 
@@ -69,7 +69,7 @@ GET /o/{org}/costs/value/subscriptions,0.6,2026-12-26T09:30:36.571Z,
 
 GET /o/{org}/costs/value/tasks,0.6,2026-12-26T09:30:36.567Z,
 
-GET /o/{org}/deploys,0.3,2026-12-24T17:56:02.871Z,
+GET /o/{org}/deploys,0.6,2026-12-26T10:15:18.457Z,
 
 GET /o/{org}/devices,0.6,2026-12-26T09:30:36.553Z,
 
@@ -121,9 +121,9 @@ GET /o/{org}/pulls/obligations,0.5,2026-12-26T09:30:36.540Z,
 
 GET /o/{org}/pulls/people,0.5,2026-12-26T09:30:36.539Z,
 
-GET /o/{org}/pulls/repos,0.4,2026-12-24T17:56:02.871Z,
+GET /o/{org}/pulls/repos,0.6,2026-12-26T10:15:18.505Z,
 
-GET /o/{org}/pulls/repos/{owner}/{name},0.4,2026-12-24T17:56:02.871Z,
+GET /o/{org}/pulls/repos/{owner}/{name},0.6,2026-12-26T10:15:18.506Z,
 
 GET /o/{org}/repos,0.6,2026-12-26T09:30:36.545Z,
 
@@ -163,7 +163,7 @@ GET /o/{org}/starts,0.6,2026-12-26T09:30:36.551Z,
 
 GET /o/{org}/t/{task},0.5,2026-12-26T09:30:36.498Z,
 
-GET /o/{org}/t/{task}/children,0.3,2026-12-24T17:56:02.871Z,
+GET /o/{org}/t/{task}/children,0.6,2026-12-26T10:15:18.465Z,
 
 GET /o/{org}/t/{task}/pulls,0.5,2026-12-26T09:30:36.499Z,
 
@@ -237,9 +237,9 @@ GET /platform/fleet,0.5,2026-12-26T09:30:36.606Z,
 
 GET /platform/fleet/all,0.6,2026-12-26T09:30:36.607Z,
 
-GET /platform/fleet/work-starts,0.6,2026-12-24T17:56:02.871Z,
+GET /platform/fleet/work-starts,0.6,2026-12-26T10:15:18.601Z,
 
-GET /platform/fleet/{device},0.9,2026-12-24T18:25:47.691Z,
+GET /platform/fleet/{device},0.7,2026-12-26T10:15:18.602Z,
 
 GET /platform/invites,0.6,2026-12-26T09:30:36.605Z,
 
@@ -283,7 +283,7 @@ GET /support/{org}/{wg},0.6,2026-12-26T09:30:36.588Z,
 
 GET /support/{org}/{wg}/{task},0.6,2026-12-26T09:30:36.589Z,
 
-GET /sw.js,0.3,2026-12-24T19:16:06.431Z,
+GET /sw.js,0.4,2026-12-26T10:15:19.630Z,
 
 POST /v1/agent-accounts,8.0,2026-12-26T11:11:17.611Z,
 
@@ -297,13 +297,13 @@ POST /v1/agent/claim,4.5,2026-12-26T11:10:36.878Z,
 
 GET /v1/agent/handover,2.6,2026-12-26T11:10:27.382Z,
 
-POST /v1/agent/identity,6.3,2026-12-24T19:16:06.431Z,
+POST /v1/agent/identity,3.7,2026-12-26T10:21:32.020Z,
 
 GET /v1/agent/me,3.5,2026-12-26T10:58:26.361Z,
 
 GET /v1/community,3.4,2026-12-26T10:53:00.513Z,
 
-POST /v1/community/epochs,5.2,2026-12-24T19:10:49.635Z,
+POST /v1/community/epochs,4.2,2026-12-26T10:15:20.459Z,
 
 POST /v1/community/join,6.9,2026-12-26T10:19:38.601Z,
 
@@ -343,19 +343,19 @@ PUT /v1/deploy-targets/{id}/ask,3.9,2026-12-26T10:53:34.932Z,
 
 GET /v1/deploy-targets/{id}/entries,2.3,2026-12-26T10:53:15.783Z,
 
-POST /v1/deploy-targets/{id}/proposals,7.6,2026-12-24T19:16:06.431Z,
+POST /v1/deploy-targets/{id}/proposals,5.5,2026-12-26T10:15:20.857Z,
 
 POST /v1/deploy-targets/{id}/retire,3.0,2026-12-26T10:53:38.765Z,
 
 POST /v1/deploy-targets/{id}/signatures,2.7,2026-12-26T10:53:14.395Z,
 
-PUT /v1/deploy-targets/{id}/status,5.6,2026-12-24T18:25:47.691Z,
+PUT /v1/deploy-targets/{id}/status,4.4,2026-12-26T10:15:21.388Z,
 
 POST /v1/device-requests,3.4,2026-12-26T11:03:02.444Z,
 
 GET /v1/device-requests/{id},3.0,2026-12-25T05:15:39.821Z,
 
-GET /v1/device/attachments/{object}/chunks/{index},3.6,2026-12-24T19:16:06.431Z,
+GET /v1/device/attachments/{object}/chunks/{index},2.7,2026-12-26T10:15:22.352Z,
 
 POST /v1/device/auto-merge-attempts,3.3,2026-12-26T10:53:42.540Z,
 
@@ -381,11 +381,11 @@ POST /v1/device/ci-placements,3.7,2026-12-26T10:54:06.336Z,
 
 POST /v1/device/ci-placements/cancel,3.6,2026-12-26T09:30:37.003Z,
 
-POST /v1/device/ci-placements/poll,2.3,2026-12-24T19:10:49.635Z,
+POST /v1/device/ci-placements/poll,2.7,2026-12-26T10:15:23.801Z,
 
-POST /v1/device/ci-placements/report,3.7,2026-12-24T19:10:49.635Z,
+POST /v1/device/ci-placements/report,3.1,2026-12-26T10:15:23.351Z,
 
-POST /v1/device/ci-placements/room,10.6,2026-12-24T19:10:49.635Z,
+POST /v1/device/ci-placements/room,8.0,2026-12-26T10:15:23.810Z,
 
 GET /v1/device/ci-starts,2.3,2026-12-26T09:25:24.975Z,
 
@@ -399,7 +399,7 @@ PUT /v1/device/contexts/{object}/chunks/{index},20.7,2026-12-26T10:32:48.439Z,
 
 POST /v1/device/contexts/{object}/commit,9.9,2026-12-26T10:32:54.748Z,
 
-GET /v1/device/core-local-ci/{owner}/{name}/{number},6.9,2026-12-24T19:10:49.635Z,
+GET /v1/device/core-local-ci/{owner}/{name}/{number},5.2,2026-12-26T10:15:24.188Z,
 
 GET /v1/device/core-pulls/{owner}/{name}/{number},6.3,2026-12-25T01:24:59.111Z,
 
@@ -429,19 +429,19 @@ GET /v1/device/github-identities/{id},3.5,2026-12-26T11:10:29.056Z,
 
 PUT /v1/device/github-identities/{id},5.4,2026-12-26T10:54:47.527Z,
 
-GET /v1/device/guest-links,3.7,2026-12-24T19:10:49.635Z,
+GET /v1/device/guest-links,2.9,2026-12-26T10:15:24.575Z,
 
 POST /v1/device/guest-links,1.8,2026-12-26T09:30:38.726Z,
 
-POST /v1/device/guest-links/end,3.9,2026-12-24T19:10:49.635Z,
+POST /v1/device/guest-links/end,3.3,2026-12-26T10:15:24.959Z,
 
 POST /v1/device/host/request,2.5,2026-12-26T11:10:36.939Z,
 
-POST /v1/device/image-builds/{id}/report,4.4,2026-12-24T19:10:49.635Z,
+POST /v1/device/image-builds/{id}/report,4.4,2026-12-26T10:19:57.981Z,
 
-GET /v1/device/images,4.7,2026-12-24T19:10:49.635Z,
+GET /v1/device/images,4.4,2026-12-26T10:15:25.912Z,
 
-GET /v1/device/launcher/orders,3.8,2026-12-24T19:10:49.635Z,
+GET /v1/device/launcher/orders,3.7,2026-12-26T10:15:26.309Z,
 
 POST /v1/device/launcher/orders/{id}/result,2.9,2026-12-26T09:27:05.062Z,
 
@@ -513,9 +513,9 @@ POST /v1/device/renewal-handovers/confirm,2.7,2026-12-26T09:30:38.085Z,
 
 GET /v1/device/requests/{id},2.3,2026-12-26T11:03:02.081Z,
 
-POST /v1/device/requests/{id}/picture,6.0,2026-12-24T19:16:06.431Z,
+POST /v1/device/requests/{id}/picture,4.7,2026-12-26T10:15:26.784Z,
 
-POST /v1/device/requests/{id}/release-review,2.7,2026-12-24T19:45:39.984Z,
+POST /v1/device/requests/{id}/release-review,2.3,2026-12-26T10:15:35.639Z,
 
 POST /v1/device/requests/{id}/responses,4.1,2026-12-26T10:55:22.611Z,
 
@@ -543,11 +543,11 @@ PUT /v1/device/tasks/{task}/modes/{mode},3.5,2026-12-26T09:29:16.344Z,
 
 PUT /v1/device/tasks/{task}/modes/{mode}/driver,2.7,2026-12-26T10:55:59.026Z,
 
-PUT /v1/device/tasks/{task}/monitor/check,6.0,2026-12-24T19:16:06.431Z,
+PUT /v1/device/tasks/{task}/monitor/check,5.8,2026-12-26T10:21:14.566Z,
 
 GET /v1/device/tasks/{task}/monitor/check/{version},105.6,2026-12-24T08:53:17.282Z,2027-01-24T00:00:00Z
 
-PUT /v1/device/tasks/{task}/monitor/interval,5.0,2026-12-24T19:16:06.431Z,
+PUT /v1/device/tasks/{task}/monitor/interval,3.8,2026-12-26T10:15:39.585Z,
 
 PUT /v1/device/tasks/{task}/monitor/mutes/{digest},2.6,2026-12-26T09:29:24.756Z,
 
@@ -561,13 +561,13 @@ PUT /v1/device/tasks/{task}/monitor/wakes/{wake},3.1,2026-12-26T09:29:24.270Z,
 
 PUT /v1/device/telegram/{owner},152.6,2026-12-24T08:58:06.170Z,2027-01-24T00:00:00Z
 
-GET /v1/device/terminal/{request},5.6,2026-12-24T19:16:06.431Z,
+GET /v1/device/terminal/{request},2.3,2026-12-26T10:20:08.903Z,
 
 POST /v1/device/vault/items/{id}/use,4.2,2026-12-26T11:10:32.904Z,
 
-GET /v1/device/vnc/{request},1.8,2026-12-24T19:16:06.431Z,
+GET /v1/device/vnc/{request},1.7,2026-12-26T10:15:40.797Z,
 
-POST /v1/device/work-placements/cancel,3.2,2026-12-24T19:16:06.431Z,
+POST /v1/device/work-placements/cancel,2.0,2026-12-26T10:16:59.340Z,
 
 POST /v1/device/work-placements/report,2.7,2026-12-26T09:25:00.329Z,
 
@@ -575,7 +575,7 @@ POST /v1/device/work-start,10.4,2026-12-26T10:57:26.211Z,
 
 GET /v1/device/workgroups/{wg}/audit,135.1,2026-12-24T08:57:27.408Z,2027-01-24T00:00:00Z
 
-GET /v1/device/workgroups/{wg}/metrics,7.7,2026-12-24T19:10:49.635Z,
+GET /v1/device/workgroups/{wg}/metrics,5.7,2026-12-26T10:17:00.011Z,
 
 GET /v1/device/workgroups/{wg}/operations,616.8,2026-12-24T08:57:47.378Z,2027-01-24T00:00:00Z
 
@@ -595,7 +595,7 @@ POST /v1/direct-messages,5.1,2026-12-26T11:11:46.879Z,
 
 GET /v1/direct-messages/conversations,2.7,2026-12-26T11:11:46.900Z,
 
-PUT /v1/direct-messages/read,2.2,2026-12-24T19:16:06.431Z,
+PUT /v1/direct-messages/read,2.4,2026-12-26T10:21:32.532Z,
 
 GET /v1/direct-messages/{id},3.0,2026-12-26T11:11:46.936Z,
 
@@ -653,7 +653,7 @@ GET /v1/me/approval-passkeys,1.7,2026-12-26T10:58:34.630Z,
 
 POST /v1/me/approval-passkeys/register/begin,8.7,2026-12-26T10:19:45.045Z,
 
-POST /v1/me/approval-passkeys/register/finish,5.3,2026-12-24T18:25:47.691Z,
+POST /v1/me/approval-passkeys/register/finish,3.7,2026-12-26T10:17:01.040Z,
 
 DELETE /v1/me/approval-passkeys/{credential_id},2.5,2026-12-26T09:30:39.085Z,
 
@@ -671,7 +671,7 @@ POST /v1/me/credentials/rotate,9.0,2026-12-26T10:59:00.175Z,
 
 DELETE /v1/me/credentials/{kind},9.4,2026-12-26T10:59:00.687Z,
 
-GET /v1/me/credentials/{kind},2.5,2026-12-24T19:16:06.431Z,
+GET /v1/me/credentials/{kind},2.7,2026-12-26T10:24:16.684Z,
 
 PUT /v1/me/credentials/{kind},10.1,2026-12-26T11:10:31.624Z,
 
@@ -747,7 +747,7 @@ GET /v1/monitoring/job,3.2,2026-12-26T11:00:34.784Z,
 
 GET /v1/monitoring/overview,21.5,2026-12-26T11:07:19.312Z,
 
-GET /v1/monitoring/runner-hours,3.6,2026-12-24T19:16:06.431Z,
+GET /v1/monitoring/runner-hours,3.4,2026-12-26T10:17:05.606Z,
 
 GET /v1/monitoring/runner-usage,4.1,2026-12-26T11:01:09.846Z,
 
@@ -763,7 +763,7 @@ GET /v1/operations/{id},4.1,2026-12-26T11:01:12.656Z,
 
 POST /v1/orgs,8.8,2026-12-26T11:12:26.116Z,
 
-GET /v1/orgs/{org},4.3,2026-12-24T19:16:06.431Z,
+GET /v1/orgs/{org},3.4,2026-12-26T10:21:56.336Z,
 
 GET /v1/orgs/{org}/access,8.5,2026-12-26T09:29:45.079Z,
 
@@ -777,7 +777,7 @@ GET /v1/orgs/{org}/attention/summary,4.2,2026-12-26T11:01:32.871Z,
 
 GET /v1/orgs/{org}/audit,2.4,2026-12-26T09:30:19.488Z,
 
-GET /v1/orgs/{org}/audit/verify,2.6,2026-12-24T19:16:06.431Z,
+GET /v1/orgs/{org}/audit/verify,2.6,2026-12-26T10:17:35.533Z,
 
 GET /v1/orgs/{org}/billing,2.2,2026-12-26T11:01:33.472Z,
 
@@ -787,19 +787,19 @@ PUT /v1/orgs/{org}/boards/{board},3.5,2026-12-26T09:30:43.347Z,
 
 POST /v1/orgs/{org}/boards/{board}/archive,8.6,2026-12-26T11:01:38.566Z,
 
-GET /v1/orgs/{org}/boards/{board}/backlog,17.5,2026-12-24T19:10:49.635Z,
+GET /v1/orgs/{org}/boards/{board}/backlog,9.1,2026-12-26T10:17:36.363Z,
 
 GET /v1/orgs/{org}/boards/{board}/backlog/tasks,3.7,2026-12-26T09:29:58.179Z,
 
-GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards,8.4,2026-12-24T19:10:49.635Z,
+GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards,7.2,2026-12-26T10:17:36.829Z,
 
-GET /v1/orgs/{org}/boards/{board}/lanes,5.4,2026-12-24T19:10:49.635Z,
+GET /v1/orgs/{org}/boards/{board}/lanes,4.2,2026-12-26T10:17:37.283Z,
 
-GET /v1/orgs/{org}/boards/{board}/reports/velocity,5.1,2026-12-24T19:45:39.984Z,
+GET /v1/orgs/{org}/boards/{board}/reports/velocity,5.0,2026-12-26T10:17:37.929Z,
 
 GET /v1/orgs/{org}/boards/{board}/sprints,2.1,2026-12-26T09:29:58.593Z,
 
-POST /v1/orgs/{org}/boards/{board}/unarchive,5.4,2026-12-24T19:16:06.431Z,
+POST /v1/orgs/{org}/boards/{board}/unarchive,3.8,2026-12-26T10:21:23.126Z,
 
 GET /v1/orgs/{org}/boards/{board}/view,5.0,2026-12-26T09:29:57.708Z,
 
@@ -807,9 +807,9 @@ GET /v1/orgs/{org}/catch-up,4.7,2026-12-26T11:01:39.015Z,
 
 GET /v1/orgs/{org}/costs,9.6,2026-12-26T09:25:34.203Z,
 
-GET /v1/orgs/{org}/costs/people/{user},13.6,2026-12-24T19:10:49.635Z,
+GET /v1/orgs/{org}/costs/people/{user},12.6,2026-12-26T10:17:39.073Z,
 
-GET /v1/orgs/{org}/costs/value,11.7,2026-12-24T19:16:06.431Z,
+GET /v1/orgs/{org}/costs/value,7.9,2026-12-26T10:17:39.514Z,
 
 GET /v1/orgs/{org}/costs/value/settings,1.7,2026-12-26T09:25:35.016Z,
 
@@ -837,11 +837,11 @@ POST /v1/orgs/{org}/invites,4.5,2026-12-26T11:10:38.441Z,
 
 POST /v1/orgs/{org}/invites/{id}/revoke,2.7,2026-12-26T09:27:04.428Z,
 
-GET /v1/orgs/{org}/issue-types,3.2,2026-12-24T19:16:06.431Z,
+GET /v1/orgs/{org}/issue-types,1.8,2026-12-26T10:17:40.009Z,
 
-PUT /v1/orgs/{org}/issue-types/{type_id},3.2,2026-12-24T19:16:06.431Z,
+PUT /v1/orgs/{org}/issue-types/{type_id},3.5,2026-12-26T10:17:41.123Z,
 
-POST /v1/orgs/{org}/issue-types/{type_id}/archive,4.6,2026-12-24T19:16:06.431Z,
+POST /v1/orgs/{org}/issue-types/{type_id}/archive,3.7,2026-12-26T10:17:41.177Z,
 
 POST /v1/orgs/{org}/issue-types/{type_id}/unarchive,2.9,2026-12-26T09:30:35.203Z,
 
@@ -861,7 +861,7 @@ POST /v1/orgs/{org}/log,8.8,2026-12-26T11:12:26.092Z,
 
 GET /v1/orgs/{org}/main-agents,3.6,2026-12-26T09:30:16.387Z,
 
-GET /v1/orgs/{org}/market-prices,3.6,2026-12-24T19:16:06.431Z,
+GET /v1/orgs/{org}/market-prices,3.0,2026-12-26T10:17:41.700Z,
 
 GET /v1/orgs/{org}/merge-freeze,1.3,2026-12-26T09:28:46.658Z,
 
@@ -873,13 +873,13 @@ POST /v1/orgs/{org}/merge-managers,2.1,2026-12-26T09:30:44.971Z,
 
 POST /v1/orgs/{org}/merge-managers/{manager}/end,2.8,2026-12-26T09:30:39.424Z,
 
-GET /v1/orgs/{org}/milestones,5.4,2026-12-24T19:10:49.635Z,
+GET /v1/orgs/{org}/milestones,4.4,2026-12-26T10:17:42.208Z,
 
 POST /v1/orgs/{org}/milestones,7.2,2026-12-26T09:30:42.315Z,
 
 GET /v1/orgs/{org}/milestones/{milestone},4.2,2026-12-26T09:29:07.713Z,
 
-PUT /v1/orgs/{org}/milestones/{milestone},6.5,2026-12-24T18:25:47.691Z,
+PUT /v1/orgs/{org}/milestones/{milestone},4.1,2026-12-26T10:17:42.622Z,
 
 POST /v1/orgs/{org}/milestones/{milestone}/cancel,3.9,2026-12-26T09:30:40.115Z,
 
@@ -893,15 +893,15 @@ POST /v1/orgs/{org}/milestones/{milestone}/prs,3.3,2026-12-26T09:30:42.321Z,
 
 POST /v1/orgs/{org}/milestones/{milestone}/prs/{link}/end,3.8,2026-12-26T09:30:41.993Z,
 
-POST /v1/orgs/{org}/milestones/{milestone}/tasks,4.7,2026-12-24T19:10:49.635Z,
+POST /v1/orgs/{org}/milestones/{milestone}/tasks,3.7,2026-12-26T10:17:43.055Z,
 
 POST /v1/orgs/{org}/milestones/{milestone}/tasks/{link}/end,4.0,2026-12-26T09:30:42.339Z,
 
 GET /v1/orgs/{org}/models,8.4,2026-12-26T11:05:23.026Z,
 
-GET /v1/orgs/{org}/people/agents,8.1,2026-12-24T19:16:06.431Z,
+GET /v1/orgs/{org}/people/agents,8.9,2026-12-26T10:17:54.165Z,
 
-GET /v1/orgs/{org}/pr-intents,3.8,2026-12-24T19:16:06.431Z,
+GET /v1/orgs/{org}/pr-intents,3.3,2026-12-26T10:17:57.945Z,
 
 GET /v1/orgs/{org}/pull-overview,1.7,2026-12-26T09:29:54.105Z,
 
@@ -911,19 +911,19 @@ GET /v1/orgs/{org}/pulls,5.1,2026-12-26T11:12:16.140Z,
 
 GET /v1/orgs/{org}/pulls/auto-fix,3.2,2026-12-26T11:10:58.681Z,
 
-GET /v1/orgs/{org}/pulls/changes,5.2,2026-12-24T19:10:49.635Z,
+GET /v1/orgs/{org}/pulls/changes,3.8,2026-12-26T10:17:58.442Z,
 
-GET /v1/orgs/{org}/pulls/ignores,3.7,2026-12-24T19:10:49.635Z,
+GET /v1/orgs/{org}/pulls/ignores,3.1,2026-12-26T10:17:58.846Z,
 
-POST /v1/orgs/{org}/pulls/ignores,5.9,2026-12-24T19:10:49.635Z,
+POST /v1/orgs/{org}/pulls/ignores,4.6,2026-12-26T10:17:59.271Z,
 
 POST /v1/orgs/{org}/pulls/ignores/{id}/remove,2.6,2026-12-26T09:30:42.682Z,
 
-GET /v1/orgs/{org}/pulls/open-all,13.7,2026-12-24T19:16:06.431Z,
+GET /v1/orgs/{org}/pulls/open-all,3.6,2026-12-26T10:18:20.823Z,
 
 GET /v1/orgs/{org}/pulls/open-counts,12.5,2026-12-26T11:02:42.442Z,
 
-GET /v1/orgs/{org}/pulls/open-history,7.8,2026-12-24T19:16:06.431Z,
+GET /v1/orgs/{org}/pulls/open-history,5.1,2026-12-26T10:18:44.751Z,
 
 GET /v1/orgs/{org}/pulls/open-list,2.0,2026-12-26T11:02:47.165Z,
 
@@ -931,15 +931,15 @@ GET /v1/orgs/{org}/pulls/summary,2.9,2026-12-26T09:29:54.962Z,
 
 GET /v1/orgs/{org}/pulls/{owner}/{name}/{number},5.6,2026-12-26T11:15:05.369Z,
 
-PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix,8.4,2026-12-24T19:45:39.984Z,
+PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix,6.0,2026-12-26T10:18:45.556Z,
 
 GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records,6.3,2026-12-26T10:20:24.791Z,
 
-GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos,3.2,2026-12-24T18:48:37.193Z,
+GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos,2.6,2026-12-26T10:19:07.323Z,
 
 GET /v1/orgs/{org}/quotas,3.6,2026-12-26T11:05:23.115Z,
 
-GET /v1/orgs/{org}/records/{record}/findings,4.0,2026-12-24T19:16:06.431Z,
+GET /v1/orgs/{org}/records/{record}/findings,3.0,2026-12-26T10:19:07.319Z,
 
 GET /v1/orgs/{org}/repairs/{owner}/{name},3.1,2026-12-25T14:54:40.206Z,
 
@@ -951,13 +951,13 @@ POST /v1/orgs/{org}/repo-watches,3.5,2026-12-26T11:02:54.660Z,
 
 POST /v1/orgs/{org}/repo-watches/{id}/remove,2.7,2026-12-26T09:30:43.014Z,
 
-GET /v1/orgs/{org}/resolutions,5.2,2026-12-24T19:16:06.431Z,
+GET /v1/orgs/{org}/resolutions,1.9,2026-12-26T10:21:37.862Z,
 
 PUT /v1/orgs/{org}/resolutions/{resolution},3.5,2026-12-26T11:02:55.346Z,
 
-POST /v1/orgs/{org}/resolutions/{resolution}/archive,4.1,2026-12-24T19:16:06.431Z,
+POST /v1/orgs/{org}/resolutions/{resolution}/archive,2.6,2026-12-26T10:21:38.197Z,
 
-POST /v1/orgs/{org}/resolutions/{resolution}/unarchive,2.2,2026-12-24T19:16:06.431Z,
+POST /v1/orgs/{org}/resolutions/{resolution}/unarchive,2.2,2026-12-26T10:21:38.375Z,
 
 GET /v1/orgs/{org}/rule-catalog,2.0,2026-12-26T09:24:34.233Z,
 
@@ -971,27 +971,27 @@ POST /v1/orgs/{org}/rules/{rule}/archive,3.2,2026-12-26T11:02:56.965Z,
 
 GET /v1/orgs/{org}/rules/{rule}/runs,2.4,2026-12-26T11:02:57.516Z,
 
-POST /v1/orgs/{org}/rules/{rule}/switch,3.2,2026-12-24T19:16:06.431Z,
+POST /v1/orgs/{org}/rules/{rule}/switch,2.8,2026-12-26T10:19:09.609Z,
 
 GET /v1/orgs/{org}/session-starts,5.3,2026-12-26T09:30:00.572Z,
 
-GET /v1/orgs/{org}/sprints/{sprint},5.5,2026-12-24T19:45:39.984Z,
+GET /v1/orgs/{org}/sprints/{sprint},3.8,2026-12-26T10:19:10.263Z,
 
 PUT /v1/orgs/{org}/sprints/{sprint},3.0,2026-12-26T09:30:43.351Z,
 
-POST /v1/orgs/{org}/sprints/{sprint}/archive,8.3,2026-12-24T19:10:49.635Z,
+POST /v1/orgs/{org}/sprints/{sprint}/archive,6.2,2026-12-26T10:19:12.666Z,
 
-POST /v1/orgs/{org}/sprints/{sprint}/complete,10.7,2026-12-24T19:10:49.635Z,
+POST /v1/orgs/{org}/sprints/{sprint}/complete,8.5,2026-12-26T10:19:11.318Z,
 
-GET /v1/orgs/{org}/sprints/{sprint}/health,5.6,2026-12-24T19:45:39.984Z,
+GET /v1/orgs/{org}/sprints/{sprint}/health,4.2,2026-12-26T10:19:11.874Z,
 
 GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown,5.0,2026-12-26T11:02:58.176Z,
 
 GET /v1/orgs/{org}/sprints/{sprint}/reports/burnup,4.5,2026-12-26T11:02:58.708Z,
 
-POST /v1/orgs/{org}/sprints/{sprint}/start,6.6,2026-12-24T19:10:49.635Z,
+POST /v1/orgs/{org}/sprints/{sprint}/start,4.0,2026-12-26T10:19:12.271Z,
 
-POST /v1/orgs/{org}/sprints/{sprint}/unarchive,5.4,2026-12-24T19:10:49.635Z,
+POST /v1/orgs/{org}/sprints/{sprint}/unarchive,3.7,2026-12-26T10:19:12.671Z,
 
 GET /v1/orgs/{org}/subscription-transfers,1.7,2026-12-26T11:02:59.480Z,
 
@@ -1013,13 +1013,13 @@ GET /v1/orgs/{org}/tasks/counts,20.5,2026-12-26T11:10:21.380Z,
 
 GET /v1/orgs/{org}/tasks/counts/status,3.0,2026-12-26T11:03:24.363Z,
 
-GET /v1/orgs/{org}/topics/work,4.5,2026-12-24T19:16:06.431Z,
+GET /v1/orgs/{org}/topics/work,3.2,2026-12-26T10:21:38.416Z,
 
 GET /v1/orgs/{org}/topics/{topic}/boards,2.5,2026-12-26T09:24:48.720Z,
 
-POST /v1/orgs/{org}/topics/{topic}/keys/start,6.2,2026-12-24T19:16:06.431Z,
+POST /v1/orgs/{org}/topics/{topic}/keys/start,4.0,2026-12-26T10:19:13.880Z,
 
-GET /v1/orgs/{org}/topics/{topic}/keys/{number},4.5,2026-12-24T19:16:06.431Z,
+GET /v1/orgs/{org}/topics/{topic}/keys/{number},2.9,2026-12-26T10:19:13.897Z,
 
 GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved,4.5,2026-12-26T11:03:25.055Z,
 
@@ -1033,7 +1033,7 @@ PUT /v1/orgs/{org}/topics/{topic}/types,3.4,2026-12-26T11:03:27.596Z,
 
 GET /v1/orgs/{org}/topics/{topic}/work,3.9,2026-12-26T11:11:24.115Z,
 
-PUT /v1/orgs/{org}/topics/{topic}/workflow,4.6,2026-12-24T19:16:06.431Z,
+PUT /v1/orgs/{org}/topics/{topic}/workflow,2.5,2026-12-26T10:21:38.631Z,
 
 GET /v1/orgs/{org}/topics/{topic}/workflow/move,4.5,2026-12-26T11:11:24.109Z,
 
@@ -1047,9 +1047,9 @@ GET /v1/orgs/{org}/workflows/{workflow},4.9,2026-12-26T11:03:30.648Z,
 
 PUT /v1/orgs/{org}/workflows/{workflow},3.4,2026-12-26T09:30:34.311Z,
 
-POST /v1/orgs/{org}/workflows/{workflow}/archive,4.6,2026-12-24T19:16:06.431Z,
+POST /v1/orgs/{org}/workflows/{workflow}/archive,4.3,2026-12-26T10:21:24.512Z,
 
-POST /v1/orgs/{org}/workflows/{workflow}/unarchive,2.7,2026-12-24T19:16:06.431Z,
+POST /v1/orgs/{org}/workflows/{workflow}/unarchive,2.9,2026-12-26T10:21:37.821Z,
 
 POST /v1/passkeys/login/begin,2.0,2026-12-26T11:11:24.906Z,
 
@@ -1067,19 +1067,19 @@ GET /v1/personal-rules/{id},2.6,2026-12-26T11:03:33.519Z,
 
 PUT /v1/personal-rules/{id},4.1,2026-12-26T11:03:34.066Z,
 
-GET /v1/platform/build-rules,4.0,2026-12-24T19:16:06.431Z,
+GET /v1/platform/build-rules,3.1,2026-12-26T10:19:56.416Z,
 
-POST /v1/platform/build-rules,4.6,2026-12-24T19:16:06.431Z,
+POST /v1/platform/build-rules,3.9,2026-12-26T10:19:56.412Z,
 
 GET /v1/platform/central,2.9,2026-12-26T11:03:34.660Z,
 
 POST /v1/platform/central,3.2,2026-12-26T11:11:46.369Z,
 
-GET /v1/platform/central-secrets,2.3,2026-12-24T19:16:06.431Z,
+GET /v1/platform/central-secrets,2.3,2026-12-26T10:21:25.623Z,
 
-POST /v1/platform/central-secrets,3.0,2026-12-24T19:16:06.431Z,
+POST /v1/platform/central-secrets,2.4,2026-12-26T10:21:25.627Z,
 
-PUT /v1/platform/decisions,5.5,2026-12-24T18:37:54.447Z,
+PUT /v1/platform/decisions,4.5,2026-12-26T10:19:56.994Z,
 
 PUT /v1/platform/devices/{device}/pause,32.4,2026-12-26T11:03:51.916Z,
 
@@ -1107,9 +1107,9 @@ GET /v1/platform/github-mirror,3.1,2026-12-26T11:04:54.837Z,
 
 POST /v1/platform/github-owners/{owner}/confirm,3.6,2026-12-26T11:10:38.017Z,
 
-POST /v1/platform/image-builds,5.1,2026-12-24T19:10:49.635Z,
+POST /v1/platform/image-builds,3.6,2026-12-26T10:19:57.526Z,
 
-GET /v1/platform/images,6.3,2026-12-24T19:10:49.635Z,
+GET /v1/platform/images,2.6,2026-12-26T10:19:57.986Z,
 
 GET /v1/platform/invites,1.6,2026-12-26T11:11:08.704Z,
 
@@ -1157,7 +1157,7 @@ GET /v1/sessions/{session}/orchestrator,2.9,2026-12-26T10:55:24.326Z,
 
 POST /v1/sessions/{session}/orchestrator,4.8,2026-12-26T11:05:25.566Z,
 
-GET /v1/sessions/{session}/terminal/{request},5.0,2026-12-24T19:16:06.431Z,
+GET /v1/sessions/{session}/terminal/{request},11.8,2026-12-26T10:20:09.135Z,
 
 GET /v1/stream,5.7,2026-12-26T11:10:32.194Z,
 
@@ -1211,11 +1211,11 @@ GET /v1/tasks/{task}/logs/{object},2.1,2026-12-26T09:25:31.116Z,
 
 GET /v1/tasks/{task}/logs/{object}/chunks/{index},2.0,2026-12-26T09:25:31.118Z,
 
-POST /v1/tasks/{task}/mentions,6.1,2026-12-24T19:16:06.431Z,
+POST /v1/tasks/{task}/mentions,5.3,2026-12-26T10:20:12.941Z,
 
 PUT /v1/tasks/{task}/model,28.0,2026-12-26T09:31:08.361Z,
 
-POST /v1/tasks/{task}/model-consent,7.5,2026-12-24T19:16:06.431Z,
+POST /v1/tasks/{task}/model-consent,7.0,2026-12-26T10:21:00.747Z,
 
 DELETE /v1/tasks/{task}/modes/{mode},6.5,2026-12-26T11:05:58.641Z,
 
@@ -1243,7 +1243,7 @@ POST /v1/tasks/{task}/prompts/{event}/withdraw,7.9,2026-12-26T11:06:11.736Z,
 
 GET /v1/tasks/{task}/queue,2.9,2026-12-26T11:06:22.169Z,
 
-GET /v1/tasks/{task}/rule-runs,2.3,2026-12-24T19:16:06.431Z,
+GET /v1/tasks/{task}/rule-runs,2.9,2026-12-26T10:21:28.159Z,
 
 GET /v1/tasks/{task}/todos,5.0,2026-12-26T10:20:50.984Z,
 
@@ -1293,9 +1293,9 @@ PUT /v1/vault/items/{id}/send,2.7,2026-12-26T09:30:22.340Z,
 
 PUT /v1/vault/items/{id}/vm,3.1,2026-12-26T09:30:27.704Z,
 
-PUT /v1/vault/items/{id}/vm/sessions/{session},3.9,2026-12-24T19:16:06.431Z,
+PUT /v1/vault/items/{id}/vm/sessions/{session},3.4,2026-12-26T10:21:04.621Z,
 
-GET /v1/vnc/{request},1.2,2026-12-24T19:16:06.431Z,
+GET /v1/vnc/{request},1.0,2026-12-26T10:15:40.798Z,
 
 GET /v1/whiteboards,2.8,2026-12-26T11:06:54.949Z,
 
@@ -1321,7 +1321,7 @@ GET /v1/workgroups/{wg}/auto-merge,2.1,2026-12-26T09:24:25.425Z,
 
 PUT /v1/workgroups/{wg}/auto-merge,3.0,2026-12-26T09:24:43.962Z,
 
-GET /v1/workgroups/{wg}/charges,3.7,2026-12-24T19:16:06.431Z,
+GET /v1/workgroups/{wg}/charges,3.2,2026-12-26T10:21:05.603Z,
 
 GET /v1/workgroups/{wg}/ci-starts,2.2,2026-12-26T11:07:46.490Z,
 
@@ -1371,7 +1371,7 @@ POST /v1/workgroups/{wg}/merge-requests/{request}/cancel,9.1,2026-12-26T10:21:04
 
 GET /v1/workgroups/{wg}/placement,3.8,2026-12-26T11:09:00.307Z,
 
-PUT /v1/workgroups/{wg}/placement,4.8,2026-12-24T18:37:54.447Z,
+PUT /v1/workgroups/{wg}/placement,4.2,2026-12-26T10:21:39.516Z,
 
 POST /v1/workgroups/{wg}/pr-involvement,2.8,2026-12-26T09:25:31.917Z,
 
@@ -1391,9 +1391,9 @@ GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag},3.8,2026-12-26T11:09:05.519Z,
 
 PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee,4.2,2026-12-26T09:30:44.638Z,
 
-PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge,11.4,2026-12-24T18:37:54.447Z,
+PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge,9.1,2026-12-26T10:21:08.139Z,
 
-GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions,10.2,2026-12-24T19:10:49.635Z,
+GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions,9.3,2026-12-26T10:21:08.654Z,
 
 GET /v1/workgroups/{wg}/release-approvals,4.7,2026-12-26T11:09:48.679Z,
 
@@ -1403,10 +1403,10 @@ GET /v1/workgroups/{wg}/release-overview,2.8,2026-12-26T11:11:13.075Z,
 
 GET /v1/workgroups/{wg}/tasks,15.9,2026-12-26T11:10:21.779Z,
 
-POST /v1/workgroups/{wg}/vms/{vm}/switch,4.1,2026-12-24T19:16:06.431Z,
+POST /v1/workgroups/{wg}/vms/{vm}/switch,4.0,2026-12-26T10:21:09.156Z,
 
 GET /v1/wraps,3.0,2026-12-26T11:03:03.467Z,
 
 POST /v1/wraps,3.7,2026-12-26T11:11:13.463Z,
 
-GET /{rest:path},1.6,2026-12-24T18:25:47.691Z,
+GET /{rest:path},1.1,2026-12-26T10:21:09.638Z,
