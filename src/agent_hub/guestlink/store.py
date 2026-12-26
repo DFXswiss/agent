@@ -41,6 +41,13 @@ The guest of a work VM speaks to the hub itself instead of being asked by its de
    link older than `LINK_AGE_MAX` counts as ended. A report of an ended link is `401 key_revoked` and refreshes nothing;
    `states` names it no more. The row stays (E-66).
 
+**Session VMs** (ML-06, second part, migration `20261226120245_guest_link_session`): the same link, enrollment, report
+and end exist for a session VM (`vm_kind` `session`, ID `vm-<8 hex>`), whose guest's control process holds the key.
+The hub links a session VM only for the device its own `hub.vm` row places it on (`_SESSION_VM`, `not_found`
+otherwise), because from the next slices on a link speaks for the sessions the hub places on that VM; the bound of
+`LINKS_MAX` links in `RECENT` and the answer of `states` hold per kind, and `states` answers the kind the device asks
+for (`work` unless it asks for `session`), so a device of today never reads a session VM's link.
+
 Each request is one short transaction of at most four statements, each a lock taken with `try` or one bounded probe of
 an index (the primary key, `guest_link_enroll`, `guest_link_made`, `guest_link_seen`, `guest_link_vm_enrolled` or
 `guest_link_vm_pending`, `_LIVE_OF_VM`); every writer of a VM's rows holds the VM's link lock, so no statement waits for
@@ -107,8 +114,13 @@ _LOCK = "SELECT pg_try_advisory_xact_lock(hashtextextended('guest_link:' || %s::
 """The device's issuance lock, taken with `try`: two links of one device are made one after the other, so the count and
 the insert of `issue` hold together; a request that finds it held is answered `429` at once and never waits."""
 _RECENT_COUNT = (
-    "SELECT count(*) FROM (SELECT 1 FROM hub.guest_link WHERE device_id = %s AND created_at > %s LIMIT %s) AS recent"
+    "SELECT count(*) FROM (SELECT 1 FROM hub.guest_link WHERE device_id = %s AND vm_kind = %s AND created_at > %s"
+    " LIMIT %s) AS recent"
 )
+"""The device's links of one kind made within `RECENT`, by `guest_link_made`: the probe reads the device's rows of both
+kinds made then, at most `LINKS_MAX` of each, since each kind is bounded by this count."""
+_SESSION_VM = "SELECT 1 FROM hub.vm WHERE id = %s AND device_id = %s AND state <> 'deleted'"
+"""A session VM the hub places on the device (primary key of `hub.vm`)."""
 _CODE = "SELECT device_id, vm_id FROM hub.guest_link WHERE enroll_hash = %s"
 """The device and the VM of a code (unique index `guest_link_enroll`), read before the VM's lock is taken."""
 _VM_LOCK = "SELECT pg_try_advisory_xact_lock(hashtextextended('guest_vm:' || %s::text || ':' || %s, 0))"
@@ -152,12 +164,14 @@ _STATES = (
     "SELECT id, vm_id, created_at, enrolled_at, heard_at, helper_ok FROM ("
     " SELECT DISTINCT ON (vm_id) id, vm_id, created_at, enrolled_at, heard_at, helper_ok FROM hub.guest_link"
     " WHERE device_id = %(device)s AND seen_at > %(recent)s AND ended_at IS NULL AND created_at > %(oldest)s"
+    " AND vm_kind = %(kind)s"
     " ORDER BY vm_id, enrolled_at IS NOT NULL DESC, created_at DESC, id DESC) AS per_vm"
     " ORDER BY created_at DESC, id DESC LIMIT %(limit)s"
 )
-"""One link per work VM - its newest live enrolled link, else its newest live link - chosen in the statement before the
-limit, over the device's rows of `guest_link_seen` within `RECENT`: at most the `LINKS_MAX` links it made then and one
-reporting link per VM it runs, so the read is bounded by the issuance bound and the device's VMs."""
+"""One link per VM of the kind asked for - its newest live enrolled link, else its newest live link - chosen in the
+statement before the limit, over the device's rows of `guest_link_seen` within `RECENT`: at most the `LINKS_MAX` links
+of each kind it made then and one reporting link per VM it runs, so the read is bounded by the issuance bound and the
+device's VMs."""
 
 
 def enroll_text(code: str, public_key: str) -> bytes:
@@ -185,13 +199,16 @@ def _verified(public_key: bytes, signature: str, text: bytes) -> bool:
 
 
 def issue(connection: Connection, device: UUID, body: LinkRequest, *, clock: Clock, hub: str) -> dict[str, Any]:
-    """A new link of the device's work VM with its single-use code (module docstring, point 1); the count and the
-    insert under the device's issuance lock, never waited for (`_LOCK`), at the hub's time read under it."""
+    """A new link of the device's work VM or session VM with its single-use code (module docstring, point 1 and
+    "Session VMs"); the count and the insert under the device's issuance lock, never waited for (`_LOCK`), at the hub's
+    time read under it."""
+    if body.vm_kind == "session" and connection.execute(_SESSION_VM, (body.vm_id, device)).fetchone() is None:
+        raise HubError("not_found")
     locked = connection.execute(_LOCK, (device,)).fetchone()
     if locked is None or not locked[0]:
         raise HubError("rate_limited", headers={"Retry-After": "1"})
     now = clock()  # under the lock: no time read before it decides anything after it
-    found = connection.execute(_RECENT_COUNT, (device, now - RECENT, LINKS_MAX)).fetchone()
+    found = connection.execute(_RECENT_COUNT, (device, body.vm_kind, now - RECENT, LINKS_MAX)).fetchone()
     if found is not None and int(found[0]) >= LINKS_MAX:
         raise HubError("rate_limited", headers={"Retry-After": str(int(RECENT.total_seconds()))})
     code = secrets.token_bytes(CODE_BYTES)
@@ -316,11 +333,12 @@ class LinkState:
         return "silent"
 
 
-def states(connection: Connection, device: UUID, *, now: datetime) -> dict[str, Any]:
-    """The device's live links made or heard within `RECENT`, newest first, one per work VM: its newest enrolled link,
-    else its newest link, chosen in the statement (`_STATES`, module docstring, point 4); with how often a guest reports
-    (`REPORT_S`) and how long after a VM's own answer the device may take `live` as its answer (`OWN_ASK_MAX_S`)."""
-    values = {"device": device, "recent": now - RECENT, "oldest": now - LINK_AGE_MAX, "limit": LINKS_MAX}
+def states(connection: Connection, device: UUID, *, now: datetime, kind: str = "work") -> dict[str, Any]:
+    """The device's live links of `kind` made or heard within `RECENT`, newest first, one per VM: its newest enrolled
+    link, else its newest link, chosen in the statement (`_STATES`, module docstring, point 4); with how often a guest
+    reports (`REPORT_S`) and how long after a VM's own answer the device may take `live` as its answer
+    (`OWN_ASK_MAX_S`)."""
+    values = {"device": device, "recent": now - RECENT, "oldest": now - LINK_AGE_MAX, "limit": LINKS_MAX, "kind": kind}
     links = [LinkState(*row) for row in connection.execute(_STATES, values).fetchall()]
     return {
         "links": [

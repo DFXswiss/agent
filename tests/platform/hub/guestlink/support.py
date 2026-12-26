@@ -21,6 +21,8 @@ LINKS = "/v1/device/guest-links"
 ENROLL = "/v1/guest/enroll"
 HEALTH = "/v1/guest/health"
 VM = "wvm-0a1b2c3d"
+SESSION_VM = "vm-0a1b2c3d"
+"""A session VM (ML-06, second part); its link needs a `hub.vm` row on the device (`Bench.place`)."""
 
 
 def b64u(raw: bytes) -> str:
@@ -94,8 +96,10 @@ class Bench:
         return cls(world.hub, world, device, other, fleet.client(device), fleet.client(other), world.hub.client())
 
     def linked(self, vm: str = VM, *, client: SignedClient | None = None) -> Guest:
-        """A new link of `vm` from the device (or `client`'s device), as a guest that holds its code."""
-        answer = (client or self.client).post(LINKS, json={"vm_kind": "work", "vm_id": vm})
+        """A new link of `vm` from the device (or `client`'s device), as a guest that holds its code; the kind follows
+        the ID's form (ML-06, second part: `vm-<8 hex>` is a session VM)."""
+        kind = "work" if vm.startswith("wvm-") else "session"
+        answer = (client or self.client).post(LINKS, json={"vm_kind": kind, "vm_id": vm})
         assert answer.status_code == 200, answer.text
         return Guest(code=answer.json()["code"])
 
@@ -107,10 +111,21 @@ class Bench:
         guest.link = answer.json()["link"]
         return guest
 
-    def states(self, client: SignedClient | None = None) -> dict[str, str]:
-        answer = (client or self.client).get(LINKS)
+    def states(self, client: SignedClient | None = None, *, kind: str | None = None) -> dict[str, str]:
+        params = {} if kind is None else {"kind": kind}
+        answer = (client or self.client).get(LINKS, params=params)
         assert answer.status_code == 200, answer.text
         return {item["vm_id"]: item["state"] for item in answer.json()["links"]}
+
+    def place(self, vm: str = SESSION_VM, *, device: Actor | None = None, state: str = "running") -> None:
+        """A session VM the hub places on the device (or on `device`), as `hub.vm` holds it."""
+        now = self.hub.clock()
+        with self.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(
+                "INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib,"
+                " created_at, state_at) VALUES (%s, %s, NULL, %s, 'golden-1', 1, 2048, 15, %s, %s)",
+                (vm, (device or self.device).id, state, now, now),
+            )
 
     def rows(self, query: str, *params: object) -> list[tuple[Any, ...]]:
         return self.world.rows(query, *params)

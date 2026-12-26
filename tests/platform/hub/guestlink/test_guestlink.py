@@ -11,6 +11,8 @@ work VM speaks to the hub itself, behind the switch `guest_hub_link`.
 - `GET /v1/device/guest-links`: the hub decides the state of each of the device's recent links - `live`, `pending`,
   `silent` - one per work VM, never another device's.
 - An organization's own device gets `403`; with the switch off no route exists (`404`).
+- Session VMs (second part): a link only for the device `hub.vm` places the VM on, an ID that fits the kind, the bound
+  of links per kind, `states` of the kind asked for, and the end of the VM.
 - The models refuse what the contract refuses (the fixtures of `contracts/fixtures/api/*guest*`).
 """
 
@@ -37,7 +39,7 @@ from agent_hub.guestlink.models import EndRequest, EnrollRequest, HealthRequest,
 from tests.platform.contracts.harness import CONTRACTS
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.device.support import Fleet, org_device_scene
-from tests.platform.hub.guestlink.support import ENROLL, HEALTH, LINKS, VM, Bench, Guest, b64u
+from tests.platform.hub.guestlink.support import ENROLL, HEALTH, LINKS, SESSION_VM, VM, Bench, Guest, b64u
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.scheduler.test_runner_version_timing import V7
 
@@ -514,6 +516,72 @@ def test_no_route_exists_while_the_switch_is_off(bench: Bench) -> None:
     assert bench.guest_client.post(HEALTH, json=guest.health_body(bench.hub), extensions=INVALID).status_code == 404
     assert bench.rows("SELECT count(*) FROM hub.guest_link") == [(0,)]
     assert "guest_links" not in bench.client.get("/v1/device/state").json()
+
+
+# --- session VMs (ML-06, second part) --------------------------------------------------------------------------------
+
+
+def test_a_session_vm_is_linked_only_for_the_device_the_hub_places_it_on(bench: Bench) -> None:
+    unknown = bench.client.post(LINKS, json={"vm_kind": "session", "vm_id": SESSION_VM})
+    assert (unknown.status_code, unknown.json()["error"]) == (404, "not_found")
+    bench.place(SESSION_VM, device=bench.other)
+    elsewhere = bench.client.post(LINKS, json={"vm_kind": "session", "vm_id": SESSION_VM})
+    assert (elsewhere.status_code, elsewhere.json()["error"]) == (404, "not_found")
+    bench.place("vm-0000dead", state="deleted")
+    gone = bench.client.post(LINKS, json={"vm_kind": "session", "vm_id": "vm-0000dead"})
+    assert (gone.status_code, gone.json()["error"]) == (404, "not_found")
+    assert bench.rows("SELECT count(*) FROM hub.guest_link") == [(0,)]
+    bench.linked(SESSION_VM, client=bench.other_client)  # the device the hub places it on
+    assert bench.rows("SELECT vm_kind, vm_id, device_id::text FROM hub.guest_link") == [
+        ("session", SESSION_VM, bench.other.id)
+    ]
+
+
+def test_the_vm_id_must_fit_the_kind(bench: Bench) -> None:
+    bench.place(SESSION_VM)
+    for body in ({"vm_kind": "session", "vm_id": VM}, {"vm_kind": "work", "vm_id": SESSION_VM}):
+        refused = bench.client.post(LINKS, json=body, extensions=INVALID)
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid"), body
+    refused = bench.client.get(LINKS, params={"kind": "browser"}, extensions=INVALID)
+    assert refused.status_code == 400
+    assert bench.rows("SELECT count(*) FROM hub.guest_link") == [(0,)]
+
+
+def test_a_session_link_reports_and_is_read_only_by_its_kind(bench: Bench) -> None:
+    """A session VM's guest signs in and reports as a work VM's does; `states` names it only to a device that asks for
+    session VMs, so a runner of the first part never reads an entry outside its contract."""
+    bench.place(SESSION_VM)
+    work, session = bench.enrolled(VM), bench.enrolled(SESSION_VM)
+    for guest in (work, session):
+        answer = bench.guest_client.post(HEALTH, json=guest.health_body(bench.hub))
+        assert answer.status_code == 200, answer.text
+    assert bench.states() == {VM: "live"}
+    assert bench.states(kind="work") == {VM: "live"}
+    assert bench.states(kind="session") == {SESSION_VM: "live"}
+    assert bench.states(bench.other_client, kind="session") == {}
+
+
+def test_the_bound_of_links_holds_per_kind(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(store, "LINKS_MAX", 2)
+    bench.place(SESSION_VM)
+    bench.place("vm-00000001")
+    bench.linked("wvm-00000001")
+    bench.linked("wvm-00000002")
+    refused = bench.client.post(LINKS, json={"vm_kind": "work", "vm_id": "wvm-00000003"})
+    assert (refused.status_code, refused.json()["error"]) == (429, "rate_limited")
+    bench.linked(SESSION_VM)  # the work VMs' links count nothing against the session VMs'
+    bench.linked("vm-00000001")
+    refused = bench.client.post(LINKS, json={"vm_kind": "session", "vm_id": SESSION_VM})
+    assert (refused.status_code, refused.json()["error"]) == (429, "rate_limited")
+
+
+def test_the_end_of_a_session_vm_ends_its_link(bench: Bench) -> None:
+    bench.place(SESSION_VM)
+    guest = bench.enrolled(SESSION_VM)
+    assert bench.client.post(END, json={"vm_id": SESSION_VM}).json() == {"ended": 1}
+    refused = bench.guest_client.post(HEALTH, json=guest.health_body(bench.hub))
+    assert (refused.status_code, refused.json()["error"]) == (401, "key_revoked")
+    assert bench.states(kind="session") == {}
 
 
 # --- the models and the contract -------------------------------------------------------------------------------------
