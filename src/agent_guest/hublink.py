@@ -10,10 +10,10 @@ The runner hands the control process the single-use code of the VM's link once (
    deadline. The sign-in runs in a thread of its own beside the route's answer, so the runner never waits for the hub;
    it learns the outcome from the hub (``enrolled``). A new link replaces the kept one only once its sign-in succeeded.
 2. **Reports.** Every ``report_s`` seconds (the hub's figure, ``REPORT_S`` until it names one) it reports the VM's
-   health signed with the key (``POST /v1/guest/health``): ``helper_ok`` while the VM is not broken (a session VM has
-   no job helper; its control process answers for it), ``jobs_running`` 0, its uptime, numbered by ``seq``. A report
-   the hub answers ``401 key_revoked`` drops the link while it is still the one reported for, so the VM keeps no
-   ended link; the runner then hands a new code.
+   health signed with the key (``POST /v1/guest/health``): ``helper_ok`` while the VM is not broken and assigned (a
+   session VM has no job helper; its control process answers for it with the runner's own check), ``jobs_running``
+   0, its uptime, numbered by ``seq``. A report the hub answers ``401 key_revoked`` drops the link while it is still
+   the one reported for, so the VM keeps no ended link; the runner then hands a new code.
 
 The key and the code never leave this process: no file, journal record, log line or socket holds them, and a restart of
 the process or of the VM draws a new key, whose link the runner asks for again (the hub names the old one silent). No

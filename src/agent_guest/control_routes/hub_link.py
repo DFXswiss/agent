@@ -19,11 +19,13 @@ _LOCK = threading.Lock()
 
 
 def linker(context: ControlContext) -> HubLink:
-    """The process's one `HubLink`, made at its first code and stopped with the process."""
+    """The process's one `HubLink`, made at its first code and stopped with the process. Its `helper_ok` is the
+    runner's own check of the VM (`agent_runner.vm.lifecycle._ours`): not broken and assigned; the workgroup it is
+    assigned to cannot change (``assign`` refuses every other assignment), so the hub's `live` stands for that check."""
     with _LOCK:
         if context.hub_link is None:
             state = context.state
-            made = HubLink(lambda: not state.broken)
+            made = HubLink(lambda: not state.broken and state.assignment is not None)
             context.hub_link = made
             context.on_close(made.stop)
         found: HubLink = context.hub_link

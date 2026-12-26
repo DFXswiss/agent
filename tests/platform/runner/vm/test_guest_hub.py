@@ -11,12 +11,15 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 from datetime import datetime, timedelta
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
+from agent_runner.guestlink.errors import GuestError
 from agent_runner.sync.http import HubRefusal, HubTransportError
-from agent_runner.vm import guest_hub
+from agent_runner.sync.runtime import SyncRuntime
+from agent_runner.vm import guest_hub, tasks
 from agent_runner.vm.guest_hub import SessionLinks, code_of, states_of
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.pool import VmSettings
@@ -217,8 +220,10 @@ def test_the_states_take_the_contracts_form_only() -> None:
     found = states_of({"links": [entry], "own_ask_max_s": 600})
     assert found.links["vm-0a1b2c3d"] == guest_hub.Entry("live", True)
     assert found.own_ask_max_s == 600
-    assert states_of({"links": [], "own_ask_max_s": True}).own_ask_max_s is None
-    assert states_of({"links": []}).own_ask_max_s is None
+    assert found.own_ask_fault is None
+    assert states_of({"links": [], "own_ask_max_s": True}) == guest_hub.States({}, None, "unreadable")
+    assert states_of({"links": [], "own_ask_max_s": 3601}) == guest_hub.States({}, None, "unreadable")
+    assert states_of({"links": []}) == guest_hub.States({}, None, "missing")
     for bad in (
         {"links": "none"},
         {"links": [entry, entry]},
@@ -302,3 +307,291 @@ def test_the_end_is_sent_again_only_after_a_named_delay() -> None:
     asyncio.run(main())
     assert calls == [guest_hub.END_ROUTE, guest_hub.END_ROUTE]
     assert slept == [2.0]
+
+
+# -- the paths of one VM without the health pass ---------------------------------------------------------------------
+
+VM_A = "vm-0a1b2c3d"
+VM_B = "vm-0a1b2c3e"
+Logs = list[tuple[str, dict[str, str | int]]]
+
+
+class Guest:
+    """The guest's `POST /v1/hub-link`: every code it was handed, and the failure it answers with."""
+
+    def __init__(self, fail: BaseException | None = None) -> None:
+        self.handed: list[str] = []
+        self.fail = fail
+
+    async def hub_link(self, code: str, hub: str, expires_text: str, *, timeout: float) -> None:
+        self.handed.append(code)
+        if self.fail is not None:
+            raise self.fail
+
+
+def unit_links(hub: Hub, logs: Logs, *, holds: bool | BaseException = True) -> SessionLinks:
+    """Session links over `hub` at the fixed time `NOW`, `guest_links` named."""
+
+    async def holds_change(_vm_id: str) -> bool:
+        if isinstance(holds, BaseException):
+            raise holds
+        return holds
+
+    return SessionLinks(
+        request=hub,
+        desired=lambda: {"guest_links": True},
+        holds_change=holds_change,
+        now=lambda: NOW,
+        log=lambda name, fields: logs.append((name, fields)),
+    )
+
+
+def test_a_bound_the_device_cannot_apply_is_logged_once_per_change() -> None:
+    hub = Hub()
+    logs: Logs = []
+
+    async def main() -> list[int | None]:
+        links = unit_links(hub, logs)
+        found = []
+        for own in (None, None, 600, 600, "600"):
+            hub.own_ask = own
+            states = await links.read({VM_A})
+            found.append(None if states is None else states.own_ask_max_s)
+        return found
+
+    found = asyncio.run(main())
+    assert found == [None, None, 600, 600, None]
+    assert logs == [
+        ("vm.guest_own_ask", {"state": "unreadable", "cause": "decision_missing"}),
+        ("vm.guest_own_ask", {"state": "named"}),
+        ("vm.guest_own_ask", {"state": "unreadable", "cause": "decision_missing"}),
+    ]
+
+
+def test_a_read_without_the_field_names_it_missing() -> None:
+    logs: Logs = []
+
+    async def request(method: str, target: str, body: Mapping[str, Any] | None) -> Mapping[str, Any]:
+        return {"links": []}
+
+    async def main() -> None:
+        links = unit_links(Hub(), logs)
+        links.request = request
+        await links.read({VM_A})
+
+    asyncio.run(main())
+    assert logs == [("vm.guest_own_ask", {"state": "missing", "cause": "decision_missing"})]
+
+
+def test_a_read_forgets_the_vms_that_stopped() -> None:
+    logs: Logs = []
+
+    async def main() -> SessionLinks:
+        links = unit_links(Hub(), logs)
+        links.answered = {VM_A: NOW, VM_B: NOW}
+        links.code_until = {VM_A: NOW, VM_B: NOW}
+        links.without_change = {VM_A, VM_B}
+        await links.read({VM_B})
+        return links
+
+    links = asyncio.run(main())
+    assert links.answered == {VM_B: NOW}
+    assert links.code_until == {VM_B: NOW}
+    assert links.without_change == {VM_B}
+
+
+def test_an_unreadable_golden_record_hands_no_code() -> None:
+    hub, guest = Hub(), Guest()
+    logs: Logs = []
+
+    async def main() -> None:
+        await unit_links(hub, logs, holds=OSError("gone")).link(VM_A, cast(Any, guest))
+
+    asyncio.run(main())
+    assert logs == [("vm.guest_link_unread", {"vm_id": VM_A, "cause": "error=OSError"})]
+    assert hub.calls == []
+    assert guest.handed == []
+
+
+def test_a_guest_without_the_change_is_asked_no_code_while_it_runs() -> None:
+    hub, guest = Hub(), Guest()
+    logs: Logs = []
+
+    async def main() -> tuple[bool, bool]:
+        links = unit_links(hub, logs, holds=False)
+        states = await links.read({VM_A})
+        before = links.wants_code(VM_A, states)
+        await links.link(VM_A, cast(Any, guest))
+        return before, links.wants_code(VM_A, states)
+
+    assert asyncio.run(main()) == (True, False)
+    assert hub.posts() == []
+    assert guest.handed == []
+
+
+def test_a_held_device_asks_no_code_in_the_link_either() -> None:
+    hub, guest = Hub(), Guest()
+    logs: Logs = []
+
+    async def main() -> None:
+        links = unit_links(hub, logs)
+        links.link_after = NOW + timedelta(seconds=1)
+        await links.link(VM_A, cast(Any, guest))
+
+    asyncio.run(main())
+    assert hub.posts() == []
+    assert guest.handed == []
+
+
+def test_a_failed_hand_over_is_logged_and_binds_the_code() -> None:
+    hub = Hub()
+    logs: Logs = []
+    guest = Guest(GuestError("guest_unreachable", "hub_link"))
+
+    async def main() -> SessionLinks:
+        links = unit_links(hub, logs)
+        await links.link(VM_A, cast(Any, guest))
+        return links
+
+    links = asyncio.run(main())
+    assert guest.handed == [CODE]
+    assert logs == [("vm.guest_link_unhanded", {"vm_id": VM_A, "cause": "code=guest_unreachable"})]
+    assert links.code_until == {VM_A: datetime.fromisoformat("2099-01-01T00:00:00+00:00")}
+
+
+def refused(refusal: BaseException, *, read: bool) -> tuple[SessionLinks, Logs]:
+    """The links after one refused code of `VM_A`, with or without a read of the hub's bound (600) before it."""
+    hub = Hub()
+    logs: Logs = []
+    hub.grant = refusal
+
+    async def main() -> SessionLinks:
+        links = unit_links(hub, logs)
+        if read:
+            await links.read({VM_A, VM_B})
+        await links.link(VM_A, cast(Any, Guest()))
+        return links
+
+    return asyncio.run(main()), logs
+
+
+def test_a_404_holds_the_codes_of_that_vm_alone_for_the_hubs_bound() -> None:
+    links, logs = refused(HubRefusal(404, "not_found"), read=True)
+    assert links.code_until == {VM_A: NOW + timedelta(seconds=600)}
+    assert links.link_after is None
+    states = guest_hub.States({}, 600)
+    assert links.wants_code(VM_A, states) is False
+    assert links.wants_code(VM_B, states) is True
+    unread = ("vm.guest_link_unread", {"vm_id": VM_A, "cause": "status=404 code=not_found", "held_s": 600})
+    assert logs[-1] == unread
+
+
+def test_without_a_bound_a_404_holds_for_the_longest_the_contract_allows() -> None:
+    links, _ = refused(HubRefusal(404, "not_found"), read=False)
+    assert links.code_until == {VM_A: NOW + timedelta(seconds=3600)}
+
+
+def test_a_400_of_an_older_hub_holds_every_code_of_the_device() -> None:
+    links, logs = refused(HubRefusal(400, "request_invalid"), read=True)
+    assert links.link_after == NOW + timedelta(seconds=600)
+    assert links.code_until == {}
+    assert links.wants_code(VM_B, guest_hub.States({}, 600)) is False
+    assert logs[-1][1]["held_s"] == 600
+
+
+def test_a_named_delay_of_a_404_wins_over_the_bound() -> None:
+    links, _ = refused(HubRefusal(404, "not_found", retry_after=7), read=True)
+    assert links.code_until == {VM_A: NOW + timedelta(seconds=7)}
+
+
+def test_another_refusal_without_a_delay_holds_nothing() -> None:
+    links, logs = refused(HubRefusal(409, "conflict"), read=True)
+    assert links.link_after is None
+    assert links.code_until == {}
+    assert logs[-1][1]["held_s"] == 0
+
+
+def test_a_hub_call_that_fails_hands_no_code() -> None:
+    links, logs = refused(RuntimeError("broken"), read=False)
+    assert links.code_until == {}
+    assert logs == [("vm.guest_link_unread", {"vm_id": VM_A, "cause": "error=RuntimeError"})]
+
+
+def test_an_end_the_hub_does_not_know_is_not_sent_again() -> None:
+    hub = Hub()
+    logs: Logs = []
+    hub.fail = HubRefusal(404, "not_found", retry_after=5)
+
+    async def main() -> None:
+        links = unit_links(hub, logs)
+        links.end(VM_A)
+        await asyncio.gather(*links.ends)
+
+    asyncio.run(main())
+    assert len(hub.calls) == 1
+    assert logs == [("vm.guest_end_unsent", {"vm_id": VM_A, "cause": "status=404 code=not_found"})]
+
+
+def test_an_end_stops_once_the_switch_is_off() -> None:
+    hub = Hub()
+    logs: Logs = []
+    hub.fail = HubRefusal(429, "rate_limited", retry_after=2)
+    switch = {"guest_links": True}
+
+    async def sleep(_seconds: float) -> None:
+        switch["guest_links"] = False
+
+    async def main() -> None:
+        links = unit_links(hub, logs)
+        links.desired = lambda: switch
+        links.sleep = sleep
+        links.end(VM_A)  # sent once, then the switch goes off during the hub's delay
+        links.end(VM_B)  # the switch goes off before its task runs: nothing is sent
+        await asyncio.gather(*links.ends)
+
+    asyncio.run(main())
+    assert hub.calls == [("POST", guest_hub.END_ROUTE, {"vm_id": VM_A})]
+    assert logs == []
+
+
+def test_a_pass_without_a_running_vm_cancels_the_read(harness: Harness) -> None:
+    hub = Hub()
+    logs: Logs = []
+
+    async def body(manager: VmManager) -> Any:
+        links_of(manager, hub, logs, holds=True)
+        await manager.health_pass()
+        return dict(manager._failures)
+
+    assert harness.run(body) == {}
+    assert hub.calls == []
+
+
+# -- the device's request to the hub (`vm.tasks.hub_request`) -------------------------------------------------------
+
+
+class Client:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, dict[str, Any] | None]] = []
+
+    async def request(self, method: str, target: str, body: dict[str, Any] | None) -> Mapping[str, Any]:
+        self.calls.append((method, target, body))
+        return {"links": []}
+
+
+def test_the_hub_request_of_a_device_that_is_not_enrolled_fails() -> None:
+    with pytest.raises(HubTransportError) as raised:
+        asyncio.run(tasks.hub_request(SimpleNamespace(identity=None), "GET", guest_hub.STATES_TARGET, None))
+    assert raised.value.reason == "not_enrolled"
+
+
+def test_the_hub_request_goes_through_the_devices_hub_client() -> None:
+    client = Client()
+    sync = SyncRuntime(
+        client=cast(Any, client), pusher=cast(Any, None), ws=cast(Any, None), storage_key=b"", wall=lambda: 0.0
+    )
+    context = SimpleNamespace(identity=object(), sync_runtime=sync)
+    got = asyncio.run(tasks.hub_request(context, "GET", guest_hub.STATES_TARGET, None))
+    asyncio.run(tasks.hub_request(context, "POST", guest_hub.END_ROUTE, {"vm_id": VM_A}))
+    assert got == {"links": []}
+    assert client.calls == [("GET", guest_hub.STATES_TARGET, None), ("POST", guest_hub.END_ROUTE, {"vm_id": VM_A})]

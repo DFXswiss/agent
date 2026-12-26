@@ -196,6 +196,8 @@ def test_a_failure_of_the_network_is_status_0() -> None:
 
 # --- the route of the control socket ---------------------------------------------------------------------------------
 
+ORG_ID = "01a1ee56-5e00-7001-8f1b-340691d99f01"
+WG_ID = "01a1ee56-5e00-7002-8f1b-340691d99f02"
 UNREACHABLE = "http://127.0.0.1:9"
 """A hub that refuses every connection: the sign-in beside the answer fails at once and sends nothing anywhere."""
 
@@ -234,3 +236,72 @@ def test_the_link_stops_with_the_control_process(context: ControlContext) -> Non
     signing_in.join(5)
     assert not signing_in.is_alive()
     assert (made.link, made.report()) == (None, None)  # stopped before any sign-in: no link, nothing sent
+
+
+def test_the_reported_health_is_the_runners_own_check(control_client: ControlClient, context: ControlContext) -> None:
+    made = hub_link_routes.linker(context)
+    unassigned = made.healthy()
+    body = {"vm_id": "vm-0a1b2c3d", "org_id": ORG_ID, "wg_id": WG_ID}
+    assert control_client.request("POST", "/v1/assign", body).status == 200
+    assigned = made.healthy()
+    context.state.mark_broken()
+    assert (unassigned, assigned, made.healthy()) == (False, True, False)
+
+
+# --- the parts beside the calls --------------------------------------------------------------------------------------
+
+
+def test_a_retry_after_and_a_body_that_cannot_be_read_are_none() -> None:
+    assert hublink._retry_after("soon") is None
+    assert hublink._retry_after("-3") == 0.0
+    assert hublink._parsed(b"not json") is None
+    assert hublink._parsed(b"[1]") is None
+
+
+def test_the_uptime_is_0_when_the_kernels_file_cannot_be_read(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    uptime = tmp_path / "uptime"
+    monkeypatch.setattr(hublink, "UPTIME_FILE", str(uptime))
+    assert hublink.uptime_s() == 0
+    uptime.write_text("1234.56 99.0\n", encoding="ascii")
+    assert hublink.uptime_s() == 1234
+
+
+def test_key_revoked_for_a_link_replaced_meanwhile_keeps_the_new_one() -> None:
+    other = "01930028-0000-7000-8000-0000000000e2"
+    hub = Hub(OK)
+    link = _enrolled(hub)
+
+    def post(url: str, body: dict[str, Any]) -> Answer:
+        hub.calls.append((url, body))
+        if url.endswith("/v1/guest/enroll"):
+            return Answer(200, {"link": other, "report_s": 30})
+        assert link.enroll(_code(), HUB, link.monotonic() + 5)  # a new link signs in while the report is on its way
+        return Answer(401, {"error": "key_revoked"})
+
+    link.post = post
+    assert link.report() == 401
+    assert link.link == other
+
+
+def test_a_failed_report_never_ends_the_reports(capsys: pytest.CaptureFixture[str]) -> None:
+    failed = threading.Event()
+    reports: list[str] = []
+
+    def post(url: str, body: dict[str, Any]) -> Answer:
+        if url.endswith("/v1/guest/enroll"):
+            return OK
+        reports.append(url)
+        if len(reports) >= 2:
+            failed.set()
+        raise RuntimeError("broken")
+
+    link = HubLink(lambda: True, post=post, new_key=Ed25519PrivateKey.generate, wall=lambda: NOW, uptime=lambda: 42)
+    assert link.enroll(_code(), HUB, link.monotonic() + 5)
+    link.report_s = 0  # no wait between the reports: the test ends at once
+    thread = threading.Thread(target=link._report_loop)
+    thread.start()
+    assert failed.wait(5)
+    link.stop()
+    thread.join(5)
+    assert not thread.is_alive()
+    assert "report_failed error=RuntimeError" in capsys.readouterr().err
