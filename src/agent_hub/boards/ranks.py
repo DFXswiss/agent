@@ -57,8 +57,9 @@ this move holds is answered the same way.
 the global audit lock first (`taskstate.WAIT_AUDIT_LOCK`), then the rows of the moved tasks and of a spread's
 neighbours `FOR UPDATE` in the order of their IDs - without waiting (`taskstate.KEY_ROWS`): under the audit lock the
 only holder of such a row is an insert that names the task, whose `FOR KEY SHARE` waits for the audit lock next, so a
-wait there would be a deadlock. The move is then `409 conflict` with `detail.reason` `rank` (`concurrent`), nothing is
-moved, and the client sends it again.
+wait there would be a deadlock. The move is then `409 conflict` with `detail.reason` `rank` (`concurrent`) and nothing
+is moved; the web client sends it again by itself, at most twice (`withRankResend` of `web/src/core/work/dnd.ts`), and
+then says the refusal in its own words (03-api.md, the rank of a task).
 """
 
 from __future__ import annotations

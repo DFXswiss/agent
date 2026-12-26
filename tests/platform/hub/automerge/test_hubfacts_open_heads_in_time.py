@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -29,8 +30,9 @@ from agent_hub.automerge import hubfacts
 from agent_hub.pulls import metrics
 from tests.platform.hub.automerge import support
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import HEAD, Scene, scene
-from tests.platform.hub.automerge.test_merge_inputs_lifecycle import FINISHED, _kept, _many, _row
+from tests.platform.hub.automerge.test_merge_inputs_lifecycle import FINISHED, MANY, _kept, _many, _row
 from tests.platform.hub.conftest import FIXED_NOW
+from tests.platform.hub.seeding import seeding
 
 __all__ = ["scene"]
 
@@ -189,6 +191,82 @@ def test_every_change_comes_before_every_rebuild_of_facts_that_merely_aged(repla
     assert not changed & set(replay.started["after"])
     assert len(replay.started["after"]) == hubfacts.PER_PASS
     assert replay.most == {"urgent": min(len(changed), hubfacts.CONCURRENT), "after": hubfacts.CONCURRENT}
+
+
+def test_reviewed_pull_requests_keep_fresh_facts_while_the_changes_never_end(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The incident of 2026-12-26: about 88 pull requests changed again with every push to their base, one build at a
+    time (the client of the one App), 15 seconds each, and 13 reviewed ones whose facts were an hour old. After the ten
+    minutes a first round takes, the facts of all 13 are never older than `MAX_AGE_S` for half an hour, also those of
+    one with a red check, and the changes keep at least half of the builds. Red on the old order: the 12 finished ones
+    were never built."""
+    hubfacts.reset()
+    storm = 88
+    _many(scene, storm + 12)
+    clock = scene.desk.hub.clock
+    [(seeded,)] = scene.desk.rows("SELECT max(GREATEST(read_at, changed_at)) FROM hub.core_pull")
+    clock.advance(max(0.0, (seeded - clock()).total_seconds()) + 60)
+    start = clock()
+    reviewed = [support.NUMBER + n for n in range(13)]
+    for number in reviewed:
+        _row(scene, number, **{**FINISHED, "ci": "failure" if number == reviewed[-1] else "success"})
+        _kept(scene, number, built=start - timedelta(minutes=60), changed=False)
+    others = [support.NUMBER + n for n in range(13, storm + 13)]
+    for number in others:
+        _row(scene, number, draft=False, ci="success", mergeable="clean")
+        _kept(scene, number, built=start - timedelta(minutes=30), changed=True)
+    started: list[int] = []
+
+    async def build(_read: Any, _repo: str, number: int, **_named: Any) -> hubfacts.Built:
+        started.append(number)
+        clock.advance(15.0)
+        return hubfacts.Built(HEAD, "develop", {}, hubfacts.Checked(True))
+
+    monkeypatch.setattr(hubfacts, "build", build)
+    monkeypatch.setattr(hubfacts, "_monotonic", lambda: clock().timestamp())
+    setattr(cast(Any, scene.reader.app), "concurrent_reads", False)  # noqa: B010 - the stand-in's client
+    oldest = 0.0
+    while (clock() - start).total_seconds() < 2400:
+        scene.reader.loop.run_until_complete(scene.reader._pass(scene.context))
+        with seeding(scene.desk.hub.pool) as connection:  # the next push to the base, off the hub's timed pool
+            connection.execute(
+                "UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s AND number = ANY(%s)",
+                (clock(), str(scene.repo.id), others),
+            )
+        if (clock() - start).total_seconds() > hubfacts.MAX_AGE_S:
+            [(age,)] = scene.desk.rows(
+                "SELECT EXTRACT(EPOCH FROM %s - min(built_at)) FROM hub.core_pull_facts WHERE number = ANY(%s)",
+                clock(),
+                reviewed,
+            )
+            oldest = max(oldest, float(age))
+    assert set(reviewed) <= set(started)
+    assert 0 < oldest <= hubfacts.MAX_AGE_S, oldest
+    assert sum(number in others for number in started) * 2 >= len(started), started
+
+
+def test_the_order_of_a_renewal_stays_within_100_ms_among_hundreds(scene: Scene) -> None:
+    """The take of a renewal (`due` with `renew`, as each call of a pass asks it) among 361 open pull requests: first
+    the head without facts, then the reviewed one whose facts expire, both before the changes of the others; each
+    statement within 100 ms."""
+    _many(scene)
+    now = scene.desk.hub.clock()
+    expiring, moved = support.NUMBER + 200, support.NUMBER
+    for number in range(support.NUMBER + 1, support.NUMBER + MANY + 1):
+        if number != expiring:
+            _kept(scene, number, built=now - timedelta(minutes=30), changed=True)
+    _row(scene, expiring, **FINISHED)
+    _kept(scene, expiring, built=now - timedelta(minutes=8), changed=False)
+    for urgent in (True, False):
+        with scene.desk.hub.pool.connection() as connection:
+            repos = [scene.repo.id]
+            hubfacts.due(connection, now, 2, repos=repos, urgent=urgent, renew=True)  # warm
+            began = time.perf_counter()
+            found = hubfacts.due(connection, now, 2, repos=repos, urgent=urgent, renew=True)
+            took = time.perf_counter() - began
+        assert [pull.number for pull in found] == [moved, expiring], urgent
+        assert took < 0.1, took
 
 
 def test_a_moved_head_never_waits_behind_a_push_to_the_base(replay: Replay) -> None:
