@@ -4,7 +4,7 @@ This document is part of [ADR-2032](../adr/2032-webhook-deliveries-replace-githu
 It was read from the code at commit `a3896471`.
 
 It lists every request that `src/agent_hub`, `src/agent_platform` and `src/agent_core` send to GitHub, without tests and without `src/agent_doubles`.
-The IDs H-01 to H-96 are stable; H-67 to H-70 are not used.
+The IDs H-01 to H-100 are stable; H-67 to H-70 are not used.
 
 Three findings shape the plan:
 
@@ -708,16 +708,16 @@ A row that ends gets no new work in any package; its verdict and package above s
 
 | Verdict | Rows |
 |---|---|
-| `a` | 22 |
+| `a` | 23 |
 | `a (conditional)` | 4 |
 | `a + b + c-event` | 1 |
 | `a + c-event` | 2 |
 | `a + c-key` | 1 |
 | `b` | 8 |
-| `c-event` | 6 |
+| `c-event` | 7 |
 | `c-key` | 21 |
 | `c-content` | 0 |
 | `c-token` | 10 |
 | `write` | 7 |
 | `none` | 12 |
-| Total | 94 |
+| Total | 96 |

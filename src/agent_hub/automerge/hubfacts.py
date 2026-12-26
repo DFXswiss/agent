@@ -137,7 +137,16 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import check_details, declared, holds, release_hold, review_columns, selfmerge, visual_carry
+from agent_hub.automerge import (
+    admins,
+    check_details,
+    declared,
+    holds,
+    release_hold,
+    review_columns,
+    selfmerge,
+    visual_carry,
+)
 from agent_hub.automerge.conditions import Conditions, Facts
 from agent_hub.automerge.rules import checks, guard_config, methods, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
@@ -1919,8 +1928,12 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     # the key, never the decision)
     known = {name for name in Facts.__dataclass_fields__ if name not in ("head_key", "facts_key", "head_sha")}
     # a hold is part of the key only while it stands: without one the key is that of the same facts before the two holds
-    # existed, so an attempt refused then is not ordered again
-    keyed = {name: value for name, value in decided.items() if name not in holds.NAMES or value is not False}
+    # existed, so an attempt refused then is not ordered again; who wrote the pull request is no fact of its head
+    keyed = {
+        name: value
+        for name, value in decided.items()
+        if name != admins.FROM_ADMIN and (name not in holds.NAMES or value is not False)
+    }
     return Facts(
         **{
             **{name: value for name, value in decided.items() if name in known},
