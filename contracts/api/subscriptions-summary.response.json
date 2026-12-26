@@ -58,7 +58,7 @@
       "$ref": "#/$defs/urgency_holds"
     },
     "history_page": {
-      "description": "SUB-COURSE-PAGED (ADR-2469): with a course, how far its pages reach. Where the step tables hold the span the hub reads the course of at most a page of subscriptions per request and sums it with the pages before (the hub computes every figure): `history` of both variants is the course of the `counted` subscriptions of the pages so far, of `total`; `next` the `cursor` of the next page, null when the course is complete; `restarted` true when the cursor asked for was not continued (an unknown or expired pass, or the subscriptions changed) and this is the first page of a new pass. A client never shows a course with `next` set as complete. Absent without a course and from an older hub, whose course is complete.",
+      "description": "SUB-COURSE-PAGED (ADR-2469): with a course, how far its pages reach. The hub reads the prepared rows of the course of at most a page of subscriptions per request and sums it with the pages before (the hub computes every figure): `history` of both variants is the course of the `counted` subscriptions of the pages so far, of `total`; `next` the `cursor` of the next page, null when the course is complete; `restarted` true when the cursor asked for was not continued (an unknown or expired pass, or the subscriptions changed) and this is the first page of a new pass. `prepared` false while the hub still prepares the course of older measurements, so that a step may miss its value (SUB-COURSE-PREPARED; an older hub sends none, its course misses none). A client never shows a course with `next` set or `prepared` false as complete. Absent without a course and from an older hub, whose course is complete.",
       "type": "object",
       "properties": {
         "next": {
@@ -83,6 +83,9 @@
           "maximum": 1000000
         },
         "restarted": {
+          "type": "boolean"
+        },
+        "prepared": {
           "type": "boolean"
         }
       },
