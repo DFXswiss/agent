@@ -3189,6 +3189,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   answer with get_subagent_result and continue." or "Operation {id} finished.
   Read its result with get_operation and
   continue.", with the sender line `speaker.PLATFORM_WAIT` and the acting user of its last turn.
+  The `whiteboard.entry` ping of an open step the session recorded with `person.request` wakes it the same way once the person closed the step (ADR-2911); an entry on the step's whiteboard alone wakes nobody.
   The candidates are
   the `runner.ping` rows themselves; the wake is stored as a prompt of the platform (`runner.platform_prompt`, cause
   `wait`, runner migration `20261210102738_wait_wake`, stable ID per ping) only right before it is handed to the

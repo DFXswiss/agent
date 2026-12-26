@@ -1487,7 +1487,7 @@ def test_the_device_carries_out_no_ready() -> None:
     found = automerge.tell_text(writer, "o/r", 5)
     assert found is not None
     assert "cannot mark the draft ready" in found
-    assert "ask a person" in found.lower()
+    assert "person.request and the reason missing_access" in found
 
 
 def _lanes(merger: Merger) -> list[tuple[tuple[str, str | None], str]]:

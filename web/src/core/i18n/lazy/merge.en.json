@@ -298,7 +298,7 @@
   "tree.found.driver_job_rerun": "Job for the agent: start the red checks once more",
   "tree.found.driver_job_conflict": "Job for the agent: resolve the conflict",
   "tree.found.driver_job_closing": "Job for the agent: closing",
-  "tree.found.driver_job_ask": "The agent is to ask a person",
+  "tree.found.driver_job_ask": "The agent is to repair the cause itself or record an open step for a person",
   "tree.found.driver_job_write_back": "Job for the agent: make up for an entry on GitHub",
   "tree.found.driver_waits_checks_pending": "Waits for running checks",
   "tree.found.driver_waits_checks_held": "Waits: checks are neither green nor red",

@@ -159,9 +159,9 @@ async def _ping(
 ) -> None:
     async with pool.connection() as conn:
         await conn.execute(
-            "INSERT INTO runner.ping (id, session_id, kind, ref, created_at, wake) VALUES (%s, %s, %s, %s,"
+            "INSERT INTO runner.ping (id, session_id, kind, level, ref, created_at, wake) VALUES (%s, %s, %s, %s, %s,"
             " now() - make_interval(secs => %s), %s)",
-            (ping_id, sid, kind, ref, age_s, wakes),
+            (ping_id, sid, kind, "task" if kind == wake.STEP else None, ref, age_s, wakes),
         )
 
 
