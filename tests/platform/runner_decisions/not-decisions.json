@@ -573,8 +573,10 @@
     },
     "agent_runner.workvm.remote": {
       "ATTEMPTS": "transport",
+      "END_SECONDS": "transport",
       "IDLE_SECONDS": "transport",
       "MARGIN": "transport",
+      "START_SECONDS": "transport",
       "TIMEOUT_MAX": "transport"
     },
     "agent_runner.workvm.sshagent": {
