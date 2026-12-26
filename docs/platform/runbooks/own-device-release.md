@@ -66,8 +66,10 @@ virtual environment (`.venv`):
 
 With the key in the keychain, `--release-key-file` reads it through a pipe and nothing is written to disk:
 `--release-key-file <(security find-generic-password -a dfx-runner-release -s 'DFX Agent runner release key' -w)`.
-`<commit>` is the commit the hub of the environment runs (`commit` of `GET https://<hub>/v1/health`), so the devices
-get the runner of the hub's release; it must contain the key (§1).
+`<commit>` is the commit of the release, the head of `main` whose release was approved (ADR-2207 section 2 step 3); the
+build may come before the hub runs it, and a release that raises the runner minimum ships its runners first (ADR-2207
+section 4a).
+It must contain the key (§1).
 
 Without identities the package is unsigned (tests).
 With them every Mach-O file is signed with the hardened runtime
@@ -143,18 +145,12 @@ download for people stays closed.
 Copy `<out>/DFX-Agent-Runner-<version>.pkg`, `latest.json` and `latest.json.sig` into `<AGENT_HUB_DOWNLOADS_DIR>/runner/`
 of the hub (package first, the feed last, so no device sees a feed whose package is missing).
 
-For production (`agent.dfx.swiss`, VM `agent-core`, downloads directory
-`/mnt/lima-agent-core-data/agent-hub/downloads/runner`, mounted read-only into the hub), from a Mac whose SSH access
-to the host of `agent-core` the operations rules allow for deployments, each file written under a temporary name and
-renamed, so a reader never sees half a file:
-
-```sh
-V=<version>; OUT=<out>; HOST=<host of agent-core>; DIR=/mnt/lima-agent-core-data/agent-hub/downloads/runner
-put() { ssh "$HOST" "/opt/homebrew/bin/limactl shell agent-core -- sudo sh -c 'install -d -m 0755 $DIR && cat > $DIR/.$1.tmp && chmod 0644 $DIR/.$1.tmp && mv $DIR/.$1.tmp $DIR/$1'" < "$OUT/$1"; }
-put "DFX-Agent-Runner-$V.pkg" && put latest.json.sig && put latest.json
-```
-
-This is a change of a running system: in production only with the owner's go for that one action.
+Write each file under a temporary name and rename it, so a reader never sees half a file.
+In production the normal way is the device's publication timer of
+[ADR-2207](../adr/2207-one-approved-release-publishes-the-hub-and-its-runner-package.md) (sections 2 and 3), which
+needs no access to the device; a copy by hand (ADR-2207 section 4a) is a change of a running system, done only by an
+operator with the deployment access to the device, by the operations runbook of the infrastructure, and only with the
+owner's go for that one action.
 Check:
 `curl -fsS https://<hub>/downloads/runner/latest.json` (the feed as published) and
 `curl -fsSI https://<hub>/downloads/runner/DFX-Agent-Runner-<version>.pkg` (`HEAD`, nothing downloaded): `200`,
@@ -175,18 +171,29 @@ version through the hub.
 ### 5.1 A device on a release that does not list the signing key
 
 Such a device refuses the new feed and keeps its version (§1 step 6).
-Its owner installs the published package once by hand on the device; from then on it trusts every key of that release
-and updates by itself:
+Its owner installs a release that lists the signing key once by hand on the device; from then on it trusts every key of
+that release and updates by itself.
+The package and its feed both come from the hub, and the feed is signed with a key the device does not trust yet, so
+the feed's digest alone proves nothing (ADR-2207 section 5).
+Install only after one of these holds on the device itself:
+
+- Apple's check: the package is notarised, `pkgutil --check-signature` names the Developer ID Installer of the DFX team
+  (`DFX AG (Y4QBY6387T)`) and `spctl --assess --type install` accepts it;
+- or the signing key's fingerprint, compared with its holder outside the platform, verifies the feed's signature, and
+  the package's digest is the feed's `package_sha256`.
+
+With Apple's check:
 
 ```sh
 V=<version>
 curl -fsSLO "https://agent.dfx.swiss/downloads/runner/DFX-Agent-Runner-$V.pkg"
-curl -fsS https://agent.dfx.swiss/downloads/runner/latest.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["package_sha256"])'
-shasum -a 256 "DFX-Agent-Runner-$V.pkg"
+pkgutil --check-signature "DFX-Agent-Runner-$V.pkg"
+spctl --assess --type install -vv "DFX-Agent-Runner-$V.pkg"
 sudo installer -pkg "DFX-Agent-Runner-$V.pkg" -target /
 ```
 
-Install only when the two digests are equal.
+Run `installer` only when `pkgutil` names `Developer ID Installer: DFX AG (Y4QBY6387T)` and `spctl` answers `accepted`
+with the source `Notarized Developer ID`; otherwise install nothing.
 Then `agent-platform device list` shows the new version for the device within minutes.
 
 ## 6. Faults
