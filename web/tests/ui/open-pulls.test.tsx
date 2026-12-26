@@ -38,7 +38,7 @@ import { PullOverviewScreen } from '../../src/ui/screens/pull-overview/PullOverv
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { withoutLazyScreens } from './lazy-screens';
-import { readOn } from './reach';
+import { readOn, toEnd } from './reach';
 
 // the screens are imported and mounted directly (`PAGES`), and the routes read here are redirects: no lazy screen
 withoutLazyScreens();

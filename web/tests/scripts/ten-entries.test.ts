@@ -181,7 +181,10 @@ describe('the scan', () => {
         'src/ui/open.tsx',
         "import { get } from '../core/api';\n<OverviewList /><ResponsiveTable limit={rows.length} />",
       ],
-      ['src/ui/outer.tsx', '<OverviewList limit={5} /><OverviewList<Row> limit={all} /><ResponsiveTable limit={all} />'],
+      [
+        'src/ui/outer.tsx',
+        '<OverviewList limit={5} /><OverviewList<Row> limit={all} /><ResponsiveTable limit={all} />',
+      ],
       ['src/ui/own.tsx', '<Overview />{ask({ limit: 20 })}'],
       ['src/ui/page.tsx', "import { get } from '../core/api';\n<Overview /><FullListPage />"],
       ['src/ui/press.tsx', '<WindowMoves /> t(\'a.more\') t("a.more")'],
