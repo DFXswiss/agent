@@ -3122,9 +3122,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Seither hat jedes Gerät alle 15 Sekunden neben der Auslastung diese Zahl: den kleinsten der drei freien Anteile von CPU, RAM und Festplatte ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), D-2020-15).
   Die Festplatte zählt als gemessener freier Platz des Containers weniger dem zugesagten Wachstum und den Zusagen des Hubs, bezogen auf die Grösse des Containers.
   Der Hub berechnet und speichert die Zahl, das Gerät misst und meldet; die Agent API gibt sie in der Geräteliste aus.
-  Die Ja-Nein-Frage „Platz für die VM“ fragt seither auch nach dem Platz für die Arbeits-VM, die eine neue Session erwarten lässt, und unter Geräten gleicher Belegung entscheidet die freie Kapazität statt der Auslastung.
+  Die Ja-Nein-Frage „Platz für die VM“ fragt nur nach der Session-VM, nicht nach einer erwarteten Arbeits-VM ([ADR-2928](adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md)), und unter Geräten gleicher Belegung entscheidet die freie Kapazität statt der Auslastung.
   Anlass: Am 2026-12-22 um 13:44 UTC band auf allen zwölf Geräten die Festplatte; die Auslastung nannte das grösste Gerät zu 81 % frei, während von seinem gemessenen freien Plattenplatz nur ein Anteil von 0,02 noch nicht zugesagt war, und neue Sessions gingen weiter auf Geräte, auf denen keine Arbeits-VM mehr startete.
   Umsetzung: Pakete ML-21 und ML-22 von [runner-host-inventory.md](runner-host-inventory.md), gleich nach ML-01 mit den Paketen der Platzierung.
+- **Geändert am 2026-12-26 (Auftraggeber):** Eine neue Session, Haupt-Session oder Subagent, geht zuerst in eine laufende Session-VM ihrer eigenen Workgroup und ihres eigenen Agent-Programms, die wirklich Platz für sie hat ([ADR-3028](adr/3028-a-new-session-joins-a-running-session-vm-of-its-program.md)).
+  Solange ein Gerät eine solche VM hat, werden nur diese Geräte verglichen; danach gilt die Reihenfolge oben.
+  Nur wenn keine solche VM die Session aufnehmen kann, wird eine neue VM verlangt, und nur dann muss ein Gerät Platz für eine ganze VM haben.
 
 <a id="e-72"></a>
 
@@ -3910,6 +3913,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Von der freien Festplatte bleibt eine feste Reserve frei, ein Zehntel und mindestens 20 GiB, und abgezogen wird, was seit der Messung zugesagt ist; eine neue VM zählt mit dem, was sie beim Start wirklich braucht, höchstens 16 GiB.
      Die Summe der Nenngrössen darf damit grösser sein als das Gerät; an der Reserve kommt nichts Neues dazu, und das Gerät gibt Platz zurück ([ADR-2928](adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md)).
      Das ersetzt den früheren Satz, dass die Festplatte auf der Klasse M6 nicht überbucht wird.
+     Gefragt wird so nur für eine VM, die wirklich neu startet: Eine Session, die in eine laufende Session-VM ihrer Workgroup und ihres Programms geht, belegt auf dem Gerät keine ganze VM, und es entscheidet der wirklich freie Platz in dieser VM ([ADR-3028](adr/3028-a-new-session-joins-a-running-session-vm-of-its-program.md)).
+     Session-VMs sind nach Workgroup und nach Agent-Programm getrennt; nie teilen sich zwei Workgroups oder zwei Programme eine VM.
      Herleitung der 15 GiB (Messung auf dem Mac Mini M6 der Plattform, 2026-12-14): eine SSD von 256 GB gibt etwa 245 GB = 228 GiB; 12 × 15 = 180 GiB lassen 48 GiB (etwa 52 GB) für macOS, Images und den Runner.
      15 GiB ist die grösste ganze Zahl mit sicherer Reserve: 16 GiB liessen nur 36 GiB, ohne Platz für ein macOS-Update, und 20 GiB je Paket (240 GiB) passten nicht ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) D3).
   2. **Die einzige Grössenangabe sind die Kerne; ohne sie 1 Kern.**
@@ -4249,6 +4254,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Ein Element, das einen Unterschied macht, ist ein Fehler.
   3. **Unabhängige Platzierung durch den Hub.**
      Der Hub platziert jede VM für sich auf dem am wenigsten ausgelasteten geeigneten Gerät ([E-71](#e-71), [E-76](#e-76)); ob eine verwandte VM auf einem Gerät läuft, ist nie eine Bedingung und nie eine Abkürzung.
+     Das gilt für jede VM, die neu startet.
+     Eine Session, die in eine laufende Session-VM ihrer Workgroup und ihres Programms geht, braucht keine neue VM; sie geht dorthin, wo diese VM läuft ([ADR-3028](adr/3028-a-new-session-joins-a-running-session-vm-of-its-program.md)).
   4. **Automatische Neuzuteilung.**
      Kann das gewählte Gerät die VM nicht aufnehmen, gibt der Hub sie ohne Handgriff einer Person einem anderen geeigneten Gerät mit Platz; nur diese VM geht anderswohin, keine andere VM und keine Session wird dafür verschoben, und auch die Aufgabe zieht nicht um.
      Hat kein Gerät Platz, wartet sie sichtbar mit Grund.

@@ -13,7 +13,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.scheduler import jobs, load
+from agent_hub.scheduler import jobs, load, sessionvms
 from agent_hub.scheduler.core import Decision, Free, Load, NoPlacement, Placement
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.tasks.support import CAPACITY, LOAD, Desk
@@ -52,9 +52,10 @@ def test_the_session_goes_to_the_device_with_the_lowest_stored_score(
     desk: Desk, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The cases of ADR-626's table (97 %, 72 %, 12 %) on two devices at a time: the lower score takes the session,
-    although the other device has more free RAM, a warm pool and a running VM of the workgroup."""
+    although the other device has more free RAM, a warm pool and a running VM of the workgroup - one without room
+    (ADR-3028)."""
     busy, idle = desk.scene.device, desk.scene.other_device
-    desk.vm(busy, "running")
+    desk.full_vm(busy)
     desk.online(busy, CAPACITY, load=(97, 40))
     ram = {"memory_measured_free_mib": 9000, "memory_free_mib": 9000}
     desk.online(idle, {**CAPACITY, **ram, "pool_ready": 0}, load=(12, 5))
@@ -70,15 +71,16 @@ def test_the_session_goes_to_the_device_with_the_lowest_stored_score(
         f"scheduler.placed session={session} device={idle.id} score=12 new_vm=yes pinned=no"
         f" candidates={idle.id}:12,{busy.id}:97 occupied={idle.id}:0/1,{busy.id}:0/1 not_eligible=-"
     ]
-    # the next measurement turns the order around: 72 % against 97 %
-    desk.measure(idle, 5, 97)
-    desk.measure(busy, 72, 40)
+    # the first session's VM is not awaited any more, and the next measurement turns the order around: 72 % against 97 %
+    desk.hub.clock.advance(sessionvms.AWAIT.total_seconds() + 1)
+    desk.online(idle, {**CAPACITY, **ram, "pool_ready": 0}, load=(5, 97))
+    desk.online(busy, CAPACITY, load=(72, 40))
     _task, second = desk.started()
     assert desk.session(second)["device_id"] == busy.id
-    assert desk.session(second)["estimate_ms"] == 2500  # its running VM: the estimate, never the order
+    assert desk.session(second)["estimate_ms"] == 3000  # a new VM: the running one has no room
     # the first session's new VM is promised the idle device's free RAM: no room for another one there, so it is named
     assert placed_lines(caplog)[-1].endswith(
-        f"score=72 new_vm=no pinned=no candidates={busy.id}:72"
+        f"score=72 new_vm=yes pinned=no candidates={busy.id}:72"
         f" occupied={busy.id}:0/1 not_eligible={idle.id}:full(memory need_mib=8192 free_mib=808)"
     )
 
@@ -88,14 +90,14 @@ def test_equal_scores_take_turns_and_one_point_decides(desk: Desk) -> None:
     decision of the database the smaller ID, the next one the other device; one point less decides whatever the turn."""
     first, second = devices(desk)
     desk.online(first, {**CAPACITY, "vm_slots_free": 1, "pool_ready": 0}, load=(40, 10))
-    desk.vm(second, "running")
+    desk.full_vm(second)
     desk.online(second, CAPACITY, load=(10, 40))
     assert decide(desk) == Placement(first.id, 8000)
-    assert decide(desk) == Placement(second.id, 2500)
+    assert decide(desk) == Placement(second.id, 3000)
     # one point less on the other device and it takes the session, also on the turn of the first one
     desk.measure(second, 10, 39)
-    assert decide(desk) == Placement(second.id, 2500)
-    assert decide(desk) == Placement(second.id, 2500)
+    assert decide(desk) == Placement(second.id, 3000)
+    assert decide(desk) == Placement(second.id, 3000)
     # two full devices tie as well: they take turns
     desk.measure(first, 100, 100)
     desk.measure(second, 100, 3)
@@ -138,8 +140,10 @@ def test_a_score_older_than_thirty_seconds_is_no_candidate(desk: Desk, caplog: p
         f"scheduler.placed session={session} device={other.id} score=90 new_vm=yes pinned=no"
         f" candidates={other.id}:90 occupied={other.id}:0/1 not_eligible={idle.id}:stale(31)"
     ]
-    # its next measurement makes it a candidate again
-    desk.measure(idle, 2, 2)
+    # its next measurement makes it a candidate again, once the VM of the session placed above is awaited no more
+    desk.hub.clock.advance(sessionvms.AWAIT.total_seconds())
+    desk.online(idle, load=(2, 2))
+    desk.online(other, load=(90, 20))
     assert decide(desk) == Placement(idle.id, 3000)
 
 

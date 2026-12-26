@@ -924,7 +924,7 @@ point 9).
   (`03-api.md` §4.6.2).
   The size of a new VM is the placement's: the hub sends `vm_cpus` (the workgroup's `session_vm_cpus`, 1-12, required) with every session, and a new VM has N = `vm_cpus` cores and `2048 * N` MiB RAM (`agent_runner.vm_size`); "the current size" below is that size, and a VM of another size keeps its sessions (a shared VM is never resized).
   Order (deterministic): (1) the VM the hub names
-  (`vm_id_pref`, a user's choice) when it is a live VM of the workgroup; (2) for a subagent the VM of its parent,
+  (`vm_id_pref`: an operator's choice, else the running VM the hub named with the placement, ADR-3028) when it is a live VM of the workgroup; (2) for a subagent the VM of its parent,
   for a main session with `resume_from` the VM of that session, for a resume the session's own VM – regardless of
   their size; a running one gets the room check of (3) and is taken when it has room; without room the session leaves
   it for the next step when nothing live ties it there, else it stays (§3.3.1 "Preferred VMs", HOT-48).
@@ -933,7 +933,9 @@ point 9).
   is passed over before any room is measured (`size`, `golden`; a stopped one is left to step 4), like a full one; (3) for
   a new task a running VM of the workgroup of the current size whose room was measured **before** the placement and
   that still takes one more task as large as its largest one, subagents included (§3.3.1) - no fixed number of
-  sessions per VM (ADR-075 addendum 2, HOT-32) -, smallest VM ID first.
+  sessions per VM (ADR-075 addendum 2, HOT-32) -, in the hub's order (§3.3.3), else smallest VM ID first.
+  A VM that holds a session of another agent program than the new one is passed over in every step, running or stopped, preferred or not, and nobody waits for one on its way (`program`, ADR-3028).
+  The one exception is a session that resumes on its own VM.
   A VM keeps the size it started with (it does
   not grow, ADR-075 addendum 3), so its fixed RAM and CPUs and its tasks' measured use decide how many tasks it takes.
   A running VM of an older golden than the newest ready one takes no new task either: its guest validates against
@@ -961,7 +963,7 @@ point 9).
   `wg_wait_ms` the workgroup's lock, `joined_ms` VMs others of the workgroup were making or restarting, `vm_ms` its own
   clone or restart -, the chosen
   VM, its size, the room measured there (with `disk_free_mib=` and, below the minimum, `disk=low`), the VMs passed over
-  with their result (`<vm_id>:full|disk|unmeasured|size|golden|cordoned|busy`, a preferred VM left without room or closed
+  with their result (`<vm_id>:full|disk|unmeasured|size|golden|cordoned|busy|program`, a preferred VM left without room or closed
   included), `cordoned=` when the chosen VM is closed for new sessions (a session tied to it, or a resume's last
   resort) or a resume refused with `vm_full` waits for a closed VM, and the reason `preferred`, `room`
   (room measured on a running VM), `restart`, `replaced`, `new_vm` (pool or clone; the start's `start_step path=`
@@ -973,7 +975,7 @@ point 9).
   runner writes the alert line `runner.alert vm_full_wait vm_id= wg_id= stay= [session_id=] fits= …`.
   Metrics
   `agent_runner_vm_placements_total{reason}` and `agent_runner_vm_room_checks_total{result}` (`room`, `full`, `disk`,
-  `unmeasured`, `size`, `golden`, `cordoned`; 08-monitoring.md §3).
+  `unmeasured`, `size`, `golden`, `cordoned`, `program`; 08-monitoring.md §3).
 
 #### 3.3.1 Room of a running VM (HOT-32)
 
@@ -1012,6 +1014,9 @@ now still fits - **both** hold:
     The guest frees space itself (§6.3), and the room is measured anew before every placement, so the VM takes sessions again once it is above the minimum - no operator step.
     The disk of a stopped VM is not measured: a restart for a session (step 3, a preferred stopped VM) checks no disk - RAM and load are fresh after a restart, the disk is not (ADR-539 §4 names this limit).
 
+**The hub judges by the same formula** ([ADR-3028](../adr/3028-a-new-session-joins-a-running-session-vm-of-its-program.md), `agent_hub.scheduler.sessionroom`): it names a running VM for a session by the RAM, pressure and load rules above and the pending sessions below, from the newest samples.
+The swap and the disk of the guest are not in its samples; only the runner judges them, when the session arrives.
+
 **Sessions placed but not started yet.**
 The placement names the VM of a session (`records.assign_session`) under
 the workgroup lock, long before the guest starts it and reports it in `GET /v1/metrics`.
@@ -1020,7 +1025,7 @@ has not ended and that its guest does not report yet holds one more largest task
 512 MiB (`PENDING_MIB`, the largest session of 2026-11-26) and a load of 0.5 (`PENDING_LOAD`, a starting agent) -, so
 a burst of new tasks of one workgroup does not land in one VM before any of them can be measured (`pending=` in
 `runner.vm.session_room`).
-An empty 4 vCPU VM takes at most six starting tasks this way; once the guest reports them,
+An empty 4 vCPU VM takes at most seven starting tasks this way; once the guest reports them,
 their measured use counts instead.
 A session the guest reports while it still starts (up to `prompt_delivering`, or
 `resuming`) below 512 MiB has not loaded its agent yet and holds its room the same way, and so does every resume
@@ -1052,7 +1057,7 @@ A task whose new subagents outgrow its VM gets them on another VM
 (`reason=moved`); a resumed one that finds its VM full is logged (`reason=refused code=vm_full stay=subagent_resume`),
 alerted (`runner.alert vm_full_wait`) and counted (`agent_runner_vm_placements_total`).
 
-**Preferred VMs** (the user's choice `vm_id_pref`, the parent's VM of a subagent, the VM of the `resume_from`
+**Preferred VMs** (`vm_id_pref`, an operator's choice or the VM the hub named, the parent's VM of a subagent, the VM of the `resume_from`
 session, the own VM of a resumed session) get the same room check as a new task (HOT-48, ADR-075 addendum 6).
 Owner,
 2026-12-01: "warum sollte das system eine aufgabe in einem überlasteten vm starten? wenn das system nicht von alleine
@@ -1198,21 +1203,18 @@ This follows the golden switch (ADR-093, §3.6): the old VM keeps what runs on i
 
 #### 3.3.3 The hub's order of the running session VMs (ADR-1872)
 
-The hub decides which running session VMs of a workgroup take a new session and in which order, by its soft target of open sessions per VM of a package (today 12 for 4 cores and 8 GiB; `agent_hub.placement.density`, rule E-76: a device decides nothing).
+The hub decides in which order the running session VMs of a workgroup take a new session, by its soft target of open sessions per VM of a package (today 12 for 4 cores and 8 GiB; `agent_hub.placement.density`, rule E-76: a device decides nothing).
 It names the result in the device state as `session_vm_order`: per workgroup ID `{order, withheld}`.
 The runner carries it out in step 2 of the placement (`VmManager._choose_once`, `lifecycle.hub_vm_order`) and decides nothing of it:
 
 - the running VMs of `order` come first, in that order, then every other running VM of the workgroup by VM ID (one the hub does not know yet, for example);
-- a VM of `withheld` is passed over (`passed_over=<vm>:withheld`, `agent_runner_vm_room_checks_total{result="withheld"}`), so steps 3 and 4 take the session;
-  while one is there they stop no VM of another workgroup for a slot;
-  when they give no VM for any reason the withheld VMs are taken in the hub's order, each through the room check (`_withheld_last`);
-  when none of them has room and the refusal was for lack of capacity, steps 3 and 4 run once more with eviction (`_beyond_running`), so the hub's order never refuses or evicts a session the order by ID would have placed;
-  a withheld VM of another size or an older golden is passed over for that, as without the hub's order;
-- every VM still passes the room check of §3.3.1 before it is taken, and the size, golden and cordon rules stay; the placement line names the chosen VM's place in the hub's order (`hub_order=`).
+- `withheld` is always empty: the hub withholds no running VM from a new session (ADR-3028), so a running VM with room is taken before a stopped or a new one;
+  a VM an older hub names there is passed over (`passed_over=<vm>:withheld`) and taken, through the room check, only when steps 3 and 4 give no VM (`_withheld_last`, `_beyond_running`);
+- every VM still passes the room check of §3.3.1 before it is taken, and the size, golden, cordon and program rules stay; the placement line names the chosen VM's place in the hub's order (`hub_order=`).
 
 Without the field (an older hub), or for a workgroup it does not name, step 2 keeps the order by VM ID.
 The preferred VMs of step 1 (§3.3: a resume's own VM, a pinned VM, a parent's VM) are not affected.
-How the hub decides - open sessions, crowded VMs, when it withholds and when it names a crowded VM last instead - is ADR-1872.
+How the hub decides - open sessions, crowded VMs and when it names a crowded VM last - is ADR-1872.
 
 ### 3.4 Capacity
 

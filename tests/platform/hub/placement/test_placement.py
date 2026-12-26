@@ -216,7 +216,7 @@ def test_a_workgroup_has_no_default_device(operator: Desk) -> None:
         {"error": "placement_forbidden", "detail": {"pointers": ["/device_id"]}},
     )
     assert not audit_rows(desk, "wg.placement")
-    vm = desk.vm(desk.scene.other_device, "running")
+    vm = desk.full_vm(desk.scene.other_device)
     store_default(desk, other, vm)
     pin = {"device_id": other, "vm_id": vm}
     assert served(desk) == [{"placement": pin, "effective_placement": None, "default_stale": True}] * 2
@@ -278,7 +278,7 @@ def test_the_shared_fixture_holds_what_the_hub_serves(desk: Desk) -> None:
     agent tool prints as well): a stored default is served as the fixture's - never applied, stale."""
     fixture = json.loads(DERIVED.read_text())
     other = desk.scene.other_device.id
-    vm = desk.vm(desk.scene.other_device, "running")
+    vm = desk.full_vm(desk.scene.other_device)
     store_default(desk, other, vm)
     found = served(desk)[1]
     assert found["default_stale"] is fixture["default_stale"] is True

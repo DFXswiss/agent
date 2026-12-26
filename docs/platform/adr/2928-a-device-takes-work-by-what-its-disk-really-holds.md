@@ -5,10 +5,11 @@ It amends [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (D3, D15 and the addendu
 It amends [ADR-819](819-one-load-score-per-device.md) (section 5), [ADR-910](910-a-strained-device-takes-no-new-session-while-another-has-room.md) and [ADR-1284](1284-the-least-strained-device-first.md): no slot, pool VM or number of waiting VMs decides.
 It amends [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (D-2020-15, ML-22): the free figure still orders devices, but no expected work VM is asked for beside a session.
 [ADR-539](539-runner-vms-never-run-out-of-disk.md) stays: a device whose disk runs short takes no new work.
+Amended by [ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md) (2026-12-26): decision 4, a session joins a running session VM of its workgroup and program first, and only a new or restarted VM is asked for.
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-84](../KONZEPT.md#e-84)
 - Deviates from DESIGN.md: no
-- Summary: Every device is asked the same question: do its really free CPU, its really free RAM and its really free disk hold this VM?
+- Summary: Every device that must start a VM is asked the same question: do its really free CPU, its really free RAM and its really free disk hold this VM?
   No number of slots, sessions or VMs decides, and no worst case is assumed.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -36,13 +37,14 @@ It amends [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-mac
    A start is charged with the VM's nominal disk, at most 16 GiB; the build of an image fills its disk and is charged with all of it.
    What the disks could still grow to decides nothing.
 4. **The same for everybody.**
-   A VM of the workgroup on the device neither helps nor hinders: it only gives the countdown estimate.
+   Every device that needs a new or a restarted VM for the work is asked for the room of that VM.
+   A session that joins a running session VM of its workgroup and program is asked for no VM: the free room of that VM decides ([ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md)).
    Every promise counts for every workgroup alike, and so does a refusal of the device, until its next heartbeat.
 5. **No count.**
    `vm_slots_free`, `vm_slots_total`, `pool_ready`, `sessions_per_vm`, `vms_max` and `vms_queued` decide no placement of a session, a work VM or a test run.
    They may still be shown.
 6. **A promise ends.**
-   A placed session without a VM, or a stopped VM it restarts, reserves room for at most 120 seconds after its placement (`diskroom.PENDING_SECONDS`).
+   A placed session that needs a new VM, or a stopped VM it restarts, reserves room for at most 120 seconds after its placement (`diskroom.PENDING_SECONDS`).
    After that the hub's watchdog gives the session to another device.
 7. **Strain orders, it never refuses.**
    A device whose RAM is short, whose queue waits for RAM or whose disk holds no work VM comes after the others.
@@ -59,5 +61,5 @@ It amends [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-mac
   If many disks grow at once, the reserve is what is left; the stop of new placements and the space the runner gives back hold it.
 - The hub needs no new counter: the runners of today are judged by this rule as soon as the hub runs it (`contracts/changes/DISK-FREE.md`).
 - A figure a device does not report is not judged and never guessed.
-- A second session of a workgroup is asked for a whole new VM also where a VM of the workgroup could take it, because the hub asks every device the same.
+- A second session of a workgroup is asked for a new VM only where no running session VM of its program can take it ([ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md)).
 - The placement of central builds and of placed CI checks still asks for a free slot; a pull request of its own removes that.
