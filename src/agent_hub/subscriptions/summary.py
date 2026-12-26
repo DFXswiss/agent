@@ -1064,6 +1064,7 @@ def _records(
     platform: PlatformState | None,
     *,
     stored: list[Identity] | None = None,
+    check: bool = True,
 ) -> list[Row]:
     shared = {
         str(row[0])
@@ -1071,7 +1072,8 @@ def _records(
     }
     # the hub's own verdict from the stored records and keys (`verdict_rule`), never what the client could open
     stored = owner_records(connection, user) if stored is None else stored
-    verdicts = {str(key): found for key, found in verdict_rule.verdicts(connection, user, stored, platform).items()}
+    judged = verdict_rule.verdicts(connection, user, stored, platform, check=check)
+    verdicts = {str(key): found for key, found in judged.items()}
     # the limits the hub keeps centrally (ADR-818 section 6): a block ends with a new login or, for a further record,
     # unless the block is confirmed, when its current version is shown to work after the block (`Row.blocked`)
     own = limits.own_key(user)
@@ -1452,9 +1454,34 @@ def org_owner_keys(
     """The keys of the organization's subscriptions that ask its admins to act (ADR-1892): `owner_keys` over the
     organization's records (`_records` with the organization as owner), with `programs` (the switch `multi_agent` on)
     those of the second agent program alike (`orgowned.asked_records`) - the rule of the tile (`org_requests`) and of
-    `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, which the page "My subscriptions" lists to every admin."""
+    `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, which the page "My subscriptions" lists to every admin
+    (`org_asking`)."""
+    return owner_keys(_org_records(connection, org, platform, now, programs=programs))
+
+
+def org_asking(
+    connection: Connection, org: UUID, platform: PlatformState | None, now: datetime, *, programs: bool = False
+) -> tuple[list[str], list[str]]:
+    """`org_owner_keys` for the organization's list, which checks no signature in its request (ADR-1882, "Built: a limit
+    per program" point 7): beside the keys of the subscriptions that ask, the keys of those whose signature check is
+    not made yet (`verdict_rule.UNCHECKED`). One of the latter is never among the former: whether it asks is known once
+    its check is made."""
+    rows = _org_records(connection, org, platform, now, programs=programs, check=False)
+    return owner_keys(rows), [row.key for row in rows if row.verdict == verdict_rule.UNCHECKED]
+
+
+def _org_records(
+    connection: Connection,
+    org: UUID,
+    platform: PlatformState | None,
+    now: datetime,
+    *,
+    programs: bool,
+    check: bool = True,
+) -> list[Row]:
+    """The rows of the organization's own records (`org_owner_keys`)."""
     stored = orgowned.asked_records(connection, org, programs=programs)
-    return owner_keys(subscription_rows(_records(connection, org, Query({}, None), now, platform, stored=stored), []))
+    return subscription_rows(_records(connection, org, Query({}, None), now, platform, stored=stored, check=check), [])
 
 
 def org_requests(
