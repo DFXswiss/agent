@@ -1536,14 +1536,14 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: retry-policy, threshold, policy-check, local-state
-  - Where: `src/agent_runner/skills/fetch.py` `load` (280), `pin` (141), `_take` (175), `trim` (222); `src/agent_runner/skills/manifest.py` `plan` (225), `check_skill` (299), `fits_guest` (316)
+  - Where: `src/agent_runner/skills/fetch.py` `load` (287), `pin` (144), `_take` (178), `trim` (225); `src/agent_runner/skills/manifest.py` `plan` (229), `check_skill` (282), `fits_guest` (294)
   - Decides: that the set is pinned and read with the task owner's own GitHub connection, how long one request, one attempt and the whole load may take (30, 300, 480 s), that `source_unreachable` is tried again after 5 and 20 s, which files of the repository form a valid set (the manifest's limits and checks), and which sets the device keeps per commit.
   - Package: WP-33
 - ID: AD-03
   - Risk: medium
   - Verdict: moves
   - Kind: choose, admit, threshold
-  - Where: `src/agent_runner/skills/session_request.py` `amend` (131), `_caught_up` (52); `src/agent_runner/skills/settings.py` `load` (86)
+  - Where: `src/agent_runner/skills/session_request.py` `amend` (136), `_caught_up` (57); `src/agent_runner/skills/settings.py` `load` (86)
   - Decides: the source of a session (the workgroup's override, else the organization's source), how long the device catches up on the settings before it fails the start `settings_unreadable` (20 s), and that a start fails `skills_unavailable` or `guest_outdated` instead of starting without the set.
   - Package: WP-33
 - ID: AS-01
@@ -3238,8 +3238,8 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: policy-check
-  - Where: `src/agent_guest/skills.py` `check` (106), `imitates` (89)
-  - Decides: that the guest refuses a set with duplicate names or paths, a protected path segment, content that is not canonical, files or a set over the size bounds, or a `SKILL.md` that imitates a line only the platform writes.
+  - Where: `src/agent_guest/skills.py` `check` (168), `imitates` (111)
+  - Decides: that the guest refuses a set with duplicate names or paths, a protected path segment, content that is not canonical, files, a set, a description, the paths of a skill or the harness block over the bounds, or a `SKILL.md` that imitates a line only the platform writes.
   - Package: WP-33
 - ID: AG-01
   - Risk: low
@@ -4901,6 +4901,8 @@ covers that.
   - Items: none - carries out the runner's `purge` of an ended session; `503` while journal records are not acknowledged protects data the runner still needs
 - Module: `src/agent_guest/control_routes/sessions.py`
   - Items: none - routes to manager
+- Module: `src/agent_guest/control_routes/skills.py`
+  - Items: none - answers a page of the installed skills and journals it
 - Module: `src/agent_guest/control_routes/tools.py`
   - Items: none - records a fact
 - Module: `src/agent_guest/control_routes/turns.py`
@@ -5024,6 +5026,8 @@ covers that.
   - Items: none - one-line read forwarder
 - Module: `src/agent_guest/mcp_tools/list_workgroups.py`
   - Items: none - one-line read forwarder
+- Module: `src/agent_guest/mcp_tools/read_skill.py`
+  - Items: none - asks control for a page of the installed skills
 - Module: `src/agent_guest/mcp_tools/request_operation.py`
   - Items: AG-01, GU-06, GU-22
 - Module: `src/agent_guest/mcp_tools/workvm_browse.py`

@@ -14,7 +14,10 @@ also for a session resumed on its own VM, so no start ever goes without the set:
 2. the guest must take `harness.skills` (its golden has the change `SKILLS_GUEST`, `guest_features.current_guest`), else
    `guest_outdated` - an older guest would start the session without the skills;
 3. the set (`skills.fetch.load`: pinned with the task owner's own GitHub connection, read, validated, kept per commit);
-4. `harness.skills` of the request: the guest installs the set root-owned and read-only.
+   a guest without the change `READ_GUEST` pastes every `SKILL.md` into the harness and refuses a set over its own
+   bounds, so such a set is `guest_outdated` for it as well (`manifest.fits_pasting_guest`);
+4. `harness.skills` of the request: the guest installs the set root-owned; the session has the names and descriptions in
+   its harness and reads the rest with `read_skill`.
 
 Every start records its outcome twice, in one transaction: a sealed `session.status` event `{state: "skills", outcome,
 origin, repo, ref, manifest, sha, skills, error}` (the task's readers see source and commit in the chat; a setting
@@ -36,12 +39,14 @@ from agent_runner.sessions.events import session_event
 from agent_runner.sessions.extensions import RequestAmender
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sessions.start import StartFailed
-from agent_runner.skills import fetch, settings
+from agent_runner.skills import fetch, manifest, settings
 from agent_runner.skills.settings import Setting, Unreadable
 from agent_runner.subagents.guest_features import Change, current_guest
 
 SKILLS_GUEST = Change("ADR-433-skills")
 """The guest change that takes `harness.skills` (ADR-433 section 4; a gate names its change, ADR-491)."""
+READ_GUEST = Change("ADR-433-on-demand")
+"""The guest change that keeps the skills out of the harness and answers `read_skill` (ADR-433 section 4)."""
 ACTION = "session.skills"
 REASON = "skills_unavailable"
 SETTING_KINDS = ("settings.skills",)
@@ -148,6 +153,10 @@ async def amend(context: Any, session: LocalSession, request: dict[str, Any]) ->
         )
     except fetch.Failed as failure:
         await _failed(env, session, found, failure.code, failure.sha)
+    if not manifest.fits_pasting_guest(skill_set) and not await current_guest(
+        context.pool, session.vm_id, READ_GUEST
+    ):
+        await _failed(env, session, found, "guest_outdated", skill_set.sha)
     request["harness"]["skills"] = skill_set.body()
     await _record(env, session, found, sha=skill_set.sha, names=skill_set.names, error=None)
 
