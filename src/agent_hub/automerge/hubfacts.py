@@ -87,9 +87,9 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   by `_RANK`, the least recently built first within a rank: a live merge request, then a pull request that may be
   finished by the reader's own rows (both reviews clean at the head, no failed check) or was taken out of draft, a head
   without facts (no build yet, a moved head), any other change since the build, and only then the rebuilds of facts that
-  merely aged, a finished pull request's first. Every second build (`_RENEW_TURN`) takes a reviewed pull request whose
-  facts are older than `RENEW_S` before any mere change (`_RENEWAL_RANK`; incident of 2026-12-26: on a busy day the
-  changes never ended, so the facts of the finished ones expired and the hub merged none of them).
+  merely aged, a finished pull request's first. Reviewed pull requests whose facts are older than `RENEW_S` take turns
+  with the mere changes (`_RENEW_TURN`, `_RENEWAL_RANK`; incident of 2026-12-26: on a busy day the changes never
+  ended, so the facts of the finished ones expired and the hub merged none of them).
   At the start of each pass the reader builds the changes, up to `URGENT_PER_PASS` (`urgent`), then, after its own
   reads, up to `PER_PASS` of all; `CONCURRENT` builds read at once, and each takes the next due pull request when it
   starts, so a change written meanwhile is the next build (incident of
@@ -137,7 +137,16 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import check_details, declared, holds, release_hold, review_columns, visual_carry
+from agent_hub.automerge import (
+    admins,
+    check_details,
+    declared,
+    holds,
+    release_hold,
+    review_columns,
+    selfmerge,
+    visual_carry,
+)
 from agent_hub.automerge.conditions import Conditions, Facts
 from agent_hub.automerge.rules import checks, guard_config, methods, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
@@ -147,6 +156,7 @@ from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.features import FINDING_CLASSES
 from agent_hub.mergepolicy import inputs as merge_inputs
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
+from agent_hub.pulls import core_repos
 from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.github_app import RECONCILE_SECONDS, GitHubApp, GitHubAppError, KeptAnswers, RestAnswer
 from agent_hub.pulls.sync import new_id
@@ -199,6 +209,11 @@ moves to the hub's CI settings). The build runs the gate for exactly these (`_ga
 (`agent_hub.mergepolicy.engine`), refuses such a head; until WP-29a a device's own `merge_gate` of `ci/area.json` gated
 its merge call instead, which no device makes any more. Empty: no repository is gated, as a device without `merge_gate`
 answered."""
+NAMED_LIGHT = frozenset(entry.key for entry in core_repos.load() if entry.when_reached)
+"""The repositories (full name, lower case) that must require a light check: the core repositories that wait for the
+App (ADR-2869), whose checks this repository's documents cannot promise. A head of one whose trusted
+`.github/pr-guard.json` is missing or requires no light workflow has `checks` `failure` (`_gate_holds`), so "no checks"
+never counts as green."""
 SHA_RE = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 BLOBS = "/git/blobs/"
 """The part of a REST path that names a git blob: read without keeping its answer (`AppRead.get`)."""
@@ -838,7 +853,7 @@ async def _gate_holds(
         passes = await rules["gate"].gate_passes(read, repo, number, head, gated=True, login=login)
     if not passes:
         held = True
-    if not await rules["gate"].light_passes(read, repo, number, head):
+    if not await rules["gate"].light_passes(read, repo, number, head, named=repo.lower() in NAMED_LIGHT):
         held = True  # the light-check rule holds the merge as `github.merge` would
     if held:
         facts["checks"] = "failure"
@@ -1154,24 +1169,29 @@ every rebuild of facts that merely aged (incident of 2026-12-24: with the finish
 changes, the five-minute rebuilds of the finished pull requests filled every pass and the heads that changed waited
 behind them for an hour or had no facts at all - backend#7173 and #7174, front-api#108 and #109, agent#2550, #2561,
 #2567, #2569). Ranks up to `URGENT_RANK` are the changes: they are built first in every pass of the reader, before its
-queued reads (`build_due` with `urgent`). Every second build goes by `_RENEWAL_RANK` instead."""
+queued reads (`build_due` with `urgent`). On a renewal's turn a build goes by `_RENEWAL_RANK` instead."""
 RENEW_S = 420
-"""The facts of a reviewed pull request older than this are renewed in every second build, also before the changes of
-others (`_RENEWABLE`): three minutes before they are too old to decide on (`MAX_AGE_S`). They are due since `REBUILD_S`;
-until then a quiet time builds them anyway, and the changes keep every build."""
+"""The facts of a reviewed pull request older than this take turns with the changes of others (`_RENEWABLE`): three
+minutes before they are too old to decide on (`MAX_AGE_S`). They are due since `REBUILD_S`; until then a quiet time
+builds them anyway, and the changes keep every build. One that cannot be merged as it is and did not change
+(`_UNMERGEABLE`: a failed check, a conflict, a draft without two clean reviews) is due, and so renewed, only after
+`REBUILD_UNMERGEABLE_S`: two minutes before."""
 _RENEWABLE = (
-    "(p.review1_on_head AND p.review1_result = 'no_defect' AND p.review2_on_head AND p.review2_result = 'no_defect'"
-    " AND f.built_at < %(renew)s)"
+    "(p.review1_on_head AND p.review1_result = 'no_defect' AND ((p.review2_on_head AND p.review2_result = 'no_defect')"
+    " OR (lower(r.full_name) || ' ' || p.base) = ANY(%(review2_after)s::text[])) AND f.built_at < %(renew)s)"
 )
-"""A pull request with two clean reviews of its current head whose facts expire soon or did (`RENEW_S`): whatever its
-checks say and whether it changed since, so its decision always names what holds it."""
+"""A pull request whose reviews of its current head are clean and whose facts expire soon or did (`RENEW_S`): both, or
+Review 1 alone where Review 2 follows the merge (`selfmerge.REVIEW2_AFTER`, `_params`). Whatever its checks say and
+whether it changed since, so its decision always names what holds it."""
 _RENEWAL_RANK = _RANK.replace(f" WHEN {_CHANGED} THEN 3", f" WHEN {_RENEWABLE} THEN 2.5 WHEN {_CHANGED} THEN 3", 1)
-"""`_RANK` with the renewals (`_RENEWABLE`) right before the mere changes (rank 3), for every second build
+"""`_RANK` with the renewals (`_RENEWABLE`) right before the mere changes (rank 3), for a build on a renewal's turn
 (`_RENEW_TURN`). Under `_RANK` alone they wait until no change is left: on 2026-12-26 every push to a base changed all
 of its open pull requests, about 88 changed ones waited while at most 20 were built in five minutes, and the facts of 9
 of 12 finished pull requests were up to 70 minutes old, so every decision on them was `unknown` for want of facts. With
-the renewals always first the incident of 2026-12-24 (`_RANK`) would come back, so they take at most every second
-build."""
+the renewals always first the incident of 2026-12-24 (`_RANK`) would come back, so both take turns."""
+_FIRST = f"({_RANK} <= 2)"
+"""The build comes first on either turn (`Due.first`): a live merge request, a finished or readied change, a head
+without facts."""
 URGENT_RANK = 3
 URGENT_PER_PASS = 24
 """The most builds of a change (ranks up to `URGENT_RANK`) at the start of each reader pass (`agent_hub.pulls.reader`):
@@ -1208,7 +1228,8 @@ _LAGGING = f"({_CHANGED} AND NOT coalesce({_FAILED}, false))"
 builds whose lag after the change is measured (`_take`, `waiting`)."""
 _DUE = (
     f"SELECT p.repo_id, p.number, r.full_name, GREATEST(p.read_at, p.changed_at), {_COORDINATED},"
-    f" COALESCE(p.changed_at, p.read_at), {_LAGGING}, f.repo_id IS NULL"
+    f" COALESCE(p.changed_at, p.read_at), {_LAGGING}, f.repo_id IS NULL,"
+    f" {_FIRST}"
     + _DUE_BODY
     # by `_RANK`: every change before every rebuild of facts that merely aged (incidents of 2026-12-22 and 2026-12-24)
     + f" ORDER BY {_RANK}, f.built_at ASC NULLS FIRST, p.repo_id, p.number LIMIT %(limit)s"
@@ -1256,7 +1277,7 @@ class Due:
     the triage of its red checks (`build`, ADR-1467); `conflicted` whether its build also lists the files both sides
     changed (`_CONFLICTED`, ADR-1469); `changed_at` the reader's time of its newest change, `changed` whether the
     kept facts are older than it and no build failed since (`_LAGGING`) rather than only aged, and `unbuilt` whether it
-    has no build at all, for the lag (`_take`)."""
+    has no build at all, for the lag (`_take`); `first` whether it comes first on either turn (`_FIRST`)."""
 
     repo_id: UUID
     number: int
@@ -1267,11 +1288,14 @@ class Due:
     changed_at: datetime | None = None
     changed: bool = False
     unbuilt: bool = False
+    first: bool = False
 
 
 def _params(now: datetime) -> dict[str, Any]:
-    """The times of `_STALE`, `_FAILED`, `_RETRYING` and `_RENEWABLE`."""
+    """The times of `_STALE`, `_FAILED`, `_RETRYING` and `_RENEWABLE`, and the repositories and bases whose Review 2
+    follows the merge (`selfmerge.review2_after`), none while its switch is off."""
     return {
+        "review2_after": [f"{repo} {base}" for repo, base in sorted(selfmerge.REVIEW2_AFTER)] if selfmerge.on() else [],
         "stale": now - timedelta(seconds=REBUILD_S),
         "stale_unmergeable": now - timedelta(seconds=REBUILD_UNMERGEABLE_S),
         "retry": now - timedelta(seconds=FAILED_RETRY_S),
@@ -1320,10 +1344,11 @@ def due(
             str(row[2]),
             cast(datetime, row[3]),
             row[4] is True,
-            prepared and bool(row[8]),
+            prepared and bool(row[9]),
             cast(datetime | None, row[5]),
             row[6] is True,
             row[7] is True,
+            row[8] is True,
         )
         for row in rows
     ]
@@ -1440,8 +1465,12 @@ def slow(app: Any, now: datetime) -> bool:
 _LOOKED: dict[str, datetime] = {}
 """When the reader of this process last measured what waits (`look`, at most every `WAITING_EVERY_S`)."""
 _RENEW_TURN: dict[str, bool] = {}
-"""Whether the next build of this process goes by `_RENEWAL_RANK` (`_take`): every second one, across the calls of
-`build_due`, since a call makes only a build or two when each takes long (`PASS_S`)."""
+"""Whether the next build of this process goes by `_RENEWAL_RANK` (`_take`): every second one of those that do not come
+first on either turn (`_FIRST`). A build that does leaves the turn as it is: otherwise such builds between the others
+gave one side every contested build and the other none (Review 2 of #2864). Every other build passes the turn on by the
+order it was taken in, never by what it is: a changed pull request that is also a renewal, taken in the order of the
+changes, must not keep the turn there (Review 2 of #2918). Kept across the calls of `build_due`, since a call makes
+only a build or two when each takes long (`PASS_S`)."""
 
 
 def reset() -> None:
@@ -1523,7 +1552,7 @@ class _Pass:
     most: int = 0
     began: float = 0.0
     renewals: bool = True
-    """Whether every second build is a renewal (`_RENEW_TURN`): not while the guard is slow."""
+    """Whether renewals take their turns (`_RENEW_TURN`): not while the guard is slow."""
 
     def going(self, limit: int) -> bool:
         """Whether a builder takes another pull request: no failure ended the call, something may still be due, fewer
@@ -1536,7 +1565,7 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
     changes, ranks up to `URGENT_RANK`, at most `URGENT_PER_PASS`), `at_once` at a time, new ones for at most
     `PASS_S`. Each build takes the next due pull request when it starts (`due` with `skip`, by `_RANK`), so a change
     written while the others build - a push, a check, a review record - is the next build, never behind a rebuild of
-    facts that merely aged, except the renewals of every second build (`_RENEW_TURN`). Each is kept in its own
+    facts that merely aged, except a renewal on its turn (`_RENEW_TURN`). Each is kept in its own
     transaction at the time it was taken. While the reader's guard is `slow` one build reads at a time and only changes
     are built. A failure of the budget (`rules.read.HOLDING`) ends the builds of the pass - the builds in flight
     end and are kept, no other starts - and is raised to the reader; so does any failure outside
@@ -1609,7 +1638,7 @@ class _Job:
 
 def _take(context: Any, org_of: Mapping[UUID, UUID], state: _Pass, *, changes: bool) -> _Job | None:
     """The next due pull request of the pass (`due` with `skip`, the first by `_RANK`; `changes`: only a change;
-    every second one by `_RENEWAL_RANK` with `state.renewals`), taken for its build, with whether one
+    by `_RENEWAL_RANK` on a renewal's turn with `state.renewals`), taken for its build, with whether one
     of its tasks fell back (ADR-1882 amendment of 2026-12-23) and the visual review records of its head (ADR-1525, while
     `visual_carry.on`), in one transaction; None when nothing is due."""
     from agent_hub.agents import review2_fallback  # noqa: PLC0415 - the agents package imports the models area
@@ -1630,8 +1659,9 @@ def _take(context: Any, org_of: Mapping[UUID, UUID], state: _Pass, *, changes: b
         )
         if not found:
             return None
-        _RENEW_TURN["next"] = not renew
         pull = found[0]
+        if not pull.first:  # a build that comes first on either turn uses up none
+            _RENEW_TURN["next"] = not renew
         key = (pull.repo_id, pull.number)
         state.taken.add(key)
         fell_back = key in review2_fallback.for_pulls(connection, [key])
@@ -1897,8 +1927,12 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     # the key, never the decision)
     known = {name for name in Facts.__dataclass_fields__ if name not in ("head_key", "facts_key", "head_sha")}
     # a hold is part of the key only while it stands: without one the key is that of the same facts before the two holds
-    # existed, so an attempt refused then is not ordered again
-    keyed = {name: value for name, value in decided.items() if name not in holds.NAMES or value is not False}
+    # existed, so an attempt refused then is not ordered again; who wrote the pull request is no fact of its head
+    keyed = {
+        name: value
+        for name, value in decided.items()
+        if name != admins.FROM_ADMIN and (name not in holds.NAMES or value is not False)
+    }
     return Facts(
         **{
             **{name: value for name, value in decided.items() if name in known},

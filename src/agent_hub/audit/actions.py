@@ -88,6 +88,9 @@ AUDIT_ACTIONS = frozenset(
         "read.org.pull_ignores",
         "pull_ignore.add",
         "pull_ignore.remove",
+        "read.org.measuring_runs",  # ADR-2852
+        "measuring_run.start",
+        "measuring_run.stop",
         "read.org.pull_open_counts",  # ADR-1516
         "read.org.pull_open_history",  # the history of the open pull requests (`agent_hub.pulls.history`)
         "read.org.pull_open_list",  # ADR-1516 section 5
@@ -258,6 +261,8 @@ AUDIT_ACTIONS = frozenset(
         "read.task.todos",
         "read.org.pull_todos",
         "read.org.repairs",  # ADR-2778
+        "read.org.github",  # ADR-2895
+        "read.org.github_entries",  # ADR-2895
         "task.due",
         "read.org.topic.timeline",
         "task.model_consent",

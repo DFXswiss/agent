@@ -67,6 +67,7 @@ from agent_hub.attention.store import person_input, read_inputs_all
 from agent_hub.coordinator import texts
 from agent_hub.coordinator.store import left_to_task, review2_unread, reviews_of
 from agent_hub.pulls import review_source
+from agent_hub.pulls.overview import NO_JIT
 from agent_hub.sessions import failover
 
 from .rules import Facts, Pull
@@ -163,6 +164,17 @@ def lock_pulls(connection: Connection, task_id: UUID) -> bool:
     return all(pull_lock(connection, cast(UUID, row[0])) for row in moved)
 
 
+def pulls_of(
+    connection: Connection, task_id: UUID, person_at: datetime, *, guard: bool = False, records: bool = False
+) -> list[tuple[Any, ...]]:
+    """The rows of `_PULLS` for the task since the newest input of a person, read without JIT compilation (`NO_JIT`,
+    for the rest of the caller's transaction): the planner's estimate of the tests per pull request passes
+    `jit_above_cost`, and compiling took 33 of the statement's 34 ms (124.7 ms at worst on a test VM) for a read of
+    less than 1 ms (ADR-1191)."""
+    connection.execute(NO_JIT)
+    return connection.execute(_PULLS[records], (guard, task_id, list(HEAD_ROLES), person_at)).fetchall()
+
+
 def read(
     connection: Connection, task_id: UUID, now: datetime, *, guard: bool = False, records: bool = False
 ) -> Facts | None:
@@ -182,7 +194,7 @@ def read(
     pulls: list[Pull] = []
     unread = False
     if person_at is not None:
-        for row in connection.execute(_PULLS[records], (guard, task_id, list(HEAD_ROLES), person_at)).fetchall():
+        for row in pulls_of(connection, task_id, person_at, guard=guard, records=records):
             pull_id, repo, number, head, read_at, review1, reviews2, base, guarded, conflicted, handed = row
             if coordinator and not handed:
                 continue  # the working mode `coordinator` runs it: neither a case nor unread (`rules.case`)
