@@ -802,6 +802,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # 20261222193000_pr_link_pull): a new list is kept, an answer or failed ask that moves only its times is not
         "installation_reach": (Kept(ORG, ("org_id",), bumped=("read_at", "failed_at")),),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # the lists of test runs and response times (ADR-2784, 20261226090000_core_lists): only a changed file or row is
+        # written
+        "core_list": (Kept(ORG, ("repo_id", "branch", "list"), bumped=("asked_at",)),),
+        "core_list_row": (Kept(ORG, ("repo_id", "branch", "list", "entry")),),
         # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed), `changed_at`
         # from the writes of the row, its checks and its review comments (20261215213012_core_pull_facts)
         # `claimed` and `responsible_task` are derived by the database (20261214231556_core_pull_claimed,
@@ -1143,6 +1147,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the same per device and token file; the samples are in operator_sample and row_history"
             " (subscriptions.steps, 20261224091001_subscription_step)",
+        ),
+        "subscription_newest": (
+            "3c",
+            "the figures of an owner's newest sample of a record from its time on, replaced only by a sample that is"
+            " not older; the samples are in subscription_sample and row_history (subscriptions.steps,"
+            " 20261224221700_subscription_newest)",
+        ),
+        "operator_newest": (
+            "3c",
+            "the same per device, token file and whether the sample read it; the samples are in operator_sample and"
+            " row_history (subscriptions.steps, 20261224221700_subscription_newest)",
         ),
         "runner_usage_entity": (
             "3c",
