@@ -1,7 +1,7 @@
 -- 20261226121500_task_org_closed: the closed tasks of an organization by their close (ADR-1191, #2892)
 -- transaction: none
 --
--- The start tree of an organization (`agent_hub.sessions.starts`, `GET /v1/orgs/{org}/session-starts`) lists the tasks
+-- The start tree of an organization (`agent_hub.sessions.starts`, the route `session-starts`) lists the tasks
 -- closed within a day beside the open ones: `... WHERE t.org_id = ... AND t.closed_at >= ...`. No index names
 -- `closed_at`, so the read and its count examined every task the organization ever closed. This partial index holds only
 -- closed tasks, by organization and time of the close, so those reads examine the tasks of that day. A task enters it
