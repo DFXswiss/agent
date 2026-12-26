@@ -751,13 +751,30 @@ def test_the_course_is_read_page_after_page_and_printed_once_complete(tool: Tool
     assert "cursor" not in queries[-2]
     assert queries[-1] == {**queries[-2], "cursor": f"{CURSOR}.2"}
     assert found["lines"][0]["points"][0]["free_percent"] == 7.5
-    # an older hub sends the whole course in one answer, without `history_page`
-    state_of(hub).summary = {key: value for key, value in last.items() if key != "history_page"}
+    # an older hub sends the whole course in one answer, without `history_page`; null says the same
     state_of(hub).summary_pages = {}
-    code, found = tool.run("subscriptions", "history")
-    assert code == 0, found
-    assert "cursor" not in state_of(hub).summary_queries[-1]
-    assert found["lines"][0]["points"][0]["free_percent"] == 7.5
+    older = {key: value for key, value in last.items() if key != "history_page"}
+    for answer in (older, {**older, "history_page": None}):
+        state_of(hub).summary = answer
+        code, found = tool.run("subscriptions", "history")
+        assert code == 0, found
+        assert "note" not in found
+        assert "cursor" not in state_of(hub).summary_queries[-1]
+        assert found["lines"][0]["points"][0]["free_percent"] == 7.5
+
+
+def test_a_course_the_hub_still_prepares_carries_a_note(tool: Tool, hub: HubFake, account: User) -> None:
+    """`history_page.prepared` false (SUB-COURSE-PREPARED): the course is printed with `note`, and without it again once
+    the hub has prepared it."""
+    seed(hub, account)
+    page = _page([7.5], None, 4)
+    for prepared in (False, True):
+        page["history_page"]["prepared"] = prepared
+        state_of(hub).summary = page
+        code, found = tool.run("subscriptions", "history")
+        assert code == 0, found
+        assert found.get("note") == (None if prepared else subsummary.UNPREPARED)
+        assert found["lines"][0]["points"][0]["free_percent"] == 7.5
 
 
 def test_a_course_that_keeps_starting_again_is_refused(tool: Tool, hub: HubFake, account: User) -> None:
@@ -784,6 +801,7 @@ def test_a_course_that_keeps_starting_again_is_refused(tool: Tool, hub: HubFake,
         {"next": None, "counted": 4, "total": 4},
         {"next": None, "counted": 4, "total": 4, "restarted": "no"},
         {"next": 5, "counted": 4, "total": 4, "restarted": False},
+        {"next": None, "counted": 4, "total": 4, "restarted": False, "prepared": 1},
     ],
 )
 def test_a_malformed_page_of_the_course_is_refused(tool: Tool, hub: HubFake, account: User, page: Any) -> None:

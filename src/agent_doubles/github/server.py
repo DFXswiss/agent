@@ -2101,17 +2101,18 @@ class _Handler(DoubleHandler):
         """The CI controller's open pulls (`_ci_open_pulls`) and the hub reader's queries (`_hub_reader`)."""
         if query.startswith(f"query {CI_OPEN_PULLS}("):
             return self._ci_open_pulls(call, variables)
-        if query.startswith(("query Reconcile(", "query Pull(")):
+        if query.startswith(("query Reconcile(", "query Pull(", "query Lists(")):
             return self._hub_reader(call, query, variables)
         return None
 
     def _hub_reader(self, call: Call, query: str, variables: dict[str, Any]) -> Result:
         """The hub's pull reader (`agent_hub.pulls.graphql`, ADR-1137, ADR-1778): ``query Reconcile`` (a page of the
-        open pull requests, on the first page the default branch, the open issues and the listed branches' heads, and
-        `.github/pr-guard.json` of the default branch) and ``query Pull`` (one pull request with its comments and its
-        head), with ``rateLimit``. The double keeps no check runs on a branch's rollup: it answers ``statusCheckRollup``
-        null. The repository is checked as the REST read of a pull request: ``null`` with ``NOT_FOUND`` or
-        ``FORBIDDEN``. So a DEV or STG hub reads its synthetic repositories here with the same code as PRD."""
+        open pull requests, on the first page the default branch, the open issues, the listed branches' heads and the
+        blob IDs of the lists, and `.github/pr-guard.json` of the default branch), ``query Pull`` (one pull request
+        with its comments and its head) and ``query Lists`` (blobs by their IDs, ADR-2784), with ``rateLimit``. The
+        double keeps no check runs on a branch's rollup: it answers ``statusCheckRollup`` null. The repository is
+        checked as the REST read of a pull request: ``null`` with ``NOT_FOUND`` or ``FORBIDDEN``. So a DEV or STG hub
+        reads its synthetic repositories here with the same code as PRD."""
         owner, name = variables.get("owner"), variables.get("name")
         if not isinstance(owner, str) or not isinstance(name, str):
             self.double.fail(f"{call.route.key}: malformed hub reader query")
@@ -2134,7 +2135,19 @@ class _Handler(DoubleHandler):
                 return 200, {"data": {"rateLimit": rate, "repository": {"pullRequest": None}}, "errors": errors}, []
             node = self._hub_pull(repo, pull, variables)
             return 200, {"data": {"rateLimit": rate, "repository": {"pullRequest": node}}}, []
+        if query.startswith("query Lists("):
+            blobs = {key: self._hub_blob(repo, sha) for key, sha in variables.items() if key.startswith("list")}
+            return 200, {"data": {"rateLimit": rate, "repository": blobs}}, []
         return 200, {"data": {"rateLimit": rate, "repository": self._hub_reconcile(repo, variables)}}, []
+
+    def _hub_blob(self, repo: Repo, sha: object) -> dict[str, Any] | None:
+        """A blob of ``query Lists``, its text null for a binary one; null for an ID the repository does not have."""
+        try:
+            return {"isTruncated": False, "text": repo.objects.blob(str(sha)).decode()}
+        except ObjectError:
+            return None
+        except UnicodeDecodeError:
+            return {"isTruncated": False, "text": None}
 
     def _hub_listed(self, repo: Repo, pull: Pull) -> dict[str, Any]:
         """A pull request in the fields of the hub reader's list (`_LIST_FIELDS`)."""
@@ -2183,6 +2196,13 @@ class _Handler(DoubleHandler):
                 branch = str(variables[f"branch{index}"]).removeprefix("refs/heads/")
                 tip = repo.branch(branch)
                 data[f"branch{index}"] = None if tip is None else {"target": {"oid": tip, "statusCheckRollup": None}}
+                index += 1
+            index = 0
+            while isinstance(variables.get(f"list{index}"), str):  # `<branch>:<path>`, the lists of ADR-2784
+                branch, _, path = str(variables[f"list{index}"]).removeprefix("refs/heads/").partition(":")
+                tip = repo.branch(branch)
+                found = repo.objects.files(repo.tree_of(tip)).get(path) if tip is not None else None
+                data[f"list{index}"] = None if found is None else {"oid": found.sha}
                 index += 1
         if variables.get("guard") is True:
             tip = repo.branch(repo.default_branch)
