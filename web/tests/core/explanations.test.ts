@@ -166,6 +166,20 @@ describe('hiddenKeys', () => {
     expect(hiddenOf(inside, `const WHY = 'a.two'; const B = () => <p>{t(WHY)}</p>;`)).toEqual(['a.one']);
   });
 
+  it('follows a constant and a function into the files that import them', () => {
+    const WHY = `export const WHY = 'a.one';`;
+    const why = `export function why() { return t('a.one'); }`;
+    const inside = (name: string) => `import { ${name} as said } from './0'; const A = () => <Info>{t(said)}</Info>;`;
+    const outside = (name: string) => `import { ${name} } from './0'; const B = () => <p>{t(${name})}</p>;`;
+    expect(hiddenOf(WHY, inside('WHY'))).toEqual(['a.one']);
+    expect(hiddenOf(WHY, inside('WHY'), outside('WHY'))).toEqual([]);
+    expect(hiddenOf(why, inside('why'))).toEqual(['a.one']);
+    expect(hiddenOf(why, inside('why'), outside('why'))).toEqual([]);
+    const later = `const KEY = 'a.one'; export { KEY as WHY };`;
+    expect(hiddenOf(later, inside('WHY'))).toEqual(['a.one']);
+    expect(hiddenOf(later, inside('WHY'), outside('WHY'))).toEqual([]);
+  });
+
   it('follows a key that is put together', () => {
     expect(hiddenOf('const A = () => <Info>{t(`a.kind.${x}`)}</Info>;')).toEqual(['a.kind.x', 'a.kind.y']);
     expect(hiddenOf(`const A = () => <Info>{t('a.kind.' + x)}</Info>;`)).toEqual(['a.kind.x', 'a.kind.y']);

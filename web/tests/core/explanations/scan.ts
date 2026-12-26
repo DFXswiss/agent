@@ -69,23 +69,32 @@ const NO_TEXT = /^(?:data-.*|testId|.*TestId|key|id|className|to|href)$/;
 
 const component = (name: string): boolean => /^[A-Z]/.test(name);
 
-/** The names of one file: a component is known everywhere by its own name, anything else only in its file. */
+/** A constant (`WHY`), which begins like a component but is none. */
+const constant = (name: string): boolean => /^[A-Z][A-Z\d_]+$/.test(name);
+
+/** The names of one file: a component and what a file exports or imports are known everywhere by their own name,
+ *  anything else only in its file. */
 class Names {
-  private readonly aliases = new Map<string, string>();
+  private readonly shared = new Map<string, string>();
   private readonly path: string;
 
   constructor(file: ts.SourceFile) {
     this.path = file.fileName;
     walk(file, (node) => {
-      if (ts.isImportSpecifier(node) && node.propertyName !== undefined) {
-        this.aliases.set(node.name.text, node.propertyName.text);
+      if (ts.isImportSpecifier(node)) this.shared.set(node.name.text, (node.propertyName ?? node.name).text);
+      if (ts.isExportSpecifier(node)) this.shared.set((node.propertyName ?? node.name).text, node.name.text);
+      if (
+        (ts.isFunctionDeclaration(node) || ts.isVariableDeclaration(node)) &&
+        node.name !== undefined &&
+        (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export) !== 0
+      ) {
+        this.shared.set(node.name.getText(), node.name.getText());
       }
     });
   }
 
   of(name: string): string {
-    const real = this.aliases.get(name) ?? name;
-    return component(real) ? real : `${this.path}#${real}`;
+    return this.shared.get(name) ?? (component(name) && !constant(name) ? name : `${this.path}#${name}`);
   }
 }
 
