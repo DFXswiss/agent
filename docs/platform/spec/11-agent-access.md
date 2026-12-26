@@ -1035,7 +1035,7 @@ commands and options as `agent-platform <group> --help` lists them):
     a run's cores and memory from the hub's `sizes`), the reserved capacity as the hub's `vcpu` and `memory` quantities of the USD equivalent (`total.equivalent.resources`), and the USD equivalent at market prices; per session also the Claude subscriptions that served it, named as in `session show` (ADR-103 §5);
     `--order` by a consumption figure lists the largest first with the six figures per row (`core_time` and `memory_peak` null when never measured, last).
     The category `stalled` (DFXswiss/agent#1258, `agent_platform.stalled`) is found by the person's own client, never by a device or the hub (ADR-820):
-    an `idle` task whose main session is `idle` or `suspended`, whose attention record names the situation `result` or `merge` (or no record),
+    an `idle` task whose main session is `idle` or `suspended`, whose attention record names the situation `result`, `merge` or `pull` (or no record),
     that has no `human.question`, `human.approval` or `person.request` that is not final, no question the hub keeps open and no task captured by its `person.request` that is not closed,
     and either an own operation that is not final (`operation`) or a newest main-session text whose last three lines announce further own work
     (`announced`, English and German phrases such as "I'll continue once", "waiting for", "ich warte auf",
@@ -1137,7 +1137,7 @@ reads the chat page by page for the pull requests and its answer, the newest out
 The answer of `task wait` is the newest output of a main session, never a subagent's.
 A task that waits after a turn is waited for until its main session's final message of that turn (an output whose `stop_reason` does not hand the turn on to a tool) reached the hub, at most 300 seconds.
 When that message did not arrive in time, `timed_out` is true.
-`task wait` names `agent_state` and `next_action` of the task's attention record, as `task show` does.
+`task wait` names `agent_state`, `agent_reason` (the record's `reason`: for `pull` what the pull request lacks) and `next_action` of the task's attention record, as `task show` does.
 A task that no longer works (`idle`, `waiting`, `failed`, `closed`) and whose record waits for a person's answer (`next_action` `answer` or `approve`: an open question or approval, ADR-076 addendum 2026-12-14) has settled at once and is not held for the final message of its turn.
 Its queue is read as for every waiting task: a prompt still in it holds the wait, and `prompt_pending` is true when the time runs out first.
 While the task still works with such an open question (its agent works on in a turn the platform started), `task wait` waits as for every task and names the two fields once the task settled.
@@ -1677,7 +1677,9 @@ The one exception is `agents.scope.ORCHESTRATOR_EXCEPTIONS`, the steps of the ac
 Its agent tool runs every command of its user but the commands of that gap and those that act on the computer the tool runs on (`agent_platform.relay.SESSION_REFUSED`, `LOCAL_OPTIONS`), which ADR-1750 section 2 leaves out of scope.
 An option that reads or writes a file takes only a file the MCP call carries (`files`) or returns (`outputs`), never a path, because the tool reads the agent's keys (ADR-1750 gap G2).
 The merge requests, grants, managers and the freeze it has like its user; the hub refuses them only to an agent acting as a session (ADR-1660, ADR-1433).
-Its own sandbox stays limited by its profile: since the owner's decision of 2026-12-10 it may look up code and web pages itself, read only (ADR-912), with the GitHub reads, `github.checkout`, `browser.open` and `browser.close`, without the right `browser.input`.
+It has the same mission as its user's local orchestrator ([ADR-2807](../adr/2807-both-orchestrators-of-a-user-have-the-same-mission.md)); [orchestrator-mission.md](../orchestrator-mission.md) names per duty the rights and tools, and `tests/platform/hub/agents/test_orchestrator_mission.py` holds it.
+Its own sandbox stays limited by its profile: it looks up code and web pages read only (ADR-912), with the GitHub reads, `github.checkout`, `browser.open` and `browser.close`, without the right `browser.input`.
+It coordinates pull requests and issues with `github.comment`, `github.create_issue`, `github.update_issue` and `github.update_pull_request` (ADR-2807 section 2); section 4 of that ADR states how a prompt injection is bounded.
 The guest offers it `Read`, `Grep` and `Glob` in its workspace, web search where its model access has it, of the untyped platform tools only `get_context`, `list_tasks`, `get_task`, `get_task_messages`, `get_notifications`, `read_skill`, `request_operation`, `get_operation` and `list_operations`, and by its types the browser tools that open and read a page.
 It offers no file tool that writes, no `AskUserQuestion`, no browser tool that acts in a page, no work VM tool and no `dfx_debug`, and its hook refuses every withheld tool; the profile is sent with every start of the agent, also a resume.
 The operation types its profile refuses are a session's own work that no local agent has as a platform action, or reach both sides through the same agent tool command (ADR-1750 section 5, gap G3).

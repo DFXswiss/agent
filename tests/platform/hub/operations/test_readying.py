@@ -261,7 +261,13 @@ def test_the_hold_of_the_ready_rule_reads_the_timeline_as_adr_1905() -> None:
     # ADR-1905 section 1: the account the operation acts as is the platform's own, its draft events hold nothing
     own = _event("convert_to_draft", actor_id=4242)
     by_person = {"by": "person", "at": "2026-12-21T10:00:00Z"}
-    assert draft_hold.ready_hold([own, ready]) == {"state": "held", "holder": 4242, "else": "none", "ready": by_person}
+    assert draft_hold.ready_hold([own, ready]) == {
+        "state": "held",
+        "holder": 4242,
+        "else": "none",
+        "ready": by_person,
+        "newest": "draft",
+    }
     assert state([own, ready], 4242) == "none"  # the session set its own pull request back to draft
     assert state([own, held], 4242) == "held"  # a person's hold behind it still holds
     assert state([own, ready], 7) == "held"  # another account's request: a person's hold
@@ -286,6 +292,11 @@ def test_the_kept_fact_names_who_took_the_pull_request_out_of_draft_last() -> No
     assert draft_hold.ready_hold([_event("convert_to_draft")])["ready"] is None
     assert draft_hold.ready_hold([{"event": "ready_for_review", "actor": None}])["ready"] is None
     assert draft_hold.ready_hold(None)["ready"] is None
+    # and the kind of the newest draft or ready event, whoever made it: a Ready the timeline misses leaves a `draft`
+    assert draft_hold.ready_hold([hub, _event("convert_to_draft")])["newest"] == "ready"
+    assert draft_hold.ready_hold([_event("convert_to_draft", "Bot"), person])["newest"] == "draft"
+    assert draft_hold.ready_hold([{"event": "commented"}])["newest"] is None
+    assert draft_hold.ready_hold(["x", hub])["newest"] is None
 
 
 def test_the_owning_roles_are_h3ds() -> None:
