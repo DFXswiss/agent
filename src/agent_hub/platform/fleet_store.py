@@ -12,9 +12,21 @@ read of one small row and decodes nothing large while no new answer was stored, 
 time which answer is current. Whether a listed device holds other `fleet.Marks` now than in the build is compared by the
 database in the same statement (`fleet.MARK_SQL`); their values come only when one changed.
 
-**Only for readers.** A request asks its app's builder for the next build (`Builds.ask`: in memory, no statement in the
-request). The builder's task writes the sign `wanted` into the row (`SIGN_SQL`), so the builders of every hub process
-see it, and builds while a sign stands; a builder that finds none ends. Without a reader the hub builds nothing.
+**Built at the start.** A hub that runs its jobs asks its builder once for one build when it starts serving
+(`Builds.start`, from `agent_hub.app`, outside every request and without holding the start up): the row holds an answer
+before the first reader comes, and an answer an earlier release stored is replaced. A start build that fails is logged
+and changes nothing else; until an answer is stored a reader gets `503 unavailable` with `Retry-After: 1`.
+
+**Kept current for readers.** A request asks its app's builder for the next build (`Builds.ask`: in memory, no
+statement in the request). The builder's task writes the sign `wanted` into the row (`SIGN_SQL`), so the builders of
+every hub process see it, and builds while a sign stands. After each read the builder keeps the answer current for
+`KEEP_SECONDS` (one poll of the web page every 15 s, and a margin): it renews the sign every `REFRESH_SECONDS`
+(`RENEW_SQL`), but only when the newest build of any process began at least `REFRESH_SECONDS` before by the database's
+clock, so the renewals of several hub processes never add up. A platform admin who polls every 15 s therefore gets an
+answer built at most `REFRESH_SECONDS` and one build before the request (`OUTDATED_SECONDS` is larger), never
+`outdated`. After the span without a reader the builder ends: without a reader the hub builds nothing (beside the one
+build of its start). After a pause in reading, the first read gets the answer stored last, `outdated` with its old
+`built_at`, and asks for a build at once; a read after that build gets the current answer.
 
 **One build at a time, at most one a second.** A builder claims the sign (`CLAIM_SQL`) only while it holds the session
 advisory lock `LOCK_KEY` on its connection, as the job `release.overview` holds its own (`pg_try_advisory_lock`): never
@@ -32,8 +44,10 @@ answer.
 
 Why no job of `agent_hub.jobs.JobRunner`: a job runs every interval in every hub, read or not; a build every second
 without a reader took the device's writes beside it over 100 ms (`test_metrics_push_timing`). The builder runs only
-while readers read, under the owner `task fleet_answer`, on a connection of the general pool and in a worker thread only
-while it builds; between two builds it holds neither.
+while readers read (and once at the start), under the owner `task fleet_answer`, on a connection of the general pool
+and on one worker thread of its own (`Builds`, as `agent_hub.scheduler.signals` has its own), so a build never takes a
+thread of the requests' general lane (`agent_hub.http.timing.TimedExecutor`); between two steps it holds no connection
+and no thread is busy, and its stop ends a wait at once.
 """
 
 from __future__ import annotations
@@ -44,9 +58,10 @@ import json
 import logging
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
@@ -63,6 +78,11 @@ TICK_SECONDS = 1.0
 """The builds begin at most once per second, by the database's clock (`CLAIM_SQL`)."""
 OUTDATED_SECONDS = 5.0
 """An answer built for a time more than this before the request's is `outdated` in the answer, and logged."""
+KEEP_SECONDS = 20.0
+"""How long after a read the builder keeps the answer current (module docstring): the web page polls every 15 s."""
+REFRESH_SECONDS = 3.0
+"""While it keeps the answer current, a new build begins once the newest one is this old by the database's clock: an
+answer a reader gets is at most this and one build old, below `OUTDATED_SECONDS`."""
 
 SIGN_SQL = (
     "INSERT INTO hub.fleet_answer AS f (id, began_at, wanted) VALUES (1, '-infinity', true)"
@@ -80,6 +100,17 @@ CLAIM_SQL = (
 """Take the sign and note the build's beginning when the newest build began at least `tick` seconds ago: one row,
 whether this build may begin and else the seconds to wait while the last one began too recently; no row when no reader
 asked."""
+RENEW_SQL = (
+    "WITH renewed AS (UPDATE hub.fleet_answer SET wanted = true WHERE id = 1 AND NOT wanted"
+    " AND began_at <= clock_timestamp() - make_interval(secs => %(refresh)s) RETURNING 0::float8 AS wait)"
+    " SELECT wait FROM renewed UNION ALL"
+    " SELECT CASE WHEN f.wanted THEN 0::float8 ELSE greatest(extract(epoch FROM f.began_at"
+    " + make_interval(secs => %(refresh)s) - clock_timestamp())::float8, 0.001) END"
+    " FROM hub.fleet_answer f WHERE f.id = 1 AND NOT EXISTS (SELECT 1 FROM renewed)"
+)
+"""A renewal while the builder keeps the answer current: the sign, when the newest build of any process began at least
+`refresh` seconds ago; one row, 0 when a sign stands now and else the seconds until the newest build is that old; no row
+while the row does not exist."""
 WANTED_SQL = "SELECT wanted FROM hub.fleet_answer WHERE id = 1"
 """Whether a reader asked since the newest build began (no row: none ever asked)."""
 STORE_SQL = (
@@ -202,8 +233,14 @@ Build = Callable[[Any, datetime], tuple[dict[str, Any], list[dict[str, Any]]]]
 orgs' own parts of its CI checks (`agent_hub.platform.routes._fleet_build`)."""
 
 
+Sign = Literal["read", "renew", "none"]
+"""What a step of the builder writes first (`Builds._step`): the sign of a read or of the start (`SIGN_SQL`), a renewal
+while the answer is kept current (`RENEW_SQL`), or nothing."""
+
+
 class Builds:
-    """The builder of one hub app (`builds_of`, module docstring): one task at a time, started by a reader's `ask`."""
+    """The builder of one hub app (`builds_of`, module docstring): one task at a time, started by a reader's `ask` or
+    the hub's `start`, each step on the builder's own worker thread."""
 
     def __init__(self, pool: Any, clock: Callable[[], datetime], build: Build) -> None:
         self._pool, self._clock, self._build = pool, clock, build
@@ -212,6 +249,13 @@ class Builds:
         self._retry_at = 0.0
         self._stopped = False
         self._stepping = False
+        self._kept_until = 0.0
+        self._woken = asyncio.Event()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        # one thread of its own, started with the first step: a build never waits for nor takes a thread of the
+        # requests (`agent_hub.http.timing.TimedExecutor`), and its statements count under `task fleet_answer`
+        self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-hub-fleet")
+        self._owned_step = timing.owned("task", "fleet_answer", self._step)
         self.began = 0.0
         """When the newest build of this builder took its sign (`time.monotonic`)."""
         self.stored = 0.0
@@ -220,37 +264,65 @@ class Builds:
         """The `built_at` of the newest outdated answer logged (`agent_hub.platform.routes.get_fleet`)."""
 
     def ask(self) -> None:
-        """A reader read: a build is due. Starts the builder's task unless it runs (on the running event loop)."""
+        """A reader read: a build is due now, and the answer is kept current for `KEEP_SECONDS` from now (module
+        docstring). Starts the builder's task unless it runs (on the running event loop)."""
+        self._kept_until = time.monotonic() + KEEP_SECONDS
+        self._signed()
+
+    def start(self) -> None:
+        """The hub starts serving: one build, and no span of renewals (module docstring)."""
+        self._signed()
+
+    def idle(self) -> None:
+        """Keep the answer current no longer: the span of the last read ends now, and the builder ends after the step
+        it is in, once no sign stands (a test that reads no more, `tests/platform/hub/fleet_beat.py`). Callable from
+        any thread: the wait for the next renewal ends on the builder's event loop."""
+        self._kept_until = 0.0
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+            loop.call_soon_threadsafe(self._woken.set)
+
+    def keeping(self) -> bool:
+        """Whether the span of the last read lasts (`KEEP_SECONDS`)."""
+        return time.monotonic() < self._kept_until
+
+    def _signed(self) -> None:
         self._asked = True
+        self._woken.set()
         if self._stopped or (self._task is not None and not self._task.done()):
             return
-        self._task = asyncio.get_running_loop().create_task(
+        self._loop = asyncio.get_running_loop()
+        self._task = self._loop.create_task(
             self._run(), name="agent-hub-fleet-build", context=timing.owned_context("task", "fleet_answer")
         )
 
     async def stop(self) -> None:
-        """End the builder (the app's stop, before its pool closes): a step that runs in its worker thread ends first,
-        a wait between two steps ends at once."""
+        """End the builder (the app's stop, before its pool closes): a step that runs on its worker thread ends first,
+        a wait between two steps ends at once; then its thread ends."""
         self._stopped = True
         task = self._task
-        if task is None:
-            return
-        if not self._stepping:
-            task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+        if task is not None:
+            if not self._stepping:
+                task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        self._worker.shutdown()  # no step runs any more: the idle thread ends at once
 
     async def _run(self) -> None:
-        """Build while a sign stands, then end (module docstring); every failure is logged with its cause, and the
-        answer stored before stays."""
+        """Build while a sign stands, renew it while the span of a read lasts, then end (module docstring); every
+        failure is logged with its cause, the answer stored before stays, and the next step comes `TICK_SECONDS`
+        later at the earliest."""
+        loop = asyncio.get_running_loop()
         while not self._stopped:
             delay = self._retry_at - time.monotonic()
             if delay > 0:
                 await asyncio.sleep(delay)
+                continue
             signed, self._asked = self._asked, False
+            kind: Sign = "read" if signed else "renew" if self.keeping() else "none"
             self._stepping = True
             try:
-                outcome, wait = await asyncio.to_thread(self._step, signed)
+                outcome, wait = await loop.run_in_executor(self._worker, self._owned_step, kind)
             except Exception:
                 LOG.error("fleet: a build of the answer failed; readers get the answer stored before", exc_info=True)
                 outcome, wait = "failed", TICK_SECONDS
@@ -261,21 +333,41 @@ class Builds:
             if outcome == "wait":
                 await asyncio.sleep(wait)
                 continue
+            if outcome == "fresh":
+                await self._pause(wait)
+                continue
             if outcome in ("busy", "failed"):
-                # another process builds and sees the sign, or this build failed: again only for a newer reader
+                # another process builds and sees the sign, or this build failed: again only for a newer reader, or
+                # with the next renewal while the span lasts
                 self._retry_at = time.monotonic() + wait
-            if not self._asked:  # nothing on the event loop between this check and the end: no ask is lost
+            if not self._asked and not self.keeping():  # nothing on the event loop between this check and the end
                 return
 
-    def _step(self, signed: bool) -> tuple[str, float]:
-        """One step of the builder on a pooled connection (in a worker thread): the reader's sign when one asked, then
-        under the lock the claim and the build; `built`, `wait` (the seconds), `busy` (another process holds the lock),
-        `again` (a sign came while the lock was held) or `idle` (no sign)."""
+    async def _pause(self, seconds: float) -> None:
+        """Wait `seconds` for the next renewal, at most until the span ends; a read (`ask`) or `idle` ends it early."""
+        left = min(seconds, self._kept_until - time.monotonic())
+        if self._asked or left <= 0:
+            return
+        self._woken.clear()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._woken.wait(), left)
+
+    def _step(self, kind: Sign) -> tuple[str, float]:
+        """One step of the builder on a pooled connection (on its worker thread): the sign of a read or of the start,
+        or a renewal while the span lasts, then under the lock the claim and the build; `built`, `wait` (the seconds),
+        `fresh` (a renewal found the newest build younger than `REFRESH_SECONDS`: the seconds until it is that old),
+        `busy` (another process holds the lock), `again` (a sign came while the lock was held) or `idle` (no sign)."""
         with self._pool.connection() as connection:
             connection.autocommit = True
             try:
-                if signed:
+                if kind == "read":
                     connection.execute(SIGN_SQL)
+                elif kind == "renew":
+                    due = connection.execute(RENEW_SQL, {"refresh": REFRESH_SECONDS}).fetchone()
+                    if due is None:  # no row: nobody signed on this database yet
+                        connection.execute(SIGN_SQL)
+                    elif due[0] > 0:
+                        return "fresh", float(due[0])
                 locked = connection.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_KEY,)).fetchone()
                 if locked is None or not locked[0]:
                     return "busy", TICK_SECONDS
