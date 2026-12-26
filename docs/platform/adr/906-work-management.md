@@ -47,7 +47,7 @@ and that the platform builds on what it has and does not duplicate it.
   - Decided in: [ADR-086](086-volume-resilience.md)
 - Existing: The navigation tree with one place per view; a header without navigation
   - Decided in: [ADR-642](642-every-view-in-one-place.md), [ADR-765](765-header-without-navigation.md)
-- Existing: The building blocks of calm pages and their criteria C1–C14
+- Existing: The building blocks of calm pages and their criteria C1–C15
   - Decided in: [ADR-796](796-calm-pages.md)
 - Existing: Three environments, each following its branch; a switch per environment in a versioned file
   - Decided in: [ADR-758](758-three-environments-each-follows-its-branch.md), [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) §6
@@ -3084,7 +3084,7 @@ are not used.
   figure of the database).
 - **Calm pages without an allow-list entry.**
   A board, a backlog and a timeline are built from the calm building
-  blocks and meet C1–C14 as they open: a summary of hub figures, a bounded beginning of each list – of each column,
+  blocks and meet C1–C15 as they open: a summary of hub figures, a bounded beginning of each list – of each column,
   each sprint, the epics – and the full list on its own sub-page (open decision D-906-5).
 - **One place per view.**
   Every new page is the one place of its view and is entered into the one-place check by
