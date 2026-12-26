@@ -1,5 +1,5 @@
 {
-  "repo": "example-org/app",
+  "repository": "example-org/app",
   "base": "develop",
   "before_merge_after": "both",
   "before_pulls": "all",

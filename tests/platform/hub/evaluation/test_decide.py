@@ -220,7 +220,7 @@ def test_the_statement_of_the_switch_off_is_the_one_from_before_and_the_switched
     columns appended (`review_columns.COLUMNS`)."""
     columns, rest = decide._ROW.split(" FROM hub.", 1)
     assert len(columns.replace(holds.FACTS, "facts").split(",")) == decide.REVIEWS
-    assert "review" not in columns
+    assert "review" not in columns.replace(holds.FACTS, "")  # the setting of the merge names Review 2
     assert "open_blockers" not in decide._ROW + decide._ROW_RECORDED
     # the switch-off statement reads no record; the switched one reads them only through the review columns, which test
     # a review record of exactly the head (`review_columns._RECORD_OF_HEAD`, the visual carry `_CARRIED`)

@@ -166,6 +166,7 @@ It replaces the Review 2 condition of decision 1 and of [ADR-2294](2294-three-cl
   Its stored decision, auto-merge, the merge executor and its own Ready then ask such a pull request for Review 1 and the checks, and neither a missing Review 2 nor one with a merge blocker holds the merge (`agent_hub.automerge.selfmerge.review2_after`).
   Since the amendment of 2026-12-26 the organization's setting names the repositories and bases this holds for.
   The hub takes such a draft out of draft only once its checks passed, also while a session of its task still works, since that session runs Review 2.
+  Since 2026-12-26 it does this by itself only for a pull request of an admin; every other one waits for a person ([ADR-695](695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-26).
   Its merge leaves the same obligation of decision 4.
   An `agent/approval` the approval gate writes on such a head still holds it while it is red.
 - **Leaving draft.**
@@ -203,6 +204,6 @@ The amendment of 2026-12-24 stood in the code as such a constant; it is now one 
   For a rule for admins the gate asks per pull request (`follows=1` of `GET /v1/device/core-reviews/{owner}/{name}/{head}`, hub API 15), and a runner from before that keeps holding such a merge on Review 2.
   A head the gate judged before a change is judged again on the pull request's next event or on the gate's hourly pass.
 - **The principle is a review rule.**
-  A pull request that adds or widens a constant with such a rule has a merge blocker ([REVIEW.md](../../../REVIEW.md#three-classes-of-finding)).
+  A pull request that adds or widens a constant with such a rule has a merge blocker (`REVIEW.md`, "Three classes of finding").
   The constants that stood in the code before are listed in the pull request of this amendment (#2951) for the owner's decision.
 - Contract: `contracts/changes/ADR-1153-merge-rules.md`.

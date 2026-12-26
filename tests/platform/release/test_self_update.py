@@ -11,16 +11,19 @@ stub that writes down how it was called; every refusal is proven by that it was 
 | a key the operators did not name, also beside the allowed one's broken signature | refused |
 | an expired approval, one from the future | refused |
 | another commit, another tree, a commit with other parents, one GitHub does not have | refused |
-| an older release, by `current` and by the last one this service installed | refused |
+| an older release, by `current`, by the last one this service installed and by an operator's newer one | refused |
 | an order for another device, a free argument, a changed request, a broken file | refused |
 | the same release again, one interrupted before | never run again |
 | an order the hub no longer names, before or during the checks | nothing runs, nothing is stored |
+| an approval that expires during the checks | refused |
+| a command or an update that hangs | ended with every process it started; the next order counts |
 | the release's update fails | its reason and exit code; nothing is tried again |
 """
 
 from __future__ import annotations
 
 import dataclasses
+import fcntl
 import functools
 import hashlib
 import importlib.util
@@ -30,6 +33,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -56,17 +60,17 @@ sys.exit({code})
 """
 
 
-def _load() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("self_update", ROOT / "scripts" / "release" / "self_update.py")
+def _load(name: str, known_as: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(known_as, ROOT / "scripts" / "release" / f"{name}.py")
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    sys.modules["self_update"] = module
+    sys.modules[known_as] = module
     spec.loader.exec_module(module)
     return module
 
 
-su = _load()
+su = _load("self_update", "self_update")
 GIT, SSH_KEYGEN = shutil.which("git"), shutil.which("ssh-keygen")
 
 
@@ -109,6 +113,7 @@ class Bench:
             repo_url=self.github.as_uri(),
             git=GIT,
             ssh_keygen=SSH_KEYGEN,
+            lock=tmp_path / "release.lock",
             owner=os.getuid(),
             now=lambda: self.now,
             sleep=lambda _seconds: None,
@@ -297,6 +302,20 @@ def test_an_expired_approval(bench: Bench) -> None:
     bench.refused(bench.ask(), "approval_expired")
 
 
+def test_an_approval_that_expires_during_the_checks(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    fetch = su.fetch
+
+    def slow(*args: Any) -> None:
+        fetch(*args)
+        bench.now = ISSUED + timedelta(hours=24)
+
+    monkeypatch.setattr(su, "fetch", slow)
+    bench.now = ISSUED + timedelta(hours=24) - timedelta(seconds=30)
+    found = bench.run(bench.ask())
+    assert (found["state"], found["reason"], found["floor"]) == ("failed", "approval_expired", None)
+    assert bench.calls() == []
+
+
 def test_an_approval_from_the_future(bench: Bench) -> None:
     bench.now = ISSUED - su.SKEW - timedelta(seconds=1)
     bench.refused(bench.ask(), "approval_future")
@@ -373,6 +392,27 @@ def test_a_runner_account_that_moves_current_back_opens_no_way_to_an_older_relea
     found = bench.run(bench.ask())
     assert (found["state"], found["reason"], found["floor"]) == ("failed", "older_than_installed", newer)
     assert [arguments[2] for arguments, _env, _isolated in bench.calls()] == [newer]
+
+
+def test_a_release_command_opens_no_way_to_an_older_release(bench: Bench) -> None:
+    """An operator installs a newer release by hand; the runner account moves `current` back and writes an approval
+    again that is still valid. The release command's own note (`Place.floor`) holds."""
+    older = bench.ask()
+    newer = bench.commit("newer", bench.merge, bench.commit("next", bench.head))
+    bench.place.floor.write_text(newer, encoding="ascii")
+    bench.place.floor.chmod(0o644)
+    bench.switch(bench.installed)
+    bench.refused(older, "older_than_installed")
+    assert bench.run(bench.ask(newer))["state"] == "done"
+
+
+@pytest.mark.parametrize("content", ["", "main", "A" * 40, "\u00e9"])
+def test_a_note_of_the_release_command_that_names_no_commit_stops_the_service(bench: Bench, content: str) -> None:
+    bench.place.floor.write_text(content, encoding="utf-8")
+    bench.place.floor.chmod(0o644)
+    with pytest.raises(ValueError, match=r"floor|ascii"):
+        bench.run(bench.ask())
+    assert bench.calls() == []
 
 
 @pytest.mark.parametrize("ending", ["red", "interrupted"])
@@ -458,8 +498,75 @@ def test_an_order_given_up_during_the_checks_is_not_started(
 
 def test_every_try_of_a_fetch_ends_before_the_hub_gives_the_order_up() -> None:
     longest = su.FETCH_TRIES * su.COMMAND_S + (su.FETCH_TRIES - 1) * su.FETCH_PAUSE_S
-    assert longest < update.SERVE_MAX.total_seconds()
+    assert longest + 2 * 60 < update.SERVE_MAX.total_seconds()  # two minutes until the service looked
     assert update.SERVE_MAX + su.FRESH < update.START_MAX
+
+
+OWN_SESSION = "import pathlib, subprocess, sys; c = subprocess.Popen(['sleep', '60'], start_new_session=True); "
+OWN_SESSION += "pathlib.Path(sys.argv[1]).write_text(str(c.pid)); c.wait()"
+LEFT_ALONE = OWN_SESSION.replace("c.wait()", "__import__('time').sleep(1.5)")
+"""Its child leads a session of its own and lives on when it ends, as a process whose parent is init then."""
+
+
+@pytest.mark.parametrize("kind", ["its group", "own session", "left alone"])
+def test_a_command_that_hangs_ends_with_every_process_it_started(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """`git` fetches in processes of its own, and a health probe of `runner_update.py` leads its own session: none of
+    them goes on after the limit, also when the one that started it ended before."""
+    monkeypatch.setattr(su, "COMMAND_S", 3)
+    monkeypatch.setattr(su, "LOOK_S", 0.2)
+    child = bench.place.base / "child"
+    argv = {
+        "its group": ["/bin/sh", "-c", f"sleep 60 & echo $! > '{child}'; wait"],
+        "own session": [sys.executable, "-c", OWN_SESSION, str(child)],
+        "left alone": ["/bin/sh", "-c", '"$@"; sleep 60', "sh", sys.executable, "-c", LEFT_ALONE, str(child)],
+    }
+    done = su.command(bench.place, argv[kind])
+    assert done.returncode == 124
+    pid = int(child.read_text())
+    for _ in range(100):  # init takes the killed child over and ends it
+        try:
+            state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        except (FileNotFoundError, ProcessLookupError):  # also when it goes while the file is read
+            return
+        if state == "Z":
+            return
+        time.sleep(0.05)
+    pytest.fail("the child lives on")
+
+
+def test_a_number_that_belongs_to_another_process_by_now_is_not_ended() -> None:
+    with subprocess.Popen(["/bin/sleep", "60"]) as other:
+        began = su.descendants(os.getpid(), {})[other.pid]
+        nobody = 2**22 + 1  # above every process number
+        assert su.descendants(nobody, {other.pid: began}) == {other.pid: began}
+        assert su.descendants(nobody, {other.pid: "Thu Jan 1 00:00:00 1970"}) == {}
+        other.kill()
+
+
+def test_what_a_command_reads_and_writes_is_whole_when_it_is_looked_at_meanwhile(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(su, "LOOK_S", 0.1)
+    sent = b"x" * 300_000
+    done = su.command(bench.place, ["/bin/sh", "-c", "sleep 0.5; cat; echo end"], stdin=sent)
+    assert (done.returncode, done.stdout) == (0, sent + b"end\n")
+
+
+@pytest.mark.parametrize("error", [OSError("no ps"), subprocess.TimeoutExpired("ps", 1)])
+def test_a_command_that_hangs_ends_with_its_group_when_the_processes_cannot_be_listed(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    monkeypatch.setattr(su, "COMMAND_S", 1)
+
+    def no_list(*_args: object, **_kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(su.subprocess, "run", no_list)
+    began = time.monotonic()
+    assert su.command(bench.place, ["/bin/sh", "-c", "sleep 60 & wait"]).returncode == su.TIMED_OUT
+    assert time.monotonic() - began < su.KILLED_S  # the output closed: the child of the group is gone too
 
 
 def test_a_clone_whose_making_or_fetch_failed_is_made_anew(bench: Bench) -> None:
@@ -538,6 +645,16 @@ def test_an_order_that_is_no_plain_file(bench: Bench, make: Callable[[Path], obj
     assert (found["state"], found["reason"]) == ("failed", "order_unreadable")
 
 
+def test_an_unreadable_order_is_said_again_at_every_run(bench: Bench) -> None:
+    """The runner tells by the time of the result that it is about the order that lies there now."""
+    bench.order.mkdir()
+    bench.confirm()
+    su.run(bench.place)
+    os.utime(bench.place.result, (1, 1))
+    su.run(bench.place)
+    assert bench.place.result.stat().st_mtime > 1
+
+
 def test_an_order_below_a_linked_directory_is_not_read(bench: Bench) -> None:
     """The runner account may not let root read for it: neither through a directory it links nor a file of others."""
     elsewhere = bench.runner / "elsewhere"
@@ -594,6 +711,120 @@ def test_a_failed_update_names_its_reason_and_what_the_exit_code_says(bench: Ben
     assert (found["state"], found["reason"], found["exit"], found["floor"]) == ("failed", "daemon_ready", 2, merge)
     assert su.run(bench.place) is None
     assert len(bench.calls()) == 1
+
+
+def test_an_update_that_hangs_ends_and_the_service_takes_the_next_order(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = "import time\ntime.sleep(60)\n"
+    monkeypatch.setattr(su, "INSTALL_S", 0.5)
+    with monkeypatch.context() as patched:
+        write = su.write_file
+        patched.setattr(
+            su,
+            "write_file",
+            lambda path, content, mode: write(path, script.encode() if path == bench.place.script else content, mode),
+        )
+        found = bench.run(bench.ask())
+    assert (found["state"], found["reason"], found["exit"]) == ("failed", "update_timeout", None)
+    monkeypatch.setattr(su, "INSTALL_S", 60)
+    newer = bench.commit("newer", bench.merge, bench.commit("next", bench.head))
+    assert bench.run(bench.ask(newer))["state"] == "done"
+
+
+LAUNCHCTL = """#!/bin/sh
+echo "$*" >> '{log}'
+[ "$1" = print ] && exit {code}
+exit 0
+"""
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (113, None, None, True),
+        (0, None, None, False),
+        (124, None, None, True),  # launchd refuses to start a loaded one
+        (113, "a file", None, False),
+        (113, "unreadable", None, False),
+        (113, None, 3, True),  # the update itself could not start the old runner again
+        (113, "a file", 3, False),
+        (113, None, -9, True),  # a signal ended the update between the stop and the start
+        (113, "a file", -9, False),
+        (113, None, 1, None),  # a refused update stopped nothing, and a release command may be at work
+    ],
+)
+def test_an_update_that_was_ended_leaves_no_stopped_runner(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: tuple[int, str | None, int | None, bool | None]
+) -> None:
+    """Except while a switch is unfinished: its store may be half moved, so a person looks first. It looks again,
+    because launchd may end a daemon it was told to stop only later."""
+    loaded, pending, code, started = case
+    log, program = tmp_path / "launchctl.log", tmp_path / "launchctl"
+    program.write_text(LAUNCHCTL.format(log=log, code=loaded), encoding="utf-8")
+    program.chmod(0o755)
+    bench.place.launchctl = str(program)
+    if pending == "a file":
+        (bench.runner / su.SWITCH_PENDING).touch()
+    elif pending == "unreadable":
+        lstat = Path.lstat
+
+        def broken(path: Path) -> os.stat_result:
+            if path.name == su.SWITCH_PENDING:
+                raise PermissionError
+            return lstat(path)
+
+        monkeypatch.setattr(Path, "lstat", broken)
+    ended = None if code is None else subprocess.CompletedProcess([], code, b"", b"")
+    monkeypatch.setattr(su, "bounded", lambda *args: ended if args[3] == su.INSTALL_S else BOUNDED(*args))
+    found = bench.run(bench.ask())
+    assert (found["state"], found["exit"]) == ("failed", None if code is None else code & 0xFF)
+    assert found["reason"] == ("update_timeout" if code is None else "update_failed")
+    calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    asked = [] if pending or started is None else ["print system/swiss.dfx.agent-runner"]
+    start = ["bootstrap system /Library/LaunchDaemons/swiss.dfx.agent-runner.plist"]
+    assert calls == [*asked, *(start if started else [])] * su.START_TRIES
+
+
+BOUNDED = su.bounded
+
+
+@pytest.mark.parametrize("ends", [False, True])
+def test_no_runner_is_started_while_a_release_command_runs(bench: Bench, tmp_path: Path, ends: bool) -> None:
+    """The release command stopped it to copy the store and has not marked its switch yet; once it ended, the service
+    looks again, with the lock of its own."""
+    log, program = tmp_path / "launchctl.log", tmp_path / "launchctl"
+    program.write_text(LAUNCHCTL.format(log=log, code=113), encoding="utf-8")
+    program.chmod(0o755)
+    bench.place.launchctl = str(program)
+    held = os.open(bench.place.lock, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    pauses: list[float] = []
+
+    def pause(seconds: float) -> None:
+        pauses.append(seconds)
+        if ends and len(pauses) == 1:
+            fcntl.flock(held, fcntl.LOCK_UN)
+
+    bench.place.sleep = pause
+    su.start_runner(bench.place, su.load_config(bench.place))
+    os.close(held)
+    calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    assert len(calls) == (4 if ends else 0)
+    with su.release_lock(bench.place) as ours, su.release_lock(bench.place) as again:
+        assert (ours, again) == (True, False)
+    bench.place.lock = tmp_path  # a directory: nobody can tell, so nothing is started
+    with su.release_lock(bench.place) as ours:
+        assert not ours
+
+
+def test_the_service_and_the_release_command_take_the_same_lock_and_configuration() -> None:
+    ru = _load("runner_update", "runner_update_beside_the_service")
+    assert (su.LOCK, su.MAX_ORDER) == (ru.LOCK_PATH, ru.MAX_CONFIG)
+
+
+def test_an_update_ends_after_the_hub_gave_it_up() -> None:
+    assert update.END_MAX.total_seconds() < su.INSTALL_S
 
 
 def test_a_reason_of_two_parts_reaches_the_hub_in_its_form(bench: Bench) -> None:

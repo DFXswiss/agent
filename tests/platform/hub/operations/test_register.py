@@ -483,6 +483,9 @@ CORE_REPO_REFERRERS = (
     # ADR-2778 (migration `20261225111114_entry_repair`): who repairs an ignored entry of a core repository's lists - a
     # task, or a pull request of that repository by its number - with the entry's name in the clear
     "entry_repair",
+    # ADR-2852 (migration `20261226105500_measuring_runs`): a measuring run of develop of a core repository, with the
+    # number of the pull request of that repository it ended with
+    "measuring_run",
 )
 """The tables outside `CORE_PULL_TABLES` that reference `hub.core_repo`: no pull request table, but each names a core
 pull request only of a listed core repository of one organization (`org_id`)."""

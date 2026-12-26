@@ -36,6 +36,10 @@ public repository's issues are readable without it, so only private repositories
 - The provider's calls are synchronous and run on the reader's own event loop, which serves only the job `pulls.read`
   in its own worker thread, one pass at a time; so no other loop waits for them, no extra thread is started, and none
   runs inside an Agent API request (ADR-1191).
+- Only the client of the job `pulls.ready` (`agent_hub.pulls.ready`, `parallel`) sends its calls on the threads of
+  `_threads`, at most `PARALLEL` at a time, so the reads of one build of the facts run beside each other: the provider
+  is thread-safe, and what this client keeps itself (the ETags, the guard's readings of a GraphQL answer) is still
+  touched on its own event loop alone.
 
 The reader App of ADR-1137 and this client are never configured together: the hub refuses to start with both
 (`agent_hub.dfx_app.credentials`, no parallel credentials).
@@ -44,9 +48,12 @@ The reader App of ADR-1137 and this client are never configured together: the hu
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import re
+import threading
 import time
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, ClassVar, TypeVar
 
 from agent_hub.dfx_app.provider import Answer, DfxAppError, DfxAppProvider, RoleView
@@ -94,6 +101,21 @@ HOLDING = frozenset({"throttled", "rate_limited"})
 _T = TypeVar("_T")
 
 
+PARALLEL = 12
+"""The requests of the clients made with `parallel` that run at once: about the independent reads of one build."""
+_THREADS: dict[str, ThreadPoolExecutor] = {}
+_THREADS_LOCK = threading.Lock()
+
+
+def _threads() -> ThreadPoolExecutor:
+    """The threads of the parallel clients of this process, made at the first call."""
+    with _THREADS_LOCK:
+        found = _THREADS.get("reads")
+        if found is None:
+            found = _THREADS["reads"] = ThreadPoolExecutor(max_workers=PARALLEL, thread_name_prefix="agent-hub-read")
+        return found
+
+
 def _mapped(error: DfxAppError, further: bool = False) -> GitHubAppError:
     if further and error.code in HOLDING:
         return GitHubAppError("unavailable", error.status, reset_at=error.reset_at, message=f"dfx_app {error.code}")
@@ -109,11 +131,15 @@ class ReaderApp(GitHubApp):
     """The provider's calls are synchronous on the reader's loop (module docstring): requests never run beside each
     other here, so the facts of auto-merge are built one at a time (`agent_hub.automerge.hubfacts.at_once`)."""
 
-    def __init__(self, provider: DfxAppProvider, *, clock: Callable[[], float] = time.time) -> None:
+    def __init__(
+        self, provider: DfxAppProvider, *, clock: Callable[[], float] = time.time, parallel: bool = False
+    ) -> None:
         # GitHubApp.__init__ is not called: this client holds no credentials and mints nothing itself
         self._provider = provider
         self._view: RoleView = provider.role(ROLE)
         self._clock = clock
+        self._parallel = parallel
+        """Whether its calls run on the threads of `_threads` (module docstring)."""
         self.guard = provider.guard
         self.meter_identity = getattr(provider, "meter_identity", None)
         """The provider's installation in the hub's meter: its requests are measured by the provider's client, a
@@ -139,6 +165,8 @@ class ReaderApp(GitHubApp):
             return use(client)
 
         try:
+            if self._parallel:
+                return await asyncio.get_running_loop().run_in_executor(_threads(), contextvars.copy_context().run, run)
             await asyncio.sleep(0)
             return run()
         except DfxAppError as error:

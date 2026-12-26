@@ -9,6 +9,7 @@
       "$ref": "../common.json#/$defs/pull_number"
     },
     "follows": {
+      "type": "string",
       "const": "1"
     }
   },

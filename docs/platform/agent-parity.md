@@ -1209,6 +1209,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/orchestrator (opening it finds the user's one hosted orchestrator or creates its task in the private organization on first use - the hub refuses a second one - and approves its session in the background with the unlocked identity of the browser; ADR-320 §2, ADR-763)
   - Command: (none: the approval of a main orchestrator is the person's browser session, the hub refuses an agent, ADR-082 §6.4)
   - State: n/a
+- Action: release-reviews
+  - Screen: screens/github-pull (the release review and the security review of a release pull request, one button each; pull-request-records.md, "How a release is recorded")
+  - Command: (none: only a person's click starts a review of a release, the hub refuses every agent, so that no session orders its own review; the state is `api GET /v1/orgs/{org}/release-reviews`)
+  - State: n/a
 - Action: error-pages
   - Screen: screens/errors, screens/notfound
   - Command: (no action: every failure of the tool is one JSON object with error and next)
@@ -1445,6 +1449,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/open-pulls (the landing page of the one entry "Pull Requests" and one repository's open pull requests; a calm page: the chart of the open pull requests over time, the hub's total and the repositories without a count, the first ten repositories of the setting and every one on its sub-page, a dash without a count; live; ADR-1516 sections 4, 5 and 8)
   - Command: `api GET /v1/orgs/{org}/pulls/open-counts`, `api GET /v1/orgs/{org}/pulls/open-list`, `api GET /v1/orgs/{org}/pulls/open-history`, `api GET /v1/orgs/{org}/pulls/open-all`
   - State: done
+- Action: github-owner
+  - Screen: screens/github-owner (the overview page of a GitHub owner at `/github/:owner` and its full lists `/tests`, `/endpoints` and `/ignored`: the maintained repositories with their pull requests by state, the CI of their branches, what holds a release, and the test runs and endpoints that are red, due, ignored or over 100 ms; live; ADR-2895)
+  - Command: `api GET /v1/orgs/{org}/github/{owner}`, `api GET /v1/orgs/{org}/github/{owner}/entries`
+  - State: done
 - Action: pull-overview-setting
   - Screen: screens/pull-overview (the organization's list of the repositories of that overview, one `owner/name` per line; an admin saves it, a member reads it; ADR-1516 section 1)
   - Command: `api GET /v1/orgs/{org}/pull-overview`, `api PUT /v1/orgs/{org}/pull-overview --body -`
@@ -1454,8 +1462,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `repo merge-rule list --org`, `repo merge-rule set --org --repo --base --merge-after --pulls`
   - State: done
 - Action: measuring-runs
-  - Screen: – (agent only until the page of the measuring runs: the runs of develop per repository with their state and counts, the start for one repository or all and the stop, both for org admins; ADR-2852)
-  - Command: `measure list --org --before`, `measure start --org --repo`, `measure stop --org`
+  - Screen: – (agent only until the page of the measuring runs: the runs of develop per repository with their state and counts, the start for one repository or all, the stop and the task and free share of the VMs, all three for org admins; ADR-2852)
+  - Command: `measure list --org --before`, `measure start --org --repo`, `measure stop --org`, `measure setting --org --task --free`
   - State: done
 - Action: pull-ignores
   - Screen: screens/repos ("Ignore", "Unignore" and "Show ignored" on a repository's page: a person's own list of ignored core pull requests, left out of that person's lists, counts and changes; ADR-1035 amendment 1 as ADR-1137 re-keys it)
@@ -1940,6 +1948,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: repo-overview
 - Route: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`
   - Actions: pr-view, pr-records
+- Route: `GET /v1/orgs/{org}/release-reviews`
+  - Actions: release-reviews
 - Route: `GET /v1/orgs/{org}/records/{record}/findings`
   - Actions: pr-records
 - Route: `GET /v1/tasks/{task}/todos`
@@ -1962,6 +1972,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: measuring-runs
 - Route: `POST /v1/orgs/{org}/measuring-runs/{id}/stop`
   - Actions: measuring-runs
+- Route: `PUT /v1/orgs/{org}/measuring-setting`
+  - Actions: measuring-runs
 - Route: `GET /v1/orgs/{org}/pulls/ignores`
   - Actions: pull-ignores
 - Route: `GET /v1/orgs/{org}/pulls/open-counts`
@@ -1972,6 +1984,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: open-pulls
 - Route: `GET /v1/orgs/{org}/pulls/open-all`
   - Actions: open-pulls
+- Route: `GET /v1/orgs/{org}/github/{owner}`
+  - Actions: github-owner
+- Route: `GET /v1/orgs/{org}/github/{owner}/entries`
+  - Actions: github-owner
 - Route: `GET /v1/orgs/{org}/pull-overview`
   - Actions: pull-overview-setting
 - Route: `PUT /v1/orgs/{org}/pull-overview`
@@ -2296,6 +2312,9 @@ Every request is audited with its agent for its user.
 - Actions: org-trust (`org catch-up --trust`)
   - Hosted orchestrator: the command runs; the hub decides the log batch with a `trust` entry like the steps above (with the switch on the person's confirmation for both sides, off `403 forbidden` for an agent paired to a session)
   - Reason: ADR-1750 gap G1, ADR-082 §9.1: the person's confirmation of an organization is the account's security
+- Actions: members-invite, members-admit and members-role with the role `admin`
+  - Hosted orchestrator: the command runs with the person's confirmation of that request (`403 confirmation_required`, step-confirmations-confirm in the web, then the same request again); without a possible one `403 forbidden` `human_only`; a local agent as before
+  - Reason: ADR-1528 §3: a new admin of an organization is the person's decision
 - Actions: passkey-add, recovery-new, the laptop bridge
   - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden`)
   - Reason: a passkey needs the person's authenticator; a new recovery code is shown on the agent's terminal, so the person would never see it (ADR-1750 gap G1, still open); the laptop bridge is the person's own laptop (ADR-1750 §2)
@@ -2510,6 +2529,9 @@ persons.
 - Step: next:program_options
   - Way without a person: `subscriptions add --for-org --program --name --note` without the options of the first program's login; the code is entered at the provider, an account outside the platform, and `subscriptions transfer --org --program` moves a login that exists already without a new sign-in (ADR-1882)
   - Kind: outside
+- Step: next:kas_org_unconfirmed
+  - Way without a person: `org list` names the organizations and `credentials set-kas --login --org` or `credentials move-kas --org` names the one the KAS login belongs to (the agent of an account of its own decides that itself; ADR-418)
+  - Kind: built
 - Step: next:mode_needs_instruction
   - Way without a person: `task mode on --task --mode` (the agent of an account outside a platform session, also of an account of an agent alone; a session switches a mode on with the operation task.mode and a quote of the instruction it was given, ADR-098 §3)
   - Kind: built

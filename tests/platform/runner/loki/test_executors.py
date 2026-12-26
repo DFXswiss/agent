@@ -128,6 +128,86 @@ def test_a_hub_that_cannot_be_reached_is_retried(store_dsn: str, monkeypatch: py
     run(store_dsn, body)
 
 
+def test_an_accepted_query_is_asked_for_until_its_answer_is_there(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191: the hub answers `pending` and runs the query after the request; the executor asks again with the same
+    body, also after an ask the hub did not answer."""
+    monkeypatch.setattr(executors, "ASK_SECONDS", 0.0)
+
+    async def body(env: Env, op_env: OpEnv) -> None:
+        answers = [(200, {"outcome": "pending"}), (503, {"error": "unavailable"}), (200, {"outcome": "pending"})]
+        seen = serve(env.hub, [*answers, (200, {"outcome": "ok", "result": RESULT})])
+        assert await query(operation_context(env, op_env, PARAMS)) == RESULT
+        assert len(seen) == 4
+        assert all(item == seen[0] for item in seen)
+        serve(env.hub, [(200, {"outcome": "pending"}), (404, {"error": "not_found"})])
+        failed = await _fails(env, op_env)
+        assert (failed.code, failed.retryable) == ("upstream_error", False)
+
+    run(store_dsn, body)
+
+
+def test_an_accepted_query_without_an_answer_ends_in_a_timeout(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(executors, "ASK_SECONDS", 0.0)
+    monkeypatch.setattr(executors, "WAIT_SECONDS", 0.0)
+
+    async def body(env: Env, op_env: OpEnv) -> None:
+        serve(env.hub, [(200, {"outcome": "pending"})])
+        failed = await _fails(env, op_env)
+        assert (failed.code, failed.message, failed.retryable) == ("timeout", executors.SLOW, True)
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("waits_in", ["the ask", "the pause"])
+def test_the_wait_for_an_answer_ends_in_time_wherever_it_waits(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, waits_in: str
+) -> None:
+    """The bound holds the whole wait: also an ask under way and the pause before the next one end with it."""
+    monkeypatch.setattr(executors, "ASK_SECONDS", 0.0 if waits_in == "the ask" else 600.0)
+    monkeypatch.setattr(executors, "WAIT_SECONDS", 0.05)
+    asked: list[int] = []
+
+    async def ask(_sync: Any, _body: Any) -> dict[str, Any]:
+        asked.append(1)
+        if len(asked) > 1:
+            await asyncio.Event().wait()  # the hub never answers this ask
+        return {"outcome": "pending"}
+
+    monkeypatch.setattr(executors, "_ask", ask)
+
+    async def body(env: Env, op_env: OpEnv) -> None:
+        async with asyncio.timeout(20):
+            failed = await _fails(env, op_env)
+        assert (failed.code, failed.message, failed.retryable) == ("timeout", executors.SLOW, True)
+        assert len(asked) == (2 if waits_in == "the ask" else 1)
+
+    run(store_dsn, body)
+
+
+def test_a_hub_that_no_longer_answers_after_the_admission_is_unreachable(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(executors, "ASK_SECONDS", 0.0)
+    monkeypatch.setattr(executors, "WAIT_SECONDS", 0.05)
+    asked: list[int] = []
+
+    async def ask(_sync: Any, _body: Any) -> dict[str, Any]:
+        asked.append(1)
+        if len(asked) > 1:
+            raise OperationFailed("hub_unreachable", retryable=True, message=executors.UNREACHABLE)
+        return {"outcome": "pending"}
+
+    monkeypatch.setattr(executors, "_ask", ask)
+
+    async def body(env: Env, op_env: OpEnv) -> None:
+        failed = await _fails(env, op_env)
+        assert (failed.code, failed.message, failed.retryable) == ("hub_unreachable", executors.UNREACHABLE, True)
+
+    run(store_dsn, body)
+
+
 def test_only_sessions_on_a_permitted_access_read_logs(store_dsn: str) -> None:
     async def body(env: Env, op_env: OpEnv) -> None:
         seen = serve(env.hub, [(200, {"outcome": "ok", "result": RESULT})] * 2)

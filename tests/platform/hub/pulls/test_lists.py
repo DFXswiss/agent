@@ -238,6 +238,8 @@ def test_the_first_pass_reads_every_list_with_one_query(held: Scene) -> None:
         ("b", "never", None, None, None, None, None),
     ]
     assert _rows(held, "staging", TESTS) == [("a", "run", AT, 12.5, 2, "fail", None)]
+    heads = "SELECT count(*) FROM hub.core_branch WHERE head_sha = lists_sha AND name IN ('develop', 'staging')"
+    assert held.one(heads) == (2,)  # the commits these files belong to
 
 
 def test_an_unchanged_list_is_neither_read_nor_written_again(held: Scene) -> None:
@@ -468,6 +470,55 @@ def test_a_hold_before_the_lists_ends_the_pass_and_they_are_read_after_it(held: 
     held.run(300)
     assert held.operations().count("lists") == 2
     assert _rows(held, "develop", TESTS)[0][1] == "never"
+
+
+# --- the writes ----------------------------------------------------------------------------------------------------
+
+
+def test_a_statement_takes_a_bounded_number_and_size_of_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lists, "BATCH", 3)
+    monkeypatch.setattr(lists, "BATCH_BYTES", 10)
+
+    def parts(*names: str) -> list[list[str]]:
+        return [list(names[batch]) for batch in lists._batches(names)]
+
+    assert parts() == []
+    assert parts("a", "b", "c", "d") == [["a", "b", "c"], ["d"]]
+    assert parts("aaaaa", "bbbbb", "c") == [["aaaaa", "bbbbb"], ["c"]]
+    assert parts("ééé", "ééé") == [["ééé"], ["ééé"]]  # bytes, not characters
+    assert parts("a", "b" * 11, "c") == [["a"], ["b" * 11], ["c"]]  # a name above the bound goes alone
+
+
+def test_the_names_that_vanished_are_marked_by_their_keys_alone(held: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The mark of a batch reads its own rows, not every row the list ever had: with the plan PostgreSQL keeps for a
+    repeated statement as well (ADR-1191), whatever number of rows `BATCH` allows today."""
+    monkeypatch.setattr(lists, "BATCH", 250)
+    repo, spec = held.repo(), Spec("develop", TESTS, TEST_PATH)
+    turns = [[Row(f"{turn} {index} {'x' * 100}", NEVER) for index in range(500)] for turn in "abc"]
+    read: list[int] = []
+
+    class Counted:
+        def execute(self, statement: str, params: tuple[Any, ...]) -> Any:
+            if not statement.startswith("UPDATE hub.core_list_row"):
+                return held.writer.execute(statement, params)
+            fetched = (
+                "SELECT coalesce(idx_tup_fetch, 0) + coalesce(seq_tup_read, 0)"
+                " FROM pg_catalog.pg_stat_xact_user_tables WHERE relid = 'hub.core_list_row'::regclass"
+            )
+            before = held.one(fetched)[0]
+            found = held.writer.execute(statement, params, prepare=True)
+            read.append(held.one(fetched)[0] - before)
+            return found
+
+    with held.writer.transaction():
+        held.writer.execute("SET LOCAL plan_cache_mode = force_generic_plan")
+        lists.see(held.writer, repo, (spec,), {spec: SHA}, FIXED_NOW)
+        for rows in turns:
+            lists.write(Counted(), repo, Wanted(spec, SHA), rows, FIXED_NOW)
+    found = _rows(held, "develop", TESTS)
+    assert len(found) == 1500
+    assert {row[0] for row in found if row[-1] is None} == {row.entry for row in turns[-1]}
+    assert read == [250] * 4
 
 
 # --- the time of the statements ------------------------------------------------------------------------------------

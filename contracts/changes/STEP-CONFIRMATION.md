@@ -7,3 +7,7 @@
 - New objects `step_confirmation`, `step_confirmation_decided` and `step_confirmation_fields` in `api/objects.json`; each confirmation names the decisive fields of its body (`fields`: top-level booleans, integers, nulls and UUIDs, at most 16) that the person sees before confirming.
 - New audit actions `auth.step_confirmation` (detail `step`, `method`, `route`, `agent`) and `read.me.step_confirmations`.
 - `GET /v1/config` names the feature `step_confirmation`.
+- Since 2026-12-26 an agent paired to a session makes an admin of an organization only with this confirmation (ADR-1528 section 3): an `invite` with the role `admin` at `POST /v1/orgs/{org}/invites`, an `admit` with it or a `role` change to it at `POST /v1/orgs/{org}/log`.
+  The hosted orchestrator gets `403 confirmation_required`, whose `fields` name `makes_admin` (true) and, except for an invitation, `account` (the account's ID); where no confirmation is possible the answer is `403 forbidden` with reason `human_only`.
+  A batch holds one such entry and no `trust` entry beside it (`400 request_invalid`), and `POST /v1/agent/identity` and `POST /v1/me/agents` take none in their batches.
+  A browser session and a local agent are unchanged.

@@ -22,8 +22,16 @@ from agent_hub.stream import publish
 from tests.platform.hub.automerge.support import NUMBER, merge_rule, sha_of
 from tests.platform.hub.automerge.test_decision import facts, setting
 from tests.platform.hub.automerge.test_hubdecide import hub_pass, requests
-from tests.platform.hub.automerge.test_merge_orders import admin_session_agent
-from tests.platform.hub.automerge.test_selfmerge import AGENT, OTHER, UNCLASSED, pull_of, switched, unreviewed
+from tests.platform.hub.automerge.test_merge_orders import admin_session_agent, order, owner
+from tests.platform.hub.automerge.test_selfmerge import (
+    AGENT,
+    OTHER,
+    UNCLASSED,
+    members,
+    pull_of,
+    switched,
+    unreviewed,
+)
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch import scene
 from tests.platform.hub.pulls.routes.support import Seed
@@ -108,7 +116,7 @@ def test_an_admin_sets_a_rule_every_member_reads_it_and_a_change_is_audited_and_
     }
     for actor in (checkpoints.scene.reader, checkpoints.scene.writer, checkpoints.scene.admin):
         assert error(actor.browser.get(path_of(checkpoints))) == (200, answer)
-    values = {"repo": AGENT, "base": "develop"}
+    values = {"repository": AGENT, "base": "develop"}
     first = {**values, "before_merge_after": "both", "before_pulls": "all", "merge_after": "review1", "pulls": "all"}
     assert audited(checkpoints) == [(admin, first)]
     assert frames(published) == before + 1
@@ -198,26 +206,6 @@ def test_the_refused_bases_are_the_release_bases() -> None:
 # --------------------------------------------------------------------------------------------- the decision
 
 
-def created_by(checkpoints: Checkpoints, person: str) -> str:
-    """The pull request was created by a resting task of `person`; the task."""
-    seed = seed_of(checkpoints)
-    task = seed.task(checkpoints.scene.wg, person, state="idle", session=None)
-    repo, number = pull_of(checkpoints)
-    row = {
-        "id": seed.id(),
-        "org_id": seed.org,
-        "repo_id": str(repo),
-        "number": number,
-        "task_id": task,
-        "operation_id": seed.id(),
-        "role": "created",
-        "source": "operation",
-        "at": seed.now,
-    }
-    seed.insert("core_pull_task", row)
-    return task
-
-
 def waiting_for_review_2(checkpoints: Checkpoints, **changes: Any) -> None:
     """A pull request of `OTHER` that is finished but for its Review 2; no rule names its repository."""
     switched(checkpoints, facts(**UNCLASSED, **{"review2": "missing", **changes}))
@@ -246,32 +234,34 @@ def test_a_rule_of_another_base_or_an_unlisted_repository_decides_nothing(checkp
     assert requests(checkpoints) == 0
 
 
-@pytest.mark.parametrize(
-    ("creators", "merged"),
-    [((), 0), (("admin",), 1), (("writer",), 0), (("admin", "admin"), 1), (("admin", "writer"), 0)],
-    ids=["unknown", "admin", "member", "admins", "admin-and-member"],
-)
-def test_a_rule_for_admins_takes_only_the_pull_requests_admins_created(
-    checkpoints: Checkpoints, creators: tuple[str, ...], merged: int
+@pytest.mark.parametrize(("pulls_of", "merged"), [("all", 1), ("admins", 0)])
+def test_a_rule_for_admins_lifts_review_2_only_for_what_an_admin_created(
+    checkpoints: Checkpoints, pulls_of: str, merged: int
 ) -> None:
+    """A member's pull request under an admin's merge order: the hub merges it before Review 2 by a rule for all alone;
+    an admin's own is merged by both rules."""
     waiting_for_review_2(checkpoints)
-    merge_rule(checkpoints.outbox.desk, OTHER, pulls_of="admins")
-    for name in creators:
-        created_by(checkpoints, str(getattr(checkpoints.scene, name).id))
+    merge_rule(checkpoints.outbox.desk, OTHER, pulls_of=pulls_of)
+    members(checkpoints)
+    assert hub_pass(checkpoints) == 0  # without an order it waits for a person, whatever the rule says
+    [(task,)] = checkpoints.outbox.desk.rows("SELECT DISTINCT task_id::text FROM hub.pr_link")
+    assert order(checkpoints, person_id=owner(checkpoints, task), repo=OTHER)[0] == 200
+    hubdecide.TRIED.clear()
     assert hub_pass(checkpoints) == merged
-    assert requests(checkpoints) == merged
+    if not merged:
+        members(checkpoints, admin=True)
+        hubdecide.TRIED.clear()
+        assert hub_pass(checkpoints) == 1
+    assert requests(checkpoints) == 1
 
 
 def test_the_role_counts_at_the_decision(checkpoints: Checkpoints) -> None:
     """A creator who is no admin any more loses the rule with the next decision, and one who became one has it."""
     waiting_for_review_2(checkpoints)
-    desk, admin = checkpoints.outbox.desk, str(checkpoints.scene.admin.id)
-    merge_rule(desk, OTHER, pulls_of="admins")
-    created_by(checkpoints, admin)
-    role = "UPDATE hub.org_member SET role = %s WHERE org_id = %s AND principal_id = %s"
-    desk.execute(role, "member", desk.org, admin)
+    merge_rule(checkpoints.outbox.desk, OTHER, pulls_of="admins")
+    members(checkpoints)
     assert hub_pass(checkpoints) == 0
-    desk.execute(role, "admin", desk.org, admin)
+    members(checkpoints, admin=True)
     assert hub_pass(checkpoints) == 1
 
 

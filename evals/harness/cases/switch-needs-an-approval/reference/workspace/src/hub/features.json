@@ -1,0 +1,44 @@
+{
+  "features": {
+    "delivery_ledger": {
+      "purpose": "Keeps one row per delivery of a webhook.",
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true
+      }
+    },
+    "github_delivery_redelivery": {
+      "purpose": "Asks for a lost delivery again.",
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": false
+      }
+    },
+    "pulls_age_filter": {
+      "purpose": "Filters the pull requests by their age.",
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": false
+      }
+    },
+    "quota_floor": {
+      "purpose": "Keeps a rest of the request quota for people.",
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true
+      }
+    },
+    "sealed_titles": {
+      "purpose": "Seals the titles of tasks.",
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false
+      }
+    }
+  }
+}

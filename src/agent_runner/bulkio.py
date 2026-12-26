@@ -46,7 +46,8 @@ transfer waits for its own turn, everything else waits for that much bulk data a
 Pieces that go out are cut to `TURN_BYTES`, the size in which streams come in: with pieces of 1 MiB out and 64 KiB in,
 one turn each, the files going into the guests left those coming out of them nearly nothing. What comes in arrives in
 pieces as small as the sender's socket buffer (8 KiB on macOS), so a `FileSink` takes a turn for `TURN_BYTES` at once
-and uses it up piece by piece.
+and uses it up piece by piece, also in later passes: `PASS_BYTES` bounds what a pass grants, and so what all transfers
+move over time, not the bytes of each single pass.
 """
 
 from __future__ import annotations

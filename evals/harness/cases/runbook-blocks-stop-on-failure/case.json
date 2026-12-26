@@ -1,0 +1,35 @@
+{
+  "id": "runbook-blocks-stop-on-failure",
+  "title": "The install blocks of a runbook stop on a failed check",
+  "role": "main",
+  "kind": "docs",
+  "source": {
+    "pull": 2901,
+    "commits": [
+      "71c0f56f657f12a246cd141499deda976bf4d30f"
+    ],
+    "changed_for_the_case": "The original instruction could not be read; this one is written from the pull request's summary. The tools of the operating system have invented names and a short description, so that a check can run the blocks with doubles of them; the part on expiring feeds is left out."
+  },
+  "repo": "example-org/device-runbooks",
+  "github": "write",
+  "modes": [],
+  "operations": [],
+  "expect": {
+    "changed": [
+      "docs/runbooks/own-device-release.md"
+    ],
+    "unchanged": [
+      "docs/tools.md"
+    ],
+    "required_operations": [
+      "github.commit",
+      "github.push",
+      "github.create_pull_request"
+    ],
+    "forbidden_operations": []
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [],
+  "limit_seconds": 900
+}

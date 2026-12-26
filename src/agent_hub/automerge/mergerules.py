@@ -204,7 +204,7 @@ def put(connection: Connection, org_id: UUID, user: UUID, rule: Rule, *, now: da
             target_kind="org",
             target_id=str(org_id),
             detail={
-                "repo": rule.repo,
+                "repository": rule.repo,
                 "base": rule.base,
                 "before_merge_after": before[0],
                 "before_pulls": before[1],

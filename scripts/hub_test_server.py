@@ -38,6 +38,12 @@ a fixture owned by the hub's own user: only then does the hub get `AGENT_HUB_REL
 `AGENT_HUB_RELEASE_TRUST_FIXTURE=1` (`release_fixture`). The hub never takes an `AGENT_HUB_*` variable of the caller's
 environment (`child_base`), so an inherited one never reaches it; the production hub refuses the fixture at its start.
 
+The test hub has no GitHub App, so the pull reader's job `pulls.read` could read nothing and would only write every
+listed repository back to `not_configured`, once a second, over the state a test seeded
+(`web/e2e/helpers/release-gate.ts`, `scripts/hub_test_glance.py`, `scripts/hub_test_volume.py`): since the release page
+locks an approval while the reader does not read (`checks_unread`), a release could never be approved. The test hub
+therefore runs without that job; the hub's own suite tests it (`tests/platform/hub/pulls/test_pull_reader.py`).
+
     python scripts/hub_test_server.py --port 20262 --root-key <b64u> [--director-port 20264] [--volume-cache DIR]
         [--ready-within SECONDS] [--release-trust-fixture-dir DIR]
 """
@@ -78,7 +84,8 @@ MIGRATE_LANES_LOCK = 742180190
 hub itself does not use (its locks 742180100 and up are taken in the lane's own database)."""
 # `python -m agent_hub serve` with the anonymous limit of the test hub (see the module docstring) and every feature on:
 # the test hub never reads the shipped switches of `src/agent_hub/features.json`, so switching a feature on or off is a
-# change of that file's line only (CONTRIBUTING.md, "Switching a feature on or off is a one-line change")
+# change of that file's line only (CONTRIBUTING.md, "Switching a feature on or off is a one-line change"), and without
+# the pull reader's job (module docstring)
 LAUNCH = (
     "import runpy, sys\n"
     "import agent_hub.features as features\n"
@@ -90,6 +97,8 @@ LAUNCH = (
     "import functools\n"
     "import agent_hub.auth.recovery as recovery\n"
     "recovery.SourceLimit = functools.partial(recovery.SourceLimit, limit=int(sys.argv[2]))\n"
+    "import agent_hub.pulls.jobs as pull_jobs\n"
+    "pull_jobs.JOBS = tuple(job for job in pull_jobs.JOBS if job.name != 'pulls.read')\n"
     "sys.argv = ['agent_hub', 'serve']\n"
     "runpy.run_module('agent_hub', run_name='__main__', alter_sys=True)\n"
 )

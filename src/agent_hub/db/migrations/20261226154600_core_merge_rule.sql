@@ -1,5 +1,5 @@
 -- 20261226154600_core_merge_rule: When the hub merges a pull request, a setting per repository and base in place of a constant (ADR-1153, amendment of 2026-12-26)
--- requires: 20261225105448_release_update
+-- requires: 20261226103900_audit_wait_work_start
 -- requires: 20261217195912_pull_overview
 --
 -- `hub.core_merge_rule` is an organization's setting of when the hub merges a finished pull request of a repository
@@ -86,6 +86,14 @@ ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check
           AND detail->>'route' IN (
             '/v1/device/contexts/{{object}}/chunks/{{index}}',
             '/v1/workgroups/{{wg}}/attachments/{{object}}/chunks/{{index}}'
+          )
+        )
+        OR (
+          detail->>'method' = 'POST'
+          AND detail->>'route' IN (
+            '/v1/device/work-start',
+            '/v1/device/run-placements/report',
+            '/v1/device/run-placements/cancel'
           )
         )
         OR (detail->>'method' = 'POST' AND detail->>'route' = '/v1/device/release-update/report')

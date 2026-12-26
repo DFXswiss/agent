@@ -16,6 +16,7 @@ from agent_hub.health import restarts
 from agent_hub.monitoring import read
 from agent_hub.platform import fleet, routes
 from agent_hub.sessions import work_cap
+from tests.platform.hub.fleet_beat import built
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import CI_WVM, WVM, admin, scene
 from tests.platform.hub.monitoring.test_stream import MEMORY
@@ -104,14 +105,11 @@ def _insert(watch: Watch, variant: dict[str, Any], *, age: float) -> None:
 
 
 def _newest(watch: Watch) -> tuple[Any, ...]:
-    """The columns of `fleet.sample_select` for `ENTITY`, as the fleet's reads take them."""
-    joined = fleet.newest_sample("vm", "e.id")
+    """The columns of `fleet.sample_select` for `ENTITY`, as the fleet's reads take them (`fleet.newest_samples`)."""
     with watch.hub.pool.connection() as connection:
-        row = connection.execute(
-            f"SELECT {fleet.sample_select('s')} FROM (SELECT %s::text AS id) e{joined}", (ENTITY,)
-        ).fetchone()
-    assert row is not None
-    return tuple(row)
+        found = fleet.newest_samples(connection, "vm", [ENTITY])
+    assert ENTITY in found
+    return found[ENTITY]
 
 
 def _written(watch: Watch) -> str:
@@ -182,16 +180,16 @@ def test_the_database_writes_a_sample_text_once_a_row(watch: Watch) -> None:
     never the text's expression put in place of each of its references, which wrote it about 30 times a row (measured
     on the timing estate: the device read 14 to 21 ms that way, 5 ms with the subquery kept)."""
     _insert(watch, {}, age=4.5)
-    joined = fleet.newest_sample("vm", "e.id")
-    query = f"EXPLAIN (COSTS OFF) SELECT {fleet.sample_select('s')} FROM (SELECT %s::text AS id) e{joined}"
+    query = f"EXPLAIN (COSTS OFF) {fleet.latest_samples_sql('vm')}"
+    assert " OFFSET 0) f" in query
     with watch.hub.pool.connection() as connection:
-        kept = [row[0] for row in connection.execute(query, (ENTITY,))]
-        pulled = [row[0] for row in connection.execute(query.replace(" OFFSET 0) f", ") f"), (ENTITY,))]
+        kept = [row[0] for row in connection.execute(query, ([ENTITY],))]
+        pulled = [row[0] for row in connection.execute(query.replace(" OFFSET 0) f", ") f"), ([ENTITY],))]
 
     def results(plan: list[str]) -> int:
         return sum(1 for line in plan if line.strip() in ("Result", "->  Result"))
 
-    # the text's own node, beside the one the constant entity of this query has; without the fence it has none
+    # the text's own node; without the fence it has none
     assert results(kept) == results(pulled) + 1, (kept, pulled)
 
 
@@ -236,8 +234,8 @@ def test_the_rules_read_the_values_sample_json_gives(watch: Watch) -> None:
 def test_the_answer_is_the_same_bytes_as_the_hub_writes_it(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
     """The whole answer with the samples the database wrote is byte for byte the answer with every sample written by
     the hub (`fragment_sql` giving no text): devices, agent, pool, stopped, broken, work and CI VMs, memory alarms,
-    rates, and one sample left to the hub."""
-    reader = admin(watch)
+    rates, and one sample left to the hub. Compared on the build of the stored answer (`routes._fleet_build`, as the
+    builder of `agent_hub.platform.fleet_store` runs it), whose bytes every reader gets."""
     ids = scene(watch)
     session = ids["session"]
     watch.sample("vm", ids["agent"], watch.own, age=30, memory=MEMORY, cpus=4, net_rx_bytes=10)
@@ -251,15 +249,19 @@ def test_the_answer_is_the_same_bytes_as_the_hub_writes_it(watch: Watch, monkeyp
         computed.append(found)
         return found
 
+    def build() -> bytes:
+        with watch.hub.pool.connection() as connection, connection.transaction():
+            connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            body, _pulls = routes._fleet_build(watch.hub.app.state.hub, connection, watch.now())
+        return fleet.encode(body)
+
     monkeypatch.setattr(fleet, "sample_json", counted)
-    fast = reader.browser.get("/v1/platform/fleet")
-    assert fast.status_code == 200
+    fast = build()
     by_database = list(computed)
     monkeypatch.setattr(fleet, "fragment_sql", lambda sample: "NULL::text")
     computed.clear()
-    slow = reader.browser.get("/v1/platform/fleet")
-    assert slow.status_code == 200
-    answer = slow.json()
+    slow = build()
+    answer = json.loads(slow)
     samples = sum(1 for item in (*answer["devices"], *answer["vms"]) if item["latest"] is not None)
     assert len(computed) == samples
     # only the samples with a figure below 1e-4 were left to the hub: the work VM's memory share, the CI VM's ratio
@@ -267,7 +269,7 @@ def test_the_answer_is_the_same_bytes_as_the_hub_writes_it(watch: Watch, monkeyp
         (1000 / (8 * 2**30), None),
         (0.25, 0.00005),
     ]
-    assert fast.content == slow.content
+    assert fast == slow
     assert {vm["vm_id"] for vm in answer["vms"]} >= {CI_WVM, WVM}
 
 
@@ -313,20 +315,23 @@ def test_the_vm_reads_select_the_listed_devices_themselves(watch: Watch, monkeyp
 
 
 def test_the_route_answers_what_overview_reads_in_one_transaction(watch: Watch) -> None:
-    """The route's two parallel sides with their work starts, VM queues and orgs, joined without a connection, give
-    byte for byte the answer `fleet.overview` reads in one transaction (with the reader's own `ci_pulls`)."""
+    """The stored answer the route serves is byte for byte the answer `fleet.overview` reads in one transaction, with
+    the hub's own starts, the reader's own `ci_pulls`, the time it was built for and `outdated` as its last members
+    (`routes._finished`)."""
     reader = admin(watch)
     ids = scene(watch)
     watch.sample("workvm", CI_WVM, watch.own, age=2, session=ids["session"], cpus=4)
+    built(reader.browser)
     route = reader.browser.get("/v1/platform/fleet")
     assert route.status_code == 200
     with watch.hub.pool.connection() as connection:
         cap = work_cap.work_max_cpus(watch.hub.config.features)
         body = fleet.overview(connection, watch.now(), watch.hub.config.device_online_seconds, cap)
-        pulls = body.pop(fleet.CI_PULLS)  # no check is listed here: nothing for any reader
+        pulls = body.pop(fleet.CI_PULLS)
+    assert pulls == []  # no check is listed here: nothing for any reader
     # the hub's own starts the route adds from the memory of the process, not from the database (FLEET-HUB-STARTS)
-    body["hub_starts"] = restarts.STATE.served(watch.now())
-    assert route.content == routes._with_pulls(fleet.encode(body), pulls)
+    assert json.loads(route.content)["hub_starts"] == restarts.STATE.served(watch.now())
+    assert route.content == routes._finished(fleet.encode(body), b"[]", watch.now(), watch.now(), False)
 
 
 def test_the_join_opens_a_connection_only_where_the_answer_needs_one(

@@ -3,8 +3,8 @@
 // as "the linked task") and one line with each session that took part (and every main session) with its kind, model
 // and roles with their times (a review with the number of its reviewing session, a push after a review), then a
 // person's entries and how many further sessions of the task took no part. Rows that did not verify are counted,
-// never shown; a list the hub cut says so; a pull request no task of the workgroup touched says that, with how a
-// person links it. The part is read only when the person asks for it; a failed read can be repeated.
+// never shown; a list the hub cut says so; a pull request no task of the workgroup touched says that. The part is read
+// only when the person asks for it; a failed read can be repeated.
 //
 // - `Involved`: the part of a pull-request row (`PullRow`), opened with "Who worked on it".
 // - `InvolvedLookup`: "Who worked on a pull request?" of the workgroup's view – for any pasted address (`owner/repo#n`
