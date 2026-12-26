@@ -31,6 +31,8 @@ It amends [ADR-084](084-fix-conflicts-by-merge-commit.md) section 4 and [ADR-277
 6. A row one side removed and the other left as it was is gone.
 7. Everything the rows do not decide stays a conflict for the session: another header, a value of another form, a name twice, or a row one side removed and the other renewed.
 8. Whether the reviews stay valid at the new head is decided by the comparison of the heads alone, not by this merge.
+9. The commit of the merge stays the session's own ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) D-4: the hub detects and instructs).
+   When only lists conflicted, nothing is left to resolve or to test: the session commits the prepared merge and pushes it.
 
 ## Consequences
 
@@ -39,6 +41,7 @@ It amends [ADR-084](084-fix-conflicts-by-merge-commit.md) section 4 and [ADR-277
 
 ## Alternatives considered
 
+- **The hub writes the merge commit itself**: it would give the hub a write access to the branches of tasks that ADR-1316 D-4 rules out, to save one short turn of the session.
 - **A path per repository**: a definition per repository, which the owner ruled out.
 - **The merge driver of git (`.gitattributes`)**: also one entry per repository, and the platform merges without `git`.
 - **Merging every such list by rows, also without a conflict**: it would rewrite a file whose lines merge cleanly.
