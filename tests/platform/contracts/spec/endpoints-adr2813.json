@@ -1,0 +1,19 @@
+{
+  "description": "Endpoints added by ADR-2813: the unique name of an organization in its addresses (03-api.md section 4.3).",
+  "rights": [
+    "org:admin"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/unique-name",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.3"
+    }
+  ]
+}

@@ -646,6 +646,8 @@ core repository in their own reads or no longer does."""
 ADR1516_AUDIT = "org.pull_overview"
 """ADR-1516 (contracts/changes/ADR-1516.md): an admin changed the organization's list of the open pull request
 overview."""
+ADR2813_AUDIT = "org.unique_name"
+"""ADR-2813 (contracts/changes/ADR-2813.md): an admin set, changed or removed the organization's unique name."""
 PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 """contracts/changes/PR-AGE-RESPONSIBLE.md: a member set the responsible person of a pull-request link."""
 PR_LINK_PULLS_AUDIT = "pr.named"

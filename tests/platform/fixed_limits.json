@@ -3772,6 +3772,7 @@
   },
   "contracts/api/me.response.json": {
    "/properties/cred_holders/properties/devices/maxItems": "answer",
+   "/properties/orgs/items/properties/former_names/maxItems": "answer",
    "/properties/orgs/maxItems": "answer",
    "/properties/passkeys/maxItems": "answer",
    "/properties/platform_roles/maxItems": "answer"
@@ -5739,6 +5740,9 @@
   },
   "contracts/api/workgroup-merge-orders.response.json": {
    "/properties/orders/maxItems": "page"
+  },
+  "contracts/api/org-unique-name.response.json": {
+   "/properties/former_names/maxItems": "answer"
   },
   "contracts/api/org-pull-overview-put.request.json": {
    "/properties/repos/maxItems": "setting"

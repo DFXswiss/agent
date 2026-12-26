@@ -6636,6 +6636,11 @@
       "type": "string",
       "pattern": "^(19|2[0-9])[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
       "description": "a UTC day of a sprint (ADR-906 section 12, invariant 15), YYYY-MM-DD in the years 1900 to 2999"
+    },
+    "org_unique_name": {
+      "type": "string",
+      "pattern": "^(?![0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![a-z0-9-]))[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$",
+      "description": "the unique name of an organization in its addresses (/o/<name>, ADR-2813): 2 to 40 lower-case ASCII letters, digits and hyphens, a letter or digit first and last, never the form of a UUID; the hub reads it, unlike the sealed display name"
     }
   }
 }
