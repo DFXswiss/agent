@@ -25,12 +25,16 @@ A private key never goes into a task, a pull request, a log, the hub or the agen
 A new key, once, offline on the holder's Mac with the repository checked out at its newest `develop` and its
 virtual environment (`.venv`):
 
-1. Create the key straight into the login keychain; no file is written (the value is on the command line of `security`
-   for the moment it runs, visible only to processes of the same user):
+1. Create the key straight into the login keychain; no file is written, and the value is never an argument of a
+   process: it reaches `security` in its interactive mode through standard input, and its output is discarded, so a
+   failure prints only a fixed line, never the key:
 
    ```sh
-   python3 -c 'import base64,os,subprocess; v=base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("="); subprocess.run(["security","add-generic-password","-a","dfx-runner-release","-s","DFX Agent runner release key","-T","","-w",v],check=True)'
+   python3 -c 'import base64,os,subprocess,sys; v=base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("="); r=subprocess.run(["security","-i"],input="add-generic-password -a dfx-runner-release -s \"DFX Agent runner release key\" -T \"\" -w "+v+"\n",text=True,capture_output=True); sys.exit(0 if r.returncode==0 and not r.stderr.strip() else "the key was not stored; nothing was printed of it")'
+   security find-generic-password -a dfx-runner-release -s 'DFX Agent runner release key' > /dev/null && echo stored
    ```
+
+   The second line prints `stored` only when the item exists (it reads the item's attributes, not its value).
 
 2. Its public half (prints one line, the only part that leaves the Mac):
 
@@ -104,7 +108,9 @@ What the builder's Mac needs, once, all of the same Apple Developer team:
 - a `notarytool` profile in the keychain, from an App Store Connect API key of that team (role Developer is enough):
   `xcrun notarytool store-credentials dfx-notary --key AuthKey_<KEYID>.p8 --key-id <KEYID> --issuer <ISSUER-UUID>`,
   then delete the `.p8` file (it is in the keychain now); or with an app-specific password of an Apple ID of the team:
-  `xcrun notarytool store-credentials dfx-notary --apple-id <apple id> --team-id <TEAMID> --password <app-specific password>`.
+  `xcrun notarytool store-credentials dfx-notary --apple-id <apple id> --team-id <TEAMID>`, which asks for the
+  app-specific password itself; never pass it with `--password`, which puts it into the shell history and the process
+  list.
 
 `--sign-identity` and `--installer-identity` of §2 take the full certificate names as `security find-identity` prints
 them, for example `"Developer ID Application: <team name> (<TEAMID>)"`.
