@@ -10,7 +10,7 @@ from typing import Any, cast
 from psycopg.rows import dict_row
 
 from agent_runner.contexts import archive as archive_format
-from agent_runner.contexts import store, vm_retire
+from agent_runner.contexts import leaving, store, vm_retire
 from agent_runner.contexts.checkpoint import Checkpointer
 from agent_runner.contexts.restore import FALLBACK, RESTORED, STALE_TEXT, Restored, restored_line
 from agent_runner.guestlink.errors import GuestRefused
@@ -102,6 +102,31 @@ def test_the_newest_checkpoint_says_whether_a_paused_session_may_move(rig: Rig) 
             assert await store.checkpoint_holds(conn, []) == {}
         # a device that is not enrolled vouches for nobody
         assert await vm_retire.checkpoints(SimpleNamespace(identity=None), row, [sid]) == {}
+
+    run(rig, body)
+
+
+def test_a_task_moves_only_with_a_complete_checkpoint_of_its_newest_work(rig: Rig) -> None:
+    """`leaving.holds`, asked before a release or a cut (ADR-631): a due checkpoint is taken first; for a running turn
+    (`fresh`) a new one, because the newest is older than the turn's work. Files git does not hold keep the session."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="working")
+        ck.guest.archives[sid] = archive()
+        session = await ck.pk.session(sid)
+        assert await leaving.holds(env.context, session, fresh=False) is None  # it never worked: nothing to lose
+        await accept(env, sid)
+        assert await leaving.holds(env.context, session, fresh=True) is None
+        # the turn went on and changed files: the newest checkpoint does not know them, a new one does
+        ck.guest.archives[sid] = archive(workspace_omitted=2, work={"notes.txt": b"changed"})
+        assert await leaving.holds(env.context, session, fresh=False) is None
+        assert await leaving.holds(env.context, session, fresh=True) == "workspace_incomplete"
+        # the turn ended with everything in git: its due checkpoint is taken before the answer
+        ck.guest.archives[sid] = archive(work={}, workspace_files=0)
+        await observe(ck, sid, state="idle", at=TS)
+        assert await leaving.holds(env.context, session, fresh=False) is None
+        assert await leaving.holds(SimpleNamespace(identity=None), session, fresh=True) is None
 
     run(rig, body)
 

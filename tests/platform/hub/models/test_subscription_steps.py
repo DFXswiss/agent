@@ -4,7 +4,9 @@ and 21600 s it is the newest sample before (`agent_hub.subscriptions.steps`): pe
 (`hub.subscription_step`), per device and token file (`hub.operator_step`). A row is the one function "the newest
 sample that counts before T" (`summary.Series.before`, `summary.FileSeries.before`) at the step's end, with the
 figure the course computes from it (`summary.sample_free`), so every test compares the table with that computation
-from every stored sample. Nothing reads the tables yet (slice 1 of 3)."""
+from every stored sample. The figures of each newest sample from
+its time on (`hub.subscription_newest`, `hub.operator_newest`, ADR-2721) are compared the same way
+(`_newest_expected`)."""
 
 from __future__ import annotations
 
@@ -20,6 +22,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.subscriptions import history, jobs, steps, summary
+from tests.platform.hub.models.steps_support import drained
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_quotas import _subscription
 from tests.platform.hub.models.test_subscription_history import _further, _reading
@@ -51,10 +54,14 @@ def _record_sample(rng: random.Random, at: datetime, device: str) -> tuple[dict[
     return reading, state, fable
 
 
-def _store(keys: Keys, record: str, owner: str, at: datetime, values: tuple[dict[str, Any], ...]) -> bool:
+def _store(
+    keys: Keys, record: str, owner: str, at: datetime, values: tuple[dict[str, Any], ...], *, drain: bool = True
+) -> bool:
+    """Keep a sample through the write path and, with `drain`, let the job `subscriptions.fill_gaps` write the steps the
+    request left (`drained`), so the table is what the hub holds once its next pass is done."""
     reading, state, fable = values
     with transaction(keys.hub.pool) as connection:
-        return history.store_sample(
+        kept = history.store_sample(
             connection,
             UUID(record),
             UUID(owner),
@@ -65,6 +72,20 @@ def _store(keys: Keys, record: str, owner: str, at: datetime, values: tuple[dict
             state=state,
             fable=fable,
         )
+    if drain:
+        drained(keys.hub)
+    return kept
+
+
+def _store_file(
+    keys: Keys, device: str, label: str, at: datetime, entry: dict[str, Any], *, drain: bool = True
+) -> bool:
+    """The same of a device's token file."""
+    with transaction(keys.hub.pool) as connection:
+        kept = history.store_file_sample(connection, UUID(device), label, at, entry)
+    if drain:
+        drained(keys.hub)
+    return kept
 
 
 def _table(meter: Meter, record: str, owner: str) -> Steps:
@@ -107,6 +128,47 @@ def _reference(meter: Meter, record: str, owner: str) -> Steps:
     return _expected(samples, summary.Series(samples))
 
 
+Newest = list[tuple[Any, ...]]
+
+
+def _counting(rows: Newest) -> Newest:
+    """The rows but those of a token file's sample never read with a newer one that read it: such a row gives no figure
+    (`stepcourse._put`), and whether it is there depends on the order the samples arrived in."""
+    read = {row[:2]: row[3] for row in rows if row[2]}
+    return [row for row in sorted(rows, key=lambda row: row[:3]) if row[2] or read.get(row[:2], row[3]) <= row[3]]
+
+
+def _newest_table(meter: Meter) -> Newest:
+    """The rows of the newest samples that give a figure (`_counting`): `(record or device, owner or label, read, at,
+    starts, general, fable)`."""
+    records = meter.rows(
+        "SELECT credential_id::text, owner_id::text, true, at, starts, general, fable FROM hub.subscription_newest"
+    )
+    files = meter.rows("SELECT device_id::text, label, read, at, starts, general, fable FROM hub.operator_newest")
+    return _counting([*records, *files])
+
+
+def _newest_expected(meter: Meter) -> Newest:
+    """The same computed from every stored sample: per record and owner, and per device, token file and whether the
+    sample read it, the newest one's figures (`steps.stretches`)."""
+    found: dict[tuple[str, str, bool], summary.Sample] = {}
+    for record, owner, at, *values in meter.rows(
+        "SELECT credential_id::text, owner_id::text, at, reading, state, fable_state FROM hub.subscription_sample"
+        " ORDER BY at"
+    ):
+        found[(record, owner, True)] = summary.record_sample(summary.ms_of(at), *values)
+    for device, label, at, entry in meter.rows(
+        "SELECT device_id::text, label, at, entry FROM hub.operator_sample ORDER BY at"
+    ):
+        sample = summary.file_sample_of(summary.ms_of(at), history.file_sample(at, entry, steps.FOREVER))
+        found[(device, label, entry["fetched_at"] is not None)] = sample
+    rows: Newest = []
+    for key in sorted(found):
+        made = steps.stretches(found[key])
+        rows.append((*key, made["at"], made["starts"], made["general"], made["fable"]))
+    return _counting(rows)
+
+
 def test_samples_in_any_order_leave_the_figure_of_the_newest_sample_before_every_step_end(keys: Keys) -> None:
     meter = keys.bill.meter
     writer = meter.scene.writer
@@ -120,6 +182,7 @@ def test_samples_in_any_order_leave_the_figure_of_the_newest_sample_before_every
     for moment in times:
         assert _store(keys, record, writer.id, moment, _record_sample(rng, moment, meter.low.id))
         assert _table(meter, record, writer.id) == _reference(meter, record, writer.id)
+        assert _newest_table(meter) == _newest_expected(meter)
     assert len(_table(meter, record, writer.id)) > len(times)
 
 
@@ -135,8 +198,11 @@ def test_a_reading_writes_its_steps_in_the_transaction_that_keeps_it(keys: Keys)
     assert found == _reference(meter, record, writer.id)
     assert {length for length, _start in found} == set(steps.STEPS)
     # the steps go with their record
+    assert len(_newest_table(meter)) == 1
+    assert _newest_table(meter) == _newest_expected(meter)
     meter.execute("DELETE FROM hub.credential WHERE id = %s", record)
     assert _table(meter, record, writer.id) == {}
+    assert _newest_table(meter) == []
 
 
 def test_a_late_sample_rewrites_exactly_the_steps_it_is_the_newest_before(keys: Keys) -> None:
@@ -223,6 +289,9 @@ def test_a_former_owner_keeps_its_steps_apart(keys: Keys) -> None:
     assert current == _reference(meter, record, reader.id)
     first = summary.ms_of(start + timedelta(minutes=122))
     assert min(ts + length * 1000 for length, ts in current) > first
+    # each owner's newest sample keeps its own row, the former owner's with its last sample
+    assert [row[1] for row in _newest_table(meter)] == sorted([writer.id, reader.id])
+    assert _newest_table(meter) == _newest_expected(meter)
 
 
 def _kept_from(length: int, now: datetime) -> int:
@@ -301,14 +370,13 @@ def test_a_token_file_keeps_its_steps_per_device_and_a_read_sample_beats_one_nev
         resets = format_time(moment + timedelta(minutes=rng.randint(5, 300)))
         windows = [window("five_hour", rng.randint(0, 100), resets), window("seven_day", rng.randint(0, 100))]
         entry = _subscription("seat-a", "usable", windows=windows, fetched_at=format_time(moment) if read else None)
-        with transaction(keys.hub.pool) as connection:
-            assert history.store_file_sample(connection, UUID(device), "seat-a", moment, entry)
+        assert _store_file(keys, device, "seat-a", moment, entry)
         assert _file_table(meter, device, "seat-a") == _file_reference(meter, device, "seat-a")
+        assert _newest_table(meter) == _newest_expected(meter)
     # another device's file of the same label keeps its own steps
     moment = moments[-1]
     entry = _subscription("seat-a", "usable", fetched_at=format_time(moment))
-    with transaction(keys.hub.pool) as connection:
-        history.store_file_sample(connection, UUID(other), "seat-a", moment, entry)
+    _store_file(keys, other, "seat-a", moment, entry)
     assert _file_table(meter, device, "seat-a") == _file_reference(meter, device, "seat-a")
     assert _file_table(meter, other, "seat-a") == _file_reference(meter, other, "seat-a")
 
@@ -326,9 +394,9 @@ def _store_files(keys: Keys, rng: random.Random, start: datetime, order: tuple[t
     device = new_id()
     for seconds, read in order:
         moment = start + timedelta(seconds=seconds)
-        with transaction(keys.hub.pool) as connection:
-            assert history.store_file_sample(connection, UUID(device), "seat-a", moment, _file_entry(rng, moment, read))
+        assert _store_file(keys, device, "seat-a", moment, _file_entry(rng, moment, read))
         assert _file_table(meter, device, "seat-a") == _file_reference(meter, device, "seat-a"), (order, seconds)
+        assert _newest_table(meter) == _newest_expected(meter), (order, seconds)
 
 
 def test_a_read_sample_after_newer_ones_never_read_takes_every_step_up_to_the_newest_sample(keys: Keys) -> None:
@@ -378,8 +446,7 @@ def test_a_late_sample_writes_only_the_steps_kept_from_the_newest_sample(keys: K
     newest, late = clock - timedelta(minutes=10), bucket_start(clock) - timedelta(days=90) + timedelta(seconds=40)
     device = new_id()
     for moment, read in ((newest, False), (late, True), (late + timedelta(seconds=90), False)):
-        with transaction(keys.hub.pool) as connection:
-            assert history.store_file_sample(connection, UUID(device), "seat-a", moment, _file_entry(rng, moment, read))
+        assert _store_file(keys, device, "seat-a", moment, _file_entry(rng, moment, read))
         found = _file_table(meter, device, "seat-a")
         _within_kept(found, newest)
         assert found == _kept(_file_reference(meter, device, "seat-a"), newest), (moment, read)
@@ -422,8 +489,8 @@ def test_a_replaced_read_sample_without_steps_and_an_older_measurement_write_non
 
 def test_a_new_owners_sample_in_a_bucket_of_the_former_owner_writes_the_steps_of_the_stored_sample(keys: Keys) -> None:
     """Review 2 of #2448 at 812a5bfe, finding 5: `UPSERT_SAMPLE` replaces the measurement of a bucket and keeps the
-    stored row's owner (as develop does), and the course reads a sample by the owner stored with it
-    (`history.OWN_SAMPLES`), so the steps follow the stored row: the former owner's steps take the new measurement, the
+    stored row's owner (as develop does), and a step belongs to the owner stored with its sample
+    (`steps`), so the steps follow the stored row: the former owner's steps take the new measurement, the
     new owner gets no step of a sample it has not."""
     meter = keys.bill.meter
     writer, reader = meter.scene.writer, meter.scene.reader
@@ -442,6 +509,7 @@ def test_a_new_owners_sample_in_a_bucket_of_the_former_owner_writes_the_steps_of
     assert str(owner) == writer.id
     assert _table(meter, record, writer.id) == _reference(meter, record, writer.id)
     assert _table(meter, record, reader.id) == _reference(meter, record, reader.id) == {}
+    assert _newest_table(meter) == _newest_expected(meter)
 
 
 def test_the_job_prune_steps_runs_a_pass_from_where_the_last_one_ended(keys: Keys) -> None:

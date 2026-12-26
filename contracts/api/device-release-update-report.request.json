@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-release-update-report.request.json",
+  "title": "POST /v1/device/release-update/report request",
+  "description": "ADR-1821 section 14, contracts/changes/ADR-1821.md: what the device's update service did with the update of the release request: started, then done or failed. reason says why it failed, exit is the exit code of the release's runner_update.py (null when it did not run), runner the release commit the runner runs after a done update (null when the device cannot read it). A repeated report and one after the end change nothing; a request the device has no update of is 404 not_found.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "request": {
+          "$ref": "../common.json#/$defs/sha256_hex"
+        },
+        "state": {
+          "type": "string",
+          "const": "started"
+        },
+        "reason": {
+          "type": "null"
+        },
+        "exit": {
+          "type": "null"
+        },
+        "runner": {
+          "type": "null"
+        }
+      },
+      "required": [
+        "request",
+        "state",
+        "reason",
+        "exit",
+        "runner"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "request": {
+          "$ref": "../common.json#/$defs/sha256_hex"
+        },
+        "state": {
+          "type": "string",
+          "const": "done"
+        },
+        "reason": {
+          "type": "null"
+        },
+        "exit": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "runner": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "request",
+        "state",
+        "reason",
+        "exit",
+        "runner"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "request": {
+          "$ref": "../common.json#/$defs/sha256_hex"
+        },
+        "state": {
+          "type": "string",
+          "const": "failed"
+        },
+        "reason": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]{1,64}$"
+        },
+        "exit": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "runner": {
+          "type": "null"
+        }
+      },
+      "required": [
+        "request",
+        "state",
+        "reason",
+        "exit",
+        "runner"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

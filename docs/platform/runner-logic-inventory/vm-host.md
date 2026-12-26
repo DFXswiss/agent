@@ -4,10 +4,11 @@
 
 `src/agent_runner/vm/__init__.py` | none - empty file
 `src/agent_runner/vm/capacity.py` | VM-01, VM-02, VM-03, VM-06
+`src/agent_runner/vm/claims.py` | none - in-process locks: who works on which VM now
 `src/agent_runner/vm/demand.py` | VM-31
 `src/agent_runner/vm/room.py` | VM-12, VM-13
 `src/agent_runner/vm/pool.py` | VM-14, VM-17, VM-19, VM-20, VM-21, VM-22, VM-23
-`src/agent_runner/vm/lifecycle.py` | VM-03, VM-04, VM-05, VM-06, VM-07, VM-08, VM-09, VM-10, VM-11, VM-13, VM-14, VM-15, VM-16, VM-18, VM-19, VM-24, VM-25, VM-26, VM-27, VM-28, VM-29, VM-35
+`src/agent_runner/vm/lifecycle.py` | VM-03, VM-04, VM-05, VM-06, VM-07, VM-08, VM-09, VM-10, VM-11, VM-13, VM-14, VM-15, VM-16, VM-18, VM-19, VM-24, VM-25, VM-26, VM-27, VM-28, VM-29, VM-35, VM-60
 `src/agent_runner/vm/tasks.py` | VM-24, VM-25, VM-31, VM-37
 `src/agent_runner/vm/reconcile.py` | VM-33
 `src/agent_runner/vm/heartbeat.py` | none - reports capacity only
@@ -540,12 +541,12 @@
 
 ### VM-36  Which golden images are kept on disk
 - where: `src/agent_runner/vm/golden_cleanup.py` `GoldenCleanup.run_pass` (61), `GoldenCleanup.unused` (80)
-- names: `agent_runner.vm.golden_cleanup:GoldenCleanup.run_pass`, `agent_runner.vm.golden_cleanup:GoldenCleanup.unused`, `agent_runner.vm.golden_cleanup:INTERVAL_S`, `agent_runner.vm.guest_stand:previous_of`, `agent_runner.vm.guest_stand:newest_first`
+- names: `agent_runner.vm.golden_cleanup:GoldenCleanup.run_pass`, `agent_runner.vm.golden_cleanup:GoldenCleanup.unused`, `agent_runner.vm.golden_cleanup:INTERVAL_S`, `agent_runner.vm.guest_stand:newest_first`
 - kind: schedule, choose
-- decides: every 10 min the retired goldens no VM uses are deleted, except the current and the previous one.
+- decides: every 10 min the retired goldens no VM uses are deleted, each once two passes found it so.
 - inputs: `runner.golden`, `runner.vm`, the build lock.
 - hub knows today: nothing.
-- two devices differ: the way back to the previous golden exists on one device and not on another.
+- two devices differ: one device still holds a golden an idle VM uses and another does not.
 - verdict: moves
 - why: which goldens a device holds follows VM-30 (the hub names the wanted and the fallback golden); the deletion itself is carried out locally.
   Unsure: could stay as disk housekeeping.
@@ -830,6 +831,32 @@
 - two devices differ: nothing; it only writes a log line.
 - verdict: removed
 - why: the central alert rule on the exported metric does the same; the measurement (`count`) and `exhausted` stay.
+- adr538: none
+- risk: low
+
+### VM-59  Last physical check of the disk before a VM
+- where: `src/agent_runner/vm/diskfit.py` `Figures.room_mib`, `reserve_mib`, `start_gib`; `src/agent_runner/vm/pool.py` `Pool.disk_room_mib`
+- names: `agent_runner.vm.diskfit:RESERVE_DIVISOR`, `agent_runner.vm.diskfit:RESERVE_MIN_MIB`, `agent_runner.vm.diskfit:START_GIB`
+- kind: threshold
+- decides: that a VM whose start does not fit into the measured free space less the reserve is not made.
+- inputs: the measured free space and size of the container, the VMs being made.
+- hub knows today: all of it; it places by the same formula with the same constants (`agent_hub.scheduler.diskroom`), and a test keeps both equal.
+- two devices differ: no, the constants are part of the release.
+- verdict: stays
+- why: the physical refusal of VM-05 (no disk): the figures may have changed since the heartbeat the hub placed by, and a full container ends every VM on it (ADR-539, ADR-2928).
+- adr538: none
+- risk: low
+
+### VM-60  How long a start waits behind others on its device
+- where: `src/agent_runner/vm/lifecycle.py` `VmManager._turn`, `VmManager._room_turn`, `VmManager._join`
+- names: `agent_runner.vm.lifecycle:LOCK_WAIT_S`, `agent_runner.vm.lifecycle:JOIN_WAIT_S`
+- kind: threshold
+- decides: that a start the hub places again waits 30 s at most for its turn and is then refused visibly, and that a start waits 30 s at most for a VM another start of its workgroup is making before it makes its own.
+- inputs: the order of the starts inside the daemon.
+- hub knows today: the refusal (`capacity_exhausted`), after which it places the session elsewhere.
+- two devices differ: no, the constants are part of the release.
+- verdict: stays
+- why: the order inside the process is seen only there; the bound ends the wait so that the hub decides again (ADR-2928).
 - adr538: none
 - risk: low
 

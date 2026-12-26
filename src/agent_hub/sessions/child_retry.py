@@ -197,6 +197,9 @@ class Plan:
     access: Combination | None = None
     """The combination its attempt can run on now, as a request would get it: a subscription, or the owner's API key
     once every one is used up; its `needs` is the device feature it needs besides `runtime`."""
+    avoid: str | None = None
+    """The device that refused the child, or never gave it a VM (`agent_hub.failover.watchdog`): the attempt goes to
+    another one while one has room (ADR-2928)."""
     unusable: str | None = None
     """Why no combination is usable now (`quota`, `credential`): the attempt falls back with this reason (`start`)."""
 
@@ -209,14 +212,14 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
     # a main session has no parent: no row (the parent of a child requested it, so it runs on a device)
     row = connection.execute(
         "SELECT c.first_working_at IS NULL, COALESCE(c.retry_of, c.id), p.device_id, p.state,"
-        " c.subagent_setting_model IS NOT NULL, c.owner_id, sc.agent_program, sc.access_kind, sc.model_id"
-        " FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
+        " c.subagent_setting_model IS NOT NULL, c.owner_id, sc.agent_program, sc.access_kind, sc.model_id,"
+        " c.device_id::text FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
         " LEFT JOIN hub.session_combination sc ON sc.session_id = c.id WHERE c.id = %s",
         (session_id,),
     ).fetchone()
     if row is None:
         return None
-    fresh, first, parent_device, parent_state, setting, owner, program, kind, model = row
+    fresh, first, parent_device, parent_state, setting, owner, program, kind, model, device = row
     if not fresh or parent_state in ENDING:
         return None
     if not announced(connection, parent_device, SUBAGENT_RETRY):
@@ -242,6 +245,7 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
         reviewer=reviewer,
         access=found,
         unusable=unusable,
+        avoid=device,
     )
 
 
@@ -262,12 +266,14 @@ def device_for(
     setting: bool = False,
     runtime: str | None = None,
     needs: str | None = None,
+    avoid: str | None = None,
 ) -> UUID | None:
     """The device of a child's attempt (module docstring): the first eligible candidate with room for a child that is
     not the parent's device - for a child that took the subagent setting (`setting`) only one that announced
     `model.access_order`, as `agent_hub.operations.placement.device_for`, and for a child of its own program
     (`runtime`, a review child of ADR-1882) only one that announced that program's runtime and what its access needs
-    (`needs`), as the child's own placement; None: none now, the attempt waits."""
+    (`needs`), as the child's own placement; `avoid` (`Plan.avoid`) only when no other one has room. None: none now, the
+    attempt waits."""
     found = load.for_model(
         connection,
         load.inputs(connection, task.wg_id, now, binding.online_window(), owner=task.owner_id, task=task.id),
@@ -280,7 +286,8 @@ def device_for(
     running = load.with_runtime(connection, load.with_runtime(connection, found.candidates, runtime), needs)
     current = load.refreshed(connection, running)
     usable = fitting(connection, placement.order(current, now), str(parent_device), now, setting=setting)
-    return UUID(usable[0].device_id) if usable else None
+    chosen = next((item for item in usable if item.device_id != avoid), usable[0] if usable else None)
+    return None if chosen is None else UUID(chosen.device_id)
 
 
 def fitting(
@@ -351,12 +358,19 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
     if fallback is None and not plan.held:
         needs = None if plan.access is None else plan.access.needs
         device = device_for(
-            connection, task, plan.parent_device, now, setting=plan.setting, runtime=plan.runtime, needs=needs
+            connection,
+            task,
+            plan.parent_device,
+            now,
+            setting=plan.setting,
+            runtime=plan.runtime,
+            needs=needs,
+            avoid=plan.avoid,
         )
     if fallback is None and plan.combined and device is None:
         fallback = _fallback(connection, plan)
     if fallback is not None and not plan.held:
-        device = device_for(connection, task, plan.parent_device, now, setting=plan.setting)
+        device = device_for(connection, task, plan.parent_device, now, setting=plan.setting, avoid=plan.avoid)
     hold = now + timedelta(seconds=settings.refusal_hold_seconds()) if plan.held else None
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"
