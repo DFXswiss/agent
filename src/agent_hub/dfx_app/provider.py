@@ -73,9 +73,10 @@ the merge writer, the coordination writes and the approval check - takes its tok
   the same App on other GitHub accounts, through which every operation above reaches the repositories of those accounts
   (`binding.FURTHER_BOUND`). The installation of a repository is the one on its owner's account; its permissions, its
   tokens and its rate guard are its own (`guard_of`). `verify_further` checks each of them in the job `dfx_app.verify`
-  after the provider's own verification, and once before the first answer of `installed_repositories`: with the App JWT
-  GitHub must name it as an installation of this App on exactly the named account (by its ID, of type Organization), not
-  suspended, and the repositories its account's owners selected are read. A definite refusal, and a name the
+  after the provider's own verification, and before each answer of `installed_repositories` until every one had a
+  definite result since the start or a refusal (`further_pending`): with the App JWT GitHub must name it as an
+  installation of this App on exactly the named account (by its ID, of type Organization), not suspended, and the
+  repositories its account's owners selected are read. A definite refusal, and a name the
   organization took off, end that installation alone and drop its tokens; an answer GitHub did not give
   (`TRANSIENT`) keeps the last verification, whose tokens are refused (`unavailable`) once it is older than
   `VERIFY_SECONDS`. Nothing of a further installation refuses or holds the provider's own one, and a refusal of the
