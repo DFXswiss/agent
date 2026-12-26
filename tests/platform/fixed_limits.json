@@ -3217,6 +3217,9 @@
    "LIMIT 21": "answer",
    "LIMIT 50": "answer"
   },
+  "src/agent_hub/coordinator/store.py": {
+   "LIMIT 1000": "answer"
+  },
   "src/agent_hub/merging/conditions.py": {
    "LIMIT 10": "answer"
   },
