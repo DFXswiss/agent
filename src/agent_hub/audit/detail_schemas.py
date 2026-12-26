@@ -2996,6 +2996,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "not_core",
                         "not_read_yet",
                         "unread",
+                        "not_admin",
                         "not_eligible",
                         "closed",
                         "waits_for",
