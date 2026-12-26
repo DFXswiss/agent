@@ -23,7 +23,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestUnauthorized
 from agent_runner.spawner import SpawnRefused
-from agent_runner.vm import capacity, records
+from agent_runner.vm import capacity, diskfit, records
 from agent_runner.vm import pool as pool_module
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.pool import (
@@ -104,7 +104,8 @@ def test_a_pool_vm_books_the_disk_of_its_golden_when_that_is_larger(
     harness: Harness, golden_gib: int, booked: int
 ) -> None:
     """The warm pool of 4 cores: 60 GiB from a 15 GiB golden, and the golden's own disk from a larger one of an older
-    build - in the clone, in the row and, while it is cloned, in the disk in flight (`Pool.disk_in_flight`)."""
+    build - in the clone and in the row; while it is cloned it is charged what a start takes, 16 GiB, whatever its disk
+    could grow to (`Pool.disk_in_flight`, ADR-2928)."""
     name = harness.add_golden()
     harness.fake.instances[name]["disk"] = golden_gib * 1024**3
     seen: list[int] = []
@@ -124,7 +125,7 @@ def test_a_pool_vm_books_the_disk_of_its_golden_when_that_is_larger(
     clone = next(argv for argv, _ in harness.fake.calls if argv[0] == "clone")
     assert f'.disk = "{booked}GiB"' in clone
     assert disk == booked
-    assert seen == [booked]  # the clone in flight counts its real disk
+    assert seen == [diskfit.START_GIB]
     assert after == 0  # the row holds it now
 
 
@@ -846,17 +847,17 @@ def test_a_pool_vm_of_another_disk_is_never_handed_out_and_the_rotation_replaces
     assert disk == 60  # the pool's 4 cores at 15 GiB each
 
 
-def test_the_refill_counts_the_disk_a_larger_golden_gives_against_the_room(harness: Harness) -> None:
-    """A golden of an older build larger than the pool's cores' disk: the refill holds its clone against the measured
-    room with that larger disk before it clones, and starts none where only the cores' disk would fit."""
+def test_the_refill_charges_a_clone_of_a_larger_golden_like_every_start(harness: Harness) -> None:
+    """A golden of an older build larger than the pool's cores' disk (100 GiB): what its clone could grow to decides
+    nothing, two starts of 16 GiB have to fit beside the reserve (ADR-2928)."""
+    need = diskfit.reserve_mib(None) + 2 * diskfit.START_GIB * 1024
     name = harness.add_golden()
     harness.fake.instances[name]["disk"] = 100 * 1024**3
 
     async def body(manager: VmManager) -> Any:
-        cores = manager.env.settings.disk_of(manager.env.settings.cpus)
-        manager.env.disk_free_mib = lambda: cores * 1024  # 60 GiB of measured room (#1855), the golden 100
+        manager.env.disk_free_mib = lambda: need - 1
         before = await manager.pool.missing(GOLDEN_REF, await manager.pool.pool_disk_gib(GOLDEN_REF))
-        manager.env.disk_free_mib = lambda: 100 * 1024
+        manager.env.disk_free_mib = lambda: need
         after = await manager.pool.missing(GOLDEN_REF, await manager.pool.pool_disk_gib(GOLDEN_REF))
         return before, after
 
