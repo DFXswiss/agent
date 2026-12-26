@@ -499,9 +499,9 @@ def test_the_names_that_vanished_are_marked_by_their_keys_alone(held: Scene) -> 
         lists.see(held.writer, repo, (spec,), {spec: SHA}, FIXED_NOW)
         for rows in turns:
             lists.write(Counted(), repo, Wanted(spec, SHA), rows, FIXED_NOW)
-    assert [row[0] for row in _rows(held, "develop", TESTS) if row[-1] is None] == sorted(
-        row.entry for row in turns[-1]
-    )
+    found = _rows(held, "develop", TESTS)
+    assert len(found) == 1500
+    assert {row[0] for row in found if row[-1] is None} == {row.entry for row in turns[-1]}
     assert read == [lists.BATCH] * 4
 
 
