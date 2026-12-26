@@ -33,7 +33,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
-import { explained } from './explained';
+import { infoTexts } from './explained';
 
 const SUMMARY = {
   needs_decision: 2,
@@ -320,7 +320,7 @@ describe('what each situation means', () => {
     const all = [...SUMMARY_TILES, ...MORE_TILES];
     const en = createI18n('en').t;
     expect(items).toHaveLength(all.length);
-    expect(explained('overview.more.info')).toEqual(
+    expect(infoTexts('overview.more.info')).toEqual(
       all.map((tile) => `${en(`attention.overview.${tile}`)}: ${en(`attention.overview.hint.${tile}`)}`),
     );
     expect(items[all.indexOf('result')]).toContainElement(tileSwitch('result'));
@@ -328,27 +328,27 @@ describe('what each situation means', () => {
     cleanup();
     mount(t, `/o/${t.org}/situation`, 'de');
     await screen.findByTestId('overview.more.panel');
-    expect(explained('overview.more.info').at(-1)).toBe('Heute fertig: Seit Mitternacht – nicht bei den offenen');
+    expect(infoTexts('overview.more.info').at(-1)).toBe('Heute fertig: Seit Mitternacht – nicht bei den offenen');
   });
 
   it('stands behind the (i) beside the heading of the sub-page of a situation, in German too', async () => {
     const t = await world(true);
     mount(t, `/o/${t.org}/situation?show=decision`);
     const info = await screen.findByTestId('home.situation.info');
-    expect(explained('home.situation.info')).toEqual(['A connection, credit, a computer or model quota']);
+    expect(infoTexts('home.situation.info')).toEqual(['A connection, credit, a computer or model quota']);
     const title = screen.getByTestId('home.situation.title');
     expect(title.compareDocumentPosition(info) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     cleanup();
     mount(t, `/o/${t.org}/situation?show=done`, 'de');
     await screen.findByTestId('home.situation.info');
-    expect(explained('home.situation.info')).toEqual(['Seit Mitternacht – nicht bei den offenen']);
+    expect(infoTexts('home.situation.info')).toEqual(['Seit Mitternacht – nicht bei den offenen']);
   });
 
   it('stands there while the switch is off as well: the situations have one page', async () => {
     const t = await world(false);
     mount(t, `/o/${t.org}/situation?show=decision`);
     await screen.findByTestId('home.situation.back');
-    expect(explained('home.situation.info')).toEqual(['A connection, credit, a computer or model quota']);
+    expect(infoTexts('home.situation.info')).toEqual(['A connection, credit, a computer or model quota']);
   });
 });
 

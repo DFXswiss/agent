@@ -10,7 +10,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { explained } from '../explained';
+import { infoTexts } from '../explained';
 import {
   ADA,
   answerOf,
@@ -76,12 +76,12 @@ describe('the overview of the AI value', () => {
     expect(text('value.factor')).toBe('The API value is 1.5 times the subscription value.');
     // the explanations stand behind the (i) of the heading and of the view switch, none of them on the page
     expect(screen.queryByText(/nothing is charged|are spread evenly|spread over every token/)).toBeNull();
-    expect(explained('value.info')).toEqual([
+    expect(infoTexts('value.info')).toEqual([
       'Both are comparison values: nothing is charged.',
       'What the tokens of this organization are worth: valued with the subscriptions it pays for, and at API list prices.',
       expect.stringMatching(/^Before Dec 12, 2026, 11:00 AM the tokens are spread evenly/),
     ]);
-    expect(explained('value.view.info')).toEqual([
+    expect(infoTexts('value.view.info')).toEqual([
       expect.stringMatching(/^Subscription value: /),
       expect.stringMatching(/^API value: /),
     ]);
@@ -283,7 +283,7 @@ describe('the overview of the AI value', () => {
     await loaded();
     expect(text('value.factor')).toBe(words);
     expect(screen.getByTestId('value.factor')).toHaveAttribute('data-reason', 'other');
-    expect(explained('value.info').join(' ')).not.toContain('spread evenly');
+    expect(infoTexts('value.info').join(' ')).not.toContain('spread evenly');
   });
 
   it('says the German reason', async () => {
@@ -304,7 +304,7 @@ describe('the overview of the AI value', () => {
       hub(() => answerOf({ recorded_since: null })),
     );
     await loaded();
-    expect(explained('value.info').join(' ')).not.toContain('spread evenly');
+    expect(infoTexts('value.info').join(' ')).not.toContain('spread evenly');
   });
 
   it('leads to every task, person and model with the period and the view kept', async () => {
@@ -375,7 +375,7 @@ describe('the overview of the AI value', () => {
     );
     await loaded();
     expect(text('value.title')).toBe('KI-Gegenwert');
-    expect(explained('value.info')[0]).toBe('Beides sind Vergleichswerte: Es wird nichts verrechnet.');
+    expect(infoTexts('value.info')[0]).toBe('Beides sind Vergleichswerte: Es wird nichts verrechnet.');
     expect(text('value.view.subscription')).toBe('Abo-Gegenwert');
     expect(text('value.view.api')).toBe('API-Gegenwert');
     expect(text('value.factor')).toBe('Der API-Gegenwert ist 1,5-mal so hoch wie der Abo-Gegenwert.');
@@ -399,7 +399,7 @@ describe('the full lists', () => {
       await waitFor(() => expect(screen.getAllByTestId(row)).toHaveLength(2));
       expect(text(`value.${list}.page.title`)).toBe(title);
       expect(screen.getByTestId('value.info')).toHaveAccessibleName(`About “${title}”`);
-      expect(explained('value.info')).toEqual(['Both are comparison values: nothing is charged.']);
+      expect(infoTexts('value.info')).toEqual(['Both are comparison values: nothing is charged.']);
       const first = paramsOf(gets()[0]!.target);
       expect(first[`${list}_sort`]).toBe('subscription_desc');
       if (list !== 'models') expect(first[list]).toBe('all');
@@ -574,7 +574,7 @@ describe('the assumptions and the prices per tier', () => {
     expect(settingsGets()).toHaveLength(1);
     expect(screen.getByTestId('value.prices.pro')).toHaveValue('');
     // what a saved price applies to stands behind the (i) of the prices
-    expect(explained('value.prices.info')).toEqual([
+    expect(infoTexts('value.prices.info')).toEqual([
       expect.stringMatching(/^The price of one subscription of the tier/),
     ]);
     // nothing changed: nothing to save
@@ -755,7 +755,7 @@ describe('the counted subscriptions and their tiers', () => {
     );
     await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
     expect(text('value.subscriptions.page.title')).toBe('Counted subscriptions');
-    expect(explained('value.info')).toEqual([
+    expect(infoTexts('value.info')).toEqual([
       'Both are comparison values: nothing is charged.',
       expect.stringMatching(/^Every subscription the organization counts in the period\./),
     ]);

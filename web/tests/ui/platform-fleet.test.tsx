@@ -33,7 +33,7 @@ import { orgWorld, type OrgWorld } from '../core/org/world';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { setConfig } from '../../src/core/store/slices/config';
 import { DEVICE, deviceJson, NO_GROUPS, retiredJson, sample, vmJson } from '../core/platform/fleet-fixtures';
-import { explained } from './explained';
+import { infoTexts } from './explained';
 import { mount, names } from './org-world';
 
 const at = [
@@ -254,7 +254,7 @@ describe('platform overview: the landing page', () => {
     // what the total also counts stands behind the (i) of the page
     expect(tile('vms')).toHaveTextContent(/^VMs in total5$/);
     expect(tile('vms').children).toHaveLength(2);
-    expect(explained('platform-fleet.info').at(-1)).toMatch(/also counts reserve, stopped and set-aside VMs\.$/);
+    expect(infoTexts('platform-fleet.info').at(-1)).toMatch(/also counts reserve, stopped and set-aside VMs\.$/);
     // a tile's hint takes a line of its own across the tile below `md`, so the label keeps its track (label, figure and
     // hint are the tile's three grid items); below the figure from `md` on
     const hint = screen.getByTestId('platform-fleet.tile.active.hint');
@@ -313,7 +313,7 @@ describe('platform overview: the landing page', () => {
       'Actions',
     ]);
     // the list names where its values come from
-    expect(explained('platform-fleet.devices.info')).toEqual([
+    expect(infoTexts('platform-fleet.devices.info')).toEqual([
       expect.stringMatching(/^Each row shows the physical host, measured by its runner\./),
     ]);
     const [studio, other] = devices() as [HTMLElement, HTMLElement];
@@ -2642,7 +2642,7 @@ describe('platform overview: device monitoring judges the physical host only (08
       `/platform/fleet/${DEVICE}`,
     );
     // the list names where its values come from
-    expect(explained('platform-fleet.devices.info')).toEqual([
+    expect(infoTexts('platform-fleet.devices.info')).toEqual([
       expect.stringMatching(/^Each row shows the physical host, measured by its runner\./),
     ]);
     // the host under pressure with calm guests keeps its red capacity warning, and the figure counts it
@@ -2677,7 +2677,7 @@ describe('platform overview: device monitoring judges the physical host only (08
     // the device itself: no capacity warning, no notice of its VMs
     expect(within(device).queryByTestId('platform-fleet.device.capacity-low')).toBeNull();
     expect(within(device).queryByTestId('platform-fleet.device.broken')).toBeNull();
-    expect(explained('platform-fleet.device.values.info', device)[0]).toMatch(/^Values of the physical host/);
+    expect(infoTexts('platform-fleet.device.values.info', device)[0]).toMatch(/^Values of the physical host/);
     // the VM groups are the VM context: the alarming VM's group and the group "Set aside" open by themselves
     expect(group('agent')).toHaveAttribute('data-attention', 'true');
     expect(group('broken')).toHaveAttribute('data-attention', 'true');
@@ -2936,7 +2936,7 @@ describe('platform overview: device monitoring judges the physical host only (08
     // the table says nothing of attention: only the filter's control above it is named so
     expect(screen.getByTestId('platform-fleet.devices').textContent).not.toMatch(/Handlungsbedarf|Aufmerksamkeit/);
     expect(screen.getByTestId('platform-fleet.filters')).toHaveTextContent(/Handlungsbedarf|Aufmerksamkeit/);
-    expect(explained('platform-fleet.devices.info')).toEqual([
+    expect(infoTexts('platform-fleet.devices.info')).toEqual([
       expect.stringMatching(/^Jede Zeile zeigt den physischen Host, gemessen von seinem Runner\./),
     ]);
     expect(within(rowOf(DEVICE)).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(

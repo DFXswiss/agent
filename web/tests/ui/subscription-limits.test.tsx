@@ -16,7 +16,7 @@ import { LIMITS_MAX_ROWS, SubscriptionLimitsScreen } from '../../src/ui/screens/
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
 import { mount } from './chat-world';
-import { explained } from './explained';
+import { infoTexts } from './explained';
 
 const NOW = T0 + 10 * 60_000;
 const iso = (at: number) => new Date(at).toISOString();
@@ -164,7 +164,7 @@ describe('refusals and limits of a subscription', () => {
     expect(screen.queryByText(/own error text is not stored/)).toBeNull();
     // what the list leaves out stays on the page
     expect(screen.getByTestId('sublimits.left-out')).toHaveTextContent('Refusals that made no limit are not listed.');
-    expect(explained('sublimits.info')).toEqual([
+    expect(infoTexts('sublimits.info')).toEqual([
       expect.stringContaining("The provider's own error text is not stored"),
     ]);
     expect(screen.getByTestId('sublimits.page.back')).toHaveAttribute('href', '/subscriptions/all');

@@ -14,7 +14,7 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import { OVERVIEW_ROWS } from '../../../src/ui/screens/costs/CostsScreen';
 import { REFRESH_MS as CREDIT_REFRESH_MS } from '../../../src/ui/shell/header/billing';
 import { ADA, BOB, FROM, ORG, overview, person, TASK_A, TASK_B, topTask } from '../../core/costs/fixtures';
-import { explained } from '../explained';
+import { infoTexts } from '../explained';
 import { open, paramsOf, reconnect, showPage } from './world';
 
 // the canvas chart is drawn in the browser specs; here it names its series
@@ -62,7 +62,7 @@ describe('the overview of the costs', () => {
     expect(text('costs.without-task')).toBe('Charged without a task: $0.34 (3 charges)');
     expect(text('costs.quantities')).toBe('4.5M tokens');
     expect(screen.queryByText(/is spread evenly/)).toBeNull();
-    expect(explained('costs.figures.info')).toEqual([
+    expect(infoTexts('costs.figures.info')).toEqual([
       "Before 12/08/2026, 00:00 the course is spread evenly over each session's lifetime.",
     ]);
     // Today by default, in the viewer's time zone
@@ -340,7 +340,7 @@ describe('the overview of the costs', () => {
     }));
     await waitFor(() => expect(screen.getByTestId('costs.course')).toHaveAttribute('data-bucket', 'hour'));
     const normal = (value: string | null) => value!.replace(/\s+/g, ' ');
-    expect(explained('costs.figures.info').map(normal)).toEqual([
+    expect(infoTexts('costs.figures.info').map(normal)).toEqual([
       "Before 12/08/2026, 05:30 the course is spread evenly over each session's lifetime.",
     ]);
     expect(normal(screen.getByTestId('costs.egress-through').textContent)).toBe(

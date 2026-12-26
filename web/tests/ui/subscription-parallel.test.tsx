@@ -11,7 +11,7 @@ import { A, body, reading, type SubHub, world } from '../core/credentials/sub-hu
 import { adminPrivateTexts, configured } from './admin-private';
 import { mount } from './chat-world';
 import { device, features, PARALLEL } from './device-requests';
-import { explained } from './explained';
+import { infoTexts } from './explained';
 
 const PASSWORD = 'mailbox-password-of-a-test';
 const IMAGE = { width: 960, height: 600, data: '/9j/4AAQSkZJRgABAQ==' };
@@ -52,7 +52,7 @@ describe('adding one subscription on a parallel device', () => {
     // the group keeps its own name; who reads what is entered stands on the page, the rest behind the (i)
     expect(fields).toHaveAccessibleName("This subscription's own mailbox (optional, for the automatic login)");
     expect(screen.getByTestId('subadd.mailbox.access')).toHaveTextContent(/The device reads .* never shown again\.$/);
-    expect(explained('subadd.mailbox.info')).toEqual(['Without a mailbox you log in with link and code.']);
+    expect(infoTexts('subadd.mailbox.info')).toEqual(['Without a mailbox you log in with link and code.']);
     type('subadd.name', 'Team 3');
     fillMailbox('subadd.mailbox');
     type('subadd.mailbox.port', 'x');
@@ -180,7 +180,7 @@ describe('adding several subscriptions', () => {
   it('starts every login, paced, and shows the progress of each', async () => {
     const { t, hub, d } = await page();
     fireEvent.click(await screen.findByTestId('submanage.add-several'));
-    expect(explained('subbatch.info')).toEqual([
+    expect(infoTexts('subbatch.info')).toEqual([
       expect.stringMatching(/^All subscriptions are logged in at the same time/),
     ]);
     const start = screen.getByTestId('subbatch.start');

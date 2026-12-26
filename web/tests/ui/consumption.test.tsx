@@ -19,7 +19,7 @@ import { ConsumptionTab, type Item, newestFirst } from '../../src/ui/task-tabs/c
 import { consumptionBody, SHOWN, TOTAL_EQUIVALENT } from '../core/consumption/world';
 import { taskRow, taskWorld } from '../core/tasks/world';
 import { mount, TASK, verified } from './chat-world';
-import { explained } from './explained';
+import { infoTexts } from './explained';
 
 afterEach(() => vi.useRealTimers());
 
@@ -82,7 +82,7 @@ describe('the tab Consumption', () => {
     );
     // that nothing of it is charged, what a reservation is and what the egress counts: behind the (i) of the card
     expect(screen.queryByText(/none of it is charged|are a reservation/)).toBeNull();
-    expect(explained('consumption.info')).toEqual([
+    expect(infoTexts('consumption.info')).toEqual([
       expect.stringMatching(/not money spent, and none of it is charged\.$/),
       'The vCPUs and memory reserved in the USD equivalent are a reservation, not use.',
       "Network egress counts the sessions' model requests and what their work VMs sent.",
@@ -642,7 +642,7 @@ describe('the tab Consumption', () => {
         ' ohne Preis – nicht in der Summe · beim Netzwerk-Egress nicht gemessen: übriger Verkehr der' +
         ' Arbeitsgruppen-VMs, dedizierte Macs und Arbeits-VMs ohne Zähler',
     );
-    expect(explained('consumption.info')[2]).toMatch(/^Der Netzwerk-Egress zählt die Modellanfragen der Sessions/);
+    expect(infoTexts('consumption.info')[2]).toMatch(/^Der Netzwerk-Egress zählt die Modellanfragen der Sessions/);
     expect(screen.queryByTestId('consumption.models')).toBeNull();
     expect(screen.getByTestId('consumption.truncated')).toBeVisible();
     await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('keine'));

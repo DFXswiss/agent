@@ -27,7 +27,7 @@ import { idOf } from '../core/log/world';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import type { AppParts } from './app-stand-in';
 import { deviceCard, deviceRow } from './device-detail';
-import { explained } from './explained';
+import { infoTexts } from './explained';
 import { cardValuesOpen, mount as mountWorld, names } from './org-world';
 
 afterEach(() => vi.useRealTimers());
@@ -1093,7 +1093,7 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
     expect(within(row).getByTestId('devices.item.memory.reserve')).toHaveTextContent(
       /^512 GiB installed; the bar leaves out the reserve of the system$/,
     );
-    expect(explained('devices.item.values.info', row)).toEqual([
+    expect(infoTexts('devices.item.values.info', row)).toEqual([
       expect.stringMatching(/^Measured on the physical device by its runner\./),
     ]);
     // a device at 100 % load has no warning for it, and exactly one figure of its load on its card (E-61)
@@ -1741,7 +1741,7 @@ describe('retired devices (ADR-1006)', () => {
     expect(within(notice).getByTestId('devices.retired.remove-each')).toHaveTextContent(
       'Remove each device so that it cannot read new content.',
     );
-    expect(explained('devices.retired.info', notice)).toEqual([
+    expect(infoTexts('devices.retired.info', notice)).toEqual([
       'The platform operator retired these devices: they no longer connect and are not listed.',
     ]);
     expect(

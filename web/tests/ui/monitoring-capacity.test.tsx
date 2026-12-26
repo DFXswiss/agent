@@ -33,7 +33,7 @@ import {
   USER_B,
 } from '../core/monitoring/capacity-fixtures';
 import { appStandIn } from './app-stand-in';
-import { explained } from './explained';
+import { infoTexts } from './explained';
 
 const OVERVIEW = {
   devices: [],
@@ -214,7 +214,7 @@ describe('Net free over time', () => {
       .map((cell) => cell.textContent);
     // the total is the hub's average of the devices weighted by their cores, and its column says so
     expect(heads).toEqual(['Time', 'All devices (weighted by cores)', 'Mac Studio M5 Ultra', 'Device 2']);
-    const [intro, headroom, ...rest] = explained('monitoring.capacity.info', chart);
+    const [intro, headroom, ...rest] = infoTexts('monitoring.capacity.info', chart);
     expect(intro).toContain('In total: the average of the devices with measurements, each weighted by its CPU cores.');
     expect(intro).not.toContain('product');
     // measured headroom, told apart from what the scheduler can still place
@@ -353,7 +353,7 @@ describe('Net free over time', () => {
         .getAllByRole('columnheader')
         .map((cell) => cell.textContent),
     ).toEqual(['Zeit', 'Alle Geräte (nach Kernen gewichtet)', 'Mac Studio M5 Ultra', 'Gerät 2']);
-    const [intro, headroom] = explained('monitoring.capacity.info');
+    const [intro, headroom] = infoTexts('monitoring.capacity.info');
     expect(intro).toContain('jedes nach seinen CPU-Kernen gewichtet');
     expect(intro).not.toContain('Produkt');
     expect(headroom).toContain('Das ist gemessener Spielraum, keine planbare Kapazität');
@@ -374,7 +374,7 @@ describe('Who used how much', () => {
     const t = open(`${MONITORING}?runners=1`);
     const overview = await screen.findByTestId('monitoring.runners.overview');
     expect(t.reads('runner-usage')).toEqual([`/v1/monitoring/runner-usage?org=${ORG}&range=24h`]);
-    expect(explained('monitoring.runners.info')).toEqual([
+    expect(infoTexts('monitoring.runners.info')).toEqual([
       expect.stringContaining('one fully used CPU core for one hour'),
     ]);
     const figure = (id: string) => within(overview).getByTestId(`monitoring.runners.overview.figure.${id}`);
@@ -512,7 +512,7 @@ describe('the full list of the runner usage', () => {
     );
     await waitFor(() => expect(screen.getAllByTestId('monitoring.runners.row')).toHaveLength(2));
     expect(t.reads('runner-usage')).toEqual([`/v1/monitoring/runner-usage?org=${ORG}&range=7d`]);
-    expect(explained('monitoring.runners.info')).toEqual([
+    expect(infoTexts('monitoring.runners.info')).toEqual([
       expect.stringContaining('one fully used CPU core for one hour'),
     ]);
     expect(screen.getByTestId('monitoring.runners.range.7d')).toHaveAttribute('aria-checked', 'true');

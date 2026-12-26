@@ -55,7 +55,7 @@ export interface PageFilters extends CustomFilters {
 /** What every sub-page of this shell has. */
 interface ShellProps {
   readonly title: string;
-  /** The (i) of the heading (`calm/Info.tsx`), beside it: what the list holds and how to read it. */
+  /** The (i) of the heading (`calm/Info.tsx`), beside it: how the list works, never a sentence in `intro`. */
   readonly info?: ReactNode;
   /** The landing page this list belongs to. */
   readonly back: { readonly to: string; readonly label: string };
@@ -208,6 +208,16 @@ function useListBar(
   return { bar, values, query, filtered };
 }
 
+/** The heading of a list with its (i) beside it; whatever stands after it moves to the right. */
+function Titled({ heading, info }: { readonly heading: ReactNode; readonly info: ReactNode }) {
+  return (
+    <div className="mr-auto flex min-w-0 items-center gap-x-1">
+      {heading}
+      {info}
+    </div>
+  );
+}
+
 export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBodyProps) {
   const { title, back, filters = NO_FILTERS, custom, moreKey, testId = 'calm.list' } = props;
   const searched = 'body' in props ? props.search === true : props.text !== undefined;
@@ -220,12 +230,14 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
           belongs to as a quiet button named by that page at the right, wrapping below the heading where the row is
           too narrow */}
       <header className="flex min-w-0 flex-wrap items-center gap-4 md:-mb-2">
-        <div className="mr-auto flex min-w-0 items-center gap-x-1">
-          <h1 className={PAGE_TITLE} data-testid={`${testId}.title`}>
-            {title}
-          </h1>
-          {props.info}
-        </div>
+        <Titled
+          heading={
+            <h1 className={PAGE_TITLE} data-testid={`${testId}.title`}>
+              {title}
+            </h1>
+          }
+          info={props.info}
+        />
         <Link className={BACK} to={back.to} data-testid={`${testId}.back`}>
           {back.label}
         </Link>
@@ -255,7 +267,7 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
   );
 }
 
-export interface FullListSectionProps<T> extends Omit<FullListPageProps<T>, 'back' | 'info' | 'moreKey'> {
+export interface FullListSectionProps<T> extends Omit<FullListPageProps<T>, 'back' | 'moreKey'> {
   /** The id of the section's element: the fragment of an address that leads to it (`#<id>`). */
   readonly id: string;
   /** Controls at the right of the section's heading. */
@@ -277,9 +289,14 @@ export function FullListSection<T>(props: FullListSectionProps<T>) {
   return (
     <section id={id} aria-labelledby={heading} className="flex min-w-0 scroll-mt-4 flex-col gap-4" data-testid={testId}>
       <header className="flex min-w-0 flex-wrap items-center gap-4">
-        <h2 id={heading} className="mr-auto min-w-0 text-lg font-bold text-gray-900" data-testid={`${testId}.title`}>
-          {title}
-        </h2>
+        <Titled
+          heading={
+            <h2 id={heading} className="min-w-0 text-lg font-bold text-gray-900" data-testid={`${testId}.title`}>
+              {title}
+            </h2>
+          }
+          info={props.info}
+        />
         {props.tools}
       </header>
       {props.intro !== undefined && (
