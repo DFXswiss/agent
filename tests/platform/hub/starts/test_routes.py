@@ -610,9 +610,9 @@ def test_the_pages_refuse_what_the_hub_did_not_write(situation: Situation) -> No
         {**place, "pin": "1"},
         {**place, "id": 1},
         {**place, "id": "no"},
-        {**place, "at": 10**30},
     ]
-    cursors = ["AAAA", "A", *(b64u_encode(canonical(item)) for item in wrong)]
+    beyond = json.dumps({**place, "at": 10**30}, separators=(",", ":")).encode()  # no time of the calendar
+    cursors = ["AAAA", "A", b64u_encode(beyond), *(b64u_encode(canonical(item)) for item in wrong)]
     for cursor in cursors:
         refused = starts(reader, org, {"before": cursor})
         assert refused.status_code == 400, cursor

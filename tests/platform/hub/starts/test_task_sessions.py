@@ -140,4 +140,5 @@ def test_what_is_refused(situation: Situation, scene: tuple[str, list[str]]) -> 
 
 def test_the_read_is_in_the_read_log(situation: Situation, scene: tuple[str, list[str]]) -> None:
     _page(situation.scene.reader, scene[0])
+    situation.hub.flush_read_log()
     assert audit_rows(situation.desk, "read.task.sessions")
