@@ -421,3 +421,86 @@ def test_the_workflow_files_of_a_kept_listing_need_no_request() -> None:
             assert len(asked) == 3  # the directory of a full SHA is kept after its first read
 
     asyncio.run(main())
+
+
+def made(parents: object, verified: object = True) -> bytes:
+    """GitHub's answer to the creation of a commit, as `commit.keep_made` keeps it."""
+    return json.dumps({"parents": parents, "verification": {"verified": verified, "reason": "valid"}}).encode()
+
+
+def test_commits_the_daemon_made_need_no_comparison() -> None:
+    """Row R-090 (`push._made`): the chain of first parents from the pushed commit back to the branch's tip."""
+    asked: list[str] = []
+    c = "c" * 40
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        return httpx.Response(200, json={"status": "ahead", "commits": [], "files": []})
+
+    async def main() -> None:
+        async with client(handle) as github:
+
+            async def keep(sha: str, raw: bytes) -> None:
+                await github.keep(objects.commit_path("o/r", sha), {}, raw)
+
+            assert await push._made(github, "o/r", A, B) is None  # not made here
+            await keep(B, made([{"sha": A}]))
+            await keep(c, made([{"sha": B}, {"sha": "d" * 40}]))  # a merge commit: its first parent is the branch
+            ahead, listed = await push._fast_forward(github, "o/r", A, c)
+            assert (ahead, sorted(listed), asked) == (True, [B, c], [])
+            assert push.verification(listed[c]) == {"verified": True, "reason": "valid"}
+            brought = await push.brought(github, "o/r", c, A, {B, c}, compared=listed)
+            assert [item["sha"] for item in brought] == [c, B]
+            assert await push._made(github, "o/r", "d" * 40, c) is None  # the chain ends at A, which was not made here
+            for odd in (
+                made([]),
+                made(None),
+                made([{"sha": A}], verified=False),
+                made([{"sha": 1}]),
+                made([{"sha": B}]),
+            ):
+                await keep(B, odd)
+                assert await push._made(github, "o/r", A, B) is None
+            assert asked == []
+            assert (await push._fast_forward(github, "o/r", A, B))[0] is True
+            assert asked == [f"/repos/o/r/compare/{A}...{B}"]
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "widens"),
+    [
+        ([("ci.yml", B)], [("ci.yml", B)], False),
+        ([("ci.yml", B)], [("ci.yml", A)], True),
+        ([("ci.yml", B)], [], True),
+        ([("old.yml", B)], [("old.yml", B)], True),  # the default branch holds another file
+        ([], [], False),
+    ],
+    ids=["unchanged", "changed", "removed", "beyond-default", "none"],
+)
+def test_the_listings_of_made_commits_tell_a_workflow_change(
+    before: list[tuple[str, str]], after: list[tuple[str, str]], widens: bool
+) -> None:
+    """Row R-078 (`push.workflows_between`): only the default branch's directory is still asked."""
+    asked: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        if "/compare/" in request.url.path:
+            return httpx.Response(200, json={"files": []})
+        return httpx.Response(200, json=[{"name": "ci.yml", "sha": B}])
+
+    async def main() -> None:
+        async with client(handle) as github:
+            await github.keep(objects.commit_path("o/r", B), {}, made([{"sha": A}]))
+            for sha, files in ((A, before), (B, after)):
+                kept = listing(("README.md", B), *((f".github/workflows/{name}", blob) for name, blob in files))
+                await github.keep(f"/repos/o/r/git/trees/{sha}", merge_base.LISTING_QUERY, kept)
+            assert await push.workflows_between(github, "o/r", A, B, "main") is widens
+            assert not [path for path in asked if "/compare/" in path]
+            await github.keep(f"/repos/o/r/git/trees/{A}", merge_base.LISTING_QUERY, listing(truncated=True))
+            await push.workflows_between(github, "o/r", A, B, "main")
+            assert [path for path in asked if "/compare/" in path] == [f"/repos/o/r/compare/{A}...{B}"]
+
+    asyncio.run(main())

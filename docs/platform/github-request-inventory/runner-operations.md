@@ -243,7 +243,7 @@ A write is marked **WRITE** in the endpoint column.
 | R-087 | src/agent_runner/github/commit.py | _tree | REST | **WRITE** `POST /repos/{r}/git/trees` | Same (`upload_tree`) | One, or two when the inline tree is refused. | write, calling type, core | The new tree. | A write. |
 | R-088 | src/agent_runner/github/commit.py | _create | REST | **WRITE** `POST /repos/{r}/git/commits` | `github.commit` executor | Once. | write, `github.commit`, core | `commit_sha`. | A write. |
 | R-089 | src/agent_runner/github/push.py | head | REST | `GET /repos/{r}/git/ref/heads/{branch}` | Push, rebase (fork and upstream), settle, retry of create_branch | Once per use; ETag only. | write, calling type, core | The current tip of a branch. | Now; it decides fast-forward and lease. |
-| R-090 | src/agent_runner/github/push.py | _fast_forward | REST | `GET /repos/{r}/compare/{current}...{sha}` | `github.push` executor when the branch is at another commit | Once; cached for good (two SHAs). | write, `github.push`, core | `ahead`, `identical` or not fast-forward; the listed commits for `brought` (note 19). | None once the tip is known. |
+| R-090 | src/agent_runner/github/push.py | _fast_forward | REST | `GET /repos/{r}/compare/{current}...{sha}` | `github.push` executor when the branch is at another commit | Once; cached for good (two SHAs); none when the daemon made the commits (note 23). | write, `github.push`, core | `ahead`, `identical` or not fast-forward; the listed commits for `brought` (note 19). | None once the tip is known. |
 | R-091 | src/agent_runner/github/push.py | push | REST | **WRITE** `POST /repos/{r}/git/refs` or `PATCH /repos/{r}/git/refs/heads/{b}` | `github.push` executor | One of the two, once. | write, `github.push`, core | Creates or moves the branch. | A write. |
 | R-092 | src/agent_runner/github/push.py | _commit | REST | `GET /repos/{r}/commits/{sha}` | Push (`brought`) of a commit its compare R-090 did not list (a new branch), rebase (`verified`) | One per such brought commit, up to `MAX_BROUGHT`; cached (note 19). | write, calling type, core | GitHub's `verification` and the first parent. | Right after the write; then immutable. |
 | R-093 | src/agent_runner/github/push.py | list_commits | REST | `GET /repos/{r}/pulls/{n}/commits` (paginated) | `github.list_commits` executor | Per page of 100. | read, `github.list_commits`, core | SHAs and verification of the commits. | Seconds after a push. |
@@ -347,6 +347,8 @@ Notes:
     R-080: a merge reads a tarball only while more than `BLOB_READS_CHEAP` contents are missing after that fetch, or more than `MAX_BLOB_READS` before it.
     R-079, R-081 and the commit read of R-119's `ref` form: a full SHA that an earlier answer named as a commit of the repository (`objects.commits_named`) is resolved without a request.
     R-078: the workflow files of the pushed commit come from its kept listing when there is one (`push._workflow_files`), as after every `github.commit` of the same daemon, instead of one counted read of the directory per push.
+    R-090, and the comparison of R-078: when the daemon made every commit from the branch's tip to the pushed one, GitHub's answers to their creation name the parents and the verification, so nothing is compared (`push._made`, `commit.keep_made`).
+    A commit GitHub did not call verified when it was made is compared as before.
     R-085, R-101 and R-103 keep their reads; their kept answers are compressed and no longer drive out the answers with an `ETag`.
 
 ## 3. Timers and constants

@@ -313,8 +313,12 @@ Decided:
    The daemon remembers up to 100 000 of them by repository.
    A name gives no access: the operation has read the repository with its own identity before and reads the content with it afterwards.
 5. **The workflow files of a pushed commit come from its kept listing** (`push._workflow_files`): the check whether an App's push needs `workflows: write` (ADR-681 section 2) read that directory once per push, 174 counted requests in that hour.
-6. **In memory only.**
+6. **A push compares only commits the daemon did not make** (`push._made`): GitHub's answer to the creation of a commit names its parents and its verification, and the daemon keeps that answer (`commit.keep_made`).
+   When they lead from the pushed commit back to the branch's tip, the push is a fast-forward, and the kept listings of both ends tell whether a workflow file changed.
+   Each push sent one counted `GET /compare/{tip}...{sha}` for that, 173 in that hour.
+   GitHub still refuses a move that is no fast-forward itself (`force: false`).
+7. **In memory only.**
    The kept objects live in the daemon, across operations and sessions, and end with it.
    A runner device keeps nothing of an ended VM ([E-96](../KONZEPT.md#e-96)), which is why the archives on its disk left with #2797; a store on disk belongs to the central executor.
 
-Rows R-078, R-079, R-080, R-081 and R-104 of the [request inventory](../github-request-inventory/runner-operations.md) changed (note 23 there).
+Rows R-078, R-079, R-080, R-081, R-090 and R-104 of the [request inventory](../github-request-inventory/runner-operations.md) changed (note 23 there).

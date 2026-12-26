@@ -554,6 +554,12 @@ async def _keep_listing(
         await github.keep(f"/repos/{repo}/git/trees/{commit}", merge_base.LISTING_QUERY, raw)
 
 
+async def keep_made(github: GitHubClient, repo: str, commit: str, answer: object) -> None:
+    """Keep GitHub's `answer` to the creation of `commit` as its answer of the Git commit, the same object: the push of
+    the commit takes the parents and the verification from it (`push._made`, ADR-370 addendum of 2026-12-26)."""
+    await github.keep(objects.commit_path(repo, commit), {}, json.dumps(answer).encode())
+
+
 async def _modes_kept(request: PrecheckRequest, repo: str) -> bool:
     async with store_session(request.context.pool) as conn:
         return await checkout.modes_kept(conn, request.session.id, repo)
@@ -1169,6 +1175,7 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
         f" binary={kinds['binary']} large={kinds['large']} fallback={kinds['fallback']}"
     )
     await _keep_listing(github, repo, data, commit, sizes)
+    await keep_made(github, repo, commit, answer.data)
     result = {"commit_sha": commit, "parent_sha": parent, "tree_sha": tree_sha, "files_changed": data["files_changed"]}
     async with store_session(ctx.context.pool) as conn:
         if merge is not None:

@@ -102,6 +102,11 @@ def blob_path(repo: str, sha: str) -> str:
     return f"/repos/{repo}/git/blobs/{sha}"
 
 
+def commit_path(repo: str, sha: str) -> str:
+    """The address of the Git commit `sha`: GitHub answers its creation with the object it gives there."""
+    return f"/repos/{repo}/git/commits/{sha}"
+
+
 def _answer(content: bytes, sha: str) -> bytes:
     """A blob as GitHub's REST answer of it, with the members `merge_base.blob` reads."""
     text = base64.b64encode(content).decode("ascii")
