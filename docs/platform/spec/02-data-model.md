@@ -2633,6 +2633,7 @@ may only read and insert; 08-monitoring.md section 4.1).
     The write log's first row of a key of `POST /v1/device/work-placements/report` and `POST /v1/device/work-placements/cancel` takes the same way (ML-18, second part, `readwait.WORK_PLACEMENT_ROUTES`, migration `20261222222426_work_placement`).
     So does that of `POST /v1/device/guest-links`, `.../end`, `POST /v1/guest/enroll` and `POST /v1/guest/health` (ML-06, first part, `readwait.GUEST_LINK_ROUTES`, migration `20261223113814_guest_link`).
     So does that of `POST /v1/device/image-builds/{id}/report` and `POST /v1/platform/image-builds` (ML-05, `readwait.IMAGE_ROUTES`, migration `20261223114500_vm_images`).
+    So does that of a refusal of the two routes of one sealed piece, and the row of accepted pieces of `audit_piece_window` below when a sweep finds the lock held: `PUT /v1/device/contexts/{object}/chunks/{index}` and `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` (`readwait.PIECE_ROUTES`, migration `20261225094600_audit_wait_pieces`).
     A waiting repeat row's detail names `first_seq`, or `first_wait`, the `id` of its first row when that row waits here too; a pass appends the repeat row after that row, with its `seq` as `first_seq`.
     The read log's sweeper of every hub process appends the waiting rows in `id` order under the audit lock, taken only with `pg_try_advisory_xact_lock` (no wait, no timeout, no retry loop), reads them after the lock is held (no row is appended twice) and sets `chained_seq` once.
     The chained row is the same row (`at` the time of the read; a repeat row with `first_seq` for `first_wait`), only its `seq` is later.
@@ -2641,6 +2642,17 @@ may only read and insert; 08-monitoring.md section 4.1).
     `GET /v1/orgs/{org}/audit/verify` names how many rows wait and since when (`reads_waiting`).
     Class `kept` (§2.10), hub-wide and exported, so a restored hub appends the rows that still wait.
     `agent-hub rebuild-projections` neither locks nor digests it (`agent_hub.backup.rebuild.NOT_PROJECTED`): no rebuilder touches it, and a lock would make reads wait for the rebuild.
+- Table: `audit_piece_window`
+  - Columns: `id` bigint PK, `route`, `object_id`, `actor_id`, `actor_kind`, `org_id`, `wg_id`, `task_id` NULL, `session_id` NULL, `device_id` NULL, `agent_id` NULL, `opened_at`, `last_at`, `positions` (an int4multirange in its text form), `requests` integer, `repeated` jsonb, `ended_at` NULL, `written_at` NULL
+  - Notes: which pieces of an object the hub accepted, until one audit row names them all (ADR-063 §1, amendment of 2026-12-25, `agent_hub.audit.pieces`, migration `20261225101500_audit_piece_window`).
+    The transaction that stores a piece of a checkpoint or an attachment adds its position to the one open window of its object, route, actor and agent, without the audit lock.
+    The first piece of an object ends the windows an earlier, removed object of the same ID left open.
+    The commit of the object writes the row `request.write` in its transaction, else the read log's sweep once the window is 300 s old; `written_at` is set in the transaction that writes the row, so it is written once.
+    `opened_at` and `last_at` are the earliest and the latest time of its requests, in whatever order they were stored; the row names them as `at` and `until`.
+    A trigger lets no position leave a window, neither time move inwards, no piece join an ended one and nothing change in a written one; no row is ever deleted.
+    `reads_waiting` does not count open windows: they are not over.
+    Class `additive` (§2.10), hub-wide and exported, so a restored hub writes the rows that are still due.
+    `agent-hub rebuild-projections` neither locks nor digests it (`agent_hub.backup.rebuild.NOT_PROJECTED`).
 - Table: `audit_verify`
   - Columns: `id` smallint PK (= 1), `seq` bigint, `hash` NULL, `broken_seq` NULL, `checked_at`, `sweep_started_at` NULL, `sweep_seq` bigint, `sweep_hash` NULL, `sweep_broken_seq` NULL, `swept_started_at` NULL, `swept_seq` NULL
   - Notes: the stored verification of the chain that `GET /v1/orgs/{org}/audit/verify` answers (ADR-1191 §4, `agent_hub.audit.verification`, migration `20261215151724_audit_verify`).
@@ -2659,7 +2671,7 @@ with the actor `hub` and `release` and `commit` in the detail: the platform did 
 `whiteboard.notify`, `ping.delivered`,
 `hook.denied` (metadata only: session, tool name), `request.refused`, `request.write`, `audit.repeat` (ADR-072), `event.append_batch` (the session's own events of one session and scope, summarised by the audit job;
 `event_audit_cover` (`scope_id` PK, `covered_seq`) keeps its progress, migration 0012), `session.prompt_refused`, `model.provider_outside_allowlist`, `runner.inbound_rejected`, `runner.log_rollback`, `runner.log_fork`, `runner.alert`, `runner.task_wiped {rows,entries,bytes,guest,guest_left,attempts,reason}` (ADR-776: a device wiped a closed task, result `ok`, or an attempt failed, result `failed`;
-counts and a closed code only), context checkpoints (ADR-072: `session.context_saved {chunks,size,pruned}` and `session.context_refused {reason,scope,limit,used,requested,declared?}` (`declared`:
+counts and a closed code only), context checkpoints (ADR-072: `session.context_saved {chunks,size,pruned}` and `session.context_refused {reason,scope,limit,used,requested,piece,declared?}` (`piece`: the position of the refused chunk; `declared`:
 the object size the chunk declared, ADR-111 addendum "a refused checkpoint stores nothing") written by the hub for a commit and for a chunk refused for a quota, `session.context_restored {object_id,workspace,stale}` and `session.context_fallback {reason}` sent by the runner), `platform.<entry type>`, `read.<resource>` (every authenticated read endpoint and
 every session platform read reported by a runner).
 Since 2026-12-15 `event.append_batch` also counts the device's records `workvm.run`, `workvm.state`, `operation.params` and `operation.result` (ADR-063 section 4, addendum of 2026-12-15).
@@ -2889,6 +2901,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `referral_earning` (a day row only adds until it is booked; every source is in `charge_cover` or `referral_paid`, ADR-1104), `ui_health_daily`, `ui_health_slot`, `github_delivery_count` (`0100_github_webhooks`), `github_hook_delivered` (a delivery is only added and the newest time only raised, `20261222203238_github_hook_delivered`), `github_budget_count` (counts and holds add up,
     the longer hold and the limit and remaining of the word with the most used win) and `github_budget_window` (sessions are only added; both `20261212160512_github_budgets`), `github_budget_hour` and `github_quota_wait` (counts and waits add up; both `20261221151506_github_capacity`, ADR-1914), `github_call_hour` and `github_task_hour` (requests add up; both `20261221151507_github_breakdown`)
   - Tables (ADR-2032 S3a): `gh_count` (the projector's and the comparison's counts per UTC day; `20261222201947_github_mirror`)
+  - Tables (ADR-1191): `audit_piece_window` (positions are only added until its audit row is written, `20261225101500_audit_piece_window`)
   - Tables (ADR-1316 P8): `pr_link_outcome_compare_day` (changes of a kind only add up, `20261223040233_pr_outcome_compare`), `pr_link_outcome_report_day` (the device's items for links the hub booked only add up, `20261223171153_pr_outcome_booking`)
 - Class: `kept`
   - Meaning: the hub never deletes or overwrites the row
