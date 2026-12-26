@@ -347,7 +347,7 @@ function DecisionView({ decision }: { readonly decision: Decision }) {
       <InfoRow
         info={
           <Info topic={t('records.decision.title')} testId="records.decision.info">
-            {t('records.decision.note')}
+            {t('records.decision.info.text')}
           </Info>
         }
       >

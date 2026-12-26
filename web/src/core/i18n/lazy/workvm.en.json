@@ -27,7 +27,6 @@
   "state.size.xlarge": "Extra large",
   "state.resources": "{size}: {cpus} CPU, {memory} GiB RAM, {disk} GiB disk",
   "state.runtime": "Runtime {runtime}",
-  "runtime": "Work VM: {session} in this session, {task} in the task",
   "runtime.running": "running",
   "panel.title": "Work VM",
   "panel.phase.none": "none",

@@ -337,6 +337,7 @@ function SigningHead({ view }: { readonly view: ApprovalView }) {
         info={
           <Info topic={t('deploy.sign')} testId="deploy.count.info">
             {t('deploy.count.note')}
+            {t('deploy.count.both')}
           </Info>
         }
       >
@@ -720,9 +721,7 @@ function Ready({
         <SigningHead view={view} />
         {keys.length < REQUIRED && open && kept === null && (
           <div className="flex min-w-0 flex-col gap-2" data-testid="deploy.keys.setup">
-            <p className="m-0 text-sm text-gray-800">
-              {t(keys.length === 0 ? 'deploy.keys.none' : 'deploy.keys.more')}
-            </p>
+            {keys.length === 0 && <p className="m-0 text-sm text-gray-800">{t('deploy.keys.none')}</p>}
             <ApprovalKeys needed={REQUIRED} onCount={keyCount} />
           </div>
         )}

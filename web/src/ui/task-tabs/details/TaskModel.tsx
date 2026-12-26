@@ -54,12 +54,11 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
   // organization's model of its handling with its first agent; a task whose agent has started keeps the model of the
   // settings (ADR-1012 section 4, `on_first_start`); a task pinned to another program runs that program's default
   // model (ADR-1027)
-  const order =
-    fallback.order === null
-      ? null
-      : pinned !== null && !LEGACY_FAMILIES.includes(pinned.provider_family)
-        ? t('model.task.default.program')
-        : t(row.main_session_id === null ? 'model.task.default.order.role' : 'model.task.default.started');
+  const order = !fallback.handling
+    ? null
+    : pinned !== null && !LEGACY_FAMILIES.includes(pinned.provider_family)
+      ? t('model.task.default.program')
+      : t(row.main_session_id === null ? 'model.task.default.order.role' : 'model.task.default.started');
   const chosen = typeof row.model_id === 'string' ? row.model_id : null;
   // the list describes the caller's own accesses and the task runs on its owner's: only the owner changes the model
   // and sees why a model is not offered now (module comment)

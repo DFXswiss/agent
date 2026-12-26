@@ -30,6 +30,14 @@ import '../../../../core/i18n/lazy/model';
 
 const DEFAULT = '';
 
+/** What each access preference means, behind the (i) of the choice. */
+const ACCESS_HINT: Readonly<Record<AccessPreference, string>> = {
+  auto: 'model.access.auto.hint',
+  subscription: 'model.access.subscription.hint',
+  api_key: 'model.access.api_key.hint',
+  platform: 'model.access.platform.hint',
+};
+
 type Status = 'idle' | 'saving' | 'saved' | { readonly code: string };
 
 /** The models the preference offers, as the options of both model rows (main agent and subagents, ADR-1032). */
@@ -81,7 +89,7 @@ export function ModelSection() {
         <legend className="mb-1 flex items-center gap-x-1">
           <span id="model-access-label">{t('model.access.label')}</span>
           <Info topic={t('model.access.label')} testId="model.access.info">
-            {ACCESS_KINDS.map((access) => `${t(`model.access.${access}`)}: ${t(`model.access.${access}.hint`)}`)}
+            {ACCESS_KINDS.map((access) => `${t(`model.access.${access}`)}: ${t(ACCESS_HINT[access])}`)}
             {t('model.platform-note')}
           </Info>
         </legend>

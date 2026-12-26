@@ -27,7 +27,6 @@
   "state.size.xlarge": "Sehr groß",
   "state.resources": "{size}: {cpus} CPU, {memory} GiB RAM, {disk} GiB Speicher",
   "state.runtime": "Laufzeit {runtime}",
-  "runtime": "Arbeits-VM: {session} in dieser Session, {task} in der Aufgabe",
   "runtime.running": "läuft",
   "panel.title": "Arbeits-VM",
   "panel.phase.none": "keine",

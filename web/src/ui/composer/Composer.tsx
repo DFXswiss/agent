@@ -222,14 +222,13 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
     );
   // an orchestrator task whose workgroup default is another program takes the first program without that default's
   // model: the role model, else the settings
-  const defaultOrder =
-    fallback.order === null
-      ? null
-      : agent === null
-        ? otherDefault
-          ? roleOrder(null)
-          : fallback.order
-        : roleOrder(agent.provider_family);
+  const defaultOrder = !fallback.handling
+    ? null
+    : agent === null
+      ? otherDefault
+        ? roleOrder(null)
+        : t(multiAgent ? 'model.task.default.order' : 'model.task.default.order.role')
+      : roleOrder(agent.provider_family);
   // "To-do only": the task is captured, nothing starts (module comment)
   const todo = handling.on && handling.value === 'todo';
   // nothing chosen (the preselection not read): no `handling`, the hub applies the organization's (module comment)

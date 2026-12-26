@@ -1,7 +1,6 @@
 {
   "tab": "CI",
   "title": "CI checks",
-  "intro": "The checks of .agent/ci.json for each pull request head of this task, run on agent.dfx.swiss. The log of a check is shown once it has ended; there is no live log.",
   "loading": "Loading the CI checks…",
   "empty": "No CI check has run for a pull request of this task yet.",
   "run.missing": "This run of the CI checks is not known for this task (yet).",

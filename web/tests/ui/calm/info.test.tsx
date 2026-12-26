@@ -95,7 +95,7 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/release/ReleaseCard.tsx', 'release.info', 'release.intro'],
   ['src/ui/screens/deploy/DeployApprovalScreen.tsx', 'deploy.count.info', 'deploy.count.note'],
   ['src/ui/merges/MergeRequestSection.tsx', 'merge.info', 'merge.github_note'],
-  ['src/ui/records/PullRecords.tsx', 'records.decision.info', 'records.decision.note'],
+  ['src/ui/records/PullRecords.tsx', 'records.decision.info', 'records.decision.info.text'],
   ['src/ui/records/TodoList.tsx', 'todos.done.info', 'records.todo.done.note'],
   ['src/ui/task-tabs/ci/CiTab.tsx', 'ci.check.tail.info', 'ci.tail.note'],
   ['src/ui/cistart/CiStartSection.tsx', 'ci.start.info', 'ci.start.intro'],
