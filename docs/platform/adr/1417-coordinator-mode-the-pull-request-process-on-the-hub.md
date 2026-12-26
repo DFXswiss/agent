@@ -567,6 +567,11 @@ On that day DFXswiss/agent#2798, DFXswiss/app#2427 and DFXswiss/wallet-api#285 w
 - Any other subagent that did neither holds no pull request, and neither do its operations but a push that runs: only its first push makes a head, and from then on it holds that one.
   On that day a development subagent for the follow-up of a merged pull request kept DFXswiss/agent#2666 and #2757 on `review_running`, although no review of them ran.
 - Work the hub can tie to no pull request holds each one of the task as before, at most `FIX_WAIT`.
+  A push that runs is such work until it ended, because its parameters do not say which pull request it writes.
+- Only a review counts as a running review (`Work.busy_since`): a helper that writes the head holds the quick checks (`Work.helping`), but no review.
+- A review run that ended without a result is judged by the state changes on its own pull request (`Work.quiet_since`): those of its subagents, and those of the main session while it works on that pull request.
+- While the record decides, every review job names the profile `review`, also a Review 2 outside the central policy, so the hub knows each review.
+  Without the record such a Review 2 posts its own comment and has no profile: a subagent created right after its job, which wrote no head, counts as the review.
 - One case stays: a session that pushed one pull request and then tests uncommitted work of another one holds the first until it pushes the other, gets a job of it or `FIX_WAIT` passed.
 
 ## Addendum 2026-12-24: An early stop no job continues
