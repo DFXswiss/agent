@@ -1361,6 +1361,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   „Mehr laden“ hält die sichtbare Stelle.
   Dasselbe gilt für die Seite „Orchestrator“,
   die den Task des Orchestrators auf diesem Tab öffnet ([spec/06-web.md](spec/06-web.md) §5.2a).
+- **Änderung 2026-12-26 (kein „Mehr laden“):** „Mehr laden“ entfällt.
+  Ältere Zeilen des Protokolls kommen beim Scrollen von selbst, und die sichtbare Stelle bleibt dabei stehen ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) §12).
 
 <a id="e-45"></a>
 
@@ -3032,6 +3034,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zugeklappt, die Diagramme stehen untereinander in voller Breite – Ausnahmen von C6 und C2 für diese Seite ([ADR-796](adr/796-calm-pages.md) §8, [E-30](#e-30)).
   **Geändert 2026-12-19** für die Übersicht der offenen Pull Requests (`/o/:org/open-pulls`, mit #1828 `/o/:org/pulls`): das Liniendiagramm „Offene Pull Requests im Verlauf“ steht offen ganz oben, über der Zusammenfassung – Ausnahmen von C6 und C14 für diese Seite ([ADR-796](adr/796-calm-pages.md) §10, [ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) §8).
   Wortlaut des Auftrags: „line chart at the very top of the unified Pull Requests page /o/:org/pulls“.
+  **Geändert 2026-12-26** für jede Liste der Web-App: Eine Liste auf einer Seite, die noch etwas anderes zeigt, hat höchstens 10 Einträge, und ein Link mit der Gesamtzahl führt auf ihre Listenseite.
+  Nur eine Seite, deren einziger Zweck eine Liste ist, und ein Gespräch haben diese Grenze nicht; ein Bedienelement für weitere Einträge gibt es nirgends ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) §12 mit dem Wortlaut, [ADR-796](adr/796-calm-pages.md) §12).
+  `/o/:org/pulls` darf höher sein, als C2 erlaubt – Ausnahme von C2 für diese Seite –, hat aber keine Ausnahme von C3.
 
 <a id="e-71"></a>
 
@@ -5187,8 +5192,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Bei den anderen (Stand 2026-12-08, gemessen mit einer grossen echten Organisation bei 1470 × 923 px): Seiten sind beim Aufruf viele Bildschirmhöhen lang (Pull Requests 15, Einträge ohne Gerät im Monitoring 13, Audit 11, Konto und Sicherheit 9, Session 8,5, Benachrichtigungen 4,2, Workgroup-Einstellungen 3,5); Zeiten stehen mit Millisekunden;
     Zustände, Operationstypen und Audit-Aktionen stehen als roher Code; IDs stehen statt Namen; ein Befehl ist an mehreren Stellen der einzige Weg; Anrede, Begriffe und Schreibweise wechseln.
     Jede Route, die die Prüfung noch nicht besteht, steht in der Ausnahmeliste `web/e2e/volume/calm-allow.ts` mit ihrem Arbeitspaket; eine Route, die sie besteht, steht nicht darin (sonst schlägt der Lauf fehl), und die Liste wird nur kürzer.
-    Die Telefongrösse und die drei Support-Seiten sind im Browser noch nicht angesehen
-  - Schließt: Arbeitspakete WP-2 … WP-8 in [calm-pages-work-packages.md](calm-pages-work-packages.md); für Anrede und Begriffe (WP-7, WP-8) vorher die Entscheide D-796-1 und D-796-2 des Auftraggebers ([ADR-796](adr/796-calm-pages.md))
+    Die Telefongrösse und die drei Support-Seiten sind im Browser noch nicht angesehen.
+    Die Änderung vom 2026-12-26 (höchstens 10 Einträge je Liste neben anderem Inhalt, Listenseiten laden beim Scrollen, kein Bedienelement für weitere Einträge) ist festgelegt, aber noch nicht gebaut
+  - Schließt: für die Änderung vom 2026-12-26 die Pull Requests der einzelnen Bereiche; Arbeitspakete WP-2 … WP-8 in [calm-pages-work-packages.md](calm-pages-work-packages.md); für Anrede und Begriffe (WP-7, WP-8) vorher die Entscheide D-796-1 und D-796-2 des Auftraggebers ([ADR-796](adr/796-calm-pages.md))
 - Regel / Stelle: [E-71](#e-71) Eine Auslastung je Gerät
   - Gebauter Stand heute: Die Regel ist umgesetzt.
     Als einzige alte Form nimmt der Hub in einem Heartbeat noch die beiden entfernten Zähler `cpu_load_pct` und `cpu_load_max_pct` an und verwirft sie (nicht gespeichert, nicht gelesen, nicht ausgeliefert), damit ein Gerät mit dem Runner vor E-71 verbunden bleibt; ein solches Gerät meldet keine Messung und bekommt bis zu seiner Aktualisierung keine neue Session.
