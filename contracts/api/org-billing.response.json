@@ -412,20 +412,104 @@
     },
     {
       "type": "object",
-      "description": "one page of the list part names",
+      "description": "one page of credits",
       "properties": {
         "currency": {},
-        "part": {},
+        "part": {
+          "type": "string",
+          "const": "credits"
+        },
         "credits": {},
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "credits",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of days",
+      "properties": {
+        "currency": {},
+        "part": {
+          "type": "string",
+          "const": "days"
+        },
         "days": {},
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "days",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of workgroups",
+      "properties": {
+        "currency": {},
+        "part": {
+          "type": "string",
+          "const": "workgroups"
+        },
         "workgroups": {},
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "workgroups",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of people",
+      "properties": {
+        "currency": {},
+        "part": {
+          "type": "string",
+          "const": "people"
+        },
         "people": {},
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "people",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of token_prices",
+      "properties": {
+        "currency": {},
+        "part": {
+          "type": "string",
+          "const": "token_prices"
+        },
         "token_prices": {},
         "next_before": {},
         "total": {}
       },
       "required": [
         "part",
+        "token_prices",
         "next_before",
         "total"
       ],

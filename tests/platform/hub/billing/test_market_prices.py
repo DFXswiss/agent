@@ -18,6 +18,7 @@ from agent_hub.events import paging
 from tests.platform.hub import statement_budget
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.quiet import quiet
 
 BOUND_MS = 100.0
@@ -122,7 +123,7 @@ def many(bill: Bill, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -
 @pytest.mark.timing
 def test_every_page_of_many_prices_stays_within_100_ms(many: Bill) -> None:
     """The first page, the page after it and the last rows, each single request held to the bound, and with it each of
-    its statements."""
+    its statements. The client's contract checks run after the time."""
     first = _get(many, limit="10")
     assert (len(first["prices"]), first["total"]) == (10, prices.TOTAL_MAX + 1)
     last = paging.encode_cursor(datetime(2026, 1, 1, 1, tzinfo=UTC), "vcpu")
@@ -136,9 +137,10 @@ def test_every_page_of_many_prices_stays_within_100_ms(many: Bill) -> None:
     for params, rows in pages:
         spent = []
         for _ in range(10):
-            started = time.perf_counter()
-            page = _get(many, **params)
-            spent.append((time.perf_counter() - started) * 1000)
+            with contracts_after():
+                started = time.perf_counter()
+                page = _get(many, **params)
+                spent.append((time.perf_counter() - started) * 1000)
         assert len(page["prices"]) == rows
         worst[str(params)] = max(spent)
     print(worst)
