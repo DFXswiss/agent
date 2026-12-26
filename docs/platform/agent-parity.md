@@ -545,7 +545,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: (gap: the agent tool's `deploy pending` is ADR-849 step 7, built in its own pull request)
   - State: n/a
 - Action: deploy-approve
-  - Screen: screens/deploy (a signature with one approval passkey that has not signed, over exactly the shown text, sealed to the device and the reader and stored in the target's mailbox, ADR-849 section 7)
+  - Screen: screens/deploy (a signature with one approval key, a sign-in passkey or a dedicated one, that has not signed, over exactly the shown text, sealed to the device and the reader and stored in the target's mailbox, ADR-849 section 7)
   - Command: (gap: the agent tool's `deploy sign --key` with an SSH key is ADR-849 step 7, built in its own pull request; a passkey signature is the person's gesture, ADR-1528 section 3)
   - State: n/a
 - Action: deploy-targets-list

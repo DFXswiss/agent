@@ -35,7 +35,8 @@ Until the publication timer runs on the device, the package is published by hand
 
 1. Membership with read access in the workgroup that holds the deploy target: the hub stores a signature only from a member who reads the workgroup, and the page opens the target with the workgroup key.
 2. An approval key: since 2026-12-26 every passkey the person signs in with is one, so nothing has to be set up.
-   A dedicated approval passkey stays possible and is never needed: it is created inline (a fresh sign-in passkey assertion, then the new key's own gesture), for a person with a release grant of DFXswiss/agent into `main` in the dialog of the production release card on the workgroup's pull request page.
+   A dedicated approval passkey stays possible and is never needed: it is created inline (a fresh sign-in passkey assertion, then the new key's own gesture) on the approval page of a deploy request.
+   A person with a release grant of DFXswiss/agent into `main` can also create it in the production release card on the workgroup's pull request page and in the release section of the release pull request.
    `agent-platform release keys` shows each key's kind, fingerprint and allowed-signers line.
 3. The key on the device's allowlist: an operator compares the fingerprint with the person outside the platform and adds the key's line (`<principal> namespaces="dfx-deploy-prd" sk-ecdsa-sha2-nistp256@openssh.com ...`, application `agent.dfx.swiss`) to the gate's `allowed_signers` on the device.
    The list lives only on the device, never in a repository, so no pull request makes anyone an approver; neither signing in with a passkey nor registering a key ever allowlists it.
