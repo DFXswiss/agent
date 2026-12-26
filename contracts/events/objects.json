@@ -3890,6 +3890,27 @@
           "properties": {
             "tool": {
               "type": "string",
+              "const": "read_skill"
+            },
+            "arguments": {
+              "$ref": "../mcp/objects.json#/$defs/input_read_skill"
+            },
+            "result_count": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "tool",
+            "arguments",
+            "result_count"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "tool": {
+              "type": "string",
               "const": "get_operation"
             },
             "arguments": {
