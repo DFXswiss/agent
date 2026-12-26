@@ -5,7 +5,7 @@
 --
 -- - `run_relay_ask`: the model access a `test.run` asked for with its first ticket - at most four models and a limit of
 --   tokens. The hub cannot read the operation's sealed parameters, so both travel in clear with the ticket; the row
---   binds them to the operation (`agent_hub.runplace.relay.ask`).
+--   binds them to the operation (`agent_hub.runplace.relay.bind`).
 -- - `run_relay_key`: the public key the VM of an attempt made for its grant, as the attempt's target reported it while
 --   the attempt was live; one per attempt.
 -- - `run_relay_grant`: the grant a central executor issued for the attempt (`POST /v1/device/run-relay-grants`),

@@ -1,8 +1,9 @@
 """ADR-2970: the model access of a run in the job helper (`workvm-job`, helper version 10).
 
 `relaykey` makes a key of the VM and prints its public half; `start` opens the grant the central executor sealed to that
-key (`agent_runner.relay.runs.issue`, the real one), removes the key and gives the job the relay's address and the token,
-which is on no disk and masked in the output. The helper is imported from its path; the job is a real `bash` process."""
+key (`agent_runner.relay.runs.issue`, the real one), removes the key and gives the job the relay's address and the
+token, which is on no disk and masked in the output. The helper is imported from its path; the job is a
+real `bash` process."""
 
 from __future__ import annotations
 

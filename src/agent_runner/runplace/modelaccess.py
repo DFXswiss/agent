@@ -6,7 +6,8 @@ the hub is asked for the start (`agent_runner.runplace.target`), the target
 1. checks that the VM's helper knows the model access (`jobs.RELAY_HELPER`) and has the VM make a key (`relaykey`);
 2. reports `alive` with that key (`run_key`) every `POLL_SECONDS`, which also keeps the attempt's lease, until the
    answer carries the grant an executor sealed to it, at most `WAIT_SECONDS`;
-3. hands the ciphertext to the helper with the job (`Access.spec`). This device cannot open it: only the VM holds the key.
+3. hands the ciphertext to the helper with the job (`Access.spec`). This device cannot open it: only the VM holds the
+   key.
 
 Without a grant the run ends `error` before its command starts, with the sentence that says what is missing (`obtain`
 returns it): another device would meet the same relay, so the hub places the run nowhere else.

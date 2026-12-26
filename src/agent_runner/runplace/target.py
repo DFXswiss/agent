@@ -271,11 +271,12 @@ class Target:
         self, vm: Any, placement: str, order: Mapping[str, Any], exported: Path, life: lifetime.Lifetime | None
     ) -> tuple[bool, tuple[Mapping[str, object], modelaccess.Access | str | None] | None]:
         """`accepted`, the workspace, the model access and `started` (module docstring, steps 1 to 3): `(False, (the
-        opened order, its model access))` once the hub gave `go`, `(False, None)` when it did not. With the hub's lifetime (ADR-1849) the whole phase is setup
-        and ends by `work_until`, as the session's own device ends its setup (`TestRuns._run`): a transfer that hangs or
-        a hub that does not answer never keeps the VM beyond it - `(True, None)`, and the caller deletes the VM before
-        it gives the attempt up `lifetime` (a report the hub records as a refusal, or answers as gone when the start
-        already counted, which its lease then ends): no report to a hub that is away holds the VM."""
+        opened order, its model access))` once the hub gave `go`, `(False, None)` when it did not. With the
+        hub's lifetime (ADR-1849) the whole phase is setup and ends by `work_until`, as the session's own device ends
+        its setup (`TestRuns._run`): a transfer that hangs or a hub that does not answer never keeps the VM beyond it -
+        `(True, None)`, and the caller deletes the VM before it gives the attempt up `lifetime` (a report the hub
+        records as a refusal, or answers as gone when the start already counted, which its lease then ends): no report
+        to a hub that is away holds the VM."""
 
         async def steps() -> tuple[Mapping[str, object], modelaccess.Access | str | None] | None:
             accepted = await self._report(placement, "accepted")

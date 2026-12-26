@@ -171,9 +171,9 @@ def platform_work(model_access: str | None, cost_basis: str) -> bool:
 
 @dataclass(frozen=True)
 class Used:
-    """What one accepted `usage` or `run_usage` item adds (`write`): the counters of `body` to its session, to `model` (None: neither
-    the item nor the session names one), to the `hour` of its request and, when `org` names one (platform work), to
-    that org's day."""
+    """What one accepted `usage` or `run_usage` item adds (`write`): the counters of `body` to its session, to
+    `model` (None: neither the item nor the session names one), to the `hour` of its request and, when `org` names one
+    (platform work), to that org's day."""
 
     session: UUID
     model: str | None
@@ -210,10 +210,11 @@ def handle_run_usage(item: ItemContext, body: RunUsageBody) -> None:
 
 
 def write(push: PushContext, rows: list[Used]) -> None:
-    """Add what the `usage` and `run_usage` items of the push used to `usage_counter`, `usage_model_counter`, `hub.cost_hour` and
-    `usage_daily`, always in this order: the counters of one key summed, its latest reported values those of the last
-    item, the rows of a table in the order of their keys (ADR-1191). No statement's answer is read, so in the pipeline
-    at the end of a push they cost no wait of their own (`agent_hub.outbox.process`)."""
+    """Add what the `usage` and `run_usage` items of the push used to `usage_counter`, `usage_model_counter`,
+    `hub.cost_hour` and `usage_daily`, always in this order: the counters of one key summed, its latest
+    reported values those of the last item, the rows of a table in the order of their keys (ADR-1191). No statement's
+    answer is read, so in the pipeline at the end of a push they cost no wait of their own
+    (`agent_hub.outbox.process`)."""
     connection = push.connection
     counters: dict[UUID, list[int]] = {}
     latest: dict[UUID, UsageBody] = {}

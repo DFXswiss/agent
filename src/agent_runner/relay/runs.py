@@ -16,8 +16,8 @@ grants of the sessions (`grants`, `loop`) and never touches them:
 - **The limits** (`Meter`, checked by `server.Relay` before a request is forwarded): only the models the run asked for -
   in the request and in every tool that names one -, no routing field that lets a provider choose another, at most
   `PARALLEL` requests at once, and none once the limit is used up. The limit is judged before a request: the requests
-  under way when it is reached are finished, so a run can pass it by what these use. An answer whose usage cannot be read
-  uses up the rest of the limit.
+  under way when it is reached are finished, so a run can pass it by what these use. An answer whose usage cannot be
+  read uses up the rest of the limit.
 - **The usage** (`Runs.flush`): what the answers used becomes the outbox item `run_usage`, one per model and access, in
   the same transaction as the count of the grant. What was used in the last seconds before the daemon stops is lost.
 """

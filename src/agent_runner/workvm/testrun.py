@@ -64,8 +64,8 @@ whose job list cannot be read while a fresh look does not find the volume in pla
 list was asked for
 (`WorkVms.volume_gone`): the run stays `running` with its VM.
 
-**Model access** (`model`, ADR-2970): only a placed run gets it (else `params_invalid`, nothing ran). Its models and token
-limit go with the ticket to the hub, which refuses what the session's access does not cover, and are part of the
+**Model access** (`model`, ADR-2970): only a placed run gets it (else `params_invalid`, nothing ran). Its models and
+token limit go with the ticket to the hub, which refuses what the session's access does not cover, and are part of the
 duplicate key; the target obtains the sealed grant (`agent_runner.runplace.modelaccess`) and the VM's helper opens it.
 
 A runner that takes part in placed runs (`placed`, rule E-92, ADR-1774 gaps V2 and V3, ADR-1776) never obtains the

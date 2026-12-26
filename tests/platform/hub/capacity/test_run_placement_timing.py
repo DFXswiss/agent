@@ -850,9 +850,10 @@ def _model_access(
         )
         caller.post(CANCEL, json={"placement_id": placement, "reason": "operation_ended"})
     for first in range(0, OPEN, 100):
+        items = [grant(found) for found in waiting[first : first + 100]]
         measured(
             "100 run grants stored",
-            partial(executor.post, RUN_GRANTS, json={"items": [grant(found) for found in waiting[first : first + 100]]}),
+            partial(executor.post, RUN_GRANTS, json={"items": items}),
             lambda found: len(found["stored"]),
         )
     assert set(answers["run report alive, new key"]) == {"waiting"}, answers

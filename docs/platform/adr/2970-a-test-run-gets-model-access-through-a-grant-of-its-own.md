@@ -66,7 +66,7 @@ The central model relay ([ADR-538](538-a-runner-is-only-hardware.md) section 3a)
   Production runs no relay today ([ADR-1882](1882-subscriptions-of-a-private-organization-of-an-admin.md)).
   Switching it on is not limited to test runs: it changes the model access of every session of the platform with a boot key, whose start then fails without a grant ([central-executor.md section 13.8](../runbooks/central-executor.md)).
 - **The hub places the test runs.**
-  The switch `placed_test_runs` is off in `dev`, `stg` and `prd`; ADR-1776 section 9 names what has to be shown before it is switched on.
+  It does so where the switch `placed_test_runs` of `src/agent_hub/features.json` is on; ADR-1776 section 9 names what has to be shown before it is switched on.
   This decision adds no switch and changes none.
 - **Hub, runners and work image are of this release**: the hub first, then every platform device and the central executor, then the work image with helper version 10.
 

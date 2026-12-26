@@ -18,8 +18,8 @@
    the quota windows an answer carries become a reading of the access (`book.Reports`, written by the loop).
 
 A request under the grant of a **placed test run** (`runs`, ADR-2970) takes the same steps with the limits of the run
-before step 4 - a listed model, the token limit, `runs.PARALLEL` requests at once - and its answer is read to its end and
-metered in step 5, also when the client went away. Its observation names no order: only the quota windows count.
+before step 4 - a listed model, the token limit, `runs.PARALLEL` requests at once - and its answer is read to its end
+and metered in step 5, also when the client went away. Its observation names no order: only the quota windows count.
 
 Connections: at most `MAX_CONNECTIONS` at once, one thread each (`BoundedServer`); one more is answered `503` before
 its request is read and closed. Every read and write on a client's socket ends after `HANDLER_TIMEOUT` seconds, so a
