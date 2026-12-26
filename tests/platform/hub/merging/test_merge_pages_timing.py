@@ -5,8 +5,8 @@ PostgreSQL.
 Volume of the measured workgroup and organization: 100,000 ended requests - every tenth refused with the 20 blockers a
 request keeps at most - and 500 live ones, older than every ended one, so a plan that walks the list's order to find
 them passes all of them; 30,000 revoked grants and 199 open ones; 20,000 ended managers and 99 live ones, each likewise
-the oldest. Beside them 50,000 requests, 10,000 grants and 10,000 managers of others. Every total but that of the live
-rows is beyond `pages.TOTAL_MAX`, the most a count reads.
+the oldest. Beside them 50,000 requests, 10,000 grants and 10,000 managers of others. Every total but those of the
+live rows and of one pull request is beyond `pages.TOTAL_MAX`, the most a count reads.
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack (`Timer`, `Bench`), every one of its calls below 100 ms, and so is every statement of the three reads by the

@@ -22,6 +22,8 @@ A request without the new parameters gets exactly the answer of before.
 
 - A page is ordered newest first and `next_before` is the cursor of the next one, null at the end (ADR-086 section 2).
   A parameter without `limit` reads 50 rows.
+- The place of a row never changes, so no row comes twice, and a row made between two pages is on the first page only.
+  With `state` a row that ends between two pages leaves the live rows and joins the ended ones at its old place: it can be on no later page of either.
 - `total` counts the rows of the filter, at most 10,001, which says more than 10,000.
 - `state` `open` of the grants is the state of the row: a grant whose end passed is open until somebody revokes it, as the list showed it before.
 - `cut` is false on a page: what a page leaves out, the next one answers.

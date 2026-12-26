@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import pages
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
@@ -64,6 +65,8 @@ LISTS: dict[str, Case] = {
     "managers": (managers_path, "managers", "live", "ended"),
 }
 """Per list its path, the name of its rows in the answer and the two values of `state`."""
+FAR = b64u_encode(f'{{"at":{"9" * 400},"id":"{uuid7()}"}}'.encode())
+"""A cursor of the right form whose moment is a number of 400 digits, beyond every date."""
 
 
 def _read(checkpoints: Checkpoints, path: str, **params: str) -> dict[str, Any]:
@@ -196,12 +199,15 @@ def test_a_malformed_page_is_refused(checkpoints: Checkpoints, name: str) -> Non
     for params, pointers in (
         ({"state": "all"}, ["/state"]),
         ({"before": "bm90LWEtY3Vyc29y"}, ["/before"]),
+        ({"before": ""}, ["/before"]),
+        ({"before": FAR}, ["/before"]),
         ({"limit": ""}, None),
         ({"limit": "0"}, None),
         ({"limit": "201"}, None),
+        ({"limit": "1" * 4301}, None),
     ):
         status, body = error(reader.get(path, params=params, extensions=NOT_CONTRACT))
-        assert (status, body["error"]) == (400, "request_invalid"), (params, body)
+        assert (status, body["error"]) == (400, "request_invalid"), (str(params)[:60], body)
         if pointers is not None:
             assert body["detail"] == {"pointers": pointers}
 
