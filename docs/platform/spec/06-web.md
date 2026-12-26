@@ -4161,6 +4161,13 @@ all still shown, in these places:
   The figure VMs reads "VMs in total" with "with reserve, stopped and set aside" below it: the hub's `summary.vms`, the whole inventory.
   A figure an older hub does not send (active sessions) reads "–", never zero.
   A line above the tiles says that the page is read again every 15 s ("Live: updated every 15 s").
+  The hub keeps the answer ready and builds a new one with every read; every page of the overview reads it the same way (`ui/screens/platform-fleet/useFleet.ts`).
+  An answer the hub marks `outdated` (built more than 5 s before the request, after a pause in reading) is shown, but not as live: in place of the live line a quiet status names the hub's `built_at` as the page shows times ("Updating. Data as of 3 min. ago" / "Wird aktualisiert. Stand vor 3 Min.").
+  Such an answer is read again after 1 s, at most five times in a row, then with the 15 s poll; the line stays while the answer is outdated, and a current answer brings the live line back.
+  The page judges no age of its own, and an answer without a valid `built_at` (an older hub) reads as live.
+  While the hub has no answer stored yet it refuses with `503 unavailable` and `Retry-After`: that is no failure, the page keeps what it shows (before the first answer "Loading…") and reads again after the given time, at most ten such answers in a row, the tenth shows the failure with its code and the poll goes on.
+  An `unavailable` without `Retry-After`, `forbidden`, a network failure and every other failure show "The overview could not be loaded." with its code at once.
+  Nothing is read again while the page is hidden, one wait runs at a time, the poll skips its read while a read that left within the last 15 s is still out, and a late answer of an older read never replaces a newer one.
   The figure active sessions is the hub's `summary.active_sessions`, with `summary.active_vms` below it as "n active VMs" (agent VMs with a session and running work VMs, which run no session of their own).
   The hub's `work_state` (contracts/changes/FLEET-ASSIGNMENT.md) adds no tile: its figures are lines of the tiles (C14).
   Below active sessions: "work executing: n · queued: n · waiting for a VM - work: n, CI: n, sessions: n" (work VMs executing, central starts queued at the hub, and the hub's counts of the starts waiting on a device for a VM per kind; the page adds nothing up).

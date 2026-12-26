@@ -28,6 +28,12 @@ import {
   VM_PAGE,
 } from '../../src/ui/screens/platform-fleet/PlatformFleetScreen';
 import { routes } from '../../src/ui/screens/platform-fleet/routes';
+import {
+  BUILDING_READS,
+  buildingWait,
+  OUTDATED_READS,
+  OUTDATED_RETRY_MS,
+} from '../../src/ui/screens/platform-fleet/useFleet';
 import { Nav } from '../../src/ui/shell/Nav';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import type { PlatformConfig } from '../../src/core/config/check';
@@ -1600,6 +1606,347 @@ describe('platform overview: retiring a device (ADR-1006)', () => {
     expect(screen.getByTestId('platform-fleet.retired')).toBeVisible();
     fireEvent.click(screen.getByTestId('platform-fleet.retired.close'));
     expect(screen.queryByTestId('platform-fleet.retired')).toBeNull();
+  });
+});
+
+describe('platform overview: an answer being built or outdated', () => {
+  const BUILT = '2026-12-26T20:00:00.000Z';
+  /** One device (`devices` of them) as the hub answers; `extra` adds `built_at` and `outdated`. */
+  const answer = (extra: Record<string, unknown> = {}, count = 1) => ({
+    devices: Array.from({ length: count }, (_, i) =>
+      deviceJson({ device_id: `01930014-0000-7000-8000-0000000000${String(20 + i)}`, org_ids: [] }),
+    ),
+    vms: [],
+    orgs: [],
+    summary: { ...EMPTY_SUMMARY, devices: count, online: count },
+    ...extra,
+  });
+  const OUTDATED = { built_at: BUILT, outdated: true };
+  const FRESH = { built_at: BUILT, outdated: false };
+  /** `503 unavailable` with `Retry-After` (the hub has no answer stored yet). */
+  const building = (seconds = 1) => new HubError('unavailable', 503, null, seconds);
+  /** Runs the fake clock `ms` on and lets the answers arrive. */
+  const run = async (ms = 0) => {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  };
+  const reads = (w: OrgWorld) => w.client.of(GET).length;
+  /** A read that answers when the test says so. */
+  const held = () => {
+    let settle: { resolve: (value: unknown) => void; reject: (error: unknown) => void } = {
+      resolve: () => undefined,
+      reject: () => undefined,
+    };
+    const promise = new Promise((resolve, reject) => {
+      settle = { resolve, reject };
+    });
+    return { promise, ...settle };
+  };
+  async function admin(): Promise<OrgWorld> {
+    const w = await orgWorld();
+    role(w, 'operator');
+    vi.useFakeTimers();
+    return w;
+  }
+
+  it('names the wait of a 503 with Retry-After only, within 1 s and the poll', () => {
+    expect(buildingWait(building(2))).toBe(2000);
+    expect(buildingWait(building(0))).toBe(1000);
+    expect(buildingWait(building(600))).toBe(POLL_MS);
+    expect(buildingWait(new HubError('unavailable', 503))).toBeNull();
+    expect(buildingWait(new HubError('rate_limited', 429, null, 2))).toBeNull();
+    expect(buildingWait(new Error('offline'))).toBeNull();
+  });
+
+  it('keeps the quiet loading line while the hub builds its first answer and reads again after its Retry-After', async () => {
+    const w = await admin();
+    let ready = false;
+    w.client.on(GET, () => {
+      if (!ready) throw building(2);
+      return answer(FRESH);
+    });
+    mount(w, at, '/platform/fleet');
+    await run();
+    expect(reads(w)).toBe(1);
+    expect(screen.getByTestId('platform-fleet.loading-list')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.error')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await run(1999);
+    expect(reads(w)).toBe(1);
+    ready = true;
+    await run(1);
+    expect(reads(w)).toBe(2);
+    expect(devices()).toHaveLength(1);
+    expect(screen.queryByTestId('platform-fleet.loading-list')).toBeNull();
+    expect(screen.getByTestId('platform-fleet.live')).toHaveTextContent('every 15 s');
+    expect(screen.queryByTestId('platform-fleet.outdated')).toBeNull();
+    // a later answer that is being built keeps the page and reads again after its Retry-After
+    ready = false;
+    await run(POLL_MS - 2000);
+    expect(reads(w)).toBe(3);
+    expect(devices()).toHaveLength(1);
+    expect(screen.queryByRole('alert')).toBeNull();
+    ready = true;
+    await run(2000);
+    expect(reads(w)).toBe(4);
+    expect(screen.getByTestId('platform-fleet.live')).toBeVisible();
+  });
+
+  it(`shows the failure with its code after ${BUILDING_READS} such answers in a row, and the poll goes on`, async () => {
+    const w = await admin();
+    w.client.on(GET, () => {
+      throw building(1);
+    });
+    mount(w, at, '/platform/fleet');
+    await run();
+    await run((BUILDING_READS - 2) * 1000);
+    expect(reads(w)).toBe(BUILDING_READS - 1);
+    expect(screen.queryByTestId('platform-fleet.error')).toBeNull();
+    expect(screen.getByTestId('platform-fleet.loading-list')).toBeVisible();
+    await run(1000);
+    expect(reads(w)).toBe(BUILDING_READS);
+    expect(screen.getByTestId('platform-fleet.error')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('platform-fleet.loading-list')).toBeNull();
+    // no further read after a second: the poll reads again
+    await run(POLL_MS - BUILDING_READS * 1000);
+    expect(reads(w)).toBe(BUILDING_READS);
+    await run(1000);
+    expect(reads(w)).toBe(BUILDING_READS + 1);
+    await run(1000);
+    expect(reads(w)).toBe(BUILDING_READS + 1);
+    expect(screen.getByTestId('platform-fleet.error')).toHaveAttribute('data-code', 'unavailable');
+  });
+
+  it('shows forbidden, a network failure and a 503 without Retry-After at once, with their code', async () => {
+    for (const [failure, code] of [
+      [new HubError('forbidden', 403), 'forbidden'],
+      [new HubError('unavailable', 0), 'unavailable'],
+      [new HubError('unavailable', 503), 'unavailable'],
+    ] as const) {
+      cleanup();
+      vi.useRealTimers();
+      const w = await admin();
+      w.client.on(GET, () => {
+        throw failure;
+      });
+      mount(w, at, '/platform/fleet');
+      await run();
+      expect(screen.getByTestId('platform-fleet.error')).toHaveAttribute('data-code', code);
+      expect(screen.queryByTestId('platform-fleet.loading-list')).toBeNull();
+      await run(POLL_MS - 1);
+      expect(reads(w)).toBe(1);
+    }
+  });
+
+  it('shows an outdated answer with its time and not as live, and reads it again after 1 s', async () => {
+    const w = await admin();
+    let current = false;
+    w.client.on(GET, () => answer(current ? FRESH : OUTDATED));
+    mount(w, at, '/platform/fleet');
+    await run();
+    expect(devices()).toHaveLength(1);
+    const line = screen.getByTestId('platform-fleet.outdated');
+    expect(line).toHaveAttribute('role', 'status');
+    expect(line).toHaveTextContent(/^Updating\. Data as of /);
+    expect(within(line).getByTestId('platform-fleet.outdated.time').querySelector('time')).toHaveAttribute(
+      'datetime',
+      expect.stringContaining('2026-12-26T20:00:00'),
+    );
+    expect(screen.queryByTestId('platform-fleet.live')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await run(OUTDATED_RETRY_MS - 1);
+    expect(reads(w)).toBe(1);
+    current = true;
+    await run(1);
+    expect(reads(w)).toBe(2);
+    expect(screen.getByTestId('platform-fleet.live')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.outdated')).toBeNull();
+    // a fresh answer is read again only by the poll
+    await run(OUTDATED_RETRY_MS);
+    expect(reads(w)).toBe(2);
+  });
+
+  it(`reads an outdated answer again at most ${OUTDATED_READS} times in a row, then with the poll`, async () => {
+    const w = await admin();
+    w.client.on(GET, () => answer(OUTDATED));
+    mount(w, at, '/platform/fleet/all');
+    await run();
+    await run(OUTDATED_READS * OUTDATED_RETRY_MS);
+    expect(reads(w)).toBe(1 + OUTDATED_READS);
+    await run(OUTDATED_RETRY_MS);
+    expect(reads(w)).toBe(1 + OUTDATED_READS);
+    // the line stays while the answer is outdated; the poll reads on, without a further quick read
+    expect(screen.getByTestId('platform-fleet.outdated')).toBeVisible();
+    await run(POLL_MS - (OUTDATED_READS + 1) * OUTDATED_RETRY_MS);
+    expect(reads(w)).toBe(2 + OUTDATED_READS);
+    await run(OUTDATED_RETRY_MS);
+    expect(reads(w)).toBe(2 + OUTDATED_READS);
+    expect(screen.getByTestId('platform-fleet.outdated')).toBeVisible();
+    // back on the page after a pause: read at once, and again soon while it is outdated
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await run();
+    expect(reads(w)).toBe(3 + OUTDATED_READS);
+    await run(OUTDATED_RETRY_MS);
+    expect(reads(w)).toBe(4 + OUTDATED_READS);
+  });
+
+  it('reads nothing again while the page is hidden, and at once when it is shown', async () => {
+    const w = await admin();
+    let ready = false;
+    w.client.on(GET, () => {
+      if (!ready) throw building(1);
+      return answer(FRESH);
+    });
+    mount(w, at, '/platform/fleet');
+    await run();
+    const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await run(POLL_MS);
+    expect(reads(w)).toBe(1);
+    expect(screen.queryByRole('alert')).toBeNull();
+    hidden.mockRestore();
+    ready = true;
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await run();
+    expect(reads(w)).toBe(2);
+    expect(devices()).toHaveLength(1);
+  });
+
+  it('keeps one timer: a read when the page is shown replaces the waiting one', async () => {
+    const w = await admin();
+    let ready = false;
+    w.client.on(GET, () => {
+      if (!ready) throw building(5);
+      return answer(FRESH);
+    });
+    mount(w, at, '/platform/fleet');
+    await run();
+    ready = true;
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await run();
+    expect(reads(w)).toBe(2);
+    // the read after the Retry-After of the first answer does not come any more
+    await run(5000);
+    expect(reads(w)).toBe(2);
+  });
+
+  it('changes nothing once the page is gone', async () => {
+    const w = await admin();
+    w.client.on(GET, () => {
+      throw building(1);
+    });
+    mount(w, at, '/platform/fleet');
+    await run();
+    // a read waits for its Retry-After: leaving the page drops it
+    cleanup();
+    await run(POLL_MS);
+    expect(reads(w)).toBe(1);
+    // answers that arrive after the page is gone change nothing
+    for (const late of ['answer', 'failure'] as const) {
+      const pending = held();
+      w.client.on(GET, () => pending.promise);
+      mount(w, at, '/platform/fleet');
+      await run();
+      cleanup();
+      if (late === 'answer') pending.resolve(answer(OUTDATED));
+      else pending.reject(building(1));
+      await run(POLL_MS);
+      expect(screen.queryByTestId('platform-fleet.screen')).toBeNull();
+    }
+    expect(reads(w)).toBe(3);
+  });
+
+  it('never lets an older read’s late answer replace a newer one', async () => {
+    const w = await admin();
+    const first = held();
+    let next: () => unknown = () => first.promise;
+    w.client.on(GET, () => next());
+    mount(w, at, '/platform/fleet');
+    await run();
+    // shown again: a second read leaves and answers first, with two devices
+    next = () => answer(FRESH, 2);
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await run();
+    expect(devices()).toHaveLength(2);
+    // the first read answers late, outdated and with one device: dropped, and no quick read follows
+    first.resolve(answer(OUTDATED));
+    await run();
+    expect(devices()).toHaveLength(2);
+    expect(screen.getByTestId('platform-fleet.live')).toBeVisible();
+    await run(OUTDATED_RETRY_MS);
+    expect(reads(w)).toBe(2);
+    // a late failure is dropped as well
+    const third = held();
+    next = () => third.promise;
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    next = () => answer(FRESH, 2);
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await run();
+    third.reject(new HubError('forbidden', 403));
+    await run();
+    expect(screen.queryByTestId('platform-fleet.error')).toBeNull();
+    expect(reads(w)).toBe(4);
+  });
+
+  it('takes an older answer while a newer read is out, but leaves the next read to the newer one', async () => {
+    const w = await admin();
+    const first = held();
+    const second = held();
+    const answers = [first.promise, second.promise];
+    w.client.on(GET, () => answers.shift() ?? answer(FRESH));
+    mount(w, at, '/platform/fleet');
+    await run();
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await run();
+    expect(reads(w)).toBe(2);
+    // the older read answers outdated while the newer one is out: shown, without a quick read of its own
+    first.resolve(answer(OUTDATED));
+    await run(OUTDATED_RETRY_MS);
+    expect(screen.getByTestId('platform-fleet.outdated')).toBeVisible();
+    expect(reads(w)).toBe(2);
+    // the newer read answers "being built": the page stays, the newer read decides the next one
+    second.reject(building(1));
+    await run();
+    expect(screen.getByTestId('platform-fleet.outdated')).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await run(1000);
+    expect(reads(w)).toBe(3);
+    expect(screen.getByTestId('platform-fleet.live')).toBeVisible();
+  });
+
+  it('skips the poll while a younger read is out, not behind a read that hangs', async () => {
+    const w = await admin();
+    const hanging = held();
+    const answers: (() => unknown)[] = [
+      () => {
+        throw building(14);
+      },
+      () => hanging.promise,
+    ];
+    w.client.on(GET, () => (answers.shift() ?? (() => answer(FRESH)))());
+    mount(w, at, '/platform/fleet');
+    await run();
+    // the read after 14 s is out when the poll comes at 15 s: the poll skips
+    await run(POLL_MS);
+    expect(reads(w)).toBe(2);
+    // that read hangs: the next poll, 16 s after it left, reads anyway
+    await run(POLL_MS);
+    expect(reads(w)).toBe(3);
+    expect(devices()).toHaveLength(1);
   });
 });
 
