@@ -134,7 +134,8 @@ def _place(connection: store.Connection, job: store.Job, now: datetime, online_s
         FEATURE,
         now=now,
         online_seconds=online_seconds,
-        placed={ident: (len(there.fresh), sum(there.fresh)) for ident, there in hosted.items()},
+        # `fresh` are the VMs the capacity does not show yet (`_hosted`): placed `now` for the ranking, so each counts
+        placed={ident: [(cores, now) for cores in there.fresh] for ident, there in hosted.items()},
         refused=_held_out(job, now) | left_out,
         admits=_admits(job, setting.free_percent, hosted, classes),
     )
