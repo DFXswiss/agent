@@ -6,8 +6,8 @@ asks for the blob IDs of both files on the branches `BRANCHES` in its reconcilia
 its ID is another one than the hub holds.
 
 - `specs`: the files of a repository, by its listed branches; `PATHS` where they lie elsewhere than `DEFAULT`.
-- `see`: keeps the IDs GitHub names now (`hub.core_list.seen_sha`, None for a file the branch does not have) and answers
-  the files still to read.
+- `see`: keeps the IDs GitHub names now (`hub.core_list.seen_sha`, None for a file the branch does not have), marks
+  a file GitHub failed on (`failed_at`) and answers the files still to read.
 - `reserve`: whether the content may be asked for now, kept before the request (`asked_at`).
 - `parse`: the rows of a file. A row that has another form, or stands twice, is kept as `unreadable`, never left out; a
   file with another header, or a row without a name the hub can keep, is refused as a whole (`ListUnreadable`).
@@ -209,24 +209,41 @@ def parse(name: str, text: str) -> tuple[Row, ...]:
     return tuple(found.values())
 
 
-def see(connection: Any, repo: Any, found: Mapping[Spec, str | None], now: datetime) -> tuple[bool, tuple[Wanted, ...]]:
-    """Keep the blob IDs GitHub names now for the files of `repo` (module docstring): whether one changed, and the files
-    whose content the hub neither holds nor refused. An unchanged ID writes nothing."""
+def see(
+    connection: Any, repo: Any, files: Sequence[Spec], found: Mapping[Spec, str | None], now: datetime
+) -> tuple[bool, tuple[Wanted, ...]]:
+    """Keep the blob IDs GitHub names now for the `files` of `repo` (module docstring): whether one changed, and the
+    files whose content the hub neither holds nor refused. An unchanged ID writes nothing. A file that is not in `found`
+    is one GitHub failed on: it stays as it is, with the time of the first failure (`failed_at`) until GitHub answers it
+    again."""
     rows = connection.execute(
-        "SELECT branch, list, path, seen_sha, blob_sha, refused_sha FROM hub.core_list WHERE repo_id = %s",
+        "SELECT branch, list, path, seen_sha, seen_at, failed_at, blob_sha, refused_sha FROM hub.core_list"
+        " WHERE repo_id = %s",
         (repo.id,),
     ).fetchall()
     stored = {(row[0], row[1]): tuple(row[2:]) for row in rows}
     changed = False
     wanted = []
-    for spec, sha in found.items():
-        path, seen, blob, refused = stored.get((spec.branch, spec.list), (None, None, None, None))
-        if path != spec.path or seen != sha:
+    for spec in files:
+        path, seen, seen_at, failed_at, blob, refused = stored.get((spec.branch, spec.list), (None,) * 6)
+        if spec not in found:
+            if failed_at is None:
+                connection.execute(
+                    "INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, failed_at)"
+                    " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (repo_id, branch, list) DO UPDATE SET"
+                    " failed_at = EXCLUDED.failed_at",
+                    (repo.org_id, repo.id, spec.branch, spec.list, spec.path, now),
+                )
+                changed = True
+            continue
+        sha = found[spec]
+        same = path == spec.path and seen == sha and seen_at is not None
+        if not same or failed_at is not None:
             connection.execute(
                 "INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, seen_sha, seen_at)"
                 " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (repo_id, branch, list) DO UPDATE SET"
-                " path = EXCLUDED.path, seen_sha = EXCLUDED.seen_sha, seen_at = EXCLUDED.seen_at",
-                (repo.org_id, repo.id, spec.branch, spec.list, spec.path, sha, now),
+                " path = EXCLUDED.path, seen_sha = EXCLUDED.seen_sha, seen_at = EXCLUDED.seen_at, failed_at = NULL",
+                (repo.org_id, repo.id, spec.branch, spec.list, spec.path, sha, seen_at if same else now),
             )
             changed = True
         if sha is not None and sha not in (blob, refused):

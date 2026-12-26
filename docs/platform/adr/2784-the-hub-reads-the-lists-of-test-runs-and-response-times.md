@@ -21,18 +21,19 @@ It extends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositor
 1. The reader reads the lists of every core repository on those of its listed branches that are `develop` or `staging`: the pull requests renew the rows on `develop`, and the release into `main` is judged on `staging`.
 2. The files are `docs/test-results.csv` and `docs/response-times.csv`; the other paths of this repository stand in `PATHS` of `agent_hub/pulls/lists.py`.
    A branch without a file has no such list, which the hub keeps as a fact, not as an empty list.
-   Where GitHub fails on that part of the query, the hub keeps what it knew and asks again a minute later.
+   Where GitHub fails on that part of the query, the hub keeps what it knew, marks since when it fails and asks again a minute later.
 3. The reconciliation query asks for the blob ID of each file on its first page.
    That adds no request.
 4. The content is read only for a blob ID the hub neither holds nor refused: one query per repository for all of its changed files, at most every 300 seconds.
    The time of a question is kept before it is sent, so neither a failed read nor a restart shortens that wait.
    Six repositories with such a branch and a list are at most 72 more requests per hour.
-5. `hub.core_list` holds per file the ID GitHub named last, the ID whose rows the hub holds and an ID it refused with the reason (`unreadable`, `too_large`).
+5. `hub.core_list` holds per file the ID GitHub named last, the ID whose rows the hub holds, an ID it refused with the reason (`unreadable`, `too_large`), and since when GitHub fails on it.
    So a reader of the tables can always say whether the rows are the current ones, and since when a newer file waits.
 6. `hub.core_list_row` holds each row as the file has it.
    A row out of form, or one that stands twice, is kept as `unreadable`; a row the file no longer has is marked and kept (E-66).
    Whether a row is due, red or still ignored is judged at the time of the question.
-   This is an exception to [E-67](../KONZEPT.md#e-67) on the owner's order of 2026-12-25: the hub keeps the values of these two lists and no other content of a repository, and never the file itself.
+   The hub keeps the values of these two lists and no other content of a repository, and never the file itself.
+   This is an exception to [E-67](../KONZEPT.md#e-67) by the owner's decision of 2026-12-26 („mach alles vollständig!“, on the question whether the hub may store the values of exactly these two lists).
 7. A file that is no text, or has another header, a row without a name or more than 5,000 rows, is refused as a whole, and the rows of the last file stay.
    It is read again only once the file changes, also after a release that would accept it.
 8. A failed read of the lists neither fails the reconciliation nor counts as a failed read of the repository, because no pull request rests on it.

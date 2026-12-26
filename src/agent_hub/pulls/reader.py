@@ -405,8 +405,11 @@ class Reader:
             for branch in page.branches:
                 changed = store.write_branch(connection, repo, branch, now) or changed
             files = lists.specs(repo.full_name, repo.branches)
-            named = {files[index]: sha for index, sha in page.lists.items()}  # a file GitHub failed on stays as it is
-            seen, wanted = lists.see(connection, repo, named, now)
+            named = {files[index]: sha for index, sha in page.lists.items()}
+            seen, wanted = lists.see(connection, repo, files, named, now)
+        for file in files:
+            if file not in named:
+                LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
         self.wanted_lists[repo.id] = wanted
         return changed or seen
 

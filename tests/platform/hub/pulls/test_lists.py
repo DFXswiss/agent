@@ -209,6 +209,12 @@ def _files(scene: Scene) -> dict[tuple[str, str], tuple[Any, ...]]:  # noqa: F81
     return {(row[0], row[1]): tuple(row[2:]) for row in rows}
 
 
+def _failed(scene: Scene) -> dict[tuple[str, str], datetime | None]:  # noqa: F811
+    """Since when GitHub fails on each file."""
+    rows = scene.writer.execute("SELECT branch, list, failed_at FROM hub.core_list").fetchall()
+    return {(row[0], row[1]): row[2] for row in rows}
+
+
 def _rows(scene: Scene, branch: str, name: str) -> list[tuple[Any, ...]]:  # noqa: F811
     return scene.writer.execute(
         "SELECT entry, state, at, duration, cores, result, gone_at FROM hub.core_list_row"
@@ -321,10 +327,10 @@ def test_a_list_that_is_no_text_is_refused_as_unreadable(held: Scene) -> None:
     ids=["the file", "no path"],
 )
 def test_a_part_of_the_answer_that_failed_is_no_missing_list(
-    held: Scene, path: list[str] | None, kept: set[tuple[str, str]]
+    held: Scene, path: list[str] | None, kept: set[tuple[str, str]], caplog: pytest.LogCaptureFixture
 ) -> None:
     """GitHub answers null for a file it could not read and for one the branch does not have; only the first has an
-    error, and the row of its file stays as it is."""
+    error, and the row of its file stays as it is, with the time of the first failure until GitHub answers again."""
     held.run()
     before = _files(held)
     github = held.github.repos[NAME]
@@ -332,12 +338,53 @@ def test_a_part_of_the_answer_that_failed_is_no_missing_list(
     held.github.part_errors = [
         {"type": "INTERNAL", "message": "Something went wrong.", **({"path": path} if path else {})}
     ]
-    held.run(60)
+    with caplog.at_level(logging.WARNING, logger="agent_hub.pulls"):
+        held.run(60)
     after = _files(held)
     assert {file for file in before if after[file] == before[file]} == kept | {("staging", TESTS), ("staging", TIMES)}
+    since = FIXED_NOW + timedelta(seconds=60)
+    failed = _failed(held)
+    assert {file for file, at in failed.items() if at == since} >= kept
+    assert {file for file in failed if failed[file] is None} >= {("develop", TESTS), ("develop", TIMES)} - kept
+    assert "response-times of develop: GitHub failed" in caplog.text
+    held.run(60)
+    assert _failed(held) == failed
     held.github.part_errors = []
     held.run(60)
+    assert set(_failed(held).values()) == {None}
     assert [_files(held)[("develop", name)][0] for name in (TESTS, TIMES)] == [None, None]
+
+
+def test_a_list_github_never_answered_is_no_missing_one(held: Scene) -> None:
+    held.github.part_errors = [
+        {"type": "INTERNAL", "message": "Something went wrong.", "path": ["repository", "list0"]}
+    ]
+    github = held.github.repos[NAME]
+    text = github.files.pop(("develop", TEST_PATH))
+    held.run()
+    assert _files(held)[("develop", TESTS)] == (None, None, None, None, None, None)
+    assert _failed(held)[("develop", TESTS)] == FIXED_NOW
+    # GitHub answers again, with the ID it named before the failure for the others: only the mark goes
+    named = _files(held)[("develop", TIMES)]
+    github.files[("develop", TEST_PATH)] = text
+    held.github.part_errors = []
+    held.run(300)
+    assert _files(held)[("develop", TESTS)][:2] == (blob_id(text), FIXED_NOW + timedelta(seconds=300))
+    assert _failed(held)[("develop", TESTS)] is None
+    assert _files(held)[("develop", TIMES)] == named
+
+
+def test_an_answer_after_a_failure_keeps_when_the_file_was_named(held: Scene) -> None:
+    repo, spec = held.repo(), Spec("develop", TESTS, TEST_PATH)
+    later = [FIXED_NOW + timedelta(minutes=minute) for minute in range(4)]
+    with held.writer.transaction():
+        assert lists.see(held.writer, repo, (spec,), {spec: SHA}, later[0]) == (True, (Wanted(spec, SHA),))
+        assert lists.see(held.writer, repo, (spec,), {}, later[1]) == (True, ())
+        assert lists.see(held.writer, repo, (spec,), {}, later[2]) == (False, ())
+        assert _failed(held) == {("develop", TESTS): later[1]}
+        assert lists.see(held.writer, repo, (spec,), {spec: SHA}, later[3]) == (True, (Wanted(spec, SHA),))
+    assert _files(held)[("develop", TESTS)][:2] == (SHA, later[0])
+    assert _failed(held) == {("develop", TESTS): None}
 
 
 @pytest.mark.parametrize("failure", ["unavailable", "invalid_answer", "repository"])
@@ -464,7 +511,8 @@ def test_every_statement_of_a_list_stays_below_100_ms(held: Scene, migrated_db: 
     others_of = [[replace(row, entry=f"{turn}{row.entry[1:]}") for row in many] for turn in "xyz"]
     for rows in (many, later, later, *others_of, later[:1]):
         with held.writer.transaction():
-            lists.see(timed, repo, {spec: SHA, others: SHA}, FIXED_NOW)
+            lists.see(timed, repo, (spec, others), {spec: SHA}, FIXED_NOW)
+            lists.see(timed, repo, (spec, others), {spec: SHA, others: SHA}, FIXED_NOW)
             assert lists.reserve(timed, repo, FIXED_NOW, timedelta(0))
             lists.write(timed, repo, Wanted(spec, SHA), rows, FIXED_NOW)
             lists.refuse(timed, repo, Wanted(others, SHA), "unreadable")

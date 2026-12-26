@@ -7,6 +7,7 @@
     ["path", "text"],
     ["seen_sha", "text"],
     ["seen_at", "timestamp with time zone"],
+    ["failed_at", "timestamp with time zone"],
     ["blob_sha", "text"],
     ["written_at", "timestamp with time zone"],
     ["refused_sha", "text"],
