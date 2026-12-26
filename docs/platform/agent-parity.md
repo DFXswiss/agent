@@ -781,7 +781,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `org rename --org --name`, `org show --org`
   - State: done
 - Action: org-unique-name
-  - Screen: the organization's settings (the unique name its links carry instead of its ID, `/o/<name>`: a member reads it, an admin sets or removes it; it is part of addresses and readable by the platform, unlike the encrypted display name; ADR-2813)
+  - Screen: screens/workgroups (the unique name the organization's links carry instead of its ID, `/o/<name>`: a member reads it, an admin sets or removes it; it is part of addresses and readable by the platform, unlike the encrypted display name; ADR-2813)
   - Command: `org unique-name --org`, `org unique-name --org --set|--clear`
   - State: done
 - Action: workgroups-grant

@@ -2,7 +2,7 @@
 // exports `routes: RouteObject[]`, ADR-027 section 4). The optional app shell `src/ui/shell/layout.tsx` (export
 // `Layout`, renders an `<Outlet />`) wraps every screen. A route of a feature the hub has switched off is left out
 // (`servedRoutes`, ADR-906 section 11).
-import { createRouter } from '@remix-run/router';
+import { type AgnosticRouteObject, createRouter } from '@remix-run/router';
 import type { ComponentType } from 'react';
 import { UNSAFE_mapRouteProperties as mapRouteProperties } from 'react-router';
 import { Outlet, type RouteObject } from 'react-router-dom';
@@ -85,7 +85,8 @@ const noProfile = (): Profile => null;
  */
 export function createAppRouter(routes: RouteObject[] = appRoutes(), profile: () => Profile = noProfile) {
   return createRouter({
-    routes,
+    // the same objects: React Router's own type only writes its optional fields as `| undefined`
+    routes: routes as AgnosticRouteObject[],
     history: createNamedHistory(profile),
     mapRouteProperties,
     future: { ...ROUTER_FUTURE, v7_prependBasename: true },

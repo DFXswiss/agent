@@ -16,8 +16,9 @@
 // after a new own name) "Privat <own name>" (`ensureNamesOnce`), and an org in the blocking error state shows that
 // state instead of the screen. An address with the unique name of an org that reached the router untranslated (it was
 // opened before `GET /v1/me` was answered) becomes the one with the ID here, before any screen mounts, and an org the
-// user does not belong to is "not found", whether the address names it by its ID or by a name (ADR-2813). A signed-in browser with the push worker starts push (`usePushStart`). The public
-// landing page at `/` is rendered without the shell: it has its own header and footer (section 2.4a).
+// user does not belong to is "not found", whether the address names it by its ID or by a name (ADR-2813). A signed-in
+// browser with the push worker starts push (`usePushStart`). The public landing page at `/` is rendered without the
+// shell: it has its own header and footer (section 2.4a).
 import { lazy, useEffect } from 'react';
 import { matchPath, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { watchSessionExpiry } from '../../core/account/expiry';
@@ -61,9 +62,11 @@ function Shell() {
   const keyboard = useKeyboardInset();
   const phase = useStore((state) => state.session.phase, app.store);
   const profile = useStore((state) => state.me.profile, app.store);
-  // the org of the address by its ID, as every page of it reads it; null for an org the user does not belong to
+  // the org of the address by its ID, as every page of it reads it; null for an org the user does not belong to. While
+  // the profile is not known, an ID is taken as it is and its page loads, and a name waits for the profile
   const segment = matchPath('/o/:org/*', location.pathname)?.params.org ?? null;
-  const org = segment === null ? null : resolveOrg(profile, segment);
+  const unread = profile === null && segment !== null && ORG_ID.test(segment);
+  const org = segment === null || unread ? segment : resolveOrg(profile, segment);
   const block = useStore((state) => (org === null ? null : orgEntry(state.orgs, org).blocked), app.store);
   const unlocked = phase === 'unlocked';
   // an old link to the hosted orchestrator's task below the user's private org: it opens the orchestrator's own address
@@ -192,7 +195,7 @@ function Shell() {
               <CategoryNav />
             </Deferred>
           )}
-          {foreign ? <NotFound /> : block === null ? <Outlet /> : <BlockedOrg block={block} />}
+          {foreign ? profile !== null && <NotFound /> : block === null ? <Outlet /> : <BlockedOrg block={block} />}
         </div>
       </div>
       {docked && (

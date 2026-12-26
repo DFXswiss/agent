@@ -155,6 +155,43 @@ describe('an organization with a unique name', () => {
   });
 });
 
+describe('before the profile is known', () => {
+  it.each(['name', 'ID'])('is never "not found" for the %s, and opens once the profile is read', async (kind) => {
+    const { made, org } = await signedIn({ unique_name: 'dfx', former_names: [] });
+    made.app.store.update('me', (me) => ({ ...me, profile: null }));
+    const router = open(made, `/o/${kind === 'ID' ? org : 'dfx'}/workgroups`);
+    await screen.findByTestId('shell.header');
+    expect(screen.queryByTestId('notfound.page')).toBeNull();
+    // the ID is the org at once, as its page loads; a name reaches no page and no request
+    expect(made.app.store.getState().session.activeOrg).toBe(kind === 'ID' ? org : null);
+    expect(targets(made).filter((target) => target.includes('dfx'))).toEqual([]);
+    await act(async () => {
+      await made.app.loadMe();
+    });
+    await screen.findByTestId('workgroups.screen');
+    expect(router.state.location.pathname).toBe(`/o/${org}/workgroups`);
+    expect(address()).toBe('/o/dfx/workgroups');
+  });
+
+  it.each(['name', 'ID'])('waits at the sign-in with the %s when a reload cannot read the profile', async (kind) => {
+    const { made, org } = await signedIn({ unique_name: 'dfx', former_names: [] });
+    // the reload: a new app over the session this browser keeps
+    const again = await makeApp({ hub: made.hub, auth: made.auth, persist: made.persist });
+    await again.app.restore();
+    made.hub.override.set('GET /v1/me', new HubFailure(503, 'unavailable'));
+    const link = `/o/${kind === 'ID' ? org : 'dfx'}/workgroups`;
+    open(again, link);
+    fireEvent.click(await screen.findByTestId('login.submit'));
+    await screen.findByTestId('login.error');
+    expect(screen.queryByTestId('notfound.page')).toBeNull();
+    expect(new URLSearchParams(window.location.search).get('next')).toBe(link);
+    made.hub.override.delete('GET /v1/me');
+    fireEvent.click(screen.getByTestId('login.submit'));
+    await screen.findByTestId('workgroups.screen', {}, { timeout: 5000 });
+    expect(address()).toBe('/o/dfx/workgroups');
+  });
+});
+
 describe('an organization the user does not belong to', () => {
   it('is the same page for an unknown name, a foreign name and a foreign ID', async () => {
     const { made, org } = await signedIn({ unique_name: 'dfx', former_names: [] });

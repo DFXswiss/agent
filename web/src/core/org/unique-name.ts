@@ -15,59 +15,44 @@ export interface OrgNames {
   readonly former: readonly string[];
 }
 
-interface Naming {
-  /** Org by its ID and by each of its names, in lower case. */
-  readonly ids: ReadonlyMap<string, string>;
-  /** The names of each org by its ID. */
-  readonly names: ReadonlyMap<string, OrgNames>;
-}
-
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';
 
-const NO_NAMES: OrgNames = { current: null, former: [] };
-const NOTHING: Naming = { ids: new Map(), names: new Map() };
-
-/** The naming of each profile read so far: a page asks for it once per link, and a profile object never changes. */
-const known = new WeakMap<object, Naming>();
-
-function namingOf(profile: Profile): Naming {
-  if (profile === null) return NOTHING;
-  const before = known.get(profile);
-  if (before !== undefined) return before;
-  const orgs = (Array.isArray(profile.orgs) ? profile.orgs : []).filter(isRecord);
-  const names = new Map<string, OrgNames>();
-  for (const org of orgs) {
-    if (!isText(org.org_id)) continue;
-    names.set(org.org_id, {
-      // a hub from before the unique names sends neither field
-      current: isText(org.unique_name) ? org.unique_name : null,
-      former: Array.isArray(org.former_names) ? org.former_names.filter(isText) : [],
-    });
+/** The orgs of the profile with their IDs; a malformed entry is left out. */
+function orgsOf(profile: Profile): { readonly id: string; readonly names: OrgNames }[] {
+  const orgs: { id: string; names: OrgNames }[] = [];
+  for (const org of Array.isArray(profile?.orgs) ? (profile.orgs as unknown[]) : []) {
+    if (!isRecord(org) || !isText(org.org_id)) continue;
+    // a hub from before the unique names sends neither field
+    const current = isText(org.unique_name) ? org.unique_name : null;
+    const former = Array.isArray(org.former_names) ? org.former_names.filter(isText) : [];
+    orgs.push({ id: org.org_id, names: { current, former } });
   }
-  const ids = new Map<string, string>();
-  // the later entry wins: an ID before a current name, a current name before a former one
-  for (const [id, { former }] of names) for (const name of former) ids.set(name.toLowerCase(), id);
-  for (const [id, { current }] of names) if (current !== null) ids.set(current.toLowerCase(), id);
-  for (const id of names.keys()) ids.set(id.toLowerCase(), id);
-  const naming = { ids, names };
-  known.set(profile, naming);
-  return naming;
+  return orgs;
 }
 
 /** The names of the org `org` (an ID) in `profile`. */
 export function orgNames(profile: Profile, org: string): OrgNames {
-  return namingOf(profile).names.get(org) ?? NO_NAMES;
+  return orgsOf(profile).find(({ id }) => id === org)?.names ?? { current: null, former: [] };
 }
 
-/** The ID of the user's org that `segment` (decoded) names by its ID, its name or a former name; null for any other. */
+/**
+ * The ID of the user's org that `segment` (decoded) names, null for any other: an ID goes before a current name, a
+ * current name before a former one.
+ */
 export function resolveOrg(profile: Profile, segment: string): string | null {
-  return namingOf(profile).ids.get(segment.toLowerCase()) ?? null;
+  const wanted = segment.toLowerCase();
+  const orgs = orgsOf(profile);
+  const found =
+    orgs.find(({ id }) => id.toLowerCase() === wanted) ??
+    orgs.find(({ names }) => names.current?.toLowerCase() === wanted) ??
+    orgs.find(({ names }) => names.former.some((name) => name.toLowerCase() === wanted));
+  return found?.id ?? null;
 }
 
 /** The current name of every org that has one, as one text: it changes exactly when an address changes. */
 export function namingKey(profile: Profile): string {
   const named: string[] = [];
-  for (const [id, { current }] of namingOf(profile).names) if (current !== null) named.push(`${id}=${current}`);
+  for (const { id, names } of orgsOf(profile)) if (names.current !== null) named.push(`${id}=${names.current}`);
   return named.join('&');
 }
 

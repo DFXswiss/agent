@@ -117,11 +117,22 @@ describe('the translation of a path', () => {
   it('takes a current name before the former name of another org', () => {
     const both = {
       orgs: [
-        { org_id: DFX, unique_name: 'dfx', former_names: [] },
         { org_id: LAB, unique_name: null, former_names: ['dfx'] },
+        { org_id: DFX, unique_name: 'dfx', former_names: [] },
       ],
     };
     expect(inward(both, '/o/dfx')).toBe(`/o/${DFX}`);
+  });
+
+  it('takes an ID before a name', () => {
+    // the hub gives no name the form of an ID; if it did, a link with the ID would still lead to its org
+    const both = {
+      orgs: [
+        { org_id: LAB, unique_name: DFX, former_names: [] },
+        { org_id: DFX, unique_name: null, former_names: [] },
+      ],
+    };
+    expect(resolveOrg(both, DFX)).toBe(DFX);
   });
 });
 
