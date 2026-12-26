@@ -78,6 +78,7 @@ LISTED = {
         "tests/platform/hub/records/test_record_paths.py",
         "tests/platform/hub/records/test_record_readers.py",
         "tests/platform/hub/records/test_review_plan.py",
+        "tests/platform/hub/scheduler/test_sessionroom.py",
         "tests/platform/hub/telemetry/test_views.py",
         "tests/platform/images/test_files.py",
         "tests/platform/images/test_harness_rules.py",

@@ -404,6 +404,39 @@ def test_the_main_session_of_a_hosted_orchestrator_says_a_suspend_keeps_it(world
     assert found[other_main]["rest_at_limit"] is True
 
 
+def test_the_vm_the_hub_named_is_the_preference_until_the_sessions_vm_is_known(world: World, fleet: Fleet) -> None:
+    """ADR-3028: a session the hub placed into a running session VM is listed with that VM as `vm_id_pref`, so its
+    runner takes it first - for a main session and for a subagent. An operator's choice goes before it, a VM that does
+    not run any more is not named, and once the session's own VM is known nothing is."""
+    desk = org_desk(world)
+    vm = desk.vm(desk.scene.device, "running")
+    desk.offline(desk.scene.other_device)
+    task, session = desk.started()
+    child = new_id()
+    desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " join_vm_id, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 'requested', %s, %s)",
+        child, task, desk.org, desk.wg, desk.scene.writer.id, desk.scene.device.id, session, vm, desk.hub.clock(),
+    )  # fmt: skip
+
+    def named() -> tuple[str | None, str | None]:
+        listed = {entry["session_id"]: entry for entry in state(fleet, desk.scene.device)["sessions"]}
+        return listed[session].get("vm_id_pref"), listed[child].get("vm_id_pref")
+
+    assert desk.rows("SELECT join_vm_id FROM hub.session WHERE id = %s", session) == [(vm,)]
+    assert named() == (vm, vm)
+    desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", vm, child)
+    assert named() == (vm, None)
+    grant_operator(desk, fleet, desk.scene.writer)
+    chosen = desk.vm(desk.scene.device, "running")
+    body = {"device_id": desk.scene.device.id, "vm_id": chosen}
+    assert desk.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json=body).status_code == 200
+    assert named() == (chosen, None)
+    desk.execute("UPDATE hub.task SET placement_device_id = NULL, placement_vm_id = NULL WHERE id = %s", task)
+    desk.execute("UPDATE hub.vm SET state = 'stopped' WHERE id = %s", vm)
+    assert named() == (None, None)
+
+
 def test_a_session_of_a_test_workgroup_asks_for_a_vm_of_its_own(world: World, fleet: Fleet) -> None:
     """ADR-112: every session of a test workgroup is `vm_dedicated` - no chosen VM is named for it; absent: false."""
     desk = org_desk(world)

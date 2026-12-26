@@ -3,7 +3,8 @@ section 3.3.3).
 
 The hub decides it (rule E-76, ADR-820: a device decides nothing) and names it in the device state as
 `session_vm_order`: per workgroup of the device, `order` - the running VMs of a package with a target in the order the
-runner takes them for a new session - and `withheld` - the VMs the runner passes over for a new session. The runner
+runner takes them for a new session - and `withheld`, which is always empty: a new session goes into a running VM of its
+program first, whenever one really has room (ADR-3028), and the field stays for the runners that read it. The runner
 carries it out and keeps every gate it has: it measures each VM before it takes it (`agent_runner.vm.room`), and a VM
 the hub names no order for keeps its place after the named ones, by ID.
 
@@ -34,18 +35,15 @@ counts no open sessions against it.
    (about 793 MiB) and never lowers it.
 3. **Order** (`decide`): the VMs that are not crowded, below the target the fullest first (one VM is filled toward the
    target before another one is opened), then at or above it the least full first; ties by VM ID.
-4. **Last or withheld**: a VM crowded only by the target (`MILD`: `dense`, `load`) follows the others in the order -
-   a running VM with room is taken before a cold start. A VM under real pressure or full of heavy work (`pressure`,
-   `full`, `heavy`, `unmeasured`) is withheld while the device can start a VM without stopping another one (`new_vm`:
-   its stored capacity reports a free VM slot or a ready pool VM), so a stopped or new VM is started earlier; else it
-   follows the others. The runner takes a withheld VM, in this order and through its room check, when no stopped or
-   new VM can be had, and stops no VM of another workgroup for a slot while one is there - so the target never refuses
-   a session and never evicts one. Within each group the VM with the most room above its reserve comes first.
+4. **Last**: a VM crowded only by the target (`MILD`: `dense`, `load`) follows the others in the order, then the VMs
+   under real pressure or full of heavy work (`pressure`, `full`, `heavy`, `unmeasured`). A running VM with room is
+   taken before a cold start, and the runner's room check refuses one without. Within each group the VM with the most
+   room above its reserve comes first.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -80,9 +78,9 @@ SOFT_LOAD = 0.70
 """Load per vCPU after one more session's share above which a VM at or above the target is crowded (`load`); the
 runner's gate stays at `VM_LOAD_MAX_PERCENT`."""
 MILD = frozenset({"dense", "load"})
-"""Crowded only by the soft target (module docstring, point 4): such a VM is named last in the order - a running VM
-with room before a cold start. Every other reason (`pressure`, `full`, `heavy`, `unmeasured`) is real resource
-pressure or a heavy workload: the VM is withheld, so a new VM is started earlier."""
+"""Crowded only by the soft target (module docstring, point 4): such a VM comes after the ones that are not crowded and
+before the ones crowded for every other reason (`pressure`, `full`, `heavy`, `unmeasured`), which is real resource
+pressure or a heavy workload."""
 
 _PACKAGES = " OR ".join(f"(v.cpus = {cpus} AND v.memory_mib = {memory})" for cpus, memory in sorted(OPEN_TARGETS))
 _OCCUPYING_SQL = ", ".join(f"'{state}'" for state in OCCUPYING)
@@ -168,9 +166,8 @@ def crowded(vm: VmFacts) -> str | None:
     return next((reason for reason, holds in reasons if holds), None)
 
 
-def decide(vms: Iterable[VmFacts], *, new_vm: bool) -> dict[str, dict[str, list[str]]]:
-    """The order and the withheld VMs per workgroup (module docstring, points 3 and 4); `new_vm`: the device can start
-    a VM without stopping another one."""
+def decide(vms: Iterable[VmFacts]) -> dict[str, dict[str, list[str]]]:
+    """The order of the running VMs per workgroup (module docstring, points 3 and 4); `withheld` is empty."""
     by_wg: dict[str, list[VmFacts]] = {}
     for vm in vms:
         if vm.target is not None:
@@ -190,23 +187,8 @@ def decide(vms: Iterable[VmFacts], *, new_vm: bool) -> dict[str, dict[str, list[
         order = [vm.vm_id for vm in sorted((vm for vm in listed if reasons[vm.vm_id] is None), key=key)]
         mild = roomiest(vm for vm in listed if reasons[vm.vm_id] in MILD)
         held = roomiest(vm for vm in listed if reasons[vm.vm_id] not in MILD and reasons[vm.vm_id] is not None)
-        if new_vm:
-            found[wg_id] = {"order": order + mild, "withheld": held}
-        else:
-            found[wg_id] = {"order": order + mild + held, "withheld": []}
+        found[wg_id] = {"order": order + mild + held, "withheld": []}
     return found
-
-
-def can_start_vm(capacity: Mapping[str, Any] | None) -> bool:
-    """Whether the device's stored capacity reports a free VM slot or a ready pool VM (`vm_slots_free`, `pool_ready`
-    of its heartbeat): then a crowded VM is withheld rather than taken (module docstring, point 4)."""
-    found = capacity if isinstance(capacity, Mapping) else {}
-
-    def count(name: str) -> int:
-        value = found.get(name)
-        return value if isinstance(value, int) and not isinstance(value, bool) else 0
-
-    return count("vm_slots_free") > 0 or count("pool_ready") > 0
 
 
 def facts(connection: Any, device_id: object, now: datetime) -> list[VmFacts]:
@@ -238,7 +220,7 @@ def facts(connection: Any, device_id: object, now: datetime) -> list[VmFacts]:
     return found
 
 
-def section(connection: Any, device_id: object, now: datetime, capacity: Mapping[str, Any] | None) -> dict[str, Any]:
+def section(connection: Any, device_id: object, now: datetime) -> dict[str, Any]:
     """`session_vm_order` of the device state (module docstring): by workgroup, only for workgroups with running VMs of
     a package with a target on the device; empty without one."""
-    return decide(facts(connection, device_id, now), new_vm=can_start_vm(capacity))
+    return decide(facts(connection, device_id, now))

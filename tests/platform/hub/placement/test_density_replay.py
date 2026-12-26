@@ -1,7 +1,7 @@
 """A replay of synthetic session arrivals and departures on 4-core session VMs of 8 GiB: placed once as on develop (the
 first running VM by ID that passes the runner's room check) and once by the hub's order (`agent_hub.placement.density`,
-ADR-1872) taken as the runner takes it - the VMs of `order`, then a new VM, then the `withheld` ones -, both with the
-runner's own room check (`agent_runner.vm.room.judge`) on a modelled guest.
+ADR-1872, ADR-3028) taken as the runner takes it - the VMs of `order`, then a new VM -, both with the runner's own room check
+(`agent_runner.vm.room.judge`) on a modelled guest.
 
 What it shows is the effect of the hub's decision on the number of VM starts and on how full and how heavy the VMs
 get. It does not show the runner's safety: it re-implements only the order of the runner's step 2 to 4 and places only
@@ -18,7 +18,6 @@ replays the same events. This is a synthetic replay: it shows the policy, it mea
 from __future__ import annotations
 
 import random
-from collections import Counter
 from dataclasses import dataclass, field
 
 import pytest
@@ -102,35 +101,26 @@ class Outcome:
     refused: int = 0
     max_open: int = 0
     max_heavy: int = 0
-    starts_with_room: Counter[str] = field(default_factory=Counter)
-    """VM starts while a withheld VM still passed the room check, by the hub's reason for withholding it."""
+    starts_with_room: int = 0
+    """VM starts while a running VM still passed the room check."""
 
 
 def place(vms: list[Vm], hub: bool, capacity: int, out: Outcome) -> tuple[Vm | None, bool]:
     """The VM of one new session and whether a VM was started (module docstring)."""
     ordered = sorted(vms, key=lambda vm: vm.id)
-    withheld: list[str] = []
     if hub:
-        decided = density.decide([vm.facts() for vm in vms], new_vm=len(vms) < capacity).get(WG)
+        decided = density.decide([vm.facts() for vm in vms]).get(WG)
         if decided is not None:
             places = {vm_id: index for index, vm_id in enumerate(decided["order"])}
-            ordered.sort(key=lambda vm: (places.get(vm.id, len(places)), vm.id))
-            withheld = decided["withheld"]
-    by_id = {vm.id: vm for vm in vms}
+            ordered = sorted((vm for vm in vms if vm.id not in decided["withheld"]), key=lambda vm: places[vm.id])
     for vm in ordered:
-        if vm.id not in withheld and vm.fits():
+        if vm.fits():
             return vm, False
     if len(vms) < capacity:
-        for vm_id in withheld:
-            if by_id[vm_id].fits():
-                out.starts_with_room[str(density.crowded(by_id[vm_id].facts()))] += 1
-                break
+        out.starts_with_room += any(vm.fits() for vm in vms)
         vm = Vm(f"vm-{len(vms):08x}")
         vms.append(vm)
         return vm, True
-    for vm_id in withheld:
-        if by_id[vm_id].fits():
-            return by_id[vm_id], False
     return None, False
 
 
@@ -185,25 +175,24 @@ def heavy(seed: int) -> list[tuple[str, str, int, str]]:
 @pytest.mark.parametrize("seed", LIGHT_SEEDS)
 def test_mixed_light_load_starts_no_more_vms_than_develop(seed: int) -> None:
     """Light work: a VM crowded only by the target is named last, so a running VM with room is used before a cold
-    start - no VM starts while a withheld VM still has room, and never more starts than develop."""
+    start - no VM starts while a running one still has room, and never more starts than before."""
     before = replay(light(seed), hub=False, capacity=64)
     after = replay(light(seed), hub=True, capacity=64)
     assert (before.refused, after.refused) == (0, 0)
     assert after.starts <= before.starts, (before, after)
-    assert sum(after.starts_with_room.values()) == 0, after
+    assert after.starts_with_room == 0, after
     assert after.max_open <= before.max_open
 
 
 @pytest.mark.parametrize("seed", HEAVY_SEEDS)
-def test_heavy_load_may_start_earlier_only_for_real_pressure(seed: int) -> None:
-    """Heavy work: a VM full of heavy sessions is withheld, so a VM may start earlier - only for `heavy`, `full` or
-    pressure, never for the count alone - and no VM holds more than 10 heavy sessions while a VM can start."""
+def test_heavy_load_starts_no_vm_while_a_running_one_has_room(seed: int) -> None:
+    """Heavy work (ADR-3028): a VM full of heavy sessions is named last and not withheld, so no VM starts while a
+    running one passes the room check, and no more VMs start than before."""
     before = replay(heavy(seed), hub=False, capacity=64)
     after = replay(heavy(seed), hub=True, capacity=64)
     assert after.refused == 0
-    assert set(after.starts_with_room) <= {"heavy", "full", "pressure", "unmeasured"}, after
-    assert after.max_heavy <= 10
-    assert after.max_heavy <= before.max_heavy
+    assert after.starts_with_room == 0, after
+    assert after.starts <= before.starts, (before, after)
 
 
 def aggregate() -> dict[str, dict[str, int]]:
@@ -218,7 +207,7 @@ def aggregate() -> dict[str, dict[str, int]]:
                     "refused": sum(item.refused for item in outcomes),
                     "max_open": max(item.max_open for item in outcomes),
                     "max_heavy": max(item.max_heavy for item in outcomes),
-                    "starts_with_room": sum(sum(item.starts_with_room.values()) for item in outcomes),
+                    "starts_with_room": sum(item.starts_with_room for item in outcomes),
                 }
     return found
 

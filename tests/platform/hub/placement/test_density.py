@@ -111,7 +111,7 @@ def test_the_reserve_the_vm_reports_counts() -> None:
 
 def test_another_package_has_no_target() -> None:
     assert density.crowded(VmFacts("vm-0000000a", WG, 8, 16384, 30, 2100, None, 400)) is None
-    assert density.decide([VmFacts("vm-0000000a", WG, 8, 16384, 3, 9000, None, 300)], new_vm=True) == {}
+    assert density.decide([VmFacts("vm-0000000a", WG, 8, 16384, 3, 9000, None, 300)]) == {}
 
 
 # -- order -----------------------------------------------------------------------------------------------------------
@@ -125,14 +125,14 @@ def test_below_the_target_the_fullest_vm_first_then_the_least_full() -> None:
         vm("vm-00000004", 12, 4096),
         vm("vm-00000005", 0, 7000),
     ]
-    assert density.decide(vms, new_vm=True) == {
+    assert density.decide(vms) == {
         WG: {"order": ["vm-00000003", "vm-00000002", "vm-00000005", "vm-00000004", "vm-00000001"], "withheld": []}
     }
 
 
 def test_the_observable_difference_an_under_target_vm_before_a_dense_one_of_an_earlier_id() -> None:
     """develop took the VM of the smallest ID with room; the hub names the one below the target first."""
-    decided = density.decide([vm("vm-0000000a", 14, 3380), vm("vm-0000000b", 3, 6000)], new_vm=True)
+    decided = density.decide([vm("vm-0000000a", 14, 3380), vm("vm-0000000b", 3, 6000)])
     assert decided[WG]["order"] == ["vm-0000000b", "vm-0000000a"]
 
 
@@ -143,14 +143,12 @@ def test_a_vm_crowded_only_by_the_target_is_named_last_never_withheld() -> None:
     assert [density.crowded(item) for item in vms] == ["dense", "dense", None]
     # among them the most room above the reserve first: 352 MiB on vm-b, 302 on vm-a
     expected = {WG: {"order": ["vm-0000000c", "vm-0000000b", "vm-0000000a"], "withheld": []}}
-    assert density.decide(vms, new_vm=True) == expected
-    assert density.decide(vms, new_vm=False) == expected
+    assert density.decide(vms) == expected
 
 
-def test_a_vm_under_real_pressure_is_withheld_while_the_device_can_start_one_else_named_last() -> None:
-    """Heavy work, a VM below its reserve or under memory pressure: withheld, so a VM starts earlier; without a free
-    slot or a ready pool VM it follows the others instead (the target refuses nothing). The runner takes a withheld VM
-    last as well, when no stopped or new VM can be had (`agent_runner.vm.lifecycle._withheld_last`)."""
+def test_a_vm_under_real_pressure_is_named_last_and_never_withheld() -> None:
+    """Heavy work, a VM below its reserve or under memory pressure follows every other running VM; none is kept from a
+    new session for the sake of a new VM (ADR-3028): the runner's room check alone refuses one without room."""
     vms = [
         vm("vm-0000000a", 10, 2867, largest=450, heavy=8),
         vm("vm-0000000b", 5, 4000, pressure_some=0.5, pressure_full=0.0),
@@ -158,10 +156,7 @@ def test_a_vm_under_real_pressure_is_withheld_while_the_device_can_start_one_els
         vm("vm-0000000d", 20, 2650),
     ]
     assert [density.crowded(item) for item in vms] == ["heavy", "pressure", None, "dense"]
-    assert density.decide(vms, new_vm=True) == {
-        WG: {"order": ["vm-0000000c", "vm-0000000d"], "withheld": ["vm-0000000b", "vm-0000000a"]}
-    }
-    assert density.decide(vms, new_vm=False) == {
+    assert density.decide(vms) == {
         WG: {"order": ["vm-0000000c", "vm-0000000d", "vm-0000000b", "vm-0000000a"], "withheld": []}
     }
 
@@ -173,25 +168,10 @@ def test_workgroups_are_decided_apart() -> None:
         vm("vm-0000000b", 9, 4500, wg_id=other),
         vm("vm-0000000c", 10, 2867, largest=450, heavy=8),
     ]
-    assert density.decide(vms, new_vm=True) == {
-        WG: {"order": ["vm-0000000a"], "withheld": ["vm-0000000c"]},
+    assert density.decide(vms) == {
+        WG: {"order": ["vm-0000000a", "vm-0000000c"], "withheld": []},
         other: {"order": ["vm-0000000b"], "withheld": []},
     }
-
-
-@pytest.mark.parametrize(
-    ("capacity", "expected"),
-    [
-        ({"vm_slots_free": 1, "pool_ready": 0}, True),
-        ({"vm_slots_free": 0, "pool_ready": 1}, True),
-        ({"vm_slots_free": 0, "pool_ready": 0}, False),
-        ({}, False),
-        (None, False),
-        ({"vm_slots_free": True}, False),
-    ],
-)
-def test_a_new_vm_is_possible_only_by_the_stored_capacity(capacity: Any, expected: bool) -> None:
-    assert density.can_start_vm(capacity) is expected
 
 
 # -- the device state ------------------------------------------------------------------------------------------------
@@ -240,8 +220,8 @@ def occupy(desk: Desk, task: str, parent: str, vm_id: str, count: int, *, mib: i
 def test_the_device_state_names_the_hubs_order_from_stored_vms_sessions_and_samples(world: World, fleet: Fleet) -> None:
     """End to end over the real data path: samples with the `mem_reserve_bytes` a real 4-core guest sends (793 MiB,
     the monitoring light). An under-target VM is named before a dense one of an earlier ID; a dense VM is named last;
-    a VM under memory pressure and the low-memory sample of 2026-12-19 (16 open at 1934 MiB) are withheld while the
-    device reports a free slot, named last without one. Suspended sessions are not counted, a VM of another package is
+    a VM under memory pressure and the low-memory sample of 2026-12-19 (16 open at 1934 MiB) are named after them,
+    whatever the device could start. Suspended sessions are not counted, a VM of another package is
     not named."""
     desk = org_desk(world)
     task, main = desk.started()
@@ -264,34 +244,22 @@ def test_the_device_state_names_the_hubs_order_from_stored_vms_sessions_and_samp
     sample(desk, "vm", "vm-0000000e", guest_mem_available_bytes=5000 * MIB, load1=0.3,
            **(light | {"mem_psi_some_avg60": 0.5}))  # fmt: skip
     sample(desk, "vm", "vm-0000000f", guest_mem_available_bytes=1934 * MIB, load1=0.8, **light)
-    desk.execute(
-        "UPDATE hub.device SET capacity = %s::jsonb WHERE id = %s",
-        '{"vm_memory_budget_mib": 32768, "vm_memory_used_mib": 8192, "vm_slots_total": 4, "vm_slots_free": 1,'
-        ' "pool_ready": 0}',
-        desk.scene.device.id,
-    )
-    answer = state(fleet, desk.scene.device)
-    assert answer["session_vm_order"] == {
-        desk.wg: {
-            "order": ["vm-0000000b", "vm-0000000a", "vm-0000000c"],
-            "withheld": ["vm-0000000e", "vm-0000000f"],
+    for free in (1, 0):  # a free VM slot changes nothing
+        desk.execute("UPDATE hub.device SET capacity = capacity || jsonb_build_object('vm_slots_free', %s::int)"
+                     " WHERE id = %s", free, desk.scene.device.id)  # fmt: skip
+        assert state(fleet, desk.scene.device)["session_vm_order"] == {
+            desk.wg: {
+                "order": ["vm-0000000b", "vm-0000000a", "vm-0000000c", "vm-0000000e", "vm-0000000f"],
+                "withheld": [],
+            }
         }
-    }
-    # without a free slot or a ready pool VM the withheld VMs are named last instead: the target refuses nothing
-    desk.execute("UPDATE hub.device SET capacity = capacity || '{\"vm_slots_free\": 0}'::jsonb WHERE id = %s",
-                 desk.scene.device.id)  # fmt: skip
-    answer = state(fleet, desk.scene.device)
-    assert answer["session_vm_order"][desk.wg] == {
-        "order": ["vm-0000000b", "vm-0000000a", "vm-0000000c", "vm-0000000e", "vm-0000000f"],
-        "withheld": [],
-    }
 
 
 def test_the_statement_sums_each_task_and_counts_heavy_sessions_from_stored_samples(world: World, fleet: Fleet) -> None:
     """Review 1 D5: two tasks on one VM, eight heavy sessions (450 MiB) and two light ones: the largest task is the
     sum of one task's sessions (main session and subagents together, as the runner's reserve counts them), not one
     session and not every session of the VM; `heavy` counts the open sessions of 400 MiB or more, never a suspended one.
-    The device state withholds the VM as `heavy` while the device can start a VM."""
+    The device state still names the VM."""
     desk = org_desk(world)
     first, first_main = desk.started()
     second, second_main = desk.started()
@@ -308,7 +276,7 @@ def test_the_statement_sums_each_task_and_counts_heavy_sessions_from_stored_samp
     assert (found.open, found.largest_mib, found.heavy, found.available_mib) == (10, 2000, 8, 5000)
     # 5000 - 2000 - 2048 = 952 MiB above the floor: less than one more largest task with 8 heavy sessions
     assert (found.floor_mib, found.spare_mib, density.crowded(found)) == (2048, 952, "heavy")
-    assert state(fleet, desk.scene.device)["session_vm_order"][desk.wg] == {"order": [], "withheld": ["vm-0000000a"]}
+    assert state(fleet, desk.scene.device)["session_vm_order"][desk.wg] == {"order": ["vm-0000000a"], "withheld": []}
 
 
 def test_a_stale_sample_counts_as_none(world: World, fleet: Fleet) -> None:
@@ -318,8 +286,10 @@ def test_a_stale_sample_counts_as_none(world: World, fleet: Fleet) -> None:
     occupy(desk, task, main, "vm-0000000a", 13, mib=10)
     sample(desk, "vm", "vm-0000000a", age_s=density.FRESH_SECONDS + 5, guest_mem_available_bytes=5000 * MIB)
     desk.execute("UPDATE hub.device SET capacity = '{\"vm_slots_free\": 1}'::jsonb WHERE id = %s", desk.scene.device.id)
-    # at or above the target without a fresh sample: withheld (fail safe)
-    assert state(fleet, desk.scene.device)["session_vm_order"][desk.wg] == {"order": [], "withheld": ["vm-0000000a"]}
+    with desk.hub.pool.connection() as connection:
+        (found,) = density.facts(connection, desk.scene.device.id, desk.hub.clock())
+    assert density.crowded(found) == "unmeasured"  # at or above the target without a fresh sample
+    assert state(fleet, desk.scene.device)["session_vm_order"][desk.wg] == {"order": ["vm-0000000a"], "withheld": []}
 
 
 def test_no_session_no_statement_and_an_empty_order(world: World, fleet: Fleet) -> None:
