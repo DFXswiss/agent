@@ -36,6 +36,16 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the responsible part of each organisation the user belongs to that names the pull request, and its sections ' +
       '"Merge by the hub" and "Heavy checks" per organisation and workgroup that links it (a handful each, ADR-1660)',
   },
+  'src/ui/screens/github-owner/OwnerScreen.tsx': {
+    count: 8,
+    reason:
+      'the maintained repositories of one GitHub owner (at most 50, the bound of the hub) and in each card its pull ' +
+      'request states, branches, release pull requests and two lists (closed lists), and the organisations of the user',
+  },
+  'src/ui/screens/github-owner/holds.tsx': {
+    count: 1,
+    reason: 'what holds one release pull request (the closed list of the hub)',
+  },
   'src/ui/subscriptions/AddOrgSubscription.tsx': { count: 1, reason: 'the two agent programs (closed list)' },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,
