@@ -166,6 +166,8 @@ class FakeMachine:
             if self.fstab is None:
                 raise FileNotFoundError(path)
             return self.fstab
+        if path == accounts.WRAPPER_PATH:  # nothing is installed yet
+            raise FileNotFoundError(path)
         return self.pf_conf
 
     def is_mount(self, path: str) -> bool:
@@ -576,6 +578,11 @@ def test_the_check_before_a_restart_names_a_vm_the_new_runner_would_end(
         assert out.startswith("runner.workvm.check result=ok slots=2 ")
     else:
         assert (code, out, err) == (1, "", f"runner.error code=workvm_slots_busy name={name}\n")
+    # a runner that is not restarted knows no other slots, whether a VM runs or not
+    other = "wvm02" if accounts_there == 3 and not blocked else "wvm01" if blocked == [603] else None
+    assert workvm_cli.main(["--runner-account", "runner", "--check-running"]) == (0 if other is None else 1)
+    err = capsys.readouterr().err
+    assert err == ("" if other is None else f"runner.error code=workvm_slots_changed name={other}\n")
     assert fake.files == before
     assert not any(call[0] in (firewall.PKILL, firewall.PFCTL, firewall.LAUNCHCTL) for call in fake.calls)
     monkeypatch.setattr(os, "geteuid", lambda: 501)
@@ -613,6 +620,35 @@ def test_an_installation_no_person_started_adds_no_slot(
     found = service.boundary_status(served, fake.run, fake.watcher_state)
     assert found is not None
     assert found.problems == ()
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (wrapper, words)
+        for wrapper in (accounts.wrapper_script({"xwvm00": 602}), "#!/bin/sh\n")
+        for words in (["--check"], ["--check-running"], [])
+    ],
+)
+def test_slots_nobody_can_tell_are_never_taken_for_none(
+    fake: FakeMachine,
+    monkeypatch: pytest.MonkeyPatch,
+    runner_home: Path,
+    capsys: pytest.CaptureFixture[str],
+    case: tuple[str, list[str]],
+) -> None:
+    """A wrapper is installed, but names none of the slots of the settings, or the accounts beside an older one gave no
+    answer: an installation no person started changes nothing."""
+    wrapper, words = case
+    monkeypatch.setenv("AGENT_RUNNER_HOME", str(runner_home))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    fake.mounted = True
+    fake.files[accounts.WRAPPER_PATH] = (wrapper, 0o755)
+    before = dict(fake.files)
+    assert workvm_cli.main(["--runner-account", "runner", *words]) == 1
+    assert capsys.readouterr().err == "runner.error code=workvm_slots_busy name=unknown\n"
+    assert fake.files == before
 
 
 def test_uninstall_removes_the_retired_accounts_too(

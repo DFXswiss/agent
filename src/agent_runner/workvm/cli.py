@@ -597,22 +597,31 @@ def _served(machine: Machine, planned: Sequence[tuple[int, str, int]]) -> Sequen
     (`service.installed_slots`: from the first one on, as the installed wrapper names them, or beside a wrapper without
     a table those whose account exists). A slot more would load an anchor the runner that just started does not know
     (`anchor_mismatch`), and it would end every work VM; so more slots come only with `agent-runner workvm install`,
-    before a restart. All of `planned` on a device where none is installed yet."""
-    named = accounts.wrapper_accounts(_read_or_none(machine, accounts.WRAPPER_PATH) or "")
+    before a restart. All of `planned` on a device where none is installed yet, which is one without a wrapper; beside
+    a wrapper that names none of them (another `vm_prefix`, or no answer about the accounts) nobody can tell which
+    slots serve: `workvm_slots_busy unknown`."""
+    wrapper = _read_or_none(machine, accounts.WRAPPER_PATH)
+    named = accounts.wrapper_accounts(wrapper or "")
     kept: list[tuple[int, str, int]] = []
     for slot in planned:
         if not (slot[1] in named if named is not None else _uid(machine.run, slot[1]) is not None):
             break
         kept.append(slot)
+    if not kept and wrapper is not None:
+        raise RunnerError("workvm_slots_busy", "unknown")
     return kept or planned
 
 
-def check_slots(ctx: Any) -> int:
+def check_slots(ctx: Any, *, restarts: bool = True) -> int:
     """Read-only, before a device that updates itself restarts its runner: the new runner counts the installed slots
     the settings on disk allow (`_served`; a changed memory reserve counts from a restart), and with fewer slots, or
     with one the loaded anchor blocks as retired, it finds another boundary than its own (`anchor_mismatch`) and ends
     every work VM until `install` ran. `workvm_slots_busy` while any slot account runs one, also when that cannot be
-    told. Settings that allow more slots than are installed change none (`_served`)."""
+    told. Settings that allow more slots than are installed change none (`_served`).
+
+    Without a restart (`restarts` false: the runner already runs the release) `install` would load an anchor the
+    runner, which still counts the slots of its start, does not know: it would end every work VM and start none until
+    a restart. So another number of slots is `workvm_slots_changed` then, whether a VM runs or not."""
     if not _root(ctx):
         raise RunnerError("workvm_root_required")
     config: Config = ctx.config(require=frozenset())
@@ -623,7 +632,10 @@ def check_slots(ctx: Any) -> int:
     retired = _retired(config, machine.run, len(planned))
     blocked = firewall.retired_uids(_read_or_none(machine, firewall.ANCHOR_PATH) or "")
     leaving = [account for account, uid in retired if uid not in blocked]
-    if leaving or any(uid in blocked for _, uid in slots):
+    changed = [*leaving, *(account for account, uid in slots if uid in blocked)]
+    if changed and not restarts:
+        raise RunnerError("workvm_slots_changed", changed[0])
+    if changed:
         _refuse_running(machine, [*(account for account, _ in slots), *leaving])
     ctx.out.fact("workvm.check", {"result": "ok", "slots": len(slots), "leaving": len(leaving)})
     return EXIT_OK
@@ -893,10 +905,12 @@ def cmd_image_list(_args: argparse.Namespace, ctx: Any) -> int:
 def main(argv: Sequence[str]) -> int:
     """`install` alone, without the runner's command line and its packages (module docstring): the facts on stdout, a
     refusal as `runner.error code=<code> [name=<name>]` on stderr with exit 1. No person started it, so it ends no
-    running VM (`_refuse_running`) and adds no slot (`_served`). With `--check` it changes nothing (`check_slots`)."""
+    running VM (`_refuse_running`) and adds no slot (`_served`). With `--check`, or `--check-running` when the
+    runner is not restarted, it changes nothing (`check_slots`)."""
     parser = argparse.ArgumentParser(prog="workvm-install")
     parser.add_argument("--runner-account", required=True)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--check-running", action="store_true")
     given = parser.parse_args(argv)
     args = argparse.Namespace(
         runner_account=given.runner_account,
@@ -915,7 +929,9 @@ def main(argv: Sequence[str]) -> int:
         config=lambda require: load_config(os.environ, platform=sys.platform, require=require),
     )
     try:
-        return check_slots(ctx) if given.check else cmd_install(args, ctx)
+        if given.check or given.check_running:
+            return check_slots(ctx, restarts=not given.check_running)
+        return cmd_install(args, ctx)
     except RunnerError as error:
         print(f"runner.error code={error.code}" + (f" name={error.name}" if error.name else ""), file=sys.stderr)
         return EXIT_FAILURE

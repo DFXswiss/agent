@@ -480,7 +480,8 @@ There is no feature switch.
   The work VM part of the host (`workvm install`) runs from the service's own clone of the proven commit, in a directory of root's, with the service's Python and without the packages of the release's environment, which belongs to the runner account (`workvm_source` when it cannot be read).
   Every update installs that part, because only the runner account's plan could say that nothing changed.
   A changed number of slots ends no running VM.
-  With fewer slots, or one the boundary blocks, the update refuses with `workvm_slots_busy` before its switch while a VM runs, and the part itself refuses the same way when a VM still runs in a slot that would go.
+  With fewer slots, or one the boundary blocks, the update refuses with `workvm_slots_busy` before its switch while a VM runs, asks again after the drain, and the part itself refuses the same way when a VM still runs in a slot that would go.
+  When the runner already runs the release it is not restarted and would not know the boundary of another number of slots, so the update refuses that with `workvm_slots_changed`, whether a VM runs or not.
   More slots than are installed it never adds, because the runner it just started counts only the installed ones; an operator adds them with `workvm install`.
   The version of Claude Code and the checksum of the service's own script come from the same clone.
   The release command, which an operator runs, takes it from the release's directory as before.
@@ -499,7 +500,7 @@ There is no feature switch.
   The service ends an update that still runs after two hours with every process it started (`update_timeout`), so it takes the next order.
   An update that did not reach its switch within an hour begins none (`switch_too_late`), and every command of a switch and its way back ends within a minute, the drain within six, so the switch itself starts the old runner again when one hangs.
   A launchd that does not answer counts neither as a stopped nor as a running runner: the store is not touched, and the start of the old runner is tried.
-  Should that end, or an update that broke off (exit 3), still meet a stopped runner, the service starts it, except while a switch is unfinished (`.switch-pending`): the store may then be half moved, and a person looks first.
+  Should that end, or an update that broke off (exit 3) or that a signal ended, still meet a stopped runner, the service starts it, except while a switch is unfinished (`.switch-pending`): the store may then be half moved, and a person looks first.
 - **The first device.**
   The first device of the rollout updates, runs the canary task of section 13 and only then the next device is ordered.
 - **Installed once by an operator.**

@@ -285,7 +285,7 @@ repository/ci rules,2026-12-26T13:30:25Z,311.183,4,pass,
 
 repository/contracts,2026-12-26T15:59:27Z,109.838,2,pass,
 
-repository/images and migrations,2026-12-26T17:34:06Z,99.644,2,pass,
+repository/images and migrations,2026-12-26T18:31:19Z,88.320,2,pass,
 
 runner/assignments and catch-up,2026-12-25T12:08:37Z,67.764,4,pass,
 
@@ -365,7 +365,7 @@ runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
 runner/vm: pool and placement,2026-12-24T13:45:26Z,97.112,4,pass,
 
-runner/workvm,2026-12-26T17:36:07Z,303.559,2,pass,
+runner/workvm,2026-12-26T18:32:18Z,274.263,2,pass,
 
 runner/workvm: browser,2026-12-26T14:48:24Z,31.062,4,pass,
 

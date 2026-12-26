@@ -722,6 +722,8 @@ exit 0
         (113, "unreadable", None, False),
         (113, None, 3, True),  # the update itself could not start the old runner again
         (113, "a file", 3, False),
+        (113, None, -9, True),  # a signal ended the update between the stop and the start
+        (113, "a file", -9, False),
         (113, None, 1, None),  # a refused update stopped nothing, and a release command may be at work
     ],
 )
@@ -749,7 +751,7 @@ def test_an_update_that_was_ended_leaves_no_stopped_runner(
     ended = None if code is None else subprocess.CompletedProcess([], code, b"", b"")
     monkeypatch.setattr(su, "bounded", lambda *args: ended if args[3] == su.INSTALL_S else BOUNDED(*args))
     found = bench.run(bench.ask())
-    assert (found["state"], found["exit"]) == ("failed", code)
+    assert (found["state"], found["exit"]) == ("failed", None if code is None else code & 0xFF)
     assert found["reason"] == ("update_timeout" if code is None else "update_failed")
     calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
     asked = [] if pending or started is None else ["print system/swiss.dfx.agent-runner"]

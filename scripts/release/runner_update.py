@@ -178,9 +178,10 @@ WORKVM_IMAGE_EXISTS = "runner.error code=workvm_image_exists"
 tag>`) is already there (`agent_runner.workvm.image.Builder.build`): the release then asks `workvm image list` whether
 the ready image is the one of the release's sources (`work_image_current`). The golden has no such refusal on the
 release's path: a build without `--tag` takes the next free version (`golden.Builder._version`)."""
-WORKVM_SLOTS_BUSY = "runner.error code=workvm_slots_busy"
-"""The line `agent_runner.workvm.cli` `main` prints when the device has fewer slots now and a VM still runs in one that
-would go: nobody asked for its end, so the installation waits for a person (`workvm_install`)."""
+WORKVM_SLOTS = re.compile(r"runner\.error code=(workvm_slots_busy|workvm_slots_changed)(?: |$)")
+"""The line `agent_runner.workvm.cli` `main` prints when the device has another number of slots now and going on would
+end a VM that runs (`workvm_slots_busy`), or leave the runner that runs on with a boundary it does not know
+(`workvm_slots_changed`): nobody asked for that, so the update waits for a person (`own_workvm`)."""
 OUTPUT_LINES = 40
 OUTPUT_WIDTH = 400
 """A failed image build prints the last `OUTPUT_LINES` lines of its own output, each cut to `OUTPUT_WIDTH` characters
@@ -1641,6 +1642,8 @@ def switch(device: Device, sha: str) -> None:
         # a release from before the drain has no `operations resume` (and nothing to end)
         release = device.release(sha)
         resume(device, release, "unknown" if drain_supported(device, release) else "unsupported")
+        if device.exact and device.workvms:  # `host` installs the work VM part under the runner that runs on
+            workvm_check(device, sha, restarts=False)
         device.say("switch", started, commit=sha[:12], state="current")
         return
     migrates = checked(device, sha)
@@ -1663,6 +1666,8 @@ def exchange(device: Device, sha: str, previous: str, started: float, *, migrate
     try:
         if drained == "unknown":
             drained = drain(device, old)
+        if device.exact and device.workvms:  # again: an operation the drain waited for may have started a work VM
+            workvm_check(device, sha, tries=1)  # `checked` read the same files, so nothing has to come from GitHub
         stop(device)
         # the old daemon's last hub connection, read after its stop (its PostgreSQL still runs): one during the drain
         # or the stop is no sign of the new runner (pattern of `install/update.py` `check`)
@@ -1945,17 +1950,21 @@ def workvm_install(device: Device, sha: str) -> None:
     own_workvm(device, sha, [], "workvm_install", EXIT_IMAGES)
 
 
-def workvm_check(device: Device, sha: str) -> None:
-    """Before the switch: `workvm_slots_busy` while the new runner would end a running work VM, because the settings on
-    disk give the device other slots than its boundary serves (`agent_runner.workvm.cli` `check_slots`)."""
-    own_workvm(device, sha, ["--check"], "workvm_check", EXIT_RED)
+def workvm_check(device: Device, sha: str, *, restarts: bool = True, tries: int = OWN_TRIES) -> None:
+    """Before the switch, and again after its drain: `workvm_slots_busy` while the new runner would end a running work
+    VM, because the settings on disk give the device other slots than its boundary serves (`agent_runner.workvm.cli`
+    `check_slots`). `restarts` false, when the runner already runs the release: `workvm_slots_changed` for any other
+    number of slots, because the runner that runs on would not know the boundary of the installation."""
+    own_workvm(device, sha, ["--check" if restarts else "--check-running"], "workvm_check", EXIT_RED, tries=tries)
 
 
-def own_workvm(device: Device, sha: str, words: Sequence[str], reason: str, code: int) -> None:
+def own_workvm(
+    device: Device, sha: str, words: Sequence[str], reason: str, code: int, *, tries: int = OWN_TRIES
+) -> None:
     """The work VM installation of `sha` on a device that updates itself, which never runs a file of the runner account
     as root: it takes the source from the update service's own clone, which holds the commit the service proved, into a
     directory of root's, and runs it with the Python of this script and nothing of the release's environment
-    (`agent_runner.workvm.cli` `main`). Red `reason` with `code`, or `workvm_slots_busy` and `workvm_source`."""
+    (`agent_runner.workvm.cli` `main`). Red `reason` with `code`, or one of `WORKVM_SLOTS` and `workvm_source`."""
     assignments = [f"{key}={value}" for key, value in sorted(device.env.items())]
     base = device.system.update_base
     try:
@@ -1969,14 +1978,14 @@ def own_workvm(device: Device, sha: str, words: Sequence[str], reason: str, code
         raise Red("workvm_source", code) from None
     with folder:
         tree = ["--work-tree", str(source), "read-tree", "-u", "--reset", f"{sha}:src"]
-        if own_git(device, *tree, env=[f"GIT_INDEX_FILE={folder.name}/index"]).returncode != 0:
+        if own_git(device, *tree, env=[f"GIT_INDEX_FILE={folder.name}/index"], tries=tries).returncode != 0:
             raise Red("workvm_source", code)
         argv = [sys.executable, "-I", "-c", INSTALL_BOOT, str(source), "--runner-account", device.user, *words]
         done = device.system.run(["/usr/bin/env", "-i", *assignments, *argv])
         if done.returncode != 0:
             device.system.out(f"release.host {reason}_output {plan_cause(done)}")
-            busy = any(line.startswith(WORKVM_SLOTS_BUSY) for line in done.stderr.splitlines())
-            raise Red("workvm_slots_busy" if busy else reason, code)
+            named = [found.group(1) for found in map(WORKVM_SLOTS.match, done.stderr.splitlines()) if found]
+            raise Red(named[-1] if named else reason, code)
 
 
 def host_wanted(device: Device, sha: str, workvm_host: bool) -> bool:

@@ -688,11 +688,15 @@ The daily backup and the organization exports
   - Action: nothing changed; compare the two commits and release the newer one
 - Line: `reason=workvm_slots_busy` (phase `all`, exit 1 or 4)
   - Meaning: the settings on disk give the device fewer work VM slots than it serves now (for example a larger memory reserve without a restart), or one its boundary blocks, and a VM runs; an update the device started itself ends none for that (§2.4).
-    The line before it names the slot, or `unknown` when the processes could not be read
+    The line before it names the slot, or `unknown` when the processes could not be read or the installed slot wrapper names none of the slots of the settings
   - Action: with exit 1 nothing changed: close the device, wait until its work VMs ended, then release again.
-    With exit 4 the new runner runs and starts no work VM: end the VM of the named slot, then run `workvm install` by hand as root ([work-vms.md §3](work-vms.md)); the release command alone skips it when the installation's code did not change
+    With exit 4 the new runner runs and starts no work VM: end the VM of the named slot, then run `workvm install` by hand as root ([work-vms.md §3](work-vms.md)); the release command alone skips it when the installation's code did not change.
+    When the wrapper names none of the slots, `workvm install` by hand is the way in both cases
+- Line: `reason=workvm_slots_changed` (phase `all`, exit 1)
+  - Meaning: the runner already runs the release, so it is not restarted, and the settings on disk give the device another number of work VM slots than are installed; the runner would not know the new boundary, end its work VMs and start none
+  - Action: nothing changed: close the device, wait until its work VMs ended, run `workvm install` by hand as root and restart the runner right afterwards ([work-vms.md §3](work-vms.md)), then release again
 - Line: `reason=workvm_check` (phase `all`, exit 1)
-  - Meaning: the check of the work VM slots before the switch failed; the line `release.host workvm_check_output` before it holds the error
+  - Meaning: the check of the work VM slots failed; the line `release.host workvm_check_output` before it holds the error
   - Action: nothing changed; correct what the error names in the daemon's settings, then release again
 - Line: `reason=update_config_untrusted` (phase `images`, exit 4)
   - Meaning: the configuration of the update service (§2.4) is a link, writable by others, not root's or not in the form a release command writes, so nobody knows whose approval keys it names; it stays as it is

@@ -249,7 +249,9 @@ class FakeDevice:
         self.workvm_rc = 0
         self.workvm_stderr = ""
         self.checks: list[str] = []
-        """What `current` named at every check of the slots before a switch (`workvm_check`)."""
+        """What `current` named at every check of the slots (`workvm_check`); `-running`: the runner runs on."""
+        self.check_from = 0
+        """The first check (1-based) that answers `check_rc`; those before it are green."""
         self.check_rc = 0
         self.check_stderr = ""
         self.pip_takes = 0.0
@@ -400,9 +402,11 @@ class FakeDevice:
                 return self.as_user(["git", "-C", *argv[own:]])
             assert f"AGENT_RUNNER_HOME={self.home}" in argv
             own = ru.INSTALL_BOOT in argv
-            if argv[-1] == "--check":
+            if argv[-1] in ("--check", "--check-running"):
                 assert own
-                self.checks.append(current(self))
+                self.checks.append(current(self) + argv[-1].removeprefix("--check"))
+                if len(self.checks) < self.check_from:
+                    return ru.Done(0)
                 return ru.Done(self.check_rc, "", self.check_stderr)
             self.installs.append(argv[argv.index(sys.executable) if own else argv.index("agent_runner") + 1 :])
             return ru.Done(self.workvm_rc, "", self.workvm_stderr)
@@ -1381,8 +1385,8 @@ def test_a_device_that_updates_itself_runs_no_file_of_the_runner_account_as_root
     with_workvms(device)
     device.service.mkdir(exist_ok=True)
     assert main(device, "all", "--commit", NEW, "--exact") == 0
-    [_checked, source], [install] = device.sources, device.installs
-    assert device.checks == [OLD]  # the slots are checked before the switch
+    [_checked, _again, source], [install] = device.sources, device.installs
+    assert device.checks == [OLD, OLD]  # the slots are checked before the switch, and again after its drain
     folder = source[source.index("--work-tree") + 1]
     assert source[source.index("--git-dir") + 1] == str(device.service / "repo.git")
     assert source[-1] == f"{NEW}:src"
@@ -1418,6 +1422,38 @@ def test_a_switch_that_would_end_a_running_vm_does_not_begin(mac: FakeDevice, co
     assert f"release.host workvm_check_output runner.error code={code}" in mac.lines
     assert (current(mac), mac.bootouts, mac.checks) == (NEW, [], [NEW])
     assert (mac.service / "floor").read_text(encoding="ascii") == NEW
+
+
+def test_a_vm_started_during_the_drain_stops_the_switch(mac: FakeDevice) -> None:
+    """The operation the drain waited for started it, after the first look at the slots."""
+    assert main(mac, "all", "--commit", NEW) == 0
+    mac.bootouts.clear()
+    mac.resumed.clear()
+    mac.installs.clear()
+    mac.check_from, mac.check_rc = 2, 1
+    mac.check_stderr = "runner.error code=workvm_slots_busy name=wvm00\n"
+    assert main(mac, "all", "--commit", OTHER, "--exact") == 1
+    assert mac.lines[-1] == "release.red phase=all reason=workvm_slots_busy exit=1"
+    assert mac.checks == [NEW, NEW]
+    assert (current(mac), mac.loaded, mac.bootouts, mac.installs) == (NEW, True, [], [])
+    assert mac.resumed == [NEW]  # the old runner executes again
+    assert not (mac.base / ru.SWITCH_PENDING).exists()
+
+
+def test_a_release_the_runner_already_runs_installs_no_other_slots(mac: FakeDevice) -> None:
+    """An operator installed the release before the rollout ordered it: the runner is not restarted, so it would not
+    know the boundary of another number of slots. A release command does as before."""
+    assert main(mac, "all", "--commit", NEW) == 0
+    assert mac.checks == []
+    mac.bootouts.clear()
+    mac.installs.clear()
+    mac.check_rc, mac.check_stderr = 1, "runner.error code=workvm_slots_changed name=wvm02\n"
+    assert main(mac, "all", "--commit", NEW, "--exact") == 1
+    assert mac.lines[-1] == "release.red phase=all reason=workvm_slots_changed exit=1"
+    assert (mac.checks, mac.installs, mac.bootouts) == ([f"{NEW}-running"], [], [])
+    mac.check_rc = 0
+    assert main(mac, "all", "--commit", NEW, "--exact") == 0
+    assert (len(mac.installs), mac.bootouts) == (1, [])
 
 
 def test_the_clone_of_the_runner_account_decides_nothing_root_does(mac: FakeDevice) -> None:
@@ -1457,7 +1493,8 @@ def test_a_source_that_does_not_come_at_once_is_asked_for_again(device: FakeDevi
     device.service.mkdir(exist_ok=True)
     device.source_tries = [128, 128]
     assert main(device, "all", "--commit", NEW, "--exact") == 0
-    assert len(device.sources) == ru.OWN_TRIES + 1  # for the check before the switch, then for the installation
+    # for the check before the switch, then once each for the check after its drain and for the installation
+    assert len(device.sources) == ru.OWN_TRIES + 2
     assert len(device.installs) == 1
 
 
@@ -1496,7 +1533,7 @@ def test_a_source_that_cannot_be_read_installs_nothing(device: FakeDevice, troub
     if trouble != "directory":
         device.service.mkdir(exist_ok=True)
         device.fail["read-tree"] = 128
-        device.source_tries = [0] if later else []
+        device.source_tries = [0, 0] if later else []
     code = 4 if later else 1
     assert main(device, "all", "--commit", NEW, "--exact") == code
     assert device.lines[-1] == f"release.red phase=all reason=workvm_source exit={code}"

@@ -649,7 +649,8 @@ def check(place: Place, config: Config, content: bytes, last: Mapping[str, Any])
 
 
 def start_runner(place: Place, config: Config) -> None:
-    """Start the runner's LaunchDaemon when an update that was killed or broke off (`BROKEN`) left it stopped. It looks
+    """Start the runner's LaunchDaemon when an update that was killed (by this service at its limit, or by any signal)
+    or broke off (`BROKEN`) left it stopped. It looks
     `START_TRIES` times, because launchd may end a daemon it was told to stop only now; one that does not answer says
     nothing, so the start is tried: launchd refuses it for a loaded daemon. Not while a switch is unfinished
     (`SWITCH_PENDING`, also when that cannot be read): its store may be half moved, so a person looks first."""
@@ -677,7 +678,7 @@ def install(place: Place, config: Config, commit: str, script: bytes) -> None:
     if done is None:
         start_runner(place, config)
         raise Refused("update_timeout")
-    if done.returncode == BROKEN:
+    if done.returncode == BROKEN or done.returncode < 0:  # a signal ended it, so it may not have started the old one
         start_runner(place, config)
     if done.returncode != 0:
         lines = done.stdout.decode("utf-8", "replace").splitlines()
