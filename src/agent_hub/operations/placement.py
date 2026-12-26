@@ -13,7 +13,7 @@ already holds the global audit lock (`agent_hub.operations.register`), so two re
   judges them (`agent_hub.capacity.room.eligible`: online, at or above the minimum runner version, with the keys of
   the workgroup's scope and the owner's credential key, paid, with a fresh load score and a free place), in one order
   for every candidate (`order`): the least strained first (`agent_hub.scheduler.core.room_key`, ADR-1284: VMs wait in
-  its queue, or it has no free VM slot and no ready pool VM), then the scheduler's order among equals (the smallest
+  its queue, or its really free RAM or its disk is short), then the scheduler's order among equals (the smallest
   occupancy once it takes the child, then the lowest load score - or, while the switch `placement_free_figure` is on
   and every eligible device has a free figure, that figure, the freer first, ADR-2020 D-2020-15, ML-22 - then the turn
   of the decision's round, ADR-1452);

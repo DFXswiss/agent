@@ -1,7 +1,6 @@
 """Heartbeat fields of the VM area (05-runner.md section 3.4, 03-api.md section 6.2; `sync/extensions.py`).
 
-- `capacity`: `{vm_memory_budget_mib, vm_memory_used_mib, vm_slots_total, vm_slots_free, pool_ready}` of the shared
-  `VmManager` (VMs being cloned or restarted count as used) plus the counters, settings and features of ADR-075
+- `capacity`: `{vm_memory_budget_mib, vm_memory_used_mib, pool_ready}` of the shared `VmManager` (VMs being cloned or restarted count as used) plus the counters, settings and features of ADR-075
   section 2 (`VmManager.report`), and with the regular heartbeat of the 15 s period the load measurement of the
   device (`cpu_use_pct`, `memory_use_pct`; ADR-819 section 2). An early heartbeat (`WsClient.beat_soon`) carries none.
   A central executor (a valid central certificate names this installation, `central.role.current`; ADR-538 section 1)
@@ -23,8 +22,6 @@ from agent_runner.vm.tasks import manager_for, vm_free
 NO_CAPACITY = {
     "vm_memory_budget_mib": 0,
     "vm_memory_used_mib": 0,
-    "vm_slots_total": 0,
-    "vm_slots_free": 0,
     "pool_ready": 0,
 }
 """What a central executor reports (ADR-538 section 1): it runs no session VM and has no VM capacity, so no session

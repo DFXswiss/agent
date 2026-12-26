@@ -504,8 +504,6 @@ MAX_FRAME_BYTES = 64 * 1024
 EMPTY_CAPACITY = {
     "vm_memory_budget_mib": 0,
     "vm_memory_used_mib": 0,
-    "vm_slots_total": 0,
-    "vm_slots_free": 0,
     "pool_ready": 0,
 }
 

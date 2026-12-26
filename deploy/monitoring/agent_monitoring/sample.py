@@ -4,8 +4,8 @@
 
 The snapshot has one device, a running VM with a working and an ended session, a pool VM whose probe failed, a
 stopped VM, four work VM slots and one subscription that cannot be measured, so every metric of the table of
-08-monitoring.md section 3 (with the ADR-042 name of the slot total and a daily model spend) has at least one series.
-`--capacity-low` leaves no VM slot free (`agent_runner_device_capacity_low 1`) and puts the running VM below its memory
+08-monitoring.md section 3 (with a daily model spend) has at least one series.
+`--capacity-low` leaves no RAM for a new VM (`agent_runner_device_capacity_low 1`) and puts the running VM below its memory
 reserve (`agent_runner_vm_memory_alarm 1`) and its free disk minimum (`agent_runner_vm_disk_low 1`). The file is written
 like the runner
 writes it (`write_atomic`: temp file, mode 0644, `rename`), once, or `--count` times every `--interval` seconds with a
@@ -51,10 +51,8 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
     capacity = Capacity(
         budget_mib=65536,
         used_mib=16384,
-        slots_total=8,
-        slots_free=0 if capacity_low else 6,
         pool_ready=1,
-        # the RAM a new VM may take (HOT-50): none when the capacity is low, else what the free slots need
+        # the RAM a new VM may take (HOT-50): none when the capacity is low, else what the budget has left
         room_mib=0 if capacity_low else 49152,
         room_now_mib=0 if capacity_low else 49152,
     )

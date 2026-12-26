@@ -113,8 +113,14 @@ def _vms(owner: psycopg.Connection[Any], desk: Desk, *, elsewhere: bool) -> None
         owner.execute(_VM_SAMPLES, values)
         owner.execute(_SESSION_SAMPLES, values)
         owner.execute(_LATEST)
+        # one VM under real pressure and no ready pool VM: the route reads the device's room as well (`density.room`)
         owner.execute(
-            'UPDATE hub.device SET capacity = \'{"vm_slots_free": 1, "pool_ready": 0}\'::jsonb WHERE id = %s',
+            "UPDATE hub.metric_latest SET mem_psi_some_avg60 = 0.5 WHERE entity_kind = 'vm' AND entity_id = %s",
+            (f"vm-{OWN_FIRST:08x}",),
+        )
+        owner.execute(
+            "UPDATE hub.device SET capacity = '{\"vm_memory_budget_mib\": 262144, \"memory_free_mib\": 200000,"
+            " \"memory_measured_free_mib\": 200000, \"pool_ready\": 0}'::jsonb WHERE id = %s",
             (desk.scene.device.id,),
         )
     owner.execute("ANALYZE " + ", ".join(TABLES))
@@ -173,6 +179,7 @@ def test_the_hubs_order_of_session_vms_and_the_device_state_stay_within_100_ms_a
         assert response.status_code == 200, response.text
     order = response.json()["session_vm_order"][desk.wg]
     assert len(order["order"]) + len(order["withheld"]) == OWN_VMS
+    assert any("hub.work_start" in shape for shape in _route_statements()), "the device's room was not read"
     # this scene's runs and runs over 100 ms of each statement (the hub keeps its figures per process; the slowest is
     # the process's, so the bound is judged on the runs over 100 ms of this scene)
     statements = {

@@ -6,7 +6,8 @@ The numbers of the cases are those of the evidence of ADR-1872 (4-core VMs of 8 
 
 from __future__ import annotations
 
-from datetime import timedelta
+import json
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -14,6 +15,8 @@ import pytest
 from agent_hub.outbox.handlers_metrics import LATEST_VALUES
 from agent_hub.placement import density
 from agent_hub.placement.density import VmFacts
+from agent_hub.scheduler.core import Candidate, Capacity, Load
+from agent_hub.scheduler.diskroom import NONE, Reserved
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.sessions.test_device_state import org_desk, state
@@ -148,8 +151,8 @@ def test_a_vm_crowded_only_by_the_target_is_named_last_never_withheld() -> None:
 
 
 def test_a_vm_under_real_pressure_is_withheld_while_the_device_can_start_one_else_named_last() -> None:
-    """Heavy work, a VM below its reserve or under memory pressure: withheld, so a VM starts earlier; without a free
-    slot or a ready pool VM it follows the others instead (the target refuses nothing). The runner takes a withheld VM
+    """Heavy work, a VM below its reserve or under memory pressure: withheld, so a VM starts earlier; without the room
+    for a VM or a ready pool VM it follows the others instead (the target refuses nothing). The runner takes a withheld VM
     last as well, when no stopped or new VM can be had (`agent_runner.vm.lifecycle._withheld_last`)."""
     vms = [
         vm("vm-0000000a", 10, 2867, largest=450, heavy=8),
@@ -179,22 +182,71 @@ def test_workgroups_are_decided_apart() -> None:
     }
 
 
+ROOM = {
+    "vm_memory_budget_mib": 262144,
+    "vm_memory_used_mib": 0,
+    "pool_ready": 0,
+    "cpus": 16,
+    "memory_free_mib": 200000,
+    "memory_measured_free_mib": 200000,
+    "disk_container_free_mib": 400000,
+    "disk_container_size_mib": 1000000,
+}
+"""A device with RAM, CPU and disk for one more VM of 4 cores and 8 GiB."""
+NO_RAM = {"memory_free_mib": 4096, "memory_measured_free_mib": 4096}
+
+
+def device(cpu_use_pct: int | None = 20, reserved: Reserved = NONE, **figures: int) -> Candidate:
+    capacity = {key: value for key, value in (ROOM | figures).items() if value >= 0}
+    load = None if cpu_use_pct is None else Load(cpu_use_pct, datetime.now(UTC), cpu_use_pct=cpu_use_pct)
+    return Candidate(
+        "device", True, Capacity.of(capacity), load=load, cores=capacity.get("cpus", 0), reserved=reserved,
+        session_cpus=4, session_memory_mib=8192, session_disk_mib=60 * 1024,
+    )  # fmt: skip
+
+
 @pytest.mark.parametrize(
-    ("capacity", "expected"),
+    ("found", "expected"),
     [
-        ({"vm_slots_free": 1, "pool_ready": 0}, True),
-        ({"vm_slots_free": 0, "pool_ready": 1}, True),
-        ({"vm_slots_free": 0, "pool_ready": 0}, False),
-        ({}, False),
-        (None, False),
-        ({"vm_slots_free": True}, False),
+        (device(), True),
+        (device(**NO_RAM), False),  # RAM alone
+        (device(memory_queued_mib=195000), False),  # taken by the queue
+        (device(reserved=Reserved(work_memory_mib=195000)), False),  # promised since the measurement
+        (device(cpu_use_pct=80), False),  # CPU alone: 3.2 of 16 cores free
+        (device(cpu_use_pct=75), True),
+        (device(cpu_use_pct=None), True),  # no fresh measurement: not judged by it, as in a placement
+        (device(disk_container_free_mib=110000), False),  # disk alone: 10000 MiB above the reserve
+        (device(**NO_RAM, pool_ready=1), True),  # a ready pool VM is there already
+        (device(memory_free_mib=-1, memory_measured_free_mib=-1), False),  # no report: no room is known
+        # the counts of an older runner's stored capacity decide nothing, in either direction
+        (device(**NO_RAM, vm_slots_free=9, vm_slots_total=9), False),
+        (device(vm_slots_free=0, vm_slots_total=9), True),
     ],
 )
-def test_a_new_vm_is_possible_only_by_the_stored_capacity(capacity: Any, expected: bool) -> None:
-    assert density.can_start_vm(capacity) is expected
+def test_a_new_vm_is_possible_only_by_the_free_ram_cpu_and_disk(found: Candidate, expected: bool) -> None:
+    assert density.can_start_vm(found) is expected
+
+
+def test_a_device_without_any_report_can_start_no_vm() -> None:
+    assert not density.can_start_vm(Candidate("device", True, Capacity.of(None), session_cpus=4))
 
 
 # -- the device state ------------------------------------------------------------------------------------------------
+
+
+def report(desk: Desk, cpu_use_pct: int = 20, **figures: int) -> None:
+    """The stored capacity `ROOM` of the desk's device with `figures`, and its load measured now."""
+    now, device_id = desk.hub.clock(), desk.scene.device.id
+    desk.execute("UPDATE hub.device SET capacity = %s::jsonb WHERE id = %s", json.dumps(ROOM | figures), device_id)
+    desk.execute(
+        "INSERT INTO hub.device_load (device_id, measured_at, cpu_use_pct, memory_use_pct, score)"
+        " VALUES (%s, %s, %s, 10, %s) ON CONFLICT (device_id, measured_at) DO UPDATE"
+        " SET cpu_use_pct = EXCLUDED.cpu_use_pct, score = EXCLUDED.score",
+        device_id, now, cpu_use_pct, cpu_use_pct,
+    )  # fmt: skip
+    desk.execute(
+        "UPDATE hub.device SET load_score = %s, load_measured_at = %s WHERE id = %s", cpu_use_pct, now, device_id
+    )
 
 
 def add_vm(desk: Desk, vm_id: str, *, cpus: int = 4, memory: int = 8192, state_: str = "running") -> None:
@@ -241,7 +293,7 @@ def test_the_device_state_names_the_hubs_order_from_stored_vms_sessions_and_samp
     """End to end over the real data path: samples with the `mem_reserve_bytes` a real 4-core guest sends (793 MiB,
     the monitoring light). An under-target VM is named before a dense one of an earlier ID; a dense VM is named last;
     a VM under memory pressure and the low-memory sample of 2026-12-19 (16 open at 1934 MiB) are withheld while the
-    device reports a free slot, named last without one. Suspended sessions are not counted, a VM of another package is
+    device has the RAM, the CPU and the disk for one more VM, named last without one of them. Suspended sessions are not counted, a VM of another package is
     not named."""
     desk = org_desk(world)
     task, main = desk.started()
@@ -264,27 +316,18 @@ def test_the_device_state_names_the_hubs_order_from_stored_vms_sessions_and_samp
     sample(desk, "vm", "vm-0000000e", guest_mem_available_bytes=5000 * MIB, load1=0.3,
            **(light | {"mem_psi_some_avg60": 0.5}))  # fmt: skip
     sample(desk, "vm", "vm-0000000f", guest_mem_available_bytes=1934 * MIB, load1=0.8, **light)
-    desk.execute(
-        "UPDATE hub.device SET capacity = %s::jsonb WHERE id = %s",
-        '{"vm_memory_budget_mib": 32768, "vm_memory_used_mib": 8192, "vm_slots_total": 4, "vm_slots_free": 1,'
-        ' "pool_ready": 0}',
-        desk.scene.device.id,
-    )
-    answer = state(fleet, desk.scene.device)
-    assert answer["session_vm_order"] == {
-        desk.wg: {
-            "order": ["vm-0000000b", "vm-0000000a", "vm-0000000c"],
-            "withheld": ["vm-0000000e", "vm-0000000f"],
-        }
-    }
-    # without a free slot or a ready pool VM the withheld VMs are named last instead: the target refuses nothing
-    desk.execute("UPDATE hub.device SET capacity = capacity || '{\"vm_slots_free\": 0}'::jsonb WHERE id = %s",
-                 desk.scene.device.id)  # fmt: skip
-    answer = state(fleet, desk.scene.device)
-    assert answer["session_vm_order"][desk.wg] == {
-        "order": ["vm-0000000b", "vm-0000000a", "vm-0000000c", "vm-0000000e", "vm-0000000f"],
-        "withheld": [],
-    }
+    withheld = {"order": ["vm-0000000b", "vm-0000000a", "vm-0000000c"], "withheld": ["vm-0000000e", "vm-0000000f"]}
+    report(desk)
+    assert state(fleet, desk.scene.device)["session_vm_order"] == {desk.wg: withheld}
+    # without the room for a VM and a ready pool VM the withheld VMs are named last instead: the target refuses nothing;
+    # the count of an older runner's stored capacity changes nothing
+    last = {"order": withheld["order"] + withheld["withheld"], "withheld": []}
+    scarce: tuple[dict[str, int], ...] = (NO_RAM, {"cpu_use_pct": 90}, {"disk_container_free_mib": 100000})
+    for figures in scarce:
+        report(desk, **figures, vm_slots_free=9)
+        assert state(fleet, desk.scene.device)["session_vm_order"][desk.wg] == last, figures
+    report(desk, **NO_RAM, pool_ready=1)
+    assert state(fleet, desk.scene.device)["session_vm_order"][desk.wg] == withheld
 
 
 def test_the_statement_sums_each_task_and_counts_heavy_sessions_from_stored_samples(world: World, fleet: Fleet) -> None:
@@ -302,7 +345,7 @@ def test_the_statement_sums_each_task_and_counts_heavy_sessions_from_stored_samp
     occupy(desk, second, second_main, "vm-0000000a", 3, mib=900, state_="suspended")  # neither open nor heavy
     sample(desk, "vm", "vm-0000000a", guest_mem_available_bytes=5000 * MIB, mem_reserve_bytes=793 * MIB, load1=0.4,
            mem_psi_some_avg60=0.0, mem_psi_full_avg60=0.0)  # fmt: skip
-    desk.execute("UPDATE hub.device SET capacity = '{\"vm_slots_free\": 1}'::jsonb WHERE id = %s", desk.scene.device.id)
+    report(desk)
     with desk.hub.pool.connection() as connection:
         (found,) = density.facts(connection, desk.scene.device.id, desk.hub.clock())
     assert (found.open, found.largest_mib, found.heavy, found.available_mib) == (10, 2000, 8, 5000)
@@ -317,7 +360,7 @@ def test_a_stale_sample_counts_as_none(world: World, fleet: Fleet) -> None:
     add_vm(desk, "vm-0000000a")
     occupy(desk, task, main, "vm-0000000a", 13, mib=10)
     sample(desk, "vm", "vm-0000000a", age_s=density.FRESH_SECONDS + 5, guest_mem_available_bytes=5000 * MIB)
-    desk.execute("UPDATE hub.device SET capacity = '{\"vm_slots_free\": 1}'::jsonb WHERE id = %s", desk.scene.device.id)
+    report(desk)
     # at or above the target without a fresh sample: withheld (fail safe)
     assert state(fleet, desk.scene.device)["session_vm_order"][desk.wg] == {"order": [], "withheld": ["vm-0000000a"]}
 

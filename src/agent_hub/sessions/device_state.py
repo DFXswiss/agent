@@ -525,9 +525,13 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     # the requesting device's row exists: the signature gate admitted it; its class (`vm_size.class_sql`, the stored
     # `vm_class`) and capacity from the row the device state keeps (`agent_hub.device.row`)
     device = cast(device_row.DeviceRow, request.device())
-    # ADR-1872: the hub's order of the device's running session VMs for new sessions, in one statement, only while the
-    # device has a session of the hub (no session, no placement)
-    order = density.section(request.connection, request.device_id, request.now, device.capacity) if sessions else {}
+    # ADR-1872: the hub's order of the device's running session VMs for new sessions, in one statement (three while one
+    # of them is under real pressure), only while the device has a session of the hub (no session, no placement)
+    order = (
+        density.section(request.connection, request.device_id, request.now, device.capacity, device.vm_class)
+        if sessions
+        else {}
+    )
     # ADR-1882 amendments of 2026-12-23: the tasks of the device whose Review 2 fell back to the base's model, and those
     # that cannot start the preferred model at all - one statement for both, only while the device has a session
     fell_back, task_models = (

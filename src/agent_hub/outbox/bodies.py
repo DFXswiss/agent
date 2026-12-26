@@ -5,9 +5,8 @@ The envelope (`items` with `origin_seq`, `item_kind` and an object `body`) is ch
 is checked here when the item is processed (`parse`): a body that breaks its contract is a content refusal of that item
 (`rejected` with `request_invalid`), and the sequence continues (a poison item must not block the stream). The models
 are strict, refuse unknown fields and use the patterns of `contracts/common.json#/$defs`. Integers that land in
-`integer` columns (`vm.memory_mib`, `vm.disk_gib`, `metric_sample.free_vm_slots`,
-`access_observation.record_version`) are capped at 2^31 - 1, at or below the contract's maximum, so that a too large
-value is a refusal instead of a database error.
+`integer` columns (`vm.memory_mib`, `vm.disk_gib`, `access_observation.record_version`) are capped at 2^31 - 1, at or
+below the contract's maximum, so that a too large value is a refusal instead of a database error.
 
 `event` and `wrap` bodies keep their inner object as it is: the event rules (`agent_hub.events.store`) and the wrap
 rules (`agent_hub.wraps.rules`) check them, as they do for `POST /v1/events` and `POST /v1/device/wraps`.
@@ -970,7 +969,9 @@ class MetricSample(Strict):
     uptime_seconds: Count | None
     reachable: bool
     state: StateText
-    free_vm_slots: Int4Count | None
+    free_vm_slots: Int4Count | None = None
+    """An older runner's count of VM slots: checked and dropped, so its queued samples are never refused
+    (contracts/changes/VM-SLOTS.md)."""
     free_mem_bytes: Count | None
     cpus: Annotated[int, Field(strict=True, ge=1, le=1024)] | None = None
     """VMs and work VMs only (platform overview): the configured vCPUs."""

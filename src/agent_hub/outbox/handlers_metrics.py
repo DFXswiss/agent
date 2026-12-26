@@ -20,7 +20,8 @@ The optional `cpus` of a VM or work VM sample (the configured vCPUs) is stored w
 (`agent_hub.platform.fleet`), and so is the optional memory inside the VM with its light (`MEMORY_COLUMNS`,
 08-monitoring.md section 1.1). The CPU health of a VM or work VM (CPU-HEALTH) is stored as it came; a sample of an
 older runner has none (NULL). Every float bound for a `real` column is rounded to 6 decimals first
-(`bodies.REAL_SAMPLE_FIELDS`), so a forged tiny value is stored as 0.0.
+(`bodies.REAL_SAMPLE_FIELDS`), so a forged tiny value is stored as 0.0. The `free_vm_slots` of an older runner's device
+sample is accepted and dropped (contracts/changes/VM-SLOTS.md); its column keeps what was stored before.
 Rollups and pruning belong to the monitoring area (HUB-16).
 
 The optional `purpose` of a work VM sample (ADR-1836: `work`, `test_run` or `ci`, by the scope the runner's own
@@ -68,7 +69,6 @@ COLUMNS = (
     "uptime_seconds",
     "reachable",
     "state",
-    "free_vm_slots",
     "free_mem_bytes",
     "cpus",
     *MEMORY_COLUMNS,
@@ -94,7 +94,6 @@ COLUMN_TYPES = {
     "uptime_seconds": "bigint",
     "reachable": "boolean",
     "state": "text",
-    "free_vm_slots": "integer",
     "free_mem_bytes": "bigint",
     "cpus": "smallint",
     "guest_mem_total_bytes": "bigint",
