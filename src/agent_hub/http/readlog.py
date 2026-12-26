@@ -31,6 +31,9 @@ window: every repeat count is committed before the stop ends, in the chain or wa
 keep the lock's queue from ever being empty, the waiting rows reach the chain only once it empties; they are never
 lost and counted in `GET /v1/orgs/{org}/audit/verify` (`reads_waiting`).
 
+A sweep also writes the rows of the accepted pieces of uploads whose window is over (`agent_hub.audit.pieces`,
+`_write_pieces`); their positions are committed with each piece and never only in a process's memory.
+
 Nothing is dropped; a process that is killed (not stopped) loses the repeat counts of its open windows, never the
 first row of a key, and a stop loses only those of a window whose first row was still being written, which it names
 in the log (`unplaced`). The reads a runner reports through its outbox count in a window whose first row waits like
@@ -68,7 +71,7 @@ from uuid import UUID
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from agent_hub.audit import readwait
+from agent_hub.audit import pieces, readwait
 from agent_hub.audit.chain import (
     AuditRow,
     StoredAudit,
@@ -381,7 +384,17 @@ class ReadLog:
         failure the rows wait for the next call. `final` is the flush of `stop`: it ends every window, as
         `all_windows` does."""
         with self._flushing:
+            self._write_pieces(0 if all_windows and not final else self.window)
             return self._flush(all_windows=all_windows or final)
+
+    def _write_pieces(self, window: float) -> None:
+        """Write the rows of the accepted pieces whose window is over (`agent_hub.audit.pieces.write_ended`), of every
+        process. Their positions are committed with each piece, so nothing of them is in this process's memory: a
+        failure is logged and the next sweep of any process writes them, and a stop ends no window early."""
+        try:
+            pieces.write_ended(self._pool, now=self._clock(), window=window)
+        except Exception:
+            LOG.error("read log: writing the rows of accepted pieces failed; they wait, committed, for the next sweep")
 
     def _chain_waiting(self) -> None:
         """Append the rows that wait for their place (any process's) while the audit lock is free

@@ -290,6 +290,13 @@ def piece(stage: Stage) -> None:
     stage.values.update(object=new_id(), index="0", ct=b64u_encode(ct), size=len(ct))
 
 
+def piece_stored(stage: Stage) -> None:
+    """A committed checkpoint of one piece, as large as the runner seals them."""
+    task, session = stage.values["task"], stage.values["session"]
+    saved = stage.checkpoints.saved(task, session, [secrets.token_bytes(PIECE_BYTES)])
+    stage.values.update(object=saved.object_id, index="0")
+
+
 def watched(stage: Stage) -> None:
     body = {"id": new_id(), "wg_id": stage.scene.wg, "epoch": 1, "sealed": SEALED_WATCH}
     stage.values["id"] = ok(stage.scene.admin.browser.post(f"/v1/orgs/{stage.scene.org}/repo-watches", json=body))["id"]
@@ -504,6 +511,7 @@ STATES: dict[str, Callable[[Stage], None]] = {
         milestone,
         minted,
         piece,
+        piece_stored,
         pinned,
         placement,
         pull,
