@@ -18,11 +18,13 @@ bound are printed (`E-87 known violation ...`), and it decides no verdict. With 
 (ADR-1963) the decision reads no signature and verifies no log for a row that holds. The state before the job
 `subscriptions.warm_signatures` held on 067193a (0 of 18 in three runs of both items, slowest 90.1 ms), but on d8db758
 every `POST /v1/tasks` of that state was over the bound again (6 of 6, 109.4 to 120.0 ms by the hub, against 228.1 to
-234.8 ms on develop 4be2ae3 in turn on the same VM), so its row is listed again. Single requests warm and after a
-restart were still over the bound (the inventory entries hold the figures), so the rows list both calls in those two
-states: `POST /v1/tasks` as V7 and `POST /v1/device/operations` (`subagent.request`) as V33 of
-`docs/platform/hub-call-inventory.md`, with the `COMMIT` of the decision as statement A12 there (the statement budget
-still judges it).
+234.8 ms on develop 4be2ae3 in turn on the same VM), so its row is listed again; on 21398b1 the same state of
+`POST /v1/device/operations` was over it as well (up to 127.2 ms, against 231.7 ms on develop d4999707 on the same VM),
+so its row is listed again too (the steering decision of 2026-12-26; its repair is the statement cut of #2707).
+Single requests warm and after a restart were still over the bound (the inventory entries hold the figures), so the
+rows list both calls in those two states: `POST /v1/tasks` as V7 and `POST /v1/device/operations`
+(`subagent.request`) as V33 of `docs/platform/hub-call-inventory.md`, with the `COMMIT` of the decision as statement
+A12 there (the statement budget still judges it).
 
 These rows repair nothing: they record an open priority 1 defect, not solved, listed by the owner's
 decisions on #1942 (option D of 2026-12-21; of 2026-12-22: "the overruns the owner accepted with option D are listed
@@ -129,6 +131,11 @@ KNOWN_OVER: dict[tuple[str, str], Known] = {
         "V33",
         "2026-12-22, 067193a, 1 of 120 after a restart and the job (the hub or the client at 100 ms or more, three"
         " runs of both items; slowest 108.2 ms)",
+    ),
+    ("POST /v1/device/operations", "after a restart before the job"): Known(
+        "V33",
+        "2026-12-25, 21398b1, 5 of 6 after a restart before the job (the hub or the client at 100 ms or more, one run"
+        " of both items; slowest 109.4 ms)",
     ),
 }
 """The calls and states of this test measured over 100 ms at 1,000 candidates, by the owner's decisions on #1942 of
