@@ -1,0 +1,12 @@
+{
+  "placement": 1,
+  "outcome": "done",
+  "rows": [
+    {
+      "list": "test-results",
+      "entry": "hub/tasks",
+      "line": "a line of the script",
+      "verdict": "fail"
+    }
+  ]
+}

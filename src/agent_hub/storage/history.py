@@ -786,6 +786,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "measuring_run": (Kept(ORG, ("id",)),),
         "measuring_job": (Kept(ORG, ("id",)),),
         "measuring_row": (Kept(ORG, ("run_id", "list", "entry")),),
+        # 20261226190000_measuring_placements: the setting is overwritten by an admin's next change
+        "measuring_setting": (Kept(ORG, ("org_id",)),),
         # the notes of tasks about a pull request (ADR-2925, 20261226153000_pull_note): only their delivery to the
         # responsible task changes them, once, never deleted
         "pull_note": (Kept(ORG, ("id",)),),

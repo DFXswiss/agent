@@ -552,6 +552,11 @@ class Estate:
                 (new_id(), org, wg, core_repo, self.session, self.task, now),
             ),
             (
+                "INSERT INTO hub.measuring_setting (org_id, task_id, free_percent, set_by, set_at)"
+                " VALUES (%s, %s, 30, %s, %s)",
+                (org, self.task, new_id(), now),
+            ),
+            (
                 # the repositories its installation reaches as GitHub last answered (ADR-1316 D-2)
                 "INSERT INTO hub.installation_reach (org_id, repos, read_at) VALUES (%s, %s, %s)",
                 (org, ["dfxswiss/agent", "dfxswiss/other"], now),

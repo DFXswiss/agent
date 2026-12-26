@@ -1032,15 +1032,21 @@ def _refusal(
 
 
 def _person_refusal(
-    connection: Connection, request: RegistrationRequest, task: TaskRow, switches: Switches
+    connection: Connection,
+    request: RegistrationRequest,
+    task: TaskRow,
+    *,
+    entry: repairs.Entry | None,
+    switches: Switches,
 ) -> tuple[str, str] | None:
     """H4a: a `person.request` without its request or for nobody it may reach is `rejected` (ADR-351); H4b: a
     `milestone.*` type without its clear field, or with one of another type, is `rejected` `params_invalid`
     (ADR-1049 section 8, `agent_hub.milestones.operations.refusal`); so is a `task.todo_*` type, and a `task.todo_drop`
     is `denied` `rights_denied` - only a person drops a to-do (`agent_hub.records.operations.refusal`); a `task.capture`
     without its entry, for a target it may not name or beyond the bound of its task is refused by
-    `agent_hub.tasks.repairs.refusal`, and a `pull.note` or `pull.note_list` without its pull request or for one the hub
-    keeps no row of by `agent_hub.records.notes.refusal`."""
+    `agent_hub.tasks.repairs.refusal`, which judges the `entry` the registration read once, and a `pull.note` or
+    `pull.note_list` without its pull request or for one the hub keeps no row of by `agent_hub.records.notes.refusal`.
+    """
     refused_milestone = milestone_ops.refusal(request.type, request.milestone_query, request.milestone_link)
     if refused_milestone is not None:
         return "rejected", refused_milestone
@@ -1048,7 +1054,7 @@ def _person_refusal(
     if refused_todo is not None:
         return refused_todo
     if request.type == TASK_CAPTURE:
-        return repairs.refusal(connection, request.task_capture, task)
+        return repairs.refusal(connection, request.task_capture, entry, task)
     if request.type in notes.TYPES:
         return notes.refusal(connection, request.type, request.pull_note, task, switches)
     if request.type != PERSON_REQUEST:
@@ -1062,6 +1068,7 @@ def _answer_person_request(
     outcome: Outcome,
     request: RegistrationRequest,
     task: TaskRow,
+    entry: repairs.Entry | None,
     *,
     accepted: bool,
     parent: Parent,
@@ -1082,13 +1089,13 @@ def _answer_person_request(
         "switches": switches,
         "depth": parent.depth,
     }
-    # the refusal checks required the field of the type
+    # the refusal checks required the field of the type, and the entry of a `task.capture`
     if request.type == PERSON_REQUEST:
         captured = requests.create(connection, task, cast(requests.PersonRequest, request.person_request), **by)
         outcome.body["request_task_id"] = str(captured)
     else:
         capture = cast(repairs.TaskCapture, request.task_capture)
-        outcome.body[CAPTURE] = repairs.assign(connection, task, capture, **by)
+        outcome.body[CAPTURE] = repairs.assign(connection, task, capture, cast(repairs.Entry, entry), **by)
 
 
 def _answer_note(
@@ -1639,11 +1646,12 @@ def _decide(
     dispatched: dispatch.Decision | None = None,
     readied: readying.Decision | None = None,
     recorded: review_records.Decision | None = None,
+    entry: repairs.Entry | None = None,
 ) -> tuple[str, str | None, dedupe.Held | None, bool]:
     """The decision of checks H1-H6 (module docstring, step 4); `dispatched` is the decision of H4c, `readied` the
     one of H3e (Ready, `agent_hub.operations.readying`), `recorded` the one of H3f (a review record,
-    `agent_hub.operations.review_records`). The last element says whether H3f itself refused (an earlier check that
-    refuses with the same code names no reason of H3f)."""
+    `agent_hub.operations.review_records`), `entry` the entry of a `task.capture` (H4a). The last element
+    says whether H3f itself refused (an earlier check that refuses with the same code names no reason of H3f)."""
     refused = _refusal(
         connection,
         request,
@@ -1655,7 +1663,7 @@ def _decide(
         features=features,
     )
     if refused is None:
-        refused = _person_refusal(connection, request, task, features)
+        refused = _person_refusal(connection, request, task, entry=entry, switches=features)
     if refused is None:
         refused = _combination_refusal(connection, request, task)
     if refused is None:
@@ -1849,6 +1857,8 @@ class _Accepted:
     """The decision of H3e (Ready), computed once by `register` (ADR-1191)."""
     recorded: review_records.Decision | None = None
     """The decision of H3f (a review record), computed once by `register` (ADR-1191)."""
+    entry: repairs.Entry | None = None
+    """The entry of a `task.capture`, read once by `register` (ADR-2778)."""
     todo: dict[str, Any] | None = None
     """The answer of the to-do work `register` did before the operation's audit row (`_todo_work`)."""
 
@@ -1874,6 +1884,7 @@ def _answer_work(
         outcome,
         request,
         task,
+        decided.entry,
         accepted=decided.accepted,
         parent=decided.parent,
         now=now,
@@ -2238,6 +2249,8 @@ def _register(
     dispatched = dispatch.decide(
         connection, request.type, request.dispatch_pull, wg_id=task.wg_id, task_id=task.id, switches=switches
     )
+    # ADR-2778: one read of the entry, reused for the refusal and the assignment - its target may close in between
+    entry = repairs.read(connection, request.task_capture, task)
     # one statement for every feature flag and the runner version (H3e and the answer)
     # ADR-1882 amendment of 2026-12-23: a reviewer whose preferred model cannot be used for the task runs the base's
     # `review2_model`; every check below judges the request on that model
@@ -2256,11 +2269,11 @@ def _register(
         dispatched=dispatched,
         readied=readied,
         recorded=recorded,
+        entry=entry,
     )
     # H3b names its end of a review comment by a marker (`reviews.ENDED`): written as `params_invalid`, flag beside it
     ended = error_code == reviews.ENDED
-    if ended:
-        error_code = reviews.ENDED_CODE
+    error_code = reviews.ENDED_CODE if ended else error_code
     duplicate_of = None if held is None else held.operation_id
     state, error_code, booking, mac_refused = _mac_decision(
         connection, request, task, device, decision=(state, error_code), switches=switches, now=now
@@ -2365,6 +2378,7 @@ def _register(
             dispatched=dispatched,
             readied=readied,
             recorded=recorded,
+            entry=entry,
             todo=worked,
         ),
         now=now,
