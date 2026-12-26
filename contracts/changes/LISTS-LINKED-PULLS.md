@@ -31,11 +31,17 @@ A request without the new parameters gets exactly the answer of before.
 
 The hub takes no search text for this list: the search text stands in the fragment of the address and never leaves the browser (`docs/platform/spec/06-web.md`, D-796-4), and the address of a linked pull request is sealed (ADR-014).
 
+## Order of the releases
+
+The web part merges after its hub part.
+Both ship in one hub image and one release, so there is no separate deployment and no fallback.
+
 ## Hub
 
 - `agent_hub.contexts.store.list_links` reads every open link once without its body, the facts of all of them in two statements (`open_facts`) and the bodies of the page's rows, on every page of a list with `sort`, `kept` or `auto`.
   The number of open links is bounded by the open work of a workgroup, not by its history.
-- The figures of such a first page come from the same facts, by the same rules as the aggregates of before.
+- `counts` of every first page of the open list come from the same facts, by the same rules as the aggregates of before, which are gone: `untold_count_of` and `_open_counts` of `agent_hub.contexts.store`, named in PULLS-ONE-PAGE.md, and the statement of `open_counts` in PR-AGE-RESPONSIBLE.md.
+  So the condition of the counted link (PR-LINK-SAME.md) is answered once per request, and `agent_hub.contexts.same.counted` compares a link only with other links of its pull request; no answer changes (`docs/platform/hub-call-inventory/V36.md`).
 - `total` of the open list is the number of rows read anyway; of another list it is the number of its rows when it ends on the first page, else one count that ends at 10,001 links (`LINKS_TOTAL_MAX`), so no counter is stored and no migration is needed.
 - `src/agent_hub/contexts/watch.py` and `src/agent_hub/automerge/store.py`, protected paths of auto-merge, are not changed.
 - Tests: `tests/platform/hub/contexts/test_pr_sorted.py`, the timing in `test_pr_sorted_timing.py`.

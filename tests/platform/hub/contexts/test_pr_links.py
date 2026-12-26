@@ -16,7 +16,7 @@ import pytest
 
 from agent_hub.automerge import store as automerge
 from agent_hub.contexts import watch
-from agent_hub.contexts.store import OPEN_FILTER, STALE_AFTER, open_counts
+from agent_hub.contexts.store import OPEN_FILTER, STALE_AFTER, open_counts, open_facts
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time, parse_time
 from tests.platform.hub.agents.support import agent_client
@@ -683,11 +683,12 @@ def test_the_open_list_counts_every_open_link_and_marks_the_old_ones(checkpoints
 def test_the_counts_are_the_rules_of_the_rows_over_every_open_link(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any]
 ) -> None:
-    """ADR-1191 section 6: `counts` come from aggregates (`store.open_counts`), not from reading every open link's
-    watch, untold and auto-merge facts - and they are exactly what those reads give over every open link: each kind of
-    link counted or not (a conflict told and untold, a link read or reported long ago or never, a fresh one; wanted by
-    its setting or by its task's mode, with a stored `waiting`, `merging`, `merged`, `stopped` or none; the default
-    (`inherit`, the task's mode off), with a stored `waiting` the classes decided, unread or not decided by them; `off`;
+    """ADR-1191 section 6: `counts` come from two statements over the open links (`store.open_facts`), not from
+    reading every open link's watch, untold and auto-merge facts - and they are exactly what those reads give over every
+    open link: each kind of link counted or not (a conflict told and untold, a link read or reported long ago or never,
+    a fresh one; wanted by its setting or by its task's mode, with a stored `waiting`, `merging`, `merged`, `stopped`
+    or none; the default (`inherit`, the task's mode off), with a stored `waiting` the classes decided, unread or not
+    decided by them; `off`;
     ended, merged by the watch, of a closed task) - in a workgroup switched on with a valid merge account; neither the
     switch, the account nor the classes change whether `view` shows `waiting`, only its reason."""
     scene, desk = checkpoints.scene, checkpoints.outbox.desk
@@ -839,7 +840,7 @@ def test_the_counts_are_the_rules_of_the_rows_over_every_open_link(
     rows = owner.execute(
         f"SELECT epoch, tag, NULL, NULL, NULL, NULL, created_at FROM hub.pr_link WHERE wg_id = %s{OPEN_FILTER}", (wg,)
     ).fetchall()
-    assert open_counts(owner, wg, rows, now=now) == read
+    assert open_counts(rows, open_facts(owner, wg, rows, now=now), now) == read
     # `waiting` in SQL (`automerge.WAITING_SQL`) decides every open link as `view` does, not only the total
     waits = (
         f"SELECT pr_link.epoch, pr_link.tag FROM hub.pr_link{automerge.WAITING_JOINS}"

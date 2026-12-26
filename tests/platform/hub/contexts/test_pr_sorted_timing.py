@@ -7,9 +7,11 @@ The volume is the one of `test_pr_age_filter_timing` (620 open links over 1000 t
 beside 6000 links that ended, with involvement rows), here with `INVOLVED` involvement rows for every link and every
 second task closed (docs/platform/hub-call-inventory/V36.md: only for a link of a closed task the hub looks for an open
 task that works on it, and on this volume the planner hashed every involvement row for that look), a kept state for
-three of four open links and a stored auto-merge state for every third. `MORE` further ended links come after the open
-lists are measured, so the count of every link meets its end (`agent_hub.contexts.store.LINKS_TOTAL_MAX`): with them in
-the table the planner no longer chose that plan, and the open lists would not be held to it. The obligations are the
+three of four open links and a stored auto-merge state for every third. The open lists are measured twice: on this
+volume, and with `BESIDE` further workgroups of the same links and involvement rows beside it, where the planner probes
+the index instead and the number of the looks decides the time. `MORE` further ended links come after the open lists
+are measured, so the count of every link meets its end (`agent_hub.contexts.store.LINKS_TOTAL_MAX`): with them in the
+table the planner no longer chose the first plan, and the open lists would not be held to it. The obligations are the
 volume of `test_merge_obligations_timing`.
 
 Each request is measured once, from the client's call to its answer through the hub app, and every single one must hold
@@ -29,6 +31,7 @@ import psycopg
 import pytest
 
 from agent_hub.contexts import store
+from agent_hub.crypto.ids import uuid7
 from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
@@ -48,6 +51,8 @@ INVOLVED = 20
 """Involvement rows per link (132,400 rows)."""
 TAG = "substr(md5(i::text) || md5((i + 7)::text), 1, 42) || 'A'"
 """The tag of the `i`-th link, of the contract's form: only such a link has involvement rows (`involve`)."""
+BESIDE = 4
+"""Further workgroups with the links and involvement rows of the measured one (662,000 involvement rows in all)."""
 MORE = 6000
 """Links that ended beside those of `seed`: more than `LINKS_TOTAL_MAX` in all."""
 ROUTE = "GET /v1/workgroups/{wg}/pr-links"
@@ -78,6 +83,30 @@ def facts(owner: psycopg.Connection[Any], checkpoints: Checkpoints) -> None:
         (scene.wg,),
     )
     owner.execute("ANALYZE hub.pr_link_watch, hub.auto_merge_state")
+
+
+def beside(owner: psycopg.Connection[Any], checkpoints: Checkpoints) -> None:
+    """The links, kept states and involvement rows of the workgroup once more in each of `BESIDE` further ones."""
+    others, wg = [str(uuid7()) for _ in range(BESIDE)], checkpoints.scene.wg
+    owner.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, linked_by, sealed, created_at, outcome,"
+        " outcome_at, outcome_seen_at, assignee_id) SELECT o, l.epoch, l.tag, l.task_id, l.session_id, l.linked_by,"
+        " l.sealed, l.created_at, l.outcome, l.outcome_at, l.outcome_seen_at, l.assignee_id"
+        " FROM hub.pr_link l, unnest(%s::uuid[]) o WHERE l.wg_id = %s",
+        (others, wg),
+    )
+    owner.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since)"
+        " SELECT o, w.epoch, w.tag, w.state, w.conflict_key, w.checked_at, w.polled_at, w.conflict_since"
+        " FROM hub.pr_link_watch w, unnest(%s::uuid[]) o WHERE w.wg_id = %s",
+        (others, wg),
+    )
+    owner.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " SELECT gen_random_uuid(), o, i.epoch, i.tag, i.task_id, i.session_id, i.role, i.sealed, i.at, i.created_at"
+        " FROM hub.pr_involvement i, unnest(%s::uuid[]) o WHERE i.wg_id = %s",
+        (others, wg),
+    )
 
 
 def ended(owner: psycopg.Connection[Any], checkpoints: Checkpoints) -> None:
@@ -137,6 +166,27 @@ def hold(figures: timing.Timings, measured: dict[str, list[float]]) -> None:
     assert longest.largest * 1000 <= BOUND_MS, f"a statement over {BOUND_MS} ms: {longest}"
 
 
+def open_lists(read: Read, persons: list[str], measured: dict[str, list[float]]) -> None:
+    """The previews in each order, alone, with an age and with each person, and every page of a list page in each order
+    and with each filter."""
+    for sort in store.SORTS:
+        measured["previews"] += [read({**PREVIEW, "sort": sort})[1] for _ in range(RUNS)]
+        measured["of an age"] += [read({**PREVIEW, "sort": sort, "age": "24h"})[1] for _ in range(RUNS)]
+        measured["of a person"] += [read({**PREVIEW, "sort": sort, "person": person})[1] for person in persons]
+        count, took = pages(read, {"state": "open", "sort": sort})
+        assert count == OPEN
+        aged, took_aged = pages(read, {"state": "open", "sort": sort, "age": "24h"})
+        assert 0 < aged < OPEN
+        measured["pages"] += took + took_aged
+    sizes: list[int] = []
+    for name, value in itertools.chain((("kept", one) for one in store.KEPT), (("auto", one) for one in store.AUTO)):
+        count, took = pages(read, {"state": "open", "sort": "need", name: value})
+        sizes.append(count)
+        measured["pages"] += took
+    assert max(sizes) < OPEN
+    assert sum(size > 0 for size in sizes) == len(sizes) - 1, sizes  # no link is `merging`
+
+
 @pytest.mark.timing
 def test_the_ordered_and_filtered_open_lists_answer_within_100_ms(
     checkpoints: Checkpoints,
@@ -167,20 +217,10 @@ def test_the_ordered_and_filtered_open_lists_answer_within_100_ms(
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
     measured: dict[str, list[float]] = {"previews": [], "of a person": [], "of an age": [], "pages": [], "every": []}
-    for sort in store.SORTS:
-        measured["previews"] += [read({**PREVIEW, "sort": sort})[1] for _ in range(RUNS)]
-        measured["of an age"] += [read({**PREVIEW, "sort": sort, "age": "24h"})[1] for _ in range(RUNS)]
-        measured["of a person"] += [read({**PREVIEW, "sort": sort, "person": person})[1] for person in persons]
-        count, took = pages(read, {"state": "open", "sort": sort})
-        assert count == OPEN
-        measured["pages"] += took
-    sizes: list[int] = []
-    for name, value in itertools.chain((("kept", one) for one in store.KEPT), (("auto", one) for one in store.AUTO)):
-        count, took = pages(read, {"state": "open", "sort": "need", name: value})
-        sizes.append(count)
-        measured["pages"] += took
-    assert max(sizes) < OPEN
-    assert sum(size > 0 for size in sizes) == len(sizes) - 1, sizes  # no link is `merging`
+    open_lists(read, persons, measured)
+    beside(owner, checkpoints)
+    quiet(migrated_db, *SEEDED, *tables)
+    open_lists(read, persons, measured)
     ended(owner, checkpoints)
     quiet(migrated_db, "hub.pr_link")
     for _ in range(RUNS):
