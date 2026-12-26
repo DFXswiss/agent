@@ -159,14 +159,17 @@ def _measured(
     hub_time: HubTime,
     holds: LockHolds,
     starts: Starts,
+    ahead: Callable[[], None],
 ) -> list[float]:
     """`TRIES` calls of `call` (one request each, answering the session it created), each followed by the worker;
-    printed: the figures of the module docstring. The durations at the hub."""
+    `ahead` runs before each, outside its times. Printed: the figures of the module docstring. The durations at the
+    hub."""
     before = _statements((route, WORKER))
     holds.clear()
     hub: list[float] = []
     delays: list[float] = []
     for _ in range(TRIES):
+        ahead()
         seen = len(hub_time.seconds)
         begun = time.perf_counter()
         session = call()
@@ -202,14 +205,17 @@ class Watched:
         self.requests: dict[str, list[float]] = {}
         self.held: dict[str, list[float]] = {}
 
-    def measured(self, name: str, route: str, call: Callable[[], str]) -> None:
-        """`_measured` of `route` under `name`; at least one of its transactions and one of the worker's held the lock,
-        so a hold the watchers no longer see fails here."""
+    def measured(
+        self, name: str, route: str, call: Callable[[], str], ahead: Callable[[], None] = lambda: None
+    ) -> None:
+        """`_measured` of `route` under `name`, `ahead` before each call. The route and the worker each held the lock at
+        least once per call, `TRIES` times in all, so holds the watchers no longer see fail here."""
         self.requests[name] = _measured(
-            name, route, call, hub_time=self._hub_time, holds=self._holds, starts=self._starts
+            name, route, call, hub_time=self._hub_time, holds=self._holds, starts=self._starts, ahead=ahead
         )
         found = {owner: list(held) for owner, held in self._holds.held.items()}
-        assert {route, WORKER} <= set(found), f"{name}: the audit lock was held by {sorted(found)}"
+        seen = {owner: len(found.get(owner, [])) for owner in (route, WORKER)}
+        assert min(seen.values()) >= TRIES, f"{name}: the audit lock was held {seen} times in {TRIES} calls"
         self.held.update({f"{name}, audit lock held by {owner}": held for owner, held in found.items()})
 
     def over(self, bound: float) -> dict[str, list[float]]:

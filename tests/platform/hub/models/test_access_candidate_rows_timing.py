@@ -7,7 +7,9 @@ for it, each with a complete reading, of one owner and of ten owners), with the 
 (`agent_hub.models.candidate_rows`). Each request is timed by the hub itself as section 2 measures it
 (`agent_hub.http.timing`, the line `hub.request ... ms=`: from the hand-over of the request to the last byte of its
 answer) and by the client, every single request; the client does not wait for the worker
-(`tests/platform/hub/scheduler_hold.unwaited`).
+(`tests/platform/hub/scheduler_hold.unwaited`). The worker's placement and its hold of the audit lock are measured, warm
+and after a restart, by `test_the_placement_after_the_answer_at_a_thousand_candidates` of
+`test_access_candidates_timing.py`.
 
 Three series per request (`STATES`): warm; right after a restart, before the job `access.candidate_rows` has run (the
 hub's process caches emptied and the pool's connections replaced by new ones, `_restart`, as #1942's timing test

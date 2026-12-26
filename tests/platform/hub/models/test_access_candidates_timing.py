@@ -11,7 +11,8 @@ worker (`tests/platform/hub/scheduler_hold.unwaited`).
 
 What the worker's placement costs at that volume - its statements, how long it holds the global audit lock and when the
 device is told its session - is measured by
-`test_the_placement_after_the_answer_at_a_thousand_candidates` for both calls that create a main session.
+`test_the_placement_after_the_answer_at_a_thousand_candidates` for both calls that create a main session, warm and right
+after a restart.
 
 Three series per request (`STATES`): warm; right after a restart whose job `subscriptions.warm_signatures` has run
 (the hub's process caches emptied and the pool's connections replaced by new ones, `_restart`, then the job); and
@@ -421,17 +422,31 @@ def test_the_requests_that_decide_an_access_answer_within_100_ms_at_a_thousand_c
 def test_the_placement_after_the_answer_at_a_thousand_candidates(
     keys: Keys, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`POST /v1/tasks` and a follow-up that creates a main session, warm as a start leaves the hub (every signature
-    checked and the candidate lists prepared, both `at_start`): the worker decides each new session over every candidate
-    after the answer. `Watched` prints, for each of 20 calls per route, the request at the hub, the statements of the
-    route and of the worker, each hold of the global audit lock and the time until the device is told. No request and
-    no hold reaches `BOUND`: every other writer waits for that lock in one statement, which would last as long. No row
-    of `KNOWN_OVER` covers a figure of this test."""
+    """`POST /v1/tasks` and a follow-up that creates a main session: the worker decides each new session over every
+    candidate after the answer. Three states, 20 calls per route each: warm; right after a restart whose two jobs of a
+    start have run (every signature checked and the candidate lists prepared, both `at_start`), as a started hub serves
+    its first request; and right after a restart without them, with the lists stored before it. `Watched` prints, for
+    each call, the request at the hub, the statements of the route and of the worker, each hold of the global audit lock
+    and the time until the device is told. No request and no hold reaches `BOUND` in any state: every other writer waits
+    for that lock in one statement, which would last as long. No row of `KNOWN_OVER` covers a figure of this test."""
     desk = _desk(keys)
     desk.online(keys.device, ROOM)
     desk.set_capacity(keys.device, ROOM)
-    assert verdict.warm(lambda: transaction(keys.hub.pool), keys.hub.config.platform_root_key) == CANDIDATES
-    jobs.candidate_rows_pass(keys.hub)
+
+    def started_jobs() -> None:
+        assert verdict.warm(lambda: transaction(keys.hub.pool), keys.hub.config.platform_root_key) == CANDIDATES
+        jobs.candidate_rows_pass(keys.hub)
+
+    def cold() -> None:
+        _restart(keys)
+        settings.bind(keys.hub.config)  # as a start does before it serves
+
+    def restarted() -> None:
+        cold()
+        started_jobs()
+        _new_connections(keys)  # the jobs used the new connections: the call gets new ones again
+
+    started_jobs()
     quiet(migrated_db, "hub.access_candidate", "hub.access_candidate_list")
     writer = keys.bill.scene.writer
     tasks: list[str] = []
@@ -447,11 +462,18 @@ def test_the_placement_after_the_answer_at_a_thousand_candidates(
         assert response.status_code == 200, response.text
         return str(response.json()["session_id"])
 
+    states: tuple[tuple[str, Callable[[], None]], ...] = (
+        (WARM, lambda: None),
+        (AFTER_JOB, restarted),
+        (BEFORE, cold),
+    )
     decided = _decided(keys)
     with watched(keys.hub.app, monkeypatch) as placements:
-        placements.measured(f"{CREATE} (1,000 candidates)", CREATE, created)
-        for task in tasks:
-            keys.execute(_ENDED, keys.hub.clock(), task)
-        placements.measured(f"{PROMPT} (new main session, 1,000 candidates)", PROMPT, followed)
-    assert _decided(keys) == decided + 2 * TRIES, "the worker decided each new main session over every candidate"
+        for state, ahead in states:
+            placements.measured(f"{CREATE} (1,000 candidates, {state})", CREATE, created, ahead)
+            for task in tasks:
+                keys.execute(_ENDED, keys.hub.clock(), task)
+            placements.measured(f"{PROMPT} (new main session, 1,000 candidates, {state})", PROMPT, followed, ahead)
+    calls = 2 * TRIES * len(states)
+    assert _decided(keys) == decided + calls, "the worker decided each new main session over every candidate"
     assert placements.over(BOUND) == {}
