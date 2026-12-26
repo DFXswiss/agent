@@ -135,6 +135,10 @@ export interface FullListPageProps<T> extends ShellProps {
   readonly hasMore?: boolean;
   readonly loading?: boolean;
   readonly onLoadMore?: () => void;
+  /** Whether the last read of a further page failed, and whether further rows come by themselves while scrolling instead
+   *  of by a control (`WindowedList`): the form of every new list page. */
+  readonly failed?: boolean;
+  readonly byScroll?: boolean;
   /** The head of the columns of a list whose rows lay their cells out as a table (the design's card table): the rows
    *  and this head stand in one card, the head on its surface with a line below it. Absent: the plain list. */
   readonly tableHead?: ReactNode;
@@ -404,6 +408,8 @@ function Listed<T>(
           {...(props.hasMore !== undefined && { hasMore: props.hasMore })}
           {...(props.loading !== undefined && { loading: props.loading })}
           {...(props.onLoadMore !== undefined && { onLoadMore: props.onLoadMore })}
+          {...(props.failed !== undefined && { failed: props.failed })}
+          {...(props.byScroll !== undefined && { byScroll: props.byScroll })}
           empty={
             partial ? (
               // no loaded item is shown while the hub has a further page: the page says nothing about the whole list

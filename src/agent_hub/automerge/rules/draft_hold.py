@@ -145,7 +145,13 @@ READY_KINDS = frozenset({"ready_for_review", "convert_to_draft"})
 
 
 HOLD_STATES = frozenset({"none", "held", "unavailable"})
-UNREAD: dict[str, Any] = {"state": "unavailable", "holder": None, "else": "unavailable", "ready": None}
+UNREAD: dict[str, Any] = {
+    "state": "unavailable",
+    "holder": None,
+    "else": "unavailable",
+    "ready": None,
+    "newest": None,
+}
 HUB_WRITERS = APP_LOGINS
 """The logins of the coordinator role's writer of every organization: the one App of DFX Agent (ADR-1759), whose
 `ready_for_review` is the hub's own Ready (`prflow.live.GitHubWriter`, ADR-1939)."""
@@ -170,6 +176,18 @@ def _newest_ready(events: list[Any]) -> dict[str, Any] | None:
             else "other"
         )
         return {"by": by, "at": at}
+    return None
+
+
+def _newest_kind(events: list[Any]) -> str | None:
+    """The kind of the newest draft or ready event of the timeline (newest first), whoever made it: `ready` or `draft`;
+    None without one or for an entry that does not read. A pull request out of draft whose newest event is a `draft` has
+    an event the timeline does not show yet (`agent_hub.prflow.facts.send_back`)."""
+    for event in events:
+        if not isinstance(event, Mapping):
+            return None
+        if event.get("event") in READY_KINDS:
+            return "ready" if event["event"] == "ready_for_review" else "draft"
     return None
 
 
@@ -211,8 +229,8 @@ def ready_hold(events: Iterable[Any] | None) -> dict[str, Any]:
     the session's request (`readying.ReadyFacts.actor`), so the fact keeps both readings: `state` with every person's
     event, `holder` the account of the event that decided it, and `else` the reading without that account's events
     (`hold_for`). `ready` names who took the pull request out of draft last (`_newest_ready`), the evidence the hub's
-    compensation of an unclear Ready needs (`prflow.ready._reviewed`, Review 1 of f98a351); the walk reads the same
-    timeline, no read of its own."""
+    compensation of an unclear Ready needs (`prflow.ready._reviewed`, Review 1 of f98a351), and `newest` the kind of the
+    newest draft or ready event (`_newest_kind`); the walks read the same timeline, no read of their own."""
     if events is None:
         return dict(UNREAD)
     try:
@@ -221,7 +239,13 @@ def ready_hold(events: Iterable[Any] | None) -> dict[str, Any]:
         return dict(UNREAD)
     state, holder = _walk(found, None)
     other = _walk(found, holder)[0] if holder is not None else state
-    return {"state": state, "holder": holder, "else": other, "ready": _newest_ready(found)}
+    return {
+        "state": state,
+        "holder": holder,
+        "else": other,
+        "ready": _newest_ready(found),
+        "newest": _newest_kind(found),
+    }
 
 
 def hold_for(fact: object, own: int | None = None) -> str | None:

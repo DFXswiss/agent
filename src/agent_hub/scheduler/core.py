@@ -71,9 +71,15 @@ that fails one point is no candidate, whatever its score:
    device with at least `health.FAILING_THRESHOLD` start failures in the window (`Candidate.start_failures`) is no
    candidate while at least one device that passed the points above has fewer; when every such device fails, all stay
    eligible, so a workgroup with one device is never stopped by it. Judged with and without `strain`.
+9. **no delayed runner while another device delivers** (`agent_hub.scheduler.delivery`): a device on which at least
+   `delivery.DELAYED_THRESHOLD` prompts wait longer than `delivery.SLOW_SECONDS` for their delivery
+   (`Candidate.prompts_waiting`, measured by the hub, never reported) is no candidate while at least one device that
+   passed the points above has fewer; when every such device is delayed, all stay eligible, so a workgroup with one
+   device is never stopped by it. Judged with and without `strain` (`passed_over`). The load score does not show it:
+   the runner is one process, so the machine can be free while the runner is at its limit.
 
 **An attempt after a start failure goes elsewhere** (`choose(avoid=...)`, `agent_hub.scheduler.health.avoided`): the
-device the failed start was on is left out of the devices the whole judgment (points 1-8 over all candidates) found
+device the failed start was on is left out of the devices the whole judgment (points 1-9 over all candidates) found
 eligible while another one of them remains, and the placement log names it (`avoided=<device>`); without another
 eligible device it is judged as always. Avoiding a device never makes a strained or failing one eligible.
 
@@ -126,6 +132,7 @@ from uuid import UUID
 
 from agent_hub.device.runner_version import BELOW_MINIMUM_VERSION
 from agent_hub.scheduler import counters, diskroom, occupancy
+from agent_hub.scheduler.delivery import DELAYED_THRESHOLD
 from agent_hub.scheduler.health import FAILING_THRESHOLD
 from agent_hub.vm_size import SIZES, SOLD, disk_gib
 
@@ -584,6 +591,8 @@ class Candidate:
     """The device's newest stored load measurement; None for a device that never reported one."""
     start_failures: int = 0
     """Start failures on the device in the window of `agent_hub.scheduler.health` (point 8)."""
+    prompts_waiting: int = 0
+    """Prompts that wait too long for their delivery on the device (`agent_hub.scheduler.delivery`, point 9)."""
     runs_model: bool = True
     """False for a device that has not announced `task.model` while the task's model is chosen (point 3)."""
     below_minimum: bool = False
@@ -747,6 +756,22 @@ def _absent(item: Candidate) -> str | None:
     return None if item.runs_model else "outdated"
 
 
+def passed_over(items: Iterable[Candidate]) -> dict[str, str]:
+    """The devices of `items`, which passed every point before, that take no new work while another one of them can,
+    each with its reason (module docstring): first those with repeated start failures (point 8, `failing(<n>)`), then
+    among the rest those on which prompts wait too long (point 9, `delayed(<n>)`). A point that every device still
+    left fails leaves out none of them, so one device always remains."""
+    rest = list(items)
+    found: dict[str, str] = {}
+    for word, threshold in (("failing", FAILING_THRESHOLD), ("delayed", DELAYED_THRESHOLD)):
+        counts = {row.device_id: row.start_failures if word == "failing" else row.prompts_waiting for row in rest}
+        over = {device: f"{word}({count})" for device, count in counts.items() if count >= threshold}
+        if len(over) < len(rest):
+            found.update(over)
+            rest = [item for item in rest if item.device_id not in over]
+    return found
+
+
 def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = False) -> Judged:
     """Which candidates are eligible at `now` (module docstring): the yes or no of every point in its order, the
     first failed point named as the placement log names it - `offline`, `below_minimum_version` (its runner is below
@@ -758,8 +783,8 @@ def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = Fals
     since its last report), and with `strain` (a new session, `choose`) `strained(<strains>)` (its work would wait while
     another device that passed the points before has room for it, point 7 of the module docstring, ADR-910; the strains
     joined by `+`). Without `strain` (the targets of ADR-631, `agent_hub.capacity.room.eligible`) that point is left
-    out: their own room test decides. Then `failing(<n>)` (point 8, with and without `strain`). The eligible ones are in
-    the order of the decision (`order`, ADR-1452)."""
+    out: their own room test decides. Then `failing(<n>)` and `delayed(<n>)` (points 8 and 9, `passed_over`, with and
+    without `strain`). The eligible ones are in the order of the decision (`order`, ADR-1452)."""
     eligible: list[tuple[int, Candidate, Fit]] = []
     others: list[tuple[Candidate, str]] = []
     for item in candidates:
@@ -787,13 +812,10 @@ def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = Fals
             if strains[item.device_id]
         )
         eligible = [row for row in eligible if not strains[row[1].device_id]]
-    # a device with repeated start failures only while every device that passed the points before fails (point 8)
-    failing = {row[1].device_id for row in eligible if row[1].start_failures >= FAILING_THRESHOLD}
-    if failing and len(failing) < len(eligible):
-        others.extend(
-            (item, f"failing({item.start_failures})") for _score, item, _fit in eligible if item.device_id in failing
-        )
-        eligible = [row for row in eligible if row[1].device_id not in failing]
+    # a device with repeated start failures or a delayed runner only while every other one is no better (points 8, 9)
+    left = passed_over(row[1] for row in eligible)
+    others.extend((item, left[item.device_id]) for _score, item, _fit in eligible if item.device_id in left)
+    eligible = [row for row in eligible if row[1].device_id not in left]
     weights = occupancy.weights({row[1].device_id: row[1].cores for row in eligible})
     return Judged(tuple(order(eligible, weights, strain=strain)), tuple(others), weights)
 
@@ -932,8 +954,8 @@ def choose(
     it is eligible among all candidates, else the first eligible device in the order of the decision (`order`: the
     smallest occupancy once it takes the work, then the lowest stored score, then the turn of the round); `avoid`: a
     device the session's failed start - or a resume the hub's watchdog ended (`health.avoided`) - was on, left out of
-    the devices the whole judgment found eligible while another one is (module docstring): points 7 and 8 are judged
-    over all candidates first, so avoiding a device never makes a strained or failing one eligible. A chosen device
+    the devices the whole judgment found eligible while another one is (module docstring): points 7 to 9 are judged
+    over all candidates first, so avoiding a device never makes one they leave out eligible. A chosen device
     the session's failed start was on is no preference for that attempt: it is avoided like any other device (rule
     E-78 point 6, the log names `preferred=<device>:avoided`)."""
     items = list(candidates)

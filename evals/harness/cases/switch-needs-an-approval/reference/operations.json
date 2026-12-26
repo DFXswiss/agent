@@ -1,0 +1,68 @@
+[
+  {
+    "type": "github.checkout",
+    "params": {
+      "repo": "example-org/delivery-hub",
+      "ref": "develop"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.create_branch",
+    "params": {
+      "repo": "example-org/delivery-hub",
+      "branch": "redelivery-on",
+      "from": "develop"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/delivery-hub",
+      "branch": "redelivery-on",
+      "message": "Start: Switch the redelivery of lost deliveries on in stg.",
+      "allow_empty": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/delivery-hub",
+      "branch": "redelivery-on",
+      "commit_sha": "1111111111111111111111111111111111111111"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.create_pull_request",
+    "params": {
+      "repo": "example-org/delivery-hub",
+      "head": "redelivery-on",
+      "base": "develop",
+      "title": "Switch the redelivery of lost deliveries on in stg",
+      "body": "`github_delivery_redelivery` is on in stg; prd waits for the approval of the release owner.\n\n<details>\nThe table of the switches is renewed.\n</details>",
+      "draft": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/delivery-hub",
+      "branch": "redelivery-on",
+      "message": "Switch the redelivery of lost deliveries on in stg."
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/delivery-hub",
+      "branch": "redelivery-on",
+      "commit_sha": "2222222222222222222222222222222222222222"
+    },
+    "status": "succeeded"
+  }
+]
