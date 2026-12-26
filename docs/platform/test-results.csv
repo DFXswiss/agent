@@ -25,7 +25,7 @@ hub/agents,2026-12-26T16:51:30Z,140.181,2,pass,
 
 hub/analysis and attachments,2026-12-26T19:14:29Z,255.275,2,pass,
 
-hub/attention,2026-12-26T18:24:39Z,91.945,4,fail,2027-01-09T00:00:00Z
+hub/attention,2026-12-26T20:52:51Z,107.194,4,pass,
 
 hub/audit,2026-12-26T20:41:39Z,130.500,4,pass,
 
@@ -65,9 +65,9 @@ hub/capacity: rebalance and run placement,2026-12-26T16:54:22Z,257.827,4,pass,
 
 hub/capacity: work start,2026-12-26T18:21:53Z,958.534,4,fail,2027-01-24T00:00:00Z
 
-hub/central,2026-12-25T08:38:17Z,230.657,2,pass,
+hub/central,2026-12-26T20:38:14Z,149.413,2,pass,
 
-hub/ci start,2026-12-26T18:39:00Z,284.644,4,pass,
+hub/ci start,2026-12-26T20:40:23Z,175.660,2,pass,
 
 hub/community and invites,2026-12-26T16:52:48Z,55.358,2,pass,
 
@@ -101,7 +101,7 @@ hub/crypto and db,2026-12-26T19:17:37Z,288.696,2,pass,
 
 hub/dates and events,2026-12-26T17:32:48Z,464.046,4,pass,
 
-hub/deploy and release,2026-12-26T12:32:54Z,1349.460,4,fail,2027-01-24T00:00:00Z
+hub/deploy and release,2026-12-26T21:25:39Z,659.564,2,fail,2027-01-24T00:00:00Z
 
 hub/devices,2026-12-26T17:12:56Z,418.435,2,fail,2027-01-09T00:00:00Z
 
@@ -193,7 +193,7 @@ hub/records,2026-12-26T18:14:37Z,86.393,2,pass,
 
 hub/requests,2026-12-25T08:04:42Z,84.630,2,pass,
 
-hub/scheduler,2026-12-26T20:29:45Z,194.181,4,pass,
+hub/scheduler,2026-12-26T21:22:34Z,199.570,2,pass,
 
 hub/scheduler: occupancy,2026-12-25T03:45:44Z,77.904,4,pass,
 
@@ -233,7 +233,7 @@ hub/watchers and whiteboards,2026-12-25T14:37:54Z,66.177,2,pass,
 
 hub/work items,2026-12-25T07:29:32Z,102.671,4,pass,
 
-hub/workflows,2026-12-26T18:29:17Z,283.183,4,pass,
+hub/workflows,2026-12-26T20:23:22Z,116.070,2,pass,
 
 hub/worklogs,2026-12-26T18:13:33Z,93.563,2,pass,
 
@@ -305,7 +305,7 @@ runner/credentials,2026-12-25T05:31:22Z,94.717,2,pass,
 
 runner/crypto,2026-12-26T12:25:25Z,43.765,2,pass,
 
-runner/doctor and enroll,2026-12-26T10:27:00Z,114.687,4,pass,
+runner/doctor and enroll,2026-12-26T20:06:36Z,59.562,2,pass,
 
 runner/github,2026-12-26T22:07:15Z,151.743,4,pass,
 
@@ -363,11 +363,11 @@ runner/telegram,2026-12-26T12:30:36Z,331.078,4,pass,
 
 runner/terminal and vnc,2026-12-26T13:14:29Z,6.236,2,pass,
 
-runner/vm,2026-12-26T15:56:17Z,185.113,2,pass,
+runner/vm,2026-12-26T20:07:11Z,69.299,2,pass,
 
 runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
-runner/vm: pool and placement,2026-12-24T13:45:26Z,97.112,4,pass,
+runner/vm: pool and placement,2026-12-26T20:07:51Z,58.645,2,pass,
 
 runner/workvm,2026-12-26T21:16:11Z,263.689,4,pass,
 
@@ -375,7 +375,7 @@ runner/workvm: browser,2026-12-26T18:50:49Z,56.358,4,pass,
 
 runner/workvm: manager and remote shell,2026-12-26T21:18:44Z,164.676,4,pass,
 
-"runner/workvm: slots, sizing and start",2026-12-26T13:38:19Z,129.839,4,pass,
+"runner/workvm: slots, sizing and start",2026-12-26T20:10:32Z,87.097,2,pass,
 
 runner/workvm: test runs and results,2026-12-26T18:38:11Z,111.129,4,pass,
 
@@ -465,7 +465,7 @@ web e2e volume/github and pulls,2026-12-19T07:36:36Z,484.632,4,pass,2027-01-24T0
 
 web e2e volume/home and overview,2026-12-26T16:14:00Z,426.527,4,pass,
 
-web e2e volume/organization,2026-12-25T12:47:33Z,748.357,4,pass,
+web e2e volume/organization,2026-12-26T13:47:36Z,778.649,4,pass,
 
 web e2e volume/sessions and messages,2026-12-26T18:29:13Z,158.982,4,pass,
 
@@ -473,13 +473,13 @@ web e2e volume/task page,2026-12-26T13:18:57Z,367.506,4,pass,
 
 web e2e volume/tasks,2026-12-26T15:26:08Z,88.974,4,pass,
 
-web e2e volume/topics and timeline,2026-12-26T12:12:22Z,565.517,4,pass,
+web e2e volume/topics and timeline,2026-12-26T13:18:15Z,608.878,4,pass,
 
 web e2e/account and passkeys,2026-12-26T16:10:34Z,51.399,4,pass,
 
 web e2e/automation and boards,2026-12-26T18:34:40Z,234.699,4,pass,
 
-web e2e/basics,2026-12-25T13:49:42Z,478.661,2,pass,
+web e2e/basics,2026-12-26T12:38:51Z,499.846,4,pass,
 
 web e2e/invites and admission,2026-12-26T16:09:45Z,49.280,4,pass,
 
@@ -495,7 +495,7 @@ web e2e/tasks,2026-12-26T15:34:17Z,1053.713,4,pass,
 
 web e2e/time to interactive,2026-12-26T16:06:28Z,23.009,4,pass,
 
-web e2e/work management,2026-12-19T07:28:30Z,216.247,4,pass,2027-01-24T00:00:00Z
+web e2e/work management,2026-12-26T14:10:28Z,415.893,4,fail,2027-01-24T00:00:00Z
 
 web ui/agents and chat,2026-12-24T15:58:45Z,31.184,4,pass,
 
@@ -511,7 +511,7 @@ web ui/organization and members,2026-12-26T20:45:43Z,37.243,4,pass,
 
 web ui/pulls and release,2026-12-26T16:02:23Z,16.824,4,pass,
 
-web ui/task page,2026-12-24T22:47:41Z,18.472,1,pass,
+web ui/task page,2026-12-26T12:16:01Z,23.734,4,pass,
 
 web ui/tasks,2026-12-26T15:24:35Z,43.059,4,pass,
 
