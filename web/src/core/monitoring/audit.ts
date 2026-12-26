@@ -459,6 +459,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.session.list_workgroup_operations',
   'read.session.list_workgroups',
   'read.session.orchestrator',
+  'read.session.read_skill',
   'read.stream',
   'read.stream.browser',
   'read.stream.terminal',

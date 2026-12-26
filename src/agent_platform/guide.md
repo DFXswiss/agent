@@ -1935,7 +1935,10 @@ for one workgroup.
 There is no default: without a setting no session gets skills.
 Every session of the organization -
 main session, subagent, a session started again - pins the source to a commit at its start, with the task owner's own
-GitHub connection, and gets the listed skills read-only in its skills directory; only the listed directories are read,
+GitHub connection, and gets the names and descriptions of the listed skills in its instructions; it reads a skill and
+its other files with the platform tool `read_skill` when its work needs them, so a description says when a skill applies
+(at most 1,024 characters each, all of them together at most 16 Ki characters with their names).
+Only the listed directories are read,
 each with a `SKILL.md` whose frontmatter has exactly `name` and `description` and whose text copies no line only the
 platform writes (the sender line, a session or ping notice).
 The session's chat and the org audit
@@ -2693,6 +2696,8 @@ login to another organization - then a new transfer releases it.
 subscriptions of that program whose records do not open here (`id`, and why in `unverifiable`): whether one of them is
 of the same account is unknown, so tell your user; an admin whose tool opens them sees it in `subscriptions org`
 (`same_account_as`).
+`address_fallback` (`token_unreadable`) in an answer that names, stores or compares a login of that program: its
+token could not be decoded, so the address is the one its record keeps and may be of an earlier account; tell your user.
 When `subscriptions org` answers `rotation_due` (an admin was removed or demoted), an admin runs
 `subscriptions org-rotate --org`.
 It seals every record of the organization again - its KAS login too, and then the answer counts them by kind

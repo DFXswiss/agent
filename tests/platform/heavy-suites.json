@@ -2714,6 +2714,7 @@
     ],
     "src/agent_guest/codex_runtime.py": [
       "tests/platform/guest/test_codex_runtime.py",
+      "tests/platform/guest/mcp_tools/test_read_skill.py",
       "tests/platform/guest/relay/test_credential_guard.py",
       "tests/platform/guest/sessions/test_codex_contexts.py",
       "tests/platform/atk/test_program_acceptance.py"
@@ -2821,7 +2822,8 @@
       "tests/platform/tool/test_follow.py"
     ],
     "src/agent_platform/missionclaim.py": [
-      "tests/platform/tool/test_missionclaim.py"
+      "tests/platform/tool/test_missionclaim.py",
+      "tests/platform/tool/test_pr_merge.py"
     ],
     "src/agent_platform/reports.py": [
       "tests/platform/tool/test_reports.py",
