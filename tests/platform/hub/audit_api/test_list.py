@@ -4,7 +4,7 @@ validation (03-api.md section 4.11, 06-web.md section 9.2; R-6.7, R-8.9)."""
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from random import Random
 from typing import Any
 from uuid import UUID
@@ -492,6 +492,40 @@ def test_the_time_window_of_the_account_audit(watch: Watch) -> None:
             400,
             {"error": "request_invalid", "detail": {"pointers": [pointer]}},
         )
+
+
+def test_the_account_audit_answers_at_both_ends_of_the_calendar(watch: Watch) -> None:
+    """A window that begins in the last month a date can name or ends in the first one holds no whole month: it answers
+    the rows of its days, here none, and is no error."""
+    now = watch.now()
+    seq = add(watch, "auth.login", watch.member, account=True, at=now)
+    late = add(watch, "auth.login", watch.member, account=True, at=datetime(9999, 12, 15, tzinfo=UTC))
+    start, end = "0001-01-01T00:00:00.000Z", "9999-12-31T23:59:59.999Z"
+
+    def answer(**query: str) -> dict[str, Any]:
+        response = watch.member.browser.get("/v1/me/audit", params=query)
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    empty: list[dict[str, str]] = [
+        {"from": "9999-12-16T00:00:00.000Z"},
+        {"from": end},
+        {"from": end, "to": end},
+        {"to": start},
+        {"to": "0001-01-31T23:59:59.999Z"},
+        {"from": start, "to": start},
+        {"from": start, "to": "0001-01-31T23:59:59.999Z"},
+        {"to": "0001-02-28T23:59:59.999Z"},  # the month before can be named: one whole month
+    ]
+    for window in empty:
+        assert answer(**window) == {"rows": [], "next_before": None}, window
+        assert answer(**window, limit="10") == {"rows": [], "next_before": None, "total": 0}, window
+    for first in ("9999-12-01T00:00:00.000Z", "9999-11-30T23:59:59.999Z"):
+        page = answer(**{"from": first, "limit": "10"})
+        assert (seqs(page["rows"]), page["next_before"], page["total"]) == ([late], None, 1), first
+        assert seqs(answer(**{"from": first})["rows"]) == [late], first
+    for whole in ({"from": start}, {"from": start, "to": end}, {"to": end}):
+        assert {seq, late} <= set(seqs(answer(**whole, limit="200")["rows"])), whole
 
 
 def test_paging(watch: Watch) -> None:

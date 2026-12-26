@@ -60,6 +60,7 @@ from __future__ import annotations
 
 import json
 import re
+from calendar import monthrange
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -382,26 +383,29 @@ _KEYS = "seq, agent_id, by_day, period"
 user's own), and its day (`by_day`) or its month."""
 
 
-def _next_month(month: date) -> date:
-    return (month + timedelta(days=31)).replace(day=1)
+_NO_MONTH = (date.max, date.min)
+"""The first and the last whole month of a window that holds none: no month lies between them."""
 
 
 def _periods(window: Window) -> tuple[date | None, date | None, list[date]]:
     """The periods a window is read by (`account_statement`): the first and the last month that lie wholly in it, None
-    where it has no bound, and its days in the months it begins and ends in."""
+    where it has no bound, and its days in the months it begins and ends in. A window that begins in the last month a
+    date can name or ends in the first one holds no whole month (`_NO_MONTH`)."""
     first = None if window.since is None else window.since.astimezone(UTC).date()
     last = None if window.before is None else (window.before.astimezone(UTC) - timedelta(microseconds=1)).date()
     begins = None if first is None else first.replace(day=1)
     ends = None if last is None else last.replace(day=1)
+    closes = None if first is None else first.replace(day=monthrange(first.year, first.month)[1])
     days = list[date]()
-    if first is not None and begins is not None:
-        until = _next_month(begins) - timedelta(days=1)
-        until = until if last is None else min(until, last)
+    if first is not None and closes is not None:
+        until = closes if last is None else min(closes, last)
         days += [first + timedelta(days=n) for n in range((until - first).days + 1)]
     if last is not None and ends is not None and ends != begins:
         days += [ends + timedelta(days=n) for n in range((last - ends).days + 1)]
+    if closes == date.max or ends == date.min:
+        return *_NO_MONTH, days
     return (
-        None if begins is None else _next_month(begins),
+        None if closes is None else closes + timedelta(days=1),
         None if ends is None else (ends - timedelta(days=1)).replace(day=1),
         days,
     )
