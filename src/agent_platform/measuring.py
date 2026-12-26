@@ -1,0 +1,100 @@
+"""The measuring runs of develop in the agent tool (ADR-2852; 03-api.md section 4.22).
+
+- `measure start --org ORG [--repo <owner/name>|<alias>]`: an org admin starts a run of one repository or of every
+  measured one; `joined` true names the run that was under way already.
+- `measure list --org ORG [--before RUN]`: the newest runs with their state and the counts of their VMs and rows, and
+  the repositories a run can be started for; `next_before` is the `--before` of the next page.
+- `measure stop --org ORG RUN`: an org admin stops a run; the results it has stay.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+from urllib.parse import urlencode
+
+from agent_platform.account import Account, unverified
+from agent_platform.attention import _org as member_org
+from agent_platform.commands import Tree
+from agent_platform.errors import PlatformError
+from agent_platform.hub import segment
+from agent_platform.repos import ALIAS_RE, REPO_RE
+from agent_runner.crypto.ids import is_uuid7
+
+
+def _run(argument: str, value: str) -> str:
+    if not is_uuid7(value):
+        raise PlatformError("invalid_argument", argument=argument)
+    return value
+
+
+def _rows(answer: dict[str, Any], *names: str) -> dict[str, Any]:
+    """The answer when each of `names` is a list of objects, as the contract has it."""
+    for name in names:
+        rows = answer.get(name)
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise unverified("response_invalid")
+    return answer
+
+
+def start(account: Account, org: str, repo: str | None) -> dict[str, Any]:
+    """`measure start` (module docstring)."""
+    if repo is not None and not (REPO_RE.fullmatch(repo) or ALIAS_RE.fullmatch(repo)):
+        raise PlatformError("invalid_argument", argument="repo", value=repo)
+    org = member_org(account, org)
+    answer = _rows(account.call("POST", f"/v1/orgs/{segment(org)}/measuring-runs", {"repo": repo}), "runs")
+    return {"runs": answer["runs"]}
+
+
+def runs(account: Account, org: str, before: str | None) -> dict[str, Any]:
+    """`measure list` (module docstring)."""
+    query = "" if before is None else "?" + urlencode({"before": _run("before", before)})
+    org = member_org(account, org)
+    answer = _rows(account.call("GET", f"/v1/orgs/{segment(org)}/measuring-runs{query}"), "runs", "repositories")
+    return {name: answer.get(name) for name in ("runs", "next_before", "repositories")}
+
+
+def stop(account: Account, org: str, run: str) -> dict[str, Any]:
+    """`measure stop` (module docstring)."""
+    run = _run("run", run)
+    org = member_org(account, org)
+    answer = account.call("POST", f"/v1/orgs/{segment(org)}/measuring-runs/{segment(run)}/stop", {})
+    return {"id": answer.get("id"), "stopped": answer.get("stopped")}
+
+
+def register(tree: Tree) -> None:
+    group = tree.group("measure", "the measuring runs of develop: every test run and every endpoint of a repository")
+    sub = tree.command(
+        group,
+        "start",
+        lambda account, args, context: start(account, args.org, args.repo),
+        "measure develop of one repository, or of all without --repo (org admins); joins a run under way",
+        writes=True,
+        example="agent-platform measure start --org <org_id> [--repo <owner/name>]",
+        words="messlauf starten messen tests endpunkte nightly measuring run start develop",
+        then="agent-platform measure list --org <org_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--repo", help="only this repository, owner/name or alias")
+    sub = tree.command(
+        group,
+        "list",
+        lambda account, args, context: runs(account, args.org, args.before),
+        "the measuring runs, the newest first, with state and counts, and the repositories that can be measured",
+        example="agent-platform measure list --org <org_id>",
+        words="messläufe messlauf stand fortschritt ergebnis measuring runs progress result",
+        then="agent-platform measure stop --org <org_id> <run_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--before", help="the next_before of the page before")
+    sub = tree.command(
+        group,
+        "stop",
+        lambda account, args, context: stop(account, args.org, args.run),
+        "stop a measuring run (org admins); the results it has stay",
+        writes=True,
+        example="agent-platform measure stop --org <org_id> <run_id>",
+        words="messlauf stoppen abbrechen anhalten measuring run stop cancel",
+        then="agent-platform measure list --org <org_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("run")

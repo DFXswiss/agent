@@ -20,7 +20,7 @@ import pytest
 from agent_runner import admission
 from agent_runner.config import VM_DISK_FREE_MIN_MIB_DEFAULT
 from agent_runner.errors import RunnerError
-from agent_runner.vm import records, room
+from agent_runner.vm import lifecycle, records, room
 from agent_runner.vm.lifecycle import Bond, VmManager
 from agent_runner.vm.pool import VmSettings
 from agent_runner.vm.room import Room
@@ -708,6 +708,38 @@ def test_a_placement_that_waited_for_its_workgroup_says_how_long(harness: Harnes
     waited = placements(harness)[-1]["wg_wait_ms"]
     assert isinstance(waited, int)
     assert waited >= 2500
+
+
+def test_a_start_behind_others_of_its_workgroup_goes_back_to_the_hub(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-2928 (2026-12-26: five sessions waited 6 to 15 minutes on one device): a start the hub places again does not
+    stay behind the clones of its workgroup longer than `LOCK_WAIT_S`; it is refused, so another device takes it. One
+    without a task of the hub, and a resume, wait as before, and the lock is free for the next one."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    monkeypatch.setattr(lifecycle, "LOCK_WAIT_S", 0.05)
+    first, second, third = new_session(harness), new_session(harness), new_session(harness)
+
+    async def body(manager: VmManager) -> Any:
+        lock = manager.lock(WG_A)
+        await lock.acquire()  # another start of the workgroup holds it (its clone runs)
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_A, session_id=first, task_id=str(uuid.uuid4()))
+        patient = asyncio.ensure_future(manager.ensure_vm(ORG, WG_A, session_id=second))
+        await asyncio.sleep(0.2)
+        assert not patient.done()
+        lock.release()
+        row = await patient
+        after = await manager.ensure_vm(ORG, WG_A, session_id=third, task_id=str(uuid.uuid4()))
+        return (caught.value.code, caught.value.name), row.id, after.id
+
+    refused, patient, after = harness.run(body)
+    assert refused == ("capacity_exhausted", lifecycle.LOCK_BUSY)
+    assert patient == after
+    line = placements(harness)[0]
+    assert (line["session_id"], line["reason"], line["code"]) == (first, "refused", "capacity_exhausted")
+    assert line["detail"] == lifecycle.LOCK_BUSY
 
 
 def test_a_refused_placement_is_logged_and_counted(harness: Harness) -> None:
