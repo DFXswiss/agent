@@ -38,7 +38,7 @@ from agent_runner.encoding import b64u_decode, b64u_encode
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import JournalRecord
 from agent_runner.guestlink.errors import GuestError
-from agent_runner.httpshare import tls_context
+from agent_runner.httpshare import AsyncClient, tls_context
 from agent_runner.orchestrator import store
 from agent_runner.orchestrator.env import OrchestratorEnv, orchestrator_for
 from agent_runner.orchestrator.work import org_reason
@@ -222,7 +222,7 @@ async def forward(env: OrchestratorEnv, relay: Relay) -> dict[str, Any]:
     if len(relay.body) > MAX_BODY:
         return _error("too_large")
     headers = {**relay.headers, "Accept-Encoding": "identity"}
-    async with httpx.AsyncClient(
+    async with AsyncClient(
         transport=env.transport,
         follow_redirects=False,
         timeout=env.timeout,
