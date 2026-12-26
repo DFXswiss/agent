@@ -191,7 +191,10 @@ def store_sample(
 ) -> bool:
     """Keep the sample of a record of the owner (`UPSERT_SAMPLE`: nothing for a record of another owner or kind, nor
     for an older measurement of its bucket) and, when it was kept, write its steps in the same transaction under the
-    owner the stored row keeps (`agent_hub.subscriptions.steps.write_record`); whether it was kept."""
+    owner the stored row keeps (`agent_hub.subscriptions.steps.write_record`); whether it was kept. The record's lock
+    of the steps comes first (`steps.lock_record`): a step of the job `subscriptions.fill_gaps` that holds it ends
+    before this sample is stored, and none starts on the record before this transaction commits."""
+    steps.lock_record(connection, record)
     stored = connection.execute(
         UPSERT_SAMPLE,
         {
@@ -253,7 +256,8 @@ def store_file_sample(connection: Connection, device: UUID, label: str, at: date
     """Keep the sample of a device's token file (`UPSERT_OPERATOR`: nothing for an older measurement of its bucket) and,
     when it was kept, write its steps in the same transaction (`agent_hub.subscriptions.steps.write_file`); whether it
     was kept. A sample never read that replaces a read one of its bucket names it, so its steps follow the stored
-    samples (`STORED_FILE`)."""
+    samples (`STORED_FILE`). The file's lock of the steps comes first (`steps.lock_file`), as in `store_sample`."""
+    steps.lock_file(connection, device, label)
     bucket = bucket_start(at)
     replaced = None
     if entry["fetched_at"] is None:

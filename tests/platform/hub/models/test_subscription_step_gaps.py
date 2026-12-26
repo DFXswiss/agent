@@ -283,27 +283,49 @@ def test_a_pass_of_the_job_completes_at_most_its_samples_each_with_a_pause(keys:
     assert pauses == []
 
 
-def _replaced_during_a_step(keys: Keys, device: str, label: str, at: datetime, entry: dict[str, Any]) -> bool:
-    """A request that keeps `entry` of the device's token file at `at` during a step of the job (`_during_a_step`)."""
-    return _during_a_step(
-        keys, lambda connection: history.store_file_sample(connection, UUID(device), label, at, entry)
-    )
+def _keep_record(record: str, owner: str, at: datetime, values: tuple[dict[str, Any], ...]) -> Callable[[Any], bool]:
+    """An item of a push that keeps a sample of a record (`history.store_sample`) in the connection it gets."""
+    reading, state, fable = values
+
+    def keep(connection: Any) -> bool:
+        return history.store_sample(
+            connection,
+            UUID(record),
+            UUID(owner),
+            kind="claude_subscription",
+            primary=False,
+            at=at,
+            reading=reading,
+            state=state,
+            fable=fable,
+        )
+
+    return keep
 
 
-def _during_a_step(keys: Keys, request: Callable[[Any], bool]) -> bool:
-    """A request (`request`, which keeps a sample in the connection it gets) holds its transaction open while a step of
-    the job starts in another one, then commits; whether the step waited for the request (a lock not granted), after
-    both ended without an error and the step took a gap row."""
-    stored, release = threading.Event(), threading.Event()
+def _keep_file(device: str, label: str, at: datetime, entry: dict[str, Any]) -> Callable[[Any], bool]:
+    """The same of a device's token file (`history.store_file_sample`)."""
+    return lambda connection: history.store_file_sample(connection, UUID(device), label, at, entry)
+
+
+def _step_during_a_push(keys: Keys, first: Callable[[Any], bool], then: Callable[[Any], bool] | None = None) -> bool:
+    """A push keeps a sample (`first`) and holds its transaction open while a step of the job runs in another one; then
+    it keeps the sample of its next item (`then`, when given) in the same transaction and commits. Whether the step
+    left its gap row to the next pass (`steps.fill_gap` None) without waiting for the push - a step that waited would
+    still run when the push goes on, and a push whose next item waits for that step would wait in a circle with it -
+    after both ended without an error."""
+    stored, stepped = threading.Event(), threading.Event()
     errors: list[BaseException] = []
     results: list[int | None] = []
 
-    def replace() -> None:
+    def push() -> None:
         try:
             with transaction(keys.hub.pool) as connection:
-                assert request(connection)
+                assert first(connection)
                 stored.set()
-                assert release.wait(30)
+                assert stepped.wait(30)
+                if then is not None:
+                    assert then(connection)
         except BaseException as error:  # handed to the test's thread
             errors.append(error)
             stored.set()
@@ -315,35 +337,29 @@ def _during_a_step(keys: Keys, request: Callable[[Any], bool]) -> bool:
         except BaseException as error:  # handed to the test's thread
             errors.append(error)
 
-    replacer = threading.Thread(target=replace)
-    replacer.start()
+    pusher = threading.Thread(target=push)
+    pusher.start()
     assert stored.wait(30)
     worker = threading.Thread(target=step)
     worker.start()
-    waited = False
-    for _ in range(200):  # until the step waits for the request's row of the bucket
-        if not worker.is_alive():
-            break
-        if keys.bill.meter.rows("SELECT count(*) FROM pg_locks WHERE NOT granted")[0][0]:
-            waited = True
-            break
-        time.sleep(0.05)
-    release.set()
-    replacer.join(timeout=30)
+    worker.join(timeout=10)
+    waited = worker.is_alive()
+    stepped.set()
+    pusher.join(timeout=30)
     worker.join(timeout=30)
-    assert not replacer.is_alive()
+    assert not pusher.is_alive()
     assert not worker.is_alive()
     assert errors == []
-    assert results == [results[0]]
-    assert results[0] is not None
-    return waited
+    assert not waited
+    return results == [None]
 
 
-def test_a_step_of_the_job_waits_for_a_request_that_replaces_the_sample_of_its_bucket(keys: Keys) -> None:
+def test_a_step_of_the_job_leaves_its_gap_to_a_request_that_replaces_the_sample_of_its_bucket(keys: Keys) -> None:
     """Review 2 of #2792 (merge blocker, harm data): a request replaces a read sample whose steps wait for the job with
     one never read of the same bucket and resets the steps that held it, while a step of the job is about to write the
-    steps of that bucket. The step locks the bucket's sample, so it runs after the request has committed and writes the
-    replacing sample's steps; before, it upserted the read sample's rows over the reset ones and deleted the gap row."""
+    steps of that bucket; the step upserted the read sample's rows over the reset ones and deleted the gap row. The
+    request holds the file's lock of the steps (`steps.lock_file`), so the step writes nothing and leaves its gap row;
+    the next pass writes the replacing sample's steps."""
     meter = keys.bill.meter
     rng = random.Random(2793)
     device, label = new_id(), "seat-a"
@@ -359,55 +375,66 @@ def test_a_step_of_the_job_waits_for_a_request_that_replaces_the_sample_of_its_b
         history.record_operator(connection, UUID(device), [_entry(rng, label, second)], second)
     assert _gaps(meter) == 1
     unread = _subscription(label, "usable", windows=[window("five_hour", 40.0), window("seven_day", 50.0)])
-    assert _replaced_during_a_step(keys, device, label, replacing, unread)
+    assert _step_during_a_push(keys, _keep_file(device, label, replacing, unread))
+    assert _gaps(meter) == 1
     drained(keys.hub)
     assert _gaps(meter) == 0
     assert _file_table(meter, device, label) == _kept(_file_reference(meter, device, label), replacing)
 
 
-def test_a_step_of_the_job_waits_for_a_request_that_replaces_the_sample_before_its_gap(keys: Keys) -> None:
-    """Review 2 of #2792 (merge blocker, harm data): a step of the job writes the steps after the sample before its
-    gap's sample from that one; a request replaced it at the same time with other figures and had not committed, so the
-    step read the old figures and its rows (the same time, other figures) overwrote those the request wrote. The step
-    locks the sample before (`steps.HOLD_RECORD`) and reads it again, so it runs after the request and its rows are the
-    replacing sample's - checked before the job takes the request's own gap row."""
+def test_a_push_that_replaces_the_samples_before_and_of_a_record_gap_never_waits_in_a_circle(keys: Keys) -> None:
+    """Review 2 of #2792 and of #2981 (merge blockers, harms data and regression): one push replaces the sample before a
+    gap's sample at the same time with other figures, then the gap's sample itself, while a step of the job writes the
+    steps of that gap. A step that read the sample before without a lock overwrote the push's rows with the old
+    figures; a step that locked the samples waited for the push's first item while holding the gap's sample, which the
+    push's second item waited for. The push holds the record's lock of the steps (`steps.lock_record`) from its first
+    item on, so the step writes nothing, waits for nothing and leaves its gap row; the job's next passes write every
+    step from the samples the push committed."""
     meter = keys.bill.meter
     writer = meter.scene.writer
     record = _further(meter, writer)
     rng = random.Random(2981)
     clock = meter.hub.clock()
     first, second = bucket_start(clock) - timedelta(days=90) + timedelta(seconds=40), clock - timedelta(seconds=30)
+    assert bucket_start(second + timedelta(seconds=10)) == bucket_start(second)
     one, two = _record_sample(rng, first, meter.low.id), _record_sample(rng, second, meter.low.id)
     assert _store(keys, record, writer.id, first, one)
     assert _store(keys, record, writer.id, second, two, drain=False)
     assert _gaps(meter) == 1
-    again = _record_sample(rng, first, meter.low.id)
+    again, later = _record_sample(rng, first, meter.low.id), _record_sample(rng, second, meter.low.id)
     assert again != one
-
-    def replace(connection: Any) -> bool:
-        reading, state, fable = again
-        return history.store_sample(
-            connection,
-            UUID(record),
-            UUID(writer.id),
-            kind="claude_subscription",
-            primary=False,
-            at=first,
-            reading=reading,
-            state=state,
-            fable=fable,
-        )
-
-    assert _during_a_step(keys, replace)
-    # the step took the gap of the second sample; the request's own gap row (of the first bucket) is still there
-    assert meter.rows("SELECT bucket FROM hub.subscription_step_gap WHERE credential_id = %s", record) == [
-        (bucket_start(first),)
-    ]
-    reference = _reference(meter, record, writer.id)
-    assert _table(meter, record, writer.id) == _kept(reference, second)
+    replace_before = _keep_record(record, writer.id, first, again)
+    replace_gap = _keep_record(record, writer.id, second + timedelta(seconds=10), later)
+    assert _step_during_a_push(keys, replace_before, replace_gap)
     drained(keys.hub)
     assert _gaps(meter) == 0
-    assert _table(meter, record, writer.id) == _kept(reference, second)
+    assert _table(meter, record, writer.id) == _kept(_reference(meter, record, writer.id), second)
+
+
+def test_a_push_that_replaces_the_samples_before_and_of_a_token_file_gap_never_waits_in_a_circle(keys: Keys) -> None:
+    """The same of a device's token file (`steps.lock_file`), with read samples: the push replaces the read sample
+    before the gap's at the same time with other figures, then the gap's sample."""
+    meter = keys.bill.meter
+    rng = random.Random(29812)
+    device, label = new_id(), "seat-a"
+    clock = meter.hub.clock()
+    # whole seconds: the snapshot names its time as text (`fetched_at`), which the hub keeps as the sample's time
+    first = bucket_start(clock) - timedelta(days=90) + timedelta(seconds=20)
+    second = bucket_start(clock) - timedelta(seconds=290)
+    with transaction(keys.hub.pool) as connection:
+        history.record_operator(connection, UUID(device), [_entry(rng, label, first)], first)
+    drained(keys.hub)
+    with transaction(keys.hub.pool) as connection:
+        history.record_operator(connection, UUID(device), [_entry(rng, label, second)], second)
+    assert _gaps(meter) == 1
+    later = second + timedelta(seconds=60)
+    assert bucket_start(later) == bucket_start(second)
+    replace_before = _keep_file(device, label, first, _entry(rng, label, first))
+    replace_gap = _keep_file(device, label, later, _entry(rng, label, later))
+    assert _step_during_a_push(keys, replace_before, replace_gap)
+    drained(keys.hub)
+    assert _gaps(meter) == 0
+    assert _file_table(meter, device, label) == _kept(_file_reference(meter, device, label), later)
 
 
 def test_the_deletion_of_a_former_owner_meets_a_step_of_the_job_in_progress(keys: Keys) -> None:
