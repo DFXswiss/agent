@@ -4,7 +4,12 @@
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
-import { type AttentionRow, isAttentionRow, putAttentionRows } from '../../../src/core/store/slices/attention';
+import {
+  type AttentionRow,
+  isAttentionRow,
+  PULL_LACKS,
+  putAttentionRows,
+} from '../../../src/core/store/slices/attention';
 import { countsTarget, loadCounts } from '../../../src/core/tasks/counts';
 import { filterParams, hubDecides } from '../../../src/core/tasks/filters';
 import { listTarget } from '../../../src/core/tasks/list';
@@ -16,6 +21,7 @@ import {
   WORK_STATES,
   withDoneToday,
   withWorkState,
+  workStateKey,
   workStateOf,
 } from '../../../src/core/tasks/workStates';
 
@@ -23,7 +29,18 @@ const ANSWER = {
   by_status: { todo: 2, inProgress: 1, completed: 1 },
   by_urgency: { low: 0, normal: 3, high: 0, urgent: 1 },
   by_overview: { working: 1, waiting: 2, no_agent: 1 },
-  by_situation: { answer: 1, person: 0, merge: 1, decision: 0, stuck: 0, paused: 0, result: 1, todo: 0, working: 1 },
+  by_situation: {
+    answer: 1,
+    person: 0,
+    merge: 1,
+    decision: 0,
+    stuck: 0,
+    paused: 0,
+    pull: 0,
+    result: 1,
+    todo: 0,
+    working: 1,
+  },
   by_work_state: { merge: 1, waiting: 1, working: 1, noagent: 1, done: 3 },
   done_today: 2,
   total: 7,
@@ -87,6 +104,15 @@ describe('task states of DFX Work', () => {
     expect(selectWorkState('t1')(store.getState())).toBe('merge');
     // a record of an older hub names no state: the client shows none rather than computing it from the situation
     expect(selectWorkState('t2')(store.getState())).toBeNull();
+  });
+
+  it('words the state of an open pull request by what it lacks, every other one by the state', () => {
+    for (const reason of PULL_LACKS) expect(workStateKey('noagent', reason)).toBe(`attention.reason.${reason}`);
+    expect(workStateKey('noagent', 'idle')).toBe('task.work-state.noagent');
+    expect(workStateKey('noagent')).toBe('task.work-state.noagent');
+    // an agent works on it again, or a person is asked: the state's own word
+    expect(workStateKey('working', 'pull_draft')).toBe('task.work-state.working');
+    expect(workStateKey('merge', 'merge')).toBe('task.work-state.merge');
   });
 
   it('filters a list and its counters by one state through the hub (query work_state)', async () => {
