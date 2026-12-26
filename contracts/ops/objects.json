@@ -4177,7 +4177,7 @@
     },
     "params_task_capture": {
       "type": "object",
-      "description": "task.capture (ADR-2778): a session assigns who repairs one ignored entry of the list of test results or of response times of a listed and coordinated core repository of its organization: a new task by title and text (captured in the workgroup of its own task, on behalf of that task's owner), or an existing open task (task_id) or open pull request of the same repository (number) of its own workgroup - exactly one of the three, the runner checks it; an entry has at most one open target: while one is open, the answer names it and nothing is written",
+      "description": "task.capture (ADR-2778): a session assigns who repairs one ignored entry of the list of test results or of response times of a listed and coordinated core repository of its organization: a new task by title and text (captured in the workgroup of its own task, on behalf of that task's owner), or an existing open task (task_id) or open pull request of the same repository (number) of its own workgroup - exactly one of the three, the runner checks it; an entry has at most one open target: while one is open, the answer names it, no task is captured and nothing is assigned",
       "properties": {
         "repo": {
           "$ref": "#/$defs/repo",
@@ -4198,7 +4198,7 @@
         },
         "text": {
           "type": "string",
-          "description": "of a new task: what is to be repaired, with the evidence, 1-4000 characters (line breaks allowed); sealed in operation.params and, followed by a line that names the entry, in the task.meta of the captured task",
+          "description": "of a new task: what is to be repaired, with the evidence, 1-4000 characters (line breaks allowed), less for an entry with a long name: with the line that names the entry the runner takes at most 4096; sealed in operation.params and, followed by that line, in the task.meta of the captured task",
           "minLength": 1,
           "maxLength": 4000
         },
@@ -4282,7 +4282,7 @@
     },
     "result_task_capture": {
       "type": "object",
-      "description": "the open target of the entry: the one this operation assigned, or with existing the one that was open already (nothing was written)",
+      "description": "the open target of the entry: the one this operation assigned, or with existing the one that was open already (no task was captured and nothing assigned)",
       "properties": {
         "target": {
           "$ref": "#/$defs/repair_target"
