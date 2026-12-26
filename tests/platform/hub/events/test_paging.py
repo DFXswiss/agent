@@ -60,8 +60,9 @@ def test_a_huge_limit_and_cursor_are_refused_before_they_are_read() -> None:
             paging.bounded_window(text, None, 7)
         assert (caught.value.code, caught.value.detail) == ("request_invalid", {"pointers": ["/before"]})
     cursor = paging.encode_cursor(AT, "0193000a-0000-7000-8000-00000000000a")
-    for given in ((None, None), (None, "3"), (cursor, None), (cursor, "200")):
-        assert paging.bounded_window(*given, 7, UUID) == paging.window(*given, 7, UUID)
+    given: list[tuple[str | None, str | None]] = [(None, None), (None, "3"), (cursor, None), (cursor, "200")]
+    for before, size in given:
+        assert paging.bounded_window(before, size, 7, UUID) == paging.window(before, size, 7, UUID)
     assert paging.bounded_window(None, "100", 7, most=100).limit == 100
 
 
