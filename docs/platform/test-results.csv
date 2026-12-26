@@ -21,7 +21,7 @@ hub volume/calls,2026-12-24T13:32:14Z,2289.544,4,fail,2027-01-24T00:00:00Z
 
 hub volume/tasks and topics,2026-12-24T13:32:14Z,2213.124,4,fail,2027-01-24T00:00:00Z
 
-hub/agents,2026-12-26T16:51:30Z,140.181,2,pass,
+hub/agents,2026-12-26T19:33:10Z,263.795,2,pass,
 
 hub/analysis and attachments,2026-12-26T16:36:50Z,194.749,2,pass,
 
@@ -51,7 +51,7 @@ hub/backup: split and memory,2026-12-26T10:23:28Z,275.665,4,pass,
 
 hub/basics,2026-12-26T18:24:46Z,256.010,2,pass,
 
-hub/billing and costs,2026-12-26T14:33:18Z,152.389,2,pass,
+hub/billing and costs,2026-12-26T16:24:58Z,244.523,2,fail,2027-01-09T00:00:00Z
 
 hub/boards,2026-12-25T00:43:00Z,93.559,4,pass,
 
@@ -161,7 +161,7 @@ hub/monitoring: github,2026-12-25T06:09:05Z,283.824,4,pass,
 
 hub/moved target,2026-12-24T18:01:54Z,113.140,8,pass,
 
-hub/operations,2026-12-26T18:22:04Z,239.049,2,pass,
+hub/operations,2026-12-26T19:28:08Z,399.627,2,fail,2027-01-09T00:00:00Z
 
 hub/operations: central,2026-12-26T18:36:03Z,173.349,4,fail,2027-01-24T00:00:00Z
 
@@ -199,7 +199,7 @@ hub/scheduler: occupancy,2026-12-25T03:45:44Z,77.904,4,pass,
 
 hub/scheduler: placement and reach,2026-12-26T18:48:31Z,221.051,2,fail,2027-01-09T00:00:00Z
 
-hub/sessions,2026-12-26T18:33:00Z,54.010,2,pass,
+hub/sessions,2026-12-26T19:35:46Z,87.333,2,fail,2027-01-09T00:00:00Z
 
 hub/sessions: device state and recovery,2026-12-25T17:36:39Z,115.404,2,pass,
 
@@ -217,7 +217,7 @@ hub/subscriptions,2026-12-26T19:07:28Z,402.794,4,fail,2027-01-02T00:00:00Z
 
 hub/supervision,2026-12-26T15:43:34Z,311.363,4,pass,
 
-hub/tasks,2026-12-26T18:18:51Z,332.481,2,pass,
+hub/tasks,2026-12-26T19:23:46Z,416.082,2,fail,2027-01-09T00:00:00Z
 
 hub/tasks: creation and prompts,2026-12-26T18:16:47Z,178.528,2,fail,2027-01-10T00:00:00Z
 
@@ -333,7 +333,7 @@ runner/model,2026-12-26T10:20:12Z,300.260,2,pass,
 
 runner/modes and profiles,2026-12-25T14:43:41Z,39.905,2,pass,
 
-runner/operations,2026-12-26T18:37:58Z,272.217,2,pass,
+runner/operations,2026-12-26T19:36:54Z,225.031,2,pass,
 
 runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass,
 

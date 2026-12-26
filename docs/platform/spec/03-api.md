@@ -1115,8 +1115,9 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     Watching is for the members of the workgroup: a caller who reads the task without being an active member with access to its workgroup (a support person, ADR-096) is `403 forbidden`.
     A task has at most 200 open watches: one more is `413 quota_exceeded` with `detail.quota {scope: task, limit, used}`.
     Audit `task.watch {user_id, source: manual}` / `task.unwatch {user_id}` on the task.
-    **Automatic watchers** (the same table, `source` `creator`, `assignee`, `mention`): the creator of a task, each person a task is assigned to (at its creation by `POST /v1/tasks` or by an accepted `person.request` or `task.capture` of a session, §9, and by `PUT /v1/tasks/{task}/fields`) and each person named as mentioned watch it from that moment,
-    with the audit row `task.watch` of the act's actor (for `person.request` the asking session; the task's owner counts as its creator) – only a person who reads the task, never a person who stopped watching it themselves (watching again by choice lifts that), and beyond the bound the automatic watch is left out, so the act that caused it never fails.
+    **Automatic watchers** (the same table, `source` `creator`, `assignee`, `mention`): the creator of a task, each person a task is assigned to (at its creation by `POST /v1/tasks` or by an accepted `person.request` of a session, §9, and by `PUT /v1/tasks/{task}/fields`) and each person named as mentioned watch it from that moment,
+    with the audit row `task.watch` of the act's actor (for `person.request` and `task.capture` the asking session; the task `task.capture` captures has no assignee, so its owner alone watches it; the task's owner counts as its creator)
+    – only a person who reads the task, never a person who stopped watching it themselves (watching again by choice lifts that), and beyond the bound the automatic watch is left out, so the act that caused it never fails.
     While the feature is off no watcher row is written for anybody
 - Endpoint: `GET /v1/tasks/{task}/watchers?before&limit` **(new, ADR-906 §9, WM-16a; feature `work_management`)**
   - Right: task:read
@@ -7707,14 +7708,14 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Result: `{task_id}` – the hub captured the task for the person when it accepted (`request_task_id`), owned by the task owner; the person is notified, each answer on its whiteboard and its close ping the session (`whiteboard.entry`, level `task`, `ref` = entry or task)
 - Type: `task.capture` ([ADR-2778](../adr/2778-a-session-assigns-who-repairs-an-ignored-entry.md))
   - Params: `{repo,list,entry}` and exactly one of `{title,text}` (a new task), `{task_id}` (an existing task) and `{number}` (an existing pull request of `repo`)
-  - Formal checks (runner): `repo` as `github.get_pull_request`, `list` `test-results`/`response-times`, `entry` 1–200 printable ASCII without a space at either end, title 1–120 chars single line, text 1–4000 chars, one target; class `ask`, also a subagent; the registration carries
+  - Formal checks (runner): `repo` as `github.get_pull_request`, `list` `test-results`/`response-times`, `entry` 1–200 printable ASCII without a space at either end, title 1–120 chars single line, text 1–4000 chars and with the line that names the entry at most 4096, one target; class `ask`, also a subagent; the registration carries
     `task_capture` `{repo,list,entry}` in the clear with `task_id`, `number` or `new` `{task_id,meta_event}`: a new task ID and the task's `task.meta` sealed by the device, whose description ends with a line that names the entry;
     the hub refuses `params_invalid` without it or without exactly one target, `not_found` for a repository that is no listed and coordinated core repository of the organization and for a named target that is not open or not of the asking task's workgroup (a pull request by its responsible task),
     and `denied` `limit_exceeded` a new assignment while 50 the asking task made have an open target; an entry with an open target is answered in every one of these cases but the first two
   - Dedupe fields: –
   - Window: –
-  - Result: `{target, existing?}` – the hub's answer when it accepted (`capture`): while the entry's target is open that one (`existing` true, nothing written), else the one assigned; `target` `{kind: "task", task_id}` (`task_id` null for a task of a workgroup the task owner does not read) or `{kind: "pull", repo, number}`;
-    a new task is in the workgroup of the asking task, owned by its owner, without an assignee; a repetition answers what the operation assigned, else the entry's target as it stands; the asking task never waits for it
+  - Result: `{target, existing?}` – the hub's answer when it accepted (`capture`): while the entry's target is open that one (`existing` true, no task captured and nothing assigned), else the one assigned; `target` `{kind: "task", task_id}` (`task_id` null for a task of a workgroup the task owner does not read) or `{kind: "pull", repo, number}`;
+    a new task is in the workgroup of the asking task, owned by its owner, without an assignee; a repetition answers what the operation assigned, else the entry's target as it stands, also once the repository is no longer listed; the asking task never waits for it
 - Type: `mail.find` (KOR-74, ADR-099 §4)
   - Params: `{mailbox, from?, subject?, since?, until?, folder?, limit?, body?, id?, wait_seconds?}`
   - Formal checks (runner): `mailbox` the name or ID of a mailbox released to the session's workgroup; `from`/`subject` 1–200 printable ASCII without `"` and `\`; `folder` `inbox`/`spam`/`all` (default); `limit` 1–20 (5); `id` `<folder>:<uid>`; `wait_seconds` 0–300 (0)

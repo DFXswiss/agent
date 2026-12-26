@@ -19,6 +19,8 @@ Pure functions on plaintext, deterministic, no network and no `git`:
   is a line break -, no line or paragraph separator);
 - `result_valid`: the one sentence of result of `task.complete` (HOT-53; the same rule, 1-280 characters);
 - `QUESTION_LIMITS`: the question of `human.question` / `human.approval` (1-4000 characters, KOR-39);
+- `entry_line`: the end of the description of a task `task.capture` captures; with the text it stays within
+  `DESCRIPTION_MAX`, the bound of `task.meta` (`contracts/events/objects.json`);
 - `find_secret`: the first deterministic secret pattern found in a text (`secret_detected` of `github.commit`; the
   scan itself runs on the snapshot of RUN-10).
 
@@ -28,7 +30,7 @@ Lengths are counted in Unicode code points (Python `len`), byte limits in bytes.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 REPO_RE = re.compile(r"^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$")
 SHA_RE = re.compile(r"^[0-9a-f]{7,64}$")
@@ -58,6 +60,7 @@ SUBAGENT_LIMITS = {"purpose_max_length": 200, "prompt_max_length": 32768}
 """The sizes of a `subagent.request`; the counts are settings of the hub (`subagents.limits`, ADR-088 section 2)."""
 TITLE_LIMITS = {"max_length": 120, "single_line": True}
 QUESTION_LIMITS = {"question_max_length": 4000}
+DESCRIPTION_MAX = 4096
 SECRET_PATTERNS = (
     ("pem_private_key", "-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----"),
     ("github_token", "gh[pou]_[A-Za-z0-9]{16,}"),
@@ -67,6 +70,12 @@ SECRET_PATTERNS = (
     ("aws_access_key", "AKIA[0-9A-Z]{16}"),
 )
 _SECRETS = tuple((name, re.compile(pattern)) for name, pattern in SECRET_PATTERNS)
+
+
+def entry_line(params: Mapping[str, object]) -> str:
+    """The end of the description of a task that repairs an ignored entry (`repo`, `list` and `entry` of a
+    `task.capture`): whoever works on it reads what it is about."""
+    return f"\n\nIgnored entry: `{params['entry']}` in the {params['list']} list of {params['repo']}."
 
 
 def repo_valid(value: object) -> bool:
