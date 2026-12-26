@@ -145,6 +145,8 @@ class Rules:
     """The keyword arguments of every `gate_passes` call (empty: an ungated call)."""
     light: bool = True
     migrations: Any = "success"
+    judged: Any = None
+    """The changed files the last call of `migrations.state` got."""
     wording: bool = True
     bodies: tuple[str | None, str | None] = (None, None)
     ready_hold: Any = field(default_factory=lambda: {"state": "none", "holder": None, "else": "none"})
@@ -166,7 +168,7 @@ class Rules:
             return "success", "approval"
 
         async def state(read: Any, repo: str, base_ref: str, statuses: Any, files: Any) -> str:
-            assert [item["filename"] for item in files or []] in ([], ["src/a.py", "b.md"])
+            rules.judged = files
             if isinstance(rules.migrations, Exception):
                 raise rules.migrations
             return str(rules.migrations)
@@ -305,6 +307,11 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
         "review2_model_read": False,  # the policy did not load: no Review 2 model decided (WP-29b)
     } | {"migrations": "failure"}
     assert built.checked == hubfacts.Checked(False, None)
+
+
+def test_the_migrations_are_judged_on_the_changed_files(rules: Rules) -> None:
+    build(world())
+    assert [item["filename"] for item in rules.judged] == ["src/a.py", "b.md"]
 
 
 def test_the_budget_is_never_a_failing_value(rules: Rules) -> None:

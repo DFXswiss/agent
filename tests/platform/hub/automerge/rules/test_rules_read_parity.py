@@ -109,7 +109,7 @@ def _blob(text: str) -> dict[str, Any]:
     return {**contents(text.encode()), "sha": NEW_BLOB, "size": len(text.encode())}
 
 
-def _declaring(text: str = "SELECT 1;\n", **answers: Any) -> FakeGitHub:
+def _declaring(text: str = "SELECT 1;\n", answers: dict[str, Any] | None = None) -> FakeGitHub:
     """A base with the ID series `hub`, which holds `0001_a.sql`, and the blob of the new migration."""
     client = migration_cases.files(migration_cases.DECLARATIONS[2], migration_cases.IDS[1])
     parent, _, name = HUB_DIR.rpartition("/")
@@ -118,7 +118,7 @@ def _declaring(text: str = "SELECT 1;\n", **answers: Any) -> FakeGitHub:
             f"/repos/o/r/contents/{parent}": [{"name": name, "type": "dir", "sha": TREE}],
             f"/repos/o/r/git/trees/{TREE}": {"truncated": False, "tree": [{"path": "0001_a.sql", "type": "blob"}]},
             f"/repos/o/r/git/blobs/{NEW_BLOB}": _blob(text),
-            **answers,
+            **(answers or {}),
         }
     )
     return client
@@ -145,20 +145,20 @@ def test_the_hub_judges_the_migrations_without_a_status() -> None:
     edited = [{"filename": f"{HUB_DIR}/0001_a.sql", "status": "modified", "sha": NEW_BLOB, "changes": 1}]
     assert _state(_declaring(), files=edited) == "failure"
     taken = {"truncated": False, "tree": [{"path": "20261226120000_z.sql", "type": "blob"}]}
-    assert _state(_declaring(**{f"/repos/o/r/git/trees/{TREE}": taken}), "success") == "failure"
+    assert _state(_declaring(answers={f"/repos/o/r/git/trees/{TREE}": taken}), "success") == "failure"
 
 
 def test_what_the_hub_cannot_judge_never_passes_by_itself() -> None:
     cut = {f"/repos/o/r/git/trees/{TREE}": {"truncated": True, "tree": []}}
-    assert _state(_declaring(**cut)) == "missing"
+    assert _state(_declaring(answers=cut)) == "missing"
     assert _state(_declaring(), files=None) == "missing"
     assert _state(_declaring(), files=[{"filename": "README.md", "status": "modified"}]) == "missing"
     unread = {f"/repos/o/r/git/blobs/{NEW_BLOB}": GitHubError("unreachable")}
-    assert _state(_declaring(**unread), "success") == "missing"
+    assert _state(_declaring(answers=unread), "success") == "missing"
     other = {f"/repos/o/r/git/blobs/{NEW_BLOB}": {**_blob("SELECT 1;\n"), "sha": TREE}}
-    assert _state(_declaring(**other)) == "missing"
+    assert _state(_declaring(answers=other)) == "missing"
     with pytest.raises(GitHubAppError):
-        _state(_declaring(**{f"/repos/o/r/git/trees/{TREE}": GitHubError("rate_limited")}))
+        _state(_declaring(answers={f"/repos/o/r/git/trees/{TREE}": GitHubError("rate_limited")}))
 
 
 def test_the_requirements_of_a_blob_are_read_once() -> None:
@@ -181,7 +181,7 @@ def test_a_repair_reads_the_released_files() -> None:
         }
     ]
     # a number twice is no duplicate of an ID series: the rename stays a change of the base
-    assert _state(_declaring(**{f"/repos/o/r/git/trees/{TREE}": tree}), files=files) == "failure"
+    assert _state(_declaring(answers={f"/repos/o/r/git/trees/{TREE}": tree}), files=files) == "failure"
     tree["tree"] = [{"path": f"20261225120000_{name}.sql", "type": "blob"} for name in ("a", "b")]
     files[0]["previous_filename"] = f"{HUB_DIR}/20261225120000_b.sql"
     released = f"/repos/o/r/contents/{HUB_DIR}/released.txt"
@@ -194,7 +194,7 @@ def test_a_repair_reads_the_released_files() -> None:
         answers: dict[str, Any] = {f"/repos/o/r/git/trees/{TREE}": tree}
         if text is not None:
             answers[released] = contents(text.encode())
-        assert _state(_declaring(**answers), files=files) == expected, text
+        assert _state(_declaring(answers=answers), files=files) == expected, text
 
 
 # -- the gate and the light checks -----------------------------------------------------------------------------------

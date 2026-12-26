@@ -167,7 +167,8 @@ def test_the_judgement_is_the_one_of_the_status() -> None:
     repairs = 0
     for _ in range(20_000):
         base = {entry.name: _files_of(rng, entry) for entry in JUDGED}
-        listed = [_change_of(rng, base) for _ in range(rng.choice((1, 1, 1, 2, 2, 3)))]
+        drawn = [_change_of(rng, base) for _ in range(rng.choice((1, 1, 1, 2, 2, 3)))]
+        listed = list({item["filename"]: item for item in drawn}.values())  # GitHub lists a path once
         texts = {entry.name: rng.choice(RELEASES) for entry in JUDGED}
         stems = [name.removesuffix(".sql") for names in base.values() for name in names]
         requires = {
