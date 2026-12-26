@@ -8,6 +8,8 @@ control process signs in at the hub with a key of its own and reports the VM's h
   VM is healthy.
 - A code that ended is refused; the HTTP call reads the status, the error and `Retry-After`, and a failure of the
   network is status 0.
+- The control socket's `POST /v1/hub-link` answers `{}` at once, keeps one link per control process, refuses a code
+  that ended and a body outside its contract with `400`, and the link stops with the control process.
 """
 
 from __future__ import annotations
@@ -24,9 +26,12 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from agent_guest import hublink
+from agent_guest.control import ControlContext
+from agent_guest.control_routes import hub_link as hub_link_routes
 from agent_guest.hublink import Answer, HubLink
 from agent_hub.guestlink import store
 from agent_hub.guestlink.models import EnrollRequest, HealthRequest
+from tests.platform.guest.conftest import ControlClient
 
 HUB = "https://hub.example"
 LINK = "01930028-0000-7000-8000-0000000000e1"
@@ -187,3 +192,45 @@ def test_the_http_call_reads_status_error_and_retry_after(server: str) -> None:
 
 def test_a_failure_of_the_network_is_status_0() -> None:
     assert hublink.http_post("http://127.0.0.1:9/v1/guest/health", {}) == Answer(0, None)
+
+
+# --- the route of the control socket ---------------------------------------------------------------------------------
+
+UNREACHABLE = "http://127.0.0.1:9"
+"""A hub that refuses every connection: the sign-in beside the answer fails at once and sends nothing anywhere."""
+
+
+def _handed(expires_in: float) -> dict[str, str]:
+    return {"code": _code(), "expires_at": hublink.format_time(time.time() + expires_in), "hub": UNREACHABLE}
+
+
+def test_the_route_takes_a_code_at_once_and_keeps_one_link_per_process(
+    control_client: ControlClient, context: ControlContext
+) -> None:
+    first = control_client.request("POST", "/v1/hub-link", _handed(600))
+    assert (first.status, first.json()) == (200, {})
+    made = context.hub_link
+    assert isinstance(made, HubLink)
+    again = control_client.request("POST", "/v1/hub-link", _handed(600))
+    assert (again.status, again.json()) == (200, {})
+    assert context.hub_link is made
+
+
+def test_the_route_refuses_a_code_that_ended_and_a_body_outside_the_contract(
+    control_client: ControlClient, context: ControlContext
+) -> None:
+    ended = control_client.request("POST", "/v1/hub-link", _handed(-60))
+    assert (ended.status, ended.json()) == (400, {"error": "request_invalid"})
+    with_path = {**_handed(600), "hub": f"{UNREACHABLE}/v1/guest/enroll"}
+    assert control_client.request("POST", "/v1/hub-link", with_path).status == 400
+    assert control_client.request("POST", "/v1/hub-link", {"hub": UNREACHABLE}).status == 400
+
+
+def test_the_link_stops_with_the_control_process(context: ControlContext) -> None:
+    made = hub_link_routes.linker(context)
+    assert hub_link_routes.linker(context) is made
+    context.close()
+    signing_in = made.take(_code(), UNREACHABLE, time.time() + 600)
+    signing_in.join(5)
+    assert not signing_in.is_alive()
+    assert (made.link, made.report()) == (None, None)  # stopped before any sign-in: no link, nothing sent

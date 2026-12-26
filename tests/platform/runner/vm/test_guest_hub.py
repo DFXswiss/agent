@@ -1,6 +1,6 @@
 """The session VMs' own links to the hub on the device (ML-06 second part, `agent_runner.vm.guest_hub`): the health pass
 asks a VM whose link the hub reads `live` no more until the hub's bound, hands a code to a guest without a link, and a
-read of the hub that fails or has another form spares no VM.
+read of the hub that fails or has another form spares no VM; the deletion of a VM ends its links beside it.
 
 Lima is the fake of `guests.py` with real guest control processes, the store a real PostgreSQL database; the hub is a
 fake of its request function.
@@ -244,6 +244,29 @@ def test_a_code_takes_the_contracts_form_only() -> None:
     ):
         with pytest.raises(HubTransportError):
             code_of(bad)
+
+
+def test_the_deletion_of_a_session_vm_ends_its_links_beside_it(harness: Harness) -> None:
+    row = running(harness)
+    hub = Hub()
+    logs: list[tuple[str, dict[str, str | int]]] = []
+
+    async def body(manager: VmManager) -> Any:
+        links_of(manager, hub, logs, holds=False)
+        links = manager.env.guest_links
+        assert links is not None
+        links.heard(row.id)
+        deleted = await manager.env.delete(row)
+        await asyncio.gather(*links.ends)
+        return deleted, dict(links.answered)
+
+    deleted, answered = harness.run(body)
+    assert deleted is not None
+    assert deleted.state == "deleted"
+    assert answered == {}  # a deleted VM's own answer spares nothing any more
+    ends = [(method, body) for method, target, body in hub.calls if target == guest_hub.END_ROUTE]
+    assert ends == [("POST", {"vm_id": row.id})]
+    assert logs == []
 
 
 def test_the_end_is_sent_again_only_after_a_named_delay() -> None:
