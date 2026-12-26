@@ -295,3 +295,33 @@ def test_the_device_list_is_bounded(desk: Desk, monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(store, "MAX_RELEASED", 1)
     found: Json = desk.client(device).get("/v1/device/mailboxes", params={"wg_id": wg}).json()
     assert len(found["mailboxes"]) == 1
+
+
+def test_the_mailboxes_are_read_page_by_page_with_their_total(desk: Desk) -> None:
+    """contracts/changes/LISTS-ACCOUNT.md: `before` or `limit` answers one page of the same rows and the total."""
+    writer, wg = desk.scene.writer, desk.scene.wg
+    ids = [_created(desk, writer), _created(desk, writer, use={"wgs": [wg]}), _created(desk, writer)]
+    settings = writer.browser.put(f"/v1/mailboxes/{ids[1]}/write", json={"business": True, "confirm": False})
+    assert settings.status_code == 200, settings.text
+    _created(desk, desk.scene.reader)
+
+    def page(**params: str) -> Any:
+        response = writer.browser.get("/v1/me/mailboxes", params=params)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    whole = page()
+    assert set(whole) == {"mailboxes"}
+    first = page(limit="2")
+    assert ([item["id"] for item in first["mailboxes"]], first["total"]) == (ids[:0:-1], 3)
+    second = page(limit="2", before=first["next_before"])
+    assert (second["next_before"], second["total"]) == (None, 3)
+    # the mirror and the writing settings of each row are those of the whole list
+    assert first["mailboxes"] + second["mailboxes"] == whole["mailboxes"]
+    assert first["mailboxes"][1]["use"] == {"wgs": [wg]}
+    assert first["mailboxes"][1]["write"] == {"business": True, "confirm": False}
+    empty = desk.scene.admin.browser.get("/v1/me/mailboxes", params={"limit": "10"}).json()
+    assert empty == {"mailboxes": [], "next_before": None, "total": 0}
+    for params in ({"limit": "0"}, {"limit": "201"}, {"before": "x"}):
+        refused = writer.browser.get("/v1/me/mailboxes", params=params, extensions={"contract": False})
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid"), params

@@ -72,6 +72,12 @@ def window(before: str | None, limit: str | None, cap: int, parse_key: Callable[
     """The window of a request (`400 request_invalid` for a malformed cursor or limit)."""
     if before is None and limit is None:
         return Window(paged=False, limit=cap)
+    return page(before, limit, parse_key)
+
+
+def page(before: str | None, limit: str | None, parse_key: Callable[[str], Any] = str) -> Window:
+    """The window of a request that is always paged: `limit` 1 to `LIST_MAX` (default `LIST_DEFAULT`), `before` the
+    cursor of the previous page (`400 request_invalid` for a malformed one)."""
     count = parse_count(limit, LIST_DEFAULT, 1, LIST_MAX)
     return Window(paged=True, limit=count, before=None if before is None else decode_cursor(before, parse_key))
 

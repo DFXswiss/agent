@@ -3,7 +3,7 @@
 | Route | Right |
 |---|---|
 | `GET /v1/push/key` | `user`: the hub's VAPID public key (`{public_key}`, b64u of the 65-byte point) |
-| `GET /v1/me/push-subscriptions` | `user`: every own push subscription (`store.rows_for`) |
+| `GET /v1/me/push-subscriptions` | `user`: own push subscriptions (`store.rows_for`, a preview `store.short_for`) |
 | `POST /v1/me/push-subscriptions` | `user`: store this browser's subscription `{endpoint, keys:{p256dh, auth}, lang}` |
 | `DELETE /v1/me/push-subscriptions/{id}` | `user`: remove an own subscription |
 
@@ -19,6 +19,7 @@ whether a foreign ID exists. Writes are audited as `notification.push_subscribe 
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
@@ -27,6 +28,7 @@ from pydantic import Field
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.auth.fields import Strict
 from agent_hub.errors import HubError
+from agent_hub.events.routes import parse_count
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs.routes import parse_id, user_id
@@ -35,6 +37,7 @@ from agent_hub.push import store, webpush
 router = HubRouter()
 SUBSCRIBE_ACTION, UNSUBSCRIBE_ACTION = "notification.push_subscribe", "notification.push_unsubscribe"
 TARGET = "push_subscription"
+DIGEST = re.compile(r"[0-9a-f]{64}")
 B64u = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+={0,2}$")]
 
 
@@ -69,8 +72,17 @@ async def get_key(context: Context, principal: CurrentPrincipal) -> dict[str, An
 
 
 @router.get("/v1/me/push-subscriptions", auth="browser", right="user", read_resource="me.push_subscriptions")
-async def get_subscriptions(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+async def get_subscriptions(
+    context: Context, principal: CurrentPrincipal, *, limit: str | None = None, endpoint_sha256: str | None = None
+) -> dict[str, Any]:
+    """Without a parameter every subscription; with one of them at most `limit` (default and at most `store.PER_USER`),
+    the total and the caller browser's own row (`store.short_for`)."""
     user = user_id(principal)
+    if limit is not None or endpoint_sha256 is not None:
+        if endpoint_sha256 is not None and DIGEST.fullmatch(endpoint_sha256) is None:
+            raise HubError("request_invalid", detail={"pointers": ["/endpoint_sha256"]})
+        count = parse_count(limit, store.PER_USER, 1, store.PER_USER)
+        return await _in_transaction(context, lambda c: store.short_for(c, user, count, endpoint_sha256))
     return {"subscriptions": await _in_transaction(context, lambda c: store.rows_for(c, user))}
 
 

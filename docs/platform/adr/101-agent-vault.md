@@ -522,7 +522,8 @@ the routes of S1a-S1d only; no hub route is new.
   f922b9a): the section shares the page "Connections" with GitHub, the mailboxes and Telegram and an item is a card with
   its actions, so ten cards would take the page beyond C2 (1385 px at 1470 x 923) - the section shows two figures -
   the items of the collection and the revoked ones among them, counted by the hub (`counts` of `GET /v1/vault/items`,
-  over the whole collection on every page; the client counts nothing, decision of the main agent after Review 1 of
+  over the collection on every page, bounded at its newest 10001 items since `contracts/changes/LISTS-ACCOUNT.md`; the
+  client counts nothing, decision of the main agent after Review 1 of
   #922 at 1b5d1af; ADR-796 C14; a count of
   current VM releases would compare the browser's clock with the release's end, a threshold of the client, so the
   release stays in each item's "Details", decision of the main agent after Review 2 at c458ab0) - and its first three

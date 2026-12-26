@@ -2,8 +2,22 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/me-agents-list.request.json",
   "title": "GET /v1/me/agents request",
-  "description": "query parameters",
+  "description": "Query parameters, all optional (11-agent-access.md section 4, contracts/changes/LISTS-ACCOUNT.md): without one of them every agent of the caller; with any of them one page newest first and the total. state live: active, or confirmed before the claim deadline; state ended: revoked or expired; before the cursor of the previous page; limit 1 to 200 (default 50).",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "live",
+        "ended"
+      ]
+    },
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
+    }
+  },
   "additionalProperties": false
 }

@@ -210,3 +210,42 @@ def test_the_targets_of_a_user(hub: HubHarness, user: Actor, world: World) -> No
     with hub.pool.connection() as connection:
         rows = store.targets(connection, [UUID(user.id)])
     assert [(row.endpoint, row.lang, str(row.user_id)) for row in rows] == [(ENDPOINT, "de", user.id)]
+
+
+def test_a_short_list_names_the_total_and_the_browsers_own_row(hub: HubHarness, user: Actor, world: World) -> None:
+    """contracts/changes/LISTS-ACCOUNT.md: at most `limit` rows, the total and the caller browser's row, also when it
+    is not among the shown ones."""
+    for index in range(4):
+        _subscribe(user, _body(f"{ENDPOINT}-{index}"))
+        hub.clock.advance(1)
+    foreign = f"{ENDPOINT}-other"
+    _subscribe(world.user(), _body(foreign))
+    rows = _list(user)
+
+    def short(**params: str) -> dict[str, Any]:
+        response = user.browser.get("/v1/me/push-subscriptions", params=params)
+        assert response.status_code == 200, response.text
+        answer: dict[str, Any] = response.json()
+        return answer
+
+    newest = webpush.endpoint_digest(f"{ENDPOINT}-3")
+    assert short(limit="2", endpoint_sha256=newest) == {"subscriptions": rows[:2], "total": 4, "own": rows[3]}
+    assert short(endpoint_sha256=newest) == {"subscriptions": rows, "total": 4, "own": rows[3]}
+    assert short(limit="2") == {"subscriptions": rows[:2], "total": 4, "own": None}
+    # the browser of another user is nobody's own row here
+    assert short(limit="1", endpoint_sha256=webpush.endpoint_digest(foreign))["own"] is None
+
+
+@pytest.mark.parametrize(
+    ("params", "pointer"),
+    [
+        ({"limit": "0"}, "/limit"),
+        ({"limit": "21"}, "/limit"),
+        ({"endpoint_sha256": "ab"}, "/endpoint_sha256"),
+        ({"endpoint_sha256": "A" * 64}, "/endpoint_sha256"),
+    ],
+)
+def test_a_short_list_refuses_other_values(user: Actor, params: dict[str, str], pointer: str) -> None:
+    response = user.browser.get("/v1/me/push-subscriptions", params=params, extensions={"contract": False})
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+    assert response.json()["detail"]["pointers"] == [pointer]

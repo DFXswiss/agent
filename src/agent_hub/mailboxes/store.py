@@ -10,7 +10,8 @@ further ones never do. Every record of the owner is read, written and deleted by
 - `own(connection, record_id, user)`: the caller's record, `404 not_found` for anything else (the existence of
   another person's record does not leak).
 - `rows_for(connection, user)`: `GET /v1/me/mailboxes` - every record of the user, newest change first (then ID
-  descending), each with its release mirror (null when it is released nowhere) and its writing settings.
+  descending), each with its release mirror (null when it is released nowhere) and its writing settings;
+  `page_for(connection, user, window)` one page of them with the total.
 - `set_use(...)`: the plaintext mirror of the sealed release: replaced, or removed when it names no workgroup. Every
   named workgroup must be one where the owner has access now (`403 forbidden` otherwise; the runner checks the
   explicit access again at every read, ADR-099 section 3).
@@ -35,6 +36,7 @@ from agent_hub.credentials.eligibility import is_eligible
 from agent_hub.credentials.records import IDENTITY_COLUMNS, MAILBOX, Identity, identity_of, load_identity, record_json
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.events import paging, totals
 from agent_hub.mailboxes.writing import Write, writes_of
 from agent_hub.orgs.rights import wg_access
 
@@ -91,6 +93,32 @@ def rows_for(connection: Connection, user: UUID) -> list[dict[str, Any]]:
     found = [identity_of(row) for row in rows]
     writes = writes_of(connection, user)
     return [mailbox_meta(identity, uses.get(identity.id), writes.get(identity.id)) for identity in found]
+
+
+LISTED = totals.Listing(
+    table="hub.credential", columns=IDENTITY_COLUMNS, where="kind = 'mailbox' AND owner_id = %(owner)s", at="updated_at"
+)
+"""The mailboxes of a user: one range of the partial index `credential_owner_mailbox`."""
+
+
+def page_for(connection: Connection, user: UUID, window: paging.Window) -> dict[str, Any]:
+    """`GET /v1/me/mailboxes` with `before` or `limit`: one page of `rows_for` with the total of the user's mailboxes
+    (`agent_hub.events.totals`); the mirrors and the writing settings are read for the page's records alone."""
+    page = totals.read(connection, LISTED, {"owner": user}, window)
+    found = [identity_of(row) for row in page.rows]
+    rows = connection.execute(
+        "SELECT i.id, u.wgs, w.business, w.confirm FROM unnest(%s::uuid[]) AS i(id)"
+        " LEFT JOIN hub.mailbox_use u ON u.credential_id = i.id"
+        " LEFT JOIN hub.mailbox_write w ON w.credential_id = i.id",
+        ([identity.id for identity in found],),
+    ).fetchall()
+    settings = {row[0]: row[1:] for row in rows}
+    mailboxes = []
+    for identity in found:
+        wgs, business, confirm = settings[identity.id]
+        use = None if wgs is None else [str(wg) for wg in wgs]
+        mailboxes.append(mailbox_meta(identity, use, Write(bool(business), bool(confirm))))
+    return {"mailboxes": mailboxes, **page.extra()}
 
 
 def set_use(connection: Connection, record_id: UUID, owner: UUID, *, wgs: list[str], now: datetime) -> None:

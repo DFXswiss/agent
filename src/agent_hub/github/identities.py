@@ -264,14 +264,33 @@ def list_for(connection: Connection, user: UUID) -> dict[str, Any]:
     workgroup of an organization the user administers (sorted by record and workgroup) - and per workgroup the user
     has access to the records a task there may choose and the one "Automatic" acts with (`_choices`, E-58: the web
     client and the agent tool show these and compute neither)."""
-    orgs = [row[0] for row in connection.execute(_MEMBER_ORGS, (user,))]
-    admin_orgs = [org for org in orgs if rights.can(connection, user, rights.ORG_ADMIN, org_id=org)]
+    orgs = member_orgs(connection, user)
     rows = connection.execute(
         f"SELECT {IDENTITY_COLUMNS} FROM hub.credential WHERE kind = 'github'"
         " AND ((owner_kind = 'user' AND owner_id = %s) OR (owner_kind = 'org' AND owner_id = ANY(%s::uuid[])))"
         " ORDER BY updated_at DESC, id DESC",
         (user, orgs),
     ).fetchall()
+    listed = [identity_of(row) for row in rows]
+    return {
+        "identities": metas(connection, listed),
+        "defaults": defaults_for(connection, user, orgs),
+        "enablement": enablement_for(connection, user, orgs),
+        "choices": _choices(connection, user, orgs, listed),
+    }
+
+
+def member_orgs(connection: Connection, user: UUID) -> list[UUID]:
+    """The organizations the user is an active member of (admin or member)."""
+    return [row[0] for row in connection.execute(_MEMBER_ORGS, (user,))]
+
+
+def defaults_for(
+    connection: Connection, user: UUID, orgs: list[UUID], *, named: list[UUID] | None = None
+) -> list[dict[str, Any]]:
+    """`defaults` of `list_for` over the organizations; with `named` only those that name one of these identities (a
+    page of the list, `agent_hub.github.listing`)."""
+    only = "" if named is None else " AND g.identity_id = ANY(%(named)s::uuid[])"
     defaults = connection.execute(
         "SELECT g.scope, g.scope_id, g.identity_id, g.set_by, g.set_at FROM hub.github_default g"
         " WHERE ((g.scope = 'org' AND g.scope_id = ANY(%(orgs)s::uuid[])) OR (g.scope = 'wg' AND g.scope_id IN ("
@@ -280,25 +299,28 @@ def list_for(connection: Connection, user: UUID) -> dict[str, Any]:
         " AND NOT EXISTS (SELECT 1 FROM hub.credential c JOIN hub.org o ON o.private"
         " AND o.id = CASE WHEN g.scope = 'org' THEN g.scope_id"
         " ELSE (SELECT w2.org_id FROM hub.wg w2 WHERE w2.id = g.scope_id) END"
-        " WHERE c.id = g.identity_id AND c.owner_kind = 'org')"
+        f" WHERE c.id = g.identity_id AND c.owner_kind = 'org'){only}"
         " ORDER BY g.scope, g.scope_id",
-        {"orgs": orgs, "user": user},
+        {"orgs": orgs, "user": user, "named": named},
     ).fetchall()
+    return [_default_json(row) for row in defaults]
+
+
+def enablement_for(
+    connection: Connection, user: UUID, orgs: list[UUID], *, named: list[UUID] | None = None
+) -> list[dict[str, Any]]:
+    """`enablement` of `list_for` over the company records of the organizations; with `named` only of these records."""
+    only = "" if named is None else " AND e.identity_id = ANY(%(named)s::uuid[])"
+    admin_orgs = [org for org in orgs if rights.can(connection, user, rights.ORG_ADMIN, org_id=org)]
     enabled = connection.execute(
         "SELECT e.identity_id, e.wg_id FROM hub.github_enablement e JOIN hub.credential c ON c.id = e.identity_id"
         " WHERE c.owner_kind = 'org' AND c.owner_id = ANY(%(orgs)s::uuid[])"
         " AND (c.owner_id = ANY(%(admin)s::uuid[]) OR e.wg_id IN ("
-        " SELECT a.wg_id FROM hub.wg_access a WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL))"
+        f" SELECT a.wg_id FROM hub.wg_access a WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL)){only}"
         " ORDER BY e.identity_id, e.wg_id",
-        {"orgs": orgs, "admin": admin_orgs, "user": user},
+        {"orgs": orgs, "admin": admin_orgs, "user": user, "named": named},
     ).fetchall()
-    listed = [identity_of(row) for row in rows]
-    return {
-        "identities": metas(connection, listed),
-        "defaults": [_default_json(row) for row in defaults],
-        "enablement": [{"identity_id": str(identity), "wg_id": str(wg)} for identity, wg in enabled],
-        "choices": _choices(connection, user, orgs, listed),
-    }
+    return [{"identity_id": str(identity), "wg_id": str(wg)} for identity, wg in enabled]
 
 
 def _scope_org(connection: Connection, scope: str, scope_id: UUID, user: UUID) -> UUID:
