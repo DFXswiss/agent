@@ -97,11 +97,11 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-25T17:40:23Z,101.158,2,pass,
+hub/crypto and db,2026-12-26T09:56:42Z,89.733,4,pass,
 
 hub/dates and events,2026-12-25T18:35:10Z,217.419,2,pass,
 
-hub/deploy and release,2026-12-25T14:12:51Z,894.989,4,pass,
+hub/deploy and release,2026-12-26T10:37:14Z,664.788,4,pass,
 
 hub/devices,2026-12-25T19:01:51Z,178.455,2,pass,
 
@@ -191,7 +191,7 @@ hub/records,2026-12-25T14:07:19Z,76.535,2,pass,
 
 hub/requests,2026-12-25T08:04:42Z,84.630,2,pass,
 
-hub/scheduler,2026-12-25T20:16:04Z,149.758,2,pass,
+hub/scheduler,2026-12-26T09:57:34Z,181.766,4,pass,
 
 hub/scheduler: occupancy,2026-12-25T03:45:44Z,77.904,4,pass,
 
@@ -283,7 +283,7 @@ repository/ci rules,2026-12-25T12:15:27Z,257.309,4,pass,
 
 repository/contracts,2026-12-25T03:03:51Z,207.543,4,pass,
 
-repository/images and migrations,2026-12-25T20:21:58Z,61.864,2,pass,
+repository/images and migrations,2026-12-26T09:55:55Z,68.892,4,pass,
 
 runner/assignments and catch-up,2026-12-25T12:08:37Z,67.764,4,pass,
 

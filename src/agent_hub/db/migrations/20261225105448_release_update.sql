@@ -5,8 +5,8 @@
 -- `release_update` is the one update of one runner device for one release request (`agent_hub.release.update`):
 -- `agent-hub release update` orders it (`ordered`), the device's own update service fetches it, checks the approval and
 -- the commit by itself and reports `started`, then `done` or `failed` with its reason and the exit code of
--- `runner_update.py`. `runner_sha` is the release commit the device's runner runs after a done update: this commit, or
--- the one before it when the release changes nothing the runner loads. An update that ended is never ordered again.
+-- `runner_update.py`. `runner_sha` is the release commit the device names for its runner after a done update: its report
+-- alone, which proves nothing (the hub goes by `hub.device.runner_commit`). An update that ended is never ordered again.
 --
 -- The rows `pr.release_approval` of these updates and the write log's first row of `POST
 -- /v1/device/release-update/report` never wait for the global audit lock (ADR-1191): appended at once while the lock is

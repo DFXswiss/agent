@@ -34,7 +34,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
 - `prepare` (only when the plan changes something): fetch the commit, worktree, venv, `pip install -e .[<EXTRAS>]`,
   Chromium of the login extra (`login` and Chromium only where the device has its login browser, `Device.extras`),
   `--version`. The daemon is not touched; a release without its marker is prepared again, except `current`'s.
-- `switch` (`state=unchanged` when the plan keeps the runner: no drain, no restart; exit 3 `current_not_running`
+- `switch` (`state=unchanged` when the plan keeps the runner, which it never does with `--exact` before `current` is
+  the release: no drain, no restart; exit 3 `current_not_running`
   when the daemon of `current` does not run): drain the
   operations (`agent-runner operations drain`, when the running release has it; a `busy` drain
   still switches, and what still executes ends with `timeout` as before), stop the daemon and its PostgreSQL, clone
@@ -580,6 +581,9 @@ class Device:
     """What launchd sets for the runner account below `env` (`System.account`): `HOME`, `USER`, `LOGNAME`, `SHELL`."""
     facts: dict[str, str] = field(default_factory=dict)
     plans: dict[str, Plan] = field(default_factory=dict)
+    exact: bool = False
+    """`--exact`: the runner ends on the release commit itself, also when the release changes nothing it loads. The
+    device's own update service asks for it, so the hub proves an update by the commit alone."""
     systemd: bool = False
     """The central executor on the hub host (module docstring): `plist` is its systemd unit (`UNIT`), not a
     LaunchDaemon."""
@@ -1145,7 +1149,8 @@ def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
                 any(path == top or path.startswith(top + "/") for top in WORKVM_SOURCES) for path in runner_paths
             )
             cached = Plan(
-                runner=bool(found["runner"]["change"]) and (device.workvms or not only_template),
+                runner=(bool(found["runner"]["change"]) and (device.workvms or not only_template))
+                or (device.exact and base != sha),
                 images={name: bool(found[name]["change"]) for name in device.images},
                 store=bool(found["runner_migrations"]["change"]),
                 workvm_host=device.workvms and bool(found["workvm_host"]["change"]),
@@ -2218,6 +2223,9 @@ def parse(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="runner_update.py")
     parser.add_argument("phase", choices=PHASES)
     parser.add_argument("--commit", required=True)
+    parser.add_argument(
+        "--exact", action="store_true", help="switch the runner also when the release changes nothing it loads"
+    )
     parser.add_argument("--previous", help="a release cleanup keeps as well (default: the link `previous`)")
     parser.add_argument(
         "--set", action="append", default=[], metavar="KEY=VALUE", help="a setting of the release command (`load_conf`)"
@@ -2258,6 +2266,7 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
         systemd = system.system_name() == LINUX  # the central executor on the hub host (module docstring)
         definition = Path(args.unit if systemd else args.plist)
         device = load_device(system, conf, definition, adopting=adopting, systemd=systemd)
+        device.exact = args.exact
         loaded_device.append(device)
         sha = args.commit
         if adopting:

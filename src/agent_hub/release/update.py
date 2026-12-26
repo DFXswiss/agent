@@ -15,9 +15,9 @@ after its start counts as failed.
 
 **Reported by the device.** `POST /v1/device/release-update/report` (`report`): `started`, then `done` or `failed` with
 the service's reason and the exit code of the update. An order that ended keeps its end. `done` is a claim: the
-command answers 0 only while `rollout.runs` proves that the device is connected with the release its runner runs after
-the update - this commit, or the one before it when the release changes nothing the runner loads (`runner_sha`,
-`expected`, which the canary asks for as well).
+command answers 0 only while `rollout.runs` proves that the device is connected and its runner names exactly the ordered
+commit, as the canary asks for too. The device switches to it also when the release changes nothing the runner loads
+(`runner_update.py --exact`), so no word of the device decides which commit counts; `runner_sha` is its report alone.
 
 **Audit.** Every change writes one `pr.release_approval` row (`update_*`) without the text or a signature. No request
 and no command here waits for the global audit lock (`agent_hub.audit.readwait.record_targeted`, ADR-1191).
@@ -66,9 +66,6 @@ _TAKEN = (
     "SELECT 1 FROM hub.device WHERE id = %s AND placement_paused_at IS NOT NULL AND placement_paused_release IS NULL"
 )
 _CLOSED = "SELECT 1 FROM hub.device WHERE id = %s AND placement_paused_release = %s"
-_EXPECTED = (
-    "SELECT runner_sha FROM hub.release_update WHERE release_id = %s AND device_id = %s AND runner_sha IS NOT NULL"
-)
 _SEEN = (
     "SELECT p.last_heartbeat_at FROM hub.device_presence p JOIN hub.device d ON d.id = p.device_id"
     " WHERE d.id = %s AND d.runner_commit = %s"
@@ -203,12 +200,6 @@ def failure(reason: str, exit_code: int | None) -> str:
     return f"{text} {after}".rstrip()
 
 
-def expected(connection: Connection, release: UUID, device: UUID, commit: str) -> str:
-    """The release commit the runner of the device names once it has this release (module docstring)."""
-    row = connection.execute(_EXPECTED, (release, device)).fetchone()
-    return commit if row is None else str(row[0])
-
-
 def _taken(connection: Connection, device: UUID) -> bool:
     """A person closed the device, also one who took it over during the rollout (`agent_hub.release.rollout`)."""
     return connection.execute(_TAKEN, (device,)).fetchone() is not None
@@ -216,9 +207,8 @@ def _taken(connection: Connection, device: UUID) -> bool:
 
 def _proven(connection: Connection, found: Update, device: UUID, now: datetime, online: int) -> Outcome:
     """The answer for an update the device reported `done`: proven by its connection, or not yet, or not in time."""
-    release = found.runner or found.commit
-    seen = rollout.runs(connection, device, release, now, online)
-    last = connection.execute(_SEEN, (device, release)).fetchone()
+    seen = rollout.runs(connection, device, found.commit, now, online)
+    last = connection.execute(_SEEN, (device, found.commit)).fetchone()
     since = found.updated_at if last is None else max(found.updated_at, last[0])
     if seen.done or now < since + RETURN_MAX:
         text = "The device installed the release and is connected." if seen.done else seen.text

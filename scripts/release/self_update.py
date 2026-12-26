@@ -26,7 +26,8 @@ own ID and where the runner keeps its order and its active release.
 | `tree_mismatch` | its files are not the approved ones |
 | `installed_unknown`, `older_than_installed` | the installed release is unreadable, or the commit does not contain it |
 
-Then `runner_update.py` of exactly that commit runs as `all --commit <commit>`, without any other argument: it waits for
+Then `runner_update.py` of exactly that commit runs as `all --commit <commit> --exact`, without any other argument: the
+runner ends on this commit, also when the release changes nothing it loads (the hub asks for exactly it). It waits for
 the operations, keeps the running VMs and sessions and goes back to the previous release by itself when the new one does
 not come up. The commit is the floor of every later order from that moment on (`floor`), whatever becomes of the update.
 
@@ -496,8 +497,7 @@ def installed(config: Config) -> str:
 
 
 def running(config: Config) -> str | None:
-    """The commit of the runner after an update: the release's, or the one before it when the release changes nothing
-    the runner loads."""
+    """The commit `current` names after an update, for the record at the hub, which proves the update by itself."""
     try:
         return installed(config)
     except Refused:
@@ -545,10 +545,10 @@ def check(place: Place, config: Config, content: bytes, last: Mapping[str, Any])
 
 
 def install(place: Place, commit: str, script: bytes) -> None:
-    """Run the release's `runner_update.py` for exactly the approved commit, without any other argument."""
+    """Run the release's `runner_update.py` for exactly the approved commit, with no argument of the order."""
     write_file(place.script, script, 0o600)
     env = {name: place.env[name] for name in ("PATH", "SUDO_USER") if name in place.env}
-    argv = [sys.executable, "-I", str(place.script), "all", "--commit", commit]
+    argv = [sys.executable, "-I", str(place.script), "all", "--commit", commit, "--exact"]
     done = subprocess.run(argv, env=env, cwd="/", stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
     if done.returncode != 0:
         reasons = [

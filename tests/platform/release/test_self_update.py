@@ -6,7 +6,7 @@ stub that writes down how it was called; every refusal is proven by that it was 
 
 | Case | Expected |
 |---|---|
-| an approved release | `runner_update.py` of exactly that commit runs as `all --commit <commit>`; `done` |
+| an approved release | `runner_update.py` of exactly that commit runs as `all --commit <commit> --exact`; `done` |
 | no signature, a broken one, one over another text, a deploy approval, another origin, no verified person | refused |
 | a key the operators did not name, also beside the allowed one's broken signature | refused |
 | an expired approval, one from the future | refused |
@@ -200,7 +200,7 @@ def bench(tmp_path: Path) -> Bench:
 def test_an_approved_release_is_installed_by_its_own_script_without_a_free_argument(bench: Bench) -> None:
     found = bench.run(bench.ask())
     [(arguments, env, isolated)] = bench.calls()
-    assert arguments == ["all", "--commit", bench.merge]
+    assert arguments == ["all", "--commit", bench.merge, "--exact"]
     assert set(env) - {"LC_CTYPE"} == {"PATH", "SUDO_USER"}
     assert isolated == 1
     assert (found["state"], found["reason"], found["exit"], found["floor"]) == ("done", None, 0, bench.merge)
@@ -353,7 +353,7 @@ def test_a_runner_account_that_moves_current_back_opens_no_way_to_an_older_relea
     bench.switch(bench.installed)
     found = bench.run(bench.ask())
     assert (found["state"], found["reason"], found["floor"]) == ("failed", "older_than_installed", newer)
-    assert [arguments[-1] for arguments, _env, _isolated in bench.calls()] == [newer]
+    assert [arguments[2] for arguments, _env, _isolated in bench.calls()] == [newer]
 
 
 @pytest.mark.parametrize("ending", ["red", "interrupted"])

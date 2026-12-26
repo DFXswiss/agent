@@ -751,6 +751,20 @@ def test_a_release_touches_only_what_it_changes(
             assert device.lines[-1] == "release.red phase=plan reason=current_not_running exit=3"
 
 
+def test_an_exact_release_switches_a_runner_it_does_not_change(device: FakeDevice) -> None:
+    """The device's own update service: afterwards the runner names the release commit itself."""
+    device.changes = {"runner": False, "golden": False, "workvm": False}
+    assert main(device, "all", "--commit", NEW, "--exact") == 0
+    assert current(device) == NEW
+    assert any("drain" in call for call in device.calls)
+    assert line(device, "release.plan").startswith(f"release.plan commit={NEW[:12]} runner=switch golden=keep")
+    device.lines.clear()
+    device.calls.clear()
+    assert main(device, "all", "--commit", NEW, "--exact") == 0  # the runner is on it: no second restart
+    assert line(device, "release.switch").startswith(f"release.switch commit={NEW[:12]} state=current")
+    assert not any(call[:2] == ["launchctl", "bootout"] for call in device.calls)
+
+
 def with_workvms(device: FakeDevice, quota: str = "400") -> None:
     """The device has work VMs: its daemon's settings carry the quota of their volume (work-vms.md §3 step 4)."""
     data = plistlib.loads(device.plist.read_bytes())

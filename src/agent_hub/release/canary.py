@@ -56,7 +56,7 @@ from agent_hub.billing import credit
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.merging.policy import TokenSource
-from agent_hub.release import approvals, facts, gate, review, rollout, update
+from agent_hub.release import approvals, facts, gate, review, rollout
 from agent_hub.release.rollout import Outcome
 from agent_hub.release.text import MAX_VALIDITY
 from agent_hub.scheduler import load, reach
@@ -290,13 +290,12 @@ def _refusal(
     row = connection.execute(_CLOSED_BY, (device,)).fetchone()
     if row is None:
         return rollout.UNKNOWN
-    runner = update.expected(connection, found.release, device, commit)
     serving = {item.device_id for item in load.candidates(connection, found.wg, now, online)}
     unread = found.read_at is None or found.read_at < now - facts.MAX_AGE
     checks = (
         (rollout.FOREIGN, row[2] != rollout.PLATFORM),
         (Outcome(False, "This release request did not close the device."), row[0] != found.request),
-        (Outcome(False, "The runner of the device does not run this release."), row[1] != runner),
+        (Outcome(False, "The runner of the device does not run this release."), row[1] != commit),
         (Outcome(False, "The device does not serve the workgroup of the canary task."), str(device) not in serving),
         (Outcome(False, "The hub has no current read of the canary branch yet.", running=True), unread),
     )

@@ -404,7 +404,7 @@ The hub starts none by itself: without a person's counting approval of the reque
   Until the rollout names its device, every device counts as offline for the task (`device_offline`), whatever is free; afterwards every other one does, for the canary's whole life.
 - **Bound by the rollout.**
   `agent-hub release canary <device> <commit> <request>` on the hub's host names the device.
-  It does so only when the request is ordered, its merge request made exactly this commit, the device is one of the platform's own, closed by exactly this request, its runner names the release it runs after its update (section 14), and the kept head of the canary branch was read within the last 180 seconds.
+  It does so only when the request is ordered, its merge request made exactly this commit, the device is one of the platform's own, closed by exactly this request, its runner names exactly this commit, and the kept head of the canary branch was read within the last 180 seconds.
   That head is kept as the one before the run.
   From then on the scheduler may place exactly this task on exactly this device; the device stays closed for every other work.
   When a newer request takes the pause over before the canary started, the canary does not start any more.
@@ -461,12 +461,13 @@ There is no feature switch.
   The first check that fails ends the order with its reason, the hub stores it, the command prints it in one sentence, and the rollout stops at that device.
   The other devices stay as they are.
 - **What it runs.**
-  Exactly one command: `runner_update.py` of the proven commit with `all --commit <commit>`.
+  Exactly one command: `runner_update.py` of the proven commit with `all --commit <commit> --exact`: the runner ends on this commit, also when the release changes nothing it loads.
   No field of the order becomes an argument, a path or an address, except that commit after its proof.
   That script is the existing update: it waits for the operations, keeps the running VMs and their sessions, and goes back to the previous release by itself when the new one does not come up.
 - **The result.**
   The service writes `started`, then `done` or `failed`, bound to the digest of the order and, once it started, to the request; the runner posts it to `POST /v1/device/release-update/report`.
-  `done` is the device's claim: the command answers 0 only when the device is also connected with the release its runner must run now.
+  `done` is the device's claim: the command answers 0 only when the device is also connected and its runner names exactly the ordered commit.
+  What the device reports about its runner is kept, but decides nothing.
   An order the device does not start within 15 minutes fails as `not_started`, and so does the rollout.
   The hub names it for 13 minutes, and the service starts only an order the runner confirmed with the hub within the last minute, so none starts after it failed.
   An update that does not report its end within 70 minutes after its start fails as `not_ended`: its state is unknown, and the rollout stops.
