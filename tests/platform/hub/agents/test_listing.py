@@ -14,6 +14,7 @@ import psycopg
 import pytest
 
 from agent_hub.agents import listing
+from agent_hub.agents.store import LISTED_COLUMNS
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.db.pool import transaction
 from agent_hub.events import totals
@@ -26,10 +27,11 @@ PATH = "/v1/me/agents"
 BOUND_MS = 100.0
 ENDED, LIVE = 60_000, 60
 EXPIRED_EVERY = 30
+V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 _SEED = (
     "INSERT INTO hub.agent (id, user_id, kem_pub, sig_pub, state, bundle_ct, label_ct, claim_hash, created_at,"
     " expires_at, confirmed_at, claimed_at, revoked_at, held_identity)"
-    " SELECT gen_random_uuid(), %(user)s, sha256(('k' || n)::bytea), sha256(('s' || n)::bytea),"
+    f" SELECT {V7}, %(user)s, sha256(('k' || n)::bytea), sha256(('s' || n)::bytea),"
     " CASE WHEN n > %(ended)s THEN 'active' WHEN n %% %(every)s::int = 0 THEN 'confirmed' ELSE 'revoked' END,"
     " CASE WHEN n > %(ended)s OR n %% %(every)s::int = 0 THEN decode(repeat('00', 140), 'hex') END,"
     " decode(repeat('00', 80), 'hex'),"
@@ -128,6 +130,9 @@ def test_a_user_without_an_agent_reads_an_empty_page(hub: HubHarness) -> None:
         ({"before": ""}, "/before"),
         ({"before": "x"}, "/before"),
         ({"before": b64u_encode(b'{"at":' + b"9" * 400 + b',"id":"a"}')}, "/before"),
+        # longer than the contract allows, the second one nested too deep to read
+        ({"before": "A" * 257}, "/before"),
+        ({"before": b64u_encode(b"[" * 15_000)}, "/before"),
     ],
 )
 def test_other_values_are_refused(hub: HubHarness, params: dict[str, str], pointer: str | None) -> None:
@@ -183,7 +188,7 @@ def test_the_pages_of_many_agents_answer_within_100_ms(hub: HubHarness, many: uu
 
 def test_the_live_page_reads_the_index_of_the_live_agents(hub: HubHarness, many: uuid.UUID) -> None:
     """The statement the route sends, explained with its values and settings: no scan of the table."""
-    found = totals.Listing(table="hub.agent", columns=listing.LISTED_COLUMNS, where=listing.WHERE[listing.LIVE])
+    found = totals.Listing(table="hub.agent", columns=LISTED_COLUMNS, where=listing.WHERE[listing.LIVE])
     values = {"user": many, "now": hub.clock(), "limit": 11, "bound": totals.TOTAL_MAX + 1}
     with transaction(hub.pool) as connection:
         connection.execute(totals.PINNED)

@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.events import paging
 from tests.platform.hub.github.support import NO_CONTRACT, Studio
 from tests.platform.hub.orgs.support import Actor
@@ -132,6 +133,9 @@ def test_a_page_goes_on_when_the_default_changed_meanwhile(studio: Studio) -> No
         ({"before": "x"}, "/before"),
         ({"before": UNRANKED}, "/before"),
         ({"before": LONG_RANK}, "/before"),
+        # longer than the contract allows, the second one nested too deep to read
+        ({"before": "A" * 257}, "/before"),
+        ({"before": b64u_encode(b"[" * 15_000)}, "/before"),
     ],
 )
 def test_other_values_are_refused(studio: Studio, params: dict[str, str], pointer: str | None) -> None:

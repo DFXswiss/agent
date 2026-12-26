@@ -15,7 +15,7 @@ import pytest
 
 from agent_hub.central import store as central
 from agent_hub.crypto import vault
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
 from agent_hub.events import paging, totals
@@ -234,7 +234,9 @@ def test_the_items_of_a_collection_are_listed_page_by_page(desk: Desk) -> None:
     assert [entry["id"] for entry in page(limit="2", before=first["next_before"])["items"]] == [ids[0]]
     # limits outside 1 to 200 and cursors that are none
     limits = ("", "0", "201", "x", "9" * 5000)
-    for params in (*({"limit": limit} for limit in limits), {"before": ""}, {"before": "x"}):
+    # the last two are longer than the contract allows, one of them nested too deep to read
+    cursors = ("", "x", "A" * 257, b64u_encode(b"[" * 15_000))
+    for params in (*({"limit": limit} for limit in limits), *({"before": before} for before in cursors)):
         response = writer.browser.get("/v1/vault/items", params={**query, **params}, extensions={"contract": False})
         assert response.status_code == 400, params
     foreign = paging.encode_cursor(desk.hub.clock(), "not-an-id")

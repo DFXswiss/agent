@@ -64,5 +64,10 @@ def test_windows_and_their_extra_fields() -> None:
     for before, limit in (("x", None), (None, "0"), (None, "201"), (None, "9" * 5000)):
         with pytest.raises(HubError):
             paging.page(before, limit)
+    # longer than the contract allows, the second one nested too deep to read: refused before it is decoded
+    for before in ("A" * (paging.CURSOR_MAX + 1), b64u_encode(b"[" * 12_000)):
+        with pytest.raises(HubError) as caught:
+            paging.page(before, None)
+        assert (caught.value.code, caught.value.detail) == ("request_invalid", {"pointers": ["/before"]})
     assert paging.cut([1, 2, 3], 2) == ([1, 2], True)
     assert paging.cut([1, 2], 2) == ([1, 2], False)

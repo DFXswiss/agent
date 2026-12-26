@@ -12,6 +12,7 @@ import pytest
 
 from agent_hub.central import store as central
 from agent_hub.credentials import records
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mailboxes import store
 from tests.platform.hub.credentials.support import Desk, Json
@@ -323,6 +324,8 @@ def test_the_mailboxes_are_read_page_by_page_with_their_total(desk: Desk) -> Non
     empty = desk.scene.admin.browser.get("/v1/me/mailboxes", params={"limit": "10"}).json()
     assert empty == {"mailboxes": [], "next_before": None, "total": 0}
     limits = ("", "0", "201", "9" * 5000)
-    for params in (*({"limit": limit} for limit in limits), {"before": ""}, {"before": "x"}):
+    # the last two are longer than the contract allows, one of them nested too deep to read
+    cursors = ("", "x", "A" * 257, b64u_encode(b"[" * 15_000))
+    for params in (*({"limit": limit} for limit in limits), *({"before": before} for before in cursors)):
         refused = writer.browser.get("/v1/me/mailboxes", params=params, extensions={"contract": False})
         assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid"), params

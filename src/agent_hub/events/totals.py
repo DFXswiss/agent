@@ -87,13 +87,20 @@ def sql(listing: Listing, *, after: bool) -> str:
     """The statement of `read` (module docstring), with `after` the page behind the cursor: the count is a single row
     the page's rows are joined to laterally, so an empty page still answers its total."""
     named = "".join(f", ({condition}) AS f{index}" for index, condition in enumerate(listing.figures))
-    counted = "".join(f", count(*) FILTER (WHERE f{index})" for index in range(len(listing.figures)))
+    counted = "".join(f", count(*) FILTER (WHERE f{index}) AS c{index}" for index in range(len(listing.figures)))
     rank = f"({listing.rank}), " if listing.rank else ""
     behind = f" AND ({rank}{listing.at}, id) < ({'%(before_rank)s, ' if rank else ''}%(before_at)s, %(before_id)s)"
     first = f"({listing.rank}) DESC, " if listing.rank else ""
     columns = f"{listing.columns}, ({listing.rank}) AS rank" if listing.rank else listing.columns
+    read = [
+        "t.total",
+        *(f"t.c{index}" for index in range(len(listing.figures))),
+        *(f"r.{name.strip()}" for name in listing.columns.split(",")),
+        *(["r.rank"] if listing.rank else []),
+    ]
     return (
-        f"SELECT t.*, r.* FROM (SELECT count(*){counted} FROM (SELECT 1 AS one{named} FROM {listing.table}"
+        f"SELECT {', '.join(read)}"
+        f" FROM (SELECT count(*) AS total{counted} FROM (SELECT 1 AS one{named} FROM {listing.table}"
         f" WHERE {listing.where} ORDER BY {listing.at} DESC LIMIT %(bound)s) AS c) AS t"
         f" LEFT JOIN LATERAL (SELECT {columns} FROM {listing.table} WHERE {listing.where}{behind if after else ''}"
         f" ORDER BY {first}{listing.at} DESC, id DESC LIMIT %(limit)s) AS r ON true"
