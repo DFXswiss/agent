@@ -778,8 +778,9 @@ function MoveTarget({ org, own }: { readonly org: string; readonly own: boolean 
 }
 
 /** The notice and the move of the user's own KAS login from before (module comment), in its row of the list. The
- *  target follows the agent tool's rule (`kasMoveTargets`): the only team organization is preselected; among several,
- *  and for a private organization, the user chooses explicitly, and "Move" waits for that choice. The target is named
+ *  target follows the agent tool's rule (`kasMoveTargets`): the only team organization the user joined itself is
+ *  preselected; among several, and for any other organization, the user chooses explicitly, and "Move" waits for that
+ *  choice. The target is named
  *  beside "Move" at all times (`MoveTarget`); a preselected target that was shown and then changes or disappears (a
  *  refresh of the memberships) is never replaced silently: "Move" waits for an explicit choice. `code` is the code of a
  *  record that does not open here (`opens` false), for its repair. */

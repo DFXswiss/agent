@@ -7,8 +7,9 @@ A route belongs here only when a success may leave nothing worth a row of its ow
 * it carries data whose own records are their trace: `POST /v1/device/outbox` (telemetry items - usage, metrics,
   quotas, VM states - stored with the outbox receipt; events, transitions and audit items write their own rows) and
   `POST /v1/device/requests/{id}/responses` (encrypted response parts; the state changes write `device_request.*`), and
-  `PUT /v1/device/contexts/{object}/chunks/{index}` (sealed chunks of a context checkpoint, possibly thousands per
-  checkpoint; the commit writes `session.context_saved`, a quota refusal `session.context_refused`, ADR-072),
+  `PUT /v1/device/contexts/{object}/chunks/{index}` (sealed chunks of a context checkpoint, 128 for one of 32 MiB; the
+  commit writes `session.context_saved`, a quota refusal `session.context_refused`, ADR-072; the accepted
+  chunks of a window are one generic row that names them all, `agent_hub.audit.pieces`),
   `PUT /v1/subscriptions/{id}/addresses` (the sealed address of a subscription for the members of its organizations,
   ADR-1892 section 6c: each write appends its rows to `hub.subscription_address` - its own record, append-only for the
   writer, with the record, the organization, the epoch, the author and the time -, and every client that opens the
@@ -16,7 +17,7 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   `POST /v1/orgs/{org}/credentials/rotations/{id}/records` (one part of the records of a rotation of an organization's
   key, sealed again and kept beside the stored ones; the end of the rotation writes `credential.rotate`, ADR-1882),
   `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` (sealed chunks of a file attached to a prompt, up to
-  32 per file; the commit writes `attachment.stored`, ADR-109),
+  32 per file; the commit writes `attachment.stored`, ADR-109; its row as for a checkpoint),
   `POST /v1/device/sessions/{session}/browser/live` (the latest live frame of a watched platform browser, up to five
   per second and replaced by the next; who watches is audited as `read.stream.browser`, KOR-44), and
   `POST /v1/device/requests/{id}/picture` (the newest picture of a check for humans of a login, relayed only and
@@ -43,7 +44,8 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   its order, lease, retry time, grant and close in `hub.work_start` (its own record, never deleted), and a runner polls
   every waiting ticket every two seconds, so an audit row each would only repeat that table; a release of the session
   it asks for is recorded on the session as every release of ADR-631 is (`hub.session.release_*`, the mark
-  `release_requested` of `agent_hub.capacity.marks`);
+  `release_requested` of `agent_hub.capacity.marks`). Its write log row waits for its place in the chain while another
+  transaction holds the audit lock (`agent_hub.audit.readwait.WORK_START_ROUTES`), so no request waits for it;
 * it is the periodic report of the minimal VM launcher of a runner device: `POST /v1/device/launcher/report`
   (ADR-2020 section 3 point 4, ML-03) stores the newest report of the device in `hub.launcher_report` (its own record,
   the changes of the device's state kept by its history trigger), and a launcher reports every 15 seconds, so an audit
@@ -67,7 +69,8 @@ A route belongs here only when a success may leave nothing worth a row of its ow
 * it is a step of a placed run (rule E-92, ADR-1776): a target's report of an attempt and a source's cancel of it
   (`POST /v1/device/run-placements/report`, `/cancel`) are recorded in `hub.run_placement` (its own record, never
   deleted) with every change of state kept in `hub.row_history`, and a target renews its attempt's lease every thirty
-  seconds, so an audit row each would only repeat that table; the `test.run` itself is audited by its registration;
+  seconds, so an audit row each would only repeat that table; the `test.run` itself is audited by its registration.
+  Their write log rows wait for their place in the chain the same way as the work start's (`WORK_START_ROUTES`);
 * it is a step of a CI check the hub placed on another device (ML-20, `agent_hub.ciplace`): the question for room, the
   placement, the controller's poll and cancel and the target's report (`POST /v1/device/ci-placements`, `/room`,
   `/poll`, `/cancel`, `/report`) are kept in `hub.ci_placement` (its own record, never deleted, every change of its

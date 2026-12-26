@@ -4,12 +4,13 @@ Status: Proposed (2026-12-24).
 It applies [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 4 ("accept and return") to the routes that placed a number of new sessions inside one request.
 It amends [ADR-079](079-no-approval-as-precondition.md) section 4 (the attempts after a stored model credential), [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (the sessions a conflict report starts) and [ADR-075](075-resource-choice.md) section 6 (the re-scheduling after a task's placement change) in when the placement happens, and in two more points.
 Of ADR-608 it changes how many tasks one report starts: at most two of the tasks a start is allowed for (five until #2638), the others with the device's next reports; a task a start is refused for takes no place (decision 7).
-Of ADR-079 section 4 it changes the rule that every attempt is created in the transaction that stores the credential: that transaction creates at most five, the scheduler's worker creates the others right after the answer, and the job `scheduler.reschedule` creates within 15 s every one the worker did not, from the write's durable mark (decision 8).
+Of ADR-079 section 4 it changes the rule that every attempt is created in the transaction that stores the credential: that transaction creates at most two (five until #3004), the scheduler's worker creates the others right after the answer, and the job `scheduler.reschedule` creates within 15 s every one the worker did not, from the write's durable mark (decision 8).
+Since its amendment of 2026-12-25 (#2763) `POST /v1/tasks` and a follow-up prompt that creates a main session place theirs after the answer as well (decision 9).
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-05](../KONZEPT.md#e-05)
 - Deviates from DESIGN.md: no
 - Summary: A request that would place a number of sessions creates them waiting, or leaves the waiting ones as they are, and the scheduler's worker places every waiting session of the workgroup right after the answer, by the rule of the re-scheduling; until then the task is `scheduling` without a reason.
-  A conflict report starts at most two of the tasks a start is allowed for, and a credential write creates at most five attempts itself and leaves the others to the worker, and the job `scheduler.reschedule` creates every one the worker did not.
+  A conflict report starts at most two of the tasks a start is allowed for, and a credential write creates at most two attempts itself and leaves the others to the worker, and the job `scheduler.reschedule` creates every one the worker did not.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -60,11 +61,12 @@ Of ADR-079 section 4 it changes the rule that every attempt is created in the tr
    The notices the report keeps for the items of its batch (tasks it may not start) are kept before its first item in two statements for all of them (`contexts.watch._kept_notices`: one key share of their task rows with `SKIP LOCKED`, one insert of the free ones by the same rule).
    Its live frames read the watch of their links once per workgroup after the last item, so neither grows by a statement per item; an item the batch leaves to `_one` probes and keeps its own.
    Creating the starts on the worker instead would answer `started` before the start's own decision under the task's lock; the start stays in the request, bounded.
-8. A credential write reads, locks and continues at most `sessions.model_retry.IN_REQUEST` (5) of the owner's tasks that failed for want of model access, oldest failure first; each attempt is created in the request (its session, first transition, audit and the routing of its prompts), so the write's cost grew with the owner's failed tasks.
-   It reads at most six such tasks through the partial index `task_model_access_failed` of `hub.task` (hub migration `20261224160513_task_model_access_failed`), so neither the owner's other tasks nor the number of its failed ones add to the request.
+8. A credential write reads, locks and continues at most `sessions.model_retry.IN_REQUEST` (2) of the owner's tasks that failed for want of model access, oldest failure first; each attempt is created in the request (its session, first transition, audit and the routing of its prompts), so the write's cost grew with the owner's failed tasks.
+   The bound was five until #3004, which measured such a write at about 210 statements and up to 102.6 ms at the hub, against 62 statements with one task ([V48](../hub-call-inventory/V48.md)); two follows decision 7.
+   It reads at most three such tasks through the partial index `task_model_access_failed` of `hub.task` (hub migration `20261224160513_task_model_access_failed`), so neither the owner's other tasks nor the number of its failed ones add to the request.
    When a further task waits, the write marks itself in its own transaction, under the owner's advisory lock: a row of `hub.model_retry_due` per owner (hub migration `20261224160512_model_retry_due`) with the write's time, open; a write that leaves no task marks an open row of its owner done.
    It records the internal signal `sessions.model_retry {owner_id}`, and the scheduler's worker creates the others right after the answer by the same rules (`model_retry.continue_later`: the marked owner's tasks whose newest main session failed before the marked write, one task per transaction under the owner's lock, then the task's), then places them.
-   The common case, an owner with one to five such tasks, keeps ADR-079's attempt in the transaction that stores the credential; a failure the owner's lock orders after the write still gets its attempt in its own transaction (`model_retry.planned`).
+   The common case, an owner with one or two such tasks, keeps ADR-079's attempt in the transaction that stores the credential; a failure the owner's lock orders after the write still gets its attempt in its own transaction (`model_retry.planned`).
    The worker continues each further task in a transaction of its own; a task whose transaction raises is logged and passed over, so one task never stops the others.
    The worker's queue lives in memory, so the attempts it holds are lost when the hub process ends before it ran (every release) or when its transaction raised; the mark keeps them.
    One pass of the worker for an owner continues at most `model_retry.RETRY_BATCH` (20) tasks, as `CATCH_UP_BATCH` and `sessions.jobs.BATCH`.
@@ -82,7 +84,24 @@ Of ADR-079 section 4 it changes the rule that every attempt is created in the tr
    The mark is never deleted ([KONZEPT E-66](../KONZEPT.md#e-66)); a done row stays until the owner's next such write opens it again.
    Only a credential write that left tasks marks: a key rotation (`POST /v1/me/credentials/rotate`), an org-owned subscription moving to a user and the re-seal of an org's key move the credential's `updated_at` but write no mark, so none of them starts an attempt.
    An attempt that failed again for the same reason was created after the marked write and waits for the next write, as before: each stored credential still leads to at most one attempt per task.
-9. One rule for every request: a request that creates exactly one session of its own and names it in its answer (`POST /v1/tasks`, a follow-up prompt, a device's report of one transition) still places it, since one placement holds the bound; a route whose sessions are counted by its input or by the stored data places none.
+9. One rule for every request (amended 2026-12-25, #2763): `POST /v1/tasks` and a follow-up prompt that creates a main session place none either.
+   They create their main session waiting with `scheduler.core.AFTER_ANSWER` and record `sessions.waiting {wg_id}` (`scheduler.core.after_answer`), and the scheduler's worker places it right after the answer by decisions 2 to 5; the answer names the session as waiting.
+   The reason for the amendment: this decision relied on one placement holding the bound, and the measurements refute that.
+   `POST /v1/tasks` took 135.2 ms and 115.0 ms and a follow-up prompt that creates a main session 202.7 ms at the hub (`tests/platform/hub/scheduler/test_placement_routes_timing.py` and `test_free_order_timing.py`).
+   The placement was 59 to 68 % of the statements and 62 to 75 % of the time of both routes, with the global audit lock held from `append_events` through the whole placement to the commit (`scheduler.occupancy.LOCK` is the audit lock).
+   Every single answer must stay under 100 ms ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 1), so a placement inside these two requests has no place.
+   The worker reads what the request stores: the chosen device (`load.task_pin`, still checked in the request, so its refusal stays the answer), the pinned program (`load.runtime_of`), the person's model (`load.task_model`) and the hold of a canary (`load.held`).
+   Without a chosen device it prefers the device of the workgroup's booked Mac (`load.mac_preference`, ADR-1106) for every waiting main session, as `load.decide` does.
+   A canary of a release keeps waiting `device_offline` from its request, as before.
+   A follow-up within `MOVE_COOLDOWN` after the end of a session a move released keeps its placement on the stored target in the request ([ADR-631](631-a-task-moves-off-a-device-short-of-room.md) section 4, `prompts.moved_to`): only that placement knows the device the audit row `task.moved` names.
+   What the request reported before reaches the person from the worker.
+   The reason a task waits (`no_device`, `platform_access_required`, `device_offline`, `capacity_exhausted`, a missing runtime or model) is set on the task with its `task` frame and its attention (`task.attention`), and the decision of the model access with its notices (`models.access.decide_placed`).
+   A main session the worker leaves waiting for a device tells the author of every follow-up prompt it received since its creation once per prompt (`prompt.waiting_for_device`, `reschedule._told_waiting`), also when its task waited for that reason already.
+   That is the prompt that created it (a follow-up after the end of a session, or the first prompt of a captured task, which has no main session before it) and every later prompt that reached it before the worker decided, whose request found no waiting reason yet.
+   The prompt of a new task (`POST /v1/tasks`) notifies nobody, as before (follow-up of #2763 after its Review 2).
+   When the hub process ends between the answer and the worker, the waiting session is the durable mark: the job `scheduler.reschedule` places it within 15 s.
+   A device's report of one transition keeps placing the one session it creates in its request, unchanged.
+   A route whose sessions are counted by its input or by the stored data places none.
    A job keeps its own placements (`autofix.wake`, `openpulls.start_main`, the coordinator's wake), since it answers no request.
 
 ## Consequences
@@ -90,8 +109,9 @@ Of ADR-079 section 4 it changes the rule that every attempt is created in the tr
 - The routes answer within the bound: the request's cost per session is the creation of a waiting session, and the placements run on the worker, each statement in a short transaction of its own and within the bound.
 - The figures of the timing tests are in the inventory entries [V-PR2431](../hub-call-inventory/V-PR2431.md), [V48](../hub-call-inventory/V48.md) and [V17](../hub-call-inventory/V17.md).
 - A session waits a little longer before its device knows of it: the time of the worker's queue, usually a few milliseconds after the answer.
+  Since decision 9 was amended this holds for the main session of every new task and follow-up; the figures before and after, with the hold of the audit lock and the time until the device knows the session, are in #2763.
 - A report that names more than two conflicts of tasks a start is allowed for starts the rest with the device's next reports: a round of the watch every 120 s, or 15 s after a `push` or `pull_request` event of GitHub, so 100 such conflicts are started within 50 rounds instead of one.
-- An owner with more than five tasks waiting for model access sees the sixth and later continued right after the answer, or within 15 s when the hub process ended before its worker ran; no task stays `failed` for a lost queue, as no task did before this decision (HOT-51, [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md)).
+- An owner with more than two tasks waiting for model access sees the third and later continued right after the answer, or within 15 s when the hub process ended before its worker ran; no task stays `failed` for a lost queue, as no task did before this decision (HOT-51, [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md)).
 - The job `scheduler.reschedule` runs one more read every 15 s, of the open marks through a partial index that holds only them; the figures are in [V48](../hub-call-inventory/V48.md).
 - One new table (`model_retry_due`, one row per owner that ever left tasks) and one partial index of `hub.task` (`task_model_access_failed`); a write of a task's state that changes only its reason now updates the task's indexes.
 - The re-scheduling also judges the monitor key epochs for every waiting main session, one more statement per session on the worker.

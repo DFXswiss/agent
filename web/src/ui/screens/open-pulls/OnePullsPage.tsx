@@ -8,16 +8,16 @@
 //    numbers of the chosen workgroup (`PersonCounts`, `#people`: per person open and older than 24 hours, "should be
 //    0" in the bad tone; `open_people` and `stale_people` of the workgroup's whole open list, `loadFigures`), shown
 //    and read only while no person is chosen (the owner's order of 2026-12-24: the comparison of all persons makes no
-//    sense beside the figures of one), and one sentence what it filters - the chart, the figures, the repositories,
-//    the list and the merged ones, not the lookup, the link and the release;
+//    sense beside the figures of one), and behind the (i) beside it what it filters - the chart, the figures, the
+//    repositories, the list and the merged ones, not the lookup, the link and the release;
 // 3. the chart of the open pull requests over time with its range switch (`OpenPullHistory`);
 // 4. the pull requests of the chosen workgroup (the address key `wg`, the default workgroup without it; the
 //    workgroups the user reads as the tabs `Levels`): the five figures of the hub (`counts`: open, with a conflict,
 //    not told or not read, auto-merge waiting, older than 24 hours with "should be 0"), each a button that sets its
 //    filter on the list below and leads there;
 // 5. GitHub's open pull requests per repository of the organization's setting (`#repos`): the hub's two figures and
-//    every row of the setting with the link to the repository's page, then one sentence why its count and the
-//    workgroup's "Open" may differ;
+//    every row of the setting with the link to the repository's page, and behind the (i) of its heading why its count
+//    and the workgroup's "Open" may differ;
 // 6. every open pull request of the setting's repositories (`#open`, `EveryOpenPull`, ADR-1516 section 10, the
 //    owner's order of 2026-12-22): the hub's list of the feature and of the release pull requests, each with its total,
 //    the hub's filters and orders, every row with its state, blockers and who acts next, "Load more" and "Load all";
@@ -165,7 +165,7 @@ export function OnePullsPage() {
       {/* the one filter of the whole page, at the very top (the owner's order of 2026-12-21), with its choices and
           their numbers, above the chart it filters as well */}
       {/* with the feature `pulls_age_filter` the filter "Age" stands beside it (ADR-1516 section 11) and acts on the same
-          parts; its sentence names both */}
+          parts; the one (i) names both */}
       <PersonBar
         org={org}
         hint={t(aged ? 'pulls.one.filters.hint' : 'pulls.one.person.hint')}
@@ -229,6 +229,7 @@ function ReposSection({ org, read }: { readonly org: string; readonly read: Open
         </h2>
         <Info topic={t('pulls.one.repos.title')} testId="open-pulls.section.info">
           {t('pulls.one.repos.info')}
+          {t('pulls.one.differ')}
         </Info>
       </div>
       <Read read={read} />
@@ -303,9 +304,6 @@ function Workgroup({
         </Unlocking>
       </section>
       {repos}
-      <p className="text-sm text-gray-700" data-testid="pulls.one.differ">
-        {t('pulls.one.differ')}
-      </p>
       {every}
       {!locked && (
         <>
@@ -561,18 +559,17 @@ function PullList({ scope, links }: { readonly scope: PullsScope; readonly links
   );
   // a failure after rows were loaded (a failed "Load more" or new read) stands above them
   const failedAbove = list.status === 'error' && items.length > 0;
+  const title = t('pulls.every.linked.title', { wg: scope.wgName(wg) });
   return (
     <FullListSection<LinkEntry>
       id="list"
-      title={t('pulls.every.linked.title', { wg: scope.wgName(wg) })}
-      intro={
-        <>
-          <p className="text-sm text-gray-700" data-testid="pulls.every.linked.intro">
-            {t('pulls.every.linked.intro')}
-          </p>
-          {failedAbove && <LinkError links={links} />}
-        </>
+      title={title}
+      info={
+        <Info topic={title} testId="pulls.all.info">
+          {t('pulls.every.linked.intro')}
+        </Info>
       }
+      {...(failedAbove && { intro: <LinkError links={links} /> })}
       {...(list.nextCursor !== null &&
         !whole && {
           tools: (
@@ -617,18 +614,17 @@ function Obligations({ scope, links }: { readonly scope: PullsScope; readonly li
     () => items.map((link): LinkEntry => ({ org, link, writer, showTask: true })),
     [items, org, writer],
   );
+  const title = t('pulls.obligations.title', { wg: scope.wgName(wg) });
   return (
     <FullListSection<LinkEntry>
       id="obligations"
-      title={t('pulls.obligations.title', { wg: scope.wgName(wg) })}
-      intro={
-        <>
-          <p className="text-sm text-gray-700" data-testid="pulls.obligations.explain">
-            {t('pulls.obligations.intro')}
-          </p>
-          {list.status === 'error' && items.length > 0 && <LinkError links={links} />}
-        </>
+      title={title}
+      info={
+        <Info topic={title} testId="pulls.obligations.info">
+          {t('pulls.obligations.intro')}
+        </Info>
       }
+      {...(list.status === 'error' && items.length > 0 && { intro: <LinkError links={links} /> })}
       bar={false}
       // the shared list of the pull requests, as the obligations sub-page of before
       listId="pulls"

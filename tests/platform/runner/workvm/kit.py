@@ -26,7 +26,7 @@ from agent_runner.sessions.records import LocalSession
 from agent_runner.store.pool import open_pool
 from agent_runner.vm import diskfit
 from agent_runner.vm.lima import Instance, LimaError, LimaNotFound
-from agent_runner.workvm import browser_helper, jobs, records, sync
+from agent_runner.workvm import browser_helper, jobs, records, sync, unsaved
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import Deps, GuestGrant, GuestState, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
@@ -369,6 +369,10 @@ class FakeHelper:
             if answered.returncode == 0 and vm.id not in self.world.unsigned:  # it signed in before the helper answered
                 self.world.enrolled.add(vm.id)
             return answered
+        if list(argv) == unsaved.first_argv():
+            return self.world.first_look
+        if list(argv) == unsaved.outside_argv():
+            return self.world.outside
         assert list(argv[:3]) == ["sudo", "-n", jobs.HELPER]
         command, args = argv[3], list(argv[4:])
         self.world.shell_calls.append((vm.id, command))
@@ -496,11 +500,17 @@ def export_tar(
     return buffer.getvalue()
 
 
-def pack_tar(files: Mapping[str, bytes], excluded: Sequence[str] = ()) -> bytes:
-    """A `workvm-job pack` answer: the pack manifest first, then the files."""
+def pack_tar(
+    files: Mapping[str, bytes], excluded: Sequence[str] = (), executable: Sequence[str] | None = None
+) -> bytes:
+    """A `workvm-job pack` answer: the pack manifest first, then the files. With `executable` (a helper from HOT-62)
+    it names the files whose owner may execute them."""
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w", format=tarfile.PAX_FORMAT) as archive:
-        manifest = json.dumps({"files": sorted(files), "excluded": list(excluded)}).encode()
+        listing = {"files": sorted(files), "excluded": list(excluded)}
+        if executable is not None:
+            listing["executable"] = sorted(executable)
+        manifest = json.dumps(listing).encode()
         info = tarfile.TarInfo(sync.PACK_MANIFEST)
         info.size = len(manifest)
         archive.addfile(info, io.BytesIO(manifest))
@@ -680,9 +690,11 @@ class World:
         )
     )
     disk_free_gib: int | None = None
-    """The measured free space of the device's VM storage (`Deps.disk_measured`, #1855); every work VM and pool entry
-    counts with its whole disk as growth (APFS sharing unknown), so a start fits while this holds its disk beside them.
-    None: not measured (no disk figure, the hub's judgement stands)."""
+    """The measured free space of the device's VM storage (`Deps.disk_measured`, #1855) while no work VM and no pool
+    entry is there; a start fits while it holds the start's charge beside the reserve and the VMs being started
+    (ADR-2928). None: not measured (no disk figure, the hub's judgement stands)."""
+    disk_written_gib: int = 0
+    """What each started work VM and ready pool entry wrote: less free space until it is deleted."""
     sleeps: list[float] = field(default_factory=list)
     on_sleep: Callable[[World], None] | None = None
     exhausted: set[str] = field(default_factory=set)
@@ -705,6 +717,15 @@ class World:
     every fake VM: a root file system and a task volume of its own (DISK-SERIES)."""
     reported: list[dict[str, Any]] | None = None
     """The `job_memory` items handed to `Deps.report_memory`; None: no reporter (the default of `Deps`)."""
+    outside: ShellResult = field(default_factory=lambda: ShellResult(1, b"", False))
+    """What the look for files the task wrote outside `/workspace` answers (`unsaved.outside_argv`); by default it
+    fails, so every stopped VM counts as holding unsaved work and stays."""
+    first_look: ShellResult = field(default_factory=lambda: ShellResult(0, b"", False))
+    """What the look for running jobs and `.git` directories answers (`unsaved.first_argv`)."""
+    checkpointed: bool = True
+    """`Deps.checkpointed`: the newest checkpoint of the asked sessions is complete."""
+    checkpoint_asked: list[list[str]] = field(default_factory=list)
+    """The sessions of each such question."""
     packfile: bytes | None = None
     """The pack `workvm-job packfile` answers (None: the one requested file, as the real helper packs it)."""
     built: bytes | ShellResult | None = None
@@ -877,7 +898,12 @@ class World:
                 diskfit.Disk((pool_gib if entry.disk_gib is None else entry.disk_gib) * gib, None, work_volume=True)
                 for entry in await records.pool(db)
             ]
-            return diskfit.figures(world.disk_free_gib * gib, None, disks)
+            starting = [(await records.disk_starting(db, pool_gib), False)]
+            states = [row["state"] for row in await records.disks(db)] + [
+                entry.state for entry in await records.pool(db)
+            ]
+            written = world.disk_written_gib * sum(state != "starting" for state in states)
+            return diskfit.figures((world.disk_free_gib - written) * gib, None, disks, None, starting)
 
         # the hub's guest link routes (ML-06): the hub gives no link, ends nothing and names no state; a test that
         # names the switch replaces them (`Deps.guest_links` is off by default, so these are not called otherwise)
@@ -890,7 +916,12 @@ class World:
         async def guest_states() -> dict[str, GuestState]:
             return {}
 
+        async def checkpointed(session_ids: Sequence[str], _since: datetime | None) -> bool:
+            world.checkpoint_asked.append(list(session_ids))
+            return world.checkpointed
+
         return Deps(
+            checkpointed=checkpointed,
             guest_link=guest_link,
             guest_end=guest_end,
             guest_states=guest_states,

@@ -52,7 +52,13 @@ still bounds the start, and the pool refills by itself once the disk is free aga
 Every wait for the disk or for a move has an end (`BACKSTOP`): a ticket that waited that long for either ends with
 `impossible` and the reason `wait`, also while another device could hold it later or while its task's release is
 answered `busy` again and again; after a `busy` the hub asks no new release for `BUSY_HOLD`. The answer is final for
-the ticket only: the session decides whether it asks again, for the same or a smaller size.
+the ticket only: the session decides whether it asks again, for the same or a smaller size. Its message names the one
+device a start of this path may use, and whether another device had room (`waited`).
+
+The test VM of a `test.run` on the session's own device has the kind `work` while `placed_test_runs` is off. Its running
+operation keeps the task from a move (`marks.busy`), so it waits for that device alone. A session suspended for being
+idle meanwhile, or resuming, keeps the ticket (`_live`), as a placed run is kept (`runplace.SESSION_ENDED`): the runner
+goes on with the run, and ending the ticket failed it with "The central VM request ended." (production 2026-12-26).
 
 Several grants per device (ML-15 of docs/platform/runner-host-inventory.md, defect b): a device whose free room the hub
 knows - it reports its measured disk (`disk.CONTAINER_FREE`, DISK-MEASURED.md) and its free RAM (`memory_free_mib`),
@@ -362,10 +368,10 @@ def _eligible(
 ) -> tuple[list[Candidate], list[Candidate], Eligible]:
     """The workgroup's candidates as read (`load.candidates`), those of the task (its owner, program and model), and,
     in the scheduler's order, the eligible ones a start could go to: the caller, and every other device that offers the
-    size and may take a grant beside its open ones (`_offering`), is not strained and whose disk fits now. `locked`:
-    the judgement may give a grant or ask a move and takes its turn of the scheduler (`load.refreshed`); false for the
-    record of room elsewhere alone, which decides nothing. `reads`: the judgement's disk reservations, read after the
-    placement lock once per device (`disk.Reads`): the candidates and their refresh take the same."""
+    size and may take a grant beside its open ones (`_offering`), whose free CPU holds it and whose disk fits now.
+    `locked`: the judgement may give a grant or ask a move and takes its turn of the scheduler (`load.refreshed`); false
+    for the record of room elsewhere alone, which decides nothing. `reads`: the judgement's disk reservations, read
+    after the placement lock once per device (`disk.Reads`): the candidates and their refresh take the same."""
     read = load.candidates(db, task.wg_id, now, online, reads=reads)
     found = load.inputs(db, task.wg_id, now, online, owner=task.owner_id, task=task.id, read=read)
     candidates = load.with_model(db, found.candidates, load.task_model(db, task.id))
@@ -376,7 +382,7 @@ def _eligible(
         if item.device_id == caller
         or (
             item.device_id in allowed
-            and not item.capacity.strain()
+            and not item.cpu_short(cpus)
             and disk.judge(item.capacity, disk_need, reserved=item.reserved) == disk.FITS
         )
     ]
@@ -531,7 +537,7 @@ def _admit_run(
     `runplace.REFUSAL_HOLD` (`runplace.eligible_targets`), the caller's own device among them - is judged with the same
     checks, in the order of ADR-1452 (`_run_ranked`: the points a test VM needs, never those of a new session; the
     occupancy read after the placement lock):
-    it offers the size in its own class and may take a grant beside its open ones (`_offering`), is not strained, holds
+    it offers the size in its own class and may take a grant beside its open ones (`_offering`), has the CPU free, holds
     the disk of the size in its class now (`disk.judge` with the hub's reservations of #1855, read once after the
     placement lock, which `dispatch` holds already, and taken by the candidates' refresh as well, `disk.Reads`; a
     placed run reserves its disk on its target, `diskroom.RESERVED_SQL`), and its reported RAM covers the size and
@@ -555,7 +561,7 @@ def _admit_run(
     interval, so the caller's starts keep their order. When no device can take it now the ticket waits visibly with
     its reason - `ineligible`: no device of the workgroup, the caller included, may take a placed run now (keys,
     feature, version, a refusal within the hold); `disk`: no eligible device holds the disk now; `busy`: one does, but
-    its grant, strain or RAM holds it back; `refused`: only a device held back after its refusal could take it - and is
+    its grant, CPU or RAM holds it back; `refused`: only a device held back after its refusal could take it - and is
     judged again after `RETRY`, so a device that comes free, comes online or is updated later takes it. The backstop
     bounds the waits `ineligible` and `disk` (`BOUNDED`); `turn`, `busy` and `refused` keep the runner's deadline
     (`WORKVM_QUEUE_SECONDS`), as every other start. `impossible` only when no eligible device can ever hold the disk of
@@ -600,10 +606,10 @@ def _admit_run(
         if disk.judge(item.capacity, target_disk, reserved=item.reserved) != disk.FITS:
             continue
         fits_somewhere = True
-        if item.device_id in offering and not item.capacity.strain():
+        if item.device_id in offering and not item.cpu_short(req.cpus):
             sizes[item.device_id] = (memory_mib(req.cpus, cls), target_disk)
     available = [item for item in candidates if item.device_id in sizes]
-    ranked = _run_ranked(load.refreshed(db, available, run=True, reads=reads), now)
+    ranked = _run_ranked(load.refreshed(db, available, reads=reads), now)
     booked = room.booked_many(db, [item.device_id for item in ranked], now)
     for item in ranked:
         target_need, target_disk = sizes[item.device_id]
@@ -641,7 +647,7 @@ def _admit_run(
 
 def _run_ranked(candidates: list[Candidate], now: datetime) -> list[Candidate]:
     """The targets of a placed run in the order of a decision (ADR-1452, `scheduler.core.order`), from the devices that
-    hold the test VM's disk, offer its size and are not strained (`_admit_run`): online, at the minimum runner version,
+    hold the test VM's disk and CPU and offer its size (`_admit_run`): online, at the minimum runner version,
     not an unpaid platform device, with a fresh load score, and without repeated start failures while another one
     has none (point 8 of `scheduler.core`). Never the points of a new session - its room, a class that offers its size
     (`load.candidates` with `run`), its workgroup's refusal, its subscription, model or keys - which a test VM does not
@@ -875,7 +881,8 @@ def _beside(
 
 
 LIVE = ("working", "idle", "prompt_delivering", "resuming")
-"""The session states in which a work start of the session is judged; in any other the ticket is closed."""
+"""The session states in which a work start of the session is judged; in any other the ticket is closed, except that of
+a test VM while its session has not ended (`_live`)."""
 
 
 def _close(
@@ -924,10 +931,18 @@ as literals so the partial index of the running operations of a task (`operation
 
 
 def _test_running(db: room.Connection, device: UUID, req: Request, task_id: UUID) -> bool:
-    """A larger start of the kind `work` may be the test VM of a `test.run` on the session's own device, which the
-    one-core rule does not cap (module docstring). Read only for a start above the cap; every other start runs no
-    statement more."""
+    """A start of the kind `work` may be the test VM of a `test.run` on the session's own device, which the one-core
+    rule does not cap and which a suspended session keeps (module docstring). Read only for a start above the cap or of
+    a session outside `LIVE`; every other start runs no statement more."""
     return db.execute(TEST_RUNNING, (task_id, req.session_id, device)).fetchone() is not None
+
+
+def _live(db: room.Connection, device: UUID, req: Request, task_id: UUID, state: str) -> bool:
+    """Whether a start of the kind `work` of a session in `state` is judged: in the states of `LIVE`, and in every other
+    state but an ended one (`runplace.SESSION_ENDED`) while a `test.run` of the asking device runs (`_test_running`):
+    a session suspended for being idle, or resuming, keeps its waiting test VM as it keeps a placed run. Outside `LIVE`
+    each check of a request reads `TEST_RUNNING` once, at most three times in a request."""
+    return state in LIVE or (state not in runplace.SESSION_ENDED and _test_running(db, device, req, task_id))
 
 
 def _owner(db: room.Connection, device: UUID, req: Request) -> tuple[UUID, str | None]:
@@ -1095,7 +1110,7 @@ def _unjudged_locked(
     judged after all."""
     _task, session = _lock_owner(db, device, req, task_id)
     _task_id, state, task_state, _depth, _moved, held = session
-    if (req.kind == "work" and state not in LIVE) or task_state == "closed":
+    if task_state == "closed" or (req.kind == "work" and not _live(db, device, req, task_id, state)):
         return _close(db, key, now)
     if vm_class is None or vm_class not in CLASSES or req.cpus not in CLASSES[vm_class].cpus:
         raise HubError("request_invalid")
@@ -1214,9 +1229,9 @@ def dispatch(  # noqa: PLR0911, PLR0912 - closed, refused, run, placed and today
     task, session = _lock_owner(db, device, req, task_id)
     _task_id, state, task_state, _depth, _moved, _held = session
     if (
-        (req.kind == "work" and state not in LIVE)
+        task_state == "closed"
+        or (req.kind == "work" and not _live(db, device, req, task_id, state))
         or (req.kind == "run" and state in runplace.SESSION_ENDED)  # a suspended session keeps its run
-        or task_state == "closed"
     ):
         return _close(db, key, now, operation=req.operation_id)
     if placed:
@@ -1384,7 +1399,15 @@ def _judged(
         return _end(db, seq, reason, answer, now, elsewhere=elsewhere)
     granted = result in ("grant", GRANT_YIELD)
     if not granted and reason in BOUNDED and now - created >= BACKSTOP:
-        answer = waited(source_max(db, device), disk_need, req.cpus, now - created, reason)
+        answer = waited(
+            source_max(db, device),
+            disk_need,
+            req.cpus,
+            now - created,
+            reason,
+            bound="the controller of its CI check" if req.kind == "ci" else "the device of its session",
+            elsewhere=elsewhere,
+        )
         return _end(db, seq, reason, answer, now, elsewhere=elsewhere)
     # a grant reserves the disk its clone takes, the larger of its class disk and the work image's clone base, as it was
     # admitted (`disk.clone_mib`): `diskroom.reservations` counts it - also once the ticket closed - until the next
@@ -1452,10 +1475,24 @@ def impossible(max_mib: int | None, need: int, cpus: int) -> dict[str, Any]:
     }
 
 
-def waited(max_mib: int | None, need: int, cpus: int, age: timedelta, reason: str | None) -> dict[str, Any]:
+def waited(
+    max_mib: int | None,
+    need: int,
+    cpus: int,
+    age: timedelta,
+    reason: str | None,
+    *,
+    bound: str | None = None,
+    elsewhere: bool | None = None,
+) -> dict[str, Any]:
     """The answer `impossible` with the reason `wait` (module docstring, `BACKSTOP`): the ticket waited for the disk
     or for the move of its task longer than the backstop allows; the message names what it waited for and what the
-    requester can do."""
+    requester can do (fewer cores only above one). `bound`: the one device a start that waited for the disk could start
+    on, in words; the message then names that binding instead of every device the session may use, and with `elsewhere`
+    (the ticket's last judgement, module docstring "Room elsewhere") that another device had room."""
+    fewer = "ask for fewer cores, " if cpus > 1 else ""
+    advice = f"{fewer}end work VMs you no longer need, or ask again later."
+    advice = advice[0].upper() + advice[1:]
     what = (
         "the move of its task to a device with room"
         if reason == MOVING
@@ -1463,13 +1500,17 @@ def waited(max_mib: int | None, need: int, cpus: int, age: timedelta, reason: st
         if reason == INELIGIBLE
         else f"{need // 1024} GiB of disk"
     )
+    outcome = " and no device this session may use came free."
+    if bound is not None and reason == DISK:
+        outcome = f" on {bound}, the only device it may start on, and that device had no room for it."
+        if elsewhere:
+            outcome += " Another device had room, but this start is not placed there."
     return {
         "state": IMPOSSIBLE,
         "reason": WAIT,
         "need_mib": need,
         "max_mib": max_mib,
-        "message": f"A VM of {cpus} cores waited {int(age.total_seconds())} s for {what} and no device this"
-        " session may use came free. Ask for fewer cores, end work VMs you no longer need, or ask again later.",
+        "message": f"A VM of {cpus} cores waited {int(age.total_seconds())} s for {what}{outcome} {advice}",
     }
 
 

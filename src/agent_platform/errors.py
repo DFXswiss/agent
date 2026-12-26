@@ -224,6 +224,37 @@ NEXT: dict[str, str] = {
         "or `check_unfinished`: the mailbox is stored but a device could not sign in to it yet; check it with "
         "`agent-platform subscriptions mailbox --id <subscription_id> --check`."
     ),
+    "deploy_refused": (
+        "The deploy request may not be signed (see `reason`), so nothing was stored. "
+        "`request_expired`, `request_superseded`, `request_deployed`: it is no longer open, see "
+        "`agent-platform deploy pending`; `mailbox_cut`: a mailbox holds more entries than this tool reads, so a "
+        "newer proposal, a deployed status or a second copy of the request could be missed; when it is the mailbox of "
+        "the request's own target, neither this tool nor the approval page can sign the request (both stop at the "
+        "same bound), so tell the target's operators; when it is another target of the "
+        "same mapping, sign on the approval page of the request's own target; `targets_cut`: a "
+        "workgroup has more deploy targets than this tool reads, so the request could be held by a target it does "
+        "not see; sign on the approval page; "
+        "`target_unreadable`: a deploy target "
+        "that is not retired has a record this computer cannot open (see `agent-platform deploy targets`), so it "
+        "could hold the request; `request_ambiguous`: more than one target holds the same request text; sign on "
+        "the approval page of the "
+        "right target; `release_request`: a "
+        "release of DFXswiss/agent is approved with an approval passkey on the pull request's page, see "
+        "`agent-platform release request`; `target_retired`: the "
+        "target was retired meanwhile and takes no signature; `key_signed`: this "
+        "key "
+        "signed it already, a second signature needs another key; `proposal_signature_invalid`, "
+        "`request_invalid`, `target_mismatch`, `entry_invalid`: the proposal does "
+        "not pass the checks of the approval page, do not sign it and tell the target's operators; "
+        "`key_type_unsupported`: sign with an Ed25519 key (or with an approval passkey in the web client); "
+        "`not_confirmed`: you did not confirm; `no_terminal`: the confirmation is read only from a terminal, so the "
+        "person who holds the key runs the command there (a session or script never signs); `signature_invalid`: "
+        "the signature `ssh-keygen` made does not verify with the key of `--key`."
+    ),
+    "signing_failed": (
+        "`ssh-keygen` could not read the key or sign with it (see `reason`), so nothing was stored: check the key file "
+        "of `--key` (its passphrase, or the agent that holds it) and that the OpenSSH client is installed."
+    ),
 }
 CODES = frozenset(NEXT)
 # The next step of a code for a failure of one organization's command (`org_id`, `for_org`): its own text with
@@ -550,6 +581,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The KAS login belongs to an organization, and you are in no team organization: name one with `--org "
         "<org_id>` (`agent-platform org list`)."
     ),
+    ("invalid_argument", "kas_org_unconfirmed"): (
+        "Without `--org` the KAS login belongs only to a team organization you joined yourself, and you are in none: "
+        "an admin added you, or an agent of yours that was replaced since joined it for you. Nothing was changed. Ask "
+        "the person which organization the KAS login belongs to, then name it with `--org <org_id>` (`agent-platform "
+        "org list`)."
+    ),
     ("invalid_argument", "kas_not_admin"): (
         "Only an active admin of the organization moves a KAS login there, and you are none, so nothing was moved. "
         "Ask an admin to store the organization's KAS login (`agent-platform credentials set-kas --login <login> "
@@ -590,7 +627,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "<org_id>`, password on stdin) and move an own one with `agent-platform credentials move-kas --org <org_id>`."
     ),
     ("hub_refused", "human_only"): (
-        "The organization's KAS login stays with the person: the hub never gives it to a session, nor rotates an "
+        "This step stays with the person. A session makes nobody an admin of an organization where the person cannot "
+        "confirm it with a passkey. The hub never gives the organization's KAS login to a session, nor rotates an "
         "organization that holds it for one, and shows its password only to the person's own identity, never to an "
         "agent. The user runs the command with this tool signed in as the user (for the password `agent-platform "
         "credentials reveal-kas --org <org_id>`)."
