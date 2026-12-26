@@ -88,11 +88,17 @@ ML-05; `IMAGE_ROUTES`: `POST /v1/device/image-builds/{id}/report` and `POST /v1/
 widened in migration `20261223114500_vm_images`) wait the same way; the routes write no audit row of their own (their
 record is `hub.vm_image_build` and `hub.vm_image` with their history).
 
-So do those of the central admission of a VM start and of a placed test run's report and cancel (ADR-1191 V23 and V66;
-`WORK_START_ROUTES`: `POST /v1/device/work-start`, `POST /v1/device/run-placements/report` and `.../cancel`, the check
-widened in migration `20261226103900_audit_wait_work_start`); the routes write no audit row of their own (their records
-are `hub.work_start` and `hub.run_placement` with their history). Only the row waits here: a work start the hub judges
-still takes the lock for its judgement (`agent_hub.capacity.starts`, "Lock order").
+The write log's first rows of the two routes that take one sealed piece of an object (`PIECE_ROUTES`: a checkpoint of
+a session and a file attached to a prompt, the check widened in migration `20261225094600_audit_wait_pieces`) wait the
+same way: the row of a refused piece, and the row that names every accepted piece of an object in a window when the
+sweep that writes it finds the lock held (`agent_hub.audit.pieces.write_ended`). The commit of the object writes its own
+row in its transaction as before.
+
+So do the write log's first rows of the central admission of a VM start and of a placed test run's report and cancel
+(ADR-1191 V23 and V66; `WORK_START_ROUTES`: `POST /v1/device/work-start`, `POST /v1/device/run-placements/report` and
+`.../cancel`, the check widened in migration `20261226103900_audit_wait_work_start`); the routes write no audit row of
+their own (their records are `hub.work_start` and `hub.run_placement` with their history). Only the row waits here: a
+work start the hub judges still takes the lock for its judgement (`agent_hub.capacity.starts`, "Lock order").
 
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
 and since when.
@@ -163,6 +169,12 @@ GUEST_LINK_ROUTES = (
 IMAGE_ROUTES = (("POST", "/v1/device/image-builds/{id}/report"), ("POST", "/v1/platform/image-builds"))
 """The routes of the images of the VMs whose write log rows wait here (ADR-2020 D-2020-8, ML-05; `agent_hub.images`,
 migration `20261223114500_vm_images`)."""
+PIECE_ROUTES = (
+    ("PUT", "/v1/device/contexts/{object}/chunks/{index}"),
+    ("PUT", "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}"),
+)
+"""The routes that take one sealed piece of an object, whose write log rows wait here (ADR-1191; `agent_hub.contexts`,
+`agent_hub.attachments`, migration `20261225094600_audit_wait_pieces`)."""
 WORK_START_ROUTES = (
     ("POST", "/v1/device/work-start"),
     ("POST", "/v1/device/run-placements/report"),
@@ -178,6 +190,7 @@ ROUTES = (
     *WORK_PLACEMENT_ROUTES,
     *GUEST_LINK_ROUTES,
     *IMAGE_ROUTES,
+    *PIECE_ROUTES,
     *WORK_START_ROUTES,
 )
 """Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`
