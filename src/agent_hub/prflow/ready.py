@@ -49,7 +49,9 @@ as `prflow.live` carries out its writes (its lock class `live.LOCK`, its rows `l
 
 A Ready that ends without the write - `stale`, `refused:<code>`, `failed`, or never run within `store.LIVE_WINDOW` -
 is told to the task and wanted again by auto-merge (`agent_hub.operations.readying.failed`,
-`agent_hub.automerge.store._ready_failed`), never lost silently.
+`agent_hub.automerge.store._ready_failed`), never lost silently. One whose write provably never left the hub
+(`refused:unsent_<code>`) uses up none of the attempts of its head and is wanted again after a growing wait. An intent
+waits without a claim while its organization's writer waits out a rate limit (`OrgWriters.waits`).
 
 Where the organization has no writer of the coordinator role (`live.WRITER` registers none for it), nothing is written
 and the registration refuses Ready with `hub_writer_unavailable` before (`readying.writes_for`), so no session waits
@@ -377,8 +379,11 @@ def _decided(connection: Any, pull: store.Pull, row: Sequence[Any], writers: liv
         return refused
     named = connection.execute(NODE, (row[1], int(row[2]))).fetchone()
     node = None if named is None else named[0]
-    if not isinstance(node, str) or writers.writer_of(cast(UUID, row[0])) is None:
-        return live.DEFERRED  # the reader has not read the node ID yet, or the organization has no writer now
+    org = cast(UUID, row[0])
+    if not isinstance(node, str) or writers.writer_of(org) is None or writers.waits(org):
+        # the reader has not read the node ID yet, or the organization has no writer now or one that waits out a rate
+        # limit: the intent keeps its one claim
+        return live.DEFERRED
     return node
 
 
@@ -429,11 +434,13 @@ def _claim(
 
 def _written(writers: live.OrgWriters, write: live.Write) -> tuple[str, str | None]:
     """Step 2, outside every transaction: the outcome of the one write through the organization's writer, and the head
-    GitHub answered for a Ready (`live._READY`; None for every other write or an answer without it)."""
+    GitHub answered for a Ready (`live._READY`; None for every other write or an answer without it). A write that
+    provably never left the hub (`WriteRefused.unsent`) is `refused:unsent_<code>`, as in `prflow.live`: it is no
+    attempt of the head (`readying.MAX_ATTEMPTS`) and never `unclear`."""
     try:
         answered = writers.write(write)
     except live.WriteRefused as refused:
-        return _refused(refused.code), None
+        return _refused(f"unsent_{refused.code}" if refused.unsent else refused.code), None
     except Exception:  # an error the writer did not name is recorded as `failed` and never stops the pass
         LOG.exception("prflow.ready repo=%s number=%d org=%s failed", write.repo, write.number, write.org)
         return "failed", None

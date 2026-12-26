@@ -248,6 +248,29 @@ def test_a_start_proves_one_run_of_each_workflow() -> None:
     assert runs.closed([BEGUN], BEGUN[1] + timedelta(seconds=121))
 
 
+@pytest.mark.parametrize(
+    ("found", "expected"),
+    [
+        ([], ()),  # nothing started
+        ([dispatched(1)], ("pr-check.yml",)),
+        ([dispatched(1, status="completed", conclusion="failure", attempt=2)], ("pr-check.yml",)),  # whatever it became
+        ([dispatched(1, -5)], ("pr-check.yml",)),  # two clocks
+        ([dispatched(1, -6)], ()),
+        ([dispatched(1, 3600)], ("pr-check.yml",)),  # a later one of a person counts as well: nothing starts twice
+        ([dispatched(1, event="pull_request")], ()),
+        ([dispatched(1, workflow_file=".github/workflows/heavy-suite.yml")], ()),
+        # what the mirror does not know may be the start
+        ([dispatched(1, created_at=None)], ("pr-check.yml",)),
+        ([dispatched(1, event=None)], ("pr-check.yml",)),
+        ([dispatched(1, workflow_file=None)], ("pr-check.yml", "static.yml")),
+    ],
+)
+def test_a_workflow_has_begun_once_the_mirror_shows_or_cannot_exclude_its_run(
+    found: list[Run], expected: tuple[str, ...]
+) -> None:
+    assert runs.begun(pull(*found), ("pr-check.yml", "static.yml"), MADE) == expected
+
+
 def test_an_approval_waits_for_runs_and_ends_once_they_were_released() -> None:
     later = MADE + timedelta(minutes=5)
     released = run(1, conclusion="success")

@@ -793,6 +793,95 @@ def test_the_hub_s_own_ready_is_undone_only_for_a_hold_its_request_had_not_judge
     assert rows == (1 if expected is True else 0,)
 
 
+def _changes(owner: psycopg.Connection[Any], pull: store.Pull, *changes: tuple[int, str]) -> None:
+    """The draft changes the reader recorded of the pull request, each `seconds` after `READY_AT` to the value."""
+    for seconds, value in changes:
+        owner.execute(
+            "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+            " VALUES (%s, %s, %s, 7, %s, 'draft', %s, %s, 'read')",
+            (
+                uuid7(),
+                ORG,
+                pull.repo_id,
+                READY_AT + timedelta(seconds=seconds),
+                "false" if value == "true" else "true",
+                value,
+            ),
+        )
+
+
+def _held_again(owner: psycopg.Connection[Any], by: str) -> store.Pull:
+    """A pull request out of draft whose timeline names a person's draft and, after it, a Ready of a bot or of the hub
+    at `READY_AT` as its newest event."""
+    pull = _seed(owner, built_ago=timedelta(seconds=1))
+    events = draft_hold.ready_hold([_out(by), _draft(PERSON, -5)])
+    _facts_set(owner, [pull.repo_id], {"draft_hold": "held", hubfacts.READY_HOLD: events})
+    if by == "hub":
+        _hub_ready(owner, pull, -1, "claimed")
+    return pull
+
+
+@pytest.mark.parametrize("by", ["other", "hub"])
+def test_a_person_s_ready_the_timeline_misses_together_with_the_draft_before_it_is_never_undone(
+    owner: psycopg.Connection[Any], by: str
+) -> None:
+    """The to-do of #2801: GitHub's timeline names neither the draft set after the older Ready of a bot or the hub nor
+    the person's Ready after that. The reader recorded both, so who took the pull request out of draft is unknown: no
+    `draft_hold` is planned, and one recorded before waits without a claim."""
+    pull = _held_again(owner, by)
+    now = owner.execute("SELECT now()").fetchone()[0]  # type: ignore[index]
+    known = {pull.full_name.lower(): Chain.of(["develop", "main"])}
+
+    def holds() -> int:
+        jobs.decide(
+            owner, pull.repo_id, 7, now=now, known=known, budget=10, assessor=facts.FactsAssessor(), mode=store.LIVE
+        )
+        rows = owner.execute(
+            "SELECT count(*) FROM hub.core_pull_intent WHERE repo_id = %s AND kind = 'draft_hold'", (pull.repo_id,)
+        ).fetchone()
+        assert rows is not None
+        return int(rows[0])
+
+    row: tuple[Any, ...] = (ORG, pull.repo_id, 7, HEAD, "draft_hold", "recorded-before", {}, now)
+    owner.execute("UPDATE hub.core_pull SET node_id = 'PR_node' WHERE repo_id = %s", (pull.repo_id,))
+    found = live._revalidated(owner, row, facts.FactsAssessor(), now)
+    assert isinstance(found, live.Write)  # without the reader's changes the older Ready is the newest: held back
+    _changes(owner, pull, (2, "false"), (600, "true"), (900, "false"))
+    assessed = facts.FactsAssessor().assess(owner, pull)
+    assert assessed is not None
+    assert (assessed.holds, assessed.send_back) == (("draft_hold:held",), None)
+    assert live._revalidated(owner, row, facts.FactsAssessor(), now) == live.DEFERRED
+    assert holds() == 0
+
+
+@pytest.mark.parametrize("by", ["other", "hub"])
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        ([], True),  # the reader recorded none yet: the timeline is all there is
+        ([(2, "false")], True),  # that Ready itself
+        ([(-3, "false")], True),  # by two clocks
+        ([(600, "false")], True),  # read by the reconciliation
+        ([(-300, "true"), (2, "false")], True),  # the draft the hold is about
+        ([(-3, "true"), (2, "false")], True),  # the same draft, set right before that Ready
+        ([(0, "true"), (2, "false")], True),
+        ([(-600, "false"), (-300, "true"), (2, "false")], True),  # older changes say nothing
+        ([(601, "false")], None),  # too late for that Ready: another one
+        ([(60, "true")], None),  # a draft since: the Ready after it is missing here as well
+        ([(2, "false"), (60, "true"), (90, "false")], None),
+        ([(2, "false"), (90, "false")], None),  # two Readies: a draft between them was not recorded
+    ],
+)
+def test_a_draft_or_ready_change_newer_than_the_newest_event_makes_the_answer_unknown(
+    owner: psycopg.Connection[Any], by: str, changes: list[tuple[int, str]], *, expected: bool | None
+) -> None:
+    pull = _held_again(owner, by)
+    _changes(owner, pull, *changes)
+    found = facts.FactsAssessor().assess(owner, pull)
+    assert found is not None
+    assert found.send_back is expected
+
+
 def test_the_assessment_carries_the_holds_of_the_ready_rule() -> None:
     """WP-29b (Review 1 of #1939, ADR-1905): the assessment carries the Ready rule's hold from the kept facts as built
     (read for a request by `draft_hold.hold_for`); kept facts that do not name it (built before it) read as unknown,

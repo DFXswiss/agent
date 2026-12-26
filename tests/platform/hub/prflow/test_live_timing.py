@@ -11,7 +11,9 @@ call and never an average: the pending read (its plan uses the index `core_pull_
 partial index `core_pull_intent_start`) and its read of the trusted light workflows (`dispatch._TRUSTED`),
 the pending read of `prflow.live` again beside those marked starts, which it walks past,
 the newest status of a head (`live.NEWEST`), the hub's own starts of a head (`live.STARTED`), the hub's own Ready of a
-pull request before a time (`facts.HUB_READY`, `READIES` of them),
+pull request before a time (`facts.HUB_READY`, `READIES` of them), the earlier attempts of a kind on a head that may
+have reached GitHub (`live.TRIED`, `RUN` of them on one head, with `store._DONE` of that head), the draft changes of a
+pull request since a Ready (`facts.DRAFT_CHANGES`, `CHANGES` of them among `OLD` changes),
 the node ID (`live.NODE`) and the base's chain of pushes among `BRANCHES` listed branches (`live.LINEAR`) with the write
 of that chain (`agent_hub.pulls.handoff.LINEAR`), the view the revalidation reads (`store.read_pull`), what was
 recorded with the runs (`store._DONE`), the assessor's facts (`facts._FACTS`, and `facts._FACTS_RECORDED` of the
@@ -47,6 +49,7 @@ RUN = 2_000
 PENDING = 300
 BRANCHES = 2_000
 READIES = 200
+CHANGES = 2_000
 BRANCH = "release/1000"
 ORG = UUID("01930000-0000-7000-8000-000000000005")
 SEEDED = (
@@ -57,6 +60,7 @@ SEEDED = (
     "hub.core_pull_intent",
     "hub.core_pull_intent_run",
     "hub.core_branch",
+    "hub.core_pull_change",
 )
 
 
@@ -109,6 +113,14 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
         " 'none', '{}', %s, lpad(to_hex(n), 40, '0'), %s FROM generate_series(1, %s::integer) AS n",
         (ORG, repo, now, now, now, BRANCHES),
     )
+    owner.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+        " SELECT gen_random_uuid(), %s, %s, CASE WHEN n <= 2 * %s THEN %s ELSE 1 + n %% %s END,"
+        " %s::timestamptz - n * interval '1 second', CASE WHEN n %% 2 = 0 THEN 'draft' ELSE 'ci' END,"
+        " CASE WHEN n %% 4 = 0 THEN 'true' ELSE 'false' END, CASE WHEN n %% 4 = 0 THEN 'false' ELSE 'true' END, 'read'"
+        " FROM generate_series(1, %s::integer) AS n",
+        (ORG, repo, CHANGES, PULLS // 2, PULLS, now, OLD),
+    )
     return repo
 
 
@@ -148,6 +160,45 @@ def _own_starts(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any],
     params = (repo, middle, f"{middle:040x}", ORG)
     assert len(writer.execute(live.STARTED, params).fetchall()) == 1
     _each_call("own starts", lambda: writer.execute(live.STARTED, params).fetchall())
+
+
+def _unclear_starts(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
+    """The head's earlier attempts of a kind that may have arrived (`live.TRIED`), `RUN` of them on one head, more than
+    a head ever gets (`plan.AGAIN_TRIES` in a row), and what the planner reads of them all (`store._DONE`)."""
+    number = PULLS // 3
+    head = f"{number:040x}"
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " SELECT gen_random_uuid(), %s, %s, %s, %s, 'ci_dispatch', encode(sha256(('u' || n)::bytea), 'hex'), 'live',"
+        ' \'{"cycle": "0"}\', %s FROM generate_series(1, %s::integer) AS n',
+        (ORG, repo, number, head, now - timedelta(minutes=5), RUN),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+        " SELECT gen_random_uuid(), %s, encode(sha256(('u' || n)::bytea), 'hex'), outcome, %s"
+        " FROM generate_series(1, %s::integer) AS n, unnest(ARRAY['claimed', 'refused:again_timeout']) AS outcome",
+        (ORG, now - timedelta(minutes=5), RUN),
+    )
+    owner.execute("ANALYZE hub.core_pull_intent, hub.core_pull_intent_run")
+    params = (repo, number, head, ORG, "ci_dispatch", "0")
+    assert len(writer.execute(live.TRIED, params).fetchall()) == RUN
+    assert writer.execute(live.TRIED, (*params[:5], "1")).fetchall() == []  # another open cycle
+    _each_call("earlier unclear attempts", lambda: writer.execute(live.TRIED, params).fetchall())
+    pull = store.read_pull(writer, repo, number)
+    assert pull is not None
+    assert store.read_done(writer, pull, now, live=True).lost
+    _each_call("read_done of unclear attempts", lambda: store.read_done(writer, pull, now, live=True))
+
+
+def _draft_changes(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
+    """The draft and ready changes of a pull request since a Ready (`facts.DRAFT_CHANGES`), of a pull request with
+    `CHANGES` such changes beside as many other ones (`_seed`): since the newest, and since before all of them."""
+    middle = PULLS // 2
+    for label, since in (("the newest", now - timedelta(seconds=10)), ("all", now - timedelta(days=1))):
+        params = (repo, middle, since - facts.CLOCK_SKEW, since)
+        assert len(writer.execute(facts.DRAFT_CHANGES, params).fetchall()) == 2
+        read = partial(writer.execute, facts.DRAFT_CHANGES, params)
+        _each_call(f"draft changes since a Ready ({label})", lambda read=read: read().fetchall())  # type: ignore[misc]
 
 
 def _hub_readies(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
@@ -274,8 +325,9 @@ def test_every_statement_of_the_live_job_and_its_assessor_stays_within_100_ms(
     plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + dispatch._PENDING, starts).fetchall())
     assert "core_pull_intent_start" in plan
     _each_call("dispatch pending read", lambda: writer.execute(dispatch._PENDING, starts).fetchall())
-    _own_starts(writer, owner, repo, now)
-    _hub_readies(writer, owner, repo, now)
+    for measured in (_own_starts, _hub_readies, _unclear_starts):
+        measured(writer, owner, repo, now)
+    _draft_changes(writer, repo, now)
     # the trusted light workflows of the head of the pull request 1, by the primary key of `hub.core_pull_facts`
     _each_call("dispatch trusted light workflows", lambda: _trusted(writer, repo))
     # the pending read of `prflow.live` again, now that it walks past the marked starts it leaves to `prflow.dispatch`

@@ -249,6 +249,9 @@ The retries are bounded per head like merges (`automerge.store.MAX_REFUSALS`): a
 `readying.MAX_ATTEMPTS` (3) hub Ready intents of one head, a session's counted as well; the failure that reaches the
 bound is told once with the reason `stopped` (a person marks it ready, or a new head starts afresh), and afterwards
 nothing is recorded, written, audited or told for that head.
+Amended by #3056: a Ready that provably never left the hub (`refused:unsent_<code>`: the rate guard held it, its token could not be had, or no connection was made) is none of these attempts.
+The next one waits after it 1, 2, 4, 8 and 16 minutes, then 30 each time (`prflow.plan.unsent_wait`), and `prflow.ready` leaves a pending Ready unclaimed while the provider waits out a rate limit.
+Such a Ready needs no compensation, because GitHub never got it; one whose request was sent keeps its compensation and counts as before.
 Amended on 2026-12-24 ([KONZEPT E-60](../KONZEPT.md#e-60), switch `hub_self_merge`): the hub's own pass without a device (`automerge.hubdecide`) wants such a Ready again by itself before the bound, so a finished draft needs no device's report for it.
 It does so only while the facts of the head still want the Ready (`conditions.ready_wanted`), as for the first attempt.
 The task is not told of that attempt; its audited `readied` names the code of the one before, and the failure that reaches the bound is still told through a device's report.

@@ -181,6 +181,55 @@ def test_a_write_that_raises_is_recorded_once(
     assert _runs(owner) == {key: outcome}
 
 
+@pytest.mark.parametrize("code", ["timeout", "throttled", "GitHub-Down " + "x" * 60])
+def test_a_ready_that_never_left_the_hub_is_recorded_as_such_and_needs_no_compensation(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, code: str
+) -> None:
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    orgs, _ = writers(Lifecycle(live.WriteRefused(code, unsent=True)))
+    [(outcome, count)] = ready.run_pass(hub_pool, clock(), orgs).items()
+    assert (outcome.startswith("refused:unsent_"), count) == (True, 1)
+    assert readying.never_left(outcome)
+    assert not ready.unclear(outcome)
+    assert (_runs(owner), _claims(owner)) == ({key: outcome}, {key})
+    assert ready.run_pass(hub_pool, clock(), orgs) == {}  # neither the same Ready again nor a draft for it
+
+
+@pytest.mark.parametrize("code", ["github_500", "github_502"])
+def test_a_ready_whose_result_is_unknown_keeps_its_compensation(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, code: str
+) -> None:
+    """Only what provably never left the hub is no attempt: GitHub may have carried this one out."""
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    orgs, _ = writers(Lifecycle(live.WriteRefused(code)))
+    assert ready.run_pass(hub_pool, clock(), orgs) == {f"refused:{code}": 1}
+    assert not readying.never_left(_runs(owner)[key])
+    kinds = owner.execute("SELECT kind FROM hub.core_pull_intent WHERE detail ->> 'unclear' = 'true'").fetchall()
+    assert kinds == [("draft_hold",)]
+
+
+def test_a_ready_waits_unclaimed_while_its_writer_waits_out_a_rate_limit(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    class Paused(Lifecycle):
+        limited = True
+
+        def paused(self) -> bool:
+            return self.limited
+
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    paused = Paused()
+    orgs, _ = writers(paused)
+    assert ready.run_pass(hub_pool, clock(), orgs) == {"deferred": 1}
+    assert (_runs(owner), _claims(owner), paused.written) == ({}, set(), [])
+    paused.limited = False
+    assert ready.run_pass(hub_pool, clock(), orgs) == {"done": 1}
+    assert _runs(owner) == {key: "done"}
+
+
 def test_deferred_intents_never_starve_a_newer_one(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:

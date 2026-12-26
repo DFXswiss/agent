@@ -121,6 +121,18 @@ def started(found: PullRuns, starts: Sequence[tuple[datetime, datetime]]) -> fro
     return frozenset(proven)
 
 
+def begun(found: PullRuns, workflows: Collection[str], since: datetime) -> tuple[str, ...]:
+    """The files of `workflows` a start since `since` may have reached, although GitHub's answer to it is not known: a
+    dispatched run of the head exists, whatever became of it. A run whose event, time or workflow the mirror does not
+    know counts as one, so a workflow is started again only when the mirror shows that nothing started."""
+    seen = {
+        run.workflow_file
+        for run in found.runs
+        if run.event in (DISPATCHED, None) and (run.created_at is None or run.created_at >= since - STARTED_BEFORE)
+    }
+    return tuple(name for name in workflows if None in seen or seen & _paths((name,)))
+
+
 def cancelled(
     found: PullRuns, number: int, workflows: Collection[str], hub_started: Collection[int] = frozenset()
 ) -> Selection:

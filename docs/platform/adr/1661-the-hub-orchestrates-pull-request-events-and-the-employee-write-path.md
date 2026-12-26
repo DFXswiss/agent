@@ -248,6 +248,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 - A pass reads the pending writes in pages of 100 after the last one it read, the next page while a page was full and fewer than 100 writes got an outcome, at most ten pages, so deferred writes never starve newer ones.
 - A `live` Ready or draft hold holds as the head's last transition once it was claimed, whatever GitHub answered, so a refused or failed write is not retried on every pass; it also holds while it can still run.
 - Only one that never reached GitHub - recorded `stale`, or never run before its hour was over - releases the transition, so the planner records the next attempt under a new key.
+  Since #3056 one that failed for a reason that passes by itself releases it as well, a few times in a row ([below](#addendum-an-unknown-state-and-a-failure-that-passes-step-5-pull-request-3056)).
 - A stale write is recorded at once; any other is claimed (`claimed`) and that transaction commits before the GitHub call.
 - The GitHub call runs outside every database transaction, and a second transaction records its outcome (`done`, `refused:<code>`, `failed`).
 - A write with a claim is never run again, also when the hub stopped after the call or the second transaction failed: a write happens at most once.
@@ -357,16 +358,16 @@ The second review of this ADR's first pull request found seven defects, and the 
   - A status is posted only while it is the newest planned one of its head; an older one is `stale`.
   - While the provider waits out a rate limit, the writes of the organization stay unclaimed and wait for a later pass.
     A rate limit, or a failure before anything was sent, ends the pass, and the job sends nothing for 60 seconds.
-    The one write GitHub itself answered with the limit is spent, because a claimed write is never sent again.
+    The one write GitHub itself answered with the limit is never sent again under its key; since #3056 the planner records it anew, at most three times in a row.
 - A write that provably never left the hub is not lost: the rate guard held it, its token could not be had, or no connection was made.
   Its outcome is `refused:unsent_<code>`; the rows of `hub.core_pull_intent_run` are append-only (E-66), so its claim stays and the planner records the next attempt under a new key.
-  A timeout of the write itself, or a write of which one request was sent, is spent.
+  A timeout of the write itself, or a write of which one request was sent, is no such write (amended by #3056, before: it was spent).
   - Such an attempt uses up none of the attempts below, so an outage loses no write however long it lasts.
     The next one of the same kind and head waits instead (`plan.unsent_wait`): 1, 2, 4, 8 and 16 minutes, then 30 each time, about 48 rows a day of one kind of a head.
   - The planner reads the newest 500 intents of a head (`store.KEYS_LIMIT`), so the attempts of one kind end after about ten days without any connection, sooner with several kinds.
   - A start of the light checks marked `records` is no write of this job: `prflow.dispatch` keeps its one key, recovers it once and then asks a person, as before.
 - The planner also records a next attempt of a live write that expired without a run or was `stale`, while it still wants it: at most 24 such attempts (`plan.TRIES`); a status and a draft hold have their own bounds.
-  A lost re-run gets at most 3 (`plan.RERUN_TRIES`), then the red head is fixed; a re-run that was sent is never planned again.
+  A lost re-run gets at most 3 (`plan.RERUN_TRIES`), then the red head is fixed; a re-run GitHub took is never planned again.
   The live job claims nothing in the last minute of an intent's hour, so an attempt and its successor never both run.
 - The switch turned on: a `shadow` record never stands for a live write, since the live writes have keys of their own (`plan.standing_key`); the planner's shadow `ready` counts as before.
   - In the first hour every open pull request gets its status once, and a hold, a cancellation or an approval that is due now is planned anew.
@@ -378,6 +379,28 @@ The second review of this ADR's first pull request found seven defects, and the 
   A `live` intent that did not run expires after an hour and is never written when the switch stays off for that hour.
   When it goes on again earlier, the intent is judged like any other: a status is written only when no newer one was planned for its head, in whatever mode, and every other write only while the assessment still allows it.
   The writer is chosen at the hub's start, so a start with the switch off registers the Ready-only writer again, which refuses every other kind.
+
+## Addendum: an unknown state and a failure that passes (step 5, pull request #3056)
+
+- **A draft hold waits when the hub's own records know more than the timeline.**
+  GitHub's timeline can miss both a newer draft and the person's Ready after it; the newest event it names is then an older Ready of a bot, an app or the hub, for which a hold would send the pull request back.
+  The hub therefore compares that Ready with its own kept changes (`hub.core_pull_change`, `facts.DRAFT_CHANGES`).
+  They may hold one change since then, that Ready itself, recorded within 10 minutes (`facts.SHOWN_WITHIN`).
+  With a change to draft, a second change or a later one the answer is unknown (`Assessment.send_back` None): no hold is planned, and a recorded one waits.
+  - Limit: when the hub's reader missed the draft and the Ready as well, because both lie between two of its reads and no delivery came, nothing kept names them.
+- **A write that may have reached GitHub is repeated a few times.**
+  It failed for a reason that passes by itself (`live.WriteRefused.passes`): a server error, no answer in time, GitHub's own rate limit, or a write of several requests sent in part.
+  Its outcome is `refused:again_<code>`, and the planner records at most 3 further attempts in a row (`plan.AGAIN_TRIES`), each under a new key and after the waits of a write that never left the hub.
+  The one after them is spent; a missing permission, a request out of form and a hub that stopped between the claim and the outcome are spent at once, as before.
+- Each kind is repeated only where that can do no harm, and every attempt passes the whole revalidation again:
+  - `status`: the same text on the same commit, and only the newest planned one of the head.
+  - `draft_hold`: a pull request that is a draft again makes it `stale`; one out of draft goes back only while the facts say so, as above.
+  - `ci_cancel`, `ci_rerun` and `ci_approve` pick their runs anew from the mirror, no earlier than 120 seconds after the attempt before (`runs.closed`), so a write sent in part goes on with the runs it did not reach.
+    A re-run still names only first attempts, a cancellation only runs that go, and an approval proves every condition again.
+  - `ci_dispatch` and `ci_recover` wait as long and leave out every workflow of which the mirror shows a dispatched run of the head since the first of those attempts (`runs.begun`).
+    With none left the write sends nothing and is `done`; while the mirror is off, behind or without the row, nothing is started.
+- A start marked `records` keeps its one key and its own recovery (`prflow.dispatch`), as before.
+- **A Ready that never left the hub uses up none of its three attempts**; [ADR-1939](1939-the-hub-decides-and-writes-ready.md) says how it waits.
 
 ## Consequences
 

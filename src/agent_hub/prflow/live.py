@@ -77,15 +77,29 @@ released by the planner, for which that write is lost and which plans the next a
 there were, after a wait that grows with each (`plan.standing_key`, `plan.Done.waits`). A timeout of the write itself is
 never such a failure, nor a write of which one request was sent.
 
+**A write that may have reached GitHub** and failed for a reason that passes by itself (`WriteRefused.passes`: a server
+error, no answer in time, GitHub's own rate limit, a write of several requests sent in part) is recorded
+`refused:again_<code>`. The planner plans at most `plan.AGAIN_TRIES` further attempts in a row, each under a new key and
+after the same growing wait; the one after them is spent. Every other refusal is spent at once, as is `failed`. Each
+kind is repeated only where that can do no harm, and every attempt passes step 1 again:
+
+- `status`: a post of the same text on the same commit; only the newest planned one of the head is ever sent.
+- `draft_hold`: a pull request that is a draft again makes it `stale`; one out of draft goes back only while the facts
+  still say so, never over a Ready they do not know (`facts.FactsAssessor`).
+- `ci_cancel`, `ci_rerun`, `ci_approve`: the runs are picked anew from the mirror, once it knows what the earlier
+  attempt did (`TRIED`, `runs.closed`): only those still going, still red at their first attempt, or still held and
+  proven. So a write sent in part goes on with the runs it did not reach, and no run is re-run twice.
+- `ci_dispatch`, `ci_recover`: as late, and without every workflow of which the mirror shows a run since the first of
+  those attempts (`_restarted`); while the mirror does not answer, nothing is started.
+
 An intent with a claim is never run again, whether or not its outcome was recorded: a hub that stopped after the call,
 or a second transaction that failed, leaves the claim, which counts as carried out at its time (`store.read_done`).
-So a write happens at most once, never twice; the next head is planned and recorded anew.
+So a claimed key is sent at most once; the next head is planned and recorded anew.
 
 **A writer that is registered but not ready** - right after a start, before the provider's first verification, or while
 GitHub does not answer - and one whose provider waits out a rate limit (`FullWriter.paused`) lose no write: this job
 leaves the intents of its organization without a record (`waits`), and the shadow job records no new write of it but a
-cancellation, so the planner plans it again in every pass until the writer is ready (`jobs.decide`). Only the write
-GitHub itself answered with its rate limit is spent: at most once goes before a retry. An organization
+cancellation, so the planner plans it again in every pass until the writer is ready (`jobs.decide`). An organization
 without a registered writer is refused as before (`ORG_REFUSED`).
 
 **No write reads GitHub** (KONZEPT E-93), before, during or after the call. GitHub's `403` to an approval, which it also
@@ -176,6 +190,9 @@ SUCCESS = frozenset({"merge_allowed", "ready_allowed", "release_needs_person"})
 FAILURE_MARKS = ("held:", "defects", "failed", "refused", "not_a_route", "back_merge", "conflict")
 FOREIGN = "refused:foreign_org"
 """The outcome of an intent whose repository belongs to another organization than the intent: never written."""
+PASSING = frozenset({"timeout", "unreachable", "unavailable", "github_429"})
+"""The failures of a request that pass by themselves although it may have reached GitHub (`WriteRefused.passes`), next
+to GitHub's server errors."""
 DEFERRED = "deferred"
 """The count of an intent the pass left for the next one: no assessment of exactly its head, data it needs missing or
 not current, or a writer that is not ready (module docstring)."""
@@ -236,6 +253,15 @@ STARTED = (
 )
 """The claim and the outcome of every start of the light checks of the head the hub carried out itself (`runs.started`),
 by the indexes `core_pull_intent_pull` and `core_pull_intent_run_key`."""
+TRIED = (
+    "SELECT c.ran_at, d.ran_at FROM hub.core_pull_intent i"
+    " JOIN hub.core_pull_intent_run c ON c.org_id = i.org_id AND c.key = i.key AND c.outcome = 'claimed'"
+    " JOIN hub.core_pull_intent_run d ON d.org_id = i.org_id AND d.key = i.key AND d.outcome LIKE 'refused:again%%'"
+    " WHERE i.repo_id = %s AND i.number = %s AND i.head_sha = %s AND i.org_id = %s AND i.kind = %s"
+    " AND (i.detail ->> 'cycle') IS NOT DISTINCT FROM %s::text"
+)
+"""The claim and the outcome of the head's earlier attempts of a kind in an open cycle that GitHub may have carried out
+(`store.AGAIN`), by the indexes `STARTED` reads."""
 NODE = "SELECT node_id FROM hub.core_pull WHERE repo_id = %s AND number = %s"
 """GitHub's node ID of the pull request as the central reader keeps it (`agent_hub.pulls.graphql.Pull.node_id`, E-93;
 the primary key of the reader's row)."""
@@ -255,13 +281,20 @@ _RUN = (
 class WriteRefused(Exception):
     """The writer or GitHub refused the write; `code` names why (lower case, at most 40 characters). `unsent`: nothing
     of the write left the hub, for a reason that passes by itself (module docstring); `limited`: a rate limit holds the
-    next requests as well."""
+    next requests as well; `partly`: some of its requests were sent, and what stopped the others passes by itself."""
 
-    def __init__(self, code: str, *, unsent: bool = False, limited: bool = False) -> None:
+    def __init__(self, code: str, *, unsent: bool = False, limited: bool = False, partly: bool = False) -> None:
         super().__init__(code)
         self.code = code
         self.unsent = unsent
         self.limited = limited
+        self.partly = partly
+
+    @property
+    def passes(self) -> bool:
+        """What stopped the write passes by itself: a rate limit, a server error of GitHub, no answer in time, or the
+        rest of a write sent in part. Any other refusal - a missing permission, a request out of form - does not."""
+        return self.limited or self.partly or self.code in PASSING or self.code.startswith("github_5")
 
 
 @dataclass(frozen=True)
@@ -270,8 +303,8 @@ class Write:
     organization the repository belongs to (None: no organization, which no `OrgWriters` writes for) and the base the
     reader's row names at the revalidation (`base`; an approval reads it, and the dispatch of a light workflow that
     takes it, `_inputs`). `runs` are the IDs of the workflow runs a cancellation, a re-run or an approval names,
-    `unproven` why an approval or a cancellation left a run out (`runs.Selection`), and `workflows` the light workflows
-    of the repository (`_light_files`)."""
+    `unproven` why an approval or a cancellation left a run out (`runs.Selection`), `workflows` the light workflows
+    of the repository (`_light_files`), and `begun` those a start does not send again (`_restarted`)."""
 
     repo: str
     number: int
@@ -284,6 +317,7 @@ class Write:
     runs: tuple[int, ...] = ()
     unproven: str | None = None
     workflows: tuple[str, ...] = ()
+    begun: tuple[str, ...] = ()
 
 
 class Writer(Protocol):
@@ -401,7 +435,7 @@ class GitHubWriter:
     workflow takes it, `_inputs`), as the CI gate of ADR-902 dispatches them; a repository it does not name refuses it
     (`no_light_workflows`). An approval or a cancellation posts the runs that were proven and then raises why another
     one was left out (`Write.unproven`). A write of several runs or workflows goes on over all of them after a refusal,
-    takes GitHub's `409` (the run already ended) as done, and raises the first other refusal after the last one."""
+    takes GitHub's `409` (the run already ended) as done, and raises another refusal after the last one (`_each`)."""
 
     def __init__(self, call: Call, light: Mapping[str, Sequence[str]]) -> None:
         self._call = call
@@ -417,8 +451,9 @@ class GitHubWriter:
         return answer
 
     def _each(self, posts: Iterable[tuple[str, Mapping[str, Any] | None]]) -> None:
-        """Every post of `posts`, also after a refusal of one, whoever refused it; only a rate limit ends them. Then the
-        first refusal other than `_ENDED`, `unsent` only when no post was sent."""
+        """Every post of `posts`, also after a refusal of one, whoever refused it; only a rate limit ends them. Then one
+        refusal other than `_ENDED`: the first that passes by itself, so its post may be sent later, else the first;
+        `unsent` only when no post was sent, `partly` when some were and that refusal passes."""
         refusals: list[WriteRefused] = []
         sent = False
         for path, body in posts:
@@ -435,7 +470,9 @@ class GitHubWriter:
                 refusals.append(WriteRefused(f"github_{status}"))
         if refusals:
             limited = any(refused.limited for refused in refusals)
-            raise WriteRefused(refusals[0].code, unsent=not sent, limited=limited)
+            passing = next((refused for refused in refusals if refused.unsent or refused.passes), None)
+            code = (passing or refusals[0]).code
+            raise WriteRefused(code, unsent=not sent, limited=limited, partly=sent and passing is not None)
 
     def write(self, write: Write) -> str | None:
         handlers: dict[str, Callable[[Write], str | None]] = {
@@ -488,7 +525,7 @@ class GitHubWriter:
         return files
 
     def _dispatch(self, write: Write) -> None:
-        files = self._files(write)
+        files = [name for name in self._files(write) if name not in write.begun]
         self._each((f"/repos/{write.repo}/actions/workflows/{name}/dispatches", _inputs(write, name)) for name in files)
 
 
@@ -534,7 +571,7 @@ def requests_of(write: Write) -> int:
     """The most requests the write sends: one per run or light workflow it names, else one."""
     if write.kind in RUN_KINDS:
         return len(write.runs)
-    return max(1, len(write.workflows)) if write.kind in LIGHT_KINDS else 1
+    return max(1, len(write.workflows) - len(write.begun)) if write.kind in LIGHT_KINDS else 1
 
 
 def _allowed(connection: Any, pull: store.Pull, row: Sequence[Any], assessor: Assessor) -> bool | None:
@@ -605,20 +642,36 @@ def _picked(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirr
     return replace(write, runs=chosen.ids, unproven=chosen.refused)
 
 
+def _restarted(connection: Any, write: Write, since: datetime, now: datetime, *, mirror: bool) -> Write | str:
+    """A start of the light workflows after one since `since` whose result the hub does not know: it leaves out every
+    workflow the mirror shows a run of (`runs.begun`), so nothing is started twice; `DEFERRED` while the mirror does not
+    answer. With none left it sends nothing and is `done`: the earlier start arrived."""
+    found = mirror_runs.pull_runs(connection, write.repo, write.number, write.head_sha, now, enabled=mirror)
+    return DEFERRED if found is None else replace(write, begun=runs.begun(found, write.workflows, since))
+
+
 def _filled(connection: Any, write: Write, repo_id: UUID, now: datetime, *, mirror: bool) -> Write | str:
     """The write with everything its request names, from kept data only (module docstring, step 1); `DEFERRED` while
     something is missing or not current, `HELD` with a reason while the hub knows no light workflow. A marked start is
-    `prflow.dispatch`'s, which names its workflows itself."""
+    `prflow.dispatch`'s, which names its workflows itself. A write that names runs or starts workflows after an attempt
+    that may have arrived (`TRIED`) waits until the mirror knows what that attempt did (`runs.closed`)."""
     if write.kind == "draft_hold":
         row = connection.execute(NODE, (repo_id, write.number)).fetchone()
-        if row is None or not isinstance(row[0], str):
-            return DEFERRED
-        return replace(write, detail={**write.detail, "node_id": row[0]})
-    if write.kind in LIGHT_KINDS and write.detail.get(RECORDS) != "true":
+        named = row is not None and isinstance(row[0], str)
+        return replace(write, detail={**write.detail, "node_id": row[0]}) if named else DEFERRED
+    if write.kind == "status" or write.detail.get(RECORDS) == "true":
+        return write
+    if write.kind in LIGHT_KINDS:
         write = replace(write, workflows=_light_files(connection, write, repo_id))
         if not write.workflows:
             return f"{HELD}{NO_LIGHT}"
-    return _picked(connection, write, repo_id, now, mirror=mirror) if write.kind in RUN_KINDS else write
+    place = (repo_id, write.number, write.head_sha, write.org, write.kind, write.detail.get("cycle"))
+    tried = connection.execute(TRIED, place).fetchall()
+    if not runs.closed(tried, now):
+        return DEFERRED
+    if write.kind in RUN_KINDS:
+        return _picked(connection, write, repo_id, now, mirror=mirror)
+    return _restarted(connection, write, min(row[0] for row in tried), now, mirror=mirror) if tried else write
 
 
 def _gated(row: Sequence[Any], now: datetime) -> bool:
@@ -697,12 +750,14 @@ def _claim(
 
 def _carried_out(row: Sequence[Any], write: Write, writer: Writer) -> tuple[str, bool]:
     """Step 2 of the module docstring, outside every transaction: the outcome of the write, and whether the job sends
-    nothing for a while (`HOLD`): a rate limit, or a failure before anything was sent."""
+    nothing for a while (`HOLD`): a rate limit, or a failure before anything was sent. A marked start is
+    `prflow.dispatch`'s, whose recovery follows its own rule, so it is never `store.AGAIN`."""
     try:
         writer.write(write)
     except WriteRefused as refused:
-        name = f"{store.UNSENT if refused.unsent else 'refused:'}{refused.code}"
-        return name[: len("refused:") + 40], refused.limited or refused.unsent
+        again = refused.passes and write.detail.get(RECORDS) != "true"
+        start = store.UNSENT if refused.unsent else store.AGAIN if again else "refused:"
+        return f"{start}{refused.code}"[: len("refused:") + 40], refused.limited or refused.unsent
     except Exception:  # an error the writer did not name is recorded as `failed` and never stops the pass
         LOG.exception("prflow.live key=%s org=%s failed", row[5], row[0])
         return "failed", False
