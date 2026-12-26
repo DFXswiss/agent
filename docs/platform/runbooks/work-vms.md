@@ -306,6 +306,8 @@ its content moves to a volume without one, with supported commands only (`agent_
   - after 10 minutes idle (`decisions.idle.workvm_s`) it is stopped: the slot is free, the disk stays, the next command
     starts it again; a stopped VM is deleted after a day (`decisions.idle.workvm_keep_stopped_s`).
     A stopped VM leaves its disk on the device, an open deviation of rule E-96 (ADR-2020 O-2020-5).
+    The stopped VM of a suspended session that held nothing unsaved is deleted within about a minute of its checkpoint
+    (`session_paused`); `runner.workvm stopped … unsaved=<cause>` says why another one stays (13-work-vm.md §7);
     Slots in use:
     `agent-runner status` (`runner.status.workvm`) and the metrics `agent_runner_workvm_slots{state}` and
     `agent_runner_workvm_requests_waiting` (ADR-059 addendum 4);

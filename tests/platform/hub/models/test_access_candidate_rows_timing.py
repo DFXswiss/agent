@@ -30,14 +30,15 @@ from typing import Any
 import pytest
 
 from agent_hub.agents import review_child
-from agent_hub.db.pool import transaction
+from agent_hub.db.pool import configure_warm, transaction
 from agent_hub.http import pipeline, timing
 from agent_hub.models import candidate_rows
 from agent_hub.orgs import logs
 from agent_hub.scheduler import settings
+from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import review2
 from agent_hub.subscriptions import shared, verdict
-from tests.platform.hub import statement_budget
+from tests.platform.hub import scheduler_hold, statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.models.candidate_support import key_of, owners, seed
@@ -125,11 +126,12 @@ def _restart(keys: Keys) -> None:
     context belong to the fixtures of one process): every `functools` cache of the hub's modules, the verified
     organization logs (`orgs.logs.ORG_LOGS`), the verified platform states (`orgs.logs.PLATFORM_LOGS`), the kept
     signature checks (`verdict._SIGNED`), the hub's other kept results (`KEPT`) and the shapes the request timing has
-    seen; then every connection of the pool is replaced by a new one, without a prepared plan and with cold catalog
-    caches. What stays warm: the imported modules, the hub context with its app, routes and configuration and the
-    bindings made at its start (which a start makes again before it serves: `settings.bind` derives the MAC key again,
-    `verdict_key.derive`'s cache is emptied with the others), and the database server's buffers and the machine's file
-    cache (the server is not restarted). The stored rows stay: they are in the database."""
+    seen; then every connection of the pool is replaced by a new one, without a prepared plan and warmed as the served
+    hub warms its own (`_new_connections`). What stays warm: the imported modules, the hub context with its app, routes
+    and configuration and the bindings made at its start (which a start makes again before it serves: `settings.bind`
+    derives the MAC key again, `verdict_key.derive`'s cache is emptied with the others), and the database server's
+    buffers and the machine's file cache (the server is not restarted). The stored rows stay: they are in the
+    database."""
     for name, module in list(sys.modules.items()):
         if name != "agent_hub" and not name.startswith("agent_hub."):
             continue
@@ -151,13 +153,20 @@ def _restart(keys: Keys) -> None:
 
 def _new_connections(keys: Keys) -> None:
     """Every connection of the pool closed and replaced by a new one, as after a restart: a closed connection given
-    back is discarded and the pool opens another (psycopg_pool); the requests open what they need beyond it."""
+    back is discarded and the pool opens another (psycopg_pool). Each new one is warmed before it is lent, as the
+    served hub warms every connection of its lanes before it serves (`open_served_pool`, `configure_warm`; the pool of
+    the scene opens them cold): the catalog caches know the tables of `hub`, no statement is prepared."""
     pool = keys.hub.pool
     held = [pool.getconn() for _ in range(int(pool.get_stats().get("pool_size", 1)))]
     for connection in held:
         connection.close()
         pool.putconn(connection)
     pool.wait()
+    opened = [pool.getconn() for _ in held]
+    for connection in opened:
+        configure_warm(connection)
+    for connection in opened:
+        pool.putconn(connection)
 
 
 def _decided(keys: Keys) -> int:
@@ -197,17 +206,21 @@ def _timed(
     judged: Judged,
 ) -> list[tuple[float, float]]:
     """`(hub, client)` seconds of each of `TRIES` requests: the hub's own measure of the request (module docstring)
-    and the client's; `before` runs ahead of each, outside the measure. Each request decided over every candidate and
-    judged no verdict and no release in the request."""
+    and the client's; `before` runs ahead of each, outside the measure. The placements a request leaves for the
+    scheduler's worker (ADR-2431) are no part of its answer: the worker is held until the client has the answer
+    (`scheduler_hold.held`; otherwise the test client waits for the placement inside the call) and is done before the
+    next one. Each request decided over every candidate and judged no verdict and no release in the request."""
     found = []
     for _ in range(TRIES):
+        scheduler_signals.wait()
         before()
         decided = _decided(keys)
         caplog.clear()
         judged.verdicts = judged.releases = 0
-        started = time.perf_counter()
-        call()
-        client = time.perf_counter() - started
+        with scheduler_hold.held():
+            started = time.perf_counter()
+            call()
+            client = time.perf_counter() - started
         lines = [line for record in caplog.records if (line := HUB_LINE.search(record.getMessage())) is not None]
         assert len(lines) == 1, [record.getMessage() for record in caplog.records]
         assert _decided(keys) == decided + 1
