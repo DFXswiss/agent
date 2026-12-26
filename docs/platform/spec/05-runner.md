@@ -3176,15 +3176,15 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   to it (`credentials.acting.opened_for_start`, KONZEPT E-72 point 1B; else `github_not_connected`), the listed skill
   directories
   are read and checked (`agent_runner/skills/manifest.py`) and kept per commit in `<runner home>/skill-sets/`, and
-  the set goes as `harness.skills` to the guest, which installs it root-owned and read-only at
-  `$CLAUDE_CONFIG_DIR/skills/` and renders the `SKILL.md` of every skill into the harness file under
-  `# Organization skills`, before the personal rules, each under `## <name>` in a code fence longer than any backtick
-  run of it (the sandbox denies the `Skill` tool and reads below the home, so this block is what the model reads; at
-  most 56 Ki characters of block per set).
-  A resumed or restored conversation whose known block differs gets the
-  block of its start through session notices: announced, then in pieces of at most 3 000 characters on the following
-  hook answers (Claude Code adds at most 10 000 characters of a hook's context, shared with the other texts of the
-  answer; `sessions.notice_keys`, `take_notice`).
+  the set goes as `harness.skills` to the guest, which installs it for root alone at `/srv/sessions/<id>/skills`, for
+  every agent program, and puts the name and the description of every skill, one line each, into the harness file under
+  `# Organization skills`, before the personal rules (at most 16 Ki characters per set).
+  The session reads the `SKILL.md` and the other files with the tool `read_skill`, which control answers from the
+  installed set (api.sock op `skill.read`); the sandbox still denies the `Skill` tool and reads below the home.
+  A resumed or restored conversation that knows another set is told in its session notice what changed, or the whole
+  list when what it knows is unknown (`sessions.notice_keys`, `harness.skills_notice`).
+  A guest without the change `ADR-433-on-demand` pastes every `SKILL.md` instead; a set over its bounds is
+  `guest_outdated` for it.
   The runner runs the guest's own check before
   it sends a set (`manifest.fits_guest`) and tries a `source_unreachable` load again after 5 s and 20 s, all within 480 s (below the watchdog's 600 s
   for `vm_ready`).
@@ -3213,12 +3213,10 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   by the api.sock op `session.notice` (§5.5) and its facts become known; the meta file is replaced atomically, so a
   restart of the control process neither loses nor repeats it.
   The conversation's history is never replaced.
-  A
-  changed block of the organization's skills (ADR-433 section 4) is announced in that notice and follows as further
-  notices, one piece of at most 3 000 characters on each following decorated hook answer (Claude Code adds at most
-  10 000 characters of a hook's context, which the sender line, the draft pull request notice, the waiting
-  instruction and a ping notice of the same answer share); it becomes known with its last piece, and a new start during the hand-over
-  hands the block of that start over again.
+  When the organization's skills changed (ADR-433 section 4), the same notice names the new and changed ones with their
+  descriptions and the removed ones, in at most 3 000 characters and never more than the facts leave of 5 000 (Claude
+  Code adds at most 10 000 characters of a hook's context, which the sender line, the draft pull request notice, the
+  waiting instruction and a ping notice of the same answer share); the meta file keeps one digest per known skill.
 
 ## 9. Pings (ADR-020)
 

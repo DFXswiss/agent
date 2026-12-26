@@ -586,6 +586,19 @@ def test_typed_text_is_masked_for_a_password_field_and_cut_in_the_record(world: 
     assert all("secret" not in json.dumps(body) for body in events(world, "browser.action"))
 
 
+@pytest.mark.parametrize(
+    "failure",
+    [browser_answer(ok=False, error="No element e2."), ShellResult(EXIT_TIMEOUT, b"", False)],
+    ids=["refused", "timed out"],
+)
+def test_typed_text_that_did_not_arrive_is_masked(world: World, failure: Any) -> None:
+    """Without the helper's word nobody knows whether the field was a password field."""
+    world.browser.script.append(failure)
+    call(world, "browser_type", {"target": "e2", "text": "secret"})
+    (action,) = events(world, "browser.action")
+    assert (action["ok"], action["text"]) == (False, "••••")
+
+
 def test_no_event_carries_a_picture_of_the_page(world: World) -> None:
     """The hub stores no pictures (ADR-085 amendment of 2026-12-12): the answer of a helper of an older work image still
     carries the page as JPEG, yet neither the `browser.action` entry nor the answer to the session holds it, on success,
@@ -1026,12 +1039,12 @@ def test_while_a_person_has_the_screen_the_browser_stays_open_and_the_session_wa
             sent = len(world.browser.requests)
             refused = await browsers.call("env", session(), "browser_click", {"target": "e1"})
             assert (refused["ok"], refused["error"]) == (False, browser.PERSON_ERROR)
-            navigated = await browsers.open(ctx({"url": "https://b.test/"}, OP_B))
-            assert (navigated["browser_id"], navigated["url"]) == (opened["browser_id"], "about:blank")
+            assert (await browsers.open(ctx({}, OP_B)))["browser_id"] == opened["browser_id"]  # it acts on nothing
+            for operation in (browsers.open(ctx({"url": "https://b.test/"}, OP_B)), browsers.close(ctx({}, OP_B))):
+                with pytest.raises(OperationFailed) as kept:
+                    await operation
+                assert (kept.value.code, kept.value.message) == ("upstream_error", browser.PERSON_ERROR)
             assert len(world.browser.requests) == sent  # nothing reached the page
-            with pytest.raises(OperationFailed) as kept:
-                await browsers.close(ctx({}, OP_B))
-            assert (kept.value.code, kept.value.message) == ("upstream_error", browser.PERSON_ERROR)
             world.now += timedelta(minutes=5)
         assert (browsers.persons, browsers.locks) == ({}, {})
         assert await browsers.idle_pass() == []  # the idle time began again
@@ -1041,7 +1054,34 @@ def test_while_a_person_has_the_screen_the_browser_stays_open_and_the_session_wa
         assert browsers.persons == {}
 
     world.run(body)
-    assert [body["error"] for body in events(world, "browser.action")] == [browser.PERSON_ERROR] * 2 + [None]
+    assert [body["error"] for body in events(world, "browser.action")] == [browser.PERSON_ERROR, None]
+
+
+def test_an_action_refused_for_a_person_records_no_typed_text_and_is_no_effect(world: World) -> None:
+    """No helper looked at the field of a refused typing, so its text - it may be a password - stays masked; the action
+    never went to the browser VM, so it is no effect of the task and was never in flight (ADR-631 section 6)."""
+    context = SimpleNamespace()
+    env = SimpleNamespace(context=context)
+
+    async def body(vms: WorkVms) -> list[bool]:
+        browsers = make(vms)
+        await browsers.open(ctx({}))
+        reached: list[bool] = []
+        async with browsers.person(SESSION):
+            with moving.watch() as found:
+                refused = await browsers.call(env, session(), "browser_type", {"target": "e2", "text": "secret"})
+            assert (refused["ok"], refused["error"]) == (False, browser.PERSON_ERROR)
+            reached.append(bool(found))
+        with moving.watch() as found:
+            await browsers.call(env, session(), "browser_type", {"target": "e2", "text": "hello"})
+        reached.append(bool(found))
+        return reached
+
+    assert world.run(body) == [False, True]
+    actions = events(world, "browser.action")
+    assert [action["text"] for action in actions] == ["••••", "hello"]
+    assert "secret" not in json.dumps(actions)
+    assert moving.moves_of(context).acting == {}
 
 
 def test_session_end_task_close_and_credit_close_the_browser(world: World) -> None:
