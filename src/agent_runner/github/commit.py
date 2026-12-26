@@ -543,14 +543,14 @@ async def _keep_listing(
     never parsed or built in the event loop's thread) as GitHub's answer of its recursive listing
     (`merge_base.commit_listing`), from the parent's listing this client keeps already: no request of its own."""
     parent = str(data["parent_sha"])
-    found = github.kept(f"/repos/{repo}/git/trees/{parent}", merge_base.LISTING_QUERY)
+    found = await github.kept(f"/repos/{repo}/git/trees/{parent}", merge_base.LISTING_QUERY)
     if found is None:
         return
     names = {parent: commit, str(data["parent_tree"]): str(data["tree_sha"])}
     fmt, tree_sha, entries = gitobj.object_format(parent), str(data["tree_sha"]), data.get("entries", [])
     raw = await bulkio.run(own_listing, found, names=names, tree_sha=tree_sha, entries=entries, sizes=sizes, fmt=fmt)
     if raw is not None:
-        github.keep(f"/repos/{repo}/git/trees/{commit}", merge_base.LISTING_QUERY, raw)
+        await github.keep(f"/repos/{repo}/git/trees/{commit}", merge_base.LISTING_QUERY, raw)
 
 
 async def _modes_kept(request: PrecheckRequest, repo: str) -> bool:
