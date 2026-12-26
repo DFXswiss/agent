@@ -149,7 +149,7 @@ hub/models: reviews,2026-12-25T05:16:01Z,416.384,4,fail,2027-01-24T00:00:00Z
 
 hub/models: subscriptions,2026-12-26T14:33:08Z,540.147,2,fail,2027-01-24T00:00:00Z
 
-hub/monitor operations,2026-12-25T04:52:06Z,205.222,4,pass,
+hub/monitor operations,2026-12-26T19:18:26Z,301.189,4,pass,
 
 hub/monitoring,2026-12-25T16:58:45Z,264.624,2,pass,
 
@@ -381,7 +381,7 @@ tool/agents and models,2026-12-24T13:38:41Z,344.025,4,pass,
 
 tool/attention and boards,2026-12-24T14:11:06Z,201.127,4,pass,
 
-tool/basics,2026-12-26T17:29:40Z,39.949,2,pass,
+tool/basics,2026-12-26T19:23:03Z,40.106,4,pass,
 
 tool/billing and costs,2026-12-24T13:57:43Z,150.343,4,pass,
 
@@ -419,7 +419,7 @@ web core/costs and subscriptions,2026-12-26T14:33:59Z,4.406,2,pass,
 
 web core/crypto and log,2026-12-26T14:34:16Z,14.931,2,pass,
 
-web core/monitoring and release,2026-12-26T17:30:18Z,1.195,2,pass,
+web core/monitoring and release,2026-12-26T18:52:43Z,1.128,4,pass,
 
 web core/net and store,2026-12-25T09:20:03Z,0.766,2,pass,
 
