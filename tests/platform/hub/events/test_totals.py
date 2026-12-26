@@ -75,6 +75,32 @@ def test_the_total_and_the_figures_stop_at_the_bound(
     assert (_numbers(page), page.total, page.figures) == ([7, 6], 4, (2, 2))
 
 
+def test_a_ranked_list_has_the_highest_rank_first(listed: psycopg.Connection[Any]) -> None:
+    """Each rank newest first; the cursor names the rank, and the rows are those of `columns` alone."""
+    ranked = totals.Listing(
+        table="pg_temp.listed",
+        columns="id, created_at",
+        where="owner = %(owner)s",
+        rank="CASE WHEN id = %(top)s THEN 2 WHEN old THEN 1 ELSE 0 END",
+    )
+    seen: list[int] = []
+    before: str | None = None
+    for _ in range(4):
+        window = paging.page(before, "2", totals.ranked_key)
+        page = totals.read(listed, ranked, {"owner": 1, "top": UUID(int=2)}, window)
+        assert (page.total, {len(row) for row in page.rows}) == (7, {2})
+        seen += _numbers(page)
+        before = page.next_before
+    assert (seen, before) == ([2, 7, 5, 3, 1, 6, 4], None)
+
+
+@pytest.mark.parametrize("key", ["1", "x:1", f"01:{UUID(int=1)}", str(UUID(int=1)), f"1:{UUID(int=1).hex}"])
+def test_another_key_is_no_ranked_one(key: str) -> None:
+    with pytest.raises(ValueError):
+        totals.ranked_key(key)
+    assert totals.ranked_key(f"1:{UUID(int=1)}") == (1, UUID(int=1))
+
+
 def test_the_settings_of_the_statement_end_with_it(listed: psycopg.Connection[Any]) -> None:
     def settings() -> list[Any]:
         return [listed.execute(f"SHOW {name}").fetchone() for name in ("enable_sort", "jit")]

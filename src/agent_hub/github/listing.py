@@ -1,10 +1,15 @@
 """The paged list of the GitHub accounts a user sees (`GET /v1/me/github-identities` with `owner`, `before` or `limit`;
 03-api.md section 4.8, contracts/changes/LISTS-ACCOUNT.md).
 
-One page of the identities of `agent_hub.github.identities.list_for` - the same rows and order, newest change first -
-with the total of the list (`agent_hub.events.totals`): the own records and the company records of every organization
+One page of the identities of `agent_hub.github.identities.list_for` - the same rows, in an order of their own - with
+the total of the list (`agent_hub.events.totals`): the own records and the company records of every organization
 the user is an active member of, or with `owner` those of one owner alone (the user, or one of those organizations; any
 other owner is `404 not_found`, so its existence does not leak).
+
+The records that act without a choice come first, so a short list always shows them however old they are: the caller's
+primary record and the defaults of the organizations, then the defaults of the workgroups the caller reads, then every
+other record; each of the three newest change first. The rights are those of `defaults`: a default the caller does not
+see gives its record no place either.
 
 `defaults` and `enablement` name only the identities of the page: with the rules of `list_for`, the defaults that name
 one of them and the workgroups each of them is enabled for. `choices` is not answered: what a task may choose is a
@@ -28,6 +33,7 @@ LISTED = totals.Listing(
     columns=IDENTITY_COLUMNS,
     where="kind = 'github' AND owner_id = ANY(%(owners)s::uuid[])",
     at="updated_at",
+    rank="CASE WHEN is_primary OR id = ANY(%(org)s::uuid[]) THEN 2 WHEN id = ANY(%(wg)s::uuid[]) THEN 1 ELSE 0 END",
 )
 """The records of the owners by an index that leads with the owner, at most 20 of each
 (`agent_hub.credentials.records`); several owners have no common order in an index, so their few records are sorted."""
@@ -43,7 +49,7 @@ def page_for(
         if owner not in owners:
             raise HubError("not_found")
         owners = [owner]
-    page = totals.read(connection, LISTED, {"owners": owners}, window)
+    page = totals.read(connection, LISTED, {"owners": owners, **identities.default_ids(connection, user, orgs)}, window)
     listed = [identity_of(row) for row in page.rows]
     company = [item for item in listed if item.owner.kind == ORG]
     return {

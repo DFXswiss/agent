@@ -8,7 +8,9 @@ same state, as the runs of a rule do (`agent_hub.automation.store.rule_runs`):
   count reads at most `TOTAL_MAX` + 1 rows of the list's index range, so `TOTAL_MAX` + 1 says "more than `TOTAL_MAX`"
   (`maximum` of the contracts) and the cost never follows the size of the table (ADR-1191);
 - `figures` are counted beside the total over the same rows;
-- the **page** is newest first (`at DESC, id DESC`, keyset paging), at most `limit` rows after the cursor.
+- the **page** is newest first (`at DESC, id DESC`, keyset paging), at most `limit` rows after the cursor. A list with
+  a `rank` has the rows of the highest rank first, each rank newest first; its cursor carries the rank beside the ID
+  (`ranked_key`), so a page goes on behind the row the reader saw even when that row has another rank by then.
 
 Both read with the same `where`, so a total never counts a row the caller could not page to. The statement is never
 prepared: the planner sees the values (a generic plan of a rare value may read the whole table). `PINNED` holds it to
@@ -20,6 +22,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
+from uuid import UUID
 
 import psycopg
 
@@ -38,13 +41,15 @@ RELEASED = "SET LOCAL enable_sort TO DEFAULT; SET LOCAL jit TO DEFAULT"
 @dataclass(frozen=True)
 class Listing:
     """A list of a table with a unique `id`: its columns (`id` and `at` among them), the condition of its rows with
-    named parameters, the time it is ordered by and the conditions its further figures count."""
+    named parameters, the time it is ordered by, the conditions its further figures count and the whole number that
+    comes before the time in the order (empty: none)."""
 
     table: str
     columns: str
     where: str
     at: str = "created_at"
     figures: tuple[str, ...] = ()
+    rank: str = ""
 
 
 @dataclass(frozen=True)
@@ -61,17 +66,29 @@ class Page:
         return {"next_before": self.next_before, "total": self.total}
 
 
+def ranked_key(text: str) -> tuple[int, UUID]:
+    """The key of a cursor of a list with a `rank`: `<rank>:<id>` (`ValueError` for anything else)."""
+    rank, _, key = text.partition(":")
+    found = int(rank), UUID(key)
+    if f"{found[0]}:{found[1]}" != text:
+        raise ValueError("not a ranked key")
+    return found
+
+
 def sql(listing: Listing, *, after: bool) -> str:
     """The statement of `read` (module docstring), with `after` the page behind the cursor: the count is a single row
     the page's rows are joined to laterally, so an empty page still answers its total."""
     named = "".join(f", ({condition}) AS f{index}" for index, condition in enumerate(listing.figures))
     counted = "".join(f", count(*) FILTER (WHERE f{index})" for index in range(len(listing.figures)))
-    behind = f" AND ({listing.at}, id) < (%(before_at)s, %(before_id)s)" if after else ""
+    rank = f"({listing.rank}), " if listing.rank else ""
+    behind = f" AND ({rank}{listing.at}, id) < ({'%(before_rank)s, ' if rank else ''}%(before_at)s, %(before_id)s)"
+    first = f"({listing.rank}) DESC, " if listing.rank else ""
+    columns = f"{listing.columns}, ({listing.rank}) AS rank" if listing.rank else listing.columns
     return (
         f"SELECT t.*, r.* FROM (SELECT count(*){counted} FROM (SELECT 1 AS one{named} FROM {listing.table}"
         f" WHERE {listing.where} ORDER BY {listing.at} DESC LIMIT %(bound)s) AS c) AS t"
-        f" LEFT JOIN LATERAL (SELECT {listing.columns} FROM {listing.table} WHERE {listing.where}{behind}"
-        f" ORDER BY {listing.at} DESC, id DESC LIMIT %(limit)s) AS r ON true"
+        f" LEFT JOIN LATERAL (SELECT {columns} FROM {listing.table} WHERE {listing.where}{behind if after else ''}"
+        f" ORDER BY {first}{listing.at} DESC, id DESC LIMIT %(limit)s) AS r ON true"
     )
 
 
@@ -84,6 +101,8 @@ def read(
     params: dict[str, Any] = {**values, "limit": window.limit + 1, "bound": TOTAL_MAX + 1}
     if window.before is not None:
         params["before_at"], params["before_id"] = window.before
+        if listing.rank:
+            params["before_rank"], params["before_id"] = window.before[1]
     # in a transaction or savepoint of its own, so the setting ends with the statement (`automation.store.rule_runs`)
     with connection.transaction():
         connection.execute(PINNED)
@@ -93,7 +112,10 @@ def read(
     total, *figures = (int(value) for value in found[0][:width])
     # the page's rows in their order, whatever order the join hands them on in
     listed = [row[width:] for row in found if row[width + key] is not None]
-    ordered = sorted(listed, key=lambda row: (row[at], row[key]), reverse=True)
+    ordered = sorted(listed, key=lambda row: (row[len(names) :], row[at], row[key]), reverse=True)
     rows, more = paging.cut(ordered, window.limit)
-    after = paging.encode_cursor(rows[-1][at], str(rows[-1][key])) if more else None
-    return Page(total=total, figures=tuple(figures), rows=rows, next_before=after)
+    after = None
+    if more:
+        last = rows[-1]
+        after = paging.encode_cursor(last[at], f"{last[-1]}:{last[key]}" if listing.rank else str(last[key]))
+    return Page(total=total, figures=tuple(figures), rows=[row[: len(names)] for row in rows], next_before=after)

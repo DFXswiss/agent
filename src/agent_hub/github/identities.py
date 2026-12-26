@@ -285,6 +285,19 @@ def member_orgs(connection: Connection, user: UUID) -> list[UUID]:
     return [row[0] for row in connection.execute(_MEMBER_ORGS, (user,))]
 
 
+_DEFAULTS = (
+    " FROM hub.github_default g"
+    " WHERE ((g.scope = 'org' AND g.scope_id = ANY(%(orgs)s::uuid[])) OR (g.scope = 'wg' AND g.scope_id IN ("
+    " SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
+    " WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL AND w.org_id = ANY(%(orgs)s::uuid[]))))"
+    " AND NOT EXISTS (SELECT 1 FROM hub.credential c JOIN hub.org o ON o.private"
+    " AND o.id = CASE WHEN g.scope = 'org' THEN g.scope_id"
+    " ELSE (SELECT w2.org_id FROM hub.wg w2 WHERE w2.id = g.scope_id) END"
+    " WHERE c.id = g.identity_id AND c.owner_kind = 'org')"
+)
+"""The defaults of the organizations `orgs` and of their workgroups the user reads (`list_for`)."""
+
+
 def defaults_for(
     connection: Connection, user: UUID, orgs: list[UUID], *, named: list[UUID] | None = None
 ) -> list[dict[str, Any]]:
@@ -292,18 +305,20 @@ def defaults_for(
     page of the list, `agent_hub.github.listing`)."""
     only = "" if named is None else " AND g.identity_id = ANY(%(named)s::uuid[])"
     defaults = connection.execute(
-        "SELECT g.scope, g.scope_id, g.identity_id, g.set_by, g.set_at FROM hub.github_default g"
-        " WHERE ((g.scope = 'org' AND g.scope_id = ANY(%(orgs)s::uuid[])) OR (g.scope = 'wg' AND g.scope_id IN ("
-        " SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
-        " WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL AND w.org_id = ANY(%(orgs)s::uuid[]))))"
-        " AND NOT EXISTS (SELECT 1 FROM hub.credential c JOIN hub.org o ON o.private"
-        " AND o.id = CASE WHEN g.scope = 'org' THEN g.scope_id"
-        " ELSE (SELECT w2.org_id FROM hub.wg w2 WHERE w2.id = g.scope_id) END"
-        f" WHERE c.id = g.identity_id AND c.owner_kind = 'org'){only}"
-        " ORDER BY g.scope, g.scope_id",
+        f"SELECT g.scope, g.scope_id, g.identity_id, g.set_by, g.set_at{_DEFAULTS}{only} ORDER BY g.scope, g.scope_id",
         {"orgs": orgs, "user": user, "named": named},
     ).fetchall()
     return [_default_json(row) for row in defaults]
+
+
+def default_ids(connection: Connection, user: UUID, orgs: list[UUID]) -> dict[str, list[UUID]]:
+    """The records `defaults_for` names, per scope (`org`, `wg`), each once."""
+    found: dict[str, list[UUID]] = {ORG: [], "wg": []}
+    for scope, identity in connection.execute(
+        f"SELECT DISTINCT g.scope, g.identity_id{_DEFAULTS}", {"orgs": orgs, "user": user}
+    ):
+        found[scope].append(identity)
+    return found
 
 
 def enablement_for(

@@ -1,6 +1,7 @@
 """U-HUB-github (the paged list, 03-api.md section 4.8, contracts/changes/LISTS-ACCOUNT.md):
-`GET /v1/me/github-identities` with `owner`, `before` or `limit` answers one page of the same rows newest change first
-with their total, and the defaults and enablement of the page's identities alone."""
+`GET /v1/me/github-identities` with `owner`, `before` or `limit` answers one page of the same rows with their total: the
+primary record and the defaults first, each group newest change first. It names the defaults and enablement of the
+page's identities alone."""
 
 from __future__ import annotations
 
@@ -8,10 +9,13 @@ from typing import Any
 
 import pytest
 
+from agent_hub.events import paging
 from tests.platform.hub.github.support import NO_CONTRACT, Studio
 from tests.platform.hub.orgs.support import Actor
 
 PATH = "/v1/me/github-identities"
+UNRANKED = paging.encode_cursor(paging.EPOCH, "01930051-0000-7000-8000-000000000051")
+"""A cursor without the rank of its row, as the lists without one have."""
 
 
 def _get(actor: Actor, **params: str) -> dict[str, Any]:
@@ -56,14 +60,15 @@ def test_the_pages_read_on_and_name_the_total(studio: Studio) -> None:
         if page["next_before"] is None:
             break
         before = {"before": page["next_before"]}
-    assert read == whole["identities"]
+    first, then = {own[0], company[0]}, {company[1]}
+    assert read == sorted(whole["identities"], key=lambda item: (item["id"] not in first, item["id"] not in then))
 
 
 def test_an_owner_has_its_own_list(studio: Studio) -> None:
     own, company = _scene(studio)
     writer = studio.scene.writer
     mine = _get(writer, owner=writer.id, limit="2")
-    assert (_ids(mine), mine["total"], mine["defaults"], mine["enablement"]) == (own[:0:-1], 3, [], [])
+    assert (_ids(mine), mine["total"], mine["defaults"], mine["enablement"]) == ([own[0], own[2]], 3, [], [])
     whole = _get(writer)
     theirs = _get(writer, owner=studio.org)
     assert (sorted(_ids(theirs)), theirs["total"], theirs["next_before"]) == (sorted(company), 2, None)
@@ -81,7 +86,42 @@ def test_a_page_names_the_defaults_and_enablement_of_its_identities(studio: Stud
     assert page["enablement"] == [{"identity_id": shown, "wg_id": wg}]
 
 
-@pytest.mark.parametrize(("params", "pointer"), [({"limit": "0"}, "/limit"), ({"before": "x"}, "/before")])
+def test_a_short_list_shows_the_primary_record_and_the_defaults(studio: Studio) -> None:
+    """Each is older than ten others of its owner, so by its time alone it would stand behind the first ten."""
+    own, company = _scene(studio)
+    scene = studio.scene
+    for owner, kind in ((scene.writer.id, "user"), (studio.org, "org")):
+        for _ in range(11):
+            studio.raw_identity(owner, owner_kind=kind)
+    studio.execute(
+        "UPDATE hub.credential SET updated_at = updated_at - interval '1 day' WHERE id = ANY(%s::uuid[])",
+        [own[0], *company],
+    )
+    mine = _get(scene.writer, owner=scene.writer.id, limit="10")
+    assert (_ids(mine)[0], len(mine["identities"]), mine["total"]) == (own[0], 10, 14)
+    theirs = _get(scene.writer, owner=studio.org, limit="10")
+    # the organization's default before the workgroup's, both named in `defaults`
+    assert (_ids(theirs)[:2], len(theirs["identities"]), theirs["total"]) == (company, 10, 13)
+    assert [entry["identity_id"] for entry in theirs["defaults"]] == company
+    rest = _get(scene.writer, owner=studio.org, limit="10", before=theirs["next_before"])
+    assert (len(rest["identities"]), rest["defaults"], rest["next_before"]) == (3, [], None)
+    assert len({*_ids(theirs), *_ids(rest)}) == 13
+
+
+def test_a_page_goes_on_when_the_default_changed_meanwhile(studio: Studio) -> None:
+    """The cursor carries the place of the row the reader saw: no other record is left out."""
+    _own, company = _scene(studio)
+    admin = studio.scene.admin
+    page = _get(admin, owner=studio.org, limit="1")
+    assert _ids(page) == [company[0]]
+    put = admin.browser.put(f"/v1/github-defaults/org/{studio.org}", json={"identity_id": None})
+    assert put.status_code == 200, put.text
+    assert _ids(_get(admin, owner=studio.org, limit="1", before=page["next_before"])) == [company[1]]
+
+
+@pytest.mark.parametrize(
+    ("params", "pointer"), [({"limit": "0"}, "/limit"), ({"before": "x"}, "/before"), ({"before": UNRANKED}, "/before")]
+)
 def test_other_values_are_refused(studio: Studio, params: dict[str, str], pointer: str) -> None:
     response = studio.scene.writer.browser.get(PATH, params=params, extensions=NO_CONTRACT)
     assert (response.status_code, response.json()["error"]) == (400, "request_invalid")

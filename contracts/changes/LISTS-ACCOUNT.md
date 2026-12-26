@@ -22,6 +22,8 @@ A request without one of the new parameters gets exactly the answer of before, e
 - `GET /v1/me/agents`: `state=live` holds the active agents and the confirmed ones before their claim deadline, `state=ended` the revoked and the expired ones.
   `live_held` says whether any live agent of the caller held a copy of the caller's identity, because the question before all agents are disconnected needs it for agents outside the page.
 - `GET /v1/me/github-identities`: `owner` is the caller or an organization the caller is an active member of, else `404 not_found`.
+  A page has an order of its own: the caller's primary record and the defaults of the organizations first, then the defaults of the workgroups the caller reads, then the other records, each newest change first.
+  So a list of 10 always shows the primary record and the default of an organization, also when they are older than 10 others.
   `defaults` and `enablement` of a page name only its identities; `choices`, which grows with the workgroups and not with the page, is left out.
 - `GET /v1/me/push-subscriptions`: a user has at most 20 subscriptions, so the answer has no cursor.
   `own` is the row of the browser whose endpoint has the given SHA-256, also when it is not among the shown ones.
@@ -35,7 +37,7 @@ A request without one of the new parameters gets exactly the answer of before, e
 
 ## Compatibility
 - An older client works with a newer hub: it sends none of the parameters.
-- A hub without this change refuses the new parameters with `400 request_invalid`, so the hub part is deployed first.
+- The hub image contains the web client and both ship in one release: the web part merges after its hub part and needs no fallback.
 
 ## Fixtures
 - `me-agents-list.request`: `valid/page.json`, `valid/live.json`, `invalid/state-other.json`, `invalid/limit-over.json`.
