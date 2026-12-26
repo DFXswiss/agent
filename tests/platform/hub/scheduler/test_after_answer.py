@@ -834,7 +834,7 @@ def test_the_reads_of_the_owners_failed_tasks_take_the_partial_index(desk: Desk)
         # a retry reads only the tasks that raised, by their primary key (defect of Review 1 at 8c3b007)
         raised_plan = _generic_plan(connection, model_retry.RAISED_SQL, (([task], "uuid[]"), (owner, "uuid")))
         plans = [
-            _generic_plan(connection, model_retry.FAILED_SQL, ((owner, "uuid"), (6, "int"))),
+            _generic_plan(connection, model_retry.FAILED_SQL, ((owner, "uuid"), (model_retry.IN_REQUEST + 1, "int"))),
             _generic_plan(
                 connection, model_retry.DUE_SQL, ((owner, "uuid"), (owner, "uuid"), (owner, "uuid"), (21, "int"))
             ),

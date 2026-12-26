@@ -65,6 +65,7 @@
   "overview.result": "Ergebnis liegt vor",
   "overview.todo": "Kein Agent gestartet",
   "overview.paused": "Pausiert",
+  "overview.pull": "Pull Request offen",
   "filter.unknown-person": "Unbekannte Person",
   "filter.unknown-topic": "Unbekanntes Thema"
 }

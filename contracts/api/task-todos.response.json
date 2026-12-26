@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/task-todos.response.json",
   "title": "GET /v1/tasks/{task}/todos response",
-  "description": "A page of the task's to-dos by position (at most 50; pull-request-records.md, The Agent API), the cursor of the next page and the task's kept count of open to-dos.",
+  "description": "A page of the task's to-dos by position (at most limit, 50 without one; pull-request-records.md, The Agent API), the cursor of the next page, the task's kept count of open to-dos and the number of its to-dos over all pages.",
   "type": "object",
   "properties": {
     "todos": {
@@ -43,6 +43,10 @@
         ]
       },
       "maxProperties": 50
+    },
+    "total": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "The number of to-dos of the task over all pages - open, done and dropped -, the same on every page. Absent from a hub before #2825; the result of task.todo_list never carries it."
     }
   },
   "required": [
