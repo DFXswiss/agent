@@ -14,7 +14,9 @@
 // - the organization's own `cred` slots for an admin (`orgCredWraps`, ADR-1892): every epoch of its credential key the
 //   user opens, for the readers of the verified log (its admins, their agents and its assigned devices), so an admin
 //   added later reads the organization's subscriptions and its KAS login.
-// Nothing is sent when nothing is left; a run that started before a sign-out sends nothing.
+// Nothing is sent when nothing is left; a run that started before a sign-out sends nothing. Right before it sends, a run
+// checks that the identity and every verified log are still the ones it confirmed the wraps with; else it starts again
+// with a new offer, so nobody whose right ended meanwhile gets a key.
 import { fail } from '../crypto/errors';
 import type { Identity } from '../crypto/keys';
 import type { Secret } from '../crypto/secret';
@@ -28,10 +30,14 @@ import { isRecord } from '../registry';
 import { selfWrapperKey } from '../github/wrapper-keys';
 import { keyRing, verifiedPlatform } from '../org/batch';
 import { orgEntry } from '../store/slices/orgs';
+import type { StoreState } from '../store/store';
 import { current, type JobContext, type JobRegistration, type JobRun } from './index';
 
 /** The periodic trigger of catch-up wrapping and pending rotations (06-web.md section 11: every 10 minutes). */
 export const INTERVAL_MS = 600_000;
+
+/** How often a run confirms an offer when a verified log changes meanwhile; the change triggers another run as well. */
+const ATTEMPTS = 3;
 
 const isSlot = (value: unknown): value is { scope: string; scope_id: string; epoch: number; recipient_id: string } =>
   isRecord(value) &&
@@ -124,22 +130,38 @@ export async function orgCredWraps(
   return buildWraps(identity, slots, (_scope, _scopeId, epoch) => keys.get(epoch)!, [state]);
 }
 
-/** One run for `org`. */
+/** Whether what the wraps were confirmed with still holds: the identity and every verified log (orgs and platform). */
+function unchanged(before: StoreState, now: StoreState): boolean {
+  if (before.me.userId !== now.me.userId || before.me.identity !== now.me.identity) return false;
+  if (before.orgs.platform !== now.orgs.platform) return false;
+  return [...Object.keys(before.orgs.byId), ...Object.keys(now.orgs.byId)].every((org) => {
+    const [then, today] = [orgEntry(before.orgs, org), orgEntry(now.orgs, org)];
+    return then.log === today.log && then.blocked === today.blocked;
+  });
+}
+
+/** One run for `org`; a log that changes while the run reads keys starts it again, at most `ATTEMPTS` times. */
 export async function catchUp(context: JobContext, run: JobRun): Promise<number> {
   const { store } = context;
-  const { userId, identity } = store.getState().me;
-  const entry = orgEntry(store.getState().orgs, run.org);
-  if (userId === null || identity === null || entry.log === null) return 0;
-  const offered = await fetchMissing(context, run.org);
-  if (offered.length === 0) return 0;
-  const wraps = [
-    ...(await catchUpWraps(entry.log, userId, identity, offered, keyRing(store, run.org), verifiedPlatform(store))),
-    ...(await credWraps(context, userId, identity, offered)),
-    ...(await orgCredWraps(context, entry.log, userId, identity, offered)),
-  ];
-  if (wraps.length === 0 || !current(context, run)) return 0;
-  await context.client.request('POST', '/v1/wraps', { body: { wraps } });
-  return wraps.length;
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
+    const before = store.getState();
+    const { userId, identity } = before.me;
+    const { log, blocked } = orgEntry(before.orgs, run.org);
+    if (userId === null || identity === null || log === null || blocked !== null) return 0;
+    const offered = await fetchMissing(context, run.org);
+    if (offered.length === 0) return 0;
+    const wraps = [
+      ...(await catchUpWraps(log, userId, identity, offered, keyRing(store, run.org), verifiedPlatform(store))),
+      ...(await credWraps(context, userId, identity, offered)),
+      ...(await orgCredWraps(context, log, userId, identity, offered)),
+    ];
+    if (!current(context, run)) return 0;
+    if (!unchanged(before, store.getState())) continue;
+    if (wraps.length === 0) return 0;
+    await context.client.request('POST', '/v1/wraps', { body: { wraps } });
+    return wraps.length;
+  }
+  return 0;
 }
 
 export const job: JobRegistration = {

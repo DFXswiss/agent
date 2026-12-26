@@ -193,6 +193,48 @@ describe('catch-up job', () => {
     }
   });
 
+  it('confirms a new offer when a verified log changes while it reads the keys', async () => {
+    const { w, a } = await setup();
+    const role = async (name: 'bob' | 'cy', value: string) => {
+      await w.hub.foreign(a.ada!, { type: 'role', subject: a[name]!.id, role: value });
+      await w.sync();
+    };
+    await role('bob', 'admin');
+    const slot = { scope: 'cred', scope_id: w.org, epoch: 1, recipient: a.ada!.id };
+    const wrap = await wrapKey(b64uDecode(a.ada!.identity.public().kem), slot, Secret.of(new Uint8Array(32).fill(1)));
+    const sig = await signWrap(a.ada!.identity.sig.privateKey, slot, wrap);
+    const own = { scope: 'cred', scope_id: w.org, epoch: 1, recipient_id: a.ada!.id, wrap, sig, wrapped_by: a.ada!.id };
+    const offers = `GET /v1/orgs/${w.org}/catch-up`;
+    w.client.on(offers, () => ({
+      missing: [a.bob!, a.cy!].map(({ id }) => ({ scope: 'cred', scope_id: w.org, epoch: 1, recipient_id: id })),
+    }));
+    const during: (() => Promise<void>)[] = [];
+    w.client.on('GET /v1/wraps', async () => {
+      await during.shift()?.();
+      return { wraps: [own] };
+    });
+    const sent = () =>
+      w.client
+        .of('POST /v1/wraps')
+        .map((call) => (call.body as { wraps: { recipient_id: string }[] }).wraps.map((item) => item.recipient_id));
+    // the only recipient is no admin any more when the keys are there: nothing is sent
+    during.push(() => role('bob', 'member'));
+    expect(await catchUp(jobContext(w), run(w))).toBe(0);
+    expect([w.client.of(offers).length, sent()]).toEqual([2, []]);
+    // another one became an admin meanwhile: the second offer is confirmed with the new log
+    during.push(() => role('cy', 'admin'));
+    expect(await catchUp(jobContext(w), run(w))).toBe(1);
+    expect([w.client.of(offers).length, sent()]).toEqual([4, [[a.cy!.id]]]);
+    // a log that never rests ends the run without sending; its last change triggers the next one
+    during.push(...['admin', 'member', 'admin'].map((value) => () => role('bob', value)));
+    expect(await catchUp(jobContext(w), run(w))).toBe(0);
+    expect([w.client.of(offers).length, sent()]).toEqual([7, [[a.cy!.id]]]);
+    // an organization whose log is blocked is not asked at all
+    blockOrg(w.store, w.org, { code: 'log_fork', stored: null, served: null, lh: 1 });
+    expect(await catchUp(jobContext(w), run(w))).toBe(0);
+    expect(w.client.of(offers)).toHaveLength(7);
+  });
+
   it('has no CK to wrap without an own self-wrap or a readable answer', async () => {
     const { w, a } = await setup();
     const slot = { scope: 'cred', scope_id: a.ada!.id, epoch: 1, recipient: a.dev1!.id };
