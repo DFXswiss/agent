@@ -31,7 +31,7 @@ export const LIST_IDS = [
   // every core repository and the pull requests of one repository (ADR-1035 section 7, ADR-1137 section 7)
   'repos.all',
   'repos.pulls',
-  // the test runs, endpoints and ignored entries behind the figures of a GitHub owner's page, 100 a page from the hub
+  // the test runs, endpoints and ignored entries behind the figures of the page of a GitHub owner, 100 a page of the hub
   'github-owner.entries',
   // every repository of the open pull request overview of an organization (ADR-1516, at most 50; calm pages C4)
   'open-pulls.all',

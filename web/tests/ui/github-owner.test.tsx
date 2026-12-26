@@ -66,7 +66,9 @@ describe('the overview', () => {
       { entry: 'pulled', target: { kind: 'pull', repo: 'invented/one', number: 5 } },
       { entry: 'tasked', target: { kind: 'task', task_id: '0190f000-0000-7000-8000-000000000001' } },
       { entry: 'hidden', target: { kind: 'task', task_id: null } },
-    ].map((values) => entry({ state: 'ignored', ignored_until: '2027-01-10T00:00:00.000Z', result: 'fail', ...values }));
+    ].map((values) =>
+      entry({ state: 'ignored', ignored_until: '2027-01-10T00:00:00.000Z', result: 'fail', ...values }),
+    );
     const t = await world(
       page({
         ignored,
@@ -167,7 +169,11 @@ describe('the lists', () => {
     t.client.on(rows(t), (_body, target) =>
       target.includes('after=')
         ? entries({ total: 2, entries: [entry({ entry: 'second', state: 'due', reason: 'too_old' })] })
-        : entries({ total: 2, next: 100, entries: [entry({ entry: 'first', state: 'red', slow: true, invalid: true })] }),
+        : entries({
+            total: 2,
+            next: 100,
+            entries: [entry({ entry: 'first', state: 'red', slow: true, invalid: true })],
+          }),
     );
     mount(t, SCREEN, `${PATH}/tests?state=red&repo=one&org=${t.org}`);
     expect(await screen.findByTestId('github-owner.entries.total')).toHaveTextContent('2 entries on develop');
@@ -176,6 +182,22 @@ describe('the lists', () => {
     fireEvent.click(screen.getByRole('button', { name: /more/i }));
     await waitFor(() => expect(screen.getAllByTestId('github-owner.entry')).toHaveLength(2));
     expect(screen.getByTestId('github-owner.entry.reason')).toHaveTextContent('older than 72 hours');
+  });
+
+  it('reads no further page of rows a newer read is about to replace', async () => {
+    const t = await world();
+    t.client.on(rows(t), () => entries({ total: 2, next: 100, entries: [entry({ entry: 'old' })] }));
+    mount(t, SCREEN, `${PATH}/tests`);
+    expect(await screen.findByTestId('github-owner.entry')).toHaveTextContent('old');
+    let answer = (_page: Json): void => undefined;
+    const held = new Promise<Json>((resolve) => (answer = resolve));
+    t.client.on(rows(t), () => held);
+    act(() => t.store.update('repos', (state) => ({ ...state, changes: { ...state.changes, [t.org]: 1 } })));
+    await waitFor(() => expect(t.client.of(rows(t))).toHaveLength(2));
+    fireEvent.click(screen.getByRole('button', { name: /more/i }));
+    await act(async () => answer(entries({ total: 1, entries: [entry({ entry: 'new' })] })));
+    await waitFor(() => expect(screen.getByTestId('github-owner.entry')).toHaveTextContent('new'));
+    expect(t.client.of(rows(t)).filter((call) => call.target.includes('after='))).toHaveLength(0);
   });
 
   it('names the repositories whose list is absent or not up to date', async () => {
@@ -195,7 +217,11 @@ describe('the lists', () => {
     expect(screen.queryByTestId('github-owner.entries.total')).toBeNull();
     cleanup();
     t.client.on(rows(t), () =>
-      entries({ total: 0, entries: [], repos: [facts('bare', { state: 'none' }), facts('late', { state: 'waiting' })] }),
+      entries({
+        total: 0,
+        entries: [],
+        repos: [facts('bare', { state: 'none' }), facts('late', { state: 'waiting' })],
+      }),
     );
     mount(t, SCREEN, `${PATH}/endpoints`);
     expect(await screen.findByTestId('github-owner.entries.unread')).toHaveTextContent('Without data: bare');

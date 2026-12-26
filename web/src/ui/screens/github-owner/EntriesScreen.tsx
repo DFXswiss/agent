@@ -102,6 +102,9 @@ function useEntries(owner: string, orgs: string | null, query: EntryQuery) {
   const changes = useAnyChange(orgs);
   const [status, setStatus] = useState<Status>({ kind: 'loading' });
   const generation = useRef(0);
+  // the read whose first page the rows shown come from: while a newer one is on its way, the rows and their cursor are
+  // of the old filter or an older frame, and no further page is read for them
+  const listed = useRef(0);
   const { list, repo, branch, state } = query;
   useEffect(() => {
     if (orgs === null) return;
@@ -109,6 +112,7 @@ function useEntries(owner: string, orgs: string | null, query: EntryQuery) {
     first(app.tasks, orgs === '' ? [] : orgs.split(' '), owner, { list, repo, branch, state }).then(
       (found) => {
         if (generation.current !== mine) return;
+        listed.current = mine;
         setStatus(
           found === null
             ? { kind: 'none' }
@@ -122,6 +126,7 @@ function useEntries(owner: string, orgs: string | null, query: EntryQuery) {
   }, [app, owner, orgs, list, repo, branch, state, changes]);
   const loadMore = useCallback(() => {
     if (status.kind !== 'ready' || status.more || status.page.next === null) return;
+    if (listed.current !== generation.current) return;
     const mine = generation.current;
     const { org, page, entries } = status;
     setStatus({ ...status, more: true });
@@ -148,7 +153,9 @@ function Intro({ page }: { readonly page: EntryPage }) {
       .map((repo) => bareName(repo.repo))
       .join(', ');
   const unread = names((state) => state === 'none' || state === 'unread');
-  const stale = names((state, old) => ['failed', 'waiting', 'refused', 'gone'].includes(state) || (state === 'current' && old));
+  const stale = names(
+    (state, old) => ['failed', 'waiting', 'refused', 'gone'].includes(state) || (state === 'current' && old),
+  );
   return (
     <div className="flex min-w-0 flex-col gap-1 text-sm text-gray-700">
       {page.total !== null && (
@@ -156,8 +163,12 @@ function Intro({ page }: { readonly page: EntryPage }) {
           {count('github-owner.entries.total', page.total, true).replace('{branch}', page.branch)}
         </p>
       )}
-      {unread !== '' && <p data-testid="github-owner.entries.unread">{t('github-owner.entries.unread', { repos: unread })}</p>}
-      {stale !== '' && <p data-testid="github-owner.entries.stale">{t('github-owner.entries.stale', { repos: stale })}</p>}
+      {unread !== '' && (
+        <p data-testid="github-owner.entries.unread">{t('github-owner.entries.unread', { repos: unread })}</p>
+      )}
+      {stale !== '' && (
+        <p data-testid="github-owner.entries.stale">{t('github-owner.entries.stale', { repos: stale })}</p>
+      )}
     </div>
   );
 }
@@ -236,7 +247,12 @@ function Entries({ page }: { readonly page: ListName | 'ignored' }) {
       intro={ready !== null && <Intro page={ready.page} />}
       empty={
         status.kind === 'error' ? (
-          <p role="alert" className="text-sm text-red-800" data-testid="github-owner.entries.failed" data-code={status.code}>
+          <p
+            role="alert"
+            className="text-sm text-red-800"
+            data-testid="github-owner.entries.failed"
+            data-code={status.code}
+          >
             {t('github-owner.entries.failed', { error: error(status.code).title })}
           </p>
         ) : (

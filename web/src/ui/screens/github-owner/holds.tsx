@@ -35,7 +35,10 @@ function useLines(): (owner: string, org: string, repo: string, base: string, ho
       case 'checks':
         return (['red', 'running'] as const)
           .filter((name) => hold[name] > 0)
-          .map((name) => ({ key: `checks.${name}`, text: count(`github-owner.hold.checks.${name}`, hold[name], true) }));
+          .map((name) => ({
+            key: `checks.${name}`,
+            text: count(`github-owner.hold.checks.${name}`, hold[name], true),
+          }));
       case 'entries': {
         const key = listKey(hold.list);
         return (['red', 'due', 'never', 'invalid'] as const)

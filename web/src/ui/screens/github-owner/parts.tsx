@@ -63,7 +63,10 @@ export function ReadAt({ facts, now }: { readonly facts: ReadFacts; readonly now
   const { t } = useI18n();
   const { problem, readAt } = facts;
   return (
-    <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-gray-600" data-testid="github-owner.read-at">
+    <span
+      className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-gray-600"
+      data-testid="github-owner.read-at"
+    >
       {problem !== null && (
         <StateLabel
           label={t(`github-owner.problem.${PROBLEMS.has(problem) ? problem : 'other'}`)}

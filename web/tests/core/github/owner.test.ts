@@ -34,7 +34,10 @@ describe('the page', () => {
     const found = await loadOwner(t.context, t.org, 'Invented');
     expect(found.org).toBe(t.org);
     expect(found.totals).toMatchObject({ pulls: null, ignored: 2, times_slow: null });
-    expect(found.ignored[0]).toMatchObject({ target: { kind: 'pull', repo: 'invented/one', number: 5 }, duration: 12.5 });
+    expect(found.ignored[0]).toMatchObject({
+      target: { kind: 'pull', repo: 'invented/one', number: 5 },
+      duration: 12.5,
+    });
     expect(found.ignored[1]).toMatchObject({
       target: { kind: 'task', taskId: null },
       duration: null,
@@ -42,7 +45,11 @@ describe('the page', () => {
       slow: true,
       invalid: true,
     });
-    expect(found.repos[0]).toMatchObject({ private: null, pulls: null, branches: [{ name: 'develop', ci: 'success' }] });
+    expect(found.repos[0]).toMatchObject({
+      private: null,
+      pulls: null,
+      branches: [{ name: 'develop', ci: 'success' }],
+    });
     expect(found.repos[0]!.releases[0]!.holds).toEqual(holds);
     expect(found.repos[0]!.lists.staging['response-times']).toMatchObject({ state: 'current', counts: counts() });
   });
@@ -68,7 +75,10 @@ describe('the page', () => {
     ['a figure that is no number', { totals: { repos: '1' } }],
     ['no list of repositories', { repos: {} }],
     ['an unknown CI state', { repos: [repo({ branches: [{ name: 'develop', ci: 'maybe' }] })] }],
-    ['an unknown reason', { repos: [repo({ releases: [{ number: 1, title: '', head: '', base: '', holds: [{ kind: 'x' }] }] })] }],
+    [
+      'an unknown reason',
+      { repos: [repo({ releases: [{ number: 1, title: '', head: '', base: '', holds: [{ kind: 'x' }] }] })] },
+    ],
     ['an unknown target', { ignored: [entry({ target: { kind: 'person' } })] }],
     ['an unknown list state', { repos: [repo({ lists: { develop: { 'test-results': file({ state: 'x' }) } } })] }],
     ['a name that is no text', { owner: 1 }],

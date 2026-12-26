@@ -314,8 +314,8 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # requests waiting for the reader (ADR-849 section 7); and the full to-do list of a task and the full list of the
     # organizations' KAS logins (ADR-418): a direct load of either was answered 404; and the backlog of a topic, a view
     # of the topic shell, with the full lists of one sprint and of the backlog proper (WM-21), routes of work management
-    # too
-    assert len(SPA_ROUTES) == 136
+    # too; and the overview page of a GitHub owner with the three lists behind its figures (ADR-2895)
+    assert len(SPA_ROUTES) == 140
     assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
     assert {
         "/o/{org}/topics/{topic}/board",
@@ -540,8 +540,9 @@ DEEP_LINK_PATHS = (
     "/GitHub/DFXswiss/agent/PULL/1526/",
     "/github/DFXswiss/agent/issues/1526",
 )
-"""The pages of a GitHub owner, and those of the deep link of a pull request (PR-DEEP-LINK): its route and its sub-page in `SPA_ROUTES`, a spelling
-the catch-all answers with 200 (`DEEP_LINK`) and another path below `/github/` the catch-all answers with 404."""
+"""The pages of a GitHub owner, and those of the deep link of a pull request (PR-DEEP-LINK): its route and its sub-page
+in `SPA_ROUTES`, a spelling the catch-all answers with 200 (`DEEP_LINK`) and another path below `/github/` the catch-all
+answers with 404."""
 
 
 @pytest.mark.timing

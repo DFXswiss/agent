@@ -39,12 +39,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/github-owner/OwnerScreen.tsx': {
     count: 8,
     reason:
-      'the maintained repositories of one GitHub owner (at most 50, the bound of the hub) and in each card its pull ' +
-      'request states, branches, release pull requests and two lists (closed lists), and the organisations of the user',
+      'the maintained repositories of one GitHub owner (those of the closed list src/agent_hub/pulls/core_repos.json, a ' +
+      'handful) and in each card its pull request states and two lists (closed lists), its branches (at most three in ' +
+      'that file) and the release pull requests between them, and the organisations of the user (a handful)',
   },
   'src/ui/screens/github-owner/holds.tsx': {
     count: 1,
-    reason: 'what holds one release pull request (the closed list of the hub)',
+    reason: 'what holds one release pull request: the kinds of the hub (closed) and items of its gate (a handful)',
   },
   'src/ui/subscriptions/AddOrgSubscription.tsx': { count: 1, reason: 'the two agent programs (closed list)' },
   'src/ui/subscriptions/AddSeveral.tsx': {

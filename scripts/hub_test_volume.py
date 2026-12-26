@@ -199,8 +199,8 @@ sessions of the volume org in every five-minute slot of the last `value_usage_da
 sessions of another organization; the shared subscriptions get none, so "Who used how much" keeps its data.
 `core_pulls`: the core pull requests of the big task (TASK-GLANCE), more than the hub's cap of 100 of the task at a
 glance, so its head shows ten and its full list `/o/:org/t/:task/pulls` a hundred.
-`core_list_rows`: the rows of each of the two lists (ADR-2784) of the core repository of `core_pulls`, about those of its
-test runs on `develop`, so every list behind the page `/github/DFXswiss` has more than one page of 100.
+`core_list_rows`: the rows of each of the two lists (ADR-2784) of the core repository of `core_pulls`, about those of
+its test runs on `develop`, so every list behind the page `/github/DFXswiss` has more than one page of 100.
 `pull_overview`: the repositories of the org's setting of the open pull request overview (ADR-1516), the most it may
 hold (`agent_hub.pulls.overview.MAX_REPOS`), so its landing page shows ten rows with "Show all" and its sub-page
 `/o/:org/pulls/repos` all of them; the first is the core repository of `core_pulls`, read and kept current
@@ -643,8 +643,13 @@ class Seeder:
         lap("ai value")
         self.value_usage(org, [member.id for member in members], counts)
         lap("ai value usage")
-        self.core_pulls(org, tasks[0], counts["core_pulls"], starts=(founder, counts["ci_starts"]))
-        self.core_lists(org, counts["core_list_rows"])
+        self.core_pulls(
+            org,
+            tasks[0],
+            counts["core_pulls"],
+            starts=(founder, counts["ci_starts"]),
+            list_rows=counts["core_list_rows"],
+        )
         lap("core pulls")
         self.pull_overview(org, founder, counts["pull_overview"])
         lap("pull overview")
@@ -1881,13 +1886,15 @@ class Seeder:
                 rows,
             )
 
-    def core_pulls(self, org: Org, task: str, count: int, *, starts: tuple[Actor, int] | None = None) -> None:
+    def core_pulls(
+        self, org: Org, task: str, count: int, *, starts: tuple[Actor, int] | None = None, list_rows: int = 0
+    ) -> None:
         """`count` pull requests of a core repository linked to the big task (TASK-GLANCE; the glance lists at most
         100): every third one merged with its stages on `staging` (reached) and `main` (outstanding), the others open,
         and after them the open release pull requests of the repository's flow, linked to no task, as the pull reader of
         ADR-1137 and the job `glance.stages` write them - rows without content, inserted directly like the tasks
         themselves. `starts` (the actor and the number) adds the starts of checks of its first pull request
-        (`ci_starts`)."""
+        (`ci_starts`), `list_rows` the branches and the two lists of the repository (`core_lists`)."""
         start = now() - timedelta(days=1)
         repo = str(uuid7())
         sha = "a" * 40
@@ -1952,6 +1959,7 @@ class Seeder:
             )
         if starts is not None:
             self.ci_starts(org, *starts)
+        self.core_lists(org, list_rows)
 
     def core_lists(self, org: Org, count: int) -> None:
         """The branches of the core repository of `core_pulls` and on `develop` its two lists with `count` rows each, as
@@ -1960,6 +1968,15 @@ class Seeder:
         if count <= 0:
             return
         at = now()
+
+        def entry(index: int) -> lists.Row:
+            name = f"volume entry {index}"
+            if index % 9 == 8:
+                return lists.Row(name, lists.NEVER)
+            result = "fail" if index % 10 == 9 else "pass"
+            until = at + timedelta(days=1 + index % 20) if index % 8 == 7 else None
+            return lists.Row(name, lists.RUN, at - timedelta(hours=index % 90), float(index % 200), 1, result, until)
+
         with self.pool.connection() as connection, connection.transaction():
             row = connection.execute(
                 "SELECT id, org_id FROM hub.core_repo WHERE org_id = %s AND full_name = 'dfxswiss/agent'", (org.id,)
@@ -1974,16 +1991,7 @@ class Seeder:
                 )
             found = {spec: sha * 40 for spec, sha in zip(lists.specs("dfxswiss/agent", ["develop"]), "bc", strict=True)}
             for wanted in lists.see(connection, repo, tuple(found), found, at)[1]:
-                rows = [
-                    lists.Row(f"volume entry {index}", lists.NEVER)
-                    if index % 9 == 8
-                    else lists.Row(
-                        f"volume entry {index}", lists.RUN, at - timedelta(hours=index % 90), float(index % 200), 1,
-                        "fail" if index % 10 == 9 else "pass", at + timedelta(days=1 + index % 20) if index % 8 == 7 else None,
-                    )
-                    for index in range(count)
-                ]  # fmt: skip
-                lists.write(connection, repo, wanted, rows, at)
+                lists.write(connection, repo, wanted, [entry(index) for index in range(count)], at)
 
     def ci_starts(self, org: Org, founder: Actor, count: int) -> None:
         """`count` starts of checks of the first pull request of `core_pulls` in the volume workgroup

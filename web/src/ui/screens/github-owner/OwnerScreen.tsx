@@ -92,13 +92,14 @@ export function useAnyChange(orgs: string | null): number {
 
 /** What the figures of the head count, as the address of the rows behind each (the repositories and the pull requests
  *  are the cards of the page itself). */
-const BEHIND: Readonly<Partial<Record<Total, { readonly page: ListName | 'ignored'; readonly state?: EntryFilter }>>> = {
-  ignored: { page: 'ignored' },
-  tests_red: { page: TESTS, state: 'red' },
-  tests_due: { page: TESTS, state: 'due' },
-  times_due: { page: TIMES, state: 'due' },
-  times_slow: { page: TIMES, state: 'slow' },
-};
+const BEHIND: Readonly<Partial<Record<Total, { readonly page: ListName | 'ignored'; readonly state?: EntryFilter }>>> =
+  {
+    ignored: { page: 'ignored' },
+    tests_red: { page: TESTS, state: 'red' },
+    tests_due: { page: TESTS, state: 'due' },
+    times_due: { page: TIMES, state: 'due' },
+    times_slow: { page: TIMES, state: 'slow' },
+  };
 const TONES: Readonly<Partial<Record<Total, Tone>>> = {
   tests_red: 'bad',
   tests_due: 'warn',
@@ -160,7 +161,10 @@ function Summary({ page }: { readonly page: OwnerPage }) {
     <Card title={t('github-owner.summary')} testId="github-owner.summary">
       <div className="flex min-w-0 flex-col gap-4 px-4 pb-4">
         <Overview figures={figures(['repos', 'pulls', 'ignored'])} testId="github-owner.overview" />
-        <Overview figures={figures(['tests_red', 'tests_due', 'times_due', 'times_slow'])} testId="github-owner.lists" />
+        <Overview
+          figures={figures(['tests_red', 'tests_due', 'times_due', 'times_slow'])}
+          testId="github-owner.lists"
+        />
       </div>
     </Card>
   );
@@ -301,7 +305,11 @@ function ListFacts(props: { page: OwnerPage; repo: OwnerRepo; list: ListName; fi
             data-testid="github-owner.count"
             data-state={name}
           >
-            <StateLabel label={count(`github-owner.count.${name}`, counts[name], name === 'expiring')} tone={tone} wrap />
+            <StateLabel
+              label={count(`github-owner.count.${name}`, counts[name], name === 'expiring')}
+              tone={tone}
+              wrap
+            />
           </Link>
         ))}
       <FileNote file={file} now={now} />
@@ -366,7 +374,11 @@ function Owner({ page }: { readonly page: OwnerPage }) {
     <>
       <Summary page={page} />
       <Ignored page={page} now={now} />
-      <section id={REPOS_ID} className="flex min-w-0 scroll-mt-4 flex-col gap-4" aria-label={t('github-owner.repos.title')}>
+      <section
+        id={REPOS_ID}
+        className="flex min-w-0 scroll-mt-4 flex-col gap-4"
+        aria-label={t('github-owner.repos.title')}
+      >
         <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2">
           {page.repos.map((repo) => (
             <RepoCard key={repo.repo} page={page} repo={repo} now={now} />
@@ -378,7 +390,10 @@ function Owner({ page }: { readonly page: OwnerPage }) {
 }
 
 /** The answer of the read asked last (`request`); the former one stays on the page while a live frame reads again. */
-function useOwner(owner: string, orgs: string | null): { readonly found: OwnerFound | null; readonly retry: () => void } {
+function useOwner(
+  owner: string,
+  orgs: string | null,
+): { readonly found: OwnerFound | null; readonly retry: () => void } {
   const { app } = useAppEnv();
   const changes = useAnyChange(orgs);
   const [attempt, setAttempt] = useState(0);
@@ -454,7 +469,11 @@ export function OwnerScreen() {
         </p>
       )}
       {found !== null && found.failed.length > 0 && (
-        <div role="alert" className="flex flex-col items-start gap-2 text-sm text-red-800" data-testid="github-owner.failed">
+        <div
+          role="alert"
+          className="flex flex-col items-start gap-2 text-sm text-red-800"
+          data-testid="github-owner.failed"
+        >
           {found.failed.map((item) => (
             <p key={item.org} data-code={item.code}>
               {t('github-owner.failed', { error: error(item.code).title })}
@@ -465,7 +484,9 @@ export function OwnerScreen() {
           </button>
         </div>
       )}
-      {found?.pages.map((page) => <Owner key={page.org} page={page} />)}
+      {found?.pages.map((page) => (
+        <Owner key={page.org} page={page} />
+      ))}
     </Page>
   );
 }
