@@ -52,6 +52,7 @@ BASES = [
     ("models", models_handlers.HANDLERS),
     ("agents", agents_handlers.HANDLERS),
 ]
+USAGE_KINDS = {"usage": "usage", "run_usage": "usage", "quota": "usage"}
 MODEL_KINDS = {**dict.fromkeys(models_handlers.BASE_KINDS, "models"), "orchestrator_claim": "agents"}
 
 
@@ -60,7 +61,7 @@ def test_the_outbox_area_registers_a_base_handler_for_every_kind_but_the_delegat
     assert found["outbox"] is base_handlers.HANDLERS
     assert found["usage"] is usage_handlers.HANDLERS
     claimed = chains.claimed_bases(discover(chains.BASE_KINDS))
-    assert claimed == {"usage": "usage", "quota": "usage", "runtime": "billing", **MODEL_KINDS}
+    assert claimed == {**USAGE_KINDS, "runtime": "billing", **MODEL_KINDS}
     assert set(base_handlers.HANDLERS) == set(bodies.ITEM_KINDS) - set(claimed)
     bases = {
         **base_handlers.HANDLERS,
@@ -119,7 +120,7 @@ def test_broken_base_claims_stop_the_discovery(found: list[tuple[str, object]]) 
 def test_a_claim_makes_the_area_the_base_of_the_kind() -> None:
     found = [("outbox", {k: h for k, h in base_handlers.HANDLERS.items() if k != "wrap"}), ("alpha", {"wrap": _noop})]
     found.extend(BASES[1:])
-    claimed = {"wrap": "alpha", "usage": "usage", "quota": "usage", "runtime": "billing", **MODEL_KINDS}
+    claimed = {"wrap": "alpha", **USAGE_KINDS, "runtime": "billing", **MODEL_KINDS}
     assert chains.collect(found, claimed)["wrap"] == (_noop,)
 
 

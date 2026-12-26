@@ -43,7 +43,7 @@ hub/automerge: decisions of the hub,2026-12-26T18:41:40Z,291.093,2,pass,
 
 hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
-hub/backup,2026-12-26T18:02:16Z,54.199,4,pass,
+hub/backup,2026-12-26T20:10:33Z,51.034,2,pass,
 
 hub/backup: restore,2026-12-26T14:45:19Z,782.718,2,pass,
 
@@ -61,11 +61,11 @@ hub/calls,2026-12-25T09:15:04Z,58.436,2,pass,
 
 hub/capacity,2026-12-26T14:47:49Z,314.660,4,pass,2026-12-28T00:00:00Z
 
-hub/capacity: rebalance and run placement,2026-12-26T16:54:22Z,257.827,4,pass,
+hub/capacity: rebalance and run placement,2026-12-26T20:12:39Z,262.678,2,pass,
 
 hub/capacity: work start,2026-12-26T15:16:29Z,650.828,2,fail,2027-01-24T00:00:00Z
 
-hub/central,2026-12-25T08:38:17Z,230.657,2,pass,
+hub/central,2026-12-26T20:05:45Z,186.271,2,pass,
 
 hub/ci start,2026-12-26T18:39:00Z,284.644,4,pass,
 
@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-26T18:21:24Z,114.329,4,pass,
+hub/crypto and db,2026-12-26T20:11:14Z,119.058,2,pass,
 
 hub/dates and events,2026-12-26T17:32:48Z,464.046,4,pass,
 
@@ -319,7 +319,7 @@ runner/github: quota and budgets,2026-12-26T15:57:59Z,198.380,2,pass,
 
 runner/github: watch,2026-12-25T04:32:20Z,69.892,4,pass,
 
-runner/guest link and inbox,2026-12-26T19:09:37Z,231.931,2,pass,
+runner/guest link and inbox,2026-12-26T19:59:19Z,112.720,2,pass,
 
 runner/install and metrics,2026-12-26T17:35:14Z,67.915,2,pass,
 
@@ -333,7 +333,7 @@ runner/model,2026-12-24T21:11:46Z,191.826,1,pass,
 
 runner/modes and profiles,2026-12-25T14:43:41Z,39.905,2,pass,
 
-runner/operations,2026-12-26T18:37:58Z,272.217,2,pass,
+runner/operations,2026-12-26T19:54:43Z,94.439,2,pass,
 
 runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass,
 
@@ -343,7 +343,7 @@ runner/queries,2026-12-26T17:12:31Z,133.410,2,pass,
 
 runner/quota,2026-12-25T11:40:34Z,62.584,2,pass,
 
-runner/requests and reviews,2026-12-26T17:13:54Z,83.270,2,pass,
+runner/requests and reviews,2026-12-26T19:57:19Z,27.728,2,pass,
 
 runner/sessions,2026-12-24T13:34:30Z,163.356,4,pass,
 
@@ -351,9 +351,9 @@ runner/store pool,2026-12-25T20:33:09Z,80.890,2,pass,
 
 runner/subagents,2026-12-26T18:35:06Z,299.625,2,pass,
 
-runner/sync,2026-12-26T13:50:32Z,149.820,2,pass,
+runner/sync,2026-12-26T19:58:21Z,84.807,2,pass,
 
-runner/task wipe and vault,2026-12-26T12:29:04Z,127.253,4,pass,
+runner/task wipe and vault,2026-12-26T20:00:30Z,74.574,2,pass,
 
 runner/telegram,2026-12-26T12:30:36Z,331.078,4,pass,
 
@@ -369,11 +369,11 @@ runner/workvm,2026-12-26T18:52:26Z,336.598,4,pass,
 
 runner/workvm: browser,2026-12-26T18:50:49Z,56.358,4,pass,
 
-runner/workvm: manager and remote shell,2026-12-26T18:36:31Z,148.297,4,pass,
+runner/workvm: manager and remote shell,2026-12-26T20:01:31Z,92.689,2,pass,
 
 "runner/workvm: slots, sizing and start",2026-12-26T13:38:19Z,129.839,4,pass,
 
-runner/workvm: test runs and results,2026-12-26T18:38:11Z,111.129,4,pass,
+runner/workvm: test runs and results,2026-12-26T19:57:46Z,45.777,2,pass,
 
 tool/agents and models,2026-12-24T13:38:41Z,344.025,4,pass,
 
