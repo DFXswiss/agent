@@ -25,6 +25,10 @@
   The same answer holds the two figures of the page's summary (calm page C14, owner decision of 2026-12-18 on release
   #1560): `total`, the sum of the counts that are not null (null while no repository has one, never a false zero), and
   `uncounted`, the number of repositories whose count is null. The page computes neither (E-58).
+  With `limit` (1 to `MAX_REPOS`, contracts/changes/LISTS-OPEN-PULLS.md) the answer holds only the first repositories of
+  the setting, for the preview of a page, and adds `repos_total`, the number of repositories of the setting; `total`
+  and `uncounted` stay the figures of the whole setting. The statement is the same: it counts every repository for the
+  sum either way, at most `MAX_REPOS`.
 
 - `open_list(connection, org, user, name, after, now)`: `GET /v1/orgs/{org}/pulls/open-list` (a member of the
   organization, owner decision of 2026-12-19 on the one entry "Pull Requests"), one statement: the open pull requests
@@ -374,10 +378,17 @@ def _prepare(filtered: bool) -> bool | None:
 
 
 def counts(
-    connection: Connection, org_id: UUID, now: datetime, person: Person | None = None, older: str | None = None
+    connection: Connection,
+    org_id: UUID,
+    now: datetime,
+    person: Person | None = None,
+    older: str | None = None,
+    *,
+    limit: int | None = None,
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/pulls/open-counts` (module docstring) at the hub's time `now`, with `person`
-    only the person's open pull requests, with `older` (one of `age.AGES`) only those older than it."""
+    only the person's open pull requests, with `older` (one of `age.AGES`) only those older than it; with `limit` only
+    the first repositories of the setting beside `repos_total`, the figures still over all of them."""
     filtered = _filtered(person, older)
     _no_jit(connection, filtered)
     rows = connection.execute(
@@ -387,7 +398,10 @@ def counts(
     ).fetchall()
     repos = [{"repo": name, "open": None if count is None else int(count)} for name, count in rows]
     counted = [repo["open"] for repo in repos if repo["open"] is not None]
-    return {"repos": repos, "total": sum(counted) if counted else None, "uncounted": len(repos) - len(counted)}
+    figures = {"total": sum(counted) if counted else None, "uncounted": len(repos) - len(counted)}
+    if limit is None:
+        return {"repos": repos, **figures}
+    return {"repos": repos[:limit], "repos_total": len(repos), **figures}
 
 
 def _json_time(value: str | None) -> str | None:

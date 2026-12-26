@@ -561,6 +561,46 @@ def test_another_organizations_setting_lists_nothing_for_the_reader(desk: Desk, 
     assert (answer["total"], answer["uncounted"]) == (None, 2)
 
 
+def test_a_short_answer_names_the_first_repositories_and_the_figures_of_the_whole_setting(
+    desk: Desk, seed: Seed
+) -> None:
+    """The preview of the page (contracts/changes/LISTS-OPEN-PULLS.md): `limit` repositories in the setting's order and
+    `repos_total` beside the sum and the uncounted ones of every repository; without `limit` the answer of before."""
+
+    def short(status: int = 200, **params: str) -> Json:
+        extensions = NOT_CONTRACT if status != 200 else {}
+        response = desk.scene.reader.browser.get(counts_path(desk), params=params, extensions=extensions)
+        assert response.status_code == status, response.text
+        return dict(response.json())
+
+    assert short(limit="10") == {"repos": [], "repos_total": 0, "total": None, "uncounted": 0}
+    for index, name in enumerate(("app", "docs", "lib"), start=1):
+        repo = seed.repo(f"example-org/{name}", read_at=seed.now, reconciled_at=seed.now)
+        for number in range(1, index + 1):
+            seed.pull(repo, number)
+    put(desk, ["example-org/lib", "example-org/never", "example-org/app", "example-org/docs"])
+    assert short(limit="2") == {
+        "repos": [{"repo": "example-org/lib", "open": 3}, {"repo": "example-org/never", "open": None}],
+        "repos_total": 4,
+        "total": 6,
+        "uncounted": 1,
+    }
+    whole = short()
+    assert "repos_total" not in whole
+    assert short(limit="50") == {**whole, "repos_total": 4}
+    # with a person every count, also the sum over the repositories the answer leaves out, is that person's
+    person = short(limit="1", person=str(desk.scene.writer.id))
+    assert person == {
+        "repos": [{"repo": "example-org/lib", "open": 0}],
+        "repos_total": 4,
+        "total": 0,
+        "uncounted": 1,
+    }
+    refused = {"error": "request_invalid", "detail": {"pointers": ["/limit"]}}
+    for value in ("", "0", "51", "-1", "01", "x", "1" * 4301):
+        assert short(status=400, limit=value) == refused, value[:60]
+
+
 def people_world(desk: Desk, seed: Seed) -> dict[str, str]:
     """Two people's pull requests in two repositories of the setting (`test_..._responsible_person_...`): links, a
     title, a task's person, a closed creating task beside an open working one and a workgroup the reader cannot read."""

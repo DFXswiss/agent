@@ -26,7 +26,7 @@ No field of an existing answer changes.
 - The filter by person takes the person's tasks of `overview.candidates` and the grouped rule of `overview.mine_sql`, as `open-counts` does; `none` takes `tasks.none_where`.
 - No new index and no migration; no protected path of auto-merge is changed.
 - `tests/platform/hub/pulls/routes/test_pulls_open_all.py` checks every state, blocker and next actor, the totals, each filter and order with its pages, the person of a readable workgroup, a hidden task, the refusals and the switch off.
-- `tests/platform/hub/pulls/routes/test_pulls_open_all_timing.py` (marked `timing`) holds every request and every statement to 100 ms at 350 open and 14,000 ended pull requests over 7 repositories; its figures are in `docs/platform/hub-call-inventory.md` at M68.
+- `tests/platform/hub/pulls/routes/test_pulls_open_all_timing.py` (marked `timing`) holds every request and every statement to 100 ms at 350 open and 14,000 ended pull requests over 7 repositories; its figures are in `docs/platform/hub-call-inventory/V-PR2829.md` (until #2829 entry M68).
 
 ## Clients
 
