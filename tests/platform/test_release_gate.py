@@ -1,8 +1,8 @@
 """Stage 3 (docs/a38.md "Test and review protocol", ADR-1065, ADR-2559): the release gate `platform-release-gate.yml`.
 
-The gate's script runs as GitHub runs it (`python3 -I <file>`) with a fake `gh` that serves the open release pull
-requests, the workflow runs of a head, their jobs, the runs of the gate itself, the statuses of a head, the comments
-and the collaborator permissions, logs every call, records every commit status and every dispatch request the script
+The gate's script runs as GitHub runs it (`python3 -I <file>`) with a fake `gh` that serves the pull
+requests by number, the workflow runs of a head, their jobs, the runs of the gate itself, the statuses of a head, the
+comments and the collaborator permissions, logs every call, records every commit status and every dispatch request the script
 would post (none: the gate starts no suite). A double of the heavy results check answers for the item `heavy results`;
 one test runs the committed check on a real commit. Every run ends green unless it breaks (owner's choice "c" of
 2026-12-16): a superseded run stops green, the required run is never cancelled and never red on a pending or failed
@@ -137,17 +137,8 @@ fail(path)
 items = []
 def emit(entry):
     items.append(entry)
-if path == "repos/DFXswiss/agent/pulls?state=open&base=main&head=DFXswiss:staging&per_page=100":
-    assert paginate
-    for pull in state["pulls"]:
-        head = pull.get("head") or {}
-        release = (
-            pull.get("state") == "open" and (pull.get("base") or {}).get("ref") == "main"
-            and head.get("ref") == "staging" and (head.get("repo") or {}).get("full_name") == "DFXswiss/agent"
-        )
-        if release or state.get("unfiltered_pulls"):
-            emit(pull)
-elif path.startswith("repos/DFXswiss/agent/pulls/") and path.rsplit("/", 1)[1].isdigit():
+# no listing of the pull requests is served: the gate reads its own one by its number
+if path.startswith("repos/DFXswiss/agent/pulls/") and path.rsplit("/", 1)[1].isdigit():
     found = [pull for pull in state["pulls"] if str(pull.get("number")) == path.rsplit("/", 1)[1]]
     if not found:
         sys.stderr.write("gh: Not Found (HTTP 404)\n")
@@ -487,7 +478,8 @@ def run_release_gate(
     flaky: list[tuple[str, int, str]] | None = None,
     hang: list[tuple[str, int, float]] | None = None,
     unfiltered: bool = False,
-    unfiltered_pulls: bool = False,
+    number: str | None = None,
+    head: str | None = None,
     run_id: str = "4242",
     run_url: str = RUN_URL,
     gate_runs: list[dict[str, Any]] | None = None,
@@ -503,7 +495,8 @@ def run_release_gate(
     what the double of the heavy results check answers (default: passed) and `response` that of the response-time check,
     `scripts` runs the real ones of that directory on `server`. `hang` lets the first calls of a path wait so many
     seconds before they answer (path, calls, seconds). `summary_path` is the job summary file (empty: one in
-    `tmp_path`; None: no `GITHUB_STEP_SUMMARY`, as outside GitHub)."""
+    `tmp_path`; None: no `GITHUB_STEP_SUMMARY`, as outside GitHub). `number` and `head` are the pull request and the
+    commit of the run's event (default: those of the first of `pulls`)."""
     default_runs, default_jobs = green_runs()
     tmp_path.mkdir(parents=True, exist_ok=True)  # a second run of one test gets a directory below its `tmp_path`
     (tmp_path / "gate.py").write_text(committed_script() if script is None else script, encoding="utf-8")
@@ -516,8 +509,9 @@ def run_release_gate(
     (tmp_path / "scripts" / "heavy_results_check.py").write_text(FAKE_CHECK, encoding="utf-8")
     (tmp_path / "scripts" / "response_times_check.py").write_text(FAKE_CHECK, encoding="utf-8")
     given = passing_records() if comments is None else comments
+    known = [release_pull()] if pulls is None else pulls
     state = {
-        "pulls": [release_pull()] if pulls is None else pulls,
+        "pulls": known,
         "heavy_results_check.py": heavy or heavy_passed(),
         "response_times_check.py": response or response_passed(),
         "runs": default_runs if runs is None else runs,
@@ -529,7 +523,6 @@ def run_release_gate(
         "flaky": [list(entry) for entry in flaky or []],
         "hang": [list(entry) for entry in hang or []],
         "unfiltered": unfiltered,
-        "unfiltered_pulls": unfiltered_pulls,
         "gate_runs": gate_runs or [],
     }
     (tmp_path / "state.json").write_text(json.dumps(state), encoding="utf-8")
@@ -543,6 +536,8 @@ def run_release_gate(
         "FAKE_CANCELS": str(cancel_log),
         "FAKE_DISPATCHES": str(dispatch_log),
         "REPO": REPO,
+        "PULL_NUMBER": str(known[0]["number"]) if number is None else number,
+        "PULL_HEAD": known[0]["head"]["sha"] if head is None else head,
         "SERVER": server,
         "SCRIPTS": str(scripts or tmp_path / "scripts"),
         "RUN_ID": run_id,
@@ -659,7 +654,7 @@ def test_a_light_check_and_the_heavy_results_never_get_an_item_status(tmp_path: 
 
 
 def test_a_complete_stage_3_is_success(tmp_path: Path) -> None:
-    """The run judges the open release pull request found through the API and posts every status: each suite and record
+    """The run judges the release pull request that started it and posts every status: each suite and record
     `success`, the overall `release gate` `success`."""
     run = run_release_gate(tmp_path)
     for context in ALL_CONTEXTS:
@@ -670,10 +665,24 @@ def test_a_complete_stage_3_is_success(tmp_path: Path) -> None:
     assert run.link(RECORD_CONTEXTS["release-review"]).endswith("#issuecomment-101")
 
 
-def test_no_open_release_pull_request_posts_nothing_and_ends_green(tmp_path: Path) -> None:
-    run = run_release_gate(tmp_path, pulls=[])
+def test_a_pull_request_that_cannot_be_read_holds_the_merge(tmp_path: Path) -> None:
+    run = run_release_gate(tmp_path, pulls=[], number="7", head=HEAD, expect="red")
+    assert run.final() == "pending"
+    assert run.description() == "could not judge this head; re-run this check"
+
+
+@pytest.mark.parametrize(("number", "head"), [("", HEAD), ("x", HEAD), ("7", ""), ("7", HEAD[:12]), ("7", "main")])
+def test_a_run_without_its_pull_request_ends_red_and_judges_nothing(tmp_path: Path, number: str, head: str) -> None:
+    run = run_release_gate(tmp_path, number=number, head=head, expect="red")
     assert run.statuses == []
-    assert "no open release pull request staging -> main; nothing posted" in run.output
+    assert run.calls == []
+    assert "no pull request of its own; nothing judged" in run.output
+
+
+def test_the_pull_request_and_its_commit_come_from_the_event() -> None:
+    env = step_env()
+    assert env["PULL_NUMBER"] == "${{ github.event.pull_request.number }}"
+    assert env["PULL_HEAD"] == "${{ github.event.pull_request.head.sha }}"
 
 
 @pytest.mark.parametrize(
@@ -689,17 +698,15 @@ def test_no_open_release_pull_request_posts_nothing_and_ends_green(tmp_path: Pat
     ],
 )
 def test_a_pull_request_that_is_not_open_into_main_gets_no_status(tmp_path: Path, pull: dict[str, Any]) -> None:
-    """The lookup keeps only open pull requests into main (also when the API ignored the filter), for the required run
-    as for every other run - also one closed without merge or merged into another base."""
-    assert run_release_gate(tmp_path, pulls=[pull], unfiltered_pulls=True).statuses == []
-    run = run_release_gate(tmp_path / "pr", pulls=[pull], unfiltered_pulls=True)
+    """Also one closed without merge or merged into another base."""
+    run = run_release_gate(tmp_path, pulls=[pull])
     assert run.statuses == []
-    assert "no open release pull request staging -> main; nothing posted" in run.output
+    assert "pull request #7 is not open into main; nothing posted" in run.output
 
 
 def test_the_required_run_of_a_release_pull_request_already_merged_into_main_ends_green(tmp_path: Path) -> None:
-    """A `pull_request` run that raced the merge (observed on DFXswiss/agent#1335, run 49761436491) finds no open
-    release pull request: the merge cannot be undone, so it posts nothing and ends green, even when failing suites or
+    """A `pull_request` run that raced the merge (observed on DFXswiss/agent#1335, run 49761436491) finds its
+    pull request closed: the merge cannot be undone, so it posts nothing and ends green, even when failing suites or
     no records would have made an open release pull request red."""
     runs, jobs = green_runs()
     runs["platform-static.yml"][-1]["conclusion"] = "failure"
@@ -721,12 +728,9 @@ def test_the_required_run_of_a_release_pull_request_already_merged_into_main_end
 )
 def test_a_pull_request_into_main_that_is_no_release_pull_request_fails(tmp_path: Path, head: dict[str, Any]) -> None:
     """The pair is compared with case: only staging of this repository into main is a release pull request."""
-    pulls = [release_pull(head=head)]
-    run = run_release_gate(tmp_path, pulls=pulls, unfiltered_pulls=True)
+    run = run_release_gate(tmp_path, pulls=[release_pull(head=head)])
     assert run.final() == "failure"
     assert run.description() == "the head is not staging of this repository"
-    run = run_release_gate(tmp_path / "pr", pulls=pulls, unfiltered_pulls=True)
-    assert run.final() == "failure"
 
 
 def _two_release_pulls() -> dict[str, Any]:
@@ -736,18 +740,37 @@ def _two_release_pulls() -> dict[str, Any]:
     return {"pulls": pulls, "runs": runs, "jobs": jobs, "comments": comments}
 
 
-def test_every_open_release_pull_request_is_judged_on_its_own(tmp_path: Path) -> None:
-    run = run_release_gate(tmp_path, **_two_release_pulls())
-    assert run.final(head=HEAD) == "pending"
-    assert run.final(RECORD_CONTEXTS["cloudflare-security-review"], HEAD) == "pending"
-    assert run.final(head=OTHER) == "success"
+@pytest.mark.parametrize(
+    ("number", "own", "other", "state"), [("7", HEAD, OTHER, "pending"), ("8", OTHER, HEAD, "success")]
+)
+def test_a_run_judges_only_the_pull_request_that_started_it(
+    tmp_path: Path, number: str, own: str, other: str, state: str
+) -> None:
+    """The run is bound to the pull request of its event: another open one gets no status and is not read."""
+    run = run_release_gate(tmp_path, number=number, head=own, **_two_release_pulls())
+    assert run.final(head=own) == state
+    assert run.final(head=other) == "missing"
+    assert [call for call in run.calls if any("/pulls" in arg for arg in call)] == [
+        ["api", f"repos/{REPO}/pulls/{number}"]
+    ]
+    assert not [call for call in run.calls if any(other in arg for arg in call)]
 
 
-def test_a_pull_request_run_judges_every_open_release_pull_request(tmp_path: Path) -> None:
-    """The required run judges and posts like every other run (owner's choice "c" of 2026-12-16)."""
-    run = run_release_gate(tmp_path, **_two_release_pulls())
-    assert run.final(head=OTHER) == "success"
-    assert run.final(head=HEAD) == "pending"
+def test_a_run_judges_the_commit_of_its_event_and_never_a_newer_one(tmp_path: Path) -> None:
+    """A re-run keeps its commit: the newer commit is judged by its own run and has no status until then."""
+    runs, jobs = green_runs(HEAD, OTHER)
+    moved = [release_pull(head={"sha": OTHER, "ref": "staging", "repo": {"full_name": REPO}})]
+    run = run_release_gate(tmp_path, pulls=moved, head=HEAD, runs=runs, jobs=jobs)
+    assert run.final(head=HEAD) == "success"
+    assert run.final(head=OTHER) == "missing"
+    assert [call[1] for call in heavy_calls(run)] == [HEAD]
+
+
+def test_a_run_that_breaks_sets_only_its_own_commit_pending(tmp_path: Path) -> None:
+    pulls = _two_release_pulls()
+    run = run_release_gate(tmp_path, number="8", head=OTHER, fail=["/issues/8/comments"], expect="red", **pulls)
+    assert run.final(head=OTHER) == "pending"
+    assert run.final(head=HEAD) == "missing"
 
 
 # --- the required run: always green, the status holds the merge ------------------------------------------------------
@@ -1042,13 +1065,12 @@ def test_red_results_hold_the_gate_and_start_nothing(tmp_path: Path) -> None:
     """ADR-2559: the gate starts no heavy suite; it reads the results at the head,
     and without fresh passes the merge stays held. No request besides its own statuses is sent."""
     text = "Heavy test runs: 0 ignored, 3 too old, 1 not in the file: unit/one"
-    choices: tuple[list[dict[str, Any]] | None, ...] = (None, [])
-    for pulls in choices:
-        run = run_release_gate(tmp_path / str(pulls), heavy=heavy_failed(text), pulls=pulls)
+    for state in ("open", "closed"):
+        run = run_release_gate(tmp_path / state, heavy=heavy_failed(text), pulls=[release_pull(state=state)])
         assert run.dispatches == []
         posts = [call for call in run.calls if "-X" in call]
         assert all(any("/statuses/" in arg for arg in call) for call in posts)
-        if pulls is None:
+        if state == "open":
             assert run.final(HEAVY_CONTEXT) == "failure"
             assert run.final() == "failure"
             assert run.description() == f"{HEAVY}: {text}"
@@ -1177,7 +1199,7 @@ def test_a_check_that_takes_too_long_ends_a_green_status(tmp_path: Path) -> None
 
 @pytest.mark.parametrize(
     "path",
-    ["pulls?state=open&base=main", "/actions/runs/1001/jobs", "/issues/7/comments", f"/statuses/{HEAD}"],
+    ["/pulls/7", "/actions/runs/1001/jobs", "/issues/7/comments", f"/statuses/{HEAD}"],
     ids=["lookup", "before-the-check", "after-the-check", "the-verdict"],
 )
 def test_a_call_of_github_that_hangs_ends_a_green_status(tmp_path: Path, path: str) -> None:
@@ -1227,11 +1249,23 @@ def test_the_check_ends_before_the_limit_of_the_job() -> None:
 
 
 def test_the_report_of_red_results_is_in_the_summary(tmp_path: Path) -> None:
-    """What failed and what to do, from the check itself; a green or unread verdict adds nothing."""
+    """What failed and what to do, from the check itself; an unread verdict or a green one without an ignored row adds
+    nothing."""
     report = "# Heavy results check: not passed\n\nWhat to do: run its suite"
     assert report in run_release_gate(tmp_path, heavy={**heavy_failed(), "report": report}).summary
     for number, heavy in enumerate((heavy_passed(), UNREAD)):
         assert report not in run_release_gate(tmp_path / str(number), heavy={**heavy, "report": report}).summary
+
+
+def test_a_green_gate_names_the_ignored_rows_in_the_summary(tmp_path: Path) -> None:
+    """The status counts them, and the report of the check names each with its result and time."""
+    ignored = {"unit/one": {"result": "failed", "until": "2027-01-09T00:00:00Z"}}
+    message = "4 of 5 heavy test runs passed within 72 h, 1 ignored"
+    heavy = {"code": 0, "verdict": {"verdict": "passed", "message": message, "ignored": ignored}}
+    report = "## 1 ignored\n\n- `unit/one`: failed, ignored until 2027-01-09T00:00:00Z"
+    run = run_release_gate(tmp_path, heavy={**heavy, "report": report})
+    assert run.final() == "success"
+    assert report in run.summary
 
 
 @pytest.mark.parametrize(
@@ -1737,9 +1771,9 @@ def test_a_read_error_sets_the_overall_status_pending_and_ends_red(tmp_path: Pat
     assert run.description() == "could not judge this head; re-run this check"
 
 
-def test_a_read_error_of_the_lookup_or_the_required_run_posts_nothing(tmp_path: Path) -> None:
-    assert run_release_gate(tmp_path, fail=["pulls?state=open"], expect="red").statuses == []
-    run = run_release_gate(tmp_path / "pr", fail=["/issues/7/comments"], expect="red")
+def test_a_read_error_of_the_pull_request_sets_pending(tmp_path: Path) -> None:
+    """The commit is known from the event, so the run holds the merge without reading anything."""
+    run = run_release_gate(tmp_path, fail=["/pulls/7"], expect="red")
     assert run.final() == "pending"
     assert run.description() == "could not judge this head; re-run this check"
 
@@ -2467,13 +2501,15 @@ MUTATIONS = (
     ("no-superseded-check-before-post", "if ordered:\n        check_superseded(repo)", "if False:\n        pass"),
     (
         "no-order-wait",
-        "    wait_for_older(repo)\n        pulls = release_pulls(repo)",
-        "    pulls = release_pulls(repo)",
+        "    wait_for_older(repo)\n        pull = release_pull(repo, number, head)",
+        "    pull = release_pull(repo, number, head)",
     ),
+    ("newest-commit-judged", '{**pull, "head": {**pull["head"], "sha": head}}', "pull"),
+    ("closed-pull-judged", 'if pull.get("state") != "open" or', "if"),
     (
-        "broken-run-no-pending",
-        "for pull in pulls:\n            wanted = item(",
-        "for pull in []:\n            wanted = item(",
+        "ignored-rows-not-named",
+        'and (not passed or verdict.get("ignored")):',
+        "and not passed:",
     ),
     (
         "passed-over-runs-read",
@@ -2568,7 +2604,7 @@ MUTATIONS = (
     ),
     ("any-head", "if found is None or found[1] != head:", "if found is None:"),
     ("loose-keys", 'set(data) != {"kind", "head", "result"}', 'not {"kind", "head", "result"} <= set(data)'),
-    ("any-base", 'and (pull.get("base") or {}).get("ref") == "main"', ""),
+    ("any-base", ' or (pull.get("base") or {}).get("ref") != "main"', ""),
     ("any-head-branch", 'if pull["head"].get("ref") != "staging" or', "if False and"),
 )
 
@@ -2687,7 +2723,7 @@ def failure_beats_pending(tmp_path: Path, script: str) -> bool:
 @scenario
 def superseded_at_start_judges_nothing(tmp_path: Path, script: str) -> bool:
     run = _gate(tmp_path, script, gate_runs=[gate_run(5000)], jobs=_with_gate_jobs(gate_jobs(5000, "in_progress")))
-    return run.statuses == [] and not [call for call in run.calls if any("pulls?state=open" in arg for arg in call)]
+    return run.statuses == [] and not [call for call in run.calls if any("/pulls/" in arg for arg in call)]
 
 
 @scenario
@@ -2951,15 +2987,33 @@ def extra_key_record(tmp_path: Path, script: str) -> bool:
 
 
 @scenario
-def base_develop_unfiltered(tmp_path: Path, script: str) -> bool:
-    pulls = [release_pull(base={"ref": "develop"})]
-    return _gate(tmp_path, script, pulls=pulls, unfiltered_pulls=True).statuses == []
+def newer_commit_is_not_judged(tmp_path: Path, script: str) -> bool:
+    pulls = [release_pull(head={"sha": OTHER, "ref": "staging", "repo": {"full_name": REPO}})]
+    run = _gate(tmp_path, script, pulls=pulls, head=HEAD)
+    return run.final() == "success" and run.final(head=OTHER) == "missing"
+
+
+@scenario
+def closed_pull_gets_no_status(tmp_path: Path, script: str) -> bool:
+    return _gate(tmp_path, script, pulls=[release_pull(state="closed")]).statuses == []
+
+
+@scenario
+def ignored_rows_are_named(tmp_path: Path, script: str) -> bool:
+    heavy = heavy_passed()
+    heavy["verdict"]["ignored"] = {"unit/one": {}}
+    return "names unit/one" in _gate(tmp_path, script, heavy={**heavy, "report": "names unit/one"}).summary
+
+
+@scenario
+def pull_into_develop_gets_no_status(tmp_path: Path, script: str) -> bool:
+    return _gate(tmp_path, script, pulls=[release_pull(base={"ref": "develop"})]).statuses == []
 
 
 @scenario
 def head_from_fork(tmp_path: Path, script: str) -> bool:
     pulls = [release_pull(head={"sha": HEAD, "ref": "staging", "repo": {"full_name": "someone/agent"}})]
-    return _gate(tmp_path, script, pulls=pulls, unfiltered_pulls=True).final() == "failure"
+    return _gate(tmp_path, script, pulls=pulls).final() == "failure"
 
 
 @scenario
@@ -3028,7 +3082,9 @@ MUTATION_SCENARIO = {
     "no-superseded-check-at-start": "superseded_at_start_judges_nothing",
     "no-superseded-check-before-post": "superseded_before_post",
     "no-order-wait": "older_judging_run_is_waited_for",
-    "broken-run-no-pending": "broken_order_wait_sets_pending",
+    "newest-commit-judged": "newer_commit_is_not_judged",
+    "closed-pull-judged": "closed_pull_gets_no_status",
+    "ignored-rows-not-named": "ignored_rows_are_named",
     "passed-over-runs-read": "passed_over_runs_are_not_read",
     "skipped-newer-supersedes": "skipped_newer_supersedes_nothing",
     "superseded-red": "superseded_ends_green",
@@ -3066,7 +3122,7 @@ MUTATION_SCENARIO = {
     "loose-404": "server_error_with_404",
     "any-head": "record_of_older_head",
     "loose-keys": "extra_key_record",
-    "any-base": "base_develop_unfiltered",
+    "any-base": "pull_into_develop_gets_no_status",
     "any-head-branch": "head_from_fork",
 }
 

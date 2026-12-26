@@ -335,6 +335,9 @@ Nothing else starts it: no schedule, no comment, no run of another workflow, no 
 - The 72 hours and `ignored_until` stay and are judged at the moment of the run.
   A green status names no time and nothing ends it, so whoever merges long after the run re-runs the check first.
 - In `DFXswiss/agent` the newest run is the one to re-run: a re-run keeps the ID of its run, and an older run ends as superseded.
+- In `DFXswiss/agent` a run judges only the pull request that started it, at the commit of its event, and looks for no other release pull request.
+  A run that breaks sets the status of that commit to `pending`, which replaces the sentence of section 8 on every open release pull request.
+  When GitHub drops the run of a newer commit, that commit has no status, which holds the merge until the pull request is closed and reopened or gets a commit.
 - GitHub holds the first run of a release pull request the release automation opened until a person approves it or closes and reopens the pull request.
 - The gate of `DFXswiss/agent` runs the file and the scripts of the merge ref of the release pull request, whose tree is that of `staging`.
   Every commit there came through a reviewed pull request, the gate judges no other head branch, and `release source branch` fails every pull request into `main` from another one.
