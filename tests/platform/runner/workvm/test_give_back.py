@@ -267,7 +267,7 @@ def test_a_vm_in_use_or_without_an_answer_is_not_looked_through(world: World, mo
             return None
 
         vms.volumes.opened.add(vm.id)
-        vms._look = slow  # type: ignore[method-assign]
+        monkeypatch.setattr(vms, "_look_through", slow)
         monkeypatch.setattr(unsaved, "LOOK_SECONDS", 0.01)
         assert await vms._unsaved(vm) == "unreadable"
 

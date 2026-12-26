@@ -3843,13 +3843,13 @@ class WorkVms:
             return unsaved.UNREADABLE
         try:
             async with asyncio.timeout(unsaved.LOOK_SECONDS):
-                cause = await self._look(vm)
+                cause = await self._look_through(vm)
         except Exception as error:
             self.deps.log(f"runner.workvm unsaved_unreadable workvm_id={vm.id} {describe(error)}")
             return unsaved.UNREADABLE
         return unsaved.IN_USE if self.calls[vm.id] else cause
 
-    async def _look(self, vm: WorkVm) -> str | None:
+    async def _look_through(self, vm: WorkVm) -> str | None:
         """The looks of `_unsaved`, in the order of `unsaved`: once nothing runs any more, nothing is written after
         them."""
         shell = self.deps.shell_for(vm)
