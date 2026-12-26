@@ -425,7 +425,7 @@ web core/pulls and records,2026-12-26T11:20:51Z,4.775,4,pass,
 
 web core/tasks,2026-12-25T09:21:09Z,4.485,2,pass,
 
-web core/work management,2026-12-25T13:10:59Z,2.226,2,pass,
+web core/work management,2026-12-26T18:29:05Z,1.469,4,pass,
 
 web e2e devices/agents,2026-12-19T07:26:57Z,525.582,4,pass,2027-01-24T00:00:00Z
 
@@ -449,7 +449,7 @@ web e2e devices/tasks,2026-12-24T23:30:56Z,199.338,4,pass,
 
 web e2e devices/tickets,2026-12-26T13:16:49Z,154.958,4,pass,
 
-web e2e volume/automation and boards,2026-12-25T12:58:34Z,231.523,4,pass,
+web e2e volume/automation and boards,2026-12-26T18:29:25Z,203.522,4,pass,
 
 web e2e volume/basics,2026-12-25T00:20:08Z,266.475,4,pass,
 
@@ -473,7 +473,7 @@ web e2e volume/topics and timeline,2026-12-24T23:41:09Z,534.281,4,pass,
 
 web e2e/account and passkeys,2026-12-26T16:10:34Z,51.399,4,pass,
 
-web e2e/automation and boards,2026-12-25T13:07:40Z,261.784,4,pass,
+web e2e/automation and boards,2026-12-26T18:34:40Z,234.699,4,pass,
 
 web e2e/basics,2026-12-25T13:49:42Z,478.661,2,pass,
 
@@ -511,7 +511,7 @@ web ui/task page,2026-12-24T22:47:41Z,18.472,1,pass,
 
 web ui/tasks,2026-12-26T14:11:09Z,25.046,1,pass,
 
-web ui/work management,2026-12-25T13:47:15Z,37.398,2,pass,
+web ui/work management,2026-12-26T18:36:52Z,31.027,4,pass,
 
 web/build lint and types,2026-12-24T15:56:44Z,148.000,4,pass,
 
