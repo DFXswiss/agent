@@ -193,6 +193,9 @@ def _no_archive(world: World) -> None:
         (_first(ShellResult(0, b"/workspace/tmp/clone/.git\n", False)), "git_directory"),
         (_first(ShellResult(0, b"/sys/fs/cgroup/workvm-jobs.slice/workvm-job-j-1.service\n", False)), "in_use"),
         (_first(ShellResult(1, b"", False)), "unreadable"),
+        (_first(ShellResult(0, b"/workspace/a\\b\n", False)), "odd_name"),
+        (_pack(FILES, ("reports/",)), "left_out_files"),
+        (_pack(FILES, ("AGENTS.md",)), "left_out_files"),
         (_outside(ShellResult(0, b"/root/report.md\n", False)), "outside_workspace"),
         (_outside(ShellResult(1, b"", False)), "unreadable"),
         (_no_modes, "unreadable"),
@@ -233,6 +236,76 @@ def test_files_brought_back_from_the_vm_are_saved(world: World) -> None:
         await paused(world, vms)
         assert await vms.give_back_pass() == [vm.id]
         assert vms.baselines == {}
+
+    world.run(body)
+
+
+def test_a_deletion_brought_back_is_saved_and_the_same_file_written_again_is_not(world: World) -> None:
+    out = {"keep.txt": b"k", "old.txt": b"o"}
+
+    async def body(vms: WorkVms) -> None:
+        world.workspace = FILES | {f"out/{name}": data for name, data in out.items()}
+        vm = await worked(world, vms)
+        _pack(FILES | {"out/keep.txt": b"k"})(world)
+        assert await vms._unsaved(vm) == "deleted_files"
+        world.helper.pack = pack_tar({"keep.txt": b"k"}, executable=[])
+        world.workspace = dict(out)
+        await vms.call(None, session(), "workvm_sync", {"direction": "from_vm", "path": "out"})
+        assert vms.baselines[vm.id].gone == {"out/old.txt"}
+        _pack(FILES | {f"out/{name}": data for name, data in out.items()})(world)
+        assert await vms._unsaved(vm) == "changed_files"  # written again with its former content
+        _pack(FILES | {"out/keep.txt": b"k"})(world)
+        assert await vms._unsaved(vm) is None
+        await paused(world, vms)
+        assert await vms.give_back_pass() == [vm.id]
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_a_vm_whose_mirror_is_not_known_stays(world: World, restarted: bool) -> None:
+    """What the whole workspace holds is unknown after a mirror of a part of it or a restart of the runner: also a VM
+    whose mirrored files are all deleted stays, until the next whole mirror. A VM nothing was ever mirrored into holds
+    nothing when it is empty."""
+
+    async def body(vms: WorkVms) -> None:
+        vm = await worked(world, vms)
+        if restarted:
+            vms.baselines.clear()
+        else:
+            await vms.call(None, session(), "workvm_sync", {"direction": "to_vm", "path": "out"})
+        world.helper.pack = pack_tar({}, executable=[])
+        assert await vms._unsaved(vm) == "unknown_mirror"
+        await paused(world, vms)
+        assert await vms.give_back_pass() == []
+        with psycopg.connect(world.dsn, autocommit=True) as conn:
+            conn.execute("DELETE FROM runner.workvm_mirror")
+        assert await vms._held_files(vm) == {}
+
+    world.run(body)
+
+
+def test_mirrored_files_the_pack_leaves_out_are_compared_by_content(world: World) -> None:
+    """A repository may hold files its own `.gitignore` names: they are mirrored, but no pack lists them."""
+    sha = hashlib.sha256(b"built").hexdigest().encode()
+
+    async def body(vms: WorkVms) -> None:
+        world.workspace = FILES | {"app/dist/main.js": b"built"}
+        vm = await worked(world, vms)
+        _pack(FILES, ("app/dist/", "node_modules/"))(world)
+        same = sha + b"  /workspace/app/dist/main.js\0"
+        for listing, cause in (
+            (same, None),
+            (b"0" * 64 + b"  /workspace/app/dist/main.js\0", "left_out_files"),
+            (same + sha + b"  /workspace/app/dist/report\0", "left_out_files"),
+            (b"other  /workspace/app/dist/link\0", "left_out_files"),
+        ):
+            world.left = ShellResult(0, listing, False)
+            assert await vms._unsaved(vm) == cause
+        assert world.left_asked[-1] == ["/workspace/app/dist"]
+        for failed in (ShellResult(1, b"", False), ShellResult(0, b"", True)):
+            world.left = failed
+            assert await vms._unsaved(vm) == "unreadable"
 
     world.run(body)
 
@@ -319,22 +392,61 @@ def test_a_resume_forgets_that_nothing_was_unsaved(world: World) -> None:
 
 
 def test_a_vm_in_use_again_is_never_deleted(world: World) -> None:
-    """The session came back between the look of the pass and the deletion: a call in progress, a resume in flight or a
-    VM that runs again keeps it - looked at under the VM's lock."""
+    """The session came back between the look of the pass and the deletion: a call in progress, a resume in flight, a
+    VM that runs again or that was stopped again since keeps it - looked at under the VM's lock."""
 
     async def body(vms: WorkVms) -> None:
         vm = await worked(world, vms)
         await paused(world, vms)
         [stopped] = await records.live(vms.deps.db, "stopped")
+        users: dict[str, str | None] = {SESSION: VM_ID}
         vms.calls[vm.id] += 1
-        assert await vms.delete(stopped, reason="session_paused", only_saved=True) is False
+        assert await vms.delete(stopped, reason="session_paused", saved_for=users) is False
         vms.calls[vm.id] -= 1
         with vms._resuming(vm.id):
-            assert await vms.delete(stopped, reason="session_paused", only_saved=True) is False
+            assert await vms.delete(stopped, reason="session_paused", saved_for=users) is False
         assert await vms._resume(stopped) is not None
-        assert await vms.delete(stopped, reason="session_paused", only_saved=True) is False
+        assert await vms.delete(stopped, reason="session_paused", saved_for=users) is False
         [kept] = await records.live(vms.deps.db)
         assert kept.state == "running"
+        world.now += timedelta(seconds=1)
+        vms.volumes.opened.add(vm.id)
+        assert await vms.stop(kept, reason="session_paused")
+        assert vm.id in vms.nothing_unsaved
+        assert await vms.delete(stopped, reason="session_paused", saved_for=users) is False  # of the stop before
+        assert await vms.give_back_pass() == [vm.id]
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("parked", [False, True])
+def test_a_session_that_came_back_without_a_call_keeps_its_vm(
+    world: World, parked: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The session resumes and is idle again while the pass still asks for its checkpoint: it may wait for a test run
+    or a review, and nothing it did touched the VM."""
+
+    async def body(vms: WorkVms) -> None:
+        vm = await worked(world, vms)
+        await paused(world, vms)
+
+        async def resumed_meanwhile(_sessions: Any, _since: Any) -> bool:
+            state(world, "idle")
+            return True
+
+        async def held_slot(_db: Any) -> set[int]:
+            return {vm.slot}
+
+        asked = vms.deps
+        vms.deps = dataclasses.replace(asked, checkpointed=resumed_meanwhile)
+        if parked:  # another VM holds its slot: it is deleted without the mark (`_delete_parked`)
+            monkeypatch.setattr(records, "vm_slots", held_slot)
+        assert await vms.give_back_pass() == []
+        [kept] = await records.live(vms.deps.db)
+        assert (kept.id, kept.state, vms.parked_deleting) == (vm.id, "stopped", set())
+        vms.deps = asked
+        state(world, "suspended")
+        assert await vms.give_back_pass() == [vm.id]
 
     world.run(body)
 
@@ -464,59 +576,132 @@ def _found(argv: list[str], root: Path) -> bytes:
     """What the look finds in the tree `root` in place of `/`, run by the real `find`."""
     placed = [f"{root}{part}" if part.startswith("/") else part for part in argv[2:]]
     result = subprocess.run(placed, capture_output=True, check=True)
-    return result.stdout.strip().removeprefix(str(root).encode())
+    return result.stdout.strip(b"\n\0").replace(str(root).encode(), b"")
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="the looks run in the Linux work VM, with GNU find")
-def test_the_looks_find_in_a_real_tree_what_the_task_left(tmp_path: Path) -> None:
-    def write(path: str) -> None:
-        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / path).write_text("x")
+def _write(root: Path, path: str) -> Path:
+    (root / path).parent.mkdir(parents=True, exist_ok=True)
+    (root / path).write_text("x")
+    return root / path
 
-    for start in (unsaved.CGROUPS, "/run/systemd/transient", "/etc/systemd/system", "/var/spool/cron", "/var/tmp"):
+
+@pytest.fixture
+def tree(tmp_path: Path) -> Path:
+    """A work VM's file system right after its task volume was opened, with what installs and services write later."""
+    for start in (unsaved.CGROUPS, "/run/systemd/transient", "/usr/lib/systemd/system", "/usr/local/lib", "/var/spool"):
         (tmp_path / start[1:]).mkdir(parents=True)
-    write("etc/systemd/system/image.service")
-    write("home/image.txt")
+    _write(tmp_path, "etc/systemd/system/image.service")
+    _write(tmp_path, "etc/cron.daily/image")
+    _write(tmp_path, "home/image.txt")
     (tmp_path / unsaved.MARK[1:]).mkdir(parents=True)
     time.sleep(0.05)  # the change time of a file has the granularity of the kernel's clock
-    for left_out in ("etc/hosts", "usr/bin/tool", "mnt/lima-cidata/user-data", "root/.cache/x", "workspace/a.txt"):
-        write(left_out)
-    write("etc/systemd/system/lima-guestagent.service")
-    assert _found(unsaved.first_argv(), tmp_path) == b""
-    assert _found(unsaved.outside_argv(), tmp_path) == b""
+    for left_out in (
+        *("etc/hosts", "etc/systemd/system/lima-guestagent.service", "usr/bin/tool", "usr/local/lib/python3/x.py"),
+        *("mnt/lima-cidata/user-data", "workspace/a.txt", "workspace/node_modules/a\\b", "var/lib/dpkg/status"),
+        *("root/.cache/repo/.git/config", "root/.cargo/registry/x", "root/.bashrc", "root/.bash_history"),
+        *("root/.config/tool/settings", "root/.local/bin/tool", "home/lima/.npm/x", "tmp/node-compile-cache/x"),
+        *("var/lib/docker/overlay2/a/.git/config", "var/lib/docker/volumes/metadata.db", "var/log/syslog"),
+    ):
+        _write(tmp_path, left_out)
+    return tmp_path
 
-    for left in ("root/report.md", "tmp/out/log.txt", "var/tmp/x", "mnt/data"):
-        write(left)
-        assert _found(unsaved.outside_argv(), tmp_path) == b"/" + left.encode()
-        (tmp_path / left).unlink()
 
-    unit = "etc/systemd/system/mine.service"
-    write(unit)
-    assert unsaved.cause_of(_found(unsaved.first_argv(), tmp_path)) == "in_use"
-    (tmp_path / unit).unlink()
+linux = pytest.mark.skipif(sys.platform != "linux", reason="the looks run in the Linux work VM, with GNU find")
+
+
+@linux
+@pytest.mark.parametrize(
+    "left",
+    [
+        *(
+            "root/report.md",
+            "root/.env",
+            "root/.projects/notes.txt",
+            "tmp/out/log.txt",
+            "var/tmp/x",
+            "mnt/data",
+            "srv/x",
+        ),
+        *("usr/src/x", "usr/local/src/r/x", "var/www/x", "var/lib/postgresql/16/main/base", "opt/x"),
+        *("var/lib/docker/volumes/v1/_data/x", "var/lib/docker/containers/a/config.v2.json"),
+        *("root/.config/systemd/user/x.service", "root/.local/share/containers/storage/volumes/v/_data/x"),
+    ],
+)
+def test_the_look_outside_the_workspace_finds_a_file(tree: Path, left: str) -> None:
+    assert _found(unsaved.outside_argv(), tree) == b""
+    _write(tree, left)
+    assert _found(unsaved.outside_argv(), tree) == b"/" + left.encode()
+
+
+@linux
+@pytest.mark.parametrize("left", ["usr/local/lib/r", "usr/share/r", "etc/r", "root/.local/share/r", "root/.config/r"])
+def test_the_look_outside_the_workspace_finds_a_repository_among_installed_files(tree: Path, left: str) -> None:
+    (tree / left / ".git").mkdir(parents=True)
+    assert _found(unsaved.outside_argv(), tree) == f"/{left}/.git".encode()
+
+
+@linux
+def test_the_first_look_finds_what_may_still_write_and_what_no_pack_names(tree: Path) -> None:
+    assert _found(unsaved.first_argv(), tree) == b""
+    for unit in (
+        *("etc/systemd/system/mine.service", "usr/lib/systemd/system/postgresql.service", "etc/cron.d/mine"),
+        *("etc/crontab", "etc/init.d/mine", "var/spool/cron/crontabs/root", "etc/systemd/user/mine.timer"),
+    ):
+        written = _write(tree, unit)
+        assert unsaved.cause_of(_found(unsaved.first_argv(), tree)) == "in_use", unit
+        written.unlink()
     for running in ("workvm.slice/workvm-jobs.slice/workvm-job-j-1.service", "system.slice/docker-1.scope"):
-        cgroup = tmp_path / unsaved.CGROUPS[1:] / running
+        cgroup = tree / unsaved.CGROUPS[1:] / running
         cgroup.mkdir(parents=True)
-        assert unsaved.cause_of(_found(unsaved.first_argv(), tmp_path)) == "in_use"
+        assert unsaved.cause_of(_found(unsaved.first_argv(), tree)) == "in_use"
         cgroup.rmdir()
-    (tmp_path / "workspace/tmp/clone/.git").mkdir(parents=True)
-    assert unsaved.cause_of(_found(unsaved.first_argv(), tmp_path)) == "git_directory"
+    for name in ("a\\b", "a\tb", "\u00e4", "a\x7f"):
+        odd = _write(tree, f"workspace/{name}")
+        assert unsaved.cause_of(_found(unsaved.first_argv(), tree)) == "odd_name", name
+        odd.unlink()
+    _write(tree, "workspace/a [1] {b}~!.txt")
+    assert _found(unsaved.first_argv(), tree) == b""
+    (tree / "workspace/tmp/clone/.git").mkdir(parents=True)
+    assert unsaved.cause_of(_found(unsaved.first_argv(), tree)) == "git_directory"
 
 
-def test_the_first_look_names_what_runs_and_every_git_directory() -> None:
+@linux
+def test_the_listing_of_what_the_pack_left_out(tree: Path) -> None:
+    sha = hashlib.sha256(b"x").hexdigest()
+    _write(tree, "workspace/dist/a b.js")
+    listing = _found(unsaved.left_argv(["dist", "a.txt"]), tree) + b"\0"
+    assert sorted(listing.split(b"\0")[:-1]) == [
+        f"{sha}  /workspace/a.txt".encode(),
+        f"{sha}  /workspace/dist/a b.js".encode(),
+    ]
+    saved = {"dist/a b.js": sha, "a.txt": sha + sync.EXEC_SUFFIX}
+    assert unsaved.left_as_mirrored(listing, saved)
+    assert not unsaved.left_as_mirrored(listing, {"a.txt": sha})
+    (tree / "workspace/dist/link").symlink_to("a b.js")
+    assert not unsaved.left_as_mirrored(_found(unsaved.left_argv(["dist"]), tree) + b"\0", saved)
+
+
+def test_the_looks_start_only_where_every_image_has_a_directory() -> None:
+    """`find` fails for a start that does not exist, which would keep every VM; it takes an option only after them."""
     argv = unsaved.first_argv()
-    assert argv[:4] == ["sudo", "-n", "find", "/sys/fs/cgroup"]
-    assert argv[7:9] == ["/workspace", "-ignore_readdir_race"]  # find takes the option only after the paths
-    assert {"/sys/fs/cgroup/*/workvm-job-*.service", "/sys/fs/cgroup/*/docker-*.scope", ".git"} <= set(argv)
+    assert argv[:5] == ["sudo", "-n", "env", "LC_ALL=C", "find"]
+    assert argv[5 : argv.index("-ignore_readdir_race")] == [
+        *("/sys/fs/cgroup", "/run/systemd", "/etc", "/usr/lib/systemd", "/usr/local/lib", "/var/spool", "/workspace"),
+    ]
+    assert unsaved.outside_argv()[5:7] == ["/", "-ignore_readdir_race"]
     assert unsaved.cause_of(b"") is None
 
 
-def test_the_look_outside_the_workspace_names_every_tree_it_leaves_out() -> None:
-    argv = unsaved.outside_argv()
-    assert argv[:8] == ["sudo", "-n", "find", "/", "/var/tmp", "-ignore_readdir_race", "(", "-path"]
-    assert argv.count("-path") == len(unsaved.SYSTEM_TREES)
-    assert argv[-4:] == ["-cnewer", unsaved.MARK, "-print", "-quit"]
-    assert not {"/root", "/home", "/tmp", "/opt", "/srv"} & set(unsaved.SYSTEM_TREES)
+def test_only_what_a_tool_makes_anew_is_left_out_of_the_comparison() -> None:
+    def left(*names: str) -> list[str] | None:
+        return unsaved.left_to_compare(sync.Packed({}, list(names), frozenset()), {"dist/app.js": "a", ".env": "b"})
+
+    assert left("node_modules/", "src/__pycache__/", "x.egg-info/", ".venv/") == []
+    assert left("dist/", ".env", "node_modules/") == ["dist", ".env"]
+    for lost in ("build/", "coverage/", "dist/report.html", "link"):
+        assert left(lost) is None, lost
+    many = {f"{number:05}" + "a" * 200: "x" for number in range(400)}
+    assert unsaved.left_to_compare(sync.Packed({}, list(many), frozenset()), many) is None  # too long a command
 
 
 def test_a_mirrored_file_the_vm_ignores_is_no_deletion() -> None:
