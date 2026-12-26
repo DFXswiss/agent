@@ -202,6 +202,31 @@ def test_a_started_update_that_never_ends_fails(ordered: Rollout) -> None:
     assert ordered.stored() == [("failed", "not_ended", None, None)]
 
 
+@pytest.mark.parametrize("started", [False, True])
+def test_a_report_after_the_time_limit_changes_nothing_when_the_command_did_not_ask(
+    ordered: Rollout, started: bool
+) -> None:
+    limit, reason = (update.END_MAX, "not_ended") if started else (update.START_MAX, "not_started")
+    if started:
+        ordered.report("started")
+    ordered.hub.clock.advance(limit.total_seconds())
+    ordered.desk.online(ordered.device)
+    assert ordered.report("done", exit=0, runner=COMMIT) == (200, {})
+    assert ordered.stored() == [("failed", reason, None, None)]
+    assert ordered.events()[-1] == ("hub", "update_failed", reason)
+    assert ordered.update()[0] == RED
+
+
+def test_a_repeated_start_after_the_time_limit_ends_the_update(ordered: Rollout) -> None:
+    """A runner that started again says `started` once more: the overdue update does not stay the device's order."""
+    ordered.report("started")
+    ordered.hub.clock.advance(update.END_MAX.total_seconds())
+    ordered.desk.online(ordered.device)
+    assert ordered.report("started") == (200, {})
+    assert ordered.stored() == [("failed", "not_ended", None, None)]
+    assert ordered.order() == (200, {"update": None})
+
+
 @pytest.mark.parametrize("reason", ["not_started", "not_ended"])
 def test_the_audit_names_the_device_for_what_the_device_said(ordered: Rollout, reason: str) -> None:
     ordered.report("failed", reason)
