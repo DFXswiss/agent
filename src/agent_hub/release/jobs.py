@@ -11,6 +11,9 @@
 - `release.overview` every `INTERVAL_SECONDS`, a little after `release.facts`, reads what a release brings once per
   pair of its head and the head of `main`, and every time which checks GitHub requires on `main` (`overview.collect`,
   `rules.run_pass`, section 12).
+- `release.records` every `record_status.INTERVAL_SECONDS` writes the result of each finished review of a release a
+  person started as a commit status on its head, where the release gate of the repository reads it
+  (`agent_hub.release.record_status`).
 - `release.trust` every `TRUST_SECONDS`, first at once, reads the trusted configuration of the hub's host
   (`HubConfig.release_trust_dir`, `trust.reload`) into memory; the only reader of those files in the hub (the
   command `agent-hub release canary` reads them in its own process). A failed read leaves no trust in memory
@@ -25,7 +28,7 @@ from typing import Any
 from agent_hub.features import MERGE_REQUESTS
 from agent_hub.jobs import Job
 from agent_hub.merging.jobs import tokens_of
-from agent_hub.release import canary, facts, overview, stale, trust
+from agent_hub.release import canary, facts, overview, record_status, stale, trust
 
 LOG = logging.getLogger("agent_hub.release")
 INTERVAL_SECONDS = 30.0
@@ -73,5 +76,6 @@ def reload_trust(context: Any) -> int:
 JOBS = (
     Job("release.facts", INTERVAL_SECONDS, collect, initial_delay_seconds=DELAY_SECONDS),
     Job("release.overview", INTERVAL_SECONDS, overview.collect, initial_delay_seconds=DELAY_SECONDS + 5.0),
+    Job("release.records", record_status.INTERVAL_SECONDS, record_status.collect, initial_delay_seconds=DELAY_SECONDS),
     Job("release.trust", TRUST_SECONDS, reload_trust, initial_delay_seconds=0.0),
 )

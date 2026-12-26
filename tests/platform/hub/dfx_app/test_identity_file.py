@@ -81,6 +81,7 @@ CATALOGUE = {
     "merge.read": {"metadata": "read", "pull_requests": "read"},
     "merge.workflows": {"metadata": "read", "contents": "write", "pull_requests": "write", "workflows": "write"},
     "status.hub": {"metadata": "read", "statuses": "write"},
+    "status.release": {"metadata": "read", "statuses": "write"},
     "actions.dispatch": {"metadata": "read", "contents": "read", "actions": "write"},
     "actions.runs": {"metadata": "read", "actions": "write"},
     "pull.lifecycle": {"metadata": "read", "contents": "write", "pull_requests": "write"},

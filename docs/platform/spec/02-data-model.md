@@ -1678,10 +1678,12 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `release_review_run`
   - Columns: `task_id` PK, `org_id`, `wg_id`, `repo_id` (→ `core_repo`), `number`, `type` (`release_review`, `security_review`), `base` text, `base_sha`, `head_sha` and `from_sha` text (full SHAs: the tip of the base, the reviewed head and the start of the reviewed range),
     `builds_on` uuid NULL (the task of the earlier security review; only for a security review), `person_id` (who started it), `state` (`running`, `passed`, `failed`, `ended`), `reason` text NULL (1-40 of `[a-z_]`, exactly when `ended`),
-    `findings` smallint NULL and `record_id` UNIQUE NULL (→ `pull_record`), both exactly when `passed` or `failed`, no finding when `passed`, `created_at`, `updated_at`;
+    `findings` smallint NULL and `record_id` UNIQUE NULL (→ `pull_record`), both exactly when `passed` or `failed`, no finding when `passed`, `created_at`, `updated_at`,
+    `posted_at` timestamptz NULL (only with a record; hub migration `20261226121000_release_review_posted`);
     unique (`repo_id`, `number`, `head_sha`, `type`) WHERE `state` = `running` (`release_review_running`), index (`repo_id`, `number`, `type`, `created_at` DESC, `task_id` DESC)
   - Notes: a release or security review of a release pull request `staging` -> `main` a person started (hub migration `20261226105959_release_review_run`, `agent_hub.release.review_runs`, [pull request records](../pull-request-records.md), "How a release is recorded"); not `release_review`, the GitHub approval of a release approval.
     At most one of a type runs per head; its result is the release record of its main session, stored in the same transaction.
+    `posted_at` is when GitHub took the status with its result; the job `release.records` writes it (`agent_hub.release.record_status`).
     That a running review is unfinished is read from its task and never stored; `ended` when a person started another in its place.
     Never deleted (rule E-66), every update kept in `row_history`
 - Table: `merge_manager`

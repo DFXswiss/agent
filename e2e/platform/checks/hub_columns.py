@@ -137,7 +137,7 @@ release_canary: placement | task_id:uuid@ids release_id:uuid@ids org_id:uuid@ids
   updated_at:time
 release_review_run: operations | task_id:uuid@ids org_id:uuid@ids wg_id:uuid@ids repo_id:uuid number:number type:code
   base:code base_sha:code head_sha:code from_sha:code builds_on:uuid person_id:uuid@ids state:code reason:code
-  findings:number record_id:uuid created_at:time updated_at:time
+  findings:number record_id:uuid created_at:time updated_at:time posted_at:time
 renewal_handover: credentials | id:uuid device_id:uuid executor_id:uuid executor_seq:number subscription_id:uuid
   owner_id:uuid base_version:number sealed:bytes@ciphertext sig:bytes created_at:time confirmed_at:time
   confirmed_by:uuid outcome:code

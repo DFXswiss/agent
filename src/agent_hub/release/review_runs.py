@@ -17,7 +17,8 @@ neither does a to-do its own sessions add: its text is the sealed `operation.par
 This module imports no other area of the hub, because the event store asks it. Lock order: the global audit lock before
 a review's row, which every writer here holds already (`agent_hub.sessions.taskstate`, module docstring).
 
-Every change writes one `pr.release_review_run` audit row of codes, counts and IDs.
+Every change of a review's state writes one `pr.release_review_run` audit row of codes, counts and IDs. That its result
+is written on GitHub (`posted_at`, `agent_hub.release.record_status`) changes no state and is kept on its row alone.
 """
 
 from __future__ import annotations

@@ -17,13 +17,15 @@
     ["findings", "smallint"],
     ["record_id", "uuid"],
     ["created_at", "timestamp with time zone"],
-    ["updated_at", "timestamp with time zone"]
+    ["updated_at", "timestamp with time zone"],
+    ["posted_at", "timestamp with time zone"]
   ],
   "primary_key": ["task_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "a release or security review of a release pull request a person started (migration 20261226105959_release_review_run)"
+      "a release or security review of a release pull request a person started (migration 20261226105959_release_review_run)",
+      "posted_at is when its result was written on GitHub (migration 20261226121000_release_review_posted)"
     ],
     "primary_key": [
       "a task is at most one review (migration 20261226105959_release_review_run)"
