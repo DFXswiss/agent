@@ -12,9 +12,10 @@ from agent_runner.crypto.log import catchup, wraps
 from agent_runner.crypto.log import vectors as log_vectors
 
 VECTORS = Path(__file__).resolve().parents[4] / "contracts" / "vectors"
-HUB_ONLY = frozenset({"deploy-mailbox.json"})
-"""Vector files no runner takes part in, written by the hub's generator alone (`agent_hub.crypto.vectors.discover`): the
-deploy mailbox of ADR-849 is between a deploy device, the hub and the web client (`agent_hub.deploy.vectors`)."""
+HUB_ONLY: frozenset[str] = frozenset()
+"""Vector files no runner takes part in, written by the hub's generator alone (`agent_hub.crypto.vectors.discover`).
+None at present: since step 7 of ADR-849 the agent tool reads the deploy mailbox, so `deploy-mailbox.json` has the
+runner section `agent_runner.crypto.deploy.vectors`, the copy of `agent_hub.deploy.vectors`."""
 
 
 def test_every_vector_file_has_a_runner_section() -> None:

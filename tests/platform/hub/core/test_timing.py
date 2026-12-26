@@ -63,6 +63,7 @@ from agent_hub.stream import bus as bus_module
 from agent_hub.stream.bus import Bus, encode
 from agent_hub.stream.publish import Audience, Published
 from agent_hub.stream.service import StreamService
+from agent_hub.subscriptions import checks as subscription_checks
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import FixedClock, HubDatabase, HubHarness, start_hub
 
@@ -1489,6 +1490,7 @@ SIGNAL_SHAPE = "SELECT %s::text AS signal"
         ("invites", "signal invites"),
         ("push", "signal push"),
         ("work-start", "signal work-start"),
+        ("subscriptions", "signal subscriptions"),
     ],
 )
 def test_the_work_of_each_signal_worker_has_its_owner(
@@ -1534,6 +1536,10 @@ def test_the_work_of_each_signal_worker_has_its_owner(
             asked = starts.Request(session_id=uuid.uuid4(), ticket="0" * 16, cpus=1, kind="work", action="poll")
             work_starts.queue(cast(Any, context), uuid.uuid4(), asked)
             work_starts.wait()
+        elif area == "subscriptions":
+            monkeypatch.setattr(subscription_checks, "make", work)
+            subscription_checks.later(context, uuid.uuid4(), [uuid.uuid4()])
+            subscription_checks.wait()
         else:
             monkeypatch.setitem(push_sender._context, "hub", context)
             monkeypatch.setattr(push_sender, "_run", work)

@@ -37,7 +37,7 @@ from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_work_start import PATH, waits
 from tests.platform.hub.capacity.test_work_start_disk import NEW_MINI, UNBASED, child, image_race, measured_free, sized
 from tests.platform.hub.capacity.test_work_start_disk import ROOMY as DISK_ROOMY
-from tests.platform.hub.capacity.test_work_start_room_elsewhere import FIGURE_SQL
+from tests.platform.hub.capacity.test_work_start_room_elsewhere import FIGURE_SQL, started_run
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World
 from tests.platform.hub.tasks.support import Desk
@@ -790,3 +790,40 @@ def test_the_poll_of_a_placed_ticket_of_an_ended_session_closes_it(scene: Moves)
     assert placements(scene, session) == [(scene.room.id, "cancelled", "released")]
     assert ticket_of(scene, session)[:3] == (None, None, True)
     assert placement
+
+
+@pytest.mark.parametrize("state", ["suspended", "vm_assigning"])
+def test_a_suspended_session_keeps_the_waiting_ticket_of_its_test_run(scene: Moves, state: str) -> None:
+    """`unjudged` keeps what `starts.dispatch` keeps: both devices are full, the session's `test.run` waits, and the
+    session is suspended (or resumes). A poll before the retry time leaves the ticket open, the judged one after it as
+    well, and the start is placed once `B` has room."""
+    _task, session = scene.task(state="working")
+    started_run(scene, session)
+    scene.desk.online(scene.short, FULL)
+    scene.desk.online(scene.room, FULL)
+    assert poll(scene, session) == {"state": "waiting"}
+    scene.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, session)
+    assert poll(scene, session) == {"state": "waiting"}  # before its retry time: `unjudged`
+    assert ticket_of(scene, session)[2] is False
+    scene.desk.hub.clock.advance(4)
+    scene.desk.online(scene.short, FULL)
+    scene.desk.online(scene.room, ROOMY)
+    answer = poll(scene, session)
+    assert (answer["state"], answer["device_id"]) == ("placed", scene.room.id)
+    again = poll(scene, session)  # a live placement: `unjudged` as well
+    assert (again["state"], again["placement_id"]) == ("placed", answer["placement_id"])
+
+
+@pytest.mark.parametrize("running", [None, "succeeded"], ids=["no-test-run", "test-run-ended"])
+def test_a_suspended_session_without_a_running_test_run_loses_its_waiting_ticket(
+    scene: Moves, running: str | None
+) -> None:
+    _task, session = scene.task(state="working")
+    if running is not None:
+        started_run(scene, session, state=running)
+    scene.desk.online(scene.short, FULL)
+    scene.desk.online(scene.room, FULL)
+    assert poll(scene, session) == {"state": "waiting"}
+    scene.desk.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", session)
+    assert poll(scene, session) == {"state": "closed"}
+    assert ticket_of(scene, session)[2] is True

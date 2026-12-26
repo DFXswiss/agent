@@ -133,7 +133,7 @@ def left(
     places on any device (`agent_hub.workplace.store`)."""
     key, lease = (req.session_id, req.ticket, device, req.kind), now + starts.LEASE
     state = db.execute(SESSION_SQL, (req.session_id,)).fetchone()
-    if state is None or starts.over(req, *state):
+    if state is None or starts.over(db, device, req, task_id, *state):
         return starts._close(db, key, now, operation=req.operation_id)
     if req.kind == "run":
         assert req.operation_id is not None
