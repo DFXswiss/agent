@@ -1310,7 +1310,7 @@ The owner's formula (2026-12-14, the total changed by the order of 2026-12-16 be
 The order of 2026-12-16 replaced the product over the devices by this average: the product fell towards 0 % with every device added, also while every device had much headroom (eight devices of the owner's snapshot, each 38.9 % to 82.3 % free, gave 2.56 % as a product and give 62.93 % as the average).
 So identical devices keep their own share however many there are, a saturated device lowers the total by its share of the cores only, all devices busy is 0 and all free is 100.
 The sum runs in `math.fsum`, so the figure does not depend on the order of the devices.
-The figure is measured headroom - the CPU and memory the devices did not use in the step -, not schedulable capacity: how many more VMs the scheduler can place also depends on their sizes and on what is already reserved, which this chart does not read; the web says so beside the chart.
+The figure is measured headroom - the CPU and memory the devices did not use in the step -, not schedulable capacity: how many more VMs the scheduler can place also depends on their sizes and on what is already reserved, which this chart does not read; the web says so behind the i symbol of the chart.
 A device is available in a step when it sent a device sample in that step: its runner was up and measuring then.
 The hub keeps no history of the presence itself (`hub.device_presence` holds only the newest heartbeat), and a runner samples its device every 15 s while it runs, so the samples are the stored record of when a device was there.
 A device without a sample in a step is not available in it and is left out of that step's average, with its cores.
@@ -1320,6 +1320,7 @@ The weights are the cores of each device's reported capacity at the time of the 
 The path of at most 3 devices (`device_steps`, the loop in Python) and the path of more (`device_frees`, the device-free values computed in the database and handed over per step with the cores of each device, in the order of the devices) give the same pairs, and `total_free` takes the average of both in Python, so both give the same figure, bit for bit.
 The answer also names, per device, its own device-free value per step (null where it was not available or had no figure), and per step how many devices were available.
 The chart draws a line per device only for at most 3 devices (`DEVICE_LINES` of the web and of `agent_hub.monitoring.capacity`); with more devices listed the hub leaves every device's points out and says so (`device_points` false, each `points` empty), so the answer holds at most 3 devices times the window's steps of device points beside the total.
+On the monitoring page and on the start page ([ADR-1291](../adr/1291-device-capacity-on-the-start-page.md)) alike, the chart's i symbol stands beside its heading (criterion C15 of [06-web.md §12.3c](06-web.md#123c-calm-pages)).
 
 **Runner capacity per person (chart 2).**
 The measured CPU of the sessions and work VMs (test runs included) of the organization in the window, per person: CPU core-seconds, the CPU in cores (`cpu_ratio`) integrated over the time its samples cover.

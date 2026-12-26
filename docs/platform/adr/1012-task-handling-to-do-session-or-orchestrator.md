@@ -5,7 +5,7 @@ Status: Proposed (2026-12-12, the owner's order of the same day); amends [ADR-09
 [ADR-641](641-choose-the-model-of-every-task.md) §1 and §2 (the organization's role models, section 4).
 Meets [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) as section 7 decides (the owner,
 2026-12-13).
-Amended 2026-12-26 by [ADR-796](796-calm-pages.md#amendment-2026-12-26-explanations-stand-behind-the-i-symbol): what each of the three choices does (section 5) stands behind the i symbol.
+Amended 2026-12-26 by [ADR-796](796-calm-pages.md#amendment-2026-12-26-explanations-stand-behind-the-i-symbol): what each of the three choices does (section 5) and where each value of the setting applies (sections 4 and 5) stand behind the i symbol.
 
 - [KONZEPT](../KONZEPT.md): [E-82](../KONZEPT.md#e-82), [E-81](../KONZEPT.md#e-81), [E-65](../KONZEPT.md#e-65), [Idee 42](../KONZEPT.md#k-idee-42), [Idee 43](../KONZEPT.md#k-idee-43), [E-58](../KONZEPT.md#e-58)
 - Deviates from DESIGN.md: no
@@ -203,6 +203,7 @@ orchestrator session delegates to a subagent.
   The
   old row is kept in `hub.row_history` (E-66).
 - **Where each value applies** (the settings page says it next to each field):
+  Amended 2026-12-26: the settings page says it behind the i symbol beside each field, not visibly (criterion C15).
   - `session_model`: the task's model (ADR-641 §1) of a task handled by `session` whose first main session starts
     without a model the person chose - created with its prompt or `start` (whether the request named the handling or
     the organization's preselection gave it), or a to-do at its first prompt: stored on the task as if chosen, so the
@@ -281,6 +282,7 @@ orchestrator session delegates to a subagent.
   The page "Task handling" (`/o/:org/settings/task-handling`, an admin
   edits, a member reads) shows the four values with the defaults and where each applies (section 4); the models come
   from `GET /v1/orgs/{org}/models` (ADR-641 §4).
+  Amended 2026-12-26: where each value applies is not visible; it stands behind the i symbol beside its field (criterion C15).
   Every page keeps the calm-page and colour rules (06-web.md §12.3a,
   §12.3c).
 - **Agent tool.**

@@ -1468,7 +1468,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - the situations with their numbers on their sub-page `/o/:org/situation?show=<tile>`, their one place, linked by "Situations", whose way back "Home" leads to `/o/:org`;
   - "By person" on "Tasks" (§5.1a), its sub-page with the way back "All tasks" to `/o/:org/tasks`;
   - the link to "My subscriptions": its navigation entry;
-  - what each situation means (`attention.overview.hint.<tile>`), beside each situation below "More situations" of the sub-page and below the heading of the sub-page `/o/:org/situation?show=<tile>` (`home.situation.hint`), through the component of the situation view (`TileHint`);
+  - what each situation means (`attention.overview.hint.<tile>`), behind the i symbol beside "More situations" of the sub-page (`overview.more.info`, one paragraph per situation) and behind the one of the heading of the sub-page `/o/:org/situation?show=<tile>` (`home.situation.info`), both through `tileHint`;
   - the link to the task dashboard (`home.dashboard`): the navigation entry "Tasks" (`shell.nav.work`, `shell.bottom.tasks`), which opens the same page `/o/:org/tasks`;
   - the link to the open tasks by responsible person (`home.dashboard.people`, `/o/:org/tasks/all?group=person`): the full list `/o/:org/tasks/all` from the figure of all tasks on "Tasks" (`tasks.summary.link.total`), with the grouping by responsible person of its control "Group by" (`tasks.group.by`) while work management is on;
   - the name of the organization of the composer's context line (`home.org`): the organization switcher of the header (`org-switcher.current`);
@@ -2816,7 +2816,7 @@ The task list links here
 - From 1100 px of content the tab has the two columns of the DFX Work design (§12.3a), one column below, the cards right after the head and the tabs: on the left the card "About this task" (the fields panel) and the card "Activity" (the facts of the task); on the right the card "Agent", the card "Labels" and the milestones.
 - The card "Agent" holds the task's main agent with "Rename" (§4.0a, without its handle: the number is the head's), the hub's state line of §4.0 (`task.state`), where its main session runs and the agent combination (ADR-1027) with the card of a session that waits for or failed with `combination_unavailable`;
   the model, the handling, the main session as a link with its short ID, its state and the subagents at work, the monitor, the GitHub account (ADR-078), the rights profile (ADR-094) and the working modes (ADR-098, quiet rows, no chips), each a part of the one card with its title and its own actions.
-  What a value means (a company account, a private organization, an analysis task's profile) is its tooltip, never a sentence below it.
+  What the GitHub account means (a company account, a private organization) stands behind the (i) of its title, never in a sentence below it; why an analysis task keeps its profile is a state and stands below it.
 - The card "Labels" shows the task's labels with their count ("No labels yet." without one); "Add label" opens the dialog of the design: the task's labels, each with "Remove", the organization's other labels, each with "Add" (a search narrows them beyond 20), and "Save" and "Cancel";
   creating, renaming and archiving labels is the organization's own list, "Manage labels" in the foot of that dialog and on the task list, never the form of the dialog.
 - The fields of the task stand on this tab only: the other tabs show their own content, as the design does (the owner's order of 2026-12-18), and every field is one click away, on this tab.
@@ -4437,7 +4437,7 @@ private organization, where a line says that commits, pushes, pull requests and 
 released own account.
 The card "Agent" of the task page names the account that acts – the chosen one or, for "Automatic", the enabled
 workgroup or organization default, else "the task owner's own GitHub account (where released to this workgroup)" – and,
-as the value's tooltip (no sentence below it, the DFX Work design), for a company account that it commits and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and
+behind the (i) of its title (no sentence below the value, the DFX Work design), for a company account that it commits and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and
 names the person who gave the instruction as co-author (when that person has an own GitHub account; the task owner for a
 typed turn, ADR-636).
 Which accounts a workgroup offers and which account "Automatic" names the hub computes per
@@ -4622,7 +4622,7 @@ The full list is a route only then: `/subscriptions/access/kas` is a route of `o
 so with either switch off its address is the not-found page and its chunk is never loaded.
 The open cards join the section's refresh (`useFreshReload`: the interval of the subscription list, the return to the page and every reconnect of the live channel) and read their record again; the full list refreshes its open cards alike.
 The organization is named from its verified log, a private organization marked as the user's private one.
-The card's explanation is a closed disclosure (ADR-796 C6), "What is the KAS login?"
+The card says that every active admin can store, show and delete the login; its explanation stands behind the (i) beside its heading (ADR-796 C6).
 - Status (`GET /v1/orgs/{org}/kas`, opened with the organization's key by `openOrgKas` with the rule of a former author, `orgKasAuthorKey` of `orgkeys.ts`), never the password:
   - "Loading the KAS login…";
   - "No KAS login is stored.";
@@ -6894,6 +6894,11 @@ For C9 the sentences of `C9_ACCEPTED` there may show one full ID (ADR-796 §4, A
 package that converts it ([calm-pages-work-packages.md](../calm-pages-work-packages.md)).
 The list only shrinks: a
 listed route that passes fails the run and is removed in the change that made it pass, and no entry is added.
+The unit test `web/tests/core/explanations.test.ts` guards C15 on the catalogs of the client in German and English, the error catalog left out, without opening a page.
+It fails on a sentence of `web/src/ui/` that stands in no catalog.
+It also fails on a catalog text that may explain something (a sentence of six words or more, or any text of ten words or more), that is not only behind the i symbol and that the data file of its area (`web/tests/core/explanations/<area>.json`) does not name.
+Each entry of these files names why its text is visible; `open` marks an explanation that still has to move, and the number of these only goes down.
+Whether the named reason is right is for the review to judge.
 Reviews
 check the rule for every change of the web client (REVIEW.md "Calm pages").
 A change that converts a page lists every
