@@ -132,7 +132,7 @@ The review does not change files.
   Everything that does not meet this principle, such as a long list that needs scrolling, is a bug.
   A page opens with a compact overview; the full list is shown only on request, on a sub-page with its own address; nothing is removed, and function and content do not change.
   A list on a page that shows anything else as well has at most 10 entries, and no more than these are loaded from the Agent API.
-  If there are more, one link with the total ("Alle 137 anzeigen" / "Show all 137") leads to a page of its own for this list, which keeps the chosen filters.
+  If there are more, one link with the total ("Show all 137") leads to a page of its own for this list, which keeps the chosen filters.
   Only a page whose single purpose is one list has no limit of 10; it has search, filters and order (`web/src/ui/calm/FullListPage`).
   A list page brings further entries by itself while scrolling, usable by keyboard and screen reader, with a bounded number of rows in the document; this is the one way for the whole client, and there are no numbered pages.
   A control such as "50 more entries – show", "Load more", "Load all" or "Search further" exists nowhere.

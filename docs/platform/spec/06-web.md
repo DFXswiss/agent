@@ -6766,7 +6766,9 @@ A **list page** is a sub-page whose single purpose is one list.
 
 - A list on a page that shows anything else as well has at most 10 entries, and no more than these are loaded from the Agent API.
 - If there are more, one link with the total leads to the list page of this list ("Alle 137 anzeigen" / "Show all 137"), which keeps the chosen filters.
+- A total the hub bounds is shown as "mehr als {n}" / "more than {n}" in that link, never as an exact number.
 - Only a list page has no limit of 10; it has search, filters and order (`web/src/ui/calm/FullListPage`).
+- A list page may carry the filters and the figures that filter its one list; with those alone it is still a page whose single purpose is one list.
 - A control such as "50 more entries – show", "Load more", "Load all" or "Search further" exists nowhere: a list page brings further entries by itself while scrolling, and a search goes on the same way (§12.4).
 - The rule holds for tables, cards, trees and lists in dialogs alike; a selection field with search is no list.
 - Only a conversation (chat, transcript, messages) is the single purpose of its view and has no limit of 10; its older entries come while scrolling.
@@ -6784,7 +6786,7 @@ A **list page** is a sub-page whose single purpose is one list.
 - #: C3
   - Criterion: A list on a page that shows anything else as well has at most 10 items (the direct items of `ul`, `ol`, `tbody`, `[role=list]`, `[role=rowgroup]` inside `main`), and no more than these are loaded from the Agent API.
     A list with more shows its first ten in the page's main order and one link "Alle {n} anzeigen" / "Show all {n}" with the total to its list page, which keeps the chosen filters.
-    While the hub has not delivered the total, the link reads "Show all" without a number.
+    While the hub has not delivered the total, the link reads "Show all" without a number; a total the hub bounds is shown as "more than {n}".
 - #: C4
   - Criterion: A full list has its own route below its landing page (`<landing>/<name>`), a heading, a back link to the landing page, a search, a sort, the shared `WindowedList` of §12.4 for its rows (a bounded window that moves and loads while scrolling, without a control for more and without numbered pages) and filters as in C5.
     Its state stands in the address: sort and filters in the query (`?sort=`, one parameter per filter), the search text `q` in the fragment (`#q=…`), because a query reaches the hub on a reload and a search text is usually part of a sealed name or title (ADR-796, open decision D-796-4).
