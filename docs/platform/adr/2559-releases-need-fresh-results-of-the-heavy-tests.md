@@ -11,6 +11,7 @@ Amended by [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md
 Its points 1 and 2 are amended by [ADR-2852](2852-the-hub-measures-develop-every-night.md): the hub's measuring run starts the heavy test runs of `develop` by itself, in test VMs.
 Its point 2 is amended by [ADR-2968](2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md): a person may also order exactly the heavy test runs a branch touches, on one GitHub runner.
 Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-rule-stands-in-one-place): the working rule stands in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone, and the sentences of this decision that restated or contradicted it are replaced.
+Changed by the [amendment of 2026-12-26 in ADR-1065](1065-a38-test-and-review-protocol.md#13-amendment-of-2026-12-26-the-release-gate-is-an-ordinary-check): the release gate runs like an ordinary check and on no schedule; points 10, 13, 14, 16, 19 and 20 state that.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -70,36 +71,27 @@ Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-ru
    Changed by [ADR-2663](2663-one-row-per-heavy-test-run.md): it judges the heavy test runs in place of the single tests.
 10. The limit is exactly 72 hours, for the moment of judging: every heavy test needs a pass whose run is younger than that (owner's decision).
     There is no reserve before it, neither in the check nor in the gate, and a definition that names one is refused.
-    A green verdict names the time at which its oldest run gets 72 hours old; every judgement from then on is red.
-    What a late judgement leaves open is stated in point 14 and never shortens the limit.
+    A green verdict names no time until which it holds; what that leaves open is stated in point 14 and never shortens the limit.
 11. The status belongs to one commit, so a new head has none and needs a new check.
 12. The files of the head are read as data and nothing of the head runs.
-    The script comes from the commit of the workflow file that judges, which point 16 names for each event; for the release pull request's own run that is a merge commit with the files of `staging`.
+    The script comes from the commit of the workflow file that judges, which point 16 names; for the release gate that is a merge commit with the files of `staging`.
     `tests/platform/test_ci_start_rule.py` pins the scripts a control workflow runs.
 
 ### `staging` -> `main`: automatic
 
 13. The check is the item `heavy results` of the existing `release gate`, in place of its items per heavy suite.
     The item `response times` beside it judges the measurements of the endpoints the same way.
-    The gate judges on the events it already had and on its schedule, so no workflow, no new status and no minute of the CI budget is added.
-14. A green gate turns to `failure` on the first judgement after the 72 hours ended.
-    The gate judges when the release pull request `staging` -> `main` is opened, reopened, edited, marked ready or gets a new head, on a comment with a release record, on a run of a light workflow on `staging` (not the first attempt of a push run), on a dispatch on `main` and on its schedule.
-    What remains: between two of these events nothing ends a green status, so it can outlive the 72 hours.
-    GitHub starts far fewer scheduled runs than the cron line asks for.
-    Review 1 of #2559 measured it: a commit of `develop` was the tip for 479 minutes, about 32 scheduled runs were due and one run of the gate started; [ADR-1065](1065-a38-test-and-review-protocol.md) section 9 saw three runs in a day.
-    After a gap as long as the measured one a merge can pass with results about 80 hours old, and after a longer one with older results; no upper bound is known.
-    The same gap holds for a green `heavy results check` of `develop` -> `staging`, which the same runs of the gate end (point 19).
-    The status names the time until which it is valid, so whoever merges compares it with the clock, and a dispatch of the gate on `main` judges at once.
-    Before the first release that brings this decision to `main`, such a dispatch still runs the older gate of `main`, which judges no results.
+    The gate judges on the events of the release pull request, so no workflow and no new status is added.
+14. The gate judges when the release pull request `staging` -> `main` is opened, reopened or gets a new head, and when a person re-runs its newest run ([amendment of 2026-12-26 in ADR-1065](1065-a38-test-and-review-protocol.md#13-amendment-of-2026-12-26-the-release-gate-is-an-ordinary-check)).
+    A run after the 72 hours ended is `failure`; without a new run nothing ends a green status, so it can outlive the 72 hours.
+    So whoever merges re-runs the check before the merge, at the latest once both reviews are recorded.
     A check that is not done in time turns the status to `pending`: the gate ends it before the limit of its job, because a run that limit kills posts nothing.
-    The hub's merge executor does not close the gap: before a merge it reads the state of `release gate` on the head (kept for at most 10 minutes), and never the result file or the time a status names.
-    It is closed for good when the executor judges the result file at the moment of the merge; that is later work of the hub, not part of this decision.
+    The hub's merge executor does not close the gap: before a merge it reads the state of `release gate` on the head (kept for at most 10 minutes), and never the result file.
 15. The status `release gate` holds a merge on GitHub only once the ruleset of `main` requires it, as `docs/platform/runbooks/ci-rules/main.json` says, and today that ruleset does not ([ADR-1688](1688-the-merge-executor-decides-with-the-merge-assessment.md), [runbook](../runbooks/hub-only-merge-github-enforcement.md)).
     Until the owner applies that file, a person can merge `staging` -> `main` on GitHub past a red or pending gate, as happened with #2593, whose head had `release gate` pending.
     Only merges through the hub wait for the gate.
     The release review and the Cloudflare security review are enforced through `release gate` alone, so the same holds for them.
-16. Which file runs: the release pull request's own run uses the gate and the script of its merge ref, whose tree is that of `staging`.
-    Comment, `workflow_run` and schedule runs use those of `develop`, and a dispatch on `main` uses those of `main`.
+16. Which file runs: the release pull request's run uses the gate and the scripts of its merge ref, whose tree is that of `staging`; a re-run uses the same commit again.
 17. The light checks, the release review and the Cloudflare security review stay required on exactly the head, unchanged.
 
 ### `develop` -> `staging`: voluntary, by hand only
@@ -107,10 +99,9 @@ Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-ru
 18. A person may start `gh workflow run platform-heavy-results-check.yml` on `develop`; no event starts it, and no merge waits for it.
     The run posts the commit status `heavy results check` on the head of the release pull request ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md)).
 19. No ruleset requires that status.
-    A judging run of the release gate may only end a green one after its time; it never sets one green and never judges a head without one.
+    It holds for the moment of its run: nothing ends a green one, and the release gate neither sets nor reads it.
 20. `heavy results check` can be forged as `release gate` can, by any workflow of a branch with `statuses: write`, whose source is GitHub Actions as well.
     That includes `platform-heavy-results-check.yml` itself, started from a branch whose file lacks its first step.
-    The gate ends a green status only by the time in its text, so a forged text that names a time far ahead is never ended.
     It opens nothing, because no merge waits for this status; for `release gate` [ADR-1065](1065-a38-test-and-review-protocol.md) section 8 accepts the same limit.
 
 ### What has no heavy results check
@@ -154,10 +145,10 @@ Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-ru
 
 - **Keep the heavy runs on the release head**: every new head voids them, and the owner replaced that condition.
 - **Start the suites on a schedule**: then nobody decides when they run; the owner wants an order each time.
-- **A second workflow for `staging` -> `main`**: one more required status and one more schedule, although the release gate already has both.
+- **A second workflow for `staging` -> `main`**: one more required status, although the release gate already has one.
 - **An automatic check on `develop` -> `staging`**: that check is started by hand only.
-- **A reserve before the 72 hours end**, for example 12 hours: it would cover the measured gap of the schedule (point 14), but it would shorten the owner's limit to 60 hours.
-- **A shorter interval of the schedule**: GitHub delays and drops scheduled runs, so a faster cron line does not close the gap.
+- **A reserve before the 72 hours end**, for example 12 hours: it would shorten the owner's limit to 60 hours.
+- **A schedule or a comment that runs the gate again**: the owner wants an ordinary check that runs when a commit is pushed.
 - **Events of `develop` -> `staging` that start the gate**: a new head has no status to end, and that check is started by hand only.
 
 ## Amendment of 2026-12-24: the working rule stands in one place
