@@ -105,7 +105,7 @@ def repository(connection: Connection, org: UUID, repo: str) -> Repository:
 
 
 def _lead(connection: Connection, user: UUID, org: UUID, found: Repository, branch: str) -> Target:
-    if not rights.can(connection, user, rights.ORG_ADMIN, org_id=org, write=True):
+    if not rights.can(connection, user, rights.ORG_ADMIN, org_id=org):
         raise HubError("forbidden", detail={"reason": "org_admin"})
     row = connection.execute(BRANCH, (found.id, branch)).fetchone()
     if row is None or row[0] is None:
@@ -115,10 +115,10 @@ def _lead(connection: Connection, user: UUID, org: UUID, found: Repository, bran
 
 def _writes(connection: Connection, user: UUID, org: UUID, found: Repository, number: int) -> bool:
     """Whether the user is an admin of the organization or writes a workgroup of a task of the pull request."""
-    if rights.can(connection, user, rights.ORG_ADMIN, org_id=org, write=True):
+    if rights.can(connection, user, rights.ORG_ADMIN, org_id=org):
         return True
     rows = connection.execute(WORKGROUPS, (found.id, number, WORKGROUPS_MAX)).fetchall()
-    return any(rights.can(connection, user, rights.WG_WRITE, wg_id=row[0], write=True) for row in rows)
+    return any(rights.can(connection, user, rights.WG_WRITE, wg_id=row[0]) for row in rows)
 
 
 def _pull(
