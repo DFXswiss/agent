@@ -133,8 +133,22 @@ async def run_workvm_disk(context: Any) -> None:
             await asyncio.wait_for(context.stopping.wait(), DISK_INTERVAL)
 
 
+async def run_workvm_placed(context: Any) -> None:
+    """Daemon task `workvm_placed` (ML-18): every `INTERVAL` seconds the sessions' work VMs on other devices are held
+    against what the hub says of their placements (`placed_source.PlacedSource.settle`). A task of its own: a call to
+    another device never delays the passes of this device's own VMs, the boundary guard above all."""
+    workvms = workvms_for(context)
+    if workvms is None or workvms.deps.placed is None:
+        return
+    while not context.stopping.is_set():
+        await _round(workvms, "placed_pass", workvms.deps.placed.settle(workvms))
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(context.stopping.wait(), INTERVAL)
+
+
 TASKS = [
     TaskSpec("workvm", run_workvm),
     TaskSpec("workvm_health", run_workvm_health),
     TaskSpec("workvm_disk", run_workvm_disk),
+    TaskSpec("workvm_placed", run_workvm_placed),
 ]

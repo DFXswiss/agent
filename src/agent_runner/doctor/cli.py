@@ -86,21 +86,23 @@ def default_options() -> checks.DoctorOptions:
 
 
 WORKVM_SLOTS = (
-    "SELECT (SELECT count(*) FROM (SELECT slot FROM runner.workvm WHERE state = ANY(%s)"
+    "SELECT (SELECT count(*) FROM (SELECT slot FROM runner.workvm WHERE state = ANY(%s) AND remote_placement IS NULL"
     " UNION SELECT slot FROM runner.workvm_pool) AS held),"
     " (SELECT count(*) FROM runner.workvm WHERE state = 'stopped'),"
     " (SELECT count(*) FROM runner.workvm_wait WHERE kind = 'work'),"
     " (SELECT COALESCE(EXTRACT(EPOCH FROM now() - min(since)), 0)::bigint FROM runner.workvm_wait WHERE kind = 'work'),"
-    " (SELECT COALESCE(sum(memory_mib), 0) FROM runner.workvm WHERE state = ANY(%s))"
+    " (SELECT COALESCE(sum(memory_mib), 0) FROM runner.workvm WHERE state = ANY(%s) AND remote_placement IS NULL)"
     " + (SELECT COALESCE(sum(memory_mib), 0) FROM runner.workvm_pool),"
-    " (SELECT COALESCE(sum(disk_gib), 0) FROM runner.workvm WHERE state <> 'deleted')"
+    " (SELECT COALESCE(sum(disk_gib), 0) FROM runner.workvm WHERE state <> 'deleted' AND remote_placement IS NULL)"
     " + (SELECT count(*) FROM runner.workvm_pool) * 50"
 )
-"""Work VM slots held (a VM that is not stopped, a pool entry), stopped VMs, waiting requests, the age of the oldest in
+"""Only the work VMs on this device, never a session's VM the hub placed on another one (`workvm.records.live`). Work
+VM slots held (a VM that is not stopped, a pool entry), stopped VMs, waiting requests, the age of the oldest in
 seconds, the RAM (MiB) and the disk (GiB) work VMs and their pool hold (ADR-059 addendum 4, `workvm.records`)."""
 ADMISSION = (
     "SELECT kind, (CASE kind WHEN 'session' THEN (SELECT count(*) FROM runner.vm WHERE state = ANY(%s))"
-    " WHEN 'work' THEN (SELECT count(*) FROM runner.workvm WHERE state = ANY(%s)) ELSE 0 END),"
+    " WHEN 'work' THEN (SELECT count(*) FROM runner.workvm WHERE state = ANY(%s) AND remote_placement IS NULL)"
+    " ELSE 0 END),"
     " (SELECT count(*) FROM runner.workvm_wait w WHERE w.kind = k.kind AND (w.until IS NULL OR w.until > now())),"
     " (SELECT COALESCE(EXTRACT(EPOCH FROM now() - min(w.since))::int, 0) FROM runner.workvm_wait w"
     " WHERE w.kind = k.kind AND (w.until IS NULL OR w.until > now()))"

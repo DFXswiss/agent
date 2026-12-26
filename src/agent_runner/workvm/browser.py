@@ -778,25 +778,32 @@ class Browsers:
         """Every browser session of a closed task closes (`task_closed`); returns their IDs."""
         return await self._close_all("task_closed", lambda row: row.task_id == task_id)
 
+    async def _endable(self) -> Callable[[str | None], bool]:
+        """Whether a pass may end the VM of an ID now: every one, but while the volume of the slot homes is away
+        (`WorkVms.volume_away`) only one on another device, which has no disk there. The deletion of a VM of this
+        device would count as done and mark it deleted while its disk stays."""
+        if not await self.workvms.volume_away():
+            return lambda _workvm_id: True
+        elsewhere = {vm.id for vm in await vm_records.placed(self.db)}
+        return lambda workvm_id: workvm_id in elsewhere
+
     async def credit_pass(self) -> list[str]:
-        """The browser sessions of organizations whose credit is used up close (`credit_exhausted`). Nothing while the
-        volume of the slot homes is away (`WorkVms.volume_away`, as `idle_pass`); the next desired state closes them."""
-        if await self.workvms.volume_away():
-            return []
-        return await self._close_all("credit_exhausted", lambda row: self.workvms.deps.exhausted(row.org_id))
+        """The browser sessions of organizations whose credit is used up close (`credit_exhausted`), of those whose VM
+        may end now (`_endable`); the next desired state closes the others."""
+        exhausted, endable = self.workvms.deps.exhausted, await self._endable()
+        return await self._close_all("credit_exhausted", lambda row: endable(row.workvm_id) and exhausted(row.org_id))
 
     async def idle_pass(self) -> list[str]:
         """Browser sessions without a call for their `idle_seconds` close (`browser_idle`); a session whose call
-        runs now or whose screen a person has is skipped. Then browser VMs no open browser session refers to go
-        (`sweep`). Nothing while the volume of the slot homes is away (`WorkVms.volume_away`): a deletion would count
-        as done and mark the VM deleted while its disk stays; the next round closes them."""
-        if await self.workvms.volume_away():
-            return []
-        now = self.now()
+        runs now or whose screen a person has is skipped, and one whose VM may not end now (`_endable`) waits for a
+        later round. Then browser VMs no open browser session refers to go (`sweep`)."""
+        now, endable = self.now(), await self._endable()
         closed = await self._close_all(
             "browser_idle",
             lambda row: (
-                row.session_id not in self.persons and now - row.last_call_at >= timedelta(seconds=row.idle_seconds)
+                endable(row.workvm_id)
+                and row.session_id not in self.persons
+                and now - row.last_call_at >= timedelta(seconds=row.idle_seconds)
             ),
             wait=False,
         )
@@ -825,14 +832,12 @@ class Browsers:
 
     async def sweep(self) -> list[str]:
         """Delete live browser VMs that no open browser session refers to (left by a race with a teardown) unless
-        their session is starting one now; returns their IDs. Nothing while the volume of the slot homes is away
-        (`WorkVms.volume_away`)."""
-        if await self.workvms.volume_away():
-            return []
+        their session is starting one now or they may not end now (`_endable`); returns their IDs."""
+        endable = await self._endable()
         referenced = {row.workvm_id for row in await rows.open_rows(self.db)}
         removed: list[str] = []
-        for vm in await vm_records.live(self.db, "starting", "running", "stopping", "stopped"):
-            if vm.scope != BROWSER_SCOPE or vm.id in referenced:
+        for vm in await vm_records.every(self.db, "starting", "running", "stopping", "stopped"):
+            if vm.scope != BROWSER_SCOPE or vm.id in referenced or not endable(vm.id):
                 continue
             lock = self.locks.get(vm.session_id or vm.requested_by)
             if lock is not None and lock.locked():

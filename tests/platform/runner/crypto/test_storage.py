@@ -154,6 +154,10 @@ def test_contexts() -> None:
     assert storage.outbox_context(2**63 - 1, "event") == "9223372036854775807:event"
     assert storage.scope_key_context("org", "o", 0) == "org:o:0"
     assert storage.credential_context("u", "openrouter", 7) == "u:openrouter:7"
+    assert storage.work_call_context("wvm-0000000a", "p") == "workvm:wvm-0000000a:p"
+    for vm, placement in (("", "p"), ("a:b", "p"), ("wvm-0000000a", ""), ("wvm-0000000a", "a:b")):
+        with pytest.raises(ValueError, match=r"workvm_id|placement_id"):
+            storage.work_call_context(vm, placement)
     for bad in (-1, True, 2**63, cast(int, "1")):
         with pytest.raises(ValueError, match="origin_seq"):
             storage.outbox_context(bad, "event")
