@@ -2288,6 +2288,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Seit 2026-12-15 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Entscheid des Owners, wörtlich: „ja, entfernen, auch für docs“, auf die Frage, ob das Release-Gate aus `DFXswiss/packages` und auch aus `DFXswiss/docs` entfernt wird):
   Ein Kern-Repository ohne `staging` braucht für seinen Release-Pull-Request `develop` → `main` nur dessen eigene Prüfungen, kein Release-Review, kein Cloudflare-Security-Review und kein Release-Gate (Abschnitt 4).
   Für `staging` → `main` ändert sich nichts.
+  Seit 2026-12-26 (Abschnitt 12, Auftrag des Owners) gilt das nicht mehr für `DFXswiss/packages`: Es hat `staging` und ein Release-Gate wie `DFXswiss/agent`.
 - **Seit 2026-12-16 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Abschnitt 8, Entscheid des Owners, wörtlich: „das scheint mir ein fehler zu sein“ zu Suiten, die auf einen Start von Hand warten):
   In `DFXswiss/agent` startet das Release-Gate jede aufwendige Suite auf dem neuesten Head von `staging` selbst, einmal pro Head, auf GitHub Actions.
   Seit 2026-12-17 (Abschnitt 9) führt der Push nach `staging` die aufwendigen Suiten als aufgerufene Workflows eines Laufs von `release suites` aus, dessen Jobs in den Checks des Release-Pull-Requests stehen; der Start durch das Release-Gate bleibt der Rückfall.
@@ -2310,7 +2311,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   In `DFXswiss/agent` startet nichts einen aufwendigen Test von selbst, und ein aufwendiger Lauf auf dem Release-Head entfällt.
   An seine Stelle treten die Ergebnisse in `docs/platform/test-results.csv`, die das Release-Gate vor `main` selbst liest; `develop` → `staging` wartet auf keines (Entscheid des Owners vom 2026-12-24).
   Was ein Pull Request testet und misst und was der Release nach `main` braucht, steht nur in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
-  Ein grüner Status kann in einer Lücke des Zeitplans von GitHub stehen bleiben, nachdem ein Ergebnis zu alt wurde (ADR-2559 Punkt 14).
+  Ein grüner Status bleibt bis zum nächsten Lauf stehen, auch wenn ein Ergebnis inzwischen zu alt ist (ADR-2559 Punkt 14).
+  Seit 2026-12-26 läuft das Release-Gate wie eine gewöhnliche Prüfung: beim Öffnen und Wiederöffnen, bei jedem Push des Release-Pull-Requests und über den Re-run-Knopf von GitHub, nie nach Zeitplan ([ADR-1065](adr/1065-a38-test-and-review-protocol.md) Abschnitt 13).
   Release-Review und Cloudflare-Security-Review bleiben Pflicht.
 
 <a id="e-60"></a>
@@ -2356,6 +2358,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Für Merges in `develop` von DFXswiss/agent genügen dabei Review 1 ohne Merge-Blocker und grüne Prüfungen am selben Head; Review 2 bleibt Pflicht und folgt dem Merge ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md), „Amendment (2026-12-24)“).
   Eine Person hält einen Merge weiter zurück: mit dem Freeze, mit „Aus“ beim Pull Request oder mit dem Draft-Hold.
   Das gilt, solange der Schalter `hub_self_merge` an ist ([Lebenslauf eines Pull Requests](../pull-request-lifecycle.md), „The hub merges by itself“).
+- **Nachtrag (Entscheid des Owners vom 2026-12-26):** Zum Satz „Einen Entwurf nimmt der Hub erst heraus, wenn keine Session mehr daran arbeitet“: „das ist falsch, sobald review 2 ohne merge blockierende mängel ist soll direkt gemerged werden, wenn der pr von mir kommt.“
+  „wichtig: das gilt für alle repos, auch für agent: das automatische mergen gilt nur, wenn der pr bzw die dazugehörende session von mir erstellt worden ist oder von“ dem anderen Admin der Organisation; „es gilt nicht für tasks und pr von“ einem Mitglied.
+  Von selbst merged der Hub nur noch den Pull Request, den ein Task eines Admins der Organisation erstellt hat, und nur den nimmt er von selbst aus dem Draft; die Rolle liest er im Moment des Entscheids aus der geprüften Mitgliedschaft.
+  Jeder andere wartet mit dem Grund `not_admin` auf eine Person, auch mit „an“, mit der Arbeitsweise `auto_merge` oder in einer Klasse; ein Merge-Auftrag eines Admins und der Merge durch eine Person bleiben.
+  Eine Session, die noch arbeitet, oder eine Eingabe, die noch nicht zugestellt ist, hält den Pull Request eines Admins nicht mehr auf; insoweit ist der Nachtrag vom 2026-12-24 überholt ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), Zusatz vom 2026-12-26).
 - **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
   er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
   und mergen nur noch releases nach main manuell.“
@@ -2981,11 +2988,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Bedienelement, die aktiven sichtbar.
   Geändert wird nur die Darstellung, nie die Funktion und nie der Inhalt.
   Was
-  „kompakt“ heisst, ist messbar festgelegt (Kriterien C1–C14 in [ADR-796](adr/796-calm-pages.md) und
+  „kompakt“ heisst, ist messbar festgelegt (Kriterien C1–C15 in [ADR-796](adr/796-calm-pages.md) und
   [spec/06-web.md §12.3c](spec/06-web.md#123c-calm-pages): Höhe der aufgerufenen Seite, höchstens zehn Einträge je
   Liste, Unterseite mit Suche und Sortierung, Filter, zugeklappte Einzelheiten, Zeit ohne Millisekunden, Zustände in
   Worten, Namen statt IDs, eine Sprache, Befehle nie als einziger Weg, kein seitliches Scrollen, gefährliche Aktionen
-  abgesetzt, Zusammenfassung zuerst).
+  abgesetzt, Zusammenfassung zuerst, Erklärtexte hinter einem i-Symbol).
   Die Regel gilt im Agent-Repository allgemein: `CONTRIBUTING.md` und `REVIEW.md`
   machen ihren Bruch zum Review-Befund.
 - **Wortlaut:** „Jede Seite soll grundsätzlich, wenn man sie aufruft, nur Daten zeigen, die leicht verständlich,
@@ -3017,7 +3024,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Millisekunden, Listen zeigen die relative Zeit mit der genauen Zeit auf Wunsch.
   Lässt [E-43](#e-43) (ein Task sieht
   aus wie Claude Code) und [E-21](#e-21) (Aufgabenübersicht als Menüpunkt) unverändert.
-- **Umsetzung:** teils – [ADR-796](adr/796-calm-pages.md): die Kriterien C1–C14 mit ihrer Begründung, die gemeinsamen
+- **Umsetzung:** teils – [ADR-796](adr/796-calm-pages.md): die Kriterien C1–C15 mit ihrer Begründung, die gemeinsamen
   Bausteine in `web/src/ui/calm/`, die Prüfung im Volumentest an beiden Bildschirmgrössen mit der Ausnahmeliste
   `web/e2e/volume/calm-allow.ts`, die nur kürzer wird, und vier umgebaute Seiten (`/subscriptions`,
   `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`).
@@ -3029,6 +3036,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zugeklappt, die Diagramme stehen untereinander in voller Breite – Ausnahmen von C6 und C2 für diese Seite ([ADR-796](adr/796-calm-pages.md) §8, [E-30](#e-30)).
   **Geändert 2026-12-19** für die Übersicht der offenen Pull Requests (`/o/:org/open-pulls`, mit #1828 `/o/:org/pulls`): das Liniendiagramm „Offene Pull Requests im Verlauf“ steht offen ganz oben, über der Zusammenfassung – Ausnahmen von C6 und C14 für diese Seite ([ADR-796](adr/796-calm-pages.md) §10, [ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) §8).
   Wortlaut des Auftrags: „line chart at the very top of the unified Pull Requests page /o/:org/pulls“.
+  **Geändert 2026-12-26** für alle Seiten: ein Text, der erklärt, wie eine Seite, eine Zahl, ein Filter oder ein Bedienelement funktioniert, steht hinter einem i-Symbol daneben (Kriterium C15, [ADR-796, Nachtrag vom 2026-12-26](adr/796-calm-pages.md#amendment-2026-12-26-explanations-stand-behind-the-i-symbol)).
+  Die bestehenden Seiten werden in eigenen Pull Requests angepasst.
   **Geändert 2026-12-26** für jede Liste der Web-App: Eine Liste auf einer Seite, die noch etwas anderes zeigt, hat höchstens 10 Einträge, und ein Link mit der Gesamtzahl führt auf ihre Listenseite.
   Nur eine Seite, deren einziger Zweck eine Liste ist, und ein Gespräch haben diese Grenze nicht; ein Bedienelement für weitere Einträge gibt es nirgends ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) §12 mit dem Wortlaut, [ADR-796](adr/796-calm-pages.md) §12).
   `/o/:org/pulls` darf höher sein, als C2 erlaubt – Ausnahme von C2 für diese Seite –, hat aber keine Ausnahme von C3.
@@ -3106,8 +3115,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   no new sessions while others have room.“
   Umgesetzt als achter Punkt der Ja-Nein-Frage vor der
   Reihenfolge (ADR-819 §5) ([ADR-910](adr/910-a-strained-device-takes-no-new-session-while-another-has-room.md)): ein Gerät, auf
-  dem VMs warten, das keinen freien VM-Platz hat oder dessen RAM knapp ist, ist kein Kandidat, solange ein anderes
-  aufnahmefähiges Gerät nichts davon hat.
+  dem VMs auf RAM warten oder dessen RAM oder Festplatte knapp ist, ist kein Kandidat, solange ein anderes
+  aufnahmefähiges Gerät nichts davon hat; die Zahl freier VM-Plätze entscheidet seit dem 2026-12-26 nichts mehr (E-84 Punkt 1, [ADR-2928](adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md)).
   Die Reihenfolge bleibt die Auslastung allein.
 - **Geändert am 2026-12-22 (Auftraggeber):** „die agent api muss doch wissen wie stark die runner frei sind, dafür braucht es doch diese zahl“ – gesagt über eine Zahl der freien Kapazität eines Geräts (1 ganz frei, 0 an der Grenze), die auch die Festplatte zählt.
   Seither hat jedes Gerät alle 15 Sekunden neben der Auslastung diese Zahl: den kleinsten der drei freien Anteile von CPU, RAM und Festplatte ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), D-2020-15).
@@ -3896,7 +3905,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Das ersetzt die frühere Fassung mit genau 12 Grössen von 1 bis 12 Kernen.
      Zu jedem Paket gehören gratis 15 GiB Festplatte: Eine VM mit N Paketen hat 15·N GiB.
      Die Festplatte folgt aus den Kernen, wird nie für sich gewählt und hat keinen eigenen Preis.
-     Auf Geräten der Klasse M6 wird sie nicht überbucht: Die Festplatten aller VMs, die ein solches Gerät vergibt, passen zusammen auf das Gerät (zur Klasse M5 Punkt 11).
+     **Es entscheidet, was wirklich frei ist, auf jeder Klasse gleich** (Entscheid des Auftraggebers vom 2026-12-26, intern#800, V1 und V2): Ein Gerät bekommt eine VM, wenn seine gemessene freie CPU, sein gemessener freier RAM und seine gemessene freie Festplatte sie halten.
+     Nie entscheidet eine Anzahl Plätze, Sitzungen oder VMs, und nie der schlimmste Fall, dass alle Festplatten zugleich voll werden.
+     Von der freien Festplatte bleibt eine feste Reserve frei, ein Zehntel und mindestens 20 GiB, und abgezogen wird, was seit der Messung zugesagt ist; eine neue VM zählt mit dem, was sie beim Start wirklich braucht, höchstens 16 GiB.
+     Die Summe der Nenngrössen darf damit grösser sein als das Gerät; an der Reserve kommt nichts Neues dazu, und das Gerät gibt Platz zurück ([ADR-2928](adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md)).
+     Das ersetzt den früheren Satz, dass die Festplatte auf der Klasse M6 nicht überbucht wird.
      Herleitung der 15 GiB (Messung auf dem Mac Mini M6 der Plattform, 2026-12-14): eine SSD von 256 GB gibt etwa 245 GB = 228 GiB; 12 × 15 = 180 GiB lassen 48 GiB (etwa 52 GB) für macOS, Images und den Runner.
      15 GiB ist die grösste ganze Zahl mit sicherer Reserve: 16 GiB liessen nur 36 GiB, ohne Platz für ein macOS-Update, und 20 GiB je Paket (240 GiB) passten nicht ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) D3).
   2. **Die einzige Grössenangabe sind die Kerne; ohne sie 1 Kern.**
@@ -3918,7 +3931,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Die Preisliste dafür gilt erst, wenn der Auftraggeber die Abrechnung einschaltet.
   6. **Noch kein Überbuchen.**
      Ein Gerät vergibt nicht mehr Pakete, als es hat; leichtes Überbuchen bei mehreren Kunden ist ausdrücklich noch nicht angeordnet.
-     Das ist entschieden, aber für die Kerne noch nicht gebaut: Die Zulassung eines Geräts zählt RAM (mit Reserve) und Festplatte, nicht die Kerne, und [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) ändert sie nicht; die VMs eines Geräts können zusammen mehr Kerne haben als das Gerät („What stays open“, Teil D).
+     Das ist entschieden, aber für die Kerne noch nicht gebaut: Die Zulassung eines Geräts prüft freie CPU, freien RAM und freie Festplatte (Punkt 1), nicht die Summe der vergebenen Kerne, und [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) ändert sie nicht; die VMs eines Geräts können zusammen mehr Kerne haben als das Gerät („What stays open“, Teil D).
   7. **Kein Überschuss im ersten Jahr.**
      Der Preis ist so kalkuliert, dass die Beschaffung eines Geräts plus der Strom eines Jahres gleich den Einnahmen eines Jahres bei 25 % Auslastung nach Abzug des Referrals sind; Steuern und alle übrigen Abgaben bleiben aussen vor.
      Herleitung: ein Mac Mini M6 (12 Kerne, 32 GB, 256 GB) kostet CHF 1'299 (Schweizer Listenpreis inkl. MWST) = USD 1'511.78 bei 1 CHF = 1.1638 USD (Kurs vom 2026-12-11).
@@ -3971,7 +3984,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
       Messung auf der laufenden Plattform am 2026-12-14 gegen 09:10 UTC: Session-VMs haben auf den beiden Mac Studio 12 vCPU und 8 GiB, auf dem Mac Mini M6 4 vCPU und 8 GiB; Arbeits-VMs meist 4 vCPU und 8 GiB, sonst 8/16 oder 16/32.
       Gleichzeitig liefen auf dem Mac Studio mit 256 GB 3 Session- und 18 Arbeits-VMs (etwa 152 vCPU auf 36 Kernen), auf dem mit 512 GB 6 und 41 (etwa 248 vCPU auf 36 Kernen), auf dem Mac Mini 2 und 4 (24 vCPU auf 12 Kernen).
       Über 1'392 Aufgaben seit dem 2026-12-02 waren 49'932 vCPU-Stunden und 71'039 GiB-Stunden reserviert, etwa 1,4 GiB je vCPU; mit 6 GiB je vCPU hätte der Mac Studio mit 512 GB nur etwa 81 vCPU gehalten, der mit 256 GB etwa 38.
-      Regel: Die Änderung darf nicht verringern, wie viele VMs die eigenen Geräte des Betreibers gleichzeitig halten; deshalb gilt die Prüfung der Festplattensumme (kein Überbuchen der Festplatte) nur für die Klasse M6.
+      Regel: Die Änderung darf nicht verringern, wie viele VMs die eigenen Geräte des Betreibers gleichzeitig halten; deshalb galt die Prüfung der Festplattensumme nur für die Klasse M6; seit dem 2026-12-26 gibt es sie auf keiner Klasse mehr (Punkt 1).
       Folgen: Session-VMs haben 4 Kerne und 8 GiB, also weniger vCPU als die 12, die sie heute auf den Mac Studio haben, bei gleichem RAM.
       Arbeits-VMs mit 16 Kernen gibt es weiter auf M5, auf M6 ist die grösste 12.
       Die Klasse M5 wird nie verrechnet, nie einer anderen Organisation angeboten, hat keinen Kundenpreis und steht nicht auf der Seite; sie bleibt dem DFX-Workspace.
@@ -4939,7 +4952,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: Der Live-Kanal `GET /v1/stream` und die WebSockets `/v1/device/ws`, `/v1/sessions/{session}/terminal/{request}`, `/v1/device/terminal/{request}`, `/v1/vnc/{request}` und `/v1/device/vnc/{request}` bleiben offen.
     Der Long Poll `POST /v1/me/host/poll` wartet bis zu 20 s; Terminal und Fernbildschirm warten bis zu 120 s auf ihr anderes Ende (`agent_hub.vnc.relay.PAIR_SECONDS`).
     `POST /v1/device/host/request` hält die Anfrage des Geräts nach der Zulassung bis zu 20 s, bis die Brücke geantwortet hat (`agent_hub.hostbridge.routes.HOLD`).
-    `POST /v1/device/loki/query` ruft den Log-Speicher innerhalb der Anfrage auf und wartet bis zu 20 s auf ihn (`agent_hub.loki.client.TIMEOUT_SECONDS`); es ist der einzige Aufruf eines anderen Systems innerhalb einer Anfrage des Hubs.
+    `POST /v1/device/loki/query` wartet seit #2868 nur noch für einen älteren Runner auf den Log-Speicher, bis zu 20 s (`agent_hub.loki.client.TIMEOUT_SECONDS`); das ist der einzige Aufruf eines anderen Systems innerhalb einer Anfrage des Hubs.
+    Ein Gerät mit `loki.pending` bekommt sofort `pending`, der Hub fragt den Log-Speicher nach der Anfrage, und das Gerät holt die Antwort mit eigenen Aufrufen ab (`agent_hub.loki.pending`).
     Ganze Dateien in einer Antwort, ohne Grenze ihrer Grösse: `GET /downloads/runner/{name}` und die Auslieferung des Web-Builds (`GET /assets/{name:path}`, `GET /build-manifest.json`, `GET /agents.md`, `GET /manifest.webmanifest`, `GET /sw.js`, `GET /icons/{name}`, die Seite `index.html` für jede Route von `SPA_ROUTES` und die Auffangroute `GET /{rest:path}`).
     Grosse Körper: die Chunks von Kontexten (bis 2 MiB), Anhängen (bis 1 MiB) und Laufprotokollen (bis 256 KiB), je mit 28 B Versiegelung.
     Ebenso 17 weitere Routen mit Körpern bis 4 MiB (`EVENT_BATCH_BYTES`), darunter `POST /v1/events`, `POST /v1/device/outbox`, `POST /v1/orgs/{org}/log`, `POST /v1/wraps` und `POST /v1/device/pr-watch`; der Bericht eines Monitor-Laufs (etwa 1,85 MiB).
@@ -4952,7 +4966,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: Eine Anweisung einer Aufgabenabfrage darf 10 s dauern (`agent_hub.tasks.query.STATEMENT_TIMEOUT_MS`, [03-api.md Abschnitt 4.6](spec/03-api.md#46-tasks-and-sessions), [ADR-906](adr/906-work-management.md) §6).
     Der Pool des Hub-Prozesses hat 10 Verbindungen (die Voreinstellung `max_size` von `agent_hub.db.pool.open_pool`), und eine Anfrage wartet bis zu 30 s auf eine (`agent_hub.app.POOL_OPEN_TIMEOUT_SECONDS`, als `timeout` an `open_pool` übergeben).
     Eine wiederholte Lesung wartet bis zu 30 s, bis die erste Zeile ihres Schlüssels im Leseprotokoll steht (`agent_hub.http.readlog.FIRST_WAIT_SECONDS`); `GET /v1/health` wartet bis zu 2 s auf eine Verbindung (`agent_hub.health.routes.PROBE_TIMEOUT_SECONDS`).
-    `POST /v1/device/loki/query` ruft den Log-Speicher innerhalb der Anfrage auf und wartet bis zu 20 s auf ihn (`agent_hub.loki.client.TIMEOUT_SECONDS`).
+    `POST /v1/device/loki/query` eines älteren Runners wartet bis zu 20 s auf den Log-Speicher (`agent_hub.loki.client.TIMEOUT_SECONDS`).
     Beratende Sperren (`pg_advisory_xact_lock`, 55 Stellen im Python-Code von `src/agent_hub` und zwei Trigger) warten ohne Grenze, denn kein Anfrageweg setzt einen `lock_timeout`; die Audit-Sperre `AUDIT_LOCK` (`agent_hub.audit.chain.append_audit`) nimmt jede schreibende Anfrage; alle Stellen stehen in ADR-1191 Abschnitt 9.
     Die erste Lesung jedes Schlüssels im Leseprotokoll nimmt sie seit #1653 nur, wenn sie frei ist (`pg_try_advisory_xact_lock`), und wartet sonst nicht (ADR-063 Abschnitt 3, Nachtrag vom 2026-12-18).
     Aus demselben Grund wartet eine Anfrage ohne Grenze auf jede Zeilensperre (`SELECT ... FOR UPDATE`/`FOR SHARE` ohne `NOWAIT` oder `SKIP LOCKED`, ein widersprechendes `UPDATE` oder `DELETE`); nur die Anweisungen einer Aufgabenabfrage enden bei beiden Sperren nach ihrer Zeitgrenze von 10 s.
@@ -5200,6 +5214,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Bei den anderen (Stand 2026-12-08, gemessen mit einer grossen echten Organisation bei 1470 × 923 px): Seiten sind beim Aufruf viele Bildschirmhöhen lang (Pull Requests 15, Einträge ohne Gerät im Monitoring 13, Audit 11, Konto und Sicherheit 9, Session 8,5, Benachrichtigungen 4,2, Workgroup-Einstellungen 3,5); Zeiten stehen mit Millisekunden;
     Zustände, Operationstypen und Audit-Aktionen stehen als roher Code; IDs stehen statt Namen; ein Befehl ist an mehreren Stellen der einzige Weg; Anrede, Begriffe und Schreibweise wechseln.
     Jede Route, die die Prüfung noch nicht besteht, steht in der Ausnahmeliste `web/e2e/volume/calm-allow.ts` mit ihrem Arbeitspaket; eine Route, die sie besteht, steht nicht darin (sonst schlägt der Lauf fehl), und die Liste wird nur kürzer.
+    Das Kriterium C15 (Erklärtexte hinter dem i-Symbol, seit 2026-12-26) ist auf den bestehenden Seiten, auch den umgebauten, noch nicht überall umgesetzt; das geschieht in eigenen Pull Requests.
     Die Telefongrösse und die drei Support-Seiten sind im Browser noch nicht angesehen.
     Die Änderung vom 2026-12-26 (höchstens 10 Einträge je Liste neben anderem Inhalt, Listenseiten laden beim Scrollen, kein Bedienelement für weitere Einträge) ist festgelegt, aber noch nicht gebaut
   - Schließt: für die Änderung vom 2026-12-26 die Pull Requests der einzelnen Bereiche; Arbeitspakete WP-2 … WP-8 in [calm-pages-work-packages.md](calm-pages-work-packages.md); für Anrede und Begriffe (WP-7, WP-8) vorher die Entscheide D-796-1 und D-796-2 des Auftraggebers ([ADR-796](adr/796-calm-pages.md))

@@ -133,8 +133,9 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   Polls keep waiting tickets alive for thirty seconds, and every answer renews the lease.
   The disk decides like the RAM (WORK-DISK): a start whose disk does not fit the caller's device now gets no grant there, holds neither its grant nor its turn, and is weighed for a move to a device where it fits now.
   A start that no device the session may use can ever hold ends at once with `impossible` and a message that names the disk; a wait for the disk or for a move ends after 300 s with `impossible` and the reason `wait` (`starts.BACKSTOP`).
-  While neither ML-19 (`placed_test_runs`) nor ML-18 (`work_vm_anywhere`) is on, a test VM is bound to the device of its session: the message of a disk wait names that device and says when another device had room (`starts.waited`).
-  A waiting start of the kind `work` is kept while its session is working, idle, being prompted or resuming (`starts.LIVE`).
+  While neither ML-19 (`placed_test_runs`) nor ML-18 (`work_vm_anywhere`, for a device that announced `work.placed`) is on, a test VM is bound to the device of its session: the message of a disk wait names that device and says when another device had room (`starts.waited`).
+  A waiting start of the kind `work` ends once the task of its session is closed.
+  Until then it is kept while its session is working, idle, being prompted or resuming (`starts.LIVE`).
   In any other state that is no end of the session, such as suspended or `vm_assigning`, it is kept only while a `test.run` of the session runs on the asking device, and ends otherwise (`starts._live`).
   After a `busy` answer to the session's release the hub asks no new release for 60 s (`starts.BUSY_HOLD`).
   Where only the disk of the device's ready agent pool VMs lets the start fit and no device with headroom takes it, the hub grants it with the order to give that disk back (`grant_yield`); the runner claims only unassigned pool VMs, inside its admission lock together with the work VM's row.
@@ -508,12 +509,17 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   After each build only the
   newest `ready` image stays (`workvm.image.retire_superseded`): every older one loses its instance, its exported disk
   and the template an earlier version kept beside it and becomes `retired`; one that cannot be removed stays `ready` until the next build.
-  A start that read an image just before it was retired is made from the one that is ready now (`WorkVms._base`).
+  A start makes its base and clone once more, from the image that is ready now, only when all of this holds (`WorkVms._replaced`): they failed with an error of Lima or because their image is missing, another image is ready, and what the failed clone left could be deleted.
+  Otherwise the start fails with the first error.
+  A clone that succeeds is kept, also when its image was retired meanwhile.
+  A start of the warm pool is not made again: its entry goes, and the next refill makes a new one.
   The
   daemon's orphan pass deletes each slot's clone base of a `retired` image, unless a live VM or pool entry still names
   that image.
   An exported image keeps no build instance: `workvm.image.drop_exported` deletes it once the image is registered.
   A slot has a clone base only while it has a VM: the base is made from the exported disk before the clone and deleted with the slot's last VM or pool entry (`WorkVms._end_bases`); the sweep repeats a deletion that failed.
+  A start creates its base and clones it under the slot's base lock, and a cancelled start gives that lock back only once the running `limactl` call ended (`lima.settled`), so no base is deleted under a clone.
+  The template of a base lies beside the exported disk only while the base is created; one that a crash of the daemon left goes at its next start (`service.Bases.clear_templates`).
 - Disks without flush requests (HOT-61, ADR-059 addendum 6): the udev rule
   `/etc/udev/rules.d/60-workvm-write-through.rules` sets `queue/write_cache` of every virtio disk (`vd*`, at boot and
   for every disk attached later) to `write through`, so the guest sends no flush requests.
@@ -598,6 +604,8 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
   opening, and `/workspace`, `/tmp`, `/var/tmp`, `/root`, `/home`, the container runtime's directories, `/var/lib/workvm`
   (the jobs, `workvm-browse` screenshots) and `/var/lib/workvm-browser` (the platform browser's state) bind-mounted onto
   it; docker, containerd and the platform browser stop while their directories move.
+  The loop device under the volume writes with direct I/O, set before each mount: through the page cache of the VM's disk a commit on the volume waited for what every other process had written, more than 100 ms under load (measured on 2026-12-26).
+  A device that does not take direct I/O is refused (`direct_io`).
   What the task installs - `/usr`, `/opt`, `/srv`, `/var/cache`, `/var/lib/apt`, `/var/lib/dpkg` - is overlaid with its
   upper layer on the volume (the image's tree below, nothing copied), so the task's installs and its files share one
   encrypted pool; beside the volume grow only the journal (capped at 256 MiB by the image), the other logs, `/etc` and
@@ -855,6 +863,10 @@ refused address-independently; private ranges are in the table.
   stay, but `install` first writes the wrapper and sudoers without them (the runner can no longer act as them), then
   kills every process of them before the new anchor loads (while the old anchor still names them); the new anchor ends
   with `# retired slot account` and one `block return out quick user U` per such account.
+  An installation the device started itself (`agent_runner.workvm.cli` `main`, ADR-1821 section 14) refuses instead while such an account runs a VM (`workvm_slots_busy`).
+  With `--check` it changes nothing and answers, before the runner restarts, whether the settings give the device fewer slots than are installed, or one the anchor blocks, while a slot account runs a VM.
+  With `--check-running`, for a runner that is not restarted, it refuses such a change whether a VM runs or not (`workvm_slots_changed`).
+  It never adds a slot: it keeps to those the installed wrapper names, which are the ones a runner counts at its start; when that wrapper names none of the slots of the settings, it refuses with `workvm_slots_busy` and `unknown`.
   `check` accepts such
   block-all rules of accounts that are not slots.
   At its start the daemon reads these UIDs from
@@ -1017,9 +1029,9 @@ machine-id at first boot (cloud-init new instance-id).
   `restart` (the runner started and found a run, browser or login VM, a start or deletion the restart cut off, or a VM
   without instance; the work VMs of the sessions go on, HOT-42), `run_ended` (the VM of one test run, §12),
   `credit_exhausted` (a run VM whose run the credit ended), `browser_closed`, `browser_idle` and `vm_lost` (browser VMs,
-  §13.2), `session_paused` (before ADR-059 addendum 4: a stopped VM that stood `decisions.idle.workvm_s` or gave its
-  slot to a waiting request; no longer written), `resized` (the VM was smaller than the resource declaration of a
-  job's script and was replaced by a larger one, §2.1).
+  §13.2), `session_paused` (the stopped VM of a suspended session that held nothing unsaved, "Paused sessions" below), `resized` (the VM was smaller than the resource declaration of a
+  job's script and was replaced by a larger one, §2.1), `placement_ended` (the hub's placement of the VM on this
+  device ended, §12.2d).
   Runs still `running` at teardown are recorded with
   state `lost`.
   The teardown is shielded from cancellation and waits (at most 300 s) for the memory timeline reports of the VM's ended jobs (JOB-TIMELINE); no log is captured any more (ADR-080, addendum of 2026-12-12).
@@ -1029,6 +1041,26 @@ machine-id at first boot (cloud-init new instance-id).
 - **Paused sessions** (KOR-43, ADR-080 §4): a session the guest reports `suspended` stops the VMs it works in
   (`limactl stop`, state `stopped`, `workvm.state` `stopped` with reason `session_paused`) – its session VM, and the
   task VM when no other session of the task is active – unless a job still runs in it.
+  Its disk is given back before the keep time (#2959): right before every stop of a task or session VM the runner looks
+  for unsaved work in it (`agent_runner.workvm.unsaved`), and the pass `give_back_pass` of the daemon task deletes
+  (reason `session_paused`) a stopped VM that held none, once every session that could still use it is suspended, its
+  session VM - where the workspace lies - is still the one of the last exchange of files, and its newest checkpoint is
+  complete and later than that exchange.
+  Unsaved is every file outside `/workspace` written since the VM got its task volume (also in `/tmp`; not hidden entries
+  nor the trees of the system, its packages and its services), every `.git` below `/workspace` (also in a git-ignored
+  directory), and every file there that `workvm_sync` would bring back and that differs from the workspace: changed or
+  new in the VM, or deleted there.
+  What `workvm_sync` never brings back goes with the VM: git-ignored files, protected names such as `AGENTS.md`, links,
+  special files, names the helper does not take and what lies deeper than 128 directories.
+  Any doubt keeps the VM as a stopped one: a job, a background process of a job, a container, a service or cron table of
+  the task, or a call that still runs, a look that fails or takes longer than 30 seconds, a VM that does not answer, a runner restart since the stop, a missing
+  or incomplete checkpoint, a session VM that is gone or was replaced since (the work VM may then hold the only copy), a
+  file that only the workspace of an ended session holds, a subagent's own VM (it has no checkpoint of its own).
+  A VM the hub placed here (§12.2d) is never given back this way: its placement ends it.
+  The log line `runner.workvm stopped` names the cause (`unsaved=none|in_use|git_directory|outside_workspace|changed_files|deleted_files|unreadable`).
+  After the resume the next call gets a new VM with the workspace; installed packages and the output of old jobs are
+  gone with the old one.
+  The VM of an idle session stays, since it may wait for a test run or a review.
   On a platform device the
   reconcile step `workvm` stops every running work VM of an organization whose credit is used up (reason
   `credit_exhausted`; not while the volume of the slot homes is away, §6.1).
@@ -1174,7 +1206,7 @@ machine-id at first boot (cloud-init new instance-id).
   (`queued`, CAPACITY-STATE) - not the memory while the RAM itself is free.
   The queue orders nothing: a new session goes
   to the eligible device with the smallest occupancy, then the lowest load score (ADR-1452, ADR-819 §4).
-  But a device with VMs in its queue (`vms_queued`
+  But a device whose queue waits for RAM (`memory_queued_mib`
   above 0 or the reason `queued`) is *strained* and gets no new session while another eligible device is not strained
   (ADR-819 §5 point 8, ADR-910); the work of the tasks already on it stays there unless ADR-631 moves them.
 - Scale: one device holds as many work VMs as its measured room admits (ADR-364 and its addendum of 2026-12-15: the
@@ -1675,6 +1707,17 @@ Example, two parts and their combination:
 {"type": "test.run", "params": {"kind": "unit", "command": "coverage combine .test-runs/*/parts/.coverage.* && coverage report --fail-under=100", "files_from": ["tr-0123456789ab", "tr-0123456789ac"]}}
 ```
 
+### 12.2d A work VM the hub placed on a device (rule E-92, ML-18)
+- The hub lists the work VMs it placed on a device in `work_placements` of its desired state (03-api.md, `POST /v1/device/work-placements/report`), only to a device that announces `work.placed`; no runner announces it yet, so nothing of this section runs until the rest of ML-18 is merged.
+- The device obtains the VM (scope `placed`, the hub's size, one physical check), reports `accepted`, serves the session's calls over the stream `calls` and reports `started`; a VM that does not fit is `refused` with its reason (`agent_runner.workvm.placed_target`).
+- Every other failure of the device before it sent `started` is reported `refused` as well, so the hub leaves the device out for a while; after it the last report is `ended`.
+- The VM idles, stops, starts again at the next call and goes after its keep time like the device's own work VMs, by the time of the last call it served.
+- Its session need not run on this device: the VM's runtime is billed to that session, its samples name it with the role `session`, and the device sends no `workvm.state` event for it.
+- Its samples say `executing` while a call of its session is in progress or a job runs in it: known from the call that started the job and from the job list the health pass reads anyway, so at most one such answer old.
+- The placement ends when the hub lists it no more, also when the whole section is missing, when a report finds it ended, or when its VM went: the calls end, the VM is deleted (`placement_ended`), its scratch directory goes, and `ended` is reported with the reason.
+- Before the last report of a placement and in every pass the device deletes each VM of scope `placed` that no placement it carries owns; a deletion that fails is tried again at the next pass and holds no report back.
+- After a restart of the runner a running placement is not taken up again: which calls already ran is known in memory only, so its VM is deleted and `ended` reported with the reason `restart`, and no command runs twice.
+
 ### 12.3 Logs
 - The hub stores no full log (ADR-080, addendum of 2026-12-12): the complete output of a run, a work VM job, a job on a Mac or a CI check often holds file contents, a copy of code in the sense of the owner's decision.
   No output is sealed or uploaded; a log an older runner sealed into its cache is never sent (`upload_skipped code=log_not_kept`).
@@ -1753,6 +1796,11 @@ The work VM and its free browser (`workvm_browse`) stay as they are and unwatche
   other tool answers `ok:false` with that notice and the blank page.
   `seq` continues; idle still closes such a
   session after `idle_seconds`.
+- **A person on the screen** (ADR-106 section 4a): from the offer of the screen until the connection ended, the idle pass leaves the browser open and its idle time starts again at the end.
+  Every action of the session meanwhile answers `ok:false` with a sentence that a person has the screen (the record keeps the attempt), and `browser.close` and a `browser.open` with a `url` are `failed upstream_error` with that sentence.
+  A refused action never goes to the browser VM, so it counts neither as in flight nor as an effect of the task (ADR-631 section 6).
+  An action that already runs ends first.
+  The end of the session, of its task and of the credit still close the browser session.
 - Log lines `runner.browser opened browser_id= ready_ms= workvm_id=`, `runner.browser restarted browser_id=`,
   `runner.browser closed browser_id= reason= actions=`, `runner.browser live browser_id= frames= bytes=`.
 
@@ -1848,6 +1896,7 @@ search is not switched on: open a search page with url, like a person."
   `"••••"` for a password field), url (≤ 8192), title (≤ 1024), tab, ok, error (≤ 2048 or null), notice (≤ 1024 or
   null), at, duration_ms}` – text only, no other field: the entry carries no picture of the page (the hub stores no
   pictures, [ADR-085](../adr/085-browser-as-platform-operation.md) amendment of 2026-12-12).
+  The text of a `browser_type` that did not succeed is `"••••"` as well, because nobody can say then whether the field was a password field.
   The body is sealed under
   the workgroup key: the hub cannot read it, so the runner, which writes it, holds the rule.
   **Readers** (the web

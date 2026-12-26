@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import io
 import json
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
@@ -17,9 +18,11 @@ import pytest
 from websockets.exceptions import ConnectionClosedOK
 from websockets.frames import Close
 
+from agent_runner import registry
 from agent_runner.sync import outbox
 from agent_runner.sync import ws as ws_module
 from agent_runner.sync.extensions import HeartbeatSection
+from agent_runner.sync.hints import runs_at_once
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.push import SyncFatal
 from agent_runner.sync.ws import (
@@ -206,7 +209,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "code.runner_outdated,model.access_order,orchestrator.lookups,model.relay,profile.tools,"
                 "mac.booking,vm.cpus,capacity.move,review.once,subagent.retry,model.admin_private,"
                 "model.program_records,ready.hub,review.ended,github.release_review,wait.self_pull,"
-                "mac.refusal,"
+                "mac.refusal,loki.pending,"
                 "central.requests,central.measurement,central.revocation"
             ]
             assert "runner.sync hint_invalid\n" in log
@@ -260,6 +263,78 @@ def test_a_slow_hint_handler_never_holds_the_reading(
             assert ("slow done", 2) not in context.order
 
     run(body)
+
+
+WAKING_HINTS = (
+    PROBE_HINTS
+    + """
+from agent_runner.sync.hints import at_once
+
+@at_once
+async def start(context, hint):
+    context.order.append(("start", hint["session_id"]))
+
+HANDLERS["session.start"] = start
+"""
+)
+
+
+def test_a_start_hint_overtakes_a_flood_of_hints_that_wait(
+    harness: Harness, area_package: Callable[[dict[str, str]], str]
+) -> None:
+    """intern#800: `hints_overflow buffer=256` on every device, and a dropped or waiting `session.start` left its
+    session without a VM. A handler that only wakes a task runs as its hint arrives, whatever waits before it, and an
+    overflow never drops it."""
+    package = area_package({"probe/connect.py": PROBE_CONNECT, "probe/hints.py": WAKING_HINTS})
+
+    async def body() -> None:
+        async with harness.env(package=package) as env:
+            context: Any = env.context
+            context.order, context.hub, context.gate = [], env.hub, asyncio.Event()
+            task = asyncio.ensure_future(env.sync.ws.run(context.stopping))
+            await until(lambda: len(context.order) == 2)
+            env.hub.to_send.put_nowait('{"type":"log","org_id":"' + SCOPE + '","seq":1}')
+            await until(lambda: ("slow", 1) in context.order)
+            last = ws_module.HINT_BUFFER + 1
+            early, late = (f"0190f000-0000-7000-8000-00000000000{digit}" for digit in (1, 2))
+            for seq in range(1, last + 1):
+                env.hub.to_send.put_nowait('{"type":"events","scope_id":"' + SCOPE + f'","scope_seq":{seq}}}')
+                if seq in (1, last):
+                    started = early if seq == 1 else late
+                    env.hub.to_send.put_nowait('{"type":"session.start","session_id":"' + started + '"}')
+            await until(lambda: ("start", late) in context.order)
+            assert "runner.sync hints_overflow buffer=256" in env.log()
+            assert context.order[2:] == [("slow", 1), ("start", early), ("start", late)]  # the slow one still waits
+            context.stopping.set()
+            await asyncio.wait_for(task, 10)
+
+    run(body)
+
+
+def test_every_hint_that_only_wakes_a_task_is_run_as_it_arrives() -> None:
+    """Such a handler never waits: its coroutine ends at the first step. The others may ask the store, the hub or a
+    guest."""
+    handlers = registry.hint_handlers()
+    waking = {name for name, handler in handlers.items() if runs_at_once(handlers, json.dumps({"type": name}))}
+    assert waking == {
+        "session.start",
+        "reconcile",
+        "log",
+        "wraps",
+        "decertified",
+        "events",
+        "session.orchestrator",
+        "github_events",
+        "notice_now",
+        "fix_order_now",
+        "request",
+    }
+    context = SimpleNamespace(identity=None, sync_runtime=None, log=io.StringIO(), config=None)
+    for name in sorted(waking):
+        with pytest.raises(StopIteration):
+            handlers[name](context, {"type": name, "request_id": SCOPE}).send(None)
+    assert not runs_at_once(handlers, "no json")
+    assert not runs_at_once(handlers, '{"type":"unknown"}')
 
 
 SLOW_PULL = """

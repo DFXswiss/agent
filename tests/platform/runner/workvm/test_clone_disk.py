@@ -12,7 +12,6 @@ import pytest
 from psycopg.rows import dict_row
 
 from agent_runner import vm_size
-from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import LimaError
 from agent_runner.workvm import manager as manager_module
@@ -133,63 +132,47 @@ def test_the_disk_of_a_known_base_is_booked_before_the_clone(world: World) -> No
     assert not any(line.startswith("runner.workvm clone_disk") for line in world.logs)
 
 
-def test_the_disk_check_reserves_the_disk_of_the_base(world: World) -> None:
-    """Review 1 of #1304: two 1-core VMs of 15 GiB fit 60 GiB of free disk, two clones of a 50 GiB base do not."""
+def test_a_larger_base_books_its_disk_and_is_charged_like_every_start(world: World) -> None:
+    """ADR-2928: two clones of a 50 GiB base start on 60 GiB of free disk. Each books the base's disk (review 1 of
+    #1304), but what a disk could grow to decides nothing."""
     on_class(world, vm_size.M6, slots=3, disk_free_gib=60, queue_seconds=2)
     assert world.image is not None
     world.known_bases[world.image] = BASE_GIB
     assert world.run(lambda vms: vms.request(session(), {"cpus": 1}))["created"] is True
-    with pytest.raises(OperationFailed) as caught:  # 50 + 50 > 60: it waits for the disk and times out
-        world.run(lambda vms: vms.request(session(CHILD, task_id=TASK_B), {"cpus": 1}))
-    assert caught.value.code == "timeout"
-    assert disks(world) == [BASE_GIB]
+    assert world.run(lambda vms: vms.request(session(CHILD, task_id=TASK_B), {"cpus": 1}))["created"] is True
+    assert disks(world) == [BASE_GIB, BASE_GIB]
 
 
-def test_can_start_counts_the_disk_of_the_base(world: World) -> None:
-    on_class(world, vm_size.M6, disk_free_gib=40)
-    assert world.run(lambda vms: vms.can_start(1)) is True  # 15 GiB of one core
+def test_can_start_charges_the_disk_of_the_base_up_to_one_start(world: World) -> None:
+    on_class(world, vm_size.M6, disk_free_gib=20 + 15)
+    assert world.run(lambda vms: vms.can_start(1)) is True  # 15 GiB of one core beside the reserve
     assert world.image is not None
     world.known_bases[world.image] = BASE_GIB
-    assert world.run(lambda vms: vms.can_start(1)) is False  # the clone would hold 50 GiB
+    assert world.run(lambda vms: vms.can_start(1)) is False  # the clone of the base is charged 16 GiB
+    world.disk_free_gib = 20 + 16
+    assert world.run(lambda vms: vms.can_start(1)) is True
 
 
-def test_the_disk_check_counts_a_pool_entry_with_the_disk_of_its_base(world: World) -> None:
-    """Review 2 of #1304: a pool entry cloned from a 70 GiB base holds 70 GiB, not the 60 GiB of its 4 cores. With one
-    entry and 135 GiB free a 1-core clone of that base (70 GiB) does not fit: 70 + 70 > 135 (60 + 70 would)."""
-    on_class(world, vm_size.M6, disk_free_gib=135)
+def test_a_pool_entry_is_charged_while_it_starts_and_then_measured(world: World) -> None:
+    """ADR-2928: an entry cloned from a 70 GiB base is charged 16 GiB while it starts; once ready, the free space
+    shows what it wrote and nothing is charged for it. The report of the slots still names its whole disk."""
+    on_class(world, vm_size.M6, disk_free_gib=20 + 16 + 15)
     assert world.image is not None
     image = world.image
     world.known_bases[image] = 70
 
-    async def body(vms: WorkVms) -> bool:
+    async def body(vms: WorkVms) -> tuple[bool, bool, bool, int, int]:
+        await records.pool_add(vms.deps.db, Pooled("wp-t-pool", 0, image, 8192, "starting", START))
+        short = await vms.can_start(1)
+        world.disk_free_gib = 20 + 16 + 16
+        beside = await vms.can_start(1)
+        await records.pool_remove(vms.deps.db, "wp-t-pool")
         await records.pool_add(vms.deps.db, Pooled("wp-t-pool", 0, image, 8192, "ready", START))
-        return await vms.can_start(1)
+        world.disk_free_gib = 20 + 16
+        ready = await vms.can_start(1)
+        return short, beside, ready, vms.pool_gib, (await vms.slot_state()).disk_used_gib
 
-    assert world.run(body) is False
-    world.known_bases[image] = 60  # a base no larger than the pool's cores: 60 + 60 fits
-
-    async def again(vms: WorkVms) -> bool:
-        return await vms.can_start(1)
-
-    assert world.run(again) is True
-
-
-def test_the_room_of_the_device_counts_a_pool_entry_with_the_disk_of_its_base(world: World) -> None:
-    """Review of #1304, measured (#1855): with a 70 GiB base the pool entry may take 70 GiB and a 1-core clone needs
-    70 GiB (charged with the base's real size, not its 15 GiB); 70 + 69 GiB free leave 69 GiB beside the pool entry, so
-    the clone does not fit - counted with the 60 GiB of the pool's cores it would. The report of the slots counts the
-    same disk."""
-    on_class(world, vm_size.M6, disk_free_gib=70 + 69)
-    assert world.image is not None
-    image = world.image
-    world.known_bases[image] = 70
-
-    async def body(vms: WorkVms) -> tuple[bool, int, int]:
-        await records.pool_add(vms.deps.db, Pooled("wp-t-pool", 0, image, 8192, "ready", START))
-        fits = await vms.can_start(1)
-        return fits, vms.pool_gib, (await vms.slot_state()).disk_used_gib
-
-    assert world.run(body) == (False, 70, 70)
+    assert world.run(body) == (False, True, True, 70, 70)
 
 
 def test_a_pool_entry_assigned_books_the_disk_of_the_base(world: World) -> None:

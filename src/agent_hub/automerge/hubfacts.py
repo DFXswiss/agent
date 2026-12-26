@@ -119,6 +119,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextlib
+import contextvars
 import copy
 import hashlib
 import importlib
@@ -127,8 +129,8 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Any, cast
@@ -137,7 +139,16 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import check_details, declared, holds, release_hold, review_columns, selfmerge, visual_carry
+from agent_hub.automerge import (
+    admins,
+    check_details,
+    declared,
+    holds,
+    release_hold,
+    review_columns,
+    selfmerge,
+    visual_carry,
+)
 from agent_hub.automerge.conditions import Conditions, Facts
 from agent_hub.automerge.rules import checks, guard_config, methods, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
@@ -145,11 +156,14 @@ from agent_hub.coordinator import basemerge
 from agent_hub.coordinator import checks as coordinator_checks
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.features import FINDING_CLASSES
+from agent_hub.jobs import wake
 from agent_hub.mergepolicy import inputs as merge_inputs
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
+from agent_hub.pulls import core_repos
 from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.github_app import RECONCILE_SECONDS, GitHubApp, GitHubAppError, KeptAnswers, RestAnswer
 from agent_hub.pulls.sync import new_id
+from agent_hub.pulls.told import TOLD, again
 from agent_hub.records import store as record_store
 from agent_hub.release import text as release_text
 
@@ -199,6 +213,11 @@ moves to the hub's CI settings). The build runs the gate for exactly these (`_ga
 (`agent_hub.mergepolicy.engine`), refuses such a head; until WP-29a a device's own `merge_gate` of `ci/area.json` gated
 its merge call instead, which no device makes any more. Empty: no repository is gated, as a device without `merge_gate`
 answered."""
+NAMED_LIGHT = frozenset(entry.key for entry in core_repos.load() if entry.when_reached)
+"""The repositories (full name, lower case) that must require a light check: the core repositories that wait for the
+App (ADR-2869), whose checks this repository's documents cannot promise. A head of one whose trusted
+`.github/pr-guard.json` is missing or requires no light workflow has `checks` `failure` (`_gate_holds`), so "no checks"
+never counts as green."""
 SHA_RE = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 BLOBS = "/git/blobs/"
 """The part of a REST path that names a git blob: read without keeping its answer (`AppRead.get`)."""
@@ -366,7 +385,20 @@ class AppRead:
         """One answer; a git blob (`/git/blobs/`, the baselines the visual carry of ADR-1525 reads) is read with
         `keep` false, so no file content stays beyond its caller (E-67); every other answer that carries code is kept
         by no client's ETag cache either (`github_app.carries_code`), only for this pass."""
+        _note(Ask("one", path, _asked(params)))
         return (await self._rest(path, params, keep=BLOBS not in path)).data
+
+    async def again(self, path: str) -> Any:
+        """One answer asked of GitHub now and kept as the newest one (`warm`: GitHub had not computed all of it)."""
+        now = self.clock()
+        answer = await self._ask(path)
+        self.memo[("one", path, ())] = (now, answer)
+        return copy.deepcopy(answer.data)
+
+    def known(self, path: str) -> Any:
+        """The kept answer of `path` whatever its age, None without one: never a request."""
+        kept = self.memo.get(("one", path, ()))
+        return None if kept is None or isinstance(kept[1], GitHubAppError) else copy.deepcopy(kept[1].data)
 
     async def fresh(self, path: str, params: Params | None = None) -> Any:
         """One answer asked of GitHub whatever was read before (the build's check for a moved head)."""
@@ -378,6 +410,7 @@ class AppRead:
         """Every item of a paged list. The list is kept as one answer with the time of its first page, never page by
         page: pages kept apart would run out apart, and a fresh page 1 beside an older page 2 of a list GitHub gives
         newest first (statuses, workflow runs) loses the item that moved between them (Review 1 of #2076)."""
+        _note(Ask("list", path, _asked(params), key, max_pages))
         query = (*_query(params), ("key", str(key)), ("max_pages", str(max_pages)))
         return cast(
             list[Any],
@@ -413,6 +446,123 @@ class AppRead:
             return base64.b64decode(content).decode("utf-8")
         except (binascii.Error, ValueError):
             raise GitHubAppError("invalid_answer") from None
+
+
+# ---------------------------------------------------------------------------------------------- read beside each other
+
+
+@dataclass(frozen=True)
+class Ask:
+    """One read of a build as `AppRead` got it: `get` (`one`) or `items` (`list`)."""
+
+    kind: str
+    path: str
+    params: tuple[tuple[str, Any], ...] = ()
+    key: str | None = None
+    max_pages: int = 0
+
+
+ASKS: contextvars.ContextVar[dict[Ask, None] | None] = contextvars.ContextVar("hubfacts_asks", default=None)
+"""The reads of the build that runs in this context, in their order; None outside one."""
+SHAPES_MAX = 256
+"""The most repositories `SHAPES` keeps (`tests/platform/fixed_limits.json`): far above the core repositories."""
+SHAPES: dict[str, tuple[Ask, ...]] = {}
+"""The reads of the newest build of each repository, with the number, head, merge commit and head branch of its pull
+request as placeholders: what the next build of the repository will ask, so it can be asked at once (`warm`). Paths and
+parameters only, no answer; nothing is lost with it but the time of one build."""
+_SHA_IN = re.compile(r"[0-9a-f]{40}")
+_HOLES = ("{number}", "{head}", "{merge}", "{branch}")
+MERGEABLE_WAITS = (1.0, 1.0, 1.0)
+"""The waits before `warm` asks again whether GitHub can merge: it computes that on demand after every push to the base
+and answers null meanwhile, and a build of that answer would say "not mergeable"."""
+
+
+def _asked(params: Params | None) -> tuple[tuple[str, Any], ...]:
+    return tuple(sorted((params or {}).items()))
+
+
+def _note(ask: Ask) -> None:
+    asks = ASKS.get()
+    if asks is not None:
+        asks[ask] = None
+
+
+def _filled(ask: Ask, values: Mapping[str, str]) -> Ask:
+    """`ask` with every key of `values` replaced by its value, in the path and in the text parameters."""
+
+    def fill(text: str) -> str:
+        for old, new in values.items():
+            text = text.replace(old, new)
+        return text
+
+    params = tuple((name, fill(value) if isinstance(value, str) else value) for name, value in ask.params)
+    return replace(ask, path=fill(ask.path), params=params)
+
+
+def _pull_values(pull: Mapping[str, Any]) -> dict[str, str]:
+    """The placeholders of `SHAPES` and what they stand for in `pull`; one GitHub does not name is left out."""
+    head = _obj(pull.get("head"))
+    found = zip(_HOLES[1:], (head.get("sha"), pull.get("merge_commit_sha"), head.get("ref")), strict=True)
+    return {hole: value for hole, value in found if isinstance(value, str) and value}
+
+
+def learn(repo: str, number: int, pull: Mapping[str, Any], asks: Iterable[Ask]) -> None:
+    """Keep the reads of a build as the shape of the repository's next one (`SHAPES`); a read that names any other
+    commit, or a git blob, belongs to that pull request alone and is left out."""
+    base = f"/repos/{repo}"
+    own = f"{base}/pulls/{number}"
+    values = _pull_values(pull)
+    # the head before the branch: a branch may be named like a part of any path, so only its own forms are replaced
+    holes = {values[hole]: hole for hole in ("{head}", "{merge}") if hole in values}
+    branch = values.get("{branch}")
+    kept: list[Ask] = []
+    for ask in asks:
+        shape = _filled(ask, holes)
+        for path in (own, f"{base}/issues/{number}"):
+            if shape.path == path or shape.path.startswith(path + "/"):
+                shape = replace(shape, path=path.removesuffix(str(number)) + "{number}" + shape.path[len(path) :])
+        if branch is not None:
+            params = tuple(
+                (name, "refs/heads/{branch}" if value == f"refs/heads/{branch}" else value)
+                for name, value in shape.params
+            )
+            shape = replace(shape, params=params)
+        named = " ".join([shape.path, *(str(value) for _name, value in shape.params)])
+        if BLOBS not in shape.path and _SHA_IN.search(named) is None:
+            kept.append(shape)
+    if repo not in SHAPES and len(SHAPES) >= SHAPES_MAX:
+        SHAPES.clear()
+    SHAPES[repo] = tuple(kept)
+
+
+async def warm(read: AppRead, repo: str, number: int) -> None:
+    """Ask beside each other what the build of the pull request will ask one after the other (`SHAPES`), so the build
+    finds the answers in `read.memo`: about thirty reads in the time of a few (ADR-2939). It decides nothing: a read
+    that fails here is asked again by the build, which says what the failure means, and a read missing here is only
+    slower."""
+    path = f"/repos/{repo}/pulls/{number}"
+    try:
+        pull = _obj(await read.get(path))
+        for wait in MERGEABLE_WAITS:
+            if pull.get("mergeable") is not None or pull.get("state") != "open":
+                break
+            await asyncio.sleep(wait)
+            pull = _obj(await read.again(path))
+    except GitHubAppError:
+        return
+    values = {**_pull_values(pull), "{number}": str(number)}
+    asks = [_filled(ask, values) for ask in SHAPES.get(repo, ())]
+
+    async def one(ask: Ask) -> None:
+        if any(hole in f"{ask.path} {ask.params}" for hole in _HOLES):
+            return  # GitHub named no merge commit
+        with contextlib.suppress(GitHubAppError):
+            if ask.kind == "list":
+                await read.items(ask.path, key=ask.key, params=dict(ask.params) or None, max_pages=ask.max_pages)
+            else:
+                await read.get(ask.path, dict(ask.params) or None)
+
+    await asyncio.gather(*(one(ask) for ask in dict.fromkeys(asks)))
 
 
 # ---------------------------------------------------------------------------------------------- the build
@@ -586,8 +736,10 @@ def _without_hub_status(
 async def _check_facts(
     read: Any, rules: Mapping[str, Any], repo: str, number: int, *, pull: Mapping[str, Any],
     config: Mapping[str, Any], head: str, base_ref: str, verdicts: frozenset[str], triage: bool = False,
+    files: list[dict[str, Any]] | None,
 ) -> tuple[dict[str, Any], Checked]:  # fmt: skip
-    """`checks`, `light_missing`, `red_checks`, `migrations`, what the lifecycle still waits for by name
+    """`checks`, `light_missing`, `red_checks`, `migrations` (the hub's own judgement of the changed `files`,
+    `rules.migrations.state`), what the lifecycle still waits for by name
     (`checks.LIFECYCLE_OPEN`, only when something is open), the checks the lifecycle ignores (`checks.IGNORED`, only
     when there are some, for the governed release alone) and what the link's named checks need (`Checked`:
     `automerge._check_facts`, `lifecycle_of`, `ignored_suites`), the hub's own `check_details` (the module of that
@@ -603,7 +755,9 @@ async def _check_facts(
         both = (head_lists[0] + merge_lists[0], head_lists[1] + merge_lists[1])
     try:
         migrations = (
-            "failure" if head_lists is None else await rules["migrations"].state(read, repo, base_ref, head_lists[1])
+            "failure"
+            if head_lists is None
+            else await rules["migrations"].state(read, repo, base_ref, head_lists[1], files)
         )
     except GitHubAppError as error:
         _swallow(error)
@@ -838,7 +992,7 @@ async def _gate_holds(
         passes = await rules["gate"].gate_passes(read, repo, number, head, gated=True, login=login)
     if not passes:
         held = True
-    if not await rules["gate"].light_passes(read, repo, number, head):
+    if not await rules["gate"].light_passes(read, repo, number, head, named=repo.lower() in NAMED_LIGHT):
         held = True  # the light-check rule holds the merge as `github.merge` would
     if held:
         facts["checks"] = "failure"
@@ -1009,7 +1163,7 @@ async def build(
     verdicts = rules["policy"].own_verdicts(base_ref)
     found, checked = await _check_facts(
         read, rules, repo, number, pull=pull, config=config, head=head, base_ref=base_ref, verdicts=verdicts,
-        triage=triage,
+        triage=triage, files=files,
     )  # fmt: skip
     light_missing, red = found.pop("light_missing"), found.pop("red_checks")
     facts.update(found)
@@ -1140,13 +1294,18 @@ _UNMERGEABLE = (
 its current state, or a failed check."""
 _MOVED = "(f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha)"
 """The pull request has no kept facts of its current head at all, so nothing can be decided on it."""
+_REVIEWED = "(p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure')"
+"""A clean Review 1 of exactly the current head and no failed check: what may be merged where Review 2 follows the
+merge, and what waits for its Review 2 elsewhere."""
 _RANK = (
     f"(CASE WHEN {_FAILED} THEN 6 WHEN {_REQUESTED} THEN 0 WHEN ({_FINISHED} OR {_READIED}) AND {_CHANGED} THEN 1"
-    f" WHEN {_MOVED} THEN 2 WHEN {_CHANGED} THEN 3 WHEN {_FINISHED} THEN 4 WHEN {_UNMERGEABLE} THEN 6 ELSE 5 END)"
+    f" WHEN {_MOVED} THEN 2 WHEN {_REVIEWED} AND {_CHANGED} THEN 2.5"
+    f" WHEN {_CHANGED} THEN 3 WHEN {_FINISHED} THEN 4 WHEN {_UNMERGEABLE} THEN 6 ELSE 5 END)"
 )
 """The order of the builds (module docstring, "Due"): 0 a live merge request; 1 a pull request that may be finished
 (`_FINISHED`) or was taken out of draft (`_READIED`) whose kept facts are not current; 2 a head without facts - no build
-yet or a moved head (`_MOVED`); 3 any other change of the row, its checks or its review comments since the build
+yet or a moved head (`_MOVED`); 2.5 any other change of a head with a clean Review 1 (`_REVIEWED`, ADR-2939); 3 any
+other change of the row, its checks or its review comments since the build
 (`_CHANGED`): a push to the base changes every open pull request at once, and a new head never waits behind those; 4 one
 that may be finished whose facts merely aged; 5 facts that merely aged; 6 the aged facts of a pull request that cannot
 be merged anyway (`_UNMERGEABLE`) and a build that failed since the last change (`_FAILED`). Every change comes before
@@ -1174,6 +1333,30 @@ _RENEWAL_RANK = _RANK.replace(f" WHEN {_CHANGED} THEN 3", f" WHEN {_RENEWABLE} T
 of its open pull requests, about 88 changed ones waited while at most 20 were built in five minutes, and the facts of 9
 of 12 finished pull requests were up to 70 minutes old, so every decision on them was `unknown` for want of facts. With
 the renewals always first the incident of 2026-12-24 (`_RANK`) would come back, so both take turns."""
+READY_RANK = 2.5
+"""The ranks the job `pulls.ready` builds (`build_told`): what a merge waits for, never a mere change."""
+_TOLD = "(p.repo_id, p.number) IN (SELECT * FROM unnest(%(told_repos)s::uuid[], %(told_numbers)s::int[]))"
+_ASKED = "(p.repo_id, p.number) IN (SELECT * FROM unnest(%(asked_repos)s::uuid[], %(asked_numbers)s::int[]))"
+"""The last build left the facts missing (`agent_hub.pulls.told`, `asked`): due although nothing changed since, also
+right after one that failed."""
+_TOLD_RANK = _RANK.replace(
+    f"(CASE WHEN {_FAILED}",
+    f"(CASE WHEN {_ASKED} AND ({_REQUESTED} OR {_FINISHED} OR {_REVIEWED} OR {_READIED} OR {_MOVED})"
+    f" THEN 0.5 WHEN {_FAILED}",
+    1,
+).replace(
+    f" WHEN ({_FINISHED}",
+    f" WHEN {_TOLD} AND {_CHANGED} AND ({_REVIEWED} OR {_READIED} OR {_MOVED}) THEN 0.5 WHEN ({_FINISHED}",
+    1,
+)
+"""`_RANK` with the pull requests an event just named (`agent_hub.pulls.told`) right after the live merge requests, as
+far as a merge may wait for them: after a push to a base every pull request of it changed, and the one whose last check
+just passed never waits behind those; beside them the ones to build once more (`_ASKED`)."""
+_TOLD_RENEWAL_RANK = _TOLD_RANK.replace(
+    f" WHEN {_CHANGED} THEN 3", f" WHEN {_RENEWABLE} THEN {READY_RANK} WHEN {_CHANGED} THEN 3", 1
+)
+"""`_TOLD_RANK` with the reviewed pull requests whose facts expire soon (`_RENEWABLE`), after everything else the job
+builds: no event renews them, and without fresh facts neither a Ready nor a merge is decided."""
 _FIRST = f"({_RANK} <= 2)"
 """The build comes first on either turn (`Due.first`): a live merge request, a finished or readied change, a head
 without facts."""
@@ -1208,6 +1391,10 @@ _DUE_SET = (
 `_WAITING` reads, so a failing build counts there also while it waits for its retry."""
 _DUE_BODY = _DUE_SET + f" AND NOT coalesce({_RETRYING}, false)"
 """The due pull requests (module docstring, "Due"): `_DUE_SET` without the failed builds that wait for their retry."""
+_DUE_ASKED = _DUE_BODY.replace(" AND (f.repo_id IS NULL", f" AND ({_ASKED} OR f.repo_id IS NULL", 1).replace(
+    " AND NOT coalesce(", f" AND ({_ASKED} OR NOT coalesce(", 1
+) + ")"  # fmt: skip
+"""`_DUE_BODY` with the pull requests to build once more (`_ASKED`), whatever their last build says (`due`, `told`)."""
 _LAGGING = f"({_CHANGED} AND NOT coalesce({_FAILED}, false))"
 """The kept facts are older than the pull request's newest change and no build failed since (`Due.changed`): the
 builds whose lag after the change is measured (`_take`, `waiting`)."""
@@ -1298,21 +1485,35 @@ def due(
     urgent: bool = False,
     skip: Collection[tuple[UUID, int]] = (),
     renew: bool = False,
+    told: Collection[tuple[UUID, int]] | None = None,
+    asked: Collection[tuple[UUID, int]] = (),
 ) -> list[Due]:
     """The pull requests whose facts are due, by `_RANK` and then the least recently built first (module docstring,
     "Due"); `prepared` (the switch `coordinator_base_merge` on) also asks whether each is `conflicted`, else none is;
     `repos` limits them to those repositories in the statement itself (`_IN_REPOS`), so the limit counts only them;
     `urgent` only those of ranks up to `URGENT_RANK` (the changes); `skip` leaves out the pull requests a build of the
     pass already took (`_SKIP`); `renew` goes by `_RENEWAL_RANK`, also for `urgent`; a review record of the head makes
-    one due only while the switch `records_decide` is on (`_RECORDED`, `review_columns.records`)."""
+    one due only while the switch `records_decide` is on (`_RECORDED`, `review_columns.records`); `told` (also an empty
+    one) asks only for what a merge waits for (`READY_RANK`), those pull requests first (`_TOLD_RANK`, with `renew`
+    `_TOLD_RENEWAL_RANK`), and with it `asked` makes these due whatever their last build says (`_DUE_ASKED`)."""
     statement = _DUE_CONFLICTED if prepared else _DUE
     if not review_columns.records():
         statement = statement.replace(_UNRECORDED, "", 1)
     params: dict[str, Any] = {**_params(now), "limit": limit}
     rank = _RENEWAL_RANK if renew else _RANK
-    if renew:
+    if renew and told is None:
         statement = statement.replace(f" ORDER BY {_RANK}", f" ORDER BY {_RENEWAL_RANK}", 1)
-    if urgent:
+    if told is not None:
+        body = _DUE_BODY if review_columns.records() else _DUE_BODY.replace(_UNRECORDED, "", 1)
+        wide = _DUE_ASKED if review_columns.records() else _DUE_ASKED.replace(_UNRECORDED, "", 1)
+        statement = statement.replace(body, wide, 1)
+        params["asked_repos"] = [key[0] for key in asked]
+        params["asked_numbers"] = [key[1] for key in asked]
+        waited = _TOLD_RENEWAL_RANK if renew else _TOLD_RANK
+        statement = statement.replace(f" ORDER BY {_RANK}", f" AND {waited} <= {READY_RANK} ORDER BY {waited}", 1)
+        params["told_repos"] = [key[0] for key in told]
+        params["told_numbers"] = [key[1] for key in told]
+    elif urgent:
         statement = statement.replace(" ORDER BY", f" AND {rank} <= {URGENT_RANK} ORDER BY", 1)
     if repos is not None:
         statement = statement.replace(" ORDER BY", _IN_REPOS, 1)
@@ -1410,32 +1611,44 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
         )
 
 
+_NEWER = (
+    " WHERE hub.core_pull_facts.built_at IS NULL OR hub.core_pull_facts.built_at <= EXCLUDED.built_at"
+    " OR hub.core_pull_facts.source_read_at IS NULL OR hub.core_pull_facts.source_read_at < EXCLUDED.source_read_at"
+)
+"""Not over a build that was taken later and knew at least the same state: the reader and the job `pulls.ready` may
+build one pull request beside each other, and the one that began first may end last. A build taken later is always kept,
+so no stored time can hold the facts of a pull request back for ever."""
+
+
 def keep(
     connection: Connection, org_id: UUID, pull: Due, now: datetime, *, built: Built | None, failure: str | None
-) -> None:
+) -> bool:
     """Keep the facts of a build (`built`), with the merge commit's checks as `hub.core_check` rows, or the failure
     that left none (`failure`); the facts of the last build stay beside a failure, and the decision takes no facts of
-    a row with a failure (`kept`)."""
+    a row with a failure (`kept`). False when a build of a newer state is kept already (`_NEWER`): then nothing is
+    written."""
     if built is not None:
         merged = built.checked.merge
-        if merged is not None:
-            _merge_checks(connection, org_id, pull, merged, now)
-        connection.execute(
+        done = connection.execute(
             "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
             " merge_sha, failure, built_at, source_read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NULL, %s, %s)"
             " ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, base_ref = EXCLUDED.base_ref,"
             " facts = EXCLUDED.facts, checks_read = EXCLUDED.checks_read, merge_sha = EXCLUDED.merge_sha,"
-            " failure = NULL, built_at = EXCLUDED.built_at, source_read_at = EXCLUDED.source_read_at",
+            " failure = NULL, built_at = EXCLUDED.built_at, source_read_at = EXCLUDED.source_read_at"
+            + _NEWER,
             (pull.repo_id, pull.number, org_id, built.head_sha, built.base_ref, Jsonb(built.facts),
              built.checked.read, None if merged is None else merged[0], now, pull.source_read_at),
         )  # fmt: skip
-        return
-    connection.execute(
+        if done.rowcount and merged is not None:
+            _merge_checks(connection, org_id, pull, merged, now)
+        return bool(done.rowcount)
+    done = connection.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, failure, built_at, source_read_at)"
         " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (repo_id, number) DO UPDATE SET failure = EXCLUDED.failure,"
-        " built_at = EXCLUDED.built_at, source_read_at = EXCLUDED.source_read_at",
+        " built_at = EXCLUDED.built_at, source_read_at = EXCLUDED.source_read_at" + _NEWER,
         (pull.repo_id, pull.number, org_id, failure, now, pull.source_read_at),
     )
+    return bool(done.rowcount)
 
 
 def slow(app: Any, now: datetime) -> bool:
@@ -1459,13 +1672,16 @@ only a build or two when each takes long (`PASS_S`)."""
 
 
 def reset() -> None:
-    """Forget the settled answers, what this process measured waiting and whose turn it is (`SETTLED`, `_SEEN`,
-    `_LOOKED`, `_RENEW_TURN`): the state a process starts with, for a test."""
+    """Forget the settled answers, what this process measured waiting, whose turn it is and what the builds asked
+    (`SETTLED`, `_SEEN`, `_LOOKED`, `_RENEW_TURN`, `SHAPES`, `_IN_LANE`): the state a process starts with, for a
+    test."""
     with _SETTLED_LOCK:
         SETTLED.clear()
     _SEEN.clear()
     _LOOKED.clear()
     _RENEW_TURN.clear()
+    SHAPES.clear()
+    _IN_LANE.clear()
 
 
 def look(connection: Connection, now: datetime, repos: Collection[UUID]) -> Waiting | None:
@@ -1536,6 +1752,9 @@ class _Pass:
     flying: int = 0
     most: int = 0
     began: float = 0.0
+    missing: list[tuple[UUID, int]] = field(default_factory=list)
+    """The pull requests whose build failed or kept facts nothing can be decided on (`_unread`): built once more
+    (`agent_hub.pulls.told.again`), since no event would do it."""
     renewals: bool = True
     """Whether renewals take their turns (`_RENEW_TURN`): not while the guard is slow."""
 
@@ -1590,6 +1809,8 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
                 state.stop = state.stop or error
 
     await asyncio.gather(*(builder() for _ in range(readers)))
+    for key in state.missing:
+        again(key)
     if state.finished:
         # the hub decides the links of a pull request this pass found finished at once, not at a device's next report
         # (ADR-695 section 10 point 9)
@@ -1621,12 +1842,17 @@ class _Job:
     at: datetime
 
 
+_IN_LANE: set[tuple[UUID, int]] = set()
+"""The pull requests the job `pulls.ready` builds right now (`build_told`): the reader takes another one meanwhile. The
+job itself builds also one the reader is at: that build may have begun before the change."""
+
+
 def _take(context: Any, org_of: Mapping[UUID, UUID], state: _Pass, *, changes: bool) -> _Job | None:
     """The next due pull request of the pass (`due` with `skip`, the first by `_RANK`; `changes`: only a change;
     by `_RENEWAL_RANK` on a renewal's turn with `state.renewals`), taken for its build, with whether one
     of its tasks fell back (ADR-1882 amendment of 2026-12-23) and the visual review records of its head (ADR-1525, while
-    `visual_carry.on`), in one transaction; None when nothing is due."""
-    from agent_hub.agents import review2_fallback  # noqa: PLC0415 - the agents package imports the models area
+    `visual_carry.on`), in one transaction; None when nothing is due. Never one the job `pulls.ready` builds right now
+    (`_IN_LANE`)."""
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
 
     now = context.clock()
@@ -1639,22 +1865,26 @@ def _take(context: Any, org_of: Mapping[UUID, UUID], state: _Pass, *, changes: b
             prepared=basemerge.enabled(context.config.features),
             repos=org_of.keys(),
             urgent=changes,
-            skip=state.taken,
+            skip=state.taken | set(_IN_LANE.copy()),
             renew=renew,
         )
         if not found:
             return None
-        pull = found[0]
-        if not pull.first:  # a build that comes first on either turn uses up none
+        if not found[0].first:  # a build that comes first on either turn uses up none
             _RENEW_TURN["next"] = not renew
-        key = (pull.repo_id, pull.number)
-        state.taken.add(key)
-        fell_back = key in review2_fallback.for_pulls(connection, [key])
-        visual = (
-            record_store.visual_of_heads(connection, [key]).get(key, ())
-            if visual_carry.on(context.config.features)
-            else ()
-        )
+        state.taken.add((found[0].repo_id, found[0].number))
+        return _job_of(connection, context, org_of, found[0], now)
+
+
+def _job_of(connection: Connection, context: Any, org_of: Mapping[UUID, UUID], pull: Due, now: datetime) -> _Job | None:
+    """The build of the due pull request `pull` with what it needs beside it (`_take`)."""
+    from agent_hub.agents import review2_fallback  # noqa: PLC0415 - the agents package imports the models area
+
+    key = (pull.repo_id, pull.number)
+    fell_back = key in review2_fallback.for_pulls(connection, [key])
+    visual = (
+        record_store.visual_of_heads(connection, [key]).get(key, ()) if visual_carry.on(context.config.features) else ()
+    )
     org_id = org_of.get(pull.repo_id)
     if org_id is None:  # cannot happen with `repos` above; never a KeyError that ends the reader's pass
         return None
@@ -1669,18 +1899,30 @@ def _take(context: Any, org_of: Mapping[UUID, UUID], state: _Pass, *, changes: b
     return _Job(pull, org_id, fell_back, tuple(visual), now)
 
 
+def _unread(built: Built) -> bool:
+    """Whether the build of a draft could not read who holds it (`draft_hold`, `ready_hold` `unavailable`): its facts
+    are kept and fresh, but Ready is refused `facts_unavailable` on them (ADR-2939)."""
+    facts = built.facts
+    hold = facts.get(READY_HOLD)
+    state = hold.get("state") if isinstance(hold, Mapping) else hold
+    return facts.get("draft") is True and "unavailable" in (facts.get("draft_hold"), state)
+
+
 async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], state: _Pass, job: _Job, *,
                      records: bool) -> None:  # fmt: skip
     """Build, keep and count the facts of one taken pull request (`build_due`)."""
     from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
     from agent_hub.automerge.store import PROTECTED_PATHS  # noqa: PLC0415 - the store imports the decision's modules
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
+    from agent_hub.merging import requests  # noqa: PLC0415 - the merging area imports auto-merge
 
     pull = job.pull
     switches = context.config.features
     classes = switches is not None and switches.enabled(FINDING_CLASSES)  # ADR-2294; no switches (a test's): off
     built: Built | None = None
     failure: str | None = None
+    asks: dict[Ask, None] = {}
+    noted = ASKS.set(asks)
     try:
         built = await build(
             read,
@@ -1707,11 +1949,152 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
         failure = error.code
     except Moved:
         failure = "moved"
+    finally:
+        ASKS.reset(noted)
+    if built is not None and asks:
+        # the build's own read of it, never a request: a failure here would lose the finished build
+        learn(pull.full_name, pull.number, _obj(read.known(f"/repos/{pull.full_name}/pulls/{pull.number}")), asks)
     with transaction(context.pool) as connection:
-        keep(connection, job.org_id, pull, job.at, built=built, failure=failure)
+        if not keep(connection, job.org_id, pull, job.at, built=built, failure=failure):
+            return  # a build of a newer state was kept meanwhile
+        waited = requests.facts_kept(connection, job.org_id, pull.full_name, pull.number)
+    if built is None or _unread(built):
+        state.missing.append((pull.repo_id, pull.number))
+    if waited:
+        wake(requests.EXECUTE_JOB)  # a live merge request waited for these facts
     state.kept += 1
     if built is not None and hubdecide.finished_of(built, records=records):
         state.finished.append((pull.repo_id, pull.number))
+
+
+TOLD_POLL_S = 0.1
+"""How long an idle builder of `build_told` waits before it looks again whether an event named a pull request."""
+
+
+@dataclass
+class _Lane(_Pass):
+    """The builds of one call of `build_told`: beside `_Pass`, the pull requests in flight (`now_at`), and for each one
+    taken the number of the announcement its build knew of (`agent_hub.pulls.told`), 0 without one."""
+
+    now_at: set[tuple[UUID, int]] = field(default_factory=set)
+    knew: dict[tuple[UUID, int], int] = field(default_factory=dict)
+    asked: set[tuple[UUID, int]] = field(default_factory=set)
+    """The ones built once more because their facts stayed missing (`agent_hub.pulls.told`, `asked`)."""
+
+    def skip(self, known: Mapping[tuple[UUID, int], int]) -> set[tuple[UUID, int]]:
+        """The pull requests not to take: in flight, or built in this call and not announced again since."""
+        return self.now_at | {key for key, number in self.knew.items() if known.get(key, 0) <= number}
+
+
+def _take_told(context: Any, org_of: Mapping[UUID, UUID], state: _Lane) -> _Job | None:
+    """The next pull request a merge waits for (`due` with `told`); None when there is none now, and then the
+    announcements the statement saw are served: what they named is not due here."""
+    from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
+
+    known, asked = TOLD.known(), TOLD.asked()
+    skip = state.skip(known)
+    now = context.clock()
+    with transaction(context.pool) as connection:
+        prepared = basemerge.enabled(context.config.features)
+        found = due(
+            connection,
+            now,
+            1,
+            prepared=prepared,
+            repos=org_of.keys(),
+            skip=skip,
+            renew=state.renewals,
+            told=known.keys(),
+            asked=asked.keys(),
+        )
+        if not found:
+            for key, number in known.items():
+                if key not in state.now_at:
+                    TOLD.served(key, number)
+            return None
+        key = (found[0].repo_id, found[0].number)
+        state.taken.add(key)
+        state.knew[key] = known.get(key, 0)
+        if key in asked:
+            state.asked.add(key)
+        return _job_of(connection, context, org_of, found[0], now)
+
+
+async def _next_told(context: Any, org_of: Mapping[UUID, UUID], state: _Lane) -> _Job | None:
+    """`_take_told`, and while others still build again whenever an event named another pull request: an event never
+    waits for the end of a build of something else."""
+    while True:
+        seen = TOLD.last
+        job = _take_told(context, org_of, state)
+        if job is not None:
+            return job
+        while TOLD.last == seen:
+            if not state.now_at:
+                return None
+            await asyncio.sleep(TOLD_POLL_S)
+        if not state.going(PER_PASS):
+            return None
+
+
+async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) -> int:
+    """Build at once the facts a merge waits for (the job `pulls.ready`, ADR-2939): the due pull requests of the ranks
+    up to `READY_RANK`, the ones an event named first (`agent_hub.pulls.told`), `CONCURRENT` beside each other - one
+    while the guard is `slow` -, each after its reads were asked beside each other (`warm`), kept in a transaction of
+    its own and decided at once (`hubdecide.decide_finished`). A pull request that changes again while it is built is
+    built once more. Failures as in `build_due`. The number of builds kept."""
+    if not org_of:
+        return 0
+    from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
+
+    held_back = slow(app, context.clock())
+    state = _Lane(began=_monotonic(), renewals=not held_back)
+    asked = 0
+
+    async def one(job: _Job) -> None:
+        nonlocal asked
+        key = (job.pull.repo_id, job.pull.number)
+        # one of its own: a pull request built again in this call must not meet the answers of the build before
+        read = AppRead(app, context.clock, settled=SETTLED)
+        state.now_at.add(key)
+        _IN_LANE.add(key)
+        try:
+            await warm(read, job.pull.full_name, job.pull.number)
+            before = state.kept
+            await _build_one(context, read, org_of, state, job, records=review_columns.records())
+            TOLD.served(key, state.knew[key])
+            if key in state.missing:
+                state.missing.remove(key)
+                again(key)
+        finally:
+            asked += read.asked
+            state.now_at.discard(key)
+            _IN_LANE.discard(key)
+        if state.kept > before:
+            if key in state.asked:
+                wake(hubdecide.READY_JOB)  # a recorded Ready may have waited for these facts
+            hubdecide.decide_finished(context.pool, context.clock, pulls=[key], patient=True)
+
+    async def builder(first: bool) -> None:
+        # the budget may shrink during the call: then only the first builder goes on
+        while state.going(PER_PASS) and (first or not slow(app, context.clock())):
+            try:
+                job = await _next_told(context, org_of, state)
+                if job is None:
+                    return
+                state.most = max(state.most, len(state.now_at) + 1)
+                await one(job)
+            except Exception as error:  # kept to end the other builds, raised once every builder ended
+                state.stop = state.stop or error
+
+    await asyncio.gather(*(builder(index == 0) for index in range(1 if held_back else CONCURRENT)))
+    if state.kept:
+        LOG.info(
+            "pulls.ready built=%d at_once=%d requests=%d seconds=%.1f",
+            state.kept, state.most, asked, _monotonic() - state.began,
+        )  # fmt: skip
+    if state.stop is not None:
+        raise state.stop
+    return state.kept
 
 
 # ---------------------------------------------------------------------------------------------- decided on
@@ -1912,8 +2295,12 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     # the key, never the decision)
     known = {name for name in Facts.__dataclass_fields__ if name not in ("head_key", "facts_key", "head_sha")}
     # a hold is part of the key only while it stands: without one the key is that of the same facts before the two holds
-    # existed, so an attempt refused then is not ordered again
-    keyed = {name: value for name, value in decided.items() if name not in holds.NAMES or value is not False}
+    # existed, so an attempt refused then is not ordered again; who wrote the pull request is no fact of its head
+    keyed = {
+        name: value
+        for name, value in decided.items()
+        if name != admins.FROM_ADMIN and (name not in holds.NAMES or value is not False)
+    }
     return Facts(
         **{
             **{name: value for name, value in decided.items() if name in known},

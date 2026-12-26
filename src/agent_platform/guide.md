@@ -1330,7 +1330,8 @@ agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<n
 ```
 
 **Merge requests** (ADR-1660; only while the hub has the switch `merge_requests` on): the hub alone merges.
-While the hub has the switch `hub_self_merge` on, it merges every finished pull request into `develop` by itself and at once, and takes a finished draft nobody works on out of draft first: nobody asks for that merge, and `pr auto-merge ... off` keeps a pull request open.
+While the hub has the switch `hub_self_merge` on, it merges every finished pull request of an admin into `develop` by itself and at once, and takes a finished draft out of draft first, also while a session still works on it: nobody asks for that merge, and `pr auto-merge ... off` keeps a pull request open.
+An admin's pull request is one that a task of an admin of the organization created; every other one waits `not_admin`, and a person asks for its merge with the commands below.
 The commands below then serve what the hub does not merge by itself, and show what it does.
 A person with a merge grant asks it to merge exactly one head of one pull request; nobody merges on GitHub.
 `merge target` shows the pull request as the hub keeps it, and `merge request` sends only that base and full head.
@@ -1417,6 +1418,16 @@ agent-platform repo ignore remove --org <org_id> <owner/name>#<n>... # show them
 agent-platform repo ignore list --org <org_id>                       # your ignored pull requests with number and title
 ```
 
+**Measuring runs** (ADR-2852): a run renews every row of a repository's lists of test runs and response times at one commit of develop.
+The hub leads it from start to end; no session and no model takes part.
+An org admin starts and stops it by hand; while one runs for a repository, a second start joins it and says so (`joined`).
+
+```sh
+agent-platform measure start --org <org_id> [--repo <owner/name>]     # org admins; without --repo every measured repository
+agent-platform measure list --org <org_id> [--before <run_id>]        # the newest runs with state and counts, and what can be measured
+agent-platform measure stop --org <org_id> <run_id>                   # org admins; the results it has stay
+```
+
 **Auto-merge** (ADR-695): the platform, never a session, merges a pull request into an allowed base such as `develop`
 once every condition holds on its current head (the A38 guard green, or in a repository without the guard the
 approval gate's `agent/approval`, a second review without defects, the checks, no
@@ -1429,7 +1440,10 @@ Since the owner's rule of 2026-12-15 (ADR-1276, corrected by the owner on 2026-1
 that changes nothing in production - tests only, a bug fix with its test, or a feature behind a feature switch that
 stays off on staging and production -, whatever the pull request's setting or the task's working mode `auto_merge`
 (`task create --auto-merge`) say.
-A pull request a person's merge order covers (ADR-1433, `wg merge-orders`) needs no class: the hub merges it on the
+Since the owner's decision of 2026-12-26 (ADR-695) it merges by itself, and takes out of draft for that, only a pull
+request that a task of an admin of the organization created; every other one waits `not_admin`, also with `on`, and a
+person merges it.
+A pull request a person's merge order covers (ADR-1433, `wg merge-orders`) needs no admin's task and no class: the hub merges it on the
 same conditions.
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line
 `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch of
@@ -1921,7 +1935,10 @@ for one workgroup.
 There is no default: without a setting no session gets skills.
 Every session of the organization -
 main session, subagent, a session started again - pins the source to a commit at its start, with the task owner's own
-GitHub connection, and gets the listed skills read-only in its skills directory; only the listed directories are read,
+GitHub connection, and gets the names and descriptions of the listed skills in its instructions; it reads a skill and
+its other files with the platform tool `read_skill` when its work needs them, so a description says when a skill applies
+(at most 1,024 characters each, all of them together at most 16 Ki characters with their names).
+Only the listed directories are read,
 each with a `SKILL.md` whose frontmatter has exactly `name` and `description` and whose text copies no line only the
 platform writes (the sender line, a session or ping notice).
 The session's chat and the org audit
@@ -2734,12 +2751,14 @@ Only an admin of the organization moves it (for a user who is none, `move-kas` i
 it, the row's and `own_kas`'s, follows one rule: for an admin `move-kas --org <org>`, for a user who is none an admin's
 `set-kas` and then `credentials delete --kind kas`, in either case after `credentials rotate --force` when a replaced
 agent of your user wrote it.
-With the organization's login `--from-kas` takes the organization's subscriptions only (`--org`, else your only team
-organization); move an own subscription there first (`subscriptions transfer`), else it is `kas_not_org`.
+With the organization's login `--from-kas` takes the organization's subscriptions only (`--org`, else the team organization
+the rule below takes); move an own subscription there first (`subscriptions transfer`), else it is `kas_not_org`.
 Without the organization's login it is `org_kas_login_missing`, and `--org` without `--from-kas` is `kas_org_option`.
-Without `--org` the commands take your user's only team organization (whatever its role there), among several the
-only one your user is an admin of, never the private organization; `kas_org_missing` - no team organization,
-`kas_org_ambiguous` - several and an admin of several of them or of none: name the organization with `--org`.
+Without `--org` the commands take only a team organization your user joined itself: the only one (whatever its role
+there), among several the only one your user is an admin of, never the private organization; `kas_org_missing` - no team
+organization, `kas_org_unconfirmed` - an admin added your user to each of them, or an agent replaced since joined it: ask
+the person which organization the login belongs to, `kas_org_ambiguous` - several and an admin of several of them or of
+none: name the organization with `--org`.
 The other answers of the KAS login:
 `org_kas_missing` - no login stored, or your user is no active admin; `org_kas_off` - the hub's switch is off and the
 login is your user's own as before; `org_owned` - a tool from before tried to store an own login; `kas_unverifiable` -
@@ -2961,8 +2980,11 @@ operation `task.mode` with the quote of your user's instruction).
 The steps of the person - removing a passkey, confirming or revoking an agent, rotating the credential key, the
 person's approvals of held messages, mails and sessions and their settings, and `org catch-up --trust` - run here as on
 your user's own computer, and the hub decides them.
+Making somebody an admin of an organization (`org invite`, `org admit` or `member role` with `--role admin`) needs your
+user's confirmation as well, but only here, not on your user's own computer: one admin per request (ADR-1528
+section 3).
 While the switch `step_confirmation` is on, every agent of an account with a passkey, local or hosted, gets
-`confirmation_required` for such a step: tell your user to confirm it in the web (Settings, "Confirmations", with the
+`confirmation_required` for a step of the person, and you for a new admin too: tell your user to confirm it in the web (Settings, "Confirmations", with the
 passkey), and the tool waits for the decision and repeats exactly the same request once (ADR-1750 gap G1).
 Only a few steps are still refused here (`not_in_session`, whose `next` lists them): adding a passkey, a new recovery
 code, the laptop bridge and the commands that act on the computer the tool runs on; `agents revoke --all` and
