@@ -6469,7 +6469,8 @@ The hub checks an end once, when it opens, against the attempt's recorded device
 One socket holds at most 4 ends; a further end gets `run.closed {reason: busy}`.
 The phase `calls` (ML-18, `agent_hub.workplace.stream`) carries the calls of a work VM the hub placed on another device with the same frames.
 Its `placement` is a work placement, an end is admitted only for the placement's recorded source or target while it runs and its lease lives, and a source's end sends the target the hint `work.call`; the records inside (`call.open`, `call.data`, `call.out`, `call.close`) are sealed between the two devices and the hub sees fragments only.
-The phase exists only while the switch `work_vm_anywhere` is on: off, a frame naming it closes the socket as an invalid frame (1008), as before the phase existed, without a statement or a hint; switching the switch off thus ends the calls of every running placed VM, whose placement the job `workplace.switched_off` then ends within a minute (`cancelled`, reason `switched_off`), unless the source's cancel, `source_gone` or its lease ended it before.
+The phase exists only while the switch `work_vm_anywhere` is on: off, a frame naming it closes the socket as an invalid frame (1008), as before the phase existed, without a statement or a hint.
+Switching the switch off thus ends the calls of every running placed VM, whose placement the job `workplace.switched_off` then ends within a minute (`cancelled`, reason `switched_off`), unless the source's cancel, `source_gone` or its lease ended it before.
 A device acts on a record only after the peer device's signature and seal opened it.
 On (re)connect the runner first
 reconciles, then pushes its outbox, then pulls all cursors.

@@ -21,6 +21,8 @@ from agent_hub.jobs.runner import Job
 from agent_hub.workplace import jobs
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import Moves
+from tests.platform.hub.capacity.test_work_start import waits
+from tests.platform.hub.capacity.test_work_start_disk import child
 from tests.platform.hub.capacity.test_work_start_placed import (
     CANCEL,
     FULL,
@@ -118,22 +120,31 @@ def test_a_running_work_vm_ends_on_both_devices_once_the_switch_is_off(scene: Mo
         assert placements(scene, session) == [(scene.room.id, "cancelled", jobs.REASON)]
 
 
-def test_an_unstarted_work_vm_ends_only_when_its_source_fell_silent(scene: Moves) -> None:
+@pytest.mark.parametrize("state", ["placed", "accepted"])
+def test_an_unstarted_work_vm_ends_only_when_its_source_fell_silent(scene: Moves, state: str) -> None:
     """While the source's ticket lives, and until `SILENT` after its time lapsed, the placement stays for the source's
-    next poll to withdraw. After that the job ends it: the ticket's grant goes back and the ticket stays open, so a
-    source that comes back is judged on the path of today's answers."""
-    session, _placement = _placed(scene)
+    next poll to withdraw, whether its target accepted it or not. After that the job ends it: the ticket holds no grant
+    and stays open, so a source that comes back is judged at once on the path of today's answers (a subagent, whose
+    work VMs start only on its own full device, waits for its disk)."""
+    scene.desk.online(scene.short, ROOMY)
+    task, main = scene.task(state="working")
+    session = child(scene, task, main)
+    scene.desk.online(scene.short, FULL)
+    answer = poll(scene, session)
+    assert (answer["state"], answer["device_id"]) == ("placed", scene.room.id), answer
+    if state == "accepted":  # the target's word gives the ticket's grant back
+        assert report(scene, scene.room, answer["placement_id"], state).json() == {"state": state}
     with switched_off(scene):
         assert jobs.switched_off(_context(scene, OFF)) == 0
         _silent(scene, session, jobs.SILENT - timedelta(seconds=1))
         assert jobs.switched_off(_context(scene, OFF)) == 0
-        assert placements(scene, session) == [(scene.room.id, "placed", None)]
-        assert _ticket(scene, session) == [(False, scene.room.id)]
+        assert placements(scene, session) == [(scene.room.id, state, None)]
+        assert _ticket(scene, session) == [(False, scene.room.id if state == "placed" else None)]
         _silent(scene, session, jobs.SILENT)
         assert jobs.switched_off(_context(scene, OFF)) == 1
         assert placements(scene, session) == [(scene.room.id, "cancelled", jobs.REASON)]
         assert _ticket(scene, session) == [(False, None)]
-        assert poll(scene, session) == {"state": "waiting"}
+        assert waits(poll(scene, session)) == ("waiting", "disk")
         assert placements(scene, session) == [(scene.room.id, "cancelled", jobs.REASON)]
 
 
