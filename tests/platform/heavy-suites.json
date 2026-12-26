@@ -716,6 +716,13 @@
       ]
     },
     {
+      "name": "hub/measuring runs",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/measuring/"
+      ]
+    },
+    {
       "name": "hub/merging",
       "kind": "platform",
       "paths": [
@@ -2856,6 +2863,9 @@
     ],
     "src/agent_runner/logstamp.py": [
       "tests/platform/runner/test_logstamp.py"
+    ],
+    "src/agent_runner/loopselect.py": [
+      "tests/platform/runner/test_loopselect.py"
     ],
     "src/agent_runner/procmem.py": [
       "tests/platform/runner/test_procmem.py",
