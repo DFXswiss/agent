@@ -1,0 +1,29 @@
+{
+  "currency": "USD",
+  "part": "credits",
+  "credits": [
+    {
+      "at": "2026-12-14T10:00:00.000Z",
+      "kind": "referral",
+      "amount_micro_usd": 36000,
+      "balance_micro_usd": 12376000,
+      "reason": null,
+      "actor": "hub",
+      "referral": {
+        "invite_ids": [
+          "AAAAAAAAAAAAAAAAAAAAAQ"
+        ]
+      }
+    },
+    {
+      "at": "2026-12-14T09:00:00.000Z",
+      "kind": "purchase",
+      "amount_micro_usd": 20000000,
+      "balance_micro_usd": 12340000,
+      "reason": "bank transfer",
+      "actor": "operator"
+    }
+  ],
+  "next_before": "41",
+  "total": 42
+}

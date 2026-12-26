@@ -1,0 +1,16 @@
+{
+  "currency": "USD",
+  "part": "days",
+  "days": [
+    {
+      "day": "2026-11-21",
+      "tokens_micro_usd": 445200,
+      "runtime_micro_usd": 3000,
+      "total_micro_usd": 448200,
+      "tokens": 1100010,
+      "runtime_ms": 30000
+    }
+  ],
+  "next_before": "2026-11-21",
+  "total": 30
+}

@@ -1,0 +1,18 @@
+{
+  "currency": "USD",
+  "part": "token_prices",
+  "token_prices": [
+    {
+      "model": "claude-opus-5-5",
+      "input_usd_per_million": 4.24,
+      "output_usd_per_million": 21.2
+    },
+    {
+      "model": "claude-fable-5-2",
+      "input_usd_per_million": 8.48,
+      "output_usd_per_million": 42.4
+    }
+  ],
+  "next_before": "1_2",
+  "total": 6
+}
