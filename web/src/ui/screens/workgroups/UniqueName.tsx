@@ -28,8 +28,9 @@ export function UniqueNameDialog({ org, onClose }: { readonly org: string; reado
   const [typed, setTyped] = useState(current ?? '');
   const [removing, setRemoving] = useState(false);
   // as the hub stores it, for the address below: A to Z alone are lowered (`toLowerCase` of the whole text would make a
-  // valid `k` of the Kelvin sign), and the hub refuses the rest
-  const name = typed.trim().replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+  // valid `k` of the Kelvin sign); nothing else is repaired, no space is trimmed, and the hub refuses the rest
+  const name = typed.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+  const blank = name.trim() === '';
   const save = async (value: string | null) => {
     await setUniqueName(app.client, org, value);
     // saved: a profile that cannot be read now is read with the next one, the change itself did not fail
@@ -60,7 +61,7 @@ export function UniqueNameDialog({ org, onClose }: { readonly org: string; reado
       title={t('workgroups.unique-name.title')}
       testId="workgroups.unique-name"
       confirmLabel={t('workgroups.unique-name.confirm')}
-      ready={name !== '' && name !== current}
+      ready={!blank && name !== current}
       run={() => save(name)}
       onDone={onClose}
       onClose={onClose}
@@ -90,7 +91,7 @@ export function UniqueNameDialog({ org, onClose }: { readonly org: string; reado
           />
         </label>
       </InfoField>
-      {name !== '' && (
+      {!blank && (
         <p className="break-all text-sm" data-testid="workgroups.unique-name.address">
           {`${origin}/o/${encodeURIComponent(name)}`}
         </p>

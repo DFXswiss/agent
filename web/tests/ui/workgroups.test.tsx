@@ -621,7 +621,11 @@ describe('the unique name of the organization (ADR-2813)', () => {
     // nothing of an address, a former name or a removal while there is none
     for (const id of ['address', 'former', 'remove'])
       expect(screen.queryByTestId(`workgroups.unique-name.${id}`)).toBeNull();
-    fireEvent.change(input, { target: { value: ' DFX ' } });
+    // spaces alone are an empty field
+    fireEvent.change(input, { target: { value: '  ' } });
+    expect(screen.getByTestId('workgroups.unique-name.confirm')).toBeDisabled();
+    expect(screen.queryByTestId('workgroups.unique-name.address')).toBeNull();
+    fireEvent.change(input, { target: { value: 'DFX' } });
     expect(screen.getByTestId('workgroups.unique-name.address')).toHaveTextContent(/^https:\/\/hub\.example\/o\/dfx$/);
     fireEvent.click(screen.getByTestId('workgroups.unique-name.confirm'));
     await waitFor(() => expect(screen.queryByTestId('workgroups.unique-name')).toBeNull());
@@ -629,16 +633,20 @@ describe('the unique name of the organization (ADR-2813)', () => {
     expect(loadMe).toHaveBeenCalledOnce();
   });
 
-  it('lowers A to Z alone and leaves any other character for the hub to refuse', async () => {
+  it.each([
+    // the Kelvin sign, which `toLowerCase` turns into a valid `k`
+    ['another character', 'DFX\u212A', 'dfx\u212A'],
+    ['spaces around it', ' dfx ', ' dfx '],
+  ])('lowers A to Z alone and leaves %s for the hub to refuse', async (_, value, sent) => {
     const { w, input } = await dialog({ unique_name: null, former_names: [] });
     w.client.on(put(w.org), () => {
       throw new HubError('params_invalid', 400);
     });
-    // the Kelvin sign, which `toLowerCase` turns into a valid `k`
-    fireEvent.change(input, { target: { value: 'DFX\u212A' } });
+    fireEvent.change(input, { target: { value } });
     fireEvent.click(screen.getByTestId('workgroups.unique-name.confirm'));
-    await screen.findByTestId('workgroups.unique-name.error');
-    expect(w.client.of(put(w.org)).map((request) => request.body)).toEqual([{ unique_name: 'dfx\u212A' }]);
+    const shown = await screen.findByTestId('workgroups.unique-name.error');
+    expect(shown).toHaveTextContent('Allowed are 2 to 40 characters');
+    expect(w.client.of(put(w.org)).map((request) => request.body)).toEqual([{ unique_name: sent }]);
   });
 
   it('says behind the (i) that the platform reads the name, unlike the display name', async () => {
