@@ -2,10 +2,10 @@
 `20261226100731_orchestrator_claim_and_leads`).
 
 Each change of a holder is one compare-and-set statement: an insert whose conflict updates the row only while it is
-free (never held, ended or expired) or already the caller's. Two concurrent takes wait for each other at the row, and the
-second one finds it held, so exactly one orchestrator holds a claim or a lead. A statement that changed no row is
-answered with who holds it and until when. Nothing is deleted: a row ends and a later holder overwrites it, the old values
-stay in `hub.row_history`.
+free (never held, ended or expired) or already the caller's. Two concurrent takes wait for each other at the row, and
+the second one finds it held, so exactly one orchestrator holds a claim or a lead. A statement that changed no row is
+answered with who holds it and until when. Nothing is deleted: a row ends and a later holder overwrites it, the old
+values stay in `hub.row_history`.
 """
 
 from __future__ import annotations
@@ -167,7 +167,9 @@ def renew_claim(connection: Connection, user: UUID, holder: Holder, until: datet
     _claim_change(connection, _RENEW, user, holder, now, until=until)
 
 
-def hand_claim(connection: Connection, user: UUID, holder: Holder, to: Holder, until: datetime, now: datetime) -> None:
+def hand_claim(  # noqa: PLR0917 - both holders and the new end
+    connection: Connection, user: UUID, holder: Holder, to: Holder, until: datetime, now: datetime
+) -> None:
     """Give the caller's live claim to another orchestrator, which holds it from now on."""
     _claim_change(connection, _HAND_CLAIM, user, holder, now, until=until, to_agent=to.agent, to_name=to.name)
 
@@ -233,7 +235,7 @@ def leads_of(connection: Connection, user: UUID, targets: Sequence[Target], now:
     return {lead.target.key: lead for lead in map(_lead, rows)}
 
 
-def _lead_change(
+def _lead_change(  # noqa: PLR0917 - the parts of one compare-and-set
     connection: Connection,
     statement: str,
     user: UUID,
@@ -261,7 +263,7 @@ def _lead_change(
     raise held("led_by_other", current.holder, current.until)
 
 
-def set_lead(
+def set_lead(  # noqa: PLR0917 - the lead's target, holder and end
     connection: Connection,
     user: UUID,
     target: Target,
@@ -287,7 +289,7 @@ def set_lead(
     )
 
 
-def hand_lead(
+def hand_lead(  # noqa: PLR0917 - the lead's target, both holders and the new end
     connection: Connection,
     user: UUID,
     target: Target,

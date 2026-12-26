@@ -205,7 +205,7 @@ EXEMPT: Mapping[tuple[str, str], str] = {
 reason."""
 
 
-def check(
+def check(  # noqa: PLR0917 - one write, as the pipeline holds it
     context: HubContext, user: UUID, holder: Holder, route: tuple[str, str], path: Mapping[str, Any], body: bytes
 ) -> None:
     """Refuse an orchestrator's write on a task or a pull request another orchestrator of the user leads."""

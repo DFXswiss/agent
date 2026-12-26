@@ -5,8 +5,8 @@
 - The hosted orchestrator is `HOSTED`, without an agent: its agent changes with a replaced session. The hub knows it by
   its key (`agents.scope.orchestrator_agent`); a name it sends is ignored, and no local agent may use its name.
 
-The name is no proof and the header is not signed: it coordinates the orchestrators of one user, who all have that user's
-rights anyway. A request without a name, a browser session and the agent of an ordinary session have no holder.
+The name is no proof and the header is not signed: it coordinates the orchestrators of one user, who all have that
+user's rights anyway. A request without a name, a browser session and the agent of an ordinary session have no holder.
 """
 
 from __future__ import annotations

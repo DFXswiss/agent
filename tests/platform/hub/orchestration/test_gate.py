@@ -92,14 +92,15 @@ class Scene:
         )
         desk.execute(
             "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id,"
-            " origin, idempotency_key, state, created_at, updated_at) VALUES (%s, %s, %s, 'dfxswiss/agent', %s,"
-            " 'develop', %s, 'user', %s, 'api', 'key-of-the-test', 'queued', now(), now())",
+            " origin, grant_id, idempotency_key, state, created_at, updated_at) VALUES (%s, %s, %s, 'dfxswiss/agent',"
+            " %s, 'develop', %s, 'user', %s, 'api', %s, 'key-of-the-test', 'queued', now(), now())",
             self.merge_request,
             desk.org,
             desk.wg,
             NUMBER,
             HEAD,
             crew.user,
+            uuid7(),
         )
         self.values = {
             "task": self.task,

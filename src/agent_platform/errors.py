@@ -356,7 +356,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "lead set --as <name>`."
     ),
     ("hub_refused", "lead_name_missing"): (
-        "Name this session: `--as <name>` (or AGENT_PLATFORM_LEAD), so your user's other orchestrators see who holds it."
+        "Name this session: `--as <name>` (or AGENT_PLATFORM_LEAD), so your user's other orchestrators see who holds "
+        "it."
     ),
     ("invalid_argument", "lead_name_invalid"): (
         "The name of `--as` or AGENT_PLATFORM_LEAD is a lower-case word of at most 32 letters, digits and dashes, and "

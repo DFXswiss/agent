@@ -148,7 +148,7 @@ def _readable(connection: psycopg.Connection[Any], user: UUID, task: UUID) -> No
     rights.require(connection, user, rights.TASK_READ, wg_id=row[0])
 
 
-def _audit(
+def _audit(  # noqa: PLR0917 - the parts of one audit row
     connection: psycopg.Connection[Any],
     user: UUID,
     now: datetime,

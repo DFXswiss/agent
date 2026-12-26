@@ -758,8 +758,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the person's step confirmations (ADR-1750 gap G1, 20261219174500_step_confirmation): decided and used,
         # never deleted
         "step_confirmation": (Kept(_user(), ("id",)),),
-        # the orchestrators of a user (20261226100731_orchestrator_claim_and_leads): the claim, the leads and the watched
-        # tasks end or change their holder, never deleted; the renewal of a claim alone keeps nothing
+        # the orchestrators of a user (20261226100731_orchestrator_claim_and_leads): the claim, the leads and the
+        # watched tasks end or change their holder, never deleted; the renewal of a claim alone keeps nothing
         "orchestrator_claim": (Kept(_user(), ("user_id",), bumped=("expires_at",)),),
         "orchestrator_lead": (Kept(_user(), ("user_id", "target")),),
         "orchestrator_watch": (Kept(_user(), ("user_id", "task_id")),),
