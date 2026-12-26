@@ -1,6 +1,8 @@
 """The milestone list at its upper limit (timing, ADR-1191): every call of `GET /v1/orgs/{org}/milestones` answers
 within 100 ms in the hub's process, on a real PostgreSQL, for an organization with `OPEN_MAX` open milestones of
-`PRS_MAX` pull requests, 50 checklist items and 100 tasks each, and `ENDED` ended ones of the same size.
+`PRS_MAX` pull requests, 50 checklist items and 100 tasks each, and `ENDED` ended ones of the same size. All of them are
+in one workgroup and the open ones stand in the three states in turn (`DAYS`), so the filters by state and by workgroup
+narrow the full volume and not an empty list; `preview` is the call of a page's ten rows with both filters.
 
 The milestones are created and cancelled through the routes, so each has its sealed profile, its audit rows and its
 transition; their pull requests (each with its own link row and watch), items and tasks are inserted through the
@@ -23,6 +25,8 @@ from tests.platform.hub.milestones.support import SEALED, Board
 from tests.platform.hub.quiet import quiet
 
 ENDED, ITEMS, TASKS = 50, 50, 100
+DAYS = {"open": "2027-06-01", "at_risk": "2026-11-22", "overdue": "2026-11-01"}
+"""A target day per state at the hub clock (2026-11-21T12:00) for a milestone with something live."""
 MILESTONES = "(SELECT id, row_number() OVER (ORDER BY id) - 1 AS n FROM hub.milestone WHERE org_id = %(org)s) AS m"
 WG_TASKS = (
     "(SELECT id, row_number() OVER (ORDER BY id) - 1 AS n FROM hub.task WHERE wg_id = %(wg)s"
@@ -62,8 +66,9 @@ SEEDED = (
 QUERIES: dict[str, dict[str, str]] = {
     "first page": {},
     "largest page": {"limit": "50"},
-    "status": {"status": "open", "limit": "50"},
-    "workgroup": {"wg": "wg"},
+    "preview": {"status": "at_risk", "wg": "wg", "limit": "10"},
+    "status": {"status": "overdue", "limit": "50"},
+    "workgroup": {"wg": "wg", "limit": "50"},
     "ended": {"state": "ended", "limit": "50"},
 }
 
@@ -72,9 +77,10 @@ def seed(board: Board, owner: psycopg.Connection[Any]) -> None:
     """The volume of the module docstring."""
     admin = board.scene.admin
     for _ in range(ENDED):
-        assert board.cancel(admin, board.created()).status_code == 200
-    for _ in range(service.OPEN_MAX):
-        board.created()
+        assert board.cancel(admin, board.created(wg=board.wg)).status_code == 200
+    days = list(DAYS.values())
+    for number in range(service.OPEN_MAX):
+        board.created(wg=board.wg, day=days[number % len(days)])
     for _ in range(TASKS):
         board.task()
     values = {
@@ -110,7 +116,12 @@ def test_the_list_at_its_upper_limit_answers_every_call_within_100_ms(
         return dict(response.json())
 
     first = call("first page")
-    assert (first["counts"]["live"], first["counts"]["ended"]) == (service.OPEN_MAX, ENDED)
+    each = {state: len(range(place, service.OPEN_MAX, len(DAYS))) for place, state in enumerate(DAYS)}
+    live = service.OPEN_MAX
+    assert first["counts"] == {**each, "live": live, "ended": ENDED, "all": live + ENDED}
+    preview = call("preview")
+    assert [item["state"] for item in preview["items"]] == ["at_risk"] * 10
+    assert preview["counts"] == first["counts"]  # the filtered list's total is `counts.at_risk`
     shown = first["items"][0]["figures"]
     half = service.PRS_MAX // 2
     assert shown["prs"] == {"total": 2 * half, "merged": half, "closed": 0, "missing": 0, "open": half}

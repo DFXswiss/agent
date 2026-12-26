@@ -4957,7 +4957,9 @@ While the feature is off the routes do not exist.
   - Answer: `?state=open|ended&status=open|at_risk|overdue&wg=&task=&limit=1..50&cursor=` → `{items:[milestone], counts {open, at_risk, overdue, live, ended, all}, next_cursor, profiles}` (`counts` within the filters, the same for both states and every page: the open ones by state, `live` all open ones, `ended` the reached and cancelled ones, `all` both; ADR-1049 §7);
     open ones by due time, ended ones by their last change, newest first; read log `read.milestones`.
     `status` lists only the open ones whose state now is that one, whose number is `counts.<status>`; with `state=ended` it is `400` at `/status`.
-    `ended` is counted up to 1,001 (1,001: more than 1,000)
+    `ended` is counted up to 1,001 (1,001: more than 1,000).
+    `status`, `wg` and `task` combine, and `counts` stays the total of each state within `wg` and `task`.
+    A search over the titles and an order by title stay in the client, because the titles are sealed and the hub cannot read them
 - Method and path: `GET /v1/orgs/{org}/milestones/{milestone}`
   - Answer: → `{milestone, prs, tasks, items, hidden {prs, tasks}, missing {prs, items}, profiles, item_texts}`; pull requests not merged first; what the caller cannot read only counted in `hidden`; read log `read.milestone`.
     With `?limit=1..50` only the first rows of each part and of each list of `missing`, `totals {prs, tasks, items, missing_prs, missing_items}` with the number of rows of each, and `missing_items`, the rows of `missing.items` (their texts in `item_texts` as well)
