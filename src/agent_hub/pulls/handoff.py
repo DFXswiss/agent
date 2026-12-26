@@ -38,7 +38,9 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
 - `push` to a listed branch: the branch's head SHA and its CI, only while the stored head is NULL or the payload's
   `before` (a late delivery of an older push never sets the head back; the queued read of the branch corrects any other
   case); every open pull request into it whose merge state was
-  current is marked not current (`mergeable_current` false; GitHub computes it again after a move of the base).
+  current is marked not current (`mergeable_current` false; GitHub computes it again after a move of the base). It also
+  keeps the branch's chain of pushes (`LINEAR`): the head the newest delivered push left and since when each push was
+  not forced and started where the one before it ended, which proves that the branch was not rewritten since.
 
 The derived fields (`class`, `counted`, `merge_ready`, `release`, `on_head` of the reviews) are computed again with
 every write (`agent_hub.pulls.derive`); no author is waived Review 2 for `merge_ready` (ADR-1153, `derive.reviewed`),
@@ -80,7 +82,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub.github_access import IN_EFFECT
-from agent_hub.pulls import derive, linked, tasks
+from agent_hub.pulls import derive, linked, tasks, told
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
 from agent_hub.pulls.sync import new_id
 from agent_hub.records import contained
@@ -675,6 +677,19 @@ def _check(hand: Hand) -> list[Read]:
     return [Read(Key.pull(repo.id, number), "check", throttled=True) for number in changed]
 
 
+LINEAR = (
+    "UPDATE hub.core_branch SET pushed_sha = %(after)s,"
+    " linear_since = CASE WHEN %(plain)s AND pushed_sha = %(before)s THEN linear_since ELSE %(now)s END"
+    " WHERE repo_id = %(repo)s AND name = %(name)s AND unlisted_at IS NULL"
+    " AND NOT (%(plain)s AND pushed_sha IS NOT DISTINCT FROM %(after)s)"
+)
+"""The chain of a listed branch's delivered pushes (hub migration `20261226095417_core_branch_linear`): a push that is
+`plain` - `forced` exactly false and a head left - and starts at the kept `pushed_sha` goes on with it; any other one
+starts it anew at the hub's time: a forced push, a deleted branch, and one after a lost delivery or out of order. A
+second hook's copy of the newest push changes nothing. It is a chain of its own beside `head_sha`, which the reader also
+moves without a push."""
+
+
 def _push(hand: Hand) -> list[Read]:
     connection, repo = hand.connection, hand.repo
     ref = hand.payload.get("ref")
@@ -684,6 +699,9 @@ def _push(hand: Hand) -> list[Read]:
     before = _sha(hand.payload.get("before"))
     reads: list[Read] = []
     if branch in repo.branches:
+        plain = hand.payload.get("forced") is False and after is not None
+        chain = {"after": after, "before": before, "plain": plain, "now": hand.now, "repo": repo.id, "name": branch}
+        connection.execute(LINEAR, chain)
         if after is not None:
             # only a push that starts where the stored head is (or a branch without one) moves it: a late delivery
             # of an older push never sets the head back; any other case is left to the queued read of the branch
@@ -827,6 +845,11 @@ THROTTLE = CheckThrottle()
 """The throttle of the hub process's check reads."""
 
 
+TOLD_REASONS = frozenset({"pull_request", "review", "comment", "check", "push"})
+"""The reasons of a pull request's read that name a change of its own (`queue.REASONS`). A push to its base
+(`base_moved`) changed the merge state of every pull request of the base, so none of them comes first."""
+
+
 def enqueue(
     reads: Sequence[Read],
     queue: DirtyQueue | None = None,
@@ -835,7 +858,8 @@ def enqueue(
 ) -> int:
     """Put `reads` into the dirty queue (`QUEUE` unless one is given) after the commit; the number the queue took (a
     full queue refuses new keys, the reconciliation reads them). Then the live frames the hand-off queued with them
-    (`Reads.frames`) are sent."""
+    (`Reads.frames`) are sent, and the job `pulls.ready` learns which pull requests changed, at once also where the
+    read is throttled (`agent_hub.pulls.told`)."""
     target = QUEUE if queue is None else queue
     limiter = THROTTLE if throttle is None else throttle
     taken = 0
@@ -844,4 +868,10 @@ def enqueue(
         taken += target.enqueue(read.key, read.reason, delay=delay)
     if isinstance(reads, Reads):
         reads.frames.flush()
+    if any(read.key.kind == "pull" for read in reads):
+        told.announce(
+            (read.key.repo_id, read.key.number)
+            for read in reads
+            if read.key.kind == "pull" and read.reason in TOLD_REASONS
+        )
     return taken

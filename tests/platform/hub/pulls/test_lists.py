@@ -497,9 +497,12 @@ def test_a_statement_takes_a_bounded_number_and_size_of_names(monkeypatch: pytes
     assert parts("a", "b" * 11, "c") == [["a"], ["b" * 11], ["c"]]  # a name above the bound goes alone
 
 
-def test_the_names_that_vanished_are_marked_by_their_keys_alone(held: Scene) -> None:
+def test_the_names_that_vanished_are_marked_by_their_keys_alone(held: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     """The mark of a batch reads its own rows, not every row the list ever had: with the plan PostgreSQL keeps for a
-    repeated statement as well (ADR-1191)."""
+    repeated statement as well (ADR-1191), whatever number of rows `BATCH` and `BATCH_BYTES` allow
+    today."""
+    monkeypatch.setattr(lists, "BATCH", 250)
+    monkeypatch.setattr(lists, "BATCH_BYTES", 1024 * 1024)
     repo, spec = held.repo(), Spec("develop", TESTS, TEST_PATH)
     turns = [[Row(f"{turn} {index} {'x' * 100}", NEVER) for index in range(500)] for turn in "abc"]
     read: list[int] = []
@@ -525,7 +528,7 @@ def test_the_names_that_vanished_are_marked_by_their_keys_alone(held: Scene) -> 
     found = _rows(held, "develop", TESTS)
     assert len(found) == 1500
     assert {row[0] for row in found if row[-1] is None} == {row.entry for row in turns[-1]}
-    assert read == [lists.BATCH] * (1000 // lists.BATCH)  # 500 names vanished twice
+    assert read == [250] * 4
 
 
 # --- the time of the statements ------------------------------------------------------------------------------------
