@@ -26,6 +26,7 @@ from agent_hub.crypto.encoding import format_time
 from tests.platform.hub import statement_budget
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.costs.support import Costs
 from tests.platform.hub.costs.value_support import Value
 from tests.platform.hub.orgs.support import new_id
@@ -38,8 +39,8 @@ AMOUNTS = [(100, 10), (100, 20), (300, 20), (300, 20), (300, 20), (200, 5)]
 CURSOR = "1_1_1_0193000d-0000-7000-8000-00000000000d"
 DIGEST = "1_1_1_" + "0" * 32
 VOLUME_TASKS, VOLUME_CHARGES = 6000, 10_000
-"""Five times the tasks with consumption of the volume data set (`scripts/hub_test_volume.py`), three token hours each,
-and five times its charges."""
+"""Five times the tasks with consumption of the volume data set (`scripts/hub_test_volume.py`), three session hours
+each, and five times its charges."""
 
 
 @pytest.fixture
@@ -329,8 +330,10 @@ def test_the_snapshot_of_a_read_compiles_nothing(costs: Costs) -> None:
 
 @pytest.fixture
 def many(ai: Value, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -> Value:
-    """`VOLUME_TASKS` tasks of 31 people with three token hours each and `VOLUME_CHARGES` charges, all within 29 days,
-    beside as many tasks without a cost."""
+    """`VOLUME_TASKS` tasks of 31 people with three session hours each and `VOLUME_CHARGES` charges, all within 29
+    days, beside as many tasks without a cost. A session hour has its five rows: the tokens and what
+    `record.add_reserved` writes for a VM the session held in that hour (`held`, `vcpu`, `memory`, `disk`) - 18,000
+    session hours and 90,000 rows, as 25 sessions with a VM around the clock for 30 days."""
     values = {
         "org": ai.org,
         "wg": ai.scene.wg,
@@ -361,6 +364,15 @@ def many(ai: Value, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) ->
             values,
         )
         owner.execute(
+            "INSERT INTO hub.cost_hour (hour, session_id, task_id, org_id, wg_id, source, price_id, quantity)"
+            " SELECT c.hour, c.session_id, c.task_id, c.org_id, c.wg_id, v.source, coalesce(m.id, 0),"
+            " v.capacity * (60000 * (1 + (c.quantity / 1000) %% 60) - c.quantity %% 7)"
+            " FROM hub.cost_hour c CROSS JOIN (VALUES ('held', 1), ('vcpu', 1), ('memory', 2048), ('disk', 15))"
+            " AS v (source, capacity) LEFT JOIN hub.market_price m ON m.resource = v.source"
+            " WHERE c.org_id = %(org)s AND c.source = 'tokens'",
+            values,
+        )
+        owner.execute(
             "INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, kind, at,"
             f" amount_micro_usd, price_version, quantity) SELECT {named(4, 'n')}, %(org)s, %(wg)s,"
             f" {named(1, '1 + n %% %(tasks)s::int')}, {named(3, '1 + n %% %(tasks)s::int')}, %(device)s, 1000000 + n,"
@@ -374,6 +386,8 @@ def many(ai: Value, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) ->
 
 @pytest.mark.timing
 def test_every_request_at_volume_stays_within_100_ms(many: Value) -> None:
+    """Every single request, the slowest known case first: the costs with the rows of the VMs. A statement over 100 ms
+    fails the test as well (`tests/platform/hub/statement_budget.py`)."""
     person = "01930000-0000-7000-9002-000000000001"
 
     def one(**params: str) -> dict[str, Any]:
@@ -389,10 +403,11 @@ def test_every_request_at_volume_stays_within_100_ms(many: Value) -> None:
         requests: list[dict[str, str]] = [{}, {"limit": "10"}, *({"part": part, "limit": "200"} for part in parts)]
         for params in requests:
             took = []
-            for _ in range(10):
-                started = time.perf_counter()
-                body = ask(period="30d", **params)
-                took.append((time.perf_counter() - started) * 1000)
+            with contracts_after():
+                for _ in range(10):
+                    started = time.perf_counter()
+                    body = ask(period="30d", **params)
+                    took.append((time.perf_counter() - started) * 1000)
             worst[f"{getattr(ask, '__name__', ask)} {params}"] = max(took)
             if ask is not one and params == {"limit": "10"}:
                 assert body["totals"]["tasks"] == VOLUME_TASKS
