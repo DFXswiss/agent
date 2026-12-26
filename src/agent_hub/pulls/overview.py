@@ -383,6 +383,7 @@ def counts(
     now: datetime,
     person: Person | None = None,
     older: str | None = None,
+    *,
     limit: int | None = None,
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/pulls/open-counts` (module docstring) at the hub's time `now`, with `person`

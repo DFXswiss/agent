@@ -359,7 +359,7 @@ async def get_open_counts(
     size = _limit(limit, overview.MAX_REPOS)
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
-        return overview.counts(connection, org_id, now, _person(connection, org_id, user, wanted), older, size)
+        return overview.counts(connection, org_id, now, _person(connection, org_id, user, wanted), older, limit=size)
 
     return await _read(context, principal, org, "open_counts", work)
 
