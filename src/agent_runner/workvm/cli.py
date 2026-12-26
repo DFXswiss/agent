@@ -24,8 +24,8 @@ watcher and its LaunchDaemon, the fail-closed anchor `com.apple/000.agent.workvm
 `install` and `install --plan` first run `firewall.preflight`: without Apple's hook in the running main ruleset the
 installation is refused (`workvm_firewall_unhooked`). Egress is the device's own Cloudflare client (see `firewall`).
 Every written file belongs to root:wheel. One fact per step: `runner.workvm.install step=<step> ...`, then
-`runner.workvm.install result=ok slots=<n>`. The number of slot accounts is what the device's admission could admit
-in standard work VMs - the RAM above `MEMORY_RESERVE_MIB` times the overcommit, at most 250 (`accounts.slot_count`,
+`runner.workvm.install result=ok slots=<n>`. The number of slot accounts is what the device's RAM could ever hold
+in the smallest work VMs - the RAM above `MEMORY_RESERVE_MIB` times the overcommit, at most 250 (`accounts.slot_count`,
 ADR-059 addendum 4; no setting): the accounts are isolation
 units, not a limit; the free resources decide how many VMs run. After more RAM or a smaller reserve, `install` again
 adds the missing accounts; with fewer, the accounts beyond the new number (`step=retired count=<n>`) have every process
@@ -232,8 +232,8 @@ def _require_slots(config: Config) -> None:
 
 
 def _slot_count(config: Config) -> int:
-    """What the device's admission could admit in standard work VMs (`accounts.slot_count`: the RAM above the reserve
-    times the overcommit; ADR-059 addendum 4, no fixed number)."""
+    """The slot accounts the device's RAM asks for (`accounts.slot_count`: the RAM above the reserve times the
+    overcommit in the smallest work VMs; ADR-059 addendum 4, no fixed number)."""
     return accounts.slot_count(physical_memory_mib(), config.memory_reserve_mib)
 
 
