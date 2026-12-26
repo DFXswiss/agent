@@ -273,6 +273,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.device.pr_link',
   'read.device.pr_watch',
   'read.device.pull',
+  'read.device.release_update',
   'read.device.repo_overview',
   'read.device.request',
   'read.device.state',

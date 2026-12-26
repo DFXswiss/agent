@@ -507,6 +507,10 @@ GET /v1/device/pull,4.0,2026-12-25T07:38:54.786Z,
 
 POST /v1/device/relay-grants,3.8,2026-12-26T09:25:01.136Z,
 
+GET /v1/device/release-update,5.2,2026-12-25T14:11:32.155Z,
+
+POST /v1/device/release-update/report,8.9,2026-12-25T14:11:38.547Z,
+
 POST /v1/device/renewal-handovers,3.1,2026-12-26T11:10:31.642Z,
 
 POST /v1/device/renewal-handovers/confirm,2.7,2026-12-26T09:30:38.085Z,
@@ -571,7 +575,7 @@ POST /v1/device/work-placements/cancel,2.0,2026-12-26T10:16:59.340Z,
 
 POST /v1/device/work-placements/report,2.7,2026-12-26T09:25:00.329Z,
 
-POST /v1/device/work-start,10.4,2026-12-26T10:57:26.211Z,
+POST /v1/device/work-start,54.1,2026-12-26T12:14:51.870Z,
 
 GET /v1/device/workgroups/{wg}/audit,135.1,2026-12-24T08:57:27.408Z,2027-01-24T00:00:00Z
 
@@ -1005,7 +1009,7 @@ GET /v1/orgs/{org}/subscription-transfers/{id},2.7,2026-12-26T11:03:02.947Z,
 
 PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription},16.4,2026-12-25T05:15:24.289Z,
 
-GET /v1/orgs/{org}/subscriptions,6.0,2026-12-25T07:40:55.033Z,
+GET /v1/orgs/{org}/subscriptions,6.0,2026-12-26T11:59:41.395Z,
 
 GET /v1/orgs/{org}/support,3.6,2026-12-26T11:03:03.419Z,
 
