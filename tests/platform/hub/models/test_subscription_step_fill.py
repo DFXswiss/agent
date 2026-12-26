@@ -621,10 +621,10 @@ def test_the_check_after_a_start_brings_the_newest_rows_up_to_samples_an_older_h
     assert check(keys.hub, sleep=pauses.append) == 4
     assert _newest_table(meter) == _newest_expected(meter)
     assert check.place.done
-    # each pair, and the end of the records and of the token files
-    assert pauses == [jobs.FILL_PAUSE_SECONDS] * 5
+    # each pair, and the end of the records and of the token files; the same again over the rows themselves
+    assert pauses == [jobs.FILL_PAUSE_SECONDS] * 10
     assert check(keys.hub, sleep=pauses.append) == 0
-    assert len(pauses) == 5
+    assert len(pauses) == 10
     # after the next start: the same rows, none written
     assert jobs.NewestCheck()(keys.hub, sleep=pauses.append) == 0
     [job] = [job for job in jobs.JOBS if job.name == "subscriptions.check_newest"]
@@ -650,12 +650,96 @@ def test_the_check_of_the_newest_rows_waits_for_a_push_and_stops_at_its_steps(
     check = jobs.NewestCheck()
     with transaction(keys.hub.pool) as push:
         push.execute("SELECT 1 FROM hub.device_stream WHERE device_id = %s FOR UPDATE", (device,))
-        assert check(keys.hub, sleep=lambda _seconds: None) == 0
-    assert check.place == steps.Checked(records_done=True)
+        pauses: list[float] = []
+        assert check(keys.hub, sleep=pauses.append) == 0
+    assert len(pauses) == 1  # the held step ended the pass
+    assert check.place == steps.Checked(stage=1)
     assert check(keys.hub, sleep=lambda _seconds: None) == 1
+    assert check.place == steps.Checked(stage=2)
+    assert check(keys.hub, sleep=lambda _seconds: None) == 0
+    assert check.place.stage == 3
+    assert check(keys.hub, sleep=lambda _seconds: None) == 0
     assert check.place.done
     assert _newest_table(meter) == _newest_expected(meter)
     assert meter.rows("SELECT read FROM hub.operator_newest") == [(False,)]
+
+
+@pytest.mark.parametrize("backfill", [False, True])
+def test_a_read_sample_pushed_during_a_step_of_the_newest_rows_keeps_its_row(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, backfill: bool
+) -> None:
+    """Review 1 of #2958: a step read a token file's newest sample; before it takes the device's row, a push stores a
+    newer read one in a new bucket and commits its row. The step leaves that row: its sample is stored."""
+    meter, rng, now = keys.bill.meter, random.Random(113), keys.hub.clock()
+    start = bucket_start(now) - timedelta(hours=2)
+    device = _token_file(keys, rng, start, newest=True)
+    if not backfill:
+        _fill(keys, now, samples=100)
+    pushed = start + timedelta(minutes=60, seconds=20)
+    hold = steps._hold_file
+    held: list[bool] = []
+
+    def pushed_before(*args: Any) -> bool:
+        if not held:
+            with transaction(keys.hub.pool) as push:
+                assert history.store_file_sample(push, UUID(device), "seat-a", pushed, _entry(rng, pushed, True))
+        held.append(hold(*args))
+        return held[-1]
+
+    monkeypatch.setattr(steps, "_hold_file", pushed_before)
+    with transaction(keys.hub.pool) as connection:
+        if backfill:
+            assert steps.fill(connection, now) == 0
+        else:
+            assert steps.check_newest(connection, steps.Checked(stage=1))[1] == 0
+    assert held == [True]
+    assert meter.rows("SELECT read, at FROM hub.operator_newest") == [(True, pushed)]
+    assert _newest_table(meter) == _newest_expected(meter)
+
+
+def test_the_check_after_a_start_removes_the_newest_rows_without_a_sample(keys: Keys) -> None:
+    """ADR-906 section 12, invariant 6: a hub of the release before the newest rows deletes the samples of a former
+    owner, or of a token file, without their rows. The check removes them, waits for a push of the device, and leaves
+    the rows of every pair with a sample."""
+    meter = keys.bill.meter
+    writer, reader = meter.scene.writer, meter.scene.reader
+    rng, now = random.Random(127), meter.hub.clock()
+    record, device = _further(meter, reader), str(keys.issuer.id)
+    for owner, hours in ((reader, 3), (writer, 1)):
+        meter.execute("UPDATE hub.credential SET owner_id = %s WHERE id = %s", owner.id, record)
+        moment = now - timedelta(hours=hours)
+        assert _store(keys, record, owner.id, moment, _record_sample(rng, moment, meter.low.id))
+    for label in ("seat-a", "seat-b"):
+        for minutes, read in ((90, True), (30, False)):
+            moment = now - timedelta(minutes=minutes)
+            entry = {**_entry(rng, moment, read), "name": label}
+            with transaction(keys.hub.pool) as connection:
+                assert history.store_file_sample(connection, UUID(device), label, moment, entry)
+    meter.execute(
+        "INSERT INTO hub.device_stream (device_id, last_origin_seq) VALUES (%s, 0) ON CONFLICT (device_id) DO NOTHING",
+        device,
+    )
+    _start(meter)
+    _fill(keys, now, samples=100)
+    assert len(_newest_table(meter)) == 2 + 4
+    # the older hub's deletions
+    meter.execute("DELETE FROM hub.subscription_sample WHERE owner_id = %s", reader.id)
+    meter.execute("DELETE FROM hub.operator_sample WHERE label = 'seat-b'")
+    with transaction(keys.hub.pool) as push:
+        push.execute("SELECT 1 FROM hub.device_stream WHERE device_id = %s FOR UPDATE", (device,))
+        place = steps.Checked(stage=3, device=UUID(device), label="seat-a")
+        with transaction(keys.hub.pool) as connection:
+            assert steps.check_newest(connection, place) == (place, 0)
+    check = jobs.NewestCheck()
+    assert check(keys.hub, sleep=lambda _seconds: None) == 1 + 2
+    assert check.place.done
+    assert _newest_table(meter) == _newest_expected(meter)
+    assert len(_newest_table(meter)) == 1 + 2
+    # a row a write took on after the step looked is not the one it found
+    [kept] = meter.rows("SELECT credential_id, owner_id, at FROM hub.subscription_newest")
+    with transaction(keys.hub.pool) as connection:
+        params = {"id": kept[0], "owner": kept[1], "at": kept[2] - timedelta(seconds=1)}
+        assert connection.execute(steps.LEFT_RECORD, params).rowcount == 0
 
 
 REPAIR = files("agent_hub.db").joinpath("migrations", "20261226121933_subscription_step_repair.sql")

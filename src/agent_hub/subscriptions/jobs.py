@@ -22,7 +22,7 @@ start; `subscriptions.prune_rotations` removes, every 5 minutes, the uploaded re
 key can use any more (`agent_hub.subscriptions.orgowned.prune_uploads`). `subscriptions.fill_steps` is no job
 `at_start`: it begins right after the start, and the hub serves meanwhile. `subscriptions.check_newest` goes once after
 each start over the rows of the newest samples (`agent_hub.subscriptions.steps.check_newest`): a hub of an older release
-that ran once more on this database, a rollback, stored samples without them."""
+that ran once more on this database, a rollback, stored samples without them, and deleted samples without their rows."""
 
 from __future__ import annotations
 
@@ -103,7 +103,8 @@ def fill_steps(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> 
 class NewestCheck:
     """The job `subscriptions.check_newest`: the check of `steps.check_newest` once after each start of the hub, at most
     `CHECK_STEPS` steps per pass, each in its own transaction with the pause of the backfill after it. The place lives
-    in the hub's process; a pass after the end reads nothing."""
+    in the hub's process; a pass after the end reads nothing. A step that could do nothing now (a push of the device or
+    another step runs) ends the pass, and the next one tries again."""
 
     def __init__(self) -> None:
         self.place = steps.Checked()
@@ -116,6 +117,8 @@ class NewestCheck:
                 break
             with transaction(context.pool) as connection:
                 place, found = steps.check_newest(connection, self.place)
+            if place == self.place:
+                break
             self.place = place
             changed += found
             sleep(FILL_PAUSE_SECONDS)

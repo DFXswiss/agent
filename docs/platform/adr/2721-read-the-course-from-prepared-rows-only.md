@@ -68,6 +68,8 @@ Neither the page size nor autovacuum caused it; the first reads of a server that
    The migration `20261226121933_subscription_step_repair` removes such rows an earlier backfill may have left, and only then lets it do the token files again.
    An earlier hub release that still writes after the migration, or after a rollback, stores samples without their newest row.
    So after each start the job `subscriptions.check_newest` goes once over the pairs of record and owner and of device and token file, and brings a newest row up to the newest stored sample; it works like the backfill, one pair per transaction, and never waits for a push.
+   Such a release also deletes samples without their newest row, so the job then goes over the rows themselves and removes those of a pair without any sample.
+   A read row later than the read sample a step found goes only when its own sample is no longer stored: a push may have stored it after the step looked.
 8. **The hub's start.**
    While the served pool opens its lanes it runs the summary's reads once, on the first connection it opens, for both lanes together and before any connection is lent (`pool.Rehearsed`, `subscriptions.rehearsal`).
    It reads for at most 100 persons with a live browser session, and 10 sessions of each, what a request without a course reads, then the prepared rows of every subscription and token file in the four lengths, in small statements of their own.
