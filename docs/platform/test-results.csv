@@ -213,7 +213,7 @@ hub/stream,2026-12-25T03:51:51Z,177.564,4,pass,
 
 hub/stream: terminal,2026-12-25T03:53:59Z,15.366,4,pass,
 
-hub/subscriptions,2026-12-26T12:05:11Z,233.810,2,pass,
+hub/subscriptions,2026-12-26T13:17:35Z,280.487,2,pass,
 
 hub/supervision,2026-12-25T03:54:23Z,134.678,4,pass,
 
@@ -389,7 +389,7 @@ tool/devices,2026-12-25T12:18:26Z,185.452,4,pass,
 
 tool/github,2026-12-26T12:27:59Z,199.036,2,pass,
 
-tool/identity and keys,2026-12-26T11:58:33Z,110.598,2,pass,
+tool/identity and keys,2026-12-26T13:16:32Z,96.614,2,pass,
 
 tool/pull requests,2026-12-25T12:09:47Z,157.514,4,pass,
 
@@ -413,9 +413,9 @@ web core/agents and chat,2026-12-24T15:57:09Z,8.775,4,pass,
 
 web core/basics,2026-12-25T04:40:00Z,3.962,4,pass,
 
-web core/costs and subscriptions,2026-12-26T11:51:25Z,5.649,2,pass,
+web core/costs and subscriptions,2026-12-26T13:15:46Z,4.461,2,pass,
 
-web core/crypto and log,2026-12-26T12:46:51Z,17.783,2,pass,
+web core/crypto and log,2026-12-26T13:16:02Z,14.671,2,pass,
 
 web core/monitoring and release,2026-12-25T15:39:58Z,1.015,2,pass,
 
