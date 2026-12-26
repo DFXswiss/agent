@@ -332,7 +332,7 @@ class Browsers:
         async with self._lock(session.id):
             row = await rows.open_of(self.db, session.id)
             if row is not None and session.id in self.persons:
-                raise OperationFailed("upstream_error", retryable=True, message=PERSON_ERROR)
+                raise OperationFailed("upstream_error", message=PERSON_ERROR)
             closed = None if row is None else await self._close(row, "browser_closed")
             last = closed or await rows.last_of(self.db, session.id)
         self._prune(session.id)

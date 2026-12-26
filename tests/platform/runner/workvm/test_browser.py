@@ -1009,15 +1009,17 @@ def test_while_a_person_has_the_screen_the_browser_stays_open_and_the_session_wa
     async def body(vms: WorkVms) -> None:
         browsers = make(vms)
         opened = await browsers.open(ctx({"idle_seconds": 60}))
+        first = browsers.person(SESSION)
         async with browsers._lock(SESSION):  # an action runs
-            early = asyncio.ensure_future(browsers.person(SESSION).__aenter__())
+            entering = asyncio.ensure_future(first.__aenter__())
             await asyncio.sleep(0.01)
-            assert (early.done(), browsers.persons) == (False, {})
-        await early
+            assert (entering.done(), browsers.persons) == (False, {})
+        await entering
         async with browsers.person(SESSION):
             assert browsers.persons == {SESSION: 2}
         assert browsers.persons == {SESSION: 1}
-        del browsers.persons[SESSION]
+        await first.__aexit__(None, None, None)
+        assert browsers.persons == {}
         async with browsers.person(SESSION):
             world.now += timedelta(minutes=5)
             assert await browsers.idle_pass() == []
@@ -1027,8 +1029,9 @@ def test_while_a_person_has_the_screen_the_browser_stays_open_and_the_session_wa
             navigated = await browsers.open(ctx({"url": "https://b.test/"}, OP_B))
             assert (navigated["browser_id"], navigated["url"]) == (opened["browser_id"], "about:blank")
             assert len(world.browser.requests) == sent  # nothing reached the page
-            with pytest.raises(OperationFailed, match="A person has taken over"):
+            with pytest.raises(OperationFailed) as kept:
                 await browsers.close(ctx({}, OP_B))
+            assert (kept.value.code, kept.value.message) == ("upstream_error", browser.PERSON_ERROR)
             world.now += timedelta(minutes=5)
         assert (browsers.persons, browsers.locks) == ({}, {})
         assert await browsers.idle_pass() == []  # the idle time began again
