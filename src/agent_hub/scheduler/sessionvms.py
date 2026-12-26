@@ -1,0 +1,217 @@
+"""The session VMs of a workgroup that can take one more session (ADR-3028, 03-api.md section 4.6.2).
+
+A new session goes into a running session VM of its workgroup and of its program first; only a session no such VM can
+take needs a new one and is charged one. This module says which VMs can:
+
+- **the workgroup** is a boundary that never opens: `read` returns the VMs of one workgroup and no other;
+- **the program** (`PROGRAM_SQL`): a VM belongs to the program of its sessions that have not ended, the suspended ones
+  included, because they come back to it (`core.Vm.programs`). A VM without a session takes either program, one that
+  holds two programs takes no new session of either until it holds one;
+- **the room** (`agent_hub.scheduler.sessionroom.takes`): the VM's newest sample and the samples of its sessions, less
+  what the sessions placed there since will use. A sample counts for `FRESH`. A VM younger than that has none yet and is
+  judged by its size; any other VM without one takes nothing, because its room is not known;
+- **the size**: a VM of another size than the workgroup's session VM takes no new session (ADR-1085);
+- **not refused**: a VM whose device refused a session the hub named it for takes none for `REFUSED_FOR`, so a session
+  never comes back at once to a VM the runner cannot use;
+- a VM its device reports outdated (`hub.vm.upgrade`) drains for its replacement: it takes a session only where no new
+  VM can be had (`core.Vm.outdated`);
+- in a **test workgroup** (ADR-112, `hub.wg_vm_policy.vm_per_task`) every task has a VM of its own: only a child joins,
+  and only its parent's VM.
+
+`read` gives the placement all of them (`agent_hub.scheduler.load.candidates`); `join` names the one VM a session joins
+on the device chosen for it. Its caller holds the placement lock and writes the answer beside the device
+(`hub.session.join_vm_id`), so the next placement counts the session on that VM, and no booking of the device charges
+it a VM. NULL: the session needs a new or a restarted VM.
+
+A session placed on a device without a named VM is **awaited** there for `AWAIT` - the time the runner lets another
+start of the workgroup wait for the VM it makes (`agent_runner.vm.lifecycle.JOIN_WAIT_S`): the next sessions of its
+program join that VM instead of asking for one more (`core.Candidate.awaiting`).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+from agent_hub.agents.combinations import CLAUDE_CODE
+from agent_hub.monitoring.read import STALE_SECONDS
+from agent_hub.placement.density import OPEN_TARGETS
+from agent_hub.scheduler import occupancy, sessionroom
+from agent_hub.scheduler.core import OTHER, RUNNING, STOPPED, Vm, best_vm
+
+FRESH = timedelta(seconds=STALE_SECONDS)
+"""How long a sample of a VM or a session counts (the monitoring's own bound, as `agent_hub.placement.density`)."""
+AWAIT = timedelta(seconds=30)
+"""How long a session placed without a named VM is taken to have a VM on the way others can join."""
+REFUSED_FOR = timedelta(seconds=120)
+"""How long a VM takes no session after its device refused one the hub named it for."""
+STARTING = (
+    "requested",
+    "vm_assigning",
+    "vm_ready",
+    "sandbox_ready",
+    "agent_starting",
+    "prompt_delivering",
+    "resuming",
+)
+"""The states in which a session's agent may not have loaded yet (the runner's `agent_runner.vm.room.STARTING`)."""
+MIB = 1024 * 1024
+_OCCUPYING = ", ".join(f"'{state}'" for state in occupancy.OCCUPYING)
+
+
+def program_sql(session: str) -> str:
+    """SQL: the program the session `session` runs: its own combination (ADR-1882), else its task's pin (ADR-1027), else
+    the first program."""
+    return (
+        f"COALESCE((SELECT sc.agent_program FROM hub.session_combination sc WHERE sc.session_id = {session}.id),"
+        f" (SELECT tc.agent_program FROM hub.task_combination tc WHERE tc.task_id = {session}.task_id),"
+        f" '{CLAUDE_CODE}')"
+    )
+
+
+STATEMENT = (
+    "SELECT v.device_id::text, v.id, jsonb_build_object('state', v.state, 'disk', coalesce(v.disk_gib, 0),"
+    " 'cpus', v.cpus, 'memory', v.memory_mib, 'outdated', v.upgrade IS NOT NULL,"
+    " 'sized', v.cpus = w.session_vm_cpus, 'per_task', coalesce(p.vm_per_task, false),"
+    " 'young', coalesce(v.taken_at, v.created_at) > %(fresh)s,"
+    " 'available', l.guest_mem_available_bytes, 'load', l.load1, 'some', l.mem_psi_some_avg60,"
+    " 'full', l.mem_psi_full_avg60,"
+    # the sessions on the VM now, each with its newest sample (the primary key of `metric_latest`)
+    " 'sessions', (SELECT jsonb_agg(jsonb_build_array(s.task_id, " + program_sql("s") + ", s.state, m.mem_used_bytes,"
+    " m.entity_id IS NOT NULL)) FROM hub.session s LEFT JOIN hub.metric_latest m ON m.entity_kind = 'session'"
+    " AND m.entity_id = s.id::text AND m.ts > %(fresh)s WHERE s.vm_id = v.id AND s.vm_id IS NOT NULL"
+    f" AND s.state IN ({_OCCUPYING})),"
+    # the programs of the suspended ones, which come back to it (`session_vm_suspended`)
+    " 'suspended', (SELECT jsonb_agg(DISTINCT " + program_sql("s") + ") FROM hub.session s"
+    " WHERE s.vm_id = v.id AND s.vm_id IS NOT NULL AND s.state = 'suspended'),"
+    # a refusal of a session named for the VM (`session_capacity_refused`)
+    " 'refused', EXISTS (SELECT 1 FROM hub.session r WHERE r.device_id = v.device_id AND r.state = 'failed'"
+    " AND r.state_reason = 'capacity_exhausted' AND r.ended_at > %(refused)s AND r.join_vm_id = v.id))"
+    " FROM hub.vm v JOIN hub.wg w ON w.id = v.wg_id LEFT JOIN hub.wg_vm_policy p ON p.wg_id = v.wg_id"
+    " LEFT JOIN hub.metric_latest l ON l.entity_kind = 'vm' AND l.entity_id = v.id AND l.ts > %(fresh)s"
+    " WHERE v.wg_id = %(wg)s AND v.state <> 'deleted' AND (%(device)s::uuid IS NULL OR v.device_id = %(device)s::uuid)"
+    # the sessions placed on a device whose VM is not known yet (`session_device_pending`)
+    " UNION ALL SELECT s.device_id::text, NULL, jsonb_build_object('join', s.join_vm_id, 'task', s.task_id,"
+    " 'program', " + program_sql("s") + ", 'awaited', coalesce(s.placed_at, s.created_at) > %(await)s)"
+    " FROM hub.session s WHERE s.device_id IS NOT NULL AND s.wg_id = %(wg)s AND s.vm_id IS NULL"
+    f" AND s.state IN ({_OCCUPYING}) AND (%(device)s::uuid IS NULL OR s.device_id = %(device)s::uuid)"
+)
+"""The session VMs of a workgroup with what is known of each, and its sessions that have a device and no VM yet, in one
+statement - of every device, or of one (`device`): the VMs by `vm_wg`, their sessions by `session_vm_occupying` and
+`session_vm_suspended`, the samples by the primary key of `metric_latest`, the pending sessions by
+`session_device_pending`, which holds only sessions of that kind."""
+
+
+@dataclass(frozen=True)
+class Found:
+    """The answer of `read`."""
+
+    vms: dict[str, list[Vm]] = field(default_factory=dict)
+    """The live VMs of the workgroup by device, ordered by VM ID."""
+    awaiting: dict[str, dict[str, int]] = field(default_factory=dict)
+    """By device and program the sessions placed there within `AWAIT` that wait for a VM of their own."""
+    per_task: bool = False
+    """The workgroup is a test workgroup: every VM belongs to one task."""
+
+
+def _figures(body: Mapping[str, Any], joining: int) -> sessionroom.Figures | None:
+    """What the hub knows of a VM's room with `joining` sessions on their way; None when nothing is known of it."""
+    sessions = body["sessions"] or []
+    size = (int(body["cpus"] or 0), int(body["memory"] or 0))
+    if body["available"] is None:
+        return sessionroom.unsampled(*size, len(sessions) + joining) if body["young"] else None
+    tasks: dict[str, tuple[int, int]] = {}
+    pending = joining
+    for task, _program, state, used, sampled in sessions:
+        mib = int(used or 0) // MIB
+        if sampled:
+            before = tasks.get(str(task), (0, 0))
+            tasks[str(task)] = (before[0] + mib, before[1] + 1)
+        if not sampled or (state in STARTING and mib < sessionroom.PENDING_MIB):
+            pending += 1
+    return sessionroom.Figures(
+        cpus=size[0],
+        memory_mib=size[1],
+        available_mib=int(body["available"]) // MIB,
+        load1=float(body["load"] or 0),
+        pressure_some=float(body["some"] or 0),
+        pressure_full=float(body["full"] or 0),
+        tasks=tasks,
+        pending=pending,
+    )
+
+
+def _vm(vm_id: str, body: Mapping[str, Any], joining: list[str]) -> Vm:
+    """One VM of the statement with the programs of the sessions on their way to it (`joining`)."""
+    sessions = body["sessions"] or []
+    state = body["state"] if body["state"] in (RUNNING, STOPPED) else OTHER
+    figures = _figures(body, len(joining))
+    usable = state == RUNNING and body["sized"] and not body["refused"] and not body["per_task"]
+    count = len(sessions) + len(joining)
+    target = OPEN_TARGETS.get((int(body["cpus"] or 0), int(body["memory"] or 0)))
+    return Vm(
+        vm_id,
+        state,
+        len(sessions),
+        int(body["disk"]) * 1024,
+        programs=frozenset([str(row[1]) for row in sessions] + joining + list(body["suspended"] or [])),
+        room=bool(usable) and figures is not None and sessionroom.takes(figures),
+        outdated=bool(body["outdated"]),
+        # as the hub's order of the running VMs (ADR-1872): the fullest below the soft target, then the least full
+        place=(0, -count) if target is None or count < target else (1, count),
+    )
+
+
+def read(connection: Any, wg_id: UUID | str, now: datetime, *, device: UUID | str | None = None) -> Found:
+    """The live session VMs of the workgroup and what waits for one (module docstring), of every device or of
+    `device`."""
+    rows = connection.execute(
+        STATEMENT,
+        {"wg": wg_id, "device": device, "fresh": now - FRESH, "refused": now - REFUSED_FOR, "await": now - AWAIT},
+    ).fetchall()
+    found = Found(per_task=any(vm_id is not None and body["per_task"] for _device, vm_id, body in rows))
+    joining: dict[str, list[str]] = {}
+    for device_id, vm_id, body in rows:
+        if vm_id is not None:
+            continue
+        if body["join"] is not None:
+            joining.setdefault(body["join"], []).append(body["program"])
+        elif body["awaited"]:
+            programs = found.awaiting.setdefault(device_id, {})
+            programs[body["program"]] = programs.get(body["program"], 0) + 1
+    for device_id, vm_id, body in sorted((row for row in rows if row[1] is not None), key=lambda row: row[1]):
+        found.vms.setdefault(device_id, []).append(_vm(vm_id, body, joining.get(vm_id, [])))
+    if found.per_task:
+        found.awaiting.clear()  # the VM on its way is the other task's own
+    return found
+
+
+def program_of(connection: Any, task_id: UUID | str, session_id: UUID | str | None = None) -> str:
+    """The program a session of the task runs (`program_sql`), of `session_id` with its own combination."""
+    row = connection.execute(
+        "SELECT " + program_sql("s") + " FROM (SELECT %s::uuid AS id, %s::uuid AS task_id) s", (session_id, task_id)
+    ).fetchone()
+    return str(row[0])
+
+
+def join(
+    connection: Any,
+    wg_id: UUID | str,
+    device: UUID | str,
+    program: str,
+    now: datetime,
+    *,
+    parent_vm: str | None = None,
+) -> str | None:
+    """The running VM on `device` a new session of `program` joins (module docstring), None when it needs a new one or a
+    restarted one. `parent_vm`: the VM of the parent of a child that stays on its parent's device, taken first while it
+    has room; in a test workgroup the only one, whatever its room (it is the task's alone)."""
+    found = read(connection, wg_id, now, device=device)
+    vms = found.vms.get(str(device), [])
+    if found.per_task:
+        return parent_vm if any(vm.vm_id == parent_vm for vm in vms) else None
+    chosen = best_vm(vms, program, first=parent_vm)
+    return None if chosen is None else chosen.vm_id
