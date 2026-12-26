@@ -27,6 +27,7 @@ import { putSealed, sealed, TOPIC } from '../../core/work/fixtures';
 import { TopicViewsBar } from '../../../src/ui/screens/topics/TopicShell';
 import { named, withoutOrgKey } from '../task-page/kit';
 import { workWorld, type WorkWorld } from './world';
+import { explained } from '../explained';
 
 afterEach(cleanup);
 
@@ -236,8 +237,9 @@ describe('the list of topics', () => {
     cleanup();
     const none = await world(true, 0);
     await mount(none.t, `/o/${none.t.org}/topics`, 'de');
-    expect(await screen.findByTestId('topics.empty')).toHaveTextContent('Es gibt noch kein Thema.');
+    expect(await screen.findByTestId('topics.empty')).toHaveTextContent('Es gibt noch kein Thema: Wähle');
     expect(screen.getByTestId('topics.head.title')).toHaveTextContent('Themen');
+    expect(explained('topics.info')).toContain('Ein Thema fasst Tasks der Organisation zusammen.');
   });
 
   it('says a failed pull in the calm read state, and gives the focus to the heading once "Reload" read them', async () => {

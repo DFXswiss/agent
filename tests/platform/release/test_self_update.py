@@ -23,6 +23,7 @@ stub that writes down how it was called; every refusal is proven by that it was 
 from __future__ import annotations
 
 import dataclasses
+import fcntl
 import functools
 import hashlib
 import importlib.util
@@ -59,17 +60,17 @@ sys.exit({code})
 """
 
 
-def _load() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("self_update", ROOT / "scripts" / "release" / "self_update.py")
+def _load(name: str, known_as: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(known_as, ROOT / "scripts" / "release" / f"{name}.py")
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    sys.modules["self_update"] = module
+    sys.modules[known_as] = module
     spec.loader.exec_module(module)
     return module
 
 
-su = _load()
+su = _load("self_update", "self_update")
 GIT, SSH_KEYGEN = shutil.which("git"), shutil.which("ssh-keygen")
 
 
@@ -112,6 +113,7 @@ class Bench:
             repo_url=self.github.as_uri(),
             git=GIT,
             ssh_keygen=SSH_KEYGEN,
+            lock=tmp_path / "release.lock",
             owner=os.getuid(),
             now=lambda: self.now,
             sleep=lambda _seconds: None,
@@ -502,18 +504,25 @@ def test_every_try_of_a_fetch_ends_before_the_hub_gives_the_order_up() -> None:
 
 OWN_SESSION = "import pathlib, subprocess, sys; c = subprocess.Popen(['sleep', '60'], start_new_session=True); "
 OWN_SESSION += "pathlib.Path(sys.argv[1]).write_text(str(c.pid)); c.wait()"
+LEFT_ALONE = OWN_SESSION.replace("c.wait()", "__import__('time').sleep(1.5)")
+"""Its child leads a session of its own and lives on when it ends, as a process whose parent is init then."""
 
 
-@pytest.mark.parametrize("own_session", [False, True])
+@pytest.mark.parametrize("kind", ["its group", "own session", "left alone"])
 def test_a_command_that_hangs_ends_with_every_process_it_started(
-    bench: Bench, monkeypatch: pytest.MonkeyPatch, own_session: bool
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     """`git` fetches in processes of its own, and a health probe of `runner_update.py` leads its own session: none of
-    them goes on after the limit."""
+    them goes on after the limit, also when the one that started it ended before."""
     monkeypatch.setattr(su, "COMMAND_S", 3)
+    monkeypatch.setattr(su, "LOOK_S", 0.2)
     child = bench.place.base / "child"
-    shell = ["/bin/sh", "-c", f"sleep 60 & echo $! > '{child}'; wait"]
-    done = su.command(bench.place, [sys.executable, "-c", OWN_SESSION, str(child)] if own_session else shell)
+    argv = {
+        "its group": ["/bin/sh", "-c", f"sleep 60 & echo $! > '{child}'; wait"],
+        "own session": [sys.executable, "-c", OWN_SESSION, str(child)],
+        "left alone": ["/bin/sh", "-c", '"$@"; sleep 60', "sh", sys.executable, "-c", LEFT_ALONE, str(child)],
+    }
+    done = su.command(bench.place, argv[kind])
     assert done.returncode == 124
     pid = int(child.read_text())
     for _ in range(100):  # init takes the killed child over and ends it
@@ -525,6 +534,24 @@ def test_a_command_that_hangs_ends_with_every_process_it_started(
             return
         time.sleep(0.05)
     pytest.fail("the child lives on")
+
+
+def test_a_number_that_belongs_to_another_process_by_now_is_not_ended() -> None:
+    with subprocess.Popen(["/bin/sleep", "60"]) as other:
+        began = su.descendants(os.getpid(), {})[other.pid]
+        nobody = 2**22 + 1  # above every process number
+        assert su.descendants(nobody, {other.pid: began}) == {other.pid: began}
+        assert su.descendants(nobody, {other.pid: "Thu Jan 1 00:00:00 1970"}) == {}
+        other.kill()
+
+
+def test_what_a_command_reads_and_writes_is_whole_when_it_is_looked_at_meanwhile(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(su, "LOOK_S", 0.1)
+    sent = b"x" * 300_000
+    done = su.command(bench.place, ["/bin/sh", "-c", "sleep 0.5; cat; echo end"], stdin=sent)
+    assert (done.returncode, done.stdout) == (0, sent + b"end\n")
 
 
 @pytest.mark.parametrize("error", [OSError("no ps"), subprocess.TimeoutExpired("ps", 1)])
@@ -760,6 +787,40 @@ def test_an_update_that_was_ended_leaves_no_stopped_runner(
 
 
 BOUNDED = su.bounded
+
+
+@pytest.mark.parametrize("ends", [False, True])
+def test_no_runner_is_started_while_a_release_command_runs(bench: Bench, tmp_path: Path, ends: bool) -> None:
+    """The release command stopped it to copy the store and has not marked its switch yet; once it ended, the service
+    looks again, with the lock of its own."""
+    log, program = tmp_path / "launchctl.log", tmp_path / "launchctl"
+    program.write_text(LAUNCHCTL.format(log=log, code=113), encoding="utf-8")
+    program.chmod(0o755)
+    bench.place.launchctl = str(program)
+    held = os.open(bench.place.lock, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    pauses: list[float] = []
+
+    def pause(seconds: float) -> None:
+        pauses.append(seconds)
+        if ends and len(pauses) == 1:
+            fcntl.flock(held, fcntl.LOCK_UN)
+
+    bench.place.sleep = pause
+    su.start_runner(bench.place, su.load_config(bench.place))
+    os.close(held)
+    calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    assert len(calls) == (4 if ends else 0)
+    with su.release_lock(bench.place) as ours, su.release_lock(bench.place) as again:
+        assert (ours, again) == (True, False)
+    bench.place.lock = tmp_path  # a directory: nobody can tell, so nothing is started
+    with su.release_lock(bench.place) as ours:
+        assert not ours
+
+
+def test_the_service_and_the_release_command_take_the_same_lock_and_configuration() -> None:
+    ru = _load("runner_update", "runner_update_beside_the_service")
+    assert (su.LOCK, su.MAX_ORDER) == (ru.LOCK_PATH, ru.MAX_CONFIG)
 
 
 def test_an_update_ends_after_the_hub_gave_it_up() -> None:

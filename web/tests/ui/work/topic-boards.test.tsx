@@ -27,6 +27,7 @@ import { WORK_MANAGEMENT } from '../../../src/core/work/features';
 import { putSealed, sealed, setSwitch } from '../../core/work/fixtures';
 import { taskWorld, type TaskWorld } from '../../core/tasks/world';
 import { appStandIn } from '../app-stand-in';
+import { explained } from '../explained';
 
 afterEach(cleanup);
 
@@ -184,6 +185,9 @@ describe('the boards of a topic in its settings', () => {
       'Kanban, counts in tasks, swimlanes: none',
     );
     expect(screen.getByTestId('topicconfig.boards.intro')).toHaveTextContent('no board of its own yet');
+    // the (i) of the heading says what the default board is; what only an admin does is not said to a member
+    expect(explained('topicconfig.boards.info')).toContain('the default board with one column per status');
+    expect(screen.queryByTestId('topicconfig.boards.elsewhere')).toBeNull();
     expect(screen.queryByTestId('topicconfig.board.menu')).toBeNull();
     expect(screen.queryByTestId('topicconfig.boards.add')).toBeNull();
   });
@@ -206,9 +210,14 @@ describe('the boards of a topic in its settings', () => {
     await listed();
     fireEvent.click(screen.getByTestId('topicconfig.boards.add'));
     const dialog = await screen.findByTestId('topicconfig.board.dialog');
+    expect(explained('topicconfig.board.start')).toContain('one column per status of the topic');
+    expect(within(dialog).queryByTestId('topicconfig.board.scrum')).toBeNull();
     // a new board is named
     fireEvent.click(within(dialog).getByTestId('topicconfig.board.save'));
     expect(within(dialog).getByTestId('topicconfig.board.name-field')).toHaveAttribute('aria-invalid', 'true');
+    expect(within(dialog).getByTestId('topicconfig.board.name-field')).toHaveAccessibleDescription(
+      'Enter a name of up to 60 characters on one line.',
+    );
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
     fireEvent.change(within(dialog).getByTestId('topicconfig.board.name-field'), { target: { value: ' Team ' } });
     fireEvent.change(within(dialog).getByTestId('topicconfig.board.mode'), { target: { value: 'scrum' } });
@@ -625,6 +634,15 @@ describe('the boards of a topic in its settings', () => {
     for (const word of Object.values(de)) expect(word).not.toContain('\u00df');
   });
 
+  it('explains the default board only while it is shown, and says to an admin what the agent tool does', async () => {
+    const t = await world();
+    boards(t, [board()]);
+    mount(t);
+    await listed();
+    expect(screen.getByTestId('topicconfig.boards.elsewhere')).toHaveTextContent('With the agent tool');
+    expect(screen.queryByTestId('topicconfig.boards.info')).toBeNull();
+  });
+
   it('shows the section in German', async () => {
     const t = await world({ member: true });
     boards(t, [computed()], 0);
@@ -647,6 +665,9 @@ describe('the boards of a topic in its settings', () => {
     const kanban = within(dialog).getByTestId('topicconfig.board.mode').querySelector('option[value="kanban"]');
     expect(kanban).toBeDisabled();
     expect(within(dialog).getByTestId('topicconfig.board.scrum')).toHaveTextContent('with the agent tool');
+    // no rule beside a name that fits, and nothing about a new board
+    expect(within(dialog).queryByTestId('topicconfig.board.name-rule')).toBeNull();
+    expect(within(dialog).queryByTestId('topicconfig.board.start')).toBeNull();
     fireEvent.change(within(dialog).getByTestId('topicconfig.board.swimlane'), { target: { value: 'epic' } });
     fireEvent.change(within(dialog).getByTestId('topicconfig.board.unit'), { target: { value: 'time' } });
     fireEvent.click(within(dialog).getByTestId('topicconfig.board.save'));
@@ -699,6 +720,8 @@ describe('the boards of a topic in its settings', () => {
     const columns = within(dialog).getAllByTestId('topicconfig.column');
     expect(within(columns[0]!).getByTestId('topicconfig.column.name')).toHaveValue('Open');
     expect(within(columns[1]!).getByTestId('topicconfig.column.wip')).toHaveValue('4');
+    expect(within(dialog).getByRole('group', { name: 'Column of each status' })).toBeInTheDocument();
+    expect(within(dialog).getByTestId('topicconfig.columns.removed')).toHaveTextContent('is archived');
     const statuses = within(dialog).getAllByTestId('topicconfig.status');
     expect(statuses.map((item) => item.textContent?.split('No column')[0])).toEqual([
       'To do',
@@ -737,6 +760,7 @@ describe('the boards of a topic in its settings', () => {
     mount(t);
     await choose('topicconfig.board.filters');
     const dialog = await screen.findByTestId('topicconfig.filters.dialog');
+    expect(explained('topicconfig.filters.intro')).toContain('assignee = currentUser()');
     fireEvent.click(within(dialog).getByTestId('topicconfig.filters.add'));
     const rows = within(dialog).getAllByTestId('topicconfig.filter');
     expect(rows).toHaveLength(2);

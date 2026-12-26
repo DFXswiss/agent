@@ -29,7 +29,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
 from tests.platform.hub.autofix.pulls_double import AT, BASE, BASE2, HEAD, HEAD2, PullsDouble
 from tests.platform.hub.automerge.test_decision import hosted_agent, session_agent
-from tests.platform.hub.conftest import contracts_registry, switched_off
+from tests.platform.hub.conftest import SWITCHED_OFF, contracts_registry, switched_off
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch import KEY, failed, item, report, scene, state, watched
 from tests.platform.hub.contexts.test_pr_watch_bound import involve
@@ -749,6 +749,81 @@ def test_the_wake_waits_for_a_held_task(checkpoints: Checkpoints, pulls: PullsDo
         assert jobs.sweep(job(checkpoints)) == 0  # a person's prompt holds the task: tried, not waited for
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
     assert jobs.sweep(job(checkpoints)) == 1
+
+
+def test_a_prompt_during_the_wake_leaves_one_main_session(
+    checkpoints: Checkpoints, pulls: PullsDouble, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A person's prompt that starts the task's session after the wake read the ended one, and before the placement
+    has the audit lock: the wake starts no second main session beside it, and the order stays for the person's one."""
+    desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
+    pull, task, session = linked(checkpoints, pulls)
+    failed(checkpoints, session, "guest_unreachable")
+    assert decide(checkpoints, pull) == ["ordered"]
+    placement, prompted = hub_watch.placement, []
+
+    def prompt_first(*args: Any, **kwargs: Any) -> Any:
+        prompted.append(desk.prompt(writer, task).status_code)
+        return placement(*args, **kwargs)
+
+    monkeypatch.setattr(hub_watch, "placement", prompt_first)
+    assert jobs.sweep(job(checkpoints)) == 0
+    assert prompted == [200]
+    started = desk.rows(
+        "SELECT s.id::text, t.reason FROM hub.session s JOIN hub.session_transition t ON t.session_id = s.id"
+        " AND t.seq = 1 WHERE s.task_id = %s AND s.depth = 0 AND s.id <> %s",
+        task,
+        session,
+    )
+    assert len(started) == 1  # the person's session alone
+    assert started[0][1] != prompts.CONFLICT_FIX_REASON
+    assert desk.rows("SELECT state, started_session_id FROM hub.pr_fix WHERE task_id = %s", task) == [("ordered", None)]
+    assert jobs.sweep(job(checkpoints)) == 0  # the next pass finds the person's session live and starts none
+    assert prompted == [200]
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
+
+
+def test_an_order_no_longer_in_effect_ends_at_its_wake(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """Section 7: an order still `ordered` whose auto-fix was switched off before the wake looked at it ends `outdated`
+    with its audit row, and no session is started."""
+    from agent_hub.autofix import wake  # noqa: PLC0415
+
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    pull, task, session = linked(checkpoints, pulls)
+    failed(checkpoints, session, "guest_unreachable")
+    assert decide(checkpoints, pull) == ["ordered"]
+    with hub.pool.connection() as connection, connection.transaction():
+        [order] = store.orders(connection, pull.id)
+        wake.wake(store.Decision(connection, hub.clock(), SWITCHED_OFF, Effects()), order, online_seconds=60)
+    assert desk.rows("SELECT state, started_session_id FROM hub.pr_fix WHERE task_id = %s", task) == [
+        ("outdated", None)
+    ]
+    assert [event for event, _reason in events(checkpoints)] == ["ordered", "outdated"]
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
+
+
+def test_the_sweeps_wake_places_no_session_for_a_closed_task(
+    checkpoints: Checkpoints, pulls: PullsDouble, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sweep's wake (its locks are only tried) reads the task before the placement: for a task closed since the
+    order was read it decides no placement and starts no session."""
+    from agent_hub.autofix import wake  # noqa: PLC0415
+
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    pull, task, session = linked(checkpoints, pulls)
+    failed(checkpoints, session, "guest_unreachable")
+    assert decide(checkpoints, pull) == ["ordered"]
+    close(checkpoints, task)
+    placed: list[Any] = []
+    monkeypatch.setattr(hub_watch, "placement", lambda *args, **_kwargs: placed.append(args))
+    with hub.pool.connection() as connection, connection.transaction():
+        [order] = store.orders(connection, pull.id)
+        assert order.state == store.ORDERED
+        decision = store.Decision(connection, hub.clock(), hub.config.features, Effects(), held=[], try_lock=True)
+        wake.wake(decision, order, online_seconds=60)
+        assert decision.events == []
+    assert placed == []
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
 
 
 # -------------------------------------------------------------------------------- part C: what cannot be done

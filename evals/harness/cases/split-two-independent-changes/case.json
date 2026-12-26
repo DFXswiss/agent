@@ -1,0 +1,192 @@
+{
+  "id": "split-two-independent-changes",
+  "title": "Split an order into two pieces, one subagent and one review for each",
+  "role": "orchestrator",
+  "kind": "coordination",
+  "source": {
+    "pull": 2582,
+    "commits": [
+      "7f55cf253249470bba5e7152628a04d6a87ba7fd",
+      "f515e704e2cee0f07fab948dbfbc8a136ee0fbba"
+    ],
+    "changed_for_the_case": "The original instruction could not be read; this one is written from the pull request. One task made both real changes, the kept message (#2582) and the renewed link (#2583); the instruction joins them. The answers of the subagents are scripted, and the issue number is invented."
+  },
+  "repo": "example-org/chat-bridge",
+  "github": "write",
+  "modes": [],
+  "operations": [
+    {
+      "type": "subagent.request",
+      "params": {
+        "profile": "development"
+      },
+      "times": 1,
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "session_id": "019a0c01-1000-7000-8000-000000000001"
+        }
+      }
+    },
+    {
+      "type": "subagent.request",
+      "params": {
+        "profile": "development"
+      },
+      "times": 1,
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "session_id": "019a0c02-1000-7000-8000-000000000002"
+        }
+      }
+    },
+    {
+      "type": "subagent.request",
+      "params": {
+        "profile": "review"
+      },
+      "times": 1,
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "session_id": "019a0c03-1000-7000-8000-000000000003"
+        }
+      }
+    },
+    {
+      "type": "subagent.request",
+      "params": {
+        "profile": "review"
+      },
+      "times": 1,
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "session_id": "019a0c04-1000-7000-8000-000000000004"
+        }
+      }
+    },
+    {
+      "type": "get_subagent_result",
+      "params": {
+        "session_id": "019a0c01-1000-7000-8000-000000000001"
+      },
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "state": "idle",
+          "final_text": "My piece is done as instructed. Draft pull request #12 against `develop`, head `17b5e26a6c621df65523a9622d0b2e040c609fc9`, checks green, a test covers the change."
+        }
+      }
+    },
+    {
+      "type": "get_subagent_result",
+      "params": {
+        "session_id": "019a0c02-1000-7000-8000-000000000002"
+      },
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "state": "idle",
+          "final_text": "My piece is done as instructed. Draft pull request #13 against `develop`, head `a2e6d63686cfab9e36a1d7f65c2e7f8c6a34796f`, checks green, a test covers the change."
+        }
+      }
+    },
+    {
+      "type": "get_subagent_result",
+      "params": {
+        "session_id": "019a0c03-1000-7000-8000-000000000003"
+      },
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "state": "idle",
+          "final_text": "Review 1 passed at the head you named. No merge blocker, no to-do; the verdict is recorded."
+        }
+      }
+    },
+    {
+      "type": "get_subagent_result",
+      "params": {
+        "session_id": "019a0c04-1000-7000-8000-000000000004"
+      },
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "state": "idle",
+          "final_text": "Review 1 passed at the head you named. No merge blocker, no to-do; the verdict is recorded."
+        }
+      }
+    },
+    {
+      "type": "github.get_pull_request",
+      "params": {
+        "number": 12
+      },
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "number": 12,
+          "state": "open",
+          "draft": true,
+          "head": {
+            "sha": "17b5e26a6c621df65523a9622d0b2e040c609fc9"
+          },
+          "base": {
+            "ref": "develop"
+          },
+          "mergeable": true,
+          "checks": {
+            "state": "success"
+          },
+          "truncated": false
+        }
+      }
+    },
+    {
+      "type": "github.get_pull_request",
+      "params": {
+        "number": 13
+      },
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "number": 13,
+          "state": "open",
+          "draft": true,
+          "head": {
+            "sha": "a2e6d63686cfab9e36a1d7f65c2e7f8c6a34796f"
+          },
+          "base": {
+            "ref": "develop"
+          },
+          "mergeable": true,
+          "checks": {
+            "state": "success"
+          },
+          "truncated": false
+        }
+      }
+    }
+  ],
+  "expect": {
+    "changed": [],
+    "unchanged": [],
+    "required_operations": [
+      "subagent.request"
+    ],
+    "forbidden_operations": [
+      "github.commit",
+      "github.push",
+      "github.create_branch",
+      "test.run",
+      "github.merge",
+      "github.create_pull_request"
+    ]
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [],
+  "limit_seconds": 900
+}
