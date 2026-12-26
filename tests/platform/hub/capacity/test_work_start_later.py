@@ -31,6 +31,7 @@ from tests.platform.hub.capacity.test_run_placement import placed as run_placed
 from tests.platform.hub.capacity.test_work_start import PATH, waits
 from tests.platform.hub.capacity.test_work_start_disk import sized
 from tests.platform.hub.capacity.test_work_start_placed import announced
+from tests.platform.hub.capacity.test_work_start_room_elsewhere import started_run
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.tasks.support import Desk
@@ -254,6 +255,31 @@ def test_a_start_of_a_session_that_ended_is_closed_without_the_lock(scene: Moves
     scene.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", found.session)
     with held(scene):
         assert found.post().json() == {"state": "closed"}
+
+
+@pytest.mark.parametrize("state", ["suspended", "vm_assigning"])
+@pytest.mark.parametrize("kind", ["work", "placed"])
+def test_a_suspended_session_keeps_its_waiting_test_vm_without_the_lock(scene: Moves, kind: str, state: str) -> None:
+    """The rule of the judged path (`starts.over`) holds for a request that leaves its judgement to the worker, and for
+    the worker: while a `test.run` of the session runs its start waits and is granted, whatever the session's state."""
+    found = start(scene, kind)
+    started_run(scene, found.session)
+    scene.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, found.session)
+    with held(scene):
+        assert found.post().json() == LEFT
+    later.wait()
+    assert found.row("target IS NOT NULL, closed_at") == (True, None)
+    assert found.post().json()["state"] == GRANTED[kind]
+
+
+@pytest.mark.parametrize("kind", ["work", "placed"])
+def test_a_suspended_session_whose_test_run_ended_is_closed_without_the_lock(scene: Moves, kind: str) -> None:
+    found = start(scene, kind)
+    started_run(scene, found.session, state="succeeded")
+    scene.desk.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", found.session)
+    with held(scene):
+        assert found.post().json() == {"state": "closed"}
+    assert scene.desk.rows("SELECT count(*) FROM hub.work_start") == [(0,)]
 
 
 def test_the_checks_of_a_judged_request_hold_without_the_lock(scene: Moves) -> None:
