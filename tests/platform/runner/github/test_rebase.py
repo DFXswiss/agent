@@ -251,7 +251,7 @@ def context(git: Git, params: dict[str, Any], data: dict[str, Any] | None = None
         params={"repo": FORK, "branch": "feat", "onto": "develop", **params},
         data={**found, "commit": ATTRIBUTION, "when": WHEN, **(data or {})},
         attempt=1,
-        env=None,
+        env=SimpleNamespace(log=lambda _line: None),  # type: ignore[arg-type]
     )
 
 

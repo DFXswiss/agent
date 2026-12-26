@@ -17,6 +17,9 @@ from agent_cli.a38_errors import GuardError
 from agent_runner.github import approval_policy, review_rule
 from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubError
+from agent_runner.github.quota import ResponseCache
+
+from .run10_kit import NoGit
 
 REPO = "octo-org/hello"
 HEAD = "a" * 40
@@ -239,7 +242,7 @@ class Answer:
         self.headers: dict[str, str] = {}
 
 
-class FakeGitHub:
+class FakeGitHub(NoGit):
     """GitHub as the rule reads it: the repository and its trusted files by path; anything else is GitHub's 404."""
 
     api_url = "https://api.github.com"
@@ -248,6 +251,7 @@ class FakeGitHub:
         self.files = files or {}
         self.repo = repo if repo is not None else {"default_branch": "main"}
         self.calls: list[str] = []
+        self.cache_key, self.cache = "key", ResponseCache()
 
     async def request(self, method: str, path: str, **_: Any) -> Answer:
         self.calls.append(path)

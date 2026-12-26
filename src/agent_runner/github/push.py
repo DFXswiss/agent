@@ -54,6 +54,8 @@ from agent_runner.orgs.db import session as store_session
 from agent_runner.sync.runtime import SyncRuntime, runtime
 
 NOT_FAST_FORWARD = "The branch is not an ancestor of the commit."
+REFUSED_MOVE = "not a fast forward"
+"""What GitHub's refusal of an update that is no fast-forward says (`Update is not a fast forward`)."""
 MAX_BROUGHT = 100
 """The most commits whose verification a push names (`brought`)."""
 REASON_RE = re.compile(r"^[a-z_]{1,64}$")
@@ -263,12 +265,14 @@ async def head(github: GitHubClient, repo: str, branch: str) -> str | None:
     return await gitdata.tip(github, repo, branch)
 
 
-async def _settled(github: GitHubClient, repo: str, branch: str, current: str | None, sha: str) -> bool:
+async def _settled(
+    github: GitHubClient, repo: str, branch: str, current: str | None, sha: str, refused: GitHubError
+) -> bool:
     """After a refused write: whether the branch is at the commit now all the same; `non_fast_forward` when it moved
-    from `current`, where it was before. False when it did not move: GitHub refused for another reason, a rule of the
-    branch, and its refusal is the answer."""
+    from `current`, where it was before, or GitHub's refusal says so itself. False when it did not move: GitHub refused
+    for another reason, a rule of the branch, and its refusal is the answer."""
     now = await head(github, repo, branch)
-    if now not in (sha, current):
+    if now != sha and (now != current or REFUSED_MOVE in refused.message.lower()):
         raise OperationFailed("non_fast_forward", message=NOT_FAST_FORWARD)
     return now == sha
 
@@ -371,7 +375,7 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     except GitHubError as error:
         if refused_here(error) or error.kind not in ("unprocessable", "conflict"):
             raise
-        if not await _settled(github, repo, branch, current, sha):
+        if not await _settled(github, repo, branch, current, sha, error):
             raise
     async with store_session(ctx.context.pool) as conn:
         await merge_prep.pushed(conn, ctx.session.id, branch, sha)

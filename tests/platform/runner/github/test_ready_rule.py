@@ -46,7 +46,7 @@ from agent_runner.vaultuse import web
 
 from ..credentials.kit import Env
 from .conftest import PUBLIC, REPO, TOKEN, GitHub
-from .run10_kit import R10, no_pushes, refused, run10
+from .run10_kit import R10, no_pushes, refused, run10, writes
 from .run10_kit import world as run10_world
 from .test_app_pipeline import mock_client
 from .test_executors import fails, precheck_request, with_env
@@ -241,7 +241,7 @@ def test_a_new_pull_request_that_is_no_draft_is_refused(store_dsn: str, start_gi
         assert ready_code(op) == "new_pull_not_draft"
         op = await r.run(sid, "github.create_pull_request", params, key="explicit")
         assert ready_code(op) == "new_pull_not_draft"
-        assert not any(line.startswith("POST") for line in github.paths())
+        assert writes(github.paths()) == []
         done = await r.run(sid, "github.create_pull_request", {**params, "draft": True}, key="draft")
         assert done.state == "succeeded", done.answer
         assert done.result is not None

@@ -34,6 +34,7 @@ from .comment_texts import (
     example,
     neutral,
 )
+from .run10_kit import rest_only
 from .test_executors import precheck_request
 from .test_pull_text_lines import PROSE_1184, TEMPLATE
 
@@ -78,6 +79,8 @@ class GitHub:
             return httpx.Response(200, json={"full_name": REPO, "permissions": {"push": True}})
         ref = request.url.params.get("ref", "-")
         prefix = f"/repos/{REPO}/contents/"
+        if path in (prefix.rstrip("/"), f"{prefix}docs"):  # no listing: a path is asked again (`test_absent`)
+            return httpx.Response(200, json={})
         if path.startswith(prefix):
             self.seen.append(f"{path[len(prefix) :]}@{ref}")
             return self.files.get(f"{path[len(prefix) :]}@{ref}", NOT_FOUND)
@@ -114,7 +117,7 @@ def tried(ref: str, until: str | None = None, *, listed: bool = False) -> list[s
 def with_github(dsn: str, github: GitHub, body: Callable[[Env], Awaitable[None]]) -> None:
     async def main() -> None:
         async with kit_env(dsn, github_url="https://api.mock") as env:
-            env.context.github_options = GitHubOptions(transport=httpx.MockTransport(github))
+            env.context.github_options = GitHubOptions(transport=rest_only(github))
             env.hub.records[(ALICE, "github")] = make_record(github_body())
             await env.add_ck()
             await body(env)

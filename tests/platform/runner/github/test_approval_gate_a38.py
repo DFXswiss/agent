@@ -31,6 +31,9 @@ from agent_cli.a38_review import (
 from agent_cli.local_ci import parse_comment
 from agent_runner.github import a38_local_ci, approval_gate, approval_policy, attribution
 from agent_runner.github.client import GitHubError
+from agent_runner.github.quota import ResponseCache
+
+from .run10_kit import NoGit
 
 REPO = "DFXswiss/agent"
 NUMBER = 5
@@ -106,7 +109,7 @@ class Answer:
 
 
 @dataclass
-class World:
+class World(NoGit):
     """GitHub as the gate and the guard read it. `changes` holds each commit's parent and the files it writes
     (`None` deletes one); every request the code sends is answered from these facts or refused with GitHub's 404."""
 
@@ -131,6 +134,8 @@ class World:
     api_url: str = "https://api.github.com"
     bot_id: int | None = 77
     company_app: str | None = "dfx-agent"
+    cache_key: str = "key"
+    cache: ResponseCache = field(default_factory=ResponseCache)
 
     # -- the commit graph ---------------------------------------------------------------------------------------------
 
