@@ -949,7 +949,7 @@ GET /v1/orgs/{org}/pulls/{owner}/{name}/{number},5.6,2026-12-26T11:15:05.369Z,
 
 PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix,6.0,2026-12-26T10:18:45.556Z,
 
-GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes,0,0,
+GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes,13.8,2026-12-26T18:09:55.156Z,
 
 GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records,6.3,2026-12-26T10:20:24.791Z,
 

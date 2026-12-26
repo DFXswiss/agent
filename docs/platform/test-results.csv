@@ -27,7 +27,7 @@ hub/analysis and attachments,2026-12-26T16:36:50Z,194.749,2,pass,
 
 hub/attention,2026-12-25T19:24:08Z,87.408,2,pass,
 
-hub/audit,2026-12-26T15:06:21Z,277.836,2,fail,2027-01-10T00:00:00Z
+hub/audit,2026-12-26T18:36:05Z,250.345,2,pass,
 
 hub/auth,2026-12-26T10:15:06Z,128.827,2,pass,
 
@@ -49,7 +49,7 @@ hub/backup: restore,2026-12-26T14:45:19Z,782.718,2,pass,
 
 hub/backup: split and memory,2026-12-26T10:23:28Z,275.665,4,pass,
 
-hub/basics,2026-12-26T16:44:38Z,475.926,2,pass,
+hub/basics,2026-12-26T18:10:09Z,454.878,2,pass,
 
 hub/billing and costs,2026-12-26T14:33:18Z,152.389,2,pass,
 
@@ -87,7 +87,7 @@ hub/contexts: pull request watch,2026-12-25T10:18:50Z,288.387,4,pass,
 
 hub/coordinator,2026-12-26T15:47:45Z,796.770,4,pass,
 
-hub/core,2026-12-26T11:55:52Z,266.443,2,pass,
+hub/core,2026-12-26T18:14:38Z,544.486,2,pass,
 
 hub/credentials,2026-12-26T11:23:08Z,111.786,4,pass,
 
@@ -161,7 +161,7 @@ hub/monitoring: github,2026-12-25T06:09:05Z,283.824,4,pass,
 
 hub/moved target,2026-12-24T18:01:54Z,113.140,8,pass,
 
-hub/operations,2026-12-26T10:45:37Z,297.444,4,pass,2026-12-28T00:00:00Z
+hub/operations,2026-12-26T18:19:44Z,451.218,2,fail,2027-01-10T00:00:00Z
 
 hub/operations: central,2026-12-26T12:06:11Z,192.531,4,fail,2027-01-24T00:00:00Z
 
@@ -169,7 +169,7 @@ hub/operations: child sessions,2026-12-26T17:00:28Z,438.743,2,fail,2026-12-28T00
 
 hub/operations: records,2026-12-26T12:09:14Z,452.319,4,fail,2027-01-24T00:00:00Z
 
-hub/operations: register and dispatch,2026-12-26T15:08:25Z,345.695,2,pass,
+hub/operations: register and dispatch,2026-12-26T18:25:49Z,459.388,2,fail,2027-01-10T00:00:00Z
 
 hub/organizations,2026-12-26T15:51:40Z,457.686,2,pass,
 
@@ -333,7 +333,7 @@ runner/model,2026-12-24T21:11:46Z,191.826,1,pass,
 
 runner/modes and profiles,2026-12-26T15:49:11Z,105.575,2,pass,
 
-runner/operations,2026-12-26T15:47:14Z,196.907,2,pass,
+runner/operations,2026-12-26T18:32:24Z,398.661,2,pass,
 
 runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass,
 
