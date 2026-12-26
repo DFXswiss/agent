@@ -3,29 +3,30 @@
 // sub-page of its own, top to bottom:
 //
 // 1. the heading with the time of the newest read (`Heading`, `ReadAt`);
-// 2. the page's one filter "Responsible person" at the very top (the owner's order of 2026-12-21, "Nach
-//    verantwortlicher Person muss ganz oben sein"; `PersonBar`, the address key `person`): its choices with the hub's
-//    numbers of the chosen workgroup (`PersonCounts`, `#people`: per person open and older than 24 hours, "should be
-//    0" in the bad tone; `open_people` and `stale_people` of the workgroup's whole open list, `loadFigures`), shown
-//    and read only while no person is chosen (the owner's order of 2026-12-24: the comparison of all persons makes no
-//    sense beside the figures of one), and one sentence what it filters - the chart, the figures, the repositories,
-//    the list and the merged ones, not the lookup, the link and the release;
-// 3. the chart of the open pull requests over time with its range switch (`OpenPullHistory`);
-// 4. the pull requests of the chosen workgroup (the address key `wg`, the default workgroup without it; the
+// 2. the page's one filter "Responsible person" at the very top (`PersonBar`, the address key `person`), and behind the
+//    (i) of its row the sentence what it filters - the chart, the figures, the repositories, the list and the merged
+//    ones, not the lookup, the link and the release;
+// 3. directly below the filter, on every width, with every choice and in every state, the chart of the open pull
+//    requests over time with its range switch (`OpenPullHistory`): nothing stands between the two;
+// 4. the hub's numbers of the chosen workgroup per person (`PersonCounts`, `#people`: open and older than 24 hours,
+//    "should be 0" in the bad tone; `open_people` and `stale_people` of the workgroup's whole open list,
+//    `loadFigures`), each person a choice of the filter; shown and read only while no person is chosen, because the
+//    comparison of all persons makes no sense beside the figures of one;
+// 5. the pull requests of the chosen workgroup (the address key `wg`, the default workgroup without it; the
 //    workgroups the user reads as the tabs `Levels`): the five figures of the hub (`counts`: open, with a conflict,
 //    not told or not read, auto-merge waiting, older than 24 hours with "should be 0"), each a button that sets its
 //    filter on the list below and leads there;
-// 5. GitHub's open pull requests per repository of the organization's setting (`#repos`): the hub's two figures and
+// 6. GitHub's open pull requests per repository of the organization's setting (`#repos`): the hub's two figures and
 //    every row of the setting with the link to the repository's page, then one sentence why its count and the
 //    workgroup's "Open" may differ;
-// 6. every open pull request of the setting's repositories (`#open`, `EveryOpenPull`, ADR-1516 section 10, the
+// 7. every open pull request of the setting's repositories (`#open`, `EveryOpenPull`, ADR-1516 section 10, the
 //    owner's order of 2026-12-22): the hub's list of the feature and of the release pull requests, each with its total,
 //    the hub's filters and orders, every row with its state, blockers and who acts next, "Load more" and "Load all";
 //    with the age filter at the top it reads the page's age and shows no age control of its own;
-// 7. the open pull requests linked to tasks of the workgroup (`#list`, `FullListSection`) with their actions, which
+// 8. the open pull requests linked to tasks of the workgroup (`#list`, `FullListSection`) with their actions, which
 //    belong to a sealed link the hub cannot name by its pull request: search, filters, order and every row with its
 //    actions (`PullRow`), "Load more" and "Load all";
-// 8. the merged pull requests with reviews or fixes pending (`#obligations`), "Who worked on a pull request?"
+// 9. the merged pull requests with reviews or fixes pending (`#obligations`), "Who worked on a pull request?"
 //    (`InvolvedLookup`), the production release (`ReleaseCard`) and, for a writer, "Link a pull request".
 //
 // The workgroup's parts read the hub's open list and list of obligations of the workgroup, of the chosen person only
@@ -151,7 +152,7 @@ export function OnePullsPage() {
   useSectionScroll(found.kind === 'ready');
   // read at the page, so a workgroup that becomes known does not read the counts again
   const repos = <ReposSection org={org} read={counts} />;
-  // every open pull request of the setting's repositories (part 6), its repository filter the setting's entries
+  // every open pull request of the setting's repositories (part 7), its repository filter the setting's entries
   const settingRepos = useMemo(() => counts.answer?.repos.map((row) => row.repo) ?? [], [counts.answer]);
   // with the age filter at the top (the feature `pulls_age_filter`) the list takes the page's age and shows none of its
   // own (ADR-1516 section 11); off, it is the list of section 10 as it was
@@ -162,21 +163,23 @@ export function OnePullsPage() {
         <Heading org={org} />
         <ReadAt at={counts.readAt} />
       </header>
-      {/* the one filter of the whole page, at the very top (the owner's order of 2026-12-21), with its choices and
-          their numbers, above the chart it filters as well */}
+      {/* the one filter of the whole page, at the very top, and the chart it filters directly below it: nothing may
+          stand between the two, so what the filter filters is said behind the (i) of its row */}
       {/* with the feature `pulls_age_filter` the filter "Age" stands beside it (ADR-1516 section 11) and acts on the same
-          parts; its sentence names both */}
+          parts; the sentence names both */}
       <PersonBar
         org={org}
-        hint={t(aged ? 'pulls.one.filters.hint' : 'pulls.one.person.hint')}
+        info={t(aged ? 'pulls.one.filters.hint' : 'pulls.one.person.hint')}
         {...(aged && { aside: <AgeFilter /> })}
-      >
-        {/* the comparison of all persons only while none is chosen (the owner's order of 2026-12-24) */}
-        {found.kind === 'ready' && choice === '' ? (
-          <PersonCounts key={found.scope.wg} scope={found.scope} age={age} />
-        ) : null}
-      </PersonBar>
+      />
       <OpenPullHistory org={org} />
+      {/* the comparison of all persons only while none is chosen; its section stands before the hub's numbers do, so an
+          address with `#people` finds it, and takes no gap of the page (`PAGE`) while it is empty */}
+      {found.kind === 'ready' && choice === '' && (
+        <div id="people" className="min-w-0 scroll-mt-4 empty:-mt-4 md:empty:-mt-6">
+          <PersonCounts key={found.scope.wg} scope={found.scope} age={age} />
+        </div>
+      )}
       {found.kind === 'ready' ? (
         <Workgroup
           key={found.scope.wg}
@@ -202,7 +205,7 @@ export function OnePullsPage() {
   );
 }
 
-/** GitHub's open pull requests per repository of the organization's setting (module comment, part 5): the hub's two
+/** GitHub's open pull requests per repository of the organization's setting (module comment, part 6): the hub's two
  *  figures and every row of the setting, its rows in a frame of their own from `md`. */
 function ReposSection({ org, read }: { readonly org: string; readonly read: OpenCountsRead }) {
   const { t, locale } = useI18n();
@@ -257,7 +260,7 @@ function ReposSection({ org, read }: { readonly org: string; readonly read: Open
   );
 }
 
-/** The parts of the chosen workgroup (module comment, parts 4, 7 and 8), with the repositories (`repos`) and every open
+/** The parts of the chosen workgroup (module comment, parts 5, 8 and 9), with the repositories (`repos`) and every open
  *  pull request (`every`) between the figures and the workgroup's list. */
 function Workgroup({
   scope,
@@ -332,18 +335,17 @@ function Workgroup({
   );
 }
 
-/** Moves the focus to the filter "Responsible person", which now holds the choice: a choice removes the numbers per
- *  person, and with them the link that had the focus. */
-const focusPersonFilter = (link: HTMLElement): void =>
-  link
-    .closest('[data-testid="open-pulls.person"]')
-    ?.querySelector<HTMLSelectElement>(`select[data-key="${PERSON_KEY}"]`)
+/** Moves the focus to the filter "Responsible person" at the top of the page, which now holds the choice: a choice
+ *  removes the numbers per person, and with them the link that had the focus. */
+const focusPersonFilter = (): void =>
+  document
+    .querySelector<HTMLSelectElement>(`[data-testid="open-pulls.person"] select[data-key="${PERSON_KEY}"]`)
     ?.focus();
 
-/** The choices of the filter "Responsible person" with the hub's numbers of the chosen workgroup (module comment, part
- *  2), on the page only while no person is chosen: every person with open pull requests in the hub's order, each with
+/** The hub's numbers of the chosen workgroup per person (module comment, part 4), directly below the chart and on the
+ *  page only while no person is chosen: every person with open pull requests in the hub's order, each with
  *  its open ones and those older than 24 hours ("should be 0" in the bad tone while there are any); a person's name
- *  chooses that person for the whole page, and the filter above resets the choice. The numbers are the hub's
+ *  chooses that person for the whole page, and the filter at the top resets the choice. The numbers are the hub's
  *  `open_people` and `stale_people` of the workgroup's whole open list (`loadFigures`); the client counts nothing. The
  *  choices are a shared list (`pulls.people`), all of them shown. */
 function PersonCounts({
@@ -376,7 +378,7 @@ function PersonCounts({
     [location],
   );
   const open = list.openPeople;
-  // without the hub's numbers (the feature `pulls_stale_by_person` off, an older hub) the select above stays the filter
+  // without the hub's numbers (the feature `pulls_stale_by_person` off, an older hub) the select at the top stays the filter
   if (open === undefined || list.stalePeople === undefined) return null;
   const stale = new Map(list.stalePeople.map((entry) => [entry.person, entry.count]));
   const all: readonly Column<StalePerson>[] = [
@@ -387,7 +389,7 @@ function PersonCounts({
         <Link
           className={CHIP}
           to={to(entry.person)}
-          onClick={(event) => focusPersonFilter(event.currentTarget)}
+          onClick={focusPersonFilter}
           data-testid="pulls.one.person"
           data-person={entry.person}
         >
@@ -426,7 +428,7 @@ function PersonCounts({
   ];
   const columns = aged ? all.filter((column) => column.id !== 'stale') : all;
   return (
-    <div id="people" className="flex min-w-0 scroll-mt-4 flex-col gap-2" data-testid="pulls.one.people">
+    <div className="flex min-w-0 flex-col gap-2" data-testid="pulls.one.people">
       <span className="text-xs text-gray-600">{t('pulls.one.people.label', { wg: scope.wgName(wg) })}</span>
       {open.length === 0 ? (
         <p className="text-sm text-gray-600" data-testid="pulls.people.empty">
@@ -449,7 +451,7 @@ function PersonCounts({
   );
 }
 
-/** The five figures of the hub (module comment, part 4); a figure is a button that sets its filter of the list (and
+/** The five figures of the hub (module comment, part 5); a figure is a button that sets its filter of the list (and
  *  clears the others), pressed while the list shows exactly its filter, and leads to the list. */
 function Tiles({ counts }: { readonly counts: PullCounts | undefined }) {
   const { t, locale } = useI18n();
@@ -497,7 +499,7 @@ function Tiles({ counts }: { readonly counts: PullCounts | undefined }) {
 /** What the search matches: the pull request's address (a link without details has none). */
 const searchText = (entry: LinkEntry): string => (entry.link.pull === null ? '' : pullLabel(entry.link.pull));
 
-/** The whole list of the workgroup's open pull requests (module comment, part 7): while a filter, "Oldest first" or
+/** The whole list of the workgroup's open pull requests (module comment, part 8): while a filter, "Oldest first" or
  *  "Load all" is set, every page of the hub is read, so a figure above and its filtered list agree. */
 function PullList({ scope, links }: { readonly scope: PullsScope; readonly links: Links }) {
   const { t } = useI18n();
@@ -605,7 +607,7 @@ function PullList({ scope, links }: { readonly scope: PullsScope; readonly links
   );
 }
 
-/** The merged pull requests whose reviews or fixes are pending (module comment, part 8; ADR-1153), which the open list
+/** The merged pull requests whose reviews or fixes are pending (module comment, part 9; ADR-1153), which the open list
  *  never holds: the hub's list `state=obligation` of the workgroup, with "Load more". The search of the list above is
  *  the one search of the page (the fragment holds one search text, D-796-4): it takes these rows as well, and the
  *  section shows no second field for it. */

@@ -106,8 +106,8 @@ describe('the one page "Pull Requests" (switch on)', () => {
     expect(screen.getByTestId('pulls.summary.figure.open')).toHaveTextContent('Open, linked to tasks');
     expect(screen.getByTestId('pulls.summary.figure.stale')).toHaveTextContent('1');
     expect(screen.getByTestId('pulls.one.differ')).toHaveTextContent('count different things');
-    // the filter at the very top with its choices and the hub's numbers per person (open, older than 24 h with
-    // "should be 0" in the bad tone), and what it filters; no section "By responsible person" further down
+    // the hub's numbers per person (open, older than 24 h with "should be 0" in the bad tone), each a choice of the
+    // filter at the very top, and behind the filter's (i) the whole sentence what it filters
     const chip = await screen.findByTestId('pulls.one.person');
     expect(chip).toHaveAttribute('data-person', t.me.id);
     const choice = chip.closest<HTMLElement>('[data-testid="pulls.one.people.table.row"]')!;
@@ -118,19 +118,27 @@ describe('the one page "Pull Requests" (switch on)', () => {
     // jsdom has no layout, so its classes
     for (const name of ['min-h-11', 'min-w-11', 'justify-center']) expect(chip.classList).toContain(name);
     expect(chip.classList).not.toContain('min-w-0');
-    expect(screen.getByTestId('open-pulls.person.hint')).toHaveTextContent('filters everything this page shows');
+    expect(screen.queryByTestId('open-pulls.person.hint')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'About “Filters”' }));
+    expect(screen.getByTestId('open-pulls.person.info.text')).toHaveTextContent(
+      'The responsible person filters everything this page shows: the chart, the figures, the repositories, the lists ' +
+        'and the merged pull requests; "Who worked on a pull request?", "Link a pull request" and the production ' +
+        'release are not filtered.',
+    );
+    fireEvent.click(screen.getByTestId('open-pulls.person.info.close'));
     expect(screen.queryByTestId('pulls.stale.people.table')).toBeNull();
     // the whole list; the merged ones with reviews or fixes pending; the lookup, the release and the link
     await waitFor(() => expect(within(screen.getByTestId('pulls.all')).getAllByTestId('pulls.item')).toHaveLength(2));
     expect(screen.getByTestId('pulls.obligations')).toHaveTextContent('No merged pull request');
     expect(screen.getByTestId('pulls.lookup')).toBeInTheDocument();
     expect(screen.getByTestId('pulls.one.link')).toBeInTheDocument();
-    // the order of the parts on the page: heading, filter with its numbers, chart, figures, repositories, list, the rest
+    // the order of the parts on the page: heading, filter, chart, numbers per person, figures, repositories, list, the
+    // rest
     const order = [
       'open-pulls.title',
       'open-pulls.person',
-      'pulls.one.people',
       'open-pulls.history',
+      'pulls.one.people',
       'pulls.summary',
       'open-pulls.section',
       'pulls.all',
@@ -184,7 +192,7 @@ describe('the one page "Pull Requests" (switch on)', () => {
     await waitFor(() => expect(screen.getByTestId('pulls.summary.figure.open')).toHaveTextContent('0'));
     // the numbers of every person are gone while one is chosen, and stand again without a choice
     expect(screen.queryByTestId('pulls.one.people')).toBeNull();
-    expect(screen.getByTestId('open-pulls.person.hint')).toBeInTheDocument();
+    expect(screen.getByTestId('open-pulls.person.info')).toBeInTheDocument();
     await act(() => router.navigate(`/o/${t.org}/pulls`));
     expect(await screen.findByTestId('pulls.one.person')).toHaveAttribute('data-person', t.me.id);
     expect(t.store.getState().pulls.lists[figuresKey(t.wg)]?.openPeople).toEqual([{ person: t.me.id, count: 2 }]);
@@ -294,9 +302,9 @@ describe('the states of the one page', () => {
     });
     mount(t, ROUTES, `/o/${t.org}/pulls`);
     await waitFor(() => expect(within(screen.getByTestId('pulls.all')).getAllByTestId('pulls.item')).toHaveLength(1));
-    // without the hub's numbers per person the select of the filter stands alone, and its sentence with it
+    // without the hub's numbers per person the select of the filter stands alone, and its (i) with it
     expect(screen.queryByTestId('pulls.one.people')).toBeNull();
-    expect(screen.getByTestId('open-pulls.person.hint')).toBeInTheDocument();
+    expect(screen.getByTestId('open-pulls.person.info')).toBeInTheDocument();
     fail = true;
     fireEvent.click(screen.getByTestId('pulls.all.load-all'));
     // the failed read stands above the rows it could not extend
@@ -463,6 +471,15 @@ describe('the remaining states', () => {
       // an address the person opens shows its section
       await act(() => router.navigate(`/o/${t.org}/pulls#repos`));
       await waitFor(() => expect(scrolled).toEqual(['list', 'repos']));
+      // the numbers per person below the chart, in place and also before the hub's numbers are read
+      await act(() => router.navigate(`/o/${t.org}/pulls#people`));
+      await waitFor(() => expect(scrolled).toEqual(['list', 'repos', 'people']));
+      cleanup();
+      t.store.update('pulls', (pulls) => ({ ...pulls, lists: {} }));
+      t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => new Promise(() => undefined));
+      mount(t, ROUTES, `/o/${t.org}/pulls#people`);
+      await waitFor(() => expect(scrolled).toEqual(['list', 'repos', 'people', 'people']));
+      expect(screen.queryByTestId('pulls.one.people')).toBeNull();
     } finally {
       Element.prototype.scrollIntoView = before;
     }

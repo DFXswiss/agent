@@ -51,7 +51,7 @@ import { Card } from '../../calm/Card';
 import { FilterBar, type FilterDef } from '../../calm/FilterBar';
 import { FullListPage } from '../../calm/FullListPage';
 import { type Figure, Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
-import { Info } from '../../calm/Info';
+import { Info, InfoField } from '../../calm/Info';
 import { Page } from '../../calm/Page';
 import { type HubReadView, ReadState } from '../../calm/ReadState';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
@@ -141,20 +141,19 @@ export function usePersonFilter(org: string): FilterDef {
 }
 
 /** The filter bar of the landing page with the one filter "Responsible person" (`usePersonFilter`), and what the chosen
- *  filter counts in one sentence (`hint`, by default the one of this page, while a person is chosen; with `children`,
- *  the one page's choices with their numbers, the sentence stands always, below them). */
+ *  filter counts in one sentence: on this page below the bar while a person is chosen; on the one page, whose chart
+ *  stands directly below the filter, always behind the (i) at the end of the filter's row (`info`). */
 export function PersonBar({
   org,
-  hint,
+  info,
   aside,
-  children,
 }: {
   readonly org: string;
-  readonly hint?: string;
+  /** What the page's filter filters, shown behind the (i) of its row in place of the sentence below it. */
+  readonly info?: string;
   /** A second filter of the page beside the bar in the same row (the age filter of the one page, ADR-1516 section
    *  11), wrapping below it on a narrow screen. */
   readonly aside?: ReactNode;
-  readonly children?: ReactNode;
 }) {
   const { t } = useI18n();
   const filter = usePersonFilter(org);
@@ -169,20 +168,34 @@ export function PersonBar({
       testId="open-pulls.filter"
     />
   );
+  // the (i) keeps to the last control of the row, so it never wraps onto a line of its own
+  const explained = (control: ReactNode): ReactNode =>
+    info === undefined ? (
+      control
+    ) : (
+      <InfoField
+        info={
+          <Info topic={t('calm.filter.label')} testId="open-pulls.person.info">
+            {info}
+          </Info>
+        }
+      >
+        {control}
+      </InfoField>
+    );
   return (
     <div className="flex min-w-0 flex-col gap-1" data-testid="open-pulls.person">
-      {aside === undefined ? (
+      {aside === undefined && info === undefined ? (
         bar
       ) : (
         <div className="flex min-w-0 flex-wrap items-end gap-4" data-testid="open-pulls.filters">
-          {bar}
-          {aside}
+          {aside === undefined ? explained(bar) : bar}
+          {aside !== undefined && explained(aside)}
         </div>
       )}
-      {children}
-      {(children !== undefined || values[PERSON_KEY] !== '') && (
+      {info === undefined && values[PERSON_KEY] !== '' && (
         <p className="text-xs text-gray-600" data-testid="open-pulls.person.hint">
-          {hint ?? t('repos.open.person.hint')}
+          {t('repos.open.person.hint')}
         </p>
       )}
     </div>
