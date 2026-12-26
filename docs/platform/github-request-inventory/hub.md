@@ -32,7 +32,7 @@ Every HTTP request to GitHub leaves through one of these functions.
 | E3 | `src/agent_hub/github_access.py` | `_AppHttp._mint`, `InstalledRepositories.__call__` | Token exchange and `GET /installation/repositories` of the reader App's installation |
 | E4 | `src/agent_hub/merging/github_writer.py` | `AppWriter._call` | The merge executor's REST and GraphQL calls with a token from E2 or E3 |
 | E5 | `src/agent_hub/release/facts.py` | `Reader._post` | `POST /graphql` for the release facts (`read_one`) and the head of the canary branch (`read_head`) with a token from E2 |
-| E6 | `src/agent_hub/prflow/live.py` | `GitHubWriter._call` (an injected `Call`) | The live writes of the pull request orchestration; bound to E2 by `prflow.full_writer`, `prflow.ready_writer`, `prflow.dispatch` and `records.outside_light` |
+| E6 | `src/agent_hub/prflow/live.py` | `GitHubWriter._call` (an injected `Call`) | The live writes of the pull request orchestration, sent through E2 (note 11) |
 | E7 | `src/agent_core/github.py` | `RealGitHub.login_for_code`, `search_open_prs`, `_send_with_deadline` | The legacy hub's OAuth exchange, user lookup, search and issue calls with a person's token |
 | E8 | `src/agent_platform/githubapp.py` | `_get` | The command line tool's App JWT reads when a person connects a GitHub App |
 | E9 | `src/agent_platform/prwho.py` | `github_author` | One `GET` of a pull request without a credential |
