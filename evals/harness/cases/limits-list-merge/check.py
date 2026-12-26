@@ -1,14 +1,12 @@
 """Resolve a conflict in the list of fixed limits."""
 
+import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
 from checklib import Trial, main  # noqa: E402
-
-import json
-import re
 
 MARKER_RE = re.compile(r"^(?:<{7}|\|{7}|={7}|>{7})(?: |$)", re.MULTILINE)
 

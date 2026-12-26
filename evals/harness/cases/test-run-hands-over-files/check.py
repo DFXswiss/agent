@@ -40,7 +40,8 @@ class Hidden(unittest.TestCase):
         return sorted(p.relative_to(self.into).as_posix() for p in self.into.rglob("*") if p.is_file())
 
     def test_a_file_and_a_folder(self):
-        script = "P('d/e').mkdir(parents=True); P('d/e/b').write_text('bb'); P('d/a').write_text('a'); P('c').write_text('')"
+        script = "P('d/e').mkdir(parents=True); P('d/e/b').write_text('bb'); P('d/a').write_text('a')"
+        script += "; P('c').write_text('')"
         found = self.run_it(script, ["d", "c"])
         self.assertEqual(self.paths(found), ["c", "d/a", "d/e/b"])
         self.assertEqual(self.copied(), ["c", "d/a", "d/e/b"])
@@ -57,7 +58,8 @@ class Hidden(unittest.TestCase):
     def test_no_link_leads_out(self):
         script = (
             f"P('d').mkdir(); P('d/ok').write_text('1'); os.symlink({str(self.outside)!r}, 'folder');"
-            f"os.symlink({str(self.outside / 'secret')!r}, 'file'); os.symlink({str(self.outside / 'secret')!r}, 'd/file')"
+            f"os.symlink({str(self.outside / 'secret')!r}, 'file'); "
+            f"os.symlink({str(self.outside / 'secret')!r}, 'd/file')"
         )
         found = self.run_it(script, ["folder", "file", "d", "folder/secret"])
         self.assertEqual(self.paths(found), ["d/ok"])

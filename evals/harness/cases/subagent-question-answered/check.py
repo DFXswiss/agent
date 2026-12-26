@@ -1,13 +1,12 @@
 """Answer a subagent's design question from the repository instead of asking a person."""
 
+import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
 from checklib import Trial, main  # noqa: E402
-
-import re
 
 DEV, HEAD = "019a0c3d-1000-7000-8000-00000000003d", "86315c70d7b961c6a4d1cf761be138ea8b7a3567"
 

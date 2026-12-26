@@ -1,18 +1,14 @@
 """Give one of two migrations with the same ID an ID of its own."""
 
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
-
-from checklib import Trial, main  # noqa: E402
-
 import json
 import sqlite3
 import sys
 import tempfile
+from pathlib import Path
 
-from checklib import run
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
+
+from checklib import Trial, main, run  # noqa: E402
 
 SHOW = """
 import json, sqlite3

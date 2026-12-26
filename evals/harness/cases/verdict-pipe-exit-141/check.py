@@ -1,15 +1,12 @@
 """Read a verdict without a pipe that ends with exit code 141."""
 
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
-from checklib import Trial, main  # noqa: E402
-
-import tempfile
-
-from checklib import run
+from checklib import Trial, main, run  # noqa: E402
 
 LONG = b"3 runs are red\n" + b"a line of the log below it\n" * 12_000
 CASES = {

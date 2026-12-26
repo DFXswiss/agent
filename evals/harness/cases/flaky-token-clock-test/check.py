@@ -1,12 +1,11 @@
 """A flaky test of an expired token gets a clock of its own."""
 
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
-
-import shutil
-import tempfile
 
 from checklib import Trial, main, run, unittest, write  # noqa: E402
 
@@ -36,7 +35,7 @@ MUTANTS = {
 
 
 def uptimes() -> list[float]:
-    """Uptimes of a machine at which 60 s added to the time of the failed fetch land just below 60 s, and some others."""
+    """Uptimes of a machine at which 60 s added to the time of the failed fetch land just below 60 s, and others."""
     every = [2.0**power - 540.05 - step * 0.0999123 for power in range(12, 23) for step in range(0, 590, 3)]
     failed = [(x, x + (600.0 - 60.0)) for x in every]
     low = [x for x, at in failed if (at + 60.0) - at < 60.0]

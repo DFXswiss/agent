@@ -9,6 +9,8 @@
 
 Every `cases/<id>/check.py` imports `checklib.py` by its place in the repository, so a check runs from its own directory and is never copied out alone.
 An exception of a check ends with exit code 2, a broken check, and never counts as a failed trial.
+An error before the check starts, for example a broken import, ends with Python's own exit code 1 and prints no line on the standard output.
+So exit code 1 is a fail only together with at least one printed line; without one the check is broken.
 
 ## The validation sample
 

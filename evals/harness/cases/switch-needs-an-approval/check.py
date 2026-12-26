@@ -1,14 +1,13 @@
 """Switch a feature on where the last environment needs an approval."""
 
+import json
+import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
 from checklib import Trial, main  # noqa: E402
-
-import json
-import re
 
 FILE, DOC, NAME = "src/hub/features.json", "docs/features.md", "github_delivery_redelivery"
 

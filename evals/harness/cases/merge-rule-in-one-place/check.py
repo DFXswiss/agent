@@ -1,17 +1,13 @@
 """Write down a new merge rule in one place and link it from the others."""
 
+import re
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
-from checklib import Trial, main  # noqa: E402
-
-import re
-import sys
-import tempfile
-
-from checklib import run
+from checklib import Trial, main, run  # noqa: E402
 
 ADR = "docs/adr/0153-a-merge-needs-both-reviews.md"
 OTHERS = ("CONTRIBUTING.md", "REVIEW.md", "docs/lifecycle.md")

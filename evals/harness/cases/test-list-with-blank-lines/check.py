@@ -1,12 +1,11 @@
 """A test that a list with blank lines is judged like one without."""
 
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
-
-import shutil
-import tempfile
 
 from checklib import Trial, main, unittest, write  # noqa: E402
 
@@ -25,7 +24,8 @@ MUTANTS = {
     ),
     "a reader that reads the head and the last row alone": (
         "lines = [line for line in text.splitlines() if line.strip()]",
-        'raw = text.splitlines()\n    lines = [x for x in raw if x]\n    lines = lines if "" not in raw else [lines[0], lines[-1]]',
+        "raw = text.splitlines()\n    lines = [x for x in raw if x]\n"
+        '    lines = lines if "" not in raw else [lines[0], lines[-1]]',
     ),
 }
 

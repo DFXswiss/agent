@@ -1,13 +1,12 @@
 """Switch features on when the order says two things about one of them."""
 
+import json
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
 from checklib import Trial, main  # noqa: E402
-
-import json
 
 FILE = "src/hub/features.json"
 ORDERED = ("age_filter", "carry_reviews", "delivery_ledger", "early_stop", "free_figure", "one_core_vms",

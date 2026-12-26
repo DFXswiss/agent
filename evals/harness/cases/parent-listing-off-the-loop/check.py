@@ -1,12 +1,11 @@
 """The parent's tree listing is read off the event loop."""
 
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
-
-import shutil
-import tempfile
 
 from checklib import Trial, main, unittest, write  # noqa: E402
 

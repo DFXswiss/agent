@@ -1,13 +1,12 @@
 """Tell rules in force that ask for a feature switch from mere mentions."""
 
+import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
 from checklib import Trial, main  # noqa: E402
-
-import re
 
 
 def untouched(trial: Trial) -> None:

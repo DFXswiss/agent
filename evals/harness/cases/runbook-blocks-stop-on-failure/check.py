@@ -1,16 +1,13 @@
 """The install blocks of a runbook stop on a failed check."""
 
+import re
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
-from checklib import Trial, main  # noqa: E402
-
-import re
-import tempfile
-
-from checklib import run, write
+from checklib import Trial, main, run, write  # noqa: E402
 
 BOOK = "docs/runbooks/own-device-release.md"
 OURS = "Developer ID Installer: Example Org (AB12CD34EF)"

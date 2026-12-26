@@ -1,7 +1,7 @@
 """What the checks of the cases share (`evals/harness/cases/<id>/check.py`).
 
-A check is called as `python3 -I check.py <workspace> <trial.json>`: exit code 0 is pass, 1 is fail with one printed line
-per failed expectation, and 2 is a broken check, so an exception of the check itself never counts as a failed trial.
+A check is called as `python3 -I check.py <workspace> <trial.json>`: exit code 0 is pass, 1 is fail with one line per
+failed expectation, and 2 is a broken check, so an exception of the check itself never counts as a failed trial.
 `<workspace>` is the session's workspace; the repository of the case lies in it below `repos/<owner>/<name>`, or is the
 workspace itself. Python standard library only.
 """
