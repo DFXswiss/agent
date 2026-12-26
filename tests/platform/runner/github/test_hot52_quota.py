@@ -21,7 +21,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.github import archives, merge_base, objects, ops, quota, snapshot
+from agent_runner.github import archives, merge_base, ops, quota, snapshot
 from agent_runner.github.client import GitHubError, GitHubSettings, RateGate, resource_of
 from agent_runner.metrics import sampler, textfile
 from agent_runner.operations import pipeline as pipeline_module
@@ -29,7 +29,7 @@ from agent_runner.operations import records
 from agent_runner.sessions import records as session_records
 
 from .conftest import REPO, TOKEN, GitHub
-from .run10_kit import R10, no_fetch, run10
+from .run10_kit import R10, no_git, run10
 from .test_client import Sleeps, answering, make, mock_client
 from .test_merge_base import advance, root_of, world
 
@@ -324,8 +324,11 @@ def test_the_settings_sample_their_meter_and_gates() -> None:
 # -- archives --------------------------------------------------------------------------------------------------------
 
 
-def test_an_archive_leaves_only_the_plain_tar_in_the_scratch_directory(start_github: Any, tmp_path: Path) -> None:
+def test_an_archive_leaves_only_the_plain_tar_in_the_scratch_directory(
+    start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Nothing is kept for a later read (KONZEPT E-96): one download per read, and the packed file goes at once."""
+    no_git(monkeypatch)
     github = start_github(public=None)
     scratch = tmp_path / "tmp" / "op-1"
     scratch.mkdir(parents=True)
@@ -456,8 +459,10 @@ def test_a_held_step_that_meets_the_quota_gets_the_longer_limit(store_dsn: str, 
 
 
 def test_an_executor_waits_for_the_quota_without_using_an_attempt(
-    store_dsn: str, github: GitHub, tmp_path: Path
+    store_dsn: str, github: GitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    no_git(monkeypatch)
+
     async def body(r: R10) -> None:
         sid = await r.session()
         r.ok.env.clock.on_sleep = lambda seconds: setattr(github.clock, "now", github.clock.now + seconds)
@@ -476,6 +481,7 @@ def test_an_executor_ends_retryable_when_the_quota_stays_used_up(
     store_dsn: str, github: GitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(pipeline_module, "QUOTA_HOLD_S", 5.0)
+    no_git(monkeypatch)
 
     async def body(r: R10) -> None:
         sid = await r.session()
@@ -489,7 +495,11 @@ def test_an_executor_ends_retryable_when_the_quota_stays_used_up(
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_a_second_checkout_of_a_commit_costs_only_its_download(store_dsn: str, github: GitHub, tmp_path: Path) -> None:
+def test_a_second_checkout_of_a_commit_costs_only_its_download(
+    store_dsn: str, github: GitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    no_git(monkeypatch)
+
     async def body(r: R10) -> None:
         first, second = await r.session(1), await r.session(2)
         for sid in (first, second):
@@ -523,7 +533,7 @@ def test_a_second_checkout_of_a_commit_costs_only_its_download(store_dsn: str, g
 def test_a_merge_with_many_missing_contents_takes_the_base_archive(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(objects, "fetch", no_fetch)
+    no_git(monkeypatch)
     github = start_github(world=world())
     advance(github, "main", {f"docs/{n:02d}.md": f"{n}\n" for n in range(merge_base.BLOB_READS_CHEAP + 5)})
 

@@ -46,7 +46,7 @@ from agent_runner.vaultuse import web
 
 from ..credentials.kit import Env
 from .conftest import PUBLIC, REPO, TOKEN, GitHub
-from .run10_kit import R10, refused, run10
+from .run10_kit import R10, no_pushes, refused, run10
 from .run10_kit import world as run10_world
 from .test_app_pipeline import mock_client
 from .test_executors import fails, precheck_request, with_env
@@ -789,7 +789,9 @@ def test_a_push_to_a_branch_named_pulls_works_end_to_end(
 
     The parent of a `github.commit` is the branch's head at GitHub when it is made (`agent_runner.github.commit`), and
     a push compares the branch with the commit before it updates the ref (`agent_runner.github.push`, ADR-015): the
-    second change is committed after the first push, so it is a fast-forward and the push reaches the ref update."""
+    second change is committed after the first push, so it is a fast-forward and the push reaches the ref update. GitHub
+    takes no Git push here, so the ref moves over REST."""
+    no_pushes(monkeypatch)
     github = start_github(world=run10_world())
     patch = "PATCH /repos/octo-org/hello/git/refs/heads/x/pulls"
 

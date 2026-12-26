@@ -45,7 +45,7 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
 
-from agent_runner.github import ops, reach
+from agent_runner.github import gitdata, ops, reach
 from agent_runner.github.client import GitHubClient, GitHubError, refused_here
 from agent_runner.operations.extensions import CheckFailed, OperationFailed
 
@@ -271,10 +271,9 @@ async def pull_route(client: GitHubClient, repo: str, answer: Mapping[str, Any],
     fork = _named(found)
     path = f"/repos/{fork}/git/ref/heads/{quote(head, safe='/')}"
     try:
-        await client.request("GET", path)
-    except GitHubError as error:
-        if error.kind == "not_found":
+        if await gitdata.tip(client, fork, head) is None:
             return None
+    except GitHubError as error:
         if passes_on(error):
             raise
         values = {"login": account, "rights": rights(answer), "request": f"GET {path}", "status": _status(error)}
@@ -288,12 +287,11 @@ async def _ready(client: GitHubClient, fork: str, branch: str) -> bool:
         if delay:
             await client.sleep(delay)
         try:
-            await client.request("GET", f"/repos/{fork}/git/ref/heads/{quote(branch, safe='/')}")
+            if await gitdata.tip(client, fork, branch) is not None:
+                return True
         except GitHubError as error:
-            if error.kind not in {"not_found", "conflict"}:
+            if error.kind != "conflict":  # GitHub's answer for a repository without a commit yet
                 raise
-            continue
-        return True
     return False
 
 

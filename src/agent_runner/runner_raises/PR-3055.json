@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner moves commits, trees, blobs, archives and refs as REST requests GitHub counts, and uses up the installation's hourly quota for everyone"}

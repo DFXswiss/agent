@@ -32,7 +32,7 @@ from ..operations.test_typed_turn import Typed
 from ..sessions.kit import OWNER
 from ..sync.fakehub import CONTRACTS
 from .conftest import REPO, GitHub
-from .run10_kit import BINARY, R10, MockDouble, known_user, refused, run10, world
+from .run10_kit import BINARY, R10, MockDouble, known_user, no_git, refused, run10, world
 
 SCHEMAS = SchemaSet(CONTRACTS)
 
@@ -86,9 +86,7 @@ def test_checkout_of_the_default_branch_fills_the_workspace(store_dsn: str, star
         assert r.journal() == [
             "GET /user",
             f"GET /repos/{REPO}",
-            f"GET /repos/{REPO}/commits/main",
-            f"GET /repos/{REPO}/tarball/{sha}",
-            f"GET /codeload/{REPO}/legacy.tar.gz/{sha}",
+            *[f"POST /{REPO}.git/git-upload-pack"] * 2,  # the ref, then the commit (`archives.plain`)
         ]
         assert r.ok.hub.requests[0]["dedupe"] is not None
         assert op.checked is not None
@@ -147,7 +145,9 @@ def test_checkout_by_branch_tag_and_short_sha_and_again_replaces(
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_checkout_precheck_refusals(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+def test_checkout_precheck_refusals(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     github = start_github(world=world())
 
     async def body(r: R10) -> None:
@@ -162,6 +162,7 @@ def test_checkout_precheck_refusals(store_dsn: str, start_github: Any, tmp_path:
             "owner": "octo-org",
             "url": "https://github.example/octo-org/hidden",
         }
+        no_git(monkeypatch)
         github.faults({"route": "GET /repos/{owner}/{repo}/commits/{ref}", "kind": "error", "status": 502})
         failing = await r.run(sid, "github.checkout", {"repo": REPO})
         # GitHub failed: held and checked again (HOT-52), rejected only at the end of the wait

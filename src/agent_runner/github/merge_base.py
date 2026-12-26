@@ -67,10 +67,10 @@ on both sides: `merge3.merge_text` for text (clean -> the merged version; confli
 Then the preparation is stored (`merge_prep.save`): every path whose result differs from the head, every conflict, the
 head's and base's entries of the conflicts without markers and the marker-like lines the head's and base's versions of
 every `content` conflict already contain; and the digest of the imported files. A protected text merged at blob level is
-uploaded as a blob (`POST /git/blobs` where the merge commit is written - the fork for a fork's head; the merge commit
-refers to it, the workspace never holds it). Result `{repo,
-number, branch, base, head_sha, base_sha, merge_base_sha, up_to_date, conflicts (at most 1 000, by path),
-conflicts_total, dir, files, bytes}`.
+uploaded where the merge commit is written - the fork for a fork's head - with one push over the Git protocol
+(`gitsend.held`; `POST /git/blobs` when GitHub takes none): the merge commit refers to it, the workspace never holds
+it. Result `{repo, number, branch, base, head_sha, base_sha, merge_base_sha, up_to_date, conflicts (at most 1 000, by
+path), conflicts_total, dir, files, bytes}`.
 """
 
 from __future__ import annotations
@@ -97,7 +97,9 @@ from agent_runner.github import (
     artefacts,
     checkout,
     fork,
+    gitdata,
     gitobj,
+    gitsend,
     identity,
     merge3,
     merge_prep,
@@ -154,9 +156,8 @@ NO_HISTORY = "The head and the base of the pull request have no common history."
 MISSING_BASE = "The base branch of the pull request does not exist."
 TOO_MANY_BLOBS = "The merge needs more single file reads than allowed."
 TREE_TOO_LARGE = "A tree of the merge is too large to list."
-LISTING_QUERY = {"recursive": "1"}
-"""The query of a recursive listing of a commit's tree (`commit_listing`), also of the one `github.commit` keeps of its
-own commit (`commit.own_listing`)."""
+LISTING_QUERY = gitdata.LISTING_QUERY
+"""The query of GitHub's recursive listing of a commit's tree (`commit_listing`)."""
 WHAT_TO_DO = (
     " Commit and push them first, then call github.merge_base again. Call it with discard: true only after the person"
     " agreed to drop them: ask with human.approval and the reason reserved_approval (ADR-084, ADR-2194)."
@@ -292,16 +293,24 @@ async def _tip(github: GitHubClient, repo: str, branch: str) -> str:
     batched = await pullbatch.ref(github, repo, branch)
     if batched is not None:
         return batched
-    try:
-        answer = await github.request("GET", _ref_path(repo, branch))
-    except GitHubError as error:
-        if error.kind == "not_found":
-            raise CheckFailed("not_found", message=MISSING_BASE) from None
-        raise
-    return ops.text(ops.obj(ops.obj(answer.data).get("object")).get("sha"), ops.SHA_RE)
+    found = await gitdata.tip(github, repo, branch)
+    if found is None:
+        raise CheckFailed("not_found", message=MISSING_BASE)
+    return found
 
 
 async def _merge_base(github: GitHubClient, repo: str, base: str, head: str) -> str:
+    """The merge base of two commits, from the commit graph (`gitdata.merge_base`), else from GitHub's comparison."""
+    try:
+        found = await gitdata.merge_base(github, repo, base, head)
+    except gitdata.Unavailable:
+        return await _compared(github, repo, base, head)
+    if found is None:
+        raise CheckFailed("merge_unsupported", message=NO_HISTORY)
+    return found
+
+
+async def _compared(github: GitHubClient, repo: str, base: str, head: str) -> str:
     try:
         answer = await github.request("GET", f"/repos/{repo}/compare/{base}...{head}")
     except GitHubError as error:
@@ -312,13 +321,18 @@ async def _merge_base(github: GitHubClient, repo: str, base: str, head: str) -> 
 
 
 async def commit_listing(github: GitHubClient, repo: str, commit: str, fmt: str) -> tuple[str, dict[str, Any]]:
-    """The ID GitHub's answer names and its recursive listing of `commit`'s tree, in one request: `GET
-    /repos/{r}/git/trees/{commit}?recursive=1`. Asked with a commit, GitHub lists the commit's root tree and names the
-    **commit** in the answer's `sha`, not the tree (seen on 2026-12-24); the entries are the tree's. The answer is kept
-    by the response cache like every answer of an object named by its SHA. An ID of another format than `fmt` is an
-    invalid answer (`upstream_error`)."""
-    answer = await github.request("GET", f"/repos/{repo}/git/trees/{commit}", params=LISTING_QUERY)
-    listing = ops.obj(answer.data)
+    """The ID the answer names and the recursive listing of `commit`'s tree: from the commit's trees, which come over
+    the Git protocol and are kept (`gitdata.listings`), else `GET /repos/{r}/git/trees/{commit}?recursive=1`. Asked with
+    a commit, GitHub lists the commit's root tree and names the **commit** in the answer's `sha`, not the tree (seen on
+    2026-12-24); the entries are the tree's. The answer is kept by the response cache like every answer of an object
+    named by its SHA. An ID of another format than `fmt` is an invalid answer (`upstream_error`)."""
+    await gitdata.listings(github, repo, [commit])
+    raw = await gitdata.kept(github, repo, commit)
+    if raw is None:
+        data = (await github.request("GET", gitdata.listing_path(repo, commit), params=LISTING_QUERY)).data
+    else:
+        data = await bulkio.run(json.loads, raw)
+    listing = ops.obj(data)
     named = ops.text(listing.get("sha"), ops.SHA_RE)
     if gitobj.object_format(named) != fmt:
         raise ops.invalid()
@@ -484,7 +498,12 @@ def load_workspace(scratch: Path) -> Workspace | None:
 
 
 async def _contains(github: GitHubClient, repo: str, head: str, commit: str) -> bool:
-    """Whether `commit` is the head or an ancestor of it."""
+    """Whether `commit` is the head or an ancestor of it, from the commit graph (`gitdata.contains`), else from GitHub's
+    comparison."""
+    try:
+        return await gitdata.contains(github, repo, head, commit)
+    except gitdata.Unavailable:
+        pass
     try:
         answer = await github.request("GET", f"/repos/{repo}/compare/{commit}...{head}")
     except GitHubError as error:
@@ -500,7 +519,8 @@ async def _pushed(github: GitHubClient, repo: str, head: str, known: merge_prep.
     commit = str(known.commit)
     if await _contains(github, repo, head, commit):
         return True
-    return known.branch is not None and await _contains(github, repo, quote(known.branch, safe="/"), commit)
+    tip = None if known.branch is None else await gitdata.tip(github, repo, known.branch)
+    return tip is not None and await _contains(github, repo, tip, commit)
 
 
 async def _protect(request: PrecheckRequest, github: GitHubClient, repo: str, pull: Mapping[str, str]) -> None:
@@ -903,14 +923,29 @@ class Progress:
 
 
 async def _upload_hidden(
-    github: GitHubClient, repo: str, result: Mapping[str, tuple[str, str]], trees: tuple[Files, Files], store: Store
+    github: GitHubClient,
+    repo: str,
+    result: Mapping[str, tuple[str, str]],
+    trees: tuple[Files, Files],
+    store: Store,
+    *,
+    fmt: str,
 ) -> None:
     """Upload the merged blobs of entries the workspace never holds (a protected text merged at blob level): the
-    merge commit takes them from the preparation, not from the workspace (`merge_commit`)."""
+    merge commit takes them from the preparation, not from the workspace (`merge_commit`). They go in one push under a
+    temporary ref (`gitsend.held`), else one by one over REST; either way no ref holds them until the merge commit
+    does."""
     known = {sha for tree in trees for _, sha in tree.values()}
-    for path, (_, sha) in sorted(result.items()):
-        if tarsafe.protected(path) and sha not in known:
-            content = await bulkio.run(store.read, sha)
+    new = sorted({sha for path, (_, sha) in result.items() if tarsafe.protected(path) and sha not in known})
+    if not new:
+        return
+    contents = {sha: await bulkio.run(store.read, sha) for sha in new}
+    tree = gitobj.tree_content([(gitobj.FILE_MODE, sha, sha) for sha in new], fmt)
+    sent = [*(("blob", content) for content in contents.values()), ("tree", tree)]
+    async with gitsend.held(github, repo, gitobj.object_sha("tree", tree, fmt), sent, []) as failed:
+        pass
+    if failed is not None:
+        for sha, content in contents.items():
             body = {"content": base64.b64encode(content).decode("ascii"), "encoding": "base64"}
             answer = await github.request("POST", f"/repos/{repo}/git/blobs", body=body)
             if ops.obj(answer.data).get("sha") != sha:
@@ -967,6 +1002,7 @@ async def _compute(ctx: OperationContext, github: GitHubClient, progress: Progre
     params, data = ctx.params, ctx.data
     repo = str(params["repo"])
     fmt = gitobj.object_format(data["head_sha"])
+    await gitdata.listings(github, repo, [data["merge_base_sha"], data["head_sha"], data["base_sha"]])  # one fetch
     o = await tree_files(github, repo, data["merge_base_sha"], fmt)
     a = await tree_files(github, repo, data["head_sha"], fmt)
     b = await tree_files(github, repo, data["base_sha"], fmt)
@@ -985,7 +1021,7 @@ async def _compute(ctx: OperationContext, github: GitHubClient, progress: Progre
     outcome = await bulkio.run(lambda: resolve(plan, o, a, b, store=store, labels=labels))
     files = workspace_view(outcome.result)
     # written where the merge commit goes: the fork of a fork's head (`check`)
-    await _upload_hidden(github, str(data.get("fork", repo)), outcome.result, (a, b), store)
+    await _upload_hidden(github, str(data.get("fork", repo)), outcome.result, (a, b), store, fmt=fmt)
     progress.phase("merged", conflicts=len(outcome.conflicts))
     return Computed(a, b, outcome, files, scratch, store, executables(outcome.result))
 

@@ -23,7 +23,7 @@ from agent_runner.github.client import GitHubOptions
 
 from ..sync.fakehub import CONTRACTS
 from .conftest import REPO, TOKEN, GitHub
-from .run10_kit import R10, MockDouble, known_user, refused, run10, world
+from .run10_kit import R10, MockDouble, known_user, no_git, refused, run10, world
 
 SCHEMAS = SchemaSet(CONTRACTS)
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
@@ -115,9 +115,7 @@ def test_a_bundle_of_head_and_base_is_a_clean_clone_for_a38(store_dsn: str, star
         assert r.journal() == [
             "GET /user",
             f"GET /repos/{REPO}",
-            f"GET /repos/{REPO}/commits/feature",
-            f"GET /repos/{REPO}/commits/main",
-            f"POST /{REPO}.git/git-upload-pack",
+            *[f"POST /{REPO}.git/git-upload-pack"] * 3,  # the two refs, then the pack
         ]
         workspace = r.guest.work(sid)
         bundled = workspace / op.result["path"]
@@ -227,12 +225,15 @@ def test_without_a_base_the_bundle_names_the_head_only(store_dsn: str, start_git
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_a_ref_github_cannot_look_up_now_is_no_refusal(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+def test_a_ref_github_cannot_look_up_now_is_no_refusal(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Only GitHub's `not_found` and `unprocessable` mean the ref does not exist; any other failure of the lookup is
     GitHub's: the operation is not refused but waits for the next attempt of its pre-check."""
     github = start_github(world=world())
 
     async def body(r: R10) -> None:
+        no_git(monkeypatch)
         sid = await r.session()
         github.faults({"route": "GET /repos/{owner}/{repo}/commits/{ref}", "kind": "error", "status": 502, "times": 8})
         op = await r.run(sid, "github.bundle", {"repo": REPO, "ref": "feature"})
@@ -265,7 +266,8 @@ def test_refusals_of_the_precheck_and_of_the_fetch(
         sid = await r.session()
         unknown = await r.run(sid, "github.bundle", {"repo": REPO, "ref": "feature", "base": "nope"})
         assert refused(unknown) == "not_found"
-        github.faults({"route": "POST /{owner}/{repo}.git/git-upload-pack", "kind": "error", "status": 502, "times": 4})
+        github.faults({"route": "POST /{owner}/{repo}.git/git-upload-pack", "kind": "error", "status": 502, "times": 5})
+        # the first one is the look-up of the ref, which REST then answers
         failing = await r.run(sid, "github.bundle", {"repo": REPO})
         assert (failing.state, failing.error_code, failing.attempt) == ("failed", "upstream_error", 4)
         monkeypatch.setattr(bundle, "LIMIT", 100)

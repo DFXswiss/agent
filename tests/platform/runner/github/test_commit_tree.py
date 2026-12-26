@@ -15,6 +15,7 @@ from agent_runner.github.client import GitHubError
 from agent_runner.operations.extensions import OperationFailed
 
 from .conftest import REPO
+from .run10_kit import NoGit
 
 COMMIT = "c" * 40
 BLOB = gitobj.blob_sha(b"x\n")
@@ -28,7 +29,7 @@ LISTING = [
 ]
 
 
-class Answers:
+class Answers(NoGit):
     """A client that lists `entries` for the commit under the ID `named`."""
 
     def __init__(self, named: str, entries: list[dict[str, str]], *, truncated: bool = False) -> None:

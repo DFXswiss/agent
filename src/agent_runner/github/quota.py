@@ -232,6 +232,8 @@ PACK_BYTES = 1024
 """An object of fewer bytes is kept as it came (`pack`): compressing it saves nothing worth a step."""
 COMMITS_KEPT = 100_000
 """The commits the response cache remembers by name (`ResponseCache.commits`)."""
+GRAPH_KEPT = 200_000
+"""The most commits of all commit graphs together (`ResponseCache.graph`)."""
 EVENT_KEYS = 100_000
 """Repositories and scopes whose event generation the response cache counts (`ResponseCache.touch`)."""
 SESSIONS_KEPT = 2000
@@ -922,6 +924,15 @@ class Cached:
         return len(self.raw) + sum(len(name) + len(value) for name, value in self.headers)
 
 
+@dataclass(frozen=True)
+class Commit:
+    """A commit of the graph (`gitdata`): its tree, its parents and the committer's time."""
+
+    tree: str
+    parents: tuple[str, ...]
+    time: int
+
+
 def pack(entry: Cached) -> Cached:
     """An object named by its SHA as the cache keeps it: compressed (level 1: a listing of 10 MB takes about 30 ms)
     unless it is small (`PACK_BYTES`), already compressed or does not shrink, and without GitHub's headers - about 2 KB
@@ -938,9 +949,10 @@ def pack(entry: Cached) -> Cached:
 class ResponseCache:
     """`GET` answers by token digest and URL (module docstring): those that may change (`entries`, at most `limit`
     bytes) and the objects named by their SHA (`objects`, at most `object_limit` bytes), the commits the daemon has seen
-    by repository and SHA (`commits`, at most `COMMITS_KEPT`), the write generation of every repository this daemon
-    wrote to (`generations`, "Fresh answers"), the event generations of GitHub's webhooks (`events`, per repository and
-    per scope of `scope_of`) and the GitHub owners whose webhooks are live until a time (`live`, ADR-798 A1)."""
+    by repository and SHA (`commits`, at most `COMMITS_KEPT`), the commit graphs (`graphs`, `graph`), the write
+    generation of every repository this daemon wrote to (`generations`, "Fresh answers"), the event generations of
+    GitHub's webhooks (`events`, per repository and per scope of `scope_of`) and the GitHub owners whose webhooks
+    are live until a time (`live`, ADR-798 A1)."""
 
     limit: int = CACHE_BYTES
     entries: OrderedDict[tuple[str, str], Cached] = field(default_factory=OrderedDict)
@@ -949,6 +961,7 @@ class ResponseCache:
     objects: OrderedDict[tuple[str, str], Cached] = field(default_factory=OrderedDict)
     objects_size: int = 0
     commits: OrderedDict[tuple[str, str], None] = field(default_factory=OrderedDict)
+    graphs: OrderedDict[str, dict[str, Commit]] = field(default_factory=OrderedDict)
     generations: dict[str, int] = field(default_factory=dict)
     repo_events: dict[str, int] = field(default_factory=dict)
     events: OrderedDict[tuple[str, str], int] = field(default_factory=OrderedDict)
@@ -1016,6 +1029,7 @@ class ResponseCache:
         self.entries.clear()
         self.objects.clear()
         self.commits.clear()
+        self.graphs.clear()
         self.size = self.objects_size = 0
 
     def saw_commit(self, repo: str, sha: str) -> None:
@@ -1029,6 +1043,19 @@ class ResponseCache:
     def knows_commit(self, repo: str, sha: str) -> bool:
         """Whether GitHub named the full SHA `sha` as a commit of `repo` before (`saw_commit`)."""
         return (repo.lower(), sha) in self.commits
+
+    def graph(self, repo: str) -> dict[str, Commit]:
+        """The known commits of `repo` by their SHA (`gitdata`), to read and to add to. A commit never changes; the
+        names in it give no access, since an operation reads the repository with its own identity first."""
+        found = self.graphs.setdefault(repo.lower(), {})
+        self.graphs.move_to_end(repo.lower())
+        return found
+
+    def trim_graph(self, repo: str) -> None:
+        """Keep the graphs within `GRAPH_KEPT` commits after `repo`'s grew: the graph used least recently goes first,
+        and a repository whose own is larger keeps none (who reads it goes on with the one it has)."""
+        while sum(len(found) for found in self.graphs.values()) > GRAPH_KEPT:
+            self.graphs.popitem(last=False)
 
     def generation(self, repo: str | None, scope: str | None = None) -> int:
         """The write generation of `repo` (0 before the first write and outside a repository); of its own answer

@@ -30,7 +30,7 @@ from ..credentials.identity_kit import ORG_A, IdentityHub, choose, deliver, iden
 from ..credentials.kit import ALICE, ck
 from ..operations.kit import TASK, WG
 from .conftest import REPO, TOKEN
-from .run10_kit import R10, MockDouble, known_user, refused, run10, user_signing_key, world
+from .run10_kit import R10, MockDouble, NoGit, known_user, refused, run10, user_signing_key, world, writes
 from .test_app_pipeline import BOT as APP_BOT
 from .test_app_pipeline import app_body, app_world
 
@@ -331,7 +331,7 @@ def test_an_odd_parent_ends_the_walk_of_the_push_without_failing_it() -> None:
     first, second = "a" * 40, "b" * 40
     answers = {first: {"commit": {"verification": {"verified": True, "reason": "valid"}}, "parents": ["odd"]}}
 
-    class Client:
+    class Client(NoGit):
         async def request(self, _method: str, path: str) -> Any:
             return SimpleNamespace(data=answers[path.rsplit("/", 1)[1]])
 
@@ -514,7 +514,7 @@ def test_a_signing_identity_that_writes_through_its_fork_may_write(
         assert op.answer is not None
         assert op.answer["error"]["message"] == commit.NO_KEY + step
         # nothing was written: the fork is created only when an operation with that identity executes (HOT-33)
-        assert not [path for path in github.paths() if not path.startswith("GET ")]
+        assert writes(github.paths()) == []
 
     run10(store_dsn, github, tmp_path, body, keyed=False)
 

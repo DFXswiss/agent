@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, ClassVar, Protocol
 
 import httpx
+import pytest
 
 from agent_guest import files
 from agent_guest.state import Session
@@ -24,7 +25,7 @@ from agent_runner.credentials.cache import _store
 from agent_runner.crypto import context as crypto_context
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.github import dispatch_facts, signing
-from agent_runner.github.client import GitHubOptions
+from agent_runner.github.client import GitHubClient, GitHubError, GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.guestlink.errors import GuestRefused
@@ -368,3 +369,54 @@ def known_user(handle: Callable[[httpx.Request], httpx.Response | None]) -> http
 async def no_fetch(*args: Any) -> int:
     """A Git fetch that brings no blob (stands in for `objects.fetch`): GitHub refused it."""
     return 0
+
+
+def no_pushes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """GitHub takes no Git push: what a push would carry goes over REST (`gitsend`)."""
+
+    async def refused_push(*_args: Any) -> int:
+        raise GitHubError("forbidden", status=403)
+
+    monkeypatch.setattr(GitHubClient, "receive_pack_refs", refused_push)
+
+
+def no_git(monkeypatch: pytest.MonkeyPatch) -> None:
+    """GitHub answers nothing over the Git protocol: what the runner reads and writes then is the REST way."""
+
+    async def refused_fetch(*_args: Any) -> int:
+        raise GitHubError("forbidden", status=403)
+
+    no_pushes(monkeypatch)
+    monkeypatch.setattr(GitHubClient, "upload_pack", refused_fetch)
+
+
+def rest_only(handle: Callable[[httpx.Request], httpx.Response]) -> httpx.MockTransport:
+    """A mock transport that refuses every request of the Git protocol and answers everything else with `handle`."""
+
+    def route(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403) if ".git/" in request.url.path else handle(request)
+
+    return httpx.MockTransport(route)
+
+
+class NoGit:
+    """Base of a test's client that answers `request` alone: it keeps nothing and gets nothing over the Git protocol."""
+
+    def holds(self, *_args: Any) -> bool:
+        return False
+
+    async def kept(self, *_args: Any) -> bytes | None:
+        return None
+
+    async def upload_pack(self, *_args: Any) -> int:
+        raise GitHubError("forbidden", status=403)
+
+
+def rest(lines: Sequence[str]) -> list[str]:
+    """The requests of a journal GitHub counts against the REST quota: every one but those of the Git protocol."""
+    return [line for line in lines if ".git/" not in line]
+
+
+def writes(lines: Sequence[str]) -> list[str]:
+    """The requests of a journal that write: neither a `GET` nor a fetch of the Git protocol, which is a `POST`."""
+    return [line for line in lines if not line.startswith("GET") and not line.endswith("/git-upload-pack")]

@@ -20,7 +20,7 @@ from agent_runner.operations import pipeline as pipeline_module
 from agent_runner.subagents import guest_features
 
 from .conftest import REPO, GitHub
-from .run10_kit import R10, run10
+from .run10_kit import R10, no_git, run10
 
 LIMITED = {"kind": "primary_rate_limit", "reset_in": 600, "times": 1}
 FAILING = {"kind": "error", "status": 502, "times": 1}
@@ -114,6 +114,7 @@ def test_a_failing_report_of_the_wait_never_ends_the_operation(
 ) -> None:
     """While the executor waits for GitHub's quota the report of the wait only informs: a store that fails it is a
     log line, and the operation goes on after the reset."""
+    no_git(monkeypatch)
 
     async def body(r: R10) -> None:
         sid = await r.session()

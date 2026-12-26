@@ -213,6 +213,13 @@
       "TIMEOUT_S": "transport",
       "UPLOAD_PACK_TIMEOUT_S": "transport"
     },
+    "agent_runner.github.gitdata": {
+      "_common": "format"
+    },
+    "agent_runner.github.gitsend": {
+      "STALE_MAX": "transport",
+      "STALE_S": "transport"
+    },
     "agent_runner.github.merge": {
       "LOCK_POLL_S": "transport"
     },

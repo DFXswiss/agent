@@ -378,6 +378,7 @@
 - names: `agent_runner.github.push:push`, `agent_runner.github.push:_fast_forward`, `agent_runner.github.push:_settled`, `agent_runner.github.push:_commit`, `agent_runner.github.push:verification`
 - kind: policy-check, fallback
 - decides: that a branch moves only fast-forward (never forced), that a refused write counts as success when the branch is at the commit, and that an unreadable commit is reported `unknown` instead of failing; it also marks the local preparation `pushed` and records the push for checkpoints.
+  Since 2026-12-26 (#3055) the commit graph tells the fast-forward (`gitdata.contains`), and the branch moves with a Git push from exactly the commit seen (`gitsend.move`), else over REST.
 - inputs: GitHub's ref and compare, `runner.merge_prep`, `gittree.record_push`, the task's own commits (`results.own_commits`, which asks the hub's registry).
 - hub knows today: the outcome; the hub registers the task's commits.
 - two devices differ: low for the rule; the local `pushed` mark (GB-02) exists only on the pushing device.

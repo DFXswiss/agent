@@ -19,6 +19,7 @@ repository (the parent, the commit of a checkout). The empty tree differs per fo
 
 `build_tree(files)` builds the root tree SHA of a flat mapping `path -> (mode, sha)` of leaf entries (the form of a
 recursive tree listing of the Git Data API, `flatten(listing)`), `trees(files)` every tree SHA by directory path.
+`tree_objects(files)` also gives their contents, which a push sends (`gitsend`), and `tree_entries(content)` reads one.
 `listing_root(listing, fmt)` is the root tree SHA such a listing describes with its subtrees as listed.
 """
 
@@ -117,16 +118,44 @@ def _entry_id(sha: str, fmt: str) -> bytes:
     return bytes.fromhex(sha)
 
 
-def tree_sha(entries: Iterable[tuple[str, str, str]], fmt: str = SHA1) -> str:
-    """The SHA of one tree from its direct entries `(mode, name, sha)`."""
-    content = b"".join(
+def tree_content(entries: Iterable[tuple[str, str, str]], fmt: str = SHA1) -> bytes:
+    """The content of one tree from its direct entries `(mode, name, sha)` (module docstring)."""
+    return b"".join(
         f"{mode} {name}\0".encode() + _entry_id(sha, fmt) for mode, name, sha in sorted(entries, key=_sort_key)
     )
-    return object_sha("tree", content, fmt)
+
+
+def tree_sha(entries: Iterable[tuple[str, str, str]], fmt: str = SHA1) -> str:
+    """The SHA of one tree from its direct entries `(mode, name, sha)`."""
+    return object_sha("tree", tree_content(entries, fmt), fmt)
+
+
+def tree_entries(content: bytes, fmt: str = SHA1) -> list[tuple[str, str, str]]:
+    """The direct entries `(mode, name, sha)` of a tree's content, in its order; `ValueError` for anything that is no
+    tree of the object format `fmt`: an entry without its end, a mode outside git's, a name that is empty, no UTF-8,
+    `.`, `..` or holds a slash."""
+    found: list[tuple[str, str, str]] = []
+    at, length = 0, OID_LENGTHS[fmt] // 2
+    while at < len(content):
+        end = content.find(b"\0", at)
+        if end < 0 or end + 1 + length > len(content):
+            raise ValueError("tree entry")
+        mode, _, name = content[at:end].decode("utf-8").partition(" ")
+        if mode not in LEAF_MODES | {TREE_MODE} or "/" in name:
+            raise ValueError("tree entry")
+        found.append((mode, _listing_path(name), content[end + 1 : end + 1 + length].hex()))
+        at = end + 1 + length
+    return found
 
 
 def trees(files: Files, fmt: str = SHA1) -> dict[str, str]:
     """The SHA of every non-empty tree of `files` by directory path (`""` is the root)."""
+    return {path: sha for path, (sha, _content) in tree_objects(files, fmt).items()}
+
+
+def tree_objects(files: Files, fmt: str = SHA1) -> dict[str, tuple[str, bytes]]:
+    """The SHA and the content of every non-empty tree of `files` by directory path (`""` is the root), every tree
+    after the trees it names."""
     children: dict[str, dict[str, tuple[str, str]]] = {"": {}}
     for path, (mode, sha) in files.items():
         if mode not in LEAF_MODES:
@@ -141,20 +170,26 @@ def trees(files: Files, fmt: str = SHA1) -> dict[str, str]:
             if found is not None and (leaf or found[0] != TREE_MODE):
                 raise ValueError(f"path conflict at {path!r}")
             entries[name] = (mode, sha) if leaf else (TREE_MODE, "")
-    done: dict[str, str] = {}
+    done: dict[str, tuple[str, bytes]] = {}
     for directory in sorted(children, key=lambda d: d.count("/") + (1 if d else 0), reverse=True):
         entries = children[directory]
         prefix = f"{directory}/" if directory else ""
-        done[directory] = tree_sha(
-            ((mode, name, done[prefix + name] if mode == TREE_MODE else sha) for name, (mode, sha) in entries.items()),
-            fmt,
-        )
+        named = [
+            (mode, name, done[prefix + name][0] if mode == TREE_MODE else sha) for name, (mode, sha) in entries.items()
+        ]
+        content = tree_content(named, fmt)
+        done[directory] = object_sha("tree", content, fmt), content
     return done
 
 
 def build_tree(files: Files, fmt: str = SHA1) -> str:
     """The root tree SHA of `files` (the format's empty tree, `EMPTY_TREES`, when empty)."""
     return trees(files, fmt)[""]
+
+
+def listed_type(mode: str) -> str:
+    """The type GitHub's trees API names for an entry of the git mode `mode`."""
+    return _LISTING_TYPES[mode]
 
 
 def _listing_path(value: object) -> str:

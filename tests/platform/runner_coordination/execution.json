@@ -358,6 +358,7 @@
     "agent_runner.github.device_flow": "credential",
     "agent_runner.github.dispatch": "execution:session",
     "agent_runner.github.fork": "execution:session",
+    "agent_runner.github.gitdata": "execution:support",
     "agent_runner.github.identity": "execution:session",
     "agent_runner.github.issues": "execution:session",
     "agent_runner.github.label_ci": "execution:session",

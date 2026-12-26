@@ -2,7 +2,7 @@
 
 REST only, never the `git` binary; the one exception is `graphql` (HOT-30: GitHub changes a pull request's draft
 state only through GraphQL), which posts to GitHub's GraphQL endpoint with the same headers, and `upload_pack` (HOT-58:
-one Git fetch over smart HTTP for `github.bundle`, still without the `git` binary). Every API request
+Git's smart HTTP protocol, still without the `git` binary; with `receive_pack` for a push). Every API request
 carries `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28` and, with a token,
 `Authorization: Bearer <token>`; the timeout is 30 s; redirects
 are never followed, except by `download` (tarballs, RUN-10), which follows exactly one redirect to the codeload host of
@@ -92,7 +92,7 @@ ACCEPT = "application/vnd.github+json"
 API_VERSION = "2022-11-28"
 USER_AGENT = "agent-runner"
 GIT_USER_AGENT = "git/agent-runner"
-"""The user agent of a Git fetch (`upload_pack`): GitHub speaks protocol version 2 with Git clients."""
+"""The user agent of the Git requests (`_git`): GitHub speaks protocol version 2 with Git clients."""
 TIMEOUT_S = 30.0
 UPLOAD_PACK_TIMEOUT_S = 300.0
 MAX_REFUSAL_BYTES = 64 * 1024
@@ -1160,29 +1160,63 @@ class GitHubClient:
             raise GitHubError("unreachable", retryable=True, cause=type(error).__name__) from None
 
     async def upload_pack(self, repo: str, body: bytes, write: Callable[[bytes], Awaitable[None] | None]) -> int:
-        """A Git fetch (smart HTTP, protocol version 2, HOT-58): `POST <web>/<repo>.git/git-upload-pack` with `body`
-        (`gitwire.fetch_request`), the answer streamed into `write`; the number of bytes. The token goes as HTTP Basic
-        credential (`x-access-token`, the form Git over HTTPS takes for every token kind) to the configured web host
-        only; a redirect is never followed (`invalid_response`), refusals are classified as API answers (a `401` or
-        `404`: the token does not reach the repository). Git traffic does not count against the REST quota; the meter
-        counts it as `POST git-upload-pack`. The timeout is `UPLOAD_PACK_TIMEOUT_S`: GitHub may compute the pack of a
-        large repository for a while before the first byte."""
+        """A Git fetch (smart HTTP, protocol version 2, HOT-58) or a listing of refs: `POST
+        <web>/<repo>.git/git-upload-pack` with `body` (`gitwire.fetch_request`, `gitwire.refs_request`), the answer
+        streamed into `write`; the number of bytes (`_git`)."""
         headers = {
             "Content-Type": "application/x-git-upload-pack-request",
             "Accept": "application/x-git-upload-pack-result",
             "Git-Protocol": "version=2",
-            "User-Agent": GIT_USER_AGENT,
         }
+        return await self._git("POST git-upload-pack", f"{repo}.git/git-upload-pack", headers, body, write)
+
+    async def receive_pack_refs(self, repo: str, write: Callable[[bytes], Awaitable[None] | None]) -> int:
+        """What GitHub offers to a push: `GET <web>/<repo>.git/info/refs?service=git-receive-pack`, the request Git's
+        HTTP protocol asks for before a push, streamed into `write` (`gitsend.Offer`; `_git`)."""
+        path = f"{repo}.git/info/refs?service=git-receive-pack"
+        return await self._git("GET info/refs", path, {"Accept": "*/*"}, None, write)
+
+    async def receive_pack(self, repo: str, body: bytes, write: Callable[[bytes], Awaitable[None] | None]) -> int:
+        """A Git push (smart HTTP): `POST <web>/<repo>.git/git-receive-pack` with `body` (`gitsend.request`), the
+        report streamed into `write` (`_git`). It is a write to the repository: its fresh answers end at both ends and
+        the step's further requests are writes, as after a write over REST (`request`)."""
+        headers = {
+            "Content-Type": "application/x-git-receive-pack-request",
+            "Accept": "application/x-git-receive-pack-result",
+        }
+        named = f"/repos/{repo}"
+        self.cache.written(quota.repo_of(named), f"{named}/git/refs")
+        quota.wrote()
+        try:
+            return await self._git("POST git-receive-pack", f"{repo}.git/git-receive-pack", headers, body, write)
+        finally:
+            self.cache.written(quota.repo_of(named), f"{named}/git/refs")
+
+    async def _git(
+        self,
+        label: str,
+        path: str,
+        headers: Mapping[str, str],
+        body: bytes | None,
+        write: Callable[[bytes], Awaitable[None] | None],
+    ) -> int:
+        """One request of Git's smart HTTP protocol, its answer streamed into `write`; the number of bytes. The token
+        goes as HTTP Basic credential (`x-access-token`, the form Git over HTTPS takes for every token kind) to the
+        configured web host only; a redirect is never followed (`invalid_response`), refusals are classified as API
+        answers (a `401` or `404`: the token does not reach the repository). Git traffic does not count against the REST
+        quota; the meter counts it under `label`. The timeout is `UPLOAD_PACK_TIMEOUT_S`: GitHub may compute the pack of
+        a large repository for a while before the first byte."""
+        sent = {**headers, "User-Agent": GIT_USER_AGENT}
         if self._token is not None:
             secret = base64.b64encode(f"x-access-token:{self._token}".encode()).decode()
-            headers["Authorization"] = f"Basic {secret}"
-        url = f"{self.web_url}/{repo}.git/git-upload-pack"
-        request = self._client.build_request("POST", url, headers=headers, content=body, timeout=UPLOAD_PACK_TIMEOUT_S)
+            sent["Authorization"] = f"Basic {secret}"
+        method, url = label.split(" ", 1)[0], f"{self.web_url}/{path}"
+        request = self._client.build_request(method, url, headers=sent, content=body, timeout=UPLOAD_PACK_TIMEOUT_S)
         try:
             response = await self._client.send(request, stream=True)
             try:
-                self.meter.count("POST git-upload-pack", "counted")
-                self._owned(repo.split("/", 1)[0].lower())  # the Git fetch by its owner's hook (ADR-2032 S0)
+                self.meter.count(label, "counted")
+                self._owned(path.split("/", 1)[0].lower())  # the Git request by its owner's hook (ADR-2032 S0)
                 if response.status_code in REDIRECTS:
                     raise GitHubError("invalid_response", status=response.status_code)
                 if not 200 <= response.status_code < 300:
