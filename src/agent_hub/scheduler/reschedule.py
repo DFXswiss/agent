@@ -423,35 +423,39 @@ def _one(
     return 1 if isinstance(decision, Placement) else 0
 
 
-FOLLOW_UP_SQL = (
-    "SELECT f.reason IS NULL AND EXISTS (SELECT 1 FROM hub.session o WHERE o.task_id = s.task_id AND o.depth = 0"
-    " AND o.id <> s.id) FROM hub.session s JOIN hub.session_transition f ON f.session_id = s.id AND f.seq = 1"
-    " WHERE s.id = %s AND s.depth = 0"
+PROMPTED_SQL = (
+    "SELECT t.created_at FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+    " JOIN hub.session_transition f ON f.session_id = s.id AND f.seq = 1"
+    " WHERE s.id = %s AND s.depth = 0 AND f.reason IS NULL"
 )
-"""Whether a waiting session is the main session a follow-up prompt created (`agent_hub.tasks.service.add_prompt`):
-a main session of a task that has another main session before it - the main session of a new task is its task's only
-one, whatever the clock says of their times - whose first transition has no reason (the other routes that leave a main
-session for this worker name theirs: the attempt after a model credential, after a refusal for capacity and the start
-of a conflict report)."""
+"""The creation time of the task of a waiting main session whose first transition has no reason - the main session of a
+new task or of a prompt of `POST /v1/tasks/{task}/prompts` (`agent_hub.tasks.service`), also the first prompt of a
+captured task, which has no main session before it; the other routes that leave a main session for this worker name
+their reason (the attempt after a model credential, after a refusal for capacity and the start of a conflict report);
+no row for any other session."""
 
 
 def _told_waiting(connection: Any, session_id: UUID, decision: NoPlacement, now: datetime, effects: Effects) -> None:
-    """The notice the request of a follow-up gave before ADR-2431 decision 9 was amended: a follow-up's new main
+    """The notice the requests of `POST /v1/tasks/{task}/prompts` gave before ADR-2431 decision 9 was amended: a main
     session that this worker leaves waiting for a device (a reason of the category `waiting_for_device`, also one its
-    task already waited for) tells the author of the prompt that created it once (`prompt.waiting_for_device`,
-    `notifications.rules.waiting_rule`, KOR-46, which writes no second row for a prompt: a later pass of the job
-    writes nothing): the newest of its pending prompts, as the request told only the prompt it received, not an earlier
-    one the session took over (a later prompt to the waiting session is told by its own request). The rows go out
-    after the commit through the notification worker (`rules.WRITTEN`). The main session of a new task notifies
-    nobody, as before (its creator sees the reason with the task); a session with another reason is told nothing."""
+    task already waited for) tells the author of every prompt of that route it holds pending
+    (`prompt.waiting_for_device`, `notifications.rules.waiting_rule`, KOR-46). That route receives each prompt after
+    the task's creation (`tasks.service._prompt_time`), so the prompt `POST /v1/tasks` stored with the task at the
+    task's own time is told nothing, as before (its creator sees the reason with the task). Every pass until the
+    placement tells each such prompt: one that came while the session waited, before this worker set the task's
+    reason, as well as the one that created it. `waiting_rule` writes no second row for a prompt and its author (the
+    dedup of the route's own notice, `tasks.service.notify_waiting`), so a later pass of the job, or a prompt its
+    request told already, writes nothing. The rows go out after the commit through the notification worker
+    (`rules.WRITTEN`); a session with another reason is told nothing."""
     from agent_hub.notifications import rules  # noqa: PLC0415 - the notifications area reads the sessions modules
     from agent_hub.sessions import prompts  # noqa: PLC0415 - the routing imports the scheduler
 
     if CATEGORIES.get(decision.reason) != WAITING_FOR_DEVICE:
         return
-    found = connection.execute(FOLLOW_UP_SQL, (session_id,)).fetchone()
-    if found is None or not found[0]:
+    found = connection.execute(PROMPTED_SQL, (session_id,)).fetchone()
+    if found is None:
         return
     pending = prompts.routing_of(connection, [session_id])[str(session_id)].pending
-    for row in rules.waiting_rule(connection, [pending[-1].event_id] if pending else [], now):
+    told = [prompt.event_id for prompt in pending if prompt.received_at > found[0]]
+    for row in rules.waiting_rule(connection, told, now) if told else []:
         effects.signal(rules.WRITTEN, notification_id=row.id)

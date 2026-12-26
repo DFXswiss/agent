@@ -13,8 +13,9 @@ and the scheduler's worker places them right after the answer, by the rule of `s
 
 - `POST /v1/tasks` and a follow-up prompt that creates a main session (ADR-2431 decision 9 as amended) create it
   waiting and answer it so; the worker places it right after the answer by the rule of every waiting session (the
-  chosen device of an operator first), a follow-up's session that waits for a device tells the prompt's author once
-  (`prompt.waiting_for_device`, as the request did) while a new task notifies nobody, and the job
+  chosen device of an operator first), a session that waits for a device tells the author of every prompt of
+  `POST /v1/tasks/{task}/prompts` it holds once (`prompt.waiting_for_device`, as the request did; also the first
+  prompt of a captured task and a prompt that came before the placement) while a new task notifies nobody, and the job
   `scheduler.reschedule` places a session whose worker never ran (the hub process ended between the answer and it).
 
 While the worker is held (`held`) the answer and the database show the state before the placement; once it ran, the
@@ -946,6 +947,57 @@ def test_a_follow_up_that_waits_for_a_device_tells_its_author(desk: Desk) -> Non
     jobs.sweep(desk.hub.app.state.hub)
     scheduler_signals.wait()
     assert waiting_notices(desk) == [(writer.id, event["header"]["id"])]
+
+
+def test_the_first_prompt_of_a_captured_task_that_waits_for_a_device_tells_its_author(desk: Desk) -> None:
+    """A captured task (ADR-107: `POST /v1/tasks` with only the `task.meta`) has no main session before its first
+    prompt: that prompt's session waits for a device, and its author gets `prompt.waiting_for_device` once, as the
+    request gave it before ADR-2431 decision 9 was amended (Review 2 of #2763 at 7bf6ba55, finding 1); the same clock
+    reading as the capture still tells the prompt apart from the task's own (`tasks.service._prompt_time`)."""
+    writer = desk.scene.writer
+    task = str(uuid7())
+    meta = desk.scene.wg_event(writer, "task.meta", task=task, scope_id=desk.wg, wg=desk.wg)
+    captured = desk.create(writer, task, events=[meta])
+    assert captured.status_code == 200, captured.text
+    all_offline(desk)
+    event = desk.prompt_event(writer, task)
+    with held():
+        response = desk.prompt(writer, task, event)
+        assert response.status_code == 200, response.text
+        assert waiting_notices(desk) == []
+    assert CATEGORIES.get(desk.task(task)["state_reason"]) == WAITING_FOR_DEVICE
+    assert device_of(desk, response.json()["session_id"]) is None
+    assert waiting_notices(desk) == [(writer.id, event["header"]["id"])]
+    jobs.sweep(desk.hub.app.state.hub)
+    scheduler_signals.wait()
+    assert waiting_notices(desk) == [(writer.id, event["header"]["id"])]
+
+
+def test_every_prompt_before_the_placement_tells_its_author_once(desk: Desk) -> None:
+    """Two follow-ups after the main session ended while no device is online and the worker is held: the first creates
+    the waiting main session, the second goes to it while its task has no reason yet, so its request tells nobody;
+    the worker tells the authors of both prompts, and a later pass of the job tells nobody again (Review 2 of #2763 at
+    7bf6ba55, finding 2; the dedup of `notifications.rules.waiting_rule` per prompt and author)."""
+    writer, admin = desk.scene.writer, desk.scene.admin
+    task, first = desk.started()
+    ended(desk, first)
+    all_offline(desk)
+    events = [(writer, desk.prompt_event(writer, task)), (admin, desk.prompt_event(admin, task))]
+    with held():
+        sessions = set()
+        for actor, event in events:
+            response = desk.prompt(actor, task, event)
+            assert response.status_code == 200, response.text
+            sessions.add(response.json()["session_id"])
+        assert len(sessions) == 1
+        assert first not in sessions
+        assert desk.task(task)["state_reason"] is None
+        assert waiting_notices(desk) == []
+    expected = sorted((actor.id, event["header"]["id"]) for actor, event in events)
+    assert sorted(waiting_notices(desk)) == expected
+    jobs.sweep(desk.hub.app.state.hub)
+    scheduler_signals.wait()
+    assert sorted(waiting_notices(desk)) == expected
 
 
 def test_a_main_session_whose_worker_never_ran_is_placed_by_the_job(desk: Desk, published: MemoryPublisher) -> None:

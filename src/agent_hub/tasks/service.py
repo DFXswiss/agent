@@ -1012,16 +1012,21 @@ def _prompt_time(connection: Connection, context: HubContext, task_id: UUID) -> 
     The one main session created outside this lock - by `prompts.carry_over` when the device ends a session (it holds
     the task lock, which is taken after this one, so it cannot take this lock without inverting the order) - can be
     created after this time was read; the prompt then belongs to the ended session and is carried over to that new
-    one, so it is still delivered once and in order (only a replay of the request answers the ended session's ID)."""
+    one, so it is still delivered once and in order (only a replay of the request answers the ended session's ID).
+    The time is also later than the task's creation, by one tick at least: a prompt of this route is so told apart from
+    the prompt `create_task` stores with the task at the task's own time, also for a captured task whose first prompt
+    this is (the notice to its author, `agent_hub.scheduler.reschedule._told_waiting`)."""
     connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, str(task_id)))
-    newest = cast(
-        tuple[datetime | None],
+    newest, created = cast(
+        tuple[datetime | None, datetime],
         connection.execute(
-            "SELECT max(created_at) FROM hub.session WHERE task_id = %s AND depth = 0", (task_id,)
+            "SELECT (SELECT max(s.created_at) FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0), t.created_at"
+            " FROM hub.task t WHERE t.id = %s",
+            (task_id,),
         ).fetchone(),
-    )[0]
+    )
     # a captured task has no main session before its first prompt (ADR-107)
-    return context.clock() if newest is None else max(context.clock(), newest + TICK)
+    return max(context.clock(), created + TICK, *(() if newest is None else (newest + TICK,)))
 
 
 def _follow_up_placement(
