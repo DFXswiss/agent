@@ -1,7 +1,7 @@
 {
   "capture.open": "Capture task",
   "capture.heading": "Capture a task",
-  "capture.intro": "Write down what must be done. No agent starts until someone starts it.",
+  "capture.heading.info": "Write down what must be done. No agent starts until someone starts it.",
   "capture.submit": "Capture task",
   "capture.cancel": "Cancel",
   "capture.done": "Task captured.",
@@ -51,7 +51,7 @@
   "panel.failed": "The change could not be saved: {reason}",
   "panel.status.failed": "The status could not be changed: {reason}",
   "start.open": "Start agent",
-  "start.intro": "The agent receives this text as its first prompt. The task keeps its number, fields and history.",
+  "start.prompt.info": "The agent receives this text as its first prompt. The task keeps its number, fields and history.",
   "start.prompt": "Prompt for the agent",
   "start.submit": "Start agent",
   "start.cancel": "Cancel",

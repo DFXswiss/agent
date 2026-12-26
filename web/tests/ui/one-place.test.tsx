@@ -54,6 +54,11 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/github/:owner/:repo/pull/:number/all': 'every link of that pull request, below its overview: "Show all {n}"',
   '/github/:owner/:repo/pull/:number/ci-starts/:wg':
     'every start of checks of that pull request in one workgroup, below its section "Heavy checks": "Show all starts"',
+  '/github/:owner':
+    'the overview page of a GitHub owner, reached by its address: that of the owner on GitHub with this host',
+  '/github/:owner/tests': 'the test runs behind the figures of that page',
+  '/github/:owner/endpoints': 'the endpoints behind the figures of that page',
+  '/github/:owner/ignored': 'the ignored entries of both lists, below that page: "Show all {n}"',
   '/deploy/:target/:request':
     'the approval page of one production deploy request (ADR-849 section 7), reached by the link its people receive',
   '/deploy/:target/:request/keys':
@@ -1004,6 +1009,19 @@ const SUB_PAGES: Readonly<
   '/github/:owner/:repo/pull/:number/ci-starts/:wg': {
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/cistart/CiStartsAll.tsx',
+  },
+  // the rows behind the figures of a GitHub owner's page (ADR-2895)
+  '/github/:owner/tests': {
+    landing: '/github/:owner',
+    module: 'src/ui/screens/github-owner/EntriesScreen.tsx',
+  },
+  '/github/:owner/endpoints': {
+    landing: '/github/:owner',
+    module: 'src/ui/screens/github-owner/EntriesScreen.tsx',
+  },
+  '/github/:owner/ignored': {
+    landing: '/github/:owner',
+    module: 'src/ui/screens/github-owner/EntriesScreen.tsx',
   },
   // every approval key of the person below the approval page of a production deploy request (ADR-849 section 7)
   '/deploy/:target/:request/keys': {
