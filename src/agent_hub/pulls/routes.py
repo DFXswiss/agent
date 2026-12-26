@@ -148,16 +148,24 @@ def _since(value: str | None) -> datetime | None:
 
 
 async def _read[T](
-    context: HubContext, principal: Any, org: str, route: str, work: Callable[[Any, UUID, UUID], T]
+    context: HubContext,
+    principal: Any,
+    org: str,
+    route: str,
+    work: Callable[[Any, UUID, UUID], T],
+    *,
+    one_state: bool = False,
 ) -> T:
     """Check the right and run `work` (connection, organization, caller) in one transaction; the time of both goes into
-    the histogram."""
+    the histogram. With `one_state` every statement of it reads the same state of the database."""
     user, org_id = cast(UUID, principal.principal_id), path_id(org)
 
     def run() -> T:
         started = time.perf_counter()
         try:
             with transaction(context.pool) as connection:
+                if one_state:
+                    connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                 rights.require(connection, user, rights.ORG_MEMBER, org_id=org_id)
                 return work(connection, org_id, user)
         finally:
@@ -518,6 +526,7 @@ async def get_github_owner(context: Context, principal: CurrentPrincipal, org: s
         org,
         "github",
         lambda connection, org_id, user: owner_page.overview(connection, org_id, user, found, now=now, records=decides),
+        one_state=True,
     )
 
 
@@ -553,6 +562,7 @@ async def get_github_entries(
         lambda connection, org_id, user: owner_page.entries(
             connection, org_id, user, found, wanted, now=now, records=decides
         ),
+        one_state=True,
     )
 
 

@@ -239,11 +239,13 @@ def test_a_row_is_judged_as_the_checks_of_the_lists_judge_it(desk: Desk, seed: S
     entry(seed, one, "GET /slow", lists.TIMES, duration=100.1)
     entry(seed, one, "GET /bound", lists.TIMES, duration=100.0)
     entry(seed, one, "GET /slow ignored", lists.TIMES, duration=500.0, ignored_until=now + DAY)
+    entry(seed, one, "GET /72 hours", lists.TIMES, at=now - 72 * HOUR)  # due only once it is older, unlike a run
+    entry(seed, one, "GET /older", lists.TIMES, at=now - 72 * HOUR - timedelta(seconds=1))
     held_lists = get(desk)["repos"][0]["lists"]["develop"]
     assert held_lists[lists.TESTS]["counts"] == counts(
         total=12, red=2, due=4, fresh=4, ignored=2, never=1, expiring=2, invalid=2
     )
-    assert held_lists[lists.TIMES]["counts"] == counts(total=3, fresh=2, ignored=1, slow=1)
+    assert held_lists[lists.TIMES]["counts"] == counts(total=5, due=1, fresh=3, ignored=1, slow=1, expiring=1)
     totals = get(desk)["totals"]
     assert totals == {
         "repos": 1,
@@ -251,7 +253,7 @@ def test_a_row_is_judged_as_the_checks_of_the_lists_judge_it(desk: Desk, seed: S
         "ignored": 3,
         "tests_red": 2,
         "tests_due": 4,
-        "times_due": 0,
+        "times_due": 1,
         "times_slow": 1,
     }
     rows = {row["entry"]: row for row in get(desk, "/entries")["entries"]}
@@ -264,6 +266,7 @@ def test_a_row_is_judged_as_the_checks_of_the_lists_judge_it(desk: Desk, seed: S
         "ignored": "failed",
         "ignored shortly": "never",
         "ignored no more": "failed",
+        "GET /older": "too_old",
     }
     assert rows["soon"]["due_at"] == format_time(now + 11 * HOUR)
     assert rows["ignored"]["due_at"] == rows["ignored"]["ignored_until"]
@@ -437,7 +440,8 @@ def test_the_red_and_running_checks_of_the_head_hold_it(desk: Desk, seed: Seed) 
     check(seed, one, "lint", "failure", "check_run")
     check(seed, one, "types", None, "check_run")
     check(seed, one, "build", "success", "check_run")
-    assert holds(desk) == [{"kind": "checks", "red": 1, "running": 1}]
+    check(seed, one, f"{owner.GATE}keeper", "failure", "check_run")  # not the gate, only a name that starts alike
+    assert holds(desk) == [{"kind": "checks", "red": 2, "running": 1}]
 
 
 def test_the_lists_on_staging_hold_a_release_into_main(desk: Desk, seed: Seed) -> None:
@@ -504,57 +508,27 @@ def test_a_passed_gate_and_a_repository_without_one_hold_nothing(desk: Desk, see
     assert holds(desk) == []
 
 
-REVIEW, SECURITY = owner.GATE_REVIEWS["release_review"], owner.GATE_REVIEWS["security_review"]
-
-
-@pytest.mark.parametrize(
-    ("outcomes", "expected"),
-    [
-        ({}, {REVIEW: "missing", SECURITY: "missing"}),
-        ({"release_review": "pass", "security_review": "fail"}, {SECURITY: "failed"}),
-        ({"release_review": "pass", "security_review": "pass"}, {owner.GATE: "missing"}),
-    ],
-    ids=["none", "failed", "passed"],
-)
-def test_a_declared_gate_without_items_is_explained_by_the_release_records(
-    desk: Desk, seed: Seed, outcomes: dict[str, str], expected: dict[str, str]
+@pytest.mark.parametrize(("conclusion", "state"), [(None, "missing"), ("failure", "failed")])
+def test_a_declared_gate_without_items_is_named_beside_every_other_reason(
+    desk: Desk, seed: Seed, conclusion: str | None, state: str
 ) -> None:
-    """This repository posts the gate as one status: its reviews come from their records, and the gate itself is named
-    only where nothing else explains it."""
+    """This repository posts the gate as one status: only the gate knows all it waits for, so a red row of a list does
+    not stand for it."""
     one = repo(seed, "dfxswiss/agent")
     release(seed, one)
     for name in lists.LISTS:
         held(seed, one, name, "staging")
-    for kind, outcome in outcomes.items():
-        record(desk, seed, one, kind, outcome)
+    if conclusion is not None:
+        check(seed, one, owner.GATE, conclusion)
 
     def of() -> list[Json]:
         return list(get(desk, name="DFXswiss")["repos"][0]["releases"][0]["holds"])
 
-    assert of() == [{"kind": "gate", "item": item, "state": state} for item, state in expected.items()]
-    if expected == {owner.GATE: "missing"}:
-        entry(seed, one, "red", branch="staging", result="fail")
-        assert [item["kind"] for item in of()] == ["entries"]
-
-
-def record(desk: Desk, seed: Seed, repo_id: str, kind: str, outcome: str) -> None:
-    row = {
-        "id": seed.id(),
-        "org_id": seed.org,
-        "wg_id": desk.scene.wg,
-        "repo_id": repo_id,
-        "number": 9,
-        "kind": "release",
-        "head_sha": SHA_A,
-        "session_id": seed.id(),
-        "task_id": seed.id(),
-        "at": seed.now,
-        "release_type": kind,
-        "release_outcome": outcome,
-        "release_findings": int(outcome == "fail"),
-        "release_base": "main",
-    }
-    seed.insert("pull_record", row)
+    gate = {"kind": "gate", "item": owner.GATE, "state": state}
+    assert of() == [gate]
+    entry(seed, one, "red", branch="staging", result="fail")
+    assert [item["kind"] for item in of()] == ["entries", "gate"]
+    assert of()[1] == gate
 
 
 # --- the lists behind the figures -----------------------------------------------------------------------------------
@@ -627,6 +601,37 @@ def test_the_rows_come_in_pages(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> 
         found += [row["entry"] for row in page["entries"]]
         after = {"after": str(page["next"])}
     assert (found, page["next"]) == (whole, None)
+
+
+def test_without_a_held_list_the_number_of_rows_is_null(desk: Desk, seed: Seed) -> None:
+    one = repo(seed)
+    repo(seed, "invented/two")
+    assert (found := get(desk, "/entries"))["total"] is None
+    assert (found["entries"], found["next"]) == ([], None)
+    held(seed, one)
+    assert get(desk, "/entries")["total"] == 0
+    assert get(desk, "/entries", repo="two")["total"] is None
+    assert get(desk, "/entries", list=lists.TIMES)["total"] is None
+
+
+def test_one_answer_is_one_state_of_the_database(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A list written between two statements of an answer: its counts and its rows still agree."""
+    one, read = repo(seed), owner._lists_of
+    entry(seed, one, "first", ignored_until=seed.now + DAY)
+    written: list[str] = []
+
+    def meanwhile(rows: Any, files: Any) -> Any:
+        written.append(f"written meanwhile {len(written)}")
+        entry(seed, one, written[-1], ignored_until=seed.now + HOUR)
+        return read(rows, files)
+
+    monkeypatch.setattr(owner, "_lists_of", meanwhile)
+    page = get(desk)
+    assert (page["totals"]["ignored"], [row["entry"] for row in page["ignored"]]) == (1, ["first"])
+    found = get(desk, "/entries", state="ignored")
+    counted = found["repos"][0]["lists"][lists.TESTS]["counts"]["ignored"]
+    assert (counted, found["total"], len(found["entries"])) == (2, 2, 2)
+    assert len(written) == 2
 
 
 @pytest.mark.parametrize(

@@ -16,10 +16,11 @@ one. A release pull request (`hub.core_pull.release`) is none of them, it stands
 
 **A row of a list** (`JUDGED`) is judged at the time of the request, by the rules of the checks of the lists
 (`scripts/heavy_results_check.py`, `scripts/response_times_check.py`): `reason` says why it does not pass, `failed`
-before everything else, then `never`, `unreadable`, `future` and `too_old` (`MAX_AGE`). Its `state` is `ignored` while
-its `ignored_until` lies ahead by at most `IGNORE_AHEAD`, whatever its run says, else `red`, `due` or `fresh`. Such a
-row counts nowhere else. Beside its state a row may be `slow` (a response time over `BOUND_MS`), `never`, `expiring`
-(fresh or ignored now and no longer in `SOON`) or `invalid` (its `ignored_until` is no time or too far ahead).
+before everything else, then `never`, `unreadable`, `future` and `too_old` (`MAX_AGE`: a run once it is that old, a
+response time once it is older, as each check judges it). Its `state` is `ignored` while its `ignored_until` lies ahead
+by at most `IGNORE_AHEAD`, whatever its run says, else `red`, `due` or `fresh`. Such a row counts nowhere else. Beside
+its state a row may be `slow` (a response time over `BOUND_MS`), `never`, `expiring` (fresh or ignored now and no longer
+in `SOON`) or `invalid` (its `ignored_until` is no time or too far ahead).
 
 **The state of a list** (`_list_state`): `none` (the branch keeps no such file), `unread` (the hub has not asked for it
 yet), `current`, `failed` (GitHub does not answer for this file), `waiting` (GitHub names a newer file than the rows are
@@ -28,7 +29,11 @@ counts are null while the hub holds no row of the list, never 0, and stay those 
 the repository says when GitHub was asked last, and `problem` why its facts are not current.
 
 A figure of the head sums the repositories that have it, and is null while none has; `missing` counts the ones whose
-data is absent or not current, so an incomplete sum is named as one. A repository that keeps no list is none of them.
+data is absent or not current, so an incomplete or older sum is named as one. A repository that keeps no list is none of
+them. `total` of `entries` is null while the hub holds none of the lists asked for.
+
+Every statement of an answer reads the same state of the database: the caller opens the transaction as `REPEATABLE READ`
+(`agent_hub.pulls.routes`), so a list written meanwhile never makes a count differ from its rows.
 """
 
 from __future__ import annotations
@@ -70,8 +75,6 @@ GATE = "release gate"
 GATE_LISTS = {TESTS: ("heavy test runs", "heavy results"), TIMES: ("response times",)}
 """The items of the gate the hub names by its own rows of the lists."""
 GATE_LIGHT = "light checks"
-GATE_REVIEWS = {"release_review": "release review", "security_review": "Cloudflare security review"}
-"""The reviews of a release (`hub.pull_record.release_type`) and the items of the gate for them."""
 
 _SHOWN = review_source.SHOWN
 LISTED: LiteralString = (
@@ -121,7 +124,8 @@ JUDGED: LiteralString = (
     " e.ignored_until, e.ignored_unreadable OR coalesce(e.ignored_until > %(now)s + %(ahead)s, false) AS invalid,"
     " coalesce(e.ignored_until > %(now)s AND e.ignored_until <= %(now)s + %(ahead)s, false) AS ignored,"
     " CASE WHEN e.result = 'fail' THEN 'failed' WHEN e.state = 'never' THEN 'never' WHEN e.state = 'unreadable'"
-    " THEN 'unreadable' WHEN e.at > %(now)s THEN 'future' WHEN e.at + %(age)s <= %(now)s THEN 'too_old' END AS reason"
+    " THEN 'unreadable' WHEN e.at > %(now)s THEN 'future' WHEN e.at + %(age)s < %(now)s"
+    " OR (e.list = '" + TESTS + "' AND e.at + %(age)s = %(now)s) THEN 'too_old' END AS reason"
     " FROM listed r JOIN hub.core_branch b ON b.repo_id = r.id AND b.unlisted_at IS NULL"
     " JOIN hub.core_list_row e ON e.repo_id = r.id AND e.branch = b.name AND e.gone_at IS NULL {where}) j)"
 )
@@ -172,13 +176,7 @@ CHECKS: LiteralString = (
     " FROM unnest(%(repos)s::uuid[], %(heads)s::text[]) AS h(repo_id, head_sha)"
     " JOIN hub.core_check c ON c.repo_id = h.repo_id AND c.head_sha = h.head_sha"
 )
-RECORDS: LiteralString = (
-    "SELECT h.repo_id, v.head_sha, v.release_type, v.release_outcome"
-    " FROM unnest(%(repos)s::uuid[], %(heads)s::text[], %(numbers)s::integer[]) AS h(repo_id, head_sha, number)"
-    " JOIN hub.pull_record v ON v.repo_id = h.repo_id AND v.number = h.number AND v.head_sha = h.head_sha"
-    " AND v.kind = 'release'"
-)
-"""The checks and the release records of the heads of the open release pull requests, each by a unique index."""
+"""The checks of the heads of the open release pull requests, by their unique index."""
 
 
 def _params(org: UUID, owner: str, now: datetime) -> dict[str, Any]:
@@ -247,31 +245,25 @@ def _list(row: Sequence[Any] | None, listed: bool) -> dict[str, Any]:
 # --- what holds a release ---
 
 
-@dataclass(frozen=True)
-class Head:
-    """What the hub keeps of the head of a release pull request beside the pull request itself."""
-
-    checks: tuple[exception.Check, ...]
-    """One per name with its state (`exception.listed`)."""
-    reviews: Mapping[str, str]
-    """The outcome of its release records by type (`GATE_REVIEWS`)."""
+Checks = tuple[exception.Check, ...]
+"""The checks of a head, one per name with its state (`exception.listed`)."""
 
 
-def _heads(connection: Connection, rows: Sequence[Sequence[Any]]) -> dict[tuple[UUID, str], Head]:
-    """The heads of the open release pull requests of `REPOS`."""
-    pulls = [(row[0], item["head_sha"], item["number"]) for row in rows for item in row[9]]
-    if not pulls:
+def _heads(connection: Connection, rows: Sequence[Sequence[Any]]) -> dict[tuple[UUID, str], Checks]:
+    """The checks of the heads of the open release pull requests of `REPOS`."""
+    heads = list(dict.fromkeys((row[0], item["head_sha"]) for row in rows for item in row[9]))
+    if not heads:
         return {}
-    params = {"repos": [p[0] for p in pulls], "heads": [p[1] for p in pulls], "numbers": [p[2] for p in pulls]}
     checks: dict[tuple[UUID, str], list[Sequence[Any]]] = {}
+    params = {"repos": [head[0] for head in heads], "heads": [head[1] for head in heads]}
     for row in connection.execute(CHECKS, params).fetchall():
         checks.setdefault((row[0], row[1]), []).append(row[1:])
-    reviews: dict[tuple[UUID, str], dict[str, str]] = {}
-    for repo, head, kind, outcome in connection.execute(RECORDS, params).fetchall():
-        reviews.setdefault((repo, head), {})[kind] = outcome
-    return {
-        key: Head(exception.listed(checks.get(key, ())), reviews.get(key, {})) for key in ((p[0], p[1]) for p in pulls)
-    }
+    return {head: exception.listed(checks.get(head, ())) for head in heads}
+
+
+def _of_gate(name: str) -> bool:
+    """Whether a check is the release gate or one of its items; a longer word that starts alike is neither."""
+    return name == GATE or name.startswith(f"{GATE} / ")
 
 
 def _list_holds(lists: Mapping[str, Mapping[str, Any]]) -> tuple[list[dict[str, Any]], set[str]]:
@@ -293,32 +285,23 @@ def _list_holds(lists: Mapping[str, Mapping[str, Any]]) -> tuple[list[dict[str, 
     return holds, known
 
 
-def _gate_holds(repo: str, head: Head, known: set[str]) -> list[dict[str, Any]]:
-    """What the release gate says beside what the hub names itself (`known`): each item that did not pass by its name,
-    a review without an item by its record, and the gate itself where nothing else explains it."""
-    prefix = f"{GATE} / "
-    states = {check.name: check.state for check in head.checks if check.name.startswith(GATE)}
+def _gate_holds(repo: str, checks: Checks, known: set[str]) -> list[dict[str, Any]]:
+    """What the release gate says beside what the hub names itself (`known`): each item that did not pass by its name.
+    A gate that did not pass and names no such item stands for itself, whatever else holds the release: only the gate
+    knows all it waits for, for example the review comments of a release, which the hub does not judge."""
+    states = {check.name: check.state for check in checks if _of_gate(check.name)}
     whole = states.pop(GATE, "missing" if GATE in declared(repo, "main") else None)
     if whole == "passed":
         return []
-    holds = [
-        {"kind": "gate", "item": name.removeprefix(prefix), "state": state}
-        for name, state in states.items()
-        if state != "passed" and name.removeprefix(prefix) not in known
-    ]
-    if whole is None:
-        return holds
-    for kind, item in GATE_REVIEWS.items():
-        if f"{prefix}{item}" not in states and head.reviews.get(kind) != "pass":
-            state = "failed" if kind in head.reviews else "missing"
-            holds.append({"kind": "gate", "item": item, "state": state})
-    if not holds and not known:
+    items = {name.removeprefix(f"{GATE} / "): state for name, state in states.items() if state != "passed"}
+    holds = [{"kind": "gate", "item": item, "state": state} for item, state in items.items() if item not in known]
+    if whole is not None and not items:
         holds.append({"kind": "gate", "item": GATE, "state": whole})
     return holds
 
 
 def _holds(
-    repo: str, pull: Mapping[str, Any], head: Head, lists: Mapping[str, Mapping[str, Any]]
+    repo: str, pull: Mapping[str, Any], checks: Checks, lists: Mapping[str, Mapping[str, Any]]
 ) -> list[dict[str, Any]]:
     """Everything the hub knows that holds a release pull request, the pull request's own reasons first; the lists and
     the gate only for one into `main`, which both judge."""
@@ -329,7 +312,7 @@ def _holds(
         holds.append({"kind": "merge_state"})
     if pull["draft"]:
         holds.append({"kind": "draft"})
-    own = [check.state for check in head.checks if not check.name.startswith(GATE)]
+    own = [check.state for check in checks if not _of_gate(check.name)]
     red, running = own.count("failed"), own.count("running")
     known: set[str] = set()
     if red or running:
@@ -338,7 +321,7 @@ def _holds(
     if pull["base"] != "main":
         return holds
     found, named = _list_holds(lists)
-    return [*holds, *found, *_gate_holds(repo, head, known | named)]
+    return [*holds, *found, *_gate_holds(repo, checks, known | named)]
 
 
 # --- the answers ---
@@ -372,7 +355,9 @@ def _entry(row: Sequence[Any], readable: Collection[UUID]) -> dict[str, Any]:
     }
 
 
-def _repo(row: Sequence[Any], lists: Mapping[str, Mapping[str, Any]], heads: Mapping[Any, Head], now: datetime) -> Any:
+def _repo(
+    row: Sequence[Any], lists: Mapping[str, Mapping[str, Any]], heads: Mapping[Any, Checks], now: datetime
+) -> dict[str, Any]:
     """One repository of the answer (module docstring); its pull requests are null until the hub read them once."""
     counts = None
     if row[6] is not None:
@@ -549,6 +534,12 @@ def entries(
     readable = pull_overview.readable(connection, org, user)
     more = len(page) > PAGE
     names = LISTS if found.list is None else (found.list,)
+    held = any(
+        lists[row[0]][found.branch][name]["counts"] is not None
+        for row in rows
+        if found.repo is None or row[1] == params["repo"]
+        for name in names
+    )
     return {
         "owner": owner,
         "now": format_time(now),
@@ -562,7 +553,7 @@ def entries(
             }
             for row in rows
         ],
-        "total": 0 if total is None else int(total[0]),
+        "total": int(total[0]) if held and total is not None else None,
         "entries": [_entry(row, readable) for row in page[:PAGE]],
         "next": int(page[PAGE - 1][17]) if more else None,
     }

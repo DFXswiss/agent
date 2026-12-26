@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-github-entries.response.json",
   "title": "GET /v1/orgs/{org}/github/{owner}/entries response",
-  "description": "One page of the rows of the lists of test runs and response times of a GitHub owner's core repositories on one branch (ADR-2895), the worst first and for the states ignored and expiring the ones whose time ends first; repos names every repository with the state of the lists asked for. Members of the organization only.",
+  "description": "One page of the rows of the lists of test runs and response times of a GitHub owner's core repositories on one branch (ADR-2895), the worst first and for the states ignored and expiring the ones whose time ends first; repos names every repository with the state of the lists asked for; total is null while the hub holds none of them. Members of the organization only.",
   "type": "object",
   "properties": {
     "owner": {
@@ -53,7 +53,7 @@
       }
     },
     "total": {
-      "$ref": "org-github.response.json#/$defs/count"
+      "$ref": "org-github.response.json#/$defs/count_or_null"
     },
     "entries": {
       "type": "array",
