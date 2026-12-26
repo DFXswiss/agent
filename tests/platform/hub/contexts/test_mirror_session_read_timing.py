@@ -44,8 +44,9 @@ GAPS = 100_000
 VOLUME = f"""
 INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at, closed_at,
   closed_by)
-SELECT 'app:1', 'gap-' || n, (ARRAY['pull_request', 'issue_comment', 'pull_request_review', 'workflow_run'])[mod(n, 4) + 1],
-  0, 'failed', '2020-01-01'::timestamptz + n * interval '1 second', now(), now(), 'expired'
+SELECT 'app:1', 'gap-' || n,
+  (ARRAY['pull_request', 'issue_comment', 'pull_request_review', 'workflow_run'])[mod(n, 4) + 1],
+  0, 'failed', '1960-01-01'::timestamptz + n * interval '1 second', now(), now(), 'expired'
   FROM generate_series(1, {GAPS}) n;
 INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, action, owner, repository, headers, body, size,
   digest, received_at)

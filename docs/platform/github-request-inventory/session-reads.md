@@ -28,6 +28,7 @@ Amended on 2026-12-26 (#3054), by the owner's order of that day to build S9b to 
 - The list of section 2.3 answers only `state` `open` in the order of creation, for which the reader's last complete reconciliation is the proof of completeness; the device asks GitHub for every other list.
   Both witnesses must name the same open pull requests, not only those of the page, since one more or less moves every later page.
 - The jobs stay a read at GitHub (R-121), but only of the runs whose check runs name a failure.
+- Since #3069 a known gap sends the read to GitHub: an edited review, a delivery GitHub lists and the hub never stored, a head whose runs have no check run, and a move of the head the reader has not read ([ADR-2032](../adr/2032-webhook-deliveries-replace-github-reads.md), amendment of 2026-12-26).
 
 ## 1. The rule for every route
 

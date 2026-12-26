@@ -340,6 +340,17 @@ Counted requests per hour, before and after.
 
 The 586 of `github.get_pull_request` are its 128 file reads and 38 others of the 17 minutes, and the 558 of `keeper` everything but its 173 pull request reads.
 The six measured callers are 1405 of the 4277 counted requests, so this change alone can never save more than a third; the rest is Git data (#3055), writes, and reads this section does not name.
+Amended on 2026-12-26 (#3069), after a review of #3054: the hub sends five more cases to GitHub, in which its answer could be older than GitHub's.
+
+- A list with an edited review: GitHub keeps the submission time of an edited review, so no order of its texts is known (`gh_review.edited`).
+- A read whose event GitHub lists as delivered and the hub never stored (`hub.gh_delivery_gap`), since a later delivery hides the gap from the comparison of the times.
+  The ledger lists such a gap about every 30 seconds, and only while the switch `github_delivery_ledger` is on; in between, a lost delivery that a later one of the same pull request follows is not seen.
+- The runs of a head without any check run: a run that waits for an approval or failed before its first job has none.
+- The checks of a branch or a pull request while a delivery that moves its head waits for the reader.
+- A change up to 5 seconds after a delivered one: the slack between GitHub's clock and the hub's is 1 second now.
+
+A draft whose two reviews are clean by the visual carry takes its checks from GitHub, like one whose reviews name its head.
+
 Not built: `github.list_commits` (R-093), the reads of one issue and of issues, one commit, one run, the jobs of a run, and the controller's other poll reads, most of which GitHub answers `304`.
 
 ## 10. Open decisions of the owner

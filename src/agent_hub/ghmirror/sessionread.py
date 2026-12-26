@@ -135,12 +135,14 @@ ARRIVED = (
 )
 """When the newest delivery of the pull request the mirror holds arrived."""
 _LOST = (
-    "EXISTS (SELECT 1 FROM hub.gh_delivery_gap d WHERE d.event = %(event)s AND d.closed_by IS DISTINCT FROM 'stored'"
-    " AND d.reason <> 'owner' AND d.delivered_at >= {since})"
+    "COALESCE((SELECT d.delivered_at FROM hub.gh_delivery_gap d WHERE d.event = %(event)s"
+    " AND d.closed_by IS DISTINCT FROM 'stored' AND d.reason <> 'owner' ORDER BY d.delivered_at DESC LIMIT 1)"
+    " >= {since}, false)"
 )
 LOST = "SELECT " + _LOST.format(since="%(since)s")
 """Whether GitHub lists a delivery of the event since a time that the hub never stored (`gh_delivery_gap_lost`); one of
-an owner the hub does not serve (`owner`) is none."""
+an owner the hub does not serve (`owner`) is none. The newest one decides, one entry of the index: a condition on the
+time let a generic plan read the whole table."""
 HELD = (
     "SELECT g.id, g.state, g.merged, g.draft, g.head_sha, g.base_ref, g.as_of, " + ARRIVED + ","
     " EXISTS (SELECT 1 FROM hub.gh_sync_reason m WHERE m.kind = 'pull' AND m.object_id = g.id AND m.owner = g.owner"

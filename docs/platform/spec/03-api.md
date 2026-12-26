@@ -6276,6 +6276,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The pull request as the stored delivery the mirror names holds it (`agent_hub.ghmirror.sessionread`), with `mergeable` and `ci` from the pull reader; `mergeable` null while GitHub computes it.
     `kept` only for an operation of exactly that session of the core organization on the asking device whose type the read serves, for a listed coordinated core repository.
     Also only while the reader's state is at most 120 s old, every delivery of the repository is in the mirror, reader and mirror name the same state, draft, head and base, and the session's task has no write running or finished after the reader's time less 5 s.
+    Since #3069 also only while the reader names the same title, and GitHub lists no `pull_request` delivery since that state which the hub never stored (`hub.gh_delivery_gap`, else `incomplete`).
     `reason` `session`, `access`, `scope`, `not_current`, `projecting` (a delivery is stored and not in the mirror yet: the device asks again shortly with `through`, the last such delivery the answer names), `incomplete` or `written` otherwise; the device then reads GitHub as before (`agent_runner.github.mirror`).
     A malformed owner, name or number is `404 not_found`, a missing or malformed `session` or `operation` `400 request_invalid`.
     Read audit `read.device.github_mirror_pull`
@@ -6284,12 +6285,13 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: as above, `after` the ID the page starts after (0 or absent: the first page) → `{kept:true,total,version,next,as_of?,comments:[{id,user,created_at,body}]}` or `{kept:false,reason}`.
     The comments of a pull request, oldest first, at most 100 a page and about 512 KiB of stored deliveries; `next` null at the end.
     `total` and `version` (the newest delivery of the list) differ between two pages when the list changed.
-    `incomplete` while the mirror does not hold as many comments as the reader counted at GitHub.
+    `incomplete` while the mirror does not hold as many comments as the reader counted at GitHub, or while GitHub lists an `issue_comment` delivery since the pull request was created which the hub never stored (#3069).
     Read audit `read.device.github_mirror_comments`
 - Endpoint: `GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews?session=<id>&operation=<id>&after=<id>` **(ADR-2032 S9c, #3054)**
   - Right: device:wg
   - Request → Response: as above → `{kept:true,total,version,next,as_of?,reviews:[{id,user,state,commit_id,submitted_at,body}]}` or `{kept:false,reason}`.
-    `incomplete` while the mirror does not hold the delivery that opened the pull request, because a review from before the hook would be missing.
+    `incomplete` while the mirror does not hold the delivery that opened the pull request, because a review from before the hook would be missing, or while GitHub lists a `pull_request_review` delivery since the pull request was created which the hub never stored (#3069).
+    `not_current` when a review of the list was edited (`gh_review.edited`, #3069): GitHub keeps its submission time, so nothing says which delivery holds the present text.
     Read audit `read.device.github_mirror_reviews`
 - Endpoint: `GET /v1/device/github-mirror/{owner}/{name}/checks?session=<id>&operation=<id>&number=<n>|ref=<ref>` **(ADR-2032 S9e, #3054)**
   - Right: device:wg
@@ -6298,11 +6300,13 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `kept` under the rules above, and only while the mirror's state and counts of the commit equal the pull reader's; needs the switches `github_mirror` and `github_mirror_checks_model`.
     `incomplete` for a commit that is neither the head of an open pull request nor the tip of a listed branch, for a branch of a fork, and for a head without any check unless the reader found none and the mirror holds the delivery that opened the pull request.
     For a full SHA only a re-run or a started workflow of the session's task counts as `written`.
+    For a number or a branch name `projecting` while a stored `push` or `pull_request` of the repository waits for the reader, which may name the head before (#3069).
     Read audit `read.device.github_mirror_checks`
 - Endpoint: `GET /v1/device/github-mirror/{owner}/{name}/actions/runs?session=<id>&operation=<id>&number=<n>|ref=<ref>` **(ADR-2032 S9e, #3054)**
   - Right: device:wg
   - Request → Response: as above → `{kept:true,head_sha,as_of?,total,runs:[{id,name,event,status,conclusion,run_attempt,html_url,failed}]}` or `{kept:false,reason,through?}`.
     The newest 20 workflow runs of the commit; `total` counts all of them, `failed` whether a finished check run of the run did not succeed, so the device asks GitHub for the jobs of those runs alone.
+    `incomplete` for a head without any check, whose run may wait for an approval or have failed before its first job, and while GitHub lists a `workflow_run` delivery since the oldest shown run began which the hub never stored (#3069).
     Read audit `read.device.github_mirror_runs`
 - Endpoint: `GET /v1/device/github-mirror/{owner}/{name}/pulls?session=<id>&operation=<id>&base=<ref>&direction=<d>&page=<n>&per_page=<n>` **(ADR-2032 S9b, #3054)**
   - Right: device:wg
