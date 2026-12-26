@@ -1417,6 +1417,16 @@ agent-platform repo ignore remove --org <org_id> <owner/name>#<n>... # show them
 agent-platform repo ignore list --org <org_id>                       # your ignored pull requests with number and title
 ```
 
+**Measuring runs** (ADR-2852): a run renews every row of a repository's lists of test runs and response times at one commit of develop.
+The hub leads it from start to end; no session and no model takes part.
+An org admin starts and stops it by hand; while one runs for a repository, a second start joins it and says so (`joined`).
+
+```sh
+agent-platform measure start --org <org_id> [--repo <owner/name>]     # org admins; without --repo every measured repository
+agent-platform measure list --org <org_id> [--before <run_id>]        # the newest runs with state and counts, and what can be measured
+agent-platform measure stop --org <org_id> <run_id>                   # org admins; the results it has stay
+```
+
 **Auto-merge** (ADR-695): the platform, never a session, merges a pull request into an allowed base such as `develop`
 once every condition holds on its current head (the A38 guard green, or in a repository without the guard the
 approval gate's `agent/approval`, a second review without defects, the checks, no
