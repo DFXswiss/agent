@@ -1686,11 +1686,25 @@ the count of the candidates is read from the session and operation rows (partial
 `20261211210149_device_start_failures`), so a repaired device takes work again once its failures leave the window, and
 the hub's textfile reports it per device (`agent_hub_device_start_failures`, alert `agent-hub-device-start-failing`,
 `08-monitoring.md`).
+(9) **Its runner is not delayed while another device delivers** (`agent_hub.scheduler.delivery`): a device on which at
+least three prompts wait longer than 10 seconds for their delivery is no candidate while a device that passed the
+points before has fewer than three; when every such device has that many, all stay eligible.
+A prompt waits for a session on a connected device that could take it now: a session in `prompt_delivering` (a main
+session only with an undelivered prompt of the queue) or an `idle` main session with one, from the later of the
+session's state and the prompt's arrival; a session that holds its prompts on purpose (credit, budget, model quota, a
+move) does not count, nor does one that is working, suspended, resuming or interrupted.
+The hub measures it from its own rows every 15 seconds (the job `scheduler.delivery`) and keeps it in the process; a
+measurement counts for 45 seconds, and without one no device is delayed.
+The device reports nothing for it, and its load score does not show it: the runner is one process, so it can be at its
+limit while the machine is free (2026-12-26).
+The hub's textfile reports it per device (`agent_hub_device_prompts_waiting`, `agent_hub_device_prompt_wait_seconds`,
+alert `agent-hub-device-prompts-late`, `08-monitoring.md`).
+Points (8) and (9) hold for a placed test run and a placed work VM as well.
 **The platform's next attempt after a failed start goes to another device**: the attempt of
 ADR-371 (`session.recovery_of`, main sessions only) whose failed session had one of those causes before it ever worked
 (a start without a model access because of the device gets that attempt also when its owner holds no model
-credential, `agent_hub.sessions.recovery`) avoids that session's device - it is left out of the devices points (1)-(8) found eligible over all candidates while
-another of them remains, so avoiding never makes a strained or failing device eligible - and takes it again only when
+credential, `agent_hub.sessions.recovery`) avoids that session's device - it is left out of the devices points (1)-(9) found eligible over all candidates while
+another of them remains, so avoiding never makes a strained, failing or delayed device eligible - and takes it again only when
 none remains (`core.choose(avoid=...)`; the log line ends with `avoided=<device>`).
 A work VM whose start failed is
 requested again on the session's own device, a child session whose start failed gets no attempt elsewhere, a session
@@ -1709,7 +1723,7 @@ in the order of the decision (the first one is the chosen device); `not_eligible
 with the first point it failed on - `offline`, `keys`, `subscriptions` (point 2a; for a new main session and a
 rescheduled one only when the first choice opened none, so the choice was made again), `unpaid`, `none` (it never
 reported a score), `stale(<seconds>)`, `full`, `refused`, `strained(<strains joined by +>)`, `failing(<start
-failures>)` - or `-`.
+failures>)`, `delayed(<prompts waiting>)` - or `-`.
 In the same transaction the hub decides the model access of the session it places, and of every child session it
 creates (ADR-818 §1, §8; `agent_hub.models.access`): the access order in `hub.session_access`, the decision with every
 candidate in `hub.access_decision` and, on the same logger, the log line `access.chosen session= device= trigger=
@@ -4375,8 +4389,9 @@ No profile = every right
 Built-in roles `read_only`, `development`, `security`, `review`, `merge` are
 derived from the class of every type (`contracts/ops/classes.json`), and `analysis` (KOR-53, ADR-097 §2: the classes of
 `read_only`; an analysis task gets it at creation, and the harness names the analysis brief to a main session with it), and
-`orchestrator` (ADR-320 §3, ADR-912: only the read-only lookups of `profiles.model.ORCHESTRATOR_OPERATIONS` - GitHub
-reads, `github.checkout`, `browser.open`, `browser.close`, without the right `browser.input` - besides
+`orchestrator` (ADR-320 §3, ADR-912, ADR-2807: only `profiles.model.ORCHESTRATOR_OPERATIONS` - the lookups: GitHub
+reads, `github.checkout`, `browser.open`, `browser.close`, without the right `browser.input`; and the coordinating writes
+`github.comment`, `github.create_issue`, `github.update_issue`, `github.update_pull_request` - besides
 capturing tasks and managing other sessions through its
 agent tool, which calls every route of its user but `agents/scope.ORCHESTRATOR_EXCEPTIONS` (ADR-1528); the hosted orchestrator's task gets it
 at creation and keeps it, and no task with it changes or clears it), and `task_orchestrator` (ADR-1012 §2: the classes
@@ -4959,7 +4974,7 @@ The hub makes and keeps each hook's secret; it never reaches a device.
   - Auth, right: browser, `platform:admin`
   - Answer: `{identity, resource, hours, top, total, by_hour:[{hour, ...}]}`, each part `{outcomes, saved, saved_share, background_share, endpoints:[{endpoint, counted, total}], callers:[{kind, counted, total}], tasks:[{task_id, counted}], untasked}`: one credential's requests per hour and over the window (`hub.github_call_hour`, `hub.github_task_hour`, `agent_hub.github_budgets.breakdown`).
     `outcomes` counts `counted` (asked GitHub, cost the quota) and `not_modified`, `cached`, `fresh`, `coalesced`, `batched` (no request of the quota); `saved` is all but `counted`; `untasked` the counted requests of no task.
-    `background_share` is the background lane's share of the hour's counted requests (`hub.github_budget_hour`: the executors' and the hub's own clients', ADR-1914 section 2a), while endpoints, callers and tasks name the executors' requests only.
+    `background_share` is the background lane's share of the hour's counted requests (`hub.github_budget_hour`: the executors' and the hub's own clients', ADR-1914 section 2a); endpoints and callers name the requests of both, the hub's callers beginning with `hub.`, and tasks the executors' only.
     Defaults: `resource` `core`, `hours` 24, `top` 10; another value is `400 request_invalid` (read resource `platform.github_capacity_breakdown`; the agent tool's `github capacity --identity <id>` prints it)
 - `POST /v1/device/github-budgets` (ADR-1914 addendum): a budget item may carry `calls:[{kind, endpoint, outcome, count}]` and `session_calls:[{session, count}]` - at most 400 and 200 in all budgets of the report together, otherwise `400 request_invalid` -, and the answer names `breakdown: true`, after which the executor sends them.
 
@@ -6007,6 +6022,11 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     **ADR-2032 (contracts/changes/ADR-2032-rounds.md):** while the switch `rounds_from_hub` or `pr_outcomes_book` is on, the assignment reads three more columns of the rows it joins, and while the reader's row is at most `FRESH_S` (120 s, `pulls.device_pull`) old (`GREATEST(read_at, reconciled_at)`, ADR-1490) `pull` also names `ended_at`
     (GitHub's `merged_at` of a merge, else null) and `served_until` (that time plus `FRESH_S`), which the device's outcome round takes instead of its own read for a merge and the open state until then; a close it reads at GitHub.
     While `pr_outcomes_book` is on, `pull` also names `covered` (true) and `covered_ended_at` (GitHub's `merged_at` of a merge whatever the row's age, `closed_at` of a close only from a row at most `FRESH_S` old, else null: an outdated close never counts as ended): the hub books the link's outcome itself, and the device's outcome round reads nothing of it at GitHub (`05-runner.md` §11.5).
+    **Pull request #3054 (contracts/changes/PR-3054-watch-text.md):** with such a row `pull` of a due title and text also names the hub's own judgement (`contexts.watch_text`).
+    `text_kept` (true) says that they keep the rule, from the facts of auto-merge (`hub.core_pull_facts`, the fact `wording`) built for exactly this head and base after the reader's newest change; the device reports `text` empty under the mark and reads nothing at GitHub.
+    `text_due` stays false while the hub's build of those facts is outstanding, at most 120 s after GitHub's newest change of the pull request, or 600 s after a judgement since which only something else moved (the base tip).
+    A broken text, a failed build and a pull request without facts ask the device as before.
+    `changed_files` is the reader's count of the changed files of exactly `head_sha`.
     With both switches off the statement and the item are those of before.
     The join and the tie are part of the assignment's one statement and the list one statement per read for a device of the core organization, none per link.
     Read audit `read.device.pr_watch`
@@ -6172,10 +6192,13 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A session with a known access outside, an open claim or another provider family keeps the refusal final, also next to one whose access is not known.
     Otherwise, in one transaction, it stores the attempt in `hub.log_query` and audits `loki.read` (outcome `started`, the time range, limit, direction and the SHA-256 of the query text);
     then it sends `GET {url}/loki/api/v1/query_range` (one total deadline of 20 s, no redirects, the answer read as a stream of at most 16 MiB - beyond: `upstream_error`), parses and shapes the answer in a worker thread, records the outcome and the number of entries and audits them in a second `loki.read` (`ok`/`failed`);
-    before it relays an `ok` answer it checks the task's sessions again (ADR-775 §3): a session the hub by then knows to resume, run outside the permitted access or hold an open claim of a start outside it withholds the result - the answer is `failed` `rights_denied`, while the record and the second `loki.read` stay `ok` with the entry count, so `logs_read` stays set;
+    before it relays an `ok` answer it checks again what may have ended since the admission (ADR-775 §3, `agent_hub.loki.service.withheld`): an operation that is no longer open, a session that ended, a closed task, a revoked release, and a session the hub by then knows to resume, run outside the permitted access or hold an open claim of a start outside it withholds the result;
+    the answer then is `failed` `rights_denied`, while the record and the second `loki.read` stay `ok` with the entry count, so `logs_read` stays set;
     the result passes through memory only.
     A device that announced `loki.pending` gets `pending` as soon as the attempt is admitted (contracts/changes/LOKI-PENDING.md, ADR-1191 section 4): the query runs after the request (`agent_hub.loki.pending`), and the device asks again with the same body.
-    The answer waits for it in the memory of the hub's process at most 60 s after the query ended and is handed out once, after the check of the task's sessions; afterwards, and after a restart of the hub, the attempt is one that ran already.
+    The answer waits for it in the memory of the hub's process at most 60 s after the query ended and is handed out once, after that check; afterwards, and after a restart of the hub, the attempt is one that ran already.
+    One process holds at most 64 accepted queries; without a free place the admission is `limit_exceeded`, retryable.
+    The asks are audited as unchanged writes (windowed `request.write`).
     Every request of such a device is an ordinary call of rule [E-87](../KONZEPT.md#e-87).
     The request of an older runner, which does not know `pending`, still waits for the log store, with the deadline of 20 s: for it this route is open under that rule ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6) until no such runner is left.
 - Endpoint: `POST /v1/device/loki/claim` **(LOKI-02, ADR-775 §3)**
@@ -6244,8 +6267,49 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     One pull request of a core repository as the hub's reader keeps it (`agent_hub.pulls.device_pull`), for a session of the core organization placed on a device assigned to a workgroup of that organization (a session of another organization gets `not_core`, as `pulls.tasks.check_pull`).
     `kept` only while the repository's reader is `ok`, the newer of the row's read and the repository's last complete reconciliation (`as_of`) is at most 120 s old, an open pull request has GitHub's merge state of its current head, and the session's task has no write running or finished after `as_of` less 5 s.
     `reason` `not_core`, `session`, `reader`, `not_kept`, `stale`, `mergeable` or `written` otherwise; the device then reads GitHub as before (a brief `github.get_pull_request`, `agent_runner.github.hubpull`).
+    With `operation=<id>` (switch `hub_pull_facts`) a kept answer carries `facts` instead of `pull`, without the merge state as a condition; its `ended_at` is GitHub's time of the merge or close, null while the pull request is open or when the hub keeps none (ADR-2032 S11, the device's outcome round).
     A malformed owner, name or number is `404 not_found`, a missing or malformed `session` `400 request_invalid`.
     Read audit `read.device.core_pull`
+- Endpoint: `GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}?session=<id>&operation=<id>` **(ADR-2032 S9b, #3054)**
+  - Right: device:wg
+  - Request → Response: `session` (the device's session) and `operation` (the operation of it that reads) → `{kept:true,as_of,pull:{number,title,body,state,draft,html_url,changed_files,head:{ref,sha},base:{ref,sha},mergeable,ci}}` or `{kept:false,reason}`.
+    The pull request as the stored delivery the mirror names holds it (`agent_hub.ghmirror.sessionread`), with `mergeable` and `ci` from the pull reader; `mergeable` null while GitHub computes it.
+    `kept` only for an operation of exactly that session of the core organization on the asking device whose type the read serves, for a listed coordinated core repository.
+    Also only while the reader's state is at most 120 s old, every delivery of the repository is in the mirror, reader and mirror name the same state, draft, head and base, and the session's task has no write running or finished after the reader's time less 5 s.
+    `reason` `session`, `access`, `scope`, `not_current`, `projecting` (a delivery is stored and not in the mirror yet: the device asks again shortly with `through`, the last such delivery the answer names), `incomplete` or `written` otherwise; the device then reads GitHub as before (`agent_runner.github.mirror`).
+    A malformed owner, name or number is `404 not_found`, a missing or malformed `session` or `operation` `400 request_invalid`.
+    Read audit `read.device.github_mirror_pull`
+- Endpoint: `GET /v1/device/github-mirror/{owner}/{name}/issues/{number}/comments?session=<id>&operation=<id>&after=<id>` **(ADR-2032 S9b, #3054)**
+  - Right: device:wg
+  - Request → Response: as above, `after` the ID the page starts after (0 or absent: the first page) → `{kept:true,total,version,next,as_of?,comments:[{id,user,created_at,body}]}` or `{kept:false,reason}`.
+    The comments of a pull request, oldest first, at most 100 a page and about 512 KiB of stored deliveries; `next` null at the end.
+    `total` and `version` (the newest delivery of the list) differ between two pages when the list changed.
+    `incomplete` while the mirror does not hold as many comments as the reader counted at GitHub.
+    Read audit `read.device.github_mirror_comments`
+- Endpoint: `GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews?session=<id>&operation=<id>&after=<id>` **(ADR-2032 S9c, #3054)**
+  - Right: device:wg
+  - Request → Response: as above → `{kept:true,total,version,next,as_of?,reviews:[{id,user,state,commit_id,submitted_at,body}]}` or `{kept:false,reason}`.
+    `incomplete` while the mirror does not hold the delivery that opened the pull request, because a review from before the hook would be missing.
+    Read audit `read.device.github_mirror_reviews`
+- Endpoint: `GET /v1/device/github-mirror/{owner}/{name}/checks?session=<id>&operation=<id>&number=<n>|ref=<ref>` **(ADR-2032 S9e, #3054)**
+  - Right: device:wg
+  - Request → Response: exactly one of `number` (a pull request's head) and `ref` (a full SHA or a branch name) → `{kept:true,head_sha,as_of?,check_runs:[{name,status,conclusion}],statuses:[{context,state}]}` or `{kept:false,reason,through?}`.
+    The newest check run of each name in a check suite and each context's newest status of the commit (`agent_hub.ghmirror.sessionchecks`).
+    `kept` under the rules above, and only while the mirror's state and counts of the commit equal the pull reader's; needs the switches `github_mirror` and `github_mirror_checks_model`.
+    `incomplete` for a commit that is neither the head of an open pull request nor the tip of a listed branch, for a branch of a fork, and for a head without any check unless the reader found none and the mirror holds the delivery that opened the pull request.
+    For a full SHA only a re-run or a started workflow of the session's task counts as `written`.
+    Read audit `read.device.github_mirror_checks`
+- Endpoint: `GET /v1/device/github-mirror/{owner}/{name}/actions/runs?session=<id>&operation=<id>&number=<n>|ref=<ref>` **(ADR-2032 S9e, #3054)**
+  - Right: device:wg
+  - Request → Response: as above → `{kept:true,head_sha,as_of?,total,runs:[{id,name,event,status,conclusion,run_attempt,html_url,failed}]}` or `{kept:false,reason,through?}`.
+    The newest 20 workflow runs of the commit; `total` counts all of them, `failed` whether a finished check run of the run did not succeed, so the device asks GitHub for the jobs of those runs alone.
+    Read audit `read.device.github_mirror_runs`
+- Endpoint: `GET /v1/device/github-mirror/{owner}/{name}/pulls?session=<id>&operation=<id>&base=<ref>&direction=<d>&page=<n>&per_page=<n>` **(ADR-2032 S9b, #3054)**
+  - Right: device:wg
+  - Request → Response: `direction` `desc` (default) or `asc`, `page` 1 to 1000 and `per_page` 1 to 100 as GitHub takes them → `{kept:true,next_page,pulls:[{number,title,draft,author,head,base,created_at,updated_at}]}` or `{kept:false,reason,through?}`.
+    The open pull requests by their creation, of one base branch or of all (`agent_hub.ghmirror.sessionlist`); a malformed value is `400 request_invalid`.
+    `kept` under the rules above, and only while the reader and the mirror name the same open pull requests in the same state; while they differ the answer is `projecting`.
+    Read audit `read.device.github_mirror_pulls`
 - Endpoint: `GET /v1/device/core-reviews/{owner}/{name}/{head}?number=<n>` **(pull request records, switch `records_decide`)**
   - Right: device:wg
   - Request → Response: `number` (optional) → `{records:false,reason}` or `{records:true,head_sha,pull:{number,head_sha}|null,review1,review2}`, each run `{at,defects,model,counts,clean}` or null.
@@ -7306,7 +7370,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Formal checks (runner): allow-list (when set); `ref` branch/tag/sha syntax; archive ≤ 512 MiB
   - Dedupe fields: repo, ref (resolved sha), session
   - Window: 10 min
-  - Result: `{repo,commit_sha,dir:"repos/<owner>/<name>",files,bytes}` (`dir` in lower case: GitHub names are case-insensitive); tarball via REST, extracted into the session workspace (regular files only; a `100755` file keeps its execute bit, `0700`, every other file `0600`; HOT-62)
+  - Result: `{repo,commit_sha,dir:"repos/<owner>/<name>",files,bytes}` (`dir` in lower case: GitHub names are case-insensitive);
+    its files come with one Git fetch (smart HTTP v2; the tarball via REST when that fails) into the session workspace (regular files only; a `100755` file keeps its execute bit, `0700`, every other file `0600`; HOT-62)
 - Type: `github.bundle`
   - Params: `{repo,ref?,base?,github_identity?}`
   - Formal checks (runner): allow-list (when set); `ref` and `base` branch/tag/sha syntax, both resolved in `repo` (`not_found`); GitHub's answer ≤ 512 MiB

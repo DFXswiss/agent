@@ -255,3 +255,29 @@ def test_flatten_reads_a_listing_of_a_sha256_repository() -> None:
         gitobj.flatten(listing, gitobj.SHA1)
     with pytest.raises(ValueError, match="another object format"):
         gitobj.flatten([{**listing[0], "sha": HELLO}], gitobj.SHA256)
+
+
+@pytest.mark.parametrize("fmt", [gitobj.SHA1, gitobj.SHA256])
+def test_the_entries_of_a_tree_are_the_ones_it_was_made_of(fmt: str) -> None:
+    blob = gitobj.blob_sha(b"x\n", fmt)
+    entries = [(gitobj.TREE_MODE, "dir", gitobj.EMPTY_TREES[fmt]), (gitobj.EXEC_MODE, "dir.txt", blob)]
+    content = gitobj.tree_content(entries, fmt)
+    assert sorted(gitobj.tree_entries(content, fmt)) == sorted(entries)
+    assert gitobj.tree_entries(b"", fmt) == []
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"100644 a",
+        b"100644 a\0" + b"x" * 19,
+        b"100600 a\0" + b"x" * 20,
+        b"100644 a/b\0" + b"x" * 20,
+        b"100644 ..\0" + b"x" * 20,
+        b"100644 \0" + b"x" * 20,
+        b"100644 \xff\0" + b"x" * 20,
+    ],
+)
+def test_a_tree_of_another_form_is_refused(content: bytes) -> None:
+    with pytest.raises(ValueError):  # noqa: PT011 - every kind of a malformed entry
+        gitobj.tree_entries(content)

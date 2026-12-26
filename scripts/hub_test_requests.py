@@ -10,7 +10,9 @@ The runner (RUN-09: request service, GitHub device flow, credential cache) is no
   A step with `"store": {"login", "source"?, "scopes"?}` first writes the `github` credential as this device
   (`PUT /v1/device/credentials/{owner}/github`, CK-encrypted with the user's `CK` the browser wrapped for the device,
   token not real) - what RUN-09 does before answering `done`; `"store": {"kind": "claude_subscription", "email"}`
-  writes the subscription credential of a Claude login the same way (RUN-12/13, WEB-10). Answers
+  writes the subscription credential of a Claude login the same way (RUN-12/13, WEB-10); a login that names a further
+  subscription (`subscription_id` of its request) writes exactly that one (`PUT /v1/device/subscriptions/{id}`) and
+  keeps its name, note, use and mailbox, as the runner does. Answers
   `{"request_id", "kind", "body"}` (the opened request body). With `"request_id"` that open request is answered
   instead of the newest, with `"skip": [request_id, ...]` the newest open one not named there (logins side by side,
   KOR-73). A step `{"picture": {"frame", "image"}}` posts the picture of a check for humans to the hub's relay instead
@@ -44,6 +46,8 @@ Pool = ConnectionPool[psycopg.Connection[Any]]
 Signed = Callable[[str, str, str, Json | None], httpx.Response]
 """`(device_id, method, path, body)` → the hub's answer to a device-signed request."""
 ENC_ALG = "HPKE-X25519-A256GCM"
+KEPT = ("name", "note", "use", "mailbox")
+"""What a login keeps of the body of the subscription it names (`agent_runner.credentials.subscriptions.KEPT`)."""
 
 
 def now() -> datetime:
@@ -96,24 +100,70 @@ def _body(store: Json) -> tuple[str, Json]:
     return "github", body
 
 
+def _credential_keys(pool: Pool, identity: Identity, device: str, user: str) -> dict[int, bytes]:
+    """The user's `CK` the browser wrapped for `device`, by epoch."""
+    with pool.connection() as connection:
+        wraps = wraps_for(connection, device, scope="cred", scope_id=user)
+    if not wraps:
+        raise RuntimeError("the device holds no CK of the user")
+    return {
+        int(wrap["epoch"]): unwrap_key(
+            identity.kem, scope="cred", scope_id=user, epoch=int(wrap["epoch"]), recipient=device, wrap=wrap["wrap"]
+        )
+        for wrap in wraps
+    }
+
+
+def _named_subscription(
+    pool: Pool, signed: Signed, identity: Identity, keys: dict[int, bytes], *, device: str, user: str, record_id: str
+) -> tuple[int, Json]:
+    """`(version, kept)` of the further subscription a login names (0 and nothing when it is not stored yet): what the
+    login keeps of its body, as the runner does (`agent_runner.credentials.subscriptions.store_login`)."""
+    answer = signed(device, "GET", f"/v1/device/subscriptions/{record_id}", None)
+    if answer.status_code == 404:
+        return 0, {}
+    if answer.status_code != 200:
+        raise RuntimeError(f"subscription fetch refused: {answer.text}")
+    record = answer.json()["record"]
+    header = record["header"]
+    author = identity.sig_public() if header["author"] == device else _user_keys(pool, user)[1]
+    body = json.loads(credential_format.open_credential(keys[int(header["epoch"])], record, author))
+    return int(header["version"]), {name: body[name] for name in KEPT if name in body}
+
+
 def _store_credential(
-    pool: Pool, signed: Signed, identity: Identity, *, device: str, user: str, request_id: str, store: Json
+    pool: Pool,
+    signed: Signed,
+    identity: Identity,
+    *,
+    device: str,
+    user: str,
+    request_id: str,
+    store: Json,
+    subscription_id: str | None,
 ) -> None:
     """Writes the credential of a `store` step for `user` as `device` (module docstring)."""
     kind, body = _body(store)
-    with pool.connection() as connection:
-        wraps = wraps_for(connection, device, scope="cred", scope_id=user)
-        found = connection.execute(
-            "SELECT version, header_text FROM hub.credential WHERE owner_id = %s AND kind = %s", (user, kind)
-        ).fetchone()
-    if not wraps:
-        raise RuntimeError("the device holds no CK of the user")
-    newest = max(wraps, key=lambda wrap: int(wrap["epoch"]))
-    epoch = int(newest["epoch"])
-    key = unwrap_key(identity.kem, scope="cred", scope_id=user, epoch=epoch, recipient=device, wrap=newest["wrap"])
-    version = 0 if found is None else int(found[0])
+    keys = _credential_keys(pool, identity, device, user)
+    epoch = max(keys)
+    key = keys[epoch]
+    owner: Json = {}
+    if subscription_id is not None and kind == "claude_subscription":
+        record_id, target = subscription_id, f"/v1/device/subscriptions/{subscription_id}"
+        version, kept = _named_subscription(
+            pool, signed, identity, keys, device=device, user=user, record_id=subscription_id
+        )
+        body, owner = {**kept, **body}, {"owner_id": user}
+    else:
+        with pool.connection() as connection:
+            found = connection.execute(
+                "SELECT version, header_text FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary",
+                (user, kind),
+            ).fetchone()
+        record_id = str(uuid7()) if found is None else str(json.loads(found[1])["id"])
+        version, target = 0 if found is None else int(found[0]), f"/v1/device/credentials/{user}/{kind}"
     header = credential_format.new_header(
-        id=str(uuid7()) if found is None else str(json.loads(found[1])["id"]),
+        id=record_id,
         owner=user,
         kind=kind,
         version=version + 1,
@@ -125,10 +175,7 @@ def _store_credential(
         key, header, json.dumps(body, separators=(",", ":")).encode(), identity.sig
     )
     answer = signed(
-        device,
-        "PUT",
-        f"/v1/device/credentials/{user}/{kind}",
-        {"record": record, "expected_version": version, "request_id": request_id},
+        device, "PUT", target, {**owner, "record": record, "expected_version": version, "request_id": request_id}
     )
     if answer.status_code != 200:
         raise RuntimeError(f"credential refused: {answer.text}")
@@ -196,7 +243,14 @@ def answer(
             continue
         if "store" in step:
             _store_credential(
-                pool, signed, identity, device=device, user=user, request_id=request_id, store=dict(step["store"])
+                pool,
+                signed,
+                identity,
+                device=device,
+                user=user,
+                request_id=request_id,
+                store=dict(step["store"]),
+                subscription_id=opened.get("subscription_id"),
             )
         seq += 1
         header = {
