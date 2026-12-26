@@ -348,6 +348,8 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "ci-cancel-platform-web.yml": {**OFF, "digest": "a8dbcae06856a4d8"},
     "ci-cancel-test.yml": {**OFF, "digest": "95cb2e89e49a3c80"},
     "ci-cancel.yml": {**OFF, "digest": "80147968f4a4355d"},
+    # the heavy test runs a branch touches, by hand only (ADR-2968)
+    "due-tests.yml": {**OFF, "digest": "064320f5e8d7b3f5"},
     # every heavy suite on one commit of develop, by hand only
     "heavy-results.yml": {**OFF, "digest": "b8ca6e803e720cff"},
     "platform-guest-linux.yml": {**SUITE, "digest": "b6118241afadf437"},

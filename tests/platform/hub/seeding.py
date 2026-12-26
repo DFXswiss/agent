@@ -19,6 +19,7 @@ import psycopg
 @contextmanager
 def seeding(pool: Any) -> Iterator[psycopg.Connection[Any]]:
     """A connection with the role and database of the hub's `pool`, outside it: one transaction, committed when the
-    block ends without an error, rolled back otherwise, then closed."""
-    with psycopg.connect(**pool.kwargs) as connection:
+    block ends without an error, rolled back otherwise, then closed. The served hub's pool names its `lane` beside the
+    parameters of the connection (`agent_hub.db.opener.ServedConnection`), which PostgreSQL does not know."""
+    with psycopg.connect(**{name: value for name, value in pool.kwargs.items() if name != "lane"}) as connection:
         yield connection

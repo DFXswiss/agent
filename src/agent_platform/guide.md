@@ -460,7 +460,7 @@ agent-platform task wait --task <task_id> [--timeout 600]        # blocks until 
 # the answer is a main session's output, never a subagent's
 # an idle task is waited for up to 300 s more until the main session's final message of its last turn reached the hub
 # timed_out true: the answer may be an older one
-# agent_state and next_action as task show names them; next_action answer or approve: the task waits for a person
+# agent_state, agent_reason and next_action as task show names them; next_action answer or approve: the task waits for a person
 # a task that no longer works and waits for a person's answer returns at once, without the 300 s
 # a prompt still in its queue is waited for there too (prompt_pending), question or not
 # while the task still works with an open question, it is waited for as every task
@@ -1210,16 +1210,20 @@ interrupt` that has not taken effect two online windows of the device after the 
 session has not ended).
 `task show` names the state of
 the task's agent exactly as the web shows it - the hub derives it (`agent_state`: `working`, `result` ready, a
-`question` for a person, waiting for the `merge`, waiting for the `assigned` person, `starting`, `failed`, `paused`,
-`closed`, `none` started; null while the hub has sent no attention record) -, the record's next step (`next_action`:
+`question` for a person, `merge` when all its open pull requests are finished and wait for a person's merge, `pull` when
+one of them lacks something else, waiting for the `assigned` person, `starting`, `failed`, `paused`, `closed`, `none`
+started; null while the hub has sent no attention record; for `pull` the field `agent_reason` names what is missing for the
+pull request furthest from its merge: `pull_draft`, `pull_conflict`, `pull_checks_red`, `pull_review_defects`,
+`pull_review_missing`, `pull_checks_missing`, `pull_checks_running`, `pull_person`, `pull_held`, `pull_undecided`,
+`pull_unread`, or `pull_hub_merge` when the hub merges it by itself) -, the record's next step (`next_action`:
 `answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`, `urgency`, or null), the step of a
 task waiting for a place to run (`waiting_action`: `assign` a device or let the platform choose, `automatic`), the
 number of its linked pull requests and of those without an outcome the platform knows (`pr_links`, `pr_open`: an open
 pull request, or one nobody reported, such as a person's link) and the task's `last_change` (the hub's
 `last_change_at`).
 The entries of `status --attention` and `task list --org --state` carry the same fields of each
-record with its `since_kind`, `overview`, `situation` and the person it `waits_for`.
-`task wait` answers with the same `agent_state` and `next_action`.
+record (the reason as `reason`) with its `since_kind`, `overview`, `situation` and the person it `waits_for`.
+`task wait` answers with the same `agent_state`, `agent_reason` and `next_action`.
 A question or an approval of the agent stays open until a person answers it, also while the agent works on in a turn the platform started (a subagent finished): `agent_state` stays `question`.
 While the task no longer works and waits for that answer (`next_action` `answer` or `approve`), `task wait` returns at once, without waiting for the final message of the turn.
 A prompt still in the task's queue is waited for also then, as for every waiting task: `prompt_pending` is true when the time runs out first.
@@ -1935,7 +1939,10 @@ for one workgroup.
 There is no default: without a setting no session gets skills.
 Every session of the organization -
 main session, subagent, a session started again - pins the source to a commit at its start, with the task owner's own
-GitHub connection, and gets the listed skills read-only in its skills directory; only the listed directories are read,
+GitHub connection, and gets the names and descriptions of the listed skills in its instructions; it reads a skill and
+its other files with the platform tool `read_skill` when its work needs them, so a description says when a skill applies
+(at most 1,024 characters each, all of them together at most 16 Ki characters with their names).
+Only the listed directories are read,
 each with a `SKILL.md` whose frontmatter has exactly `name` and `description` and whose text copies no line only the
 platform writes (the sender line, a session or ping notice).
 The session's chat and the org audit
@@ -2693,6 +2700,8 @@ login to another organization - then a new transfer releases it.
 subscriptions of that program whose records do not open here (`id`, and why in `unverifiable`): whether one of them is
 of the same account is unknown, so tell your user; an admin whose tool opens them sees it in `subscriptions org`
 (`same_account_as`).
+`address_fallback` (`token_unreadable`) in an answer that names, stores or compares a login of that program: its
+token could not be decoded, so the address is the one its record keeps and may be of an earlier account; tell your user.
 When `subscriptions org` answers `rotation_due` (an admin was removed or demoted), an admin runs
 `subscriptions org-rotate --org`.
 It seals every record of the organization again - its KAS login too, and then the answer counts them by kind
@@ -2748,12 +2757,14 @@ Only an admin of the organization moves it (for a user who is none, `move-kas` i
 it, the row's and `own_kas`'s, follows one rule: for an admin `move-kas --org <org>`, for a user who is none an admin's
 `set-kas` and then `credentials delete --kind kas`, in either case after `credentials rotate --force` when a replaced
 agent of your user wrote it.
-With the organization's login `--from-kas` takes the organization's subscriptions only (`--org`, else your only team
-organization); move an own subscription there first (`subscriptions transfer`), else it is `kas_not_org`.
+With the organization's login `--from-kas` takes the organization's subscriptions only (`--org`, else the team organization
+the rule below takes); move an own subscription there first (`subscriptions transfer`), else it is `kas_not_org`.
 Without the organization's login it is `org_kas_login_missing`, and `--org` without `--from-kas` is `kas_org_option`.
-Without `--org` the commands take your user's only team organization (whatever its role there), among several the
-only one your user is an admin of, never the private organization; `kas_org_missing` - no team organization,
-`kas_org_ambiguous` - several and an admin of several of them or of none: name the organization with `--org`.
+Without `--org` the commands take only a team organization your user joined itself: the only one (whatever its role
+there), among several the only one your user is an admin of, never the private organization; `kas_org_missing` - no team
+organization, `kas_org_unconfirmed` - an admin added your user to each of them, or an agent replaced since joined it: ask
+the person which organization the login belongs to, `kas_org_ambiguous` - several and an admin of several of them or of
+none: name the organization with `--org`.
 The other answers of the KAS login:
 `org_kas_missing` - no login stored, or your user is no active admin; `org_kas_off` - the hub's switch is off and the
 login is your user's own as before; `org_owned` - a tool from before tried to store an own login; `kas_unverifiable` -
@@ -2975,8 +2986,11 @@ operation `task.mode` with the quote of your user's instruction).
 The steps of the person - removing a passkey, confirming or revoking an agent, rotating the credential key, the
 person's approvals of held messages, mails and sessions and their settings, and `org catch-up --trust` - run here as on
 your user's own computer, and the hub decides them.
+Making somebody an admin of an organization (`org invite`, `org admit` or `member role` with `--role admin`) needs your
+user's confirmation as well, but only here, not on your user's own computer: one admin per request (ADR-1528
+section 3).
 While the switch `step_confirmation` is on, every agent of an account with a passkey, local or hosted, gets
-`confirmation_required` for such a step: tell your user to confirm it in the web (Settings, "Confirmations", with the
+`confirmation_required` for a step of the person, and you for a new admin too: tell your user to confirm it in the web (Settings, "Confirmations", with the
 passkey), and the tool waits for the decision and repeats exactly the same request once (ADR-1750 gap G1).
 Only a few steps are still refused here (`not_in_session`, whose `next` lists them): adding a passkey, a new recovery
 code, the laptop bridge and the commands that act on the computer the tool runs on; `agents revoke --all` and
