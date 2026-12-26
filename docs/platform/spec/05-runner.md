@@ -936,6 +936,7 @@ point 9).
   sessions per VM (ADR-075 addendum 2, HOT-32) -, in the hub's order (§3.3.3), else smallest VM ID first.
   A VM that holds a session of another agent program than the new one is passed over in every step, running or stopped, preferred or not, and nobody waits for one on its way (`program`, ADR-3028).
   The one exception is a session that resumes on its own VM.
+  The program of a session on a VM is the one the device recorded (`runner.session.agent_program`), before that the one its placement named (`VmEnv.programs`), after a restart of the runner the hub's entry (`agent_program` of the device state), else the first program.
   A VM keeps the size it started with (it does
   not grow, ADR-075 addendum 3), so its fixed RAM and CPUs and its tasks' measured use decide how many tasks it takes.
   A running VM of an older golden than the newest ready one takes no new task either: its guest validates against
