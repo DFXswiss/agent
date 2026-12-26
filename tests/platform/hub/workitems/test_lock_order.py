@@ -224,7 +224,7 @@ def _recorded(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     spy("audit", task_fields_route, "audit")
     spy("audit", task_fields_route, "hold")  # the task's own row, appended with the request's next append
     spy("audit", store, "_audit")
-    spy("placement", occupancy, "lock")  # the audit and the placement lock of a count (ADR-1452)
+    spy("placement", occupancy, "lock")  # the audit lock a placement takes to count the occupancy (ADR-1452)
     return order
 
 
