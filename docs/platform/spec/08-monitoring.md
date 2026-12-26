@@ -370,7 +370,8 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Labels: `event`
 - Metric: `agent_hub_github_hook_unhealthy` (1 while a GitHub webhook whose list of deliveries the hub compares is not healthy for the reason, else 0; from the hooks' rows, `hub.gh_hook_health`; hub textfile, ADR-2032 S1; Grafana rule `agent-hub-github-hook-unhealthy`) / `agent_hub_github_hook_compared_age_seconds` (since its list was compared) / `agent_hub_github_hook_open_gaps` (its open gaps)
   - Reason: `not_compared` (not compared within 90 seconds), `list_failed` (a list request failed since the last answered one), `missing` (open `failed` gaps), `signature` (open `signature` gaps: the hook's secret is wrong),
-    `unstored` (open `unstored` gaps: GitHub lists an answer `2XX` for a delivery the hub does not hold), `import` (a walk asked for an import within the last 600 seconds; it clears by itself), `budget_unknown` (the pass's last reading of the App's budget was missing)
+    `unstored` (open `unstored` gaps: GitHub lists an answer `2XX` for a delivery the hub does not hold), `import` (a walk asked for an import within the last 600 seconds; it clears by itself)
+    Amended on 2026-12-26 (#2887): `budget_unknown` (the pass's last reading of the App's budget was missing) is no reason any more, since a missing reading no longer slows the comparison or the redelivery (ADR-2032)
   - Hooks: those the job compares now (the switch on, a current source), and as `not_compared` alone an expected hook - an App the hub is configured for while the switch is on, whose provider is refused or unverified or whose installation's setting is incomplete - and a compared one without a row yet;
     a row of a former source or of a switch turned off shows no line, so no alarm stays raised for it
   - Type: gauge
