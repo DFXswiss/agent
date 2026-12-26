@@ -138,7 +138,7 @@ TRY = "SELECT pg_catalog.pg_try_advisory_xact_lock(%s)"
 def free(scene: Moves, key: int) -> bool:
     """Whether no transaction holds the lock `key`."""
     with scene.desk.hub.pool.connection() as other:
-        return other.execute(TRY, (key,)).fetchone() == (True,)
+        return bool(other.execute(TRY, (key,)).fetchone() == (True,))
 
 
 def test_a_judgement_takes_the_placement_lock_alone_and_bounds_its_other_waits(scene: Moves) -> None:

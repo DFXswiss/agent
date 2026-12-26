@@ -1527,7 +1527,6 @@ def test_the_work_of_each_signal_worker_has_its_owner(
             invite_signals.on_log_appended("log.appended", ids)
             invite_signals.wait()
         elif area == "work-start":
-
             # `work` answers None, a judgement made: the worker is done with the entry
             monkeypatch.setattr(work_starts, "_judged", work)
             asked = starts.Request(session_id=uuid.uuid4(), ticket="0" * 16, cpus=1, kind="work", action="poll")

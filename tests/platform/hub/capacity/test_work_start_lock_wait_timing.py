@@ -65,9 +65,7 @@ def scene(world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch) -> tuple[
     return Moves(desk, fleet), hub_time
 
 
-def _under_the_lock(
-    moves: Moves, hub_time: HubTime, body: dict[str, Any], *keys: int
-) -> tuple[float, dict[str, Any]]:
+def _under_the_lock(moves: Moves, hub_time: HubTime, body: dict[str, Any], *keys: int) -> tuple[float, dict[str, Any]]:
     """One request sent while a writer holds the locks `keys` for `HOLD_S`: its time at the hub and its answer."""
     client = moves.fleet.client(moves.short)
     before = len(hub_time.seconds)
