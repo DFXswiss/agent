@@ -20,8 +20,8 @@ from __future__ import annotations
 import base64
 import json
 import re
-from collections.abc import Collection, Iterator
-from typing import TYPE_CHECKING, Any
+from collections.abc import Collection, Iterator, Sequence
+from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 from agent_runner import bulkio
@@ -88,12 +88,15 @@ def commits_named(relative: str, data: object) -> tuple[str, list[str]]:
 
 async def commit_sha(github: GitHubClient, repo: str, ref: str) -> str:
     """The commit `ref` - a branch, a tag, a full or a short SHA - names in `repo`: without a request when `ref` is the
-    full SHA of a commit GitHub named before, else `GET /repos/{r}/commits/{ref}` (`GitHubError` as the client raises
-    it)."""
-    from agent_runner.github import ops  # noqa: PLC0415 - `ops` imports the client, which imports this module
+    full SHA of a commit GitHub named before, else over the Git protocol (`gitdata.resolve`), and what that cannot tell
+    with `GET /repos/{r}/commits/{ref}` (`GitHubError` as the client raises it)."""
+    from agent_runner.github import gitdata, ops  # noqa: PLC0415 - they import the client, which imports this module
 
     if github.knows_commit(repo, ref):
         return ref
+    told = await gitdata.resolve(github, repo, ref)
+    if told is not None:
+        return told
     answer = await github.request("GET", f"/repos/{repo}/commits/{quote(ref, safe='/')}")
     return ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
 
@@ -118,29 +121,45 @@ def _read(pack: bytes, wanted: frozenset[str], fmt: str) -> dict[str, bytes]:
     return {sha: _answer(content, sha) for sha, content in found.items() if sha in wanted}
 
 
-async def fetch(github: GitHubClient, repo: str, shas: Collection[str]) -> int:
-    """Bring the blobs `shas` this client does not keep yet into its kept answers with one Git fetch (module
-    docstring); how many it brought. A fetch that fails brings none and raises nothing: the caller's REST read of a
-    blob that is still missing meets the same GitHub and names the failure."""
-    from agent_runner.github.client import GitHubError  # noqa: PLC0415 - the client imports this module
+async def received(
+    github: GitHubClient, repo: str, wants: Sequence[str], *, filtered: str | None = None, depth: int | None = None
+) -> bytes | None:
+    """The pack of one Git fetch of `wants` (`gitwire.fetch_request`), checked as a whole (`gitwire.Answer`); None when
+    it fails, whatever the reason - GitHub refuses it, the answer is not valid or larger than `PACK_LIMIT` -, without a
+    trace in the running step: the caller asks GitHub over REST instead."""
+    from agent_runner.github.client import GitHubError, note_kept  # noqa: PLC0415 - the client imports this module
 
-    missing = sorted({sha for sha in shas if not github.holds(blob_path(repo, sha), {})})[:WANTS_MAX]
-    if not missing or len({len(sha) for sha in missing}) != 1:
-        return 0
-    fmt, pack = gitobj.object_format(missing[0]), bytearray()
+    pack = bytearray()
 
     def write(data: bytes) -> None:
         if len(pack) + len(data) > PACK_LIMIT:
             raise _TooLarge
         pack.extend(data)
 
-    answer = gitwire.Answer(write, fmt)
     try:
-        await github.upload_pack(repo, gitwire.fetch_request(missing), answer.feed)
+        answer = gitwire.Answer(write, gitobj.object_format(wants[0]))
+        with note_kept():
+            await github.upload_pack(repo, gitwire.fetch_request(wants, filtered=filtered, depth=depth), answer.feed)
         answer.close()
-        found: dict[str, Any] = await bulkio.run(_read, bytes(pack), frozenset(missing), fmt)
     except (GitHubError, gitwire.WireInvalid, gitwire.FetchRefused, _TooLarge):
+        return None
+    return bytes(pack)
+
+
+async def fetch(github: GitHubClient, repo: str, shas: Collection[str]) -> int:
+    """Bring the blobs `shas` this client does not keep yet into its kept answers with one Git fetch (module
+    docstring); how many it brought. A fetch that fails brings none and raises nothing: the caller's REST read of a
+    blob that is still missing meets the same GitHub and names the failure."""
+    missing = sorted({sha for sha in shas if not github.holds(blob_path(repo, sha), {})})[:WANTS_MAX]
+    if not missing or len({len(sha) for sha in missing}) != 1:
         return 0
-    for sha, raw in found.items():
-        await github.keep(blob_path(repo, sha), {}, raw)
+    raw = await received(github, repo, missing)
+    if raw is None:
+        return 0
+    try:
+        found = await bulkio.run(_read, raw, frozenset(missing), gitobj.object_format(missing[0]))
+    except gitwire.WireInvalid:
+        return 0
+    for sha, body in found.items():
+        await github.keep(blob_path(repo, sha), {}, body)
     return len(found)

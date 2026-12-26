@@ -480,7 +480,7 @@ def test_a_refused_tree_with_inline_texts_is_built_from_blobs(tmp_path: Path) ->
 
     async def body() -> None:
         async with mock_client(transport) as client:
-            await commit._upload(client, "o/r", data, commit._reader(tmp_path, {}), tree_sha="t" * 40)
+            await commit._upload(client, "o/r", data, commit._reader(tmp_path), tree_sha="t" * 40)
 
     asyncio.run(body())
     seen = transport.seen  # type: ignore[attr-defined]
@@ -497,7 +497,7 @@ def test_a_tree_refused_for_a_moment_or_without_inline_texts_fails_as_before(
 
     async def upload(*answers: httpx.Response) -> None:
         async with mock_client(answering(*answers)) as client:
-            await commit._upload(client, "o/r", data, commit._reader(tmp_path, {}), tree_sha="t" * 40)
+            await commit._upload(client, "o/r", data, commit._reader(tmp_path), tree_sha="t" * 40)
 
     with pytest.raises(GitHubError) as moment:  # retryable: the pipeline tries the commit again
         asyncio.run(upload(httpx.Response(502)))
@@ -1212,7 +1212,6 @@ def test_file_mode(old: tuple[str, str] | None, mode: str | None, kept: bool, ex
     assert commit.file_mode(old, SnapFile(1, "s", mode), kept=kept) == expected
 
 
-OWN_API = "https://api.example.test/repos/octo-org/hello"
 OWN_COMMIT = "c" * 40
 OWN_FILES = {
     "a.txt": (gitobj.FILE_MODE, gitobj.blob_sha(b"a\n")),
@@ -1223,23 +1222,14 @@ OWN_FILES = {
 NEW_TEXT = gitobj.blob_sha(b"new\n")
 
 
-def listing_of(files: dict[str, tuple[str, str]], sha: str, sizes: dict[str, int]) -> dict[str, Any]:
-    """A recursive listing of `files` in the form GitHub answers it (sizes by blob SHA)."""
-    items: list[dict[str, Any]] = [
-        {"path": path, "mode": gitobj.LISTED_TREE_MODE, "type": "tree", "sha": oid, "url": f"{OWN_API}/git/trees/{oid}"}
-        for path, oid in gitobj.trees(files).items()
-        if path
-    ]
-    for path, (mode, blob) in files.items():
-        if mode == gitobj.SUBMODULE_MODE:
-            items.append({"path": path, "mode": mode, "type": "commit", "sha": blob})
-        else:
-            item = {"path": path, "mode": mode, "type": "blob", "sha": blob, "size": sizes[blob]}
-            items.append({**item, "url": f"{OWN_API}/git/blobs/{blob}"})
-    return {"sha": sha, "url": f"{OWN_API}/git/trees/{sha}", "tree": items, "truncated": False}
+def listing_of(files: dict[str, tuple[str, str]], sha: str) -> dict[str, Any]:
+    """A recursive listing of `files` as the runner keeps it (`gitdata.listing_body`), in any order."""
+    items = [(path, gitobj.LISTED_TREE_MODE, "tree", oid) for path, oid in gitobj.trees(files).items() if path]
+    items += [(path, mode, gitobj.listed_type(mode), blob) for path, (mode, blob) in files.items()]
+    tree = [{"path": path, "mode": mode, "type": kind, "sha": oid} for path, mode, kind, oid in items]
+    return {"sha": sha, "tree": tree, "truncated": False}
 
 
-OWN_SIZES = {OWN_FILES["a.txt"][1]: 2, OWN_FILES["bin/run.sh"][1]: 10, OWN_FILES["link"][1]: 5}
 OWN_ENTRIES = [
     {"path": "link", "mode": gitobj.LINK_MODE, "type": "blob", "sha": None},
     {"path": "a.txt", "mode": gitobj.EXEC_MODE, "type": "blob", "sha": OWN_FILES["a.txt"][1]},
@@ -1254,25 +1244,24 @@ OWN_NEW = {
 
 
 def own(parent: object, **changed: Any) -> bytes | None:
-    """`commit.own_listing` of the own commit of `OWN_ENTRIES` on the parent `PARENT`, from the kept answer `parent`
-    as GitHub sends it (bytes as given, any other value as JSON; fields as `changed` names)."""
+    """`commit.own_listing` of the own commit of `OWN_ENTRIES`, from the kept listing `parent` of its parent (bytes as
+    given, any other value as JSON; fields as `changed` names)."""
     found: dict[str, Any] = {
-        "names": {PARENT: OWN_COMMIT, gitobj.build_tree(OWN_FILES): gitobj.build_tree(OWN_NEW)},
+        "commit": OWN_COMMIT,
         "tree_sha": gitobj.build_tree(OWN_NEW),
         "entries": OWN_ENTRIES,
-        "sizes": {NEW_TEXT: 4},
         "fmt": gitobj.SHA1,
     }
     raw = parent if isinstance(parent, bytes) else json.dumps(parent).encode("utf-8")
     return commit.own_listing(raw, **{**found, **changed})
 
 
-def test_the_listing_of_an_own_commit_is_the_one_github_lists() -> None:
-    """ADR-2032: the parent's listing with the commit's entries applied, in GitHub's form - modes, the submodule and
-    every subtree as GitHub lists them, the sizes, the addresses, a tree before its entries in git's order."""
-    raw = own(listing_of(OWN_FILES, PARENT, OWN_SIZES))
+def test_the_listing_of_an_own_commit_is_the_one_its_trees_make() -> None:
+    """ADR-2032: the parent's listing with the commit's entries applied - modes, the submodule and every subtree, a tree
+    before its entries in git's order."""
+    raw = own(listing_of(OWN_FILES, PARENT))
     assert raw is not None
-    found, expected = json.loads(raw), listing_of(OWN_NEW, OWN_COMMIT, {**OWN_SIZES, NEW_TEXT: 4})
+    found, expected = json.loads(raw), listing_of(OWN_NEW, OWN_COMMIT)
     tree = found.pop("tree")
     assert found == {name: value for name, value in expected.items() if name != "tree"}
     assert sorted(tree, key=str) == sorted(expected["tree"], key=str)
@@ -1282,19 +1271,14 @@ def test_the_listing_of_an_own_commit_is_the_one_github_lists() -> None:
 
 
 def test_a_listing_that_is_not_whole_or_would_be_cut_is_not_kept(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Exactness first: without a whole parent listing, a known size, the same tree and GitHub's bound of the entries
-    nothing is kept, and the next commit reads GitHub as today."""
-    parent = listing_of(OWN_FILES, PARENT, OWN_SIZES)
+    """Exactness first: without a whole parent listing, the same tree and GitHub's bound of the entries nothing is kept,
+    and the next commit asks GitHub."""
+    parent = listing_of(OWN_FILES, PARENT)
     assert own(None) is None
     assert own(b"{") is None  # no JSON
     assert own({**parent, "truncated": True}) is None
     assert own({key: value for key, value in parent.items() if key != "truncated"}) is None
     assert own({**parent, "tree": {}}) is None  # a tree that is no list
-    assert own({**parent, "sha": "e" * 40}) is None
-    assert own({**parent, "sha": None}) is None
-    assert own({**parent, "url": f"{OWN_API}/git/blobs/{PARENT}"}) is None  # no tree address
-    assert own({**parent, "url": f"{OWN_API}/git/trees/{'e' * 40}"}) is None  # names neither the commit nor its tree
-    assert own(parent, sizes={}) is None
     assert own(parent, tree_sha=gitobj.build_tree(OWN_FILES)) is None
     raw = own(parent)
     assert raw is not None
@@ -1307,18 +1291,15 @@ def test_a_listing_that_is_not_whole_or_would_be_cut_is_not_kept(monkeypatch: py
     assert own(parent) == raw
 
 
-def test_a_listing_whose_entries_git_refuses_or_whose_new_leaf_is_unknown_is_not_kept() -> None:
-    """Review 2 of #2452: a parent listing `gitobj.flatten` refuses, entries that put a file and a directory at one path
-    (`gitobj.trees`) and a new submodule keep nothing; the same leaf as a file of a known size is kept."""
-    parent = listing_of(OWN_FILES, PARENT, OWN_SIZES)
-    outside = {"path": "../x", "mode": gitobj.FILE_MODE, "type": "blob", "sha": NEW_TEXT, "size": 4}
+def test_a_listing_whose_entries_git_refuses_is_not_kept() -> None:
+    """Review 2 of #2452: a parent listing `gitobj.flatten` refuses and entries that put a file and a directory at one
+    path (`gitobj.trees`) keep nothing; a new leaf is kept."""
+    parent = listing_of(OWN_FILES, PARENT)
+    outside = {"path": "../x", "mode": gitobj.FILE_MODE, "type": "blob", "sha": NEW_TEXT}
     assert own({**parent, "tree": [*parent["tree"], outside]}) is None
     clash = {"path": "a.txt/b", "mode": gitobj.FILE_MODE, "type": "blob", "sha": NEW_TEXT}
     assert own(parent, entries=[*OWN_ENTRIES, clash]) is None
-    submodule = {"path": "lib", "mode": gitobj.SUBMODULE_MODE, "type": "commit", "sha": "e" * 40}
-    with_submodule = gitobj.build_tree({**OWN_NEW, "lib": (gitobj.SUBMODULE_MODE, "e" * 40)})
-    assert own(parent, entries=[*OWN_ENTRIES, submodule], tree_sha=with_submodule) is None
-    leaf = {**submodule, "mode": gitobj.FILE_MODE, "type": "blob", "sha": NEW_TEXT}
+    leaf = {"path": "lib", "mode": gitobj.FILE_MODE, "type": "blob", "sha": NEW_TEXT}
     with_leaf = gitobj.build_tree({**OWN_NEW, "lib": (gitobj.FILE_MODE, NEW_TEXT)})
     assert own(parent, entries=[*OWN_ENTRIES, leaf], tree_sha=with_leaf) is not None
 
@@ -1489,7 +1470,7 @@ def test_the_listing_of_a_repository_of_this_size_is_kept(
         parsed = time.perf_counter() - started
         entries = len(listing["tree"])
         assert entries > 36_000
-        assert kept.body_bytes > 9_000_000
+        assert kept.body_bytes > 4_000_000
         assert len(kept.raw) < kept.body_bytes // 4  # as the cache keeps it
         assert len(timed) == 2
         built = " ".join(f"{seconds:.3f}" for seconds in timed)

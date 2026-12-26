@@ -187,6 +187,11 @@ def build_tree(files: Files, fmt: str = SHA1) -> str:
     return trees(files, fmt)[""]
 
 
+def listed_type(mode: str) -> str:
+    """The type GitHub's trees API names for an entry of the git mode `mode`."""
+    return _LISTING_TYPES[mode]
+
+
 def _listing_path(value: object) -> str:
     if not isinstance(value, str) or not value or "\0" in value:
         raise ValueError("tree path")

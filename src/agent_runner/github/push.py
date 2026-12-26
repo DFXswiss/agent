@@ -40,7 +40,7 @@ from urllib.parse import quote
 
 from agent_runner import bulkio
 from agent_runner.contexts import gittree
-from agent_runner.github import access, app, fork, identity, merge_base, merge_prep, objects, ops
+from agent_runner.github import access, app, fork, gitdata, identity, merge_prep, objects, ops
 from agent_runner.github.client import GitHubClient, GitHubError, refused_here
 from agent_runner.operations import results
 from agent_runner.operations.extensions import OperationContext, OperationFailed, PrecheckRequest, PrecheckResult
@@ -182,7 +182,7 @@ async def _kept_workflows(github: GitHubClient, repo: str, ref: str) -> frozense
     is no full SHA."""
     if ops.SHA_RE.fullmatch(ref) is None:
         return None
-    kept = await github.kept(f"/repos/{repo}/git/trees/{ref}", merge_base.LISTING_QUERY)
+    kept = await gitdata.kept(github, repo, ref)
     return None if kept is None else await bulkio.run(_listed_workflows, kept)
 
 
@@ -220,13 +220,8 @@ def _ref(branch: str) -> str:
 
 
 async def head(github: GitHubClient, repo: str, branch: str) -> str | None:
-    try:
-        answer = await github.request("GET", f"/repos/{repo}/git/ref/heads/{_ref(branch)}")
-    except GitHubError as error:
-        if error.kind == "not_found":
-            return None
-        raise
-    return ops.text(ops.obj(ops.obj(answer.data).get("object")).get("sha"), ops.SHA_RE)
+    """The commit of `branch` now, None when there is no such branch (`gitdata.tip`)."""
+    return await gitdata.tip(github, repo, branch)
 
 
 async def _settled(github: GitHubClient, repo: str, branch: str, sha: str) -> None:
