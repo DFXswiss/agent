@@ -441,7 +441,7 @@ web e2e devices/dashboard and home,2026-12-26T16:12:20Z,131.222,4,pass,
 
 web e2e devices/github and pulls,2026-12-26T16:19:43Z,54.914,4,pass,
 
-web e2e devices/models and subscriptions,2026-12-24T16:09:31Z,339.423,4,fail,2027-01-24T00:00:00Z
+web e2e devices/models and subscriptions,2026-12-26T19:37:02Z,456.059,4,fail,2027-01-24T00:00:00Z
 
 web e2e devices/orchestrator,2026-12-19T07:28:29Z,81.572,4,pass,2027-01-24T00:00:00Z
 
