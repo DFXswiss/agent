@@ -150,8 +150,8 @@ A condition that is not met is shown, never forced: the task page and the pull r
 
 ### 4. What always stays with a person
 
-The driver never merges a pull request that changes `.github/workflows/**`, `.github/pr-guard.json`,
-`.github/auto-merge.json` (the classes of the addendum of 2026-12-14), `.github/a38.json` (the jobs of the local CI report), `.agent/ci.json` (the platform's CI checks, read on the pull
+The driver never merges a pull request that changes a file below `.github/` (since 2026-12-26 the whole folder: the workflows, `pr-guard.json`,
+`auto-merge.json` with the classes of the addendum of 2026-12-14, `a38.json` with the jobs of the local CI report, and every other file there), `.agent/ci.json` (the platform's CI checks, read on the pull
 request's base branch, [spec 16](../spec/16-ci-runners.md) §18.1 step 3), the guard (`src/agent_cli/a38_guard.py`,
 `src/agent_cli/a38_review.py`, `src/agent_cli/readme_only.py`, and the approval gate that judges A38 on the platform,
 `src/agent_runner/github/approval_gate.py`), the auto-merge driver and its contracts (the full built-in list is
@@ -443,6 +443,7 @@ The files of a pull request are read from GitHub by every build and never kept a
 Such a change is one of the pull request, of a check run or status of its head or of an A38 review comment, by any writer (`hub.core_pull.changed_at`); a reconciliation that changes nothing is none.
 The decision takes the kept facts only while they are fresh: built for exactly the current head without a failure since, at most ten minutes ago, after the reader's newest change of the pull request, and while the reader reads the repository (not throttled, no read error, no failed read but GitHub's rate limit).
 A review that requests changes, a red check or a red guard written after the build therefore gives no order until the next build, and an old build under a held reader none either: the link waits with the reader's state or `not_read_yet`.
+Amended on 2026-12-26 ([ADR-2939](2939-the-facts-of-a-merge-are-built-by-the-event.md)): that build begins at once by the event, and until it ends the reason names the condition the hub's own row shows as missing instead of `not_read_yet`.
 The check runs and statuses are kept once (E-67): a link's named checks are computed from `hub.core_check`, the reader's rows of the head and the rows of GitHub's merge commit the build writes there by its SHA.
 Its REST reads send GitHub's ETag again (`If-None-Match`), so an unchanged answer costs no budget.
 The device's rules the build needs are copied into `agent_hub.automerge.rules` (the hub image installs only the hub and the core), each with a test that feeds the same GitHub answers to the copy and to the device's original.

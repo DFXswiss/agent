@@ -1162,6 +1162,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the state of an organization's kept sums and the times and number of their checks, written by the job"
             " costs.days and a restore; a difference is also in the hub's log (ADR-1010 section 4a)",
         ),
+        "fleet_answer": (
+            "3c",
+            "one row, the newest answer of GET /v1/platform/fleet the hub built, replaced by the next build"
+            " (platform.fleet_store, 20261226085904_fleet_answer); derived from the tables it reads, which keep their"
+            " own history",
+        ),
         "metric_latest": (
             "3c",
             "the key, device, session, state and six figures of the newest sample of each entity, replaced only by a"
