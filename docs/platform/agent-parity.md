@@ -2294,6 +2294,9 @@ Every request is audited with its agent for its user.
 - Actions: org-trust (`org catch-up --trust`)
   - Hosted orchestrator: the command runs; the hub decides the log batch with a `trust` entry like the steps above (with the switch on the person's confirmation for both sides, off `403 forbidden` for an agent paired to a session)
   - Reason: ADR-1750 gap G1, ADR-082 §9.1: the person's confirmation of an organization is the account's security
+- Actions: members-invite, members-admit and members-role with the role `admin`
+  - Hosted orchestrator: the command runs with the person's confirmation of that request (`403 confirmation_required`, step-confirmations-confirm in the web, then the same request again); without a possible one `403 forbidden` `human_only`; a local agent as before
+  - Reason: ADR-1528 §3: a new admin of an organization is the person's decision
 - Actions: passkey-add, recovery-new, the laptop bridge
   - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden`)
   - Reason: a passkey needs the person's authenticator; a new recovery code is shown on the agent's terminal, so the person would never see it (ADR-1750 gap G1, still open); the laptop bridge is the person's own laptop (ADR-1750 §2)
@@ -2514,6 +2517,9 @@ persons.
 - Step: next:program_options
   - Way without a person: `subscriptions add --for-org --program --name --note` without the options of the first program's login; the code is entered at the provider, an account outside the platform, and `subscriptions transfer --org --program` moves a login that exists already without a new sign-in (ADR-1882)
   - Kind: outside
+- Step: next:kas_org_unconfirmed
+  - Way without a person: `org list` names the organizations and `credentials set-kas --login --org` or `credentials move-kas --org` names the one the KAS login belongs to (the agent of an account of its own decides that itself; ADR-418)
+  - Kind: built
 - Step: next:mode_needs_instruction
   - Way without a person: `task mode on --task --mode` (the agent of an account outside a platform session, also of an account of an agent alone; a session switches a mode on with the operation task.mode and a quote of the instruction it was given, ADR-098 §3)
   - Kind: built
