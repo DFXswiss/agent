@@ -247,6 +247,22 @@ describe('stale rows', () => {
     const empty = { row: sessionRow(T, { state: 'idle' }), transitions: [], estimatedAt: null } as never;
     expect(staleSession(empty, incoming('idle'), [t1])).toBe(false);
   });
+
+  it('keeps the placement when the answer naming the session waiting arrives after its frame (ADR-2431)', () => {
+    const t1 = { seq: 1, state: 'requested', reason: null, at: 'a', received_at: 'b' };
+    const placed = { row: sessionRow(T, { state: 'requested', estimate_ms: 3000 }), transitions: [t1], estimatedAt: 5 };
+    const waiting = sessionRow(T, { state: 'requested', device_id: null, estimate_ms: null }) as never;
+    expect(staleSession(placed as never, waiting, [t1])).toBe(true);
+    // a waiting row is replaced by its placement as before
+    const queued = { row: waiting, transitions: [t1], estimatedAt: null } as never;
+    expect(staleSession(queued, sessionRow(T, { state: 'requested', estimate_ms: 3000 }) as never, [t1])).toBe(false);
+    const store = createStore();
+    putSession(store, sessionRow(T, { state: 'requested', estimate_ms: 3000 }) as never, [t1], 10);
+    putSession(store, waiting, [t1], 20);
+    const entry = store.getState().tasks.sessions[sessionRow(T).session_id as string]!;
+    expect(entry.row.device_id).not.toBeNull();
+    expect(entry.row.estimate_ms).toBe(3000);
+  });
 });
 
 describe('sessions and launches', () => {

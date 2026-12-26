@@ -388,8 +388,11 @@ def test_the_light_jobs_run_every_listed_test() -> None:
     e2e = [str(step.get("run")) for step in web_suite["e2e-static"]["steps"]]
     guard = e2e.index("make launcher-check") + 1
     assert e2e[guard] == "python3 -I scripts/light_consistency.py launcher"
+    # platform-static runs no check since ADR-2775: the part `platform` runs its static checks before its consistency
+    # tests
     static = yaml.safe_load(WORKFLOW.with_name("platform-static.yml").read_text("utf-8"))["jobs"]["static"]["steps"]
     assert "light_consistency" not in yaml.safe_dump(static)
+    assert step_index(platform, name="Static checks for this branch") < step_index(platform, name=STEPS["platform"])
     vitest = yaml.safe_load(WORKFLOW.with_name("platform-web.yml").read_text("utf-8"))["jobs"]["vitest"]["steps"]
     assert {"run": "npm run test:coverage"} in vitest
 
@@ -766,8 +769,8 @@ def test_the_web_part_decides_and_every_later_step_follows_the_decision() -> Non
 
 def test_the_job_check_reads_each_part_through_env_and_runs_after_all_of_them() -> None:
     """The results reach the script only through env, the job starts after every part in every run of the light
-    checks (`always()`, so it never stands skipped), and its steps are the head check, the verdict, the comparison with
-    the run's share of the CI budget (tests/platform/test_ci_budget.py) and the status."""
+    checks (`always()`, so it never stands skipped), and its steps are the head check, the verdict, the comparison of
+    the whole event with the CI budget (tests/platform/test_ci_budget.py) and the status."""
     job = pr_job("check")
     assert job["needs"] == list(PARTS)
     assert job["if"].startswith("always() && (")
@@ -775,7 +778,7 @@ def test_the_job_check_reads_each_part_through_env_and_runs_after_all_of_them() 
     assert [step.get("name") for step in steps] == [
         "The event, branch and head are the ones this job may run for",
         VERDICT,
-        "The running time of this run against its share of the CI budget",
+        "The running time of this event against the CI budget",
         "Report the result of the dispatched run as a commit status",
     ]
     assert steps[1]["env"] == {
