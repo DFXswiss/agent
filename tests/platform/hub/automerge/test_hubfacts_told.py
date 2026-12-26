@@ -139,7 +139,7 @@ def test_the_shape_of_a_build_holds_for_another_pull_request() -> None:
     asks = [
         hubfacts.Ask("one", "/repos/o/r"),
         hubfacts.Ask("list", "/repos/o/r/pulls/7/files", (), None, 30),
-        hubfacts.Ask("list", "/repos/o/r/issues/7/comments"),
+        hubfacts.Ask("list", "/repos/o/r/issues/7/comments", (), None, 10),
         hubfacts.Ask("one", f"/repos/o/r/commits/{head}/status", (("per_page", 100),)),
         hubfacts.Ask("list", "/repos/o/r/actions/runs", (("head_sha", merge),), "workflow_runs", 10),
         hubfacts.Ask("one", "/repos/o/r/activity", (("ref", "refs/heads/fix"),)),
@@ -266,35 +266,32 @@ def lane(scene: Scene, *builds: Any) -> int:
     return asyncio.run(hubfacts.build_told(scene.context, app, {scene.repo.id: scene.repo.org_id}))
 
 
-def test_the_event_of_the_last_check_merges_while_every_other_pull_request_changed_too(
+def test_the_event_of_the_last_check_decides_while_every_other_pull_request_changed_too(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """DFXswiss/app#2444: a push to the base changed every reviewed pull request, then the last check of one passed.
-    Its facts are the first ones built, and the merge is handed over right after them, before the others."""
+    Its facts are the first ones built, and it is decided right after them, before the others are built."""
     scene = told_scene(checkpoints, monkeypatch)
-    kept(checkpoints)
-    policy.set_hand_over(True)
     _many(scene, 30)
     scene.desk.execute(
         "UPDATE hub.core_pull SET review1_on_head = true, review1_result = 'no_defect', review2_on_head = true,"
         " review2_result = 'no_defect', ci = 'success', changed_at = read_at + interval '1 second' WHERE repo_id = %s",
         str(scene.repo.id),
     )
-    handed: list[int] = []
-    decide = hubdecide.decide_finished
+    decided: list[tuple[Any, int]] = []
 
-    def decided(*args: Any, **named: Any) -> int:
-        handed.append(decide(*args, **named))
-        return handed[-1]
+    def decide(*_args: Any, pulls: Any, patient: bool) -> int:
+        assert patient
+        decided.append((pulls, len(scene.built)))
+        return 0
 
-    monkeypatch.setattr(hubdecide, "decide_finished", decided)
+    monkeypatch.setattr(hubdecide, "decide_finished", decide)
     monkeypatch.setattr(hubfacts, "CONCURRENT", 1)
     TOLD.tell([(scene.repo.id, support.NUMBER)])  # as the delivery's hand-off does
     started = time.monotonic()
     assert lane(scene, *[built() for _ in range(40)]) > 1
     assert scene.built[0][1] == support.NUMBER
-    assert handed[0] == 1
-    assert requests(checkpoints) == 1
+    assert decided[0] == ([(scene.repo.id, support.NUMBER)], 1)
     assert TOLD.known() == {}
     assert time.monotonic() - started < MERGE_SECONDS
 
@@ -416,8 +413,9 @@ def test_a_build_of_an_older_state_never_replaces_a_newer_one(
         later = scene.desk.hub.clock.advance(1)
         org = scene.repo.org_id
         assert hubfacts.keep(connection, org, new, later, built=built(), failure=None)
-        assert not hubfacts.keep(connection, org, old, later, built=built({"draft": True}), failure=None)
+        assert not hubfacts.keep(connection, org, old, now, built=built({"draft": True}), failure=None)
         assert not hubfacts.keep(connection, org, new, now, built=None, failure="unreachable")
+        assert hubfacts.keep(connection, org, old, later, built=built(), failure=None)  # taken later: never held back
     assert scene.row() == (HEAD, True, None, None, True)
 
 

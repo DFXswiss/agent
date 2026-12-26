@@ -1584,12 +1584,12 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
 
 
 _NEWER = (
-    " WHERE hub.core_pull_facts.source_read_at IS NULL OR hub.core_pull_facts.built_at IS NULL"
-    " OR (hub.core_pull_facts.source_read_at, hub.core_pull_facts.built_at)"
-    " <= (EXCLUDED.source_read_at, EXCLUDED.built_at)"
+    " WHERE hub.core_pull_facts.built_at IS NULL OR hub.core_pull_facts.built_at <= EXCLUDED.built_at"
+    " OR hub.core_pull_facts.source_read_at IS NULL OR hub.core_pull_facts.source_read_at < EXCLUDED.source_read_at"
 )
-"""Only over a build of an older state: the reader and the job `pulls.ready` may build one pull request beside each
-other, and the one that began with the older state may end last."""
+"""Not over a build that was taken later and knew at least the same state: the reader and the job `pulls.ready` may
+build one pull request beside each other, and the one that began first may end last. A build taken later is always kept,
+so no stored time can hold the facts of a pull request back for ever."""
 
 
 def keep(
