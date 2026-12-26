@@ -1900,9 +1900,9 @@ covers that.
 - ID: GA-06
   - Risk: medium
   - Verdict: moves
-  - Kind: local-state, threshold, schedule
-  - Where: `src/agent_runner/github/archives.py` `plain` (130), `trim` (111), `name_of` (67), constants (40-43)
-  - Decides: whether a commit's tarball is downloaded or taken from the device's kept copy, which kept files are evicted (LRU above 8 GiB), and the 512 MiB / 100 000 members refusal (`size_exceeded`).
+  - Kind: threshold
+  - Where: `src/agent_runner/github/archives.py` `plain`, constants
+  - Decides: the 512 MiB / 100 000 members refusal (`size_exceeded`); the cache on the device's disk is gone since 2026-12-26 (rule E-96).
   - Package: WP-27
 - ID: GA-07
   - Risk: medium
@@ -3894,7 +3894,7 @@ covers that.
   - Verdict: moves
   - Kind: schedule, choose
   - Where: `src/agent_runner/vm/golden_cleanup.py` `GoldenCleanup.run_pass` (61), `GoldenCleanup.unused` (80)
-  - Decides: every 10 min the retired goldens no VM uses are deleted, except the current and the previous one.
+  - Decides: every 10 min the retired goldens no VM uses are deleted, each once two passes found it so.
   - Package: WP-02
 - ID: VM-50
   - Risk: low
@@ -5285,6 +5285,8 @@ covers that.
   - Items: CT-24
 - Module: `src/agent_runner/contexts/involvement.py`
   - Items: CT-22
+- Module: `src/agent_runner/contexts/leaving.py`
+  - Items: none - takes the due checkpoint and passes on the hold reasons of `store.checkpoint_holds` before a move
 - Module: `src/agent_runner/contexts/offload.py`
   - Items: CT-02
 - Module: `src/agent_runner/contexts/obligations.py`
