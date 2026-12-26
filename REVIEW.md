@@ -201,7 +201,7 @@ Alles, was nicht diesem Grundsatz entspricht, wie zum Beispiel lange Listen, in 
 Bug zu bewerten.“
 A page of the web client opens with a compact overview; the full list is shown only on request, on a
 sub-page of its own; nothing is removed; function and content do not change.
-The criteria C1–C14 are in
+The criteria C1–C15 are in
 [06-web.md section 12.3c](docs/platform/spec/06-web.md#123c-calm-pages), their reasons in
 [ADR-796](docs/platform/adr/796-calm-pages.md).
 A landing page is what a route shows when it is opened without a
@@ -239,6 +239,11 @@ For a change of the web client each of these is a defect:
 - A German text mixes the form of address, uses a second term for one thing, writes "ß", formats a number, a
   percentage or a date by hand instead of through `Intl`, or writes a plural as "VM(s)"; or the English catalog is not
   changed in step (C10).
+- A text the change adds or rewrites explains how a page, a figure, a filter or a control works and is visible on the page instead of behind an i symbol beside the thing it explains (C15).
+  It is a `merge_blocker` with the harm `rule`.
+  So is an i symbol that does not work with mouse, touch and keyboard, has no name for screen readers or does not close with Escape, and a second symbol at one heading or control.
+  So is a text hidden behind the symbol that has to stay visible: a state, an error and what to do about it, a warning before an action that cannot be undone or costs money, a consent, or the one sentence of an empty list.
+  A text behind the symbol that is longer than it needs to be is a `hint`.
 - A command or an internal code is the only way to do something or the only explanation (C11).
 - The document scrolls sideways at either size, or a box inside `main` scrolls sideways that is not a code, terminal
   or Markdown block or marked `data-scroll-ok` with a reason (C12).
@@ -259,6 +264,7 @@ For a change of the web client each of these is a defect:
 Not a defect: a route that is on the allow-list with its work package and that the change does not touch
 ([calm-pages-work-packages.md](docs/platform/calm-pages-work-packages.md)); a change to such a route that does not make
 it worse against any criterion.
+Not a defect of the pull request either: a visible explanation (C15) that was on the page before and that the change does not touch; it is open work and moves in a pull request of its own.
 
 ## The hub does not delete (E-66)
 
