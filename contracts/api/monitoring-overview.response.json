@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/monitoring-overview.response.json",
   "title": "GET /v1/monitoring/overview response",
-  "description": "Body of a successful response to GET /v1/monitoring/overview (03-api.md section 4.11): at most 2 000 sessions, the most recently active first; sessions_total counts all of them and truncated tells whether the list was cut, devices_truncated whether the devices were cut at their cap of 10 000 (ADR-086 section 2, KOR-35; both absent from older hubs). With part=unassigned one page of the entries assigned to no listed device or VM: vms (of an unlisted device, newest first), then the sessions without a listed VM, the most recently active first; sessions also holds the visible sessions on the page's VMs (vm_id names the VM), at most 200 and truncated when that cut them, workvms the work VMs of its sessions; devices is empty, summary, sessions_total and devices_truncated are absent, total and next_before are present.",
+  "description": "Body of a successful response to GET /v1/monitoring/overview (03-api.md section 4.11): at most 2 000 sessions, the most recently active first; sessions_total counts all of them and truncated tells whether the list was cut, devices_truncated whether the devices were cut at their cap of 10 000 (ADR-086 section 2, KOR-35; both absent from older hubs). With part=unassigned one page of the entries assigned to no listed device or VM: vms (of an unlisted device, newest first), then the sessions without a listed VM, the most recently active first; sessions also holds the visible sessions on the page's VMs (vm_id names the VM), at most 200 and truncated when that cut them, workvms the work VMs of its sessions; devices is empty, summary, sessions_total and devices_truncated are absent, total and next_before are present. The order follows live values, so between two pages an entry that moves up (a session that becomes active) can be on neither page and one that moves down (a session whose listed VM is deleted) on both: a client keeps one row per ID and reads the first page again for the present order.",
   "type": "object",
   "properties": {
     "devices": {
@@ -319,23 +319,37 @@
       "type": "object",
       "description": "the whole overview",
       "properties": {
+        "devices": {},
+        "vms": {},
+        "sessions": {},
+        "workvms": {},
+        "sessions_total": {},
+        "truncated": {},
+        "devices_truncated": {},
         "summary": {}
       },
       "required": [
         "summary"
-      ]
+      ],
+      "additionalProperties": false
     },
     {
       "type": "object",
       "description": "one page of the unassigned entries",
       "properties": {
+        "devices": {},
+        "vms": {},
+        "sessions": {},
+        "workvms": {},
+        "truncated": {},
         "total": {},
         "next_before": {}
       },
       "required": [
         "total",
         "next_before"
-      ]
+      ],
+      "additionalProperties": false
     }
   ]
 }

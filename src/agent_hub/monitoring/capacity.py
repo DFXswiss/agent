@@ -896,15 +896,16 @@ def parse_page(before: str | None, limit: str | None) -> PeoplePage | None:
         found = (float(data["core_seconds"]), str(UUID(data["id"])))
         if not math.isfinite(found[0]) or person_cursor(*found) != before:
             raise ValueError("not a cursor")
-    except (CryptoError, ValueError, TypeError, KeyError, AttributeError):
+    except (CryptoError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
         raise _invalid("/before") from None
     return PeoplePage(count, found)
 
 
 def people_page(usage: dict[str, Any], page: PeoplePage) -> dict[str, Any]:
     """`usage` (`people_of`) with the people of one page and `next_before`; its `total` stays the total of everybody.
-    The figures are measured anew with every request, so a person whose use grew between two pages may stand on both:
-    a client keeps one row per person."""
+    The figures are measured anew with every request, so between two pages a person whose use grew can move up and be on
+    neither page, and one whose use fell can move down and be on both: a client keeps one row per person and reads the
+    first page again for the present order."""
     people = usage["people"]
     if page.before is not None:
         after = (-page.before[0], page.before[1])

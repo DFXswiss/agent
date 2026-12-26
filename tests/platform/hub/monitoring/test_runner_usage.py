@@ -470,8 +470,12 @@ def test_the_page_of_the_people_orders_equal_figures_by_the_user() -> None:
 @pytest.mark.parametrize(
     "before",
     [
+        "",
         "x",
         b64u_encode(b"[]"),
+        # an integer beyond the floats: `float` raises `OverflowError`
+        b64u_encode(b'{"core_seconds":' + b"9" * 400 + b',"id":"01930014-0000-7000-8000-000000000011"}'),
+        b64u_encode(canonical({"core_seconds": "9" * 400, "id": "01930014-0000-7000-8000-000000000011"})),
         b64u_encode(canonical({"core_seconds": "1.0"})),
         b64u_encode(canonical({"core_seconds": 1, "id": "01930014-0000-7000-8000-000000000011"})),
         b64u_encode(canonical({"core_seconds": "nan", "id": "01930014-0000-7000-8000-000000000011"})),
@@ -484,3 +488,10 @@ def test_a_malformed_cursor_of_the_people_is_refused(watch: Watch, before: str) 
     response = watch.admin.browser.get("/v1/monitoring/runner-usage", params=params)
     assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
     assert response.json()["detail"]["pointers"] == ["/before"]
+
+
+@pytest.mark.parametrize("limit", ["", "0", "01", "201", "x"])
+def test_a_malformed_limit_of_the_people_is_refused(watch: Watch, limit: str) -> None:
+    params = {"org": watch.mine.id, "range": "1h", "limit": limit}
+    response = watch.admin.browser.get("/v1/monitoring/runner-usage", params=params)
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")

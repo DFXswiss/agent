@@ -45,7 +45,10 @@ unlisted device, newest first, then the sessions without a listed VM, the most r
 `agent_hub.events.paging.LIST_MAX`) counts these entries, `before` is the opaque cursor of the last one (`next_before`),
 `total` is the number of all of them, the same as `summary.unassigned`. A page carries what hangs below its entries: the
 visible sessions on its VMs, the most recently active first and at most `CHILDREN_MAX` (`truncated` when that cut them),
-and the work VMs of its sessions. `devices` is empty and the figures of the whole overview are left out.
+and the work VMs of its sessions. `devices` is empty and the figures of the whole overview are left out. The order
+follows live values: between two pages an entry that moves up (a session that becomes active) can be on neither page and
+one that moves down (a session whose listed VM is deleted) on both, so a client keeps one row per ID and reads the first
+page again for the present order.
 
 **Series.** `entity_kind`, `entity_id`, `metric` and either `range` (one of `RANGES`: the hub answers the window of
 that range that ends with the bucket holding its clock, `[to - length, to)` with the range's step) or `from`, `to`,
