@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner refuses the read_skill records of a guest whose skills load on demand, so those reads reach no event and no audit row"}

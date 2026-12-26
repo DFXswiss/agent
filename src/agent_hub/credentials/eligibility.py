@@ -30,7 +30,7 @@ The same set serves
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -189,11 +189,20 @@ def eligible_owners(connection: Connection, device_id: UUID | str, users: Iterab
     of each, in one statement; a decision over many further subscriptions asks it for each of their owners,
     `agent_hub.models.access`), and organizations whose credential key it holds (`_ORG_OWNERS`, ADR-1892: the
     subscriptions an organization owns)."""
+    return eligible_owners_sent(connection, device_id, users)()
+
+
+def eligible_owners_sent(
+    connection: Connection, device_id: UUID | str, users: Iterable[UUID | str]
+) -> Callable[[], set[UUID]]:
+    """`eligible_owners` in two steps: both statements are sent now, the call of the result reads their answers; within
+    a pipeline they wait for the database once together, with what else is sent before the call (ADR-1191)."""
     wanted = sorted({str(user) for user in users})
     if not wanted:
-        return set()
-    found = connection.execute(_ELIGIBLE_OWNERS, {"users": wanted, "device": device_id}).fetchall()
-    return {UUID(str(row[0])) for row in found} | org_key_owners(connection, device_id, wanted)
+        return set
+    values = {"users": wanted, "device": device_id}
+    answers = [connection.execute(query, values) for query in (_ELIGIBLE_OWNERS, _ORG_OWNERS)]
+    return lambda: {UUID(str(row[0])) for answer in answers for row in answer.fetchall()}
 
 
 def org_key_owners(connection: Connection, device_id: UUID | str, owners: Iterable[UUID | str]) -> set[UUID]:
