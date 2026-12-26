@@ -1,23 +1,25 @@
 """The course of the summary in pages (ADR-2469; the paging of ADR-2200, applied to the course alone).
 
-`GET /v1/me/subscriptions/summary` with a span the step tables hold (`stepcourse.readable`) reads the steps of at most
-`PAGE` subscriptions per request, not of every one: a cold server needs a random read of the key of
-`hub.subscription_step` per subscription, and one read for 200 shared subscriptions took 120 to 189 ms cold
-(docs/platform/hub-call-inventory/F-PR2469.md). Every other part of the answer is computed whole in every request, as
-before.
+`GET /v1/me/subscriptions/summary` with a span reads the prepared rows (`stepcourse`) of at most `PAGE` subscriptions
+per request, not of every one: a cold server needs a random read of the key of `hub.subscription_step` per
+subscription, and one read for 200 shared subscriptions took 120 to 189 ms cold
+(docs/platform/hub-call-inventory/F-PR2469.md). Every other part of the answer is computed whole in every request.
 
 The hub computes every figure of the course itself, also across pages (owner rule 2026-12-04: the page and the agent
 tool compute none): a pass of the course is kept in the hub's process (`Pass`), and each page adds the figures of its
 subscriptions to the sums of the pass (`stepcourse.Sums`), so every answer's `history` is the course of the
 subscriptions of the pages so far and the last page's is the course of all of them - the same mean, summed in the
-same order of the rows, as one answer computes it (`summary.course_charts`):
+same order of the rows, as one answer computes it:
 
 - The pass fixes, at its first page, the subscriptions the course counts in the order of the rows (`identity`: key,
-  source, category, provider and the key of the name of every row that verifies), the lines and the hub's now the grid
-  is evaluated at (`stepcourse.grid`); a page reads the next `PAGE` of those rows.
+  source, category, provider and the key of the name of every row that verifies), the lines, the span (one asked
+  for without `until` ends at the first page's time, for the pages after it too), the hub's now the grid is
+  evaluated at (`stepcourse.grid`) and with it the span the tables hold for the one asked for (`stepcourse.held`);
+  a page reads the next `PAGE` of those rows.
 - `history_page` of the answer names how far the pass is: `next` (the cursor of the next page, null after the last),
-  `counted` (the subscriptions of the pages so far), `total` and `restarted`. While `next` is set the course is not
-  complete, and the clients say so (they never show it as complete).
+  `counted` (the subscriptions of the pages so far), `total`, `restarted` and `prepared` (false while the backfill of
+  the samples kept before the prepared rows runs: a step may still miss its value). While `next` is set or `prepared`
+  is false the course is not complete, and the clients say so (they never show it as complete).
 - A cursor is the pass's random ID and the position its next page starts at. A page asked for with a cursor the hub
   does not keep (another caller's, an evicted or expired pass, a hub that restarted), at another position than the
   pass's next one (a page asked for twice), for another span, variant or names, or while the rows the course counts
@@ -68,10 +70,13 @@ class Pass:
     asked: tuple[Any, ...]
     identity: Identity
     lines: list[tuple[str, str]]
+    span: Any
+    """The span of the first page (`history.Query`), which every page reads."""
     now: datetime
     position: int
     used: float
     sums: stepcourse.Sums | None = None
+    prepared: bool = True
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -108,8 +113,10 @@ def identity_of(rows: Sequence[Any]) -> Identity:
     return tuple((row.key, row.source, row.category, row.provider, row.name) for row in rows)
 
 
-def _asked(span: Any, variants: tuple[bool, ...], names: dict[str, str]) -> tuple[Any, ...]:
-    return (span.since, span.until, span.step, variants, tuple(sorted(names.items())))
+def _asked(span: Any, open_end: bool, variants: tuple[bool, ...], names: dict[str, str]) -> tuple[Any, ...]:
+    """What a page and the pass it continues must agree on. The end of a span asked for without `until` moves with the
+    clock, so only that it was asked for so counts."""
+    return (span.since, None if open_end else span.until, span.step, variants, tuple(sorted(names.items())))
 
 
 def _drop_old(now: float) -> None:
@@ -122,6 +129,7 @@ def select(
     cursor: tuple[str, int] | None,
     *,
     span: Any,
+    open_end: bool,
     variants: tuple[bool, ...],
     names: dict[str, str],
     countable: Sequence[Any],
@@ -130,7 +138,7 @@ def select(
 ) -> Page:
     """The page a request reads (module docstring): the next one of the cursor's pass, else the first of a new pass.
     The pass moves on to the page's end at once, so the same cursor asked again starts a new pass."""
-    asked, identity, clock = _asked(span, variants, names), identity_of(countable), monotonic()
+    asked, identity, clock = _asked(span, open_end, variants, names), identity_of(countable), monotonic()
     with _LOCK:
         _drop_old(clock)
         run = None if cursor is None else _PASSES.get(cursor[0])
@@ -147,7 +155,7 @@ def select(
         else:
             if run is not None:
                 del _PASSES[run.id]
-            run = Pass(secrets.token_urlsafe(16), user, asked, identity, list(lines), now, 0, clock)
+            run = Pass(secrets.token_urlsafe(16), user, asked, identity, list(lines), span, now, 0, clock)
             _PASSES[run.id] = run
             while len(_PASSES) > PASSES:
                 _PASSES.popitem(last=False)
@@ -167,20 +175,17 @@ def charts(page: Page, found: stepcourse.Read) -> dict[bool, dict[str, Any]]:
         if run.sums is None:
             run.sums = stepcourse.Sums.of(found.grid, run.lines, run.asked[3])
         run.sums.add(found, page.rows)
+        run.prepared = run.prepared and found.prepared
         return run.sums.charts(found.grid, found.span)
 
 
 def answer(page: Page) -> dict[str, Any]:
-    """`history_page` of the answer (module docstring)."""
+    """`history_page` of the answer (module docstring), after `charts` added the page."""
     total = len(page.run.identity)
     return {
         "next": f"{page.run.id}.{page.end}" if page.end < total else None,
         "counted": page.end,
         "total": total,
         "restarted": page.restarted,
+        "prepared": page.run.prepared,
     }
-
-
-def whole(countable: Sequence[Any]) -> dict[str, Any]:
-    """`history_page` of a course computed in one answer (a span the steps do not hold)."""
-    return {"next": None, "counted": len(countable), "total": len(countable), "restarted": False}

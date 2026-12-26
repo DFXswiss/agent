@@ -1,0 +1,24 @@
+{
+  "columns": [
+    ["credential_id", "uuid"],
+    ["owner_id", "uuid"],
+    ["at", "timestamp with time zone"],
+    ["starts", "ARRAY"],
+    ["general", "ARRAY"],
+    ["fable", "ARRAY"]
+  ],
+  "primary_key": ["credential_id", "owner_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the figures of an owner's newest sample of a record from its time on",
+      "(20261224221700_subscription_newest)"
+    ],
+    "primary_key": [
+      "migration 20261224221700_subscription_newest"
+    ],
+    "writer": [
+      "derived, written by the sample-insert transaction (20261224221700_subscription_newest)"
+    ]
+  }
+}

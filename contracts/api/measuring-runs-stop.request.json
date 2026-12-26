@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/measuring-runs-stop.request.json",
+  "title": "POST /v1/orgs/{org}/measuring-runs/{id}/stop request",
+  "description": "body of POST /v1/orgs/{org}/measuring-runs/{id}/stop (03-api.md section 4.22, ADR-2852): stops a run that has not ended; the results it has stay (E-66)",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}

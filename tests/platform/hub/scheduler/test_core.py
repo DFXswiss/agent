@@ -49,6 +49,9 @@ D = "01900000-0000-7000-8000-00000000000d"
 E = "01900000-0000-7000-8000-00000000000e"
 F = "01900000-0000-7000-8000-00000000000f"
 ROOT = Path(__file__).resolve().parents[4]
+SESSION_RAM = 8192
+"""The RAM of the session VM every candidate of this file is asked for; `host_free=0` is a device without room."""
+NO_RAM = "full(memory need_mib=8192 free_mib=0)"
 NOW = datetime(2026, 12, 8, 12, 0, 0, tzinfo=UTC)
 """The hub's clock of every decision of this file."""
 
@@ -68,6 +71,7 @@ def cap(
     per_vm: int = 0,
     disk: int | None = None,
     host_free: int | None = None,
+    queued: int = 0,
 ) -> Capacity:
     return Capacity(
         vm_memory_budget_mib=budget,
@@ -77,7 +81,7 @@ def cap(
         pool_ready=pool,
         sessions_per_vm=per_vm,
         disk_free_mib=disk,
-        optional={} if host_free is None else {"memory_free_mib": host_free},
+        optional={} if host_free is None else {"memory_free_mib": host_free, "memory_queued_mib": queued},
     )
 
 
@@ -111,6 +115,7 @@ def dev(
         pinned_vm=pinned_vm,
         load=None if load is None else measured(load, age),
         start_failures=start_failures,
+        session_memory_mib=SESSION_RAM,
     )
 
 
@@ -161,6 +166,11 @@ def test_a_reported_counter_is_read_once_for_the_scheduler_and_the_disk_stamp(va
     assert diskroom.stamp({diskroom.BASE: value}) == ((diskroom.BASE, expected),)
 
 
+def holds(item: Candidate) -> bool:
+    """The device's disk holds one new session VM."""
+    return not item.disk_short()
+
+
 def test_a_reservation_judged_against_other_figures_gives_no_room() -> None:
     """`Reserved.measured`: the disk of the live image builds in a reservation counts only beside the figures it was
     judged against (`Reserved.image_figures`, a `diskroom.stamp`); beside other ones - a heartbeat between the two
@@ -168,64 +178,39 @@ def test_a_reservation_judged_against_other_figures_gives_no_room() -> None:
     disk share 0) nor a work VM's disk (`capacity.disk.judge`: `LATER`) is judged. Without an image build counted
     (None, the switch off) the figures are judged as before; the stamp is no part of the comparison of two
     reservations."""
-    figures = {diskroom.CONTAINER_FREE: 40 * 1024, diskroom.CONTAINER_GROWTH: 0, diskroom.MEASURED_AT: 100}
+    figures = {
+        diskroom.CONTAINER_FREE: 60 * 1024,
+        diskroom.MEASURED_AT: 100,
+        DISK_SIZE: 120 * 1024,
+    }
     same = diskroom.Reserved(work_mib=10 * 1024, image_figures=diskroom.stamp(figures))
     other = replace(same, image_figures=diskroom.stamp({**figures, diskroom.MEASURED_AT: 99}))
     unstamped = replace(same, image_figures=None)
     assert same == other == unstamped
     assert (same.measured(figures), other.measured(figures), unstamped.measured(figures)) == (True, False, True)
     rooms = [diskroom.session_room_mib(figures, found) for found in (same, other, unstamped)]
-    assert rooms == [30 * 1024, diskroom.REFUSED, 30 * 1024]
+    assert rooms == [30 * 1024, diskroom.REFUSED, 30 * 1024]  # less the reserve of 20 GiB and the promise of 10
     capacity = Capacity.of(figures)
     judged = [disk.judge(capacity, 20 * 1024, reserved=found) for found in (same, other, unstamped)]
     assert judged == [disk.FITS, disk.LATER, disk.FITS]
-    sized = {**figures, DISK_SIZE: 120 * 1024}
-    shares = [free_share(0, 0, sized, found).disk_milli for found in (same, other, unstamped)]
+    shares = [free_share(0, 0, figures, found).disk_milli for found in (same, other, unstamped)]
     assert shares == [250, 0, 250]
 
 
-POOL_TWO = {"pool_ready": 2, "vm_pool_cpus": 1}
-"""Two ready one-core pool VMs: with another workgroup's pending one-core VM, a one-core placement's need is negative
-(`Candidate.disk_fits`: the pool serves both, and the other workgroup's reserved clone comes back)."""
-
-
-@pytest.mark.parametrize(
-    ("figures", "judged_against", "admitted"),
-    [
-        (  # a heartbeat between the two reads: the stamps differ
-            {**POOL_TWO, diskroom.CONTAINER_FREE: 10 * 1024, diskroom.CONTAINER_GROWTH: 0, diskroom.MEASURED_AT: 100},
-            {diskroom.CONTAINER_FREE: 10 * 1024, diskroom.CONTAINER_GROWTH: 0, diskroom.MEASURED_AT: 99},
-            False,
-        ),
-        ({**POOL_TWO, "disk_free_mib": 1024 * 1024}, None, False),  # the promise beside no measured figure
-        (  # the control: the figures the reservation was judged against, measured - a negative room, compared
-            {**POOL_TWO, diskroom.CONTAINER_FREE: 10 * 1024, diskroom.CONTAINER_GROWTH: 0, diskroom.MEASURED_AT: 100},
-            None,
-            True,
-        ),
-    ],
-    ids=["other_stamp", "no_measured_figure", "measured"],
-)
-def test_a_refused_room_admits_no_negative_need(
-    figures: dict[str, int], judged_against: dict[str, int] | None, *, admitted: bool
-) -> None:
-    """Review 2 of #2231 at 0c4c085: a refusal was the room -1, and a placement's need may be negative - here -15 GiB,
-    where two ready pool VMs serve this session and another workgroup's pending one-core VM, whose reserved clone
-    comes back -, so `need <= room` admitted beside figures that may not be judged at all. The refusal is no number
-    now (`diskroom.REFUSED`) and `Candidate.disk_fits` answers it first; a genuinely measured negative room (the
-    control: 10 GiB free less the image build's 10 GiB and the other workgroup's 15 GiB) is still compared as before."""
+def test_a_refused_room_is_no_number_and_a_negative_room_holds_nothing() -> None:
+    """Review 2 of #2231 at 0c4c085: figures that may not be judged at all answer `diskroom.REFUSED`, never a number a
+    need could be compared with; a room below the reserve is negative and holds nothing either."""
+    figures = {diskroom.CONTAINER_FREE: 10 * 1024, diskroom.MEASURED_AT: 100}
     promise = diskroom.Reserved(
-        work_mib=10 * 1024,
-        pending=(("other-wg", 15 * 1024),),
-        claims=(("other-wg", 1, 1),),
-        image_figures=diskroom.stamp(figures if judged_against is None else judged_against),
-        image_mib=10 * 1024,
+        work_mib=10 * 1024, image_figures=diskroom.stamp(figures), image_mib=10 * 1024, session_mib=15 * 1024
     )
-    room = diskroom.session_room_mib(figures, promise)
-    assert (room == -15 * 1024) is admitted
-    assert (room is diskroom.REFUSED) is not admitted
-    candidate = replace(dev(A), capacity=Capacity.of(figures), reserved=promise, session_cpus=1)
-    assert replace(candidate, session_disk_mib=15 * 1024).disk_fits(1) is admitted
+    stale = replace(promise, image_figures=diskroom.stamp({**figures, diskroom.MEASURED_AT: 99}))
+    assert diskroom.session_room_mib(figures, promise) == -35 * 1024
+    assert diskroom.session_room_mib(figures, stale) is diskroom.REFUSED
+    candidate = replace(dev(A), capacity=Capacity.of(figures), session_disk_mib=15 * 1024)
+    short = f"disk need_mib={15 * 1024} free_mib="
+    assert replace(candidate, reserved=promise).disk_short() == f"{short}{-35 * 1024}"
+    assert replace(candidate, reserved=stale).disk_short() == f"{short}unknown"
 
 
 @pytest.mark.parametrize(
@@ -237,7 +222,7 @@ def test_an_image_builds_promise_beside_no_measured_figures_admits_nothing(unmea
     """`Reserved.measured` with an outstanding promise to an image build (`Reserved.image_mib`): a heartbeat after the
     measured placement that carries no measured disk figure - none, or only the legacy room - cannot account for the
     promise, so neither a work VM's disk (`capacity.disk.judge`: `LATER`, never the legacy `FITS`) nor a session VM's
-    room (`diskroom.session_room_mib`: `REFUSED`) nor the session's fallback to the free disk (`Candidate.disk_fits`)
+    room (`diskroom.session_room_mib`: `REFUSED`) nor the session's fallback to the free disk (`Candidate.disk_short`)
     admits, although both reads saw the same figures; a measured heartbeat admits again. Without a promise
     (`image_mib` 0) the same figures are judged as before, and with the switch off (`image_figures` None) nothing is
     compared."""
@@ -249,15 +234,15 @@ def test_an_image_builds_promise_beside_no_measured_figures_admits_nothing(unmea
     capacity = Capacity.of(unmeasured)
     assert [disk.judge(capacity, 20 * 1024, reserved=item) for item in found] == [disk.LATER, disk.FITS, disk.FITS]
     assert [diskroom.session_room_mib(unmeasured, item) for item in found] == [diskroom.REFUSED, None, None]
-    held = [replace(dev(A), capacity=capacity, reserved=item).disk_fits(1) for item in found]
+    held = [holds(replace(dev(A), capacity=capacity, reserved=item)) for item in found]
     assert held == [False, True, True]
-    measured_again = {**unmeasured, diskroom.CONTAINER_FREE: 100 * 1024, diskroom.CONTAINER_GROWTH: 0}
+    measured_again = {**unmeasured, diskroom.CONTAINER_FREE: 100 * 1024}
     recovered = replace(promise, image_figures=diskroom.stamp(measured_again))
     assert recovered.measured(measured_again)
     assert disk.judge(Capacity.of(measured_again), 20 * 1024, reserved=recovered) == disk.FITS
-    assert diskroom.session_room_mib(measured_again, recovered) == 90 * 1024
-    assert replace(dev(A), capacity=Capacity.of(measured_again), reserved=recovered).disk_fits(1)
-    incomplete = {**unmeasured, diskroom.CONTAINER_FREE: 100 * 1024}
+    assert diskroom.session_room_mib(measured_again, recovered) == 70 * 1024
+    assert holds(replace(dev(A), capacity=Capacity.of(measured_again), reserved=recovered))
+    incomplete = {**unmeasured, diskroom.WORK_FREE: 100 * 1024}  # the container's own free space is missing
     assert not replace(promise, image_figures=diskroom.stamp(incomplete)).measured(incomplete)
 
 
@@ -317,7 +302,7 @@ ORDER_TABLE: list[tuple[str, list[Candidate], str, int]] = [
     ("a stopped VM of the workgroup attracts nothing", [dev(A, load=51, vm="stopped"), dev(B, load=50)], B, 8000),
     (
         "free slots, a warm pool and free memory order nothing",
-        [dev(A, load=30, free=1, used=60000), dev(B, load=31, free=8, pool=3, host_free=60000)],
+        [dev(A, load=30, free=0, used=60000), dev(B, load=31, free=8, pool=3, host_free=60000)],
         A,
         8000,
     ),
@@ -363,9 +348,9 @@ NOT_ELIGIBLE: list[tuple[str, Candidate, str]] = [
     ("never reported a score", dev(A, load=None, vm="running"), "none"),
     ("its score is 31 seconds old", dev(A, load=0, age=31, vm="running"), "stale(31)"),
     ("its score is an hour old", dev(A, load=0, age=3600), "stale(3600)"),
-    ("no free slot and no VM", dev(A, load=0, free=0), "full"),
-    ("the disk too full for a new VM", dev(A, load=0, disk=1000), "full"),
-    ("its VM is full and no slot is free", dev(A, load=0, per_vm=2, free=0, vms=(Vm("vm-1", "running", 2),)), "full"),
+    ("no free RAM", dev(A, load=0, host_free=0), NO_RAM),
+    ("no free RAM beside a VM of the workgroup", dev(A, load=0, host_free=0, vm="running"), NO_RAM),
+    ("the disk too full for a new VM", dev(A, load=0, disk=1000), "full(disk need_mib=16384 free_mib=-19480)"),
     ("refused the workgroup since its last report", dev(A, load=0, refused=True, vm="running"), "refused"),
 ]
 
@@ -392,14 +377,14 @@ def test_a_score_of_exactly_thirty_seconds_is_still_eligible() -> None:
 
 def test_the_first_failed_point_is_named_in_the_order_of_the_points() -> None:
     """offline, keys, unpaid, none or stale, full, refused (ADR-819 sections 5 and 11)."""
-    everything = dev(A, online=False, keys=False, unpaid=True, load=None, free=0, refused=True)
+    everything = dev(A, online=False, keys=False, unpaid=True, load=None, host_free=0, refused=True)
     steps = [
         (everything, "offline"),
         (replace(everything, online=True), "keys"),
         (replace(everything, online=True, keys=True), "unpaid"),
         (replace(everything, online=True, keys=True, unpaid=False), "none"),
         (replace(everything, online=True, keys=True, unpaid=False, load=measured(5, 40)), "stale(40)"),
-        (replace(everything, online=True, keys=True, unpaid=False, load=measured(5)), "full"),
+        (replace(everything, online=True, keys=True, unpaid=False, load=measured(5)), NO_RAM),
         (replace(dev(A, refused=True), load=measured(5)), "refused"),
     ]
     for item, word in steps:
@@ -411,7 +396,7 @@ def test_the_first_failed_point_is_named_in_the_order_of_the_points() -> None:
 WAITING: list[tuple[str, list[Candidate], str | None, str]] = [
     ("no devices at all", [], None, "device_offline"),
     ("only offline devices", [dev(A, online=False), dev(B, online=False, vm="running")], None, "device_offline"),
-    ("an online device without room", [dev(A, free=0), dev(B, online=False, free=8)], None, "capacity_exhausted"),
+    ("an online device without room", [dev(A, host_free=0), dev(B, online=False, free=8)], None, "capacity_exhausted"),
     ("the only device refused the workgroup", [dev(A, refused=True, vm="running")], None, "capacity_exhausted"),
     ("the credit is used up", [dev(A, unpaid=True), dev(B, online=False)], None, "credit_exhausted"),
     ("the credit is used up and nothing is measured", [dev(A, unpaid=True, load=None)], None, "credit_exhausted"),
@@ -431,28 +416,15 @@ WAITING: list[tuple[str, list[Candidate], str | None, str]] = [
         "load_unknown",
     ),
     # one fresh score is enough to know the load: the reason is then the room
-    ("a stale device beside a fresh full one", [dev(A, age=31), dev(B, free=0)], None, "capacity_exhausted"),
-    ("keys missing on the only device with room", [dev(A, keys=False, free=4), dev(B, free=0)], None, "keys_pending"),
+    ("a stale device beside a fresh full one", [dev(A, age=31), dev(B, host_free=0)], None, "capacity_exhausted"),
+    (
+        "keys missing on the only device with room",
+        [dev(A, keys=False, free=4), dev(B, host_free=0)],
+        None,
+        "keys_pending",
+    ),
     ("keys missing on the only device", [dev(A, keys=False, load=None)], None, "keys_pending"),
-    ("keys missing and no room anywhere", [dev(A, keys=False, free=0)], None, "capacity_exhausted"),
-    (
-        "pending sessions use the room first",
-        [dev(A, per_vm=3, free=0, vms=(Vm("vm-1", "running", 1),), pending=2)],
-        None,
-        "capacity_exhausted",
-    ),
-    (
-        "a stopped VM without room",
-        [dev(A, per_vm=1, free=0, vms=(Vm("vm-1", "stopped", 1),))],
-        None,
-        "capacity_exhausted",
-    ),
-    (
-        "the booting VM of a pending session",
-        [dev(A, per_vm=2, free=0, vms=(Vm("vm-1", "running", 2),))],
-        None,
-        "capacity_exhausted",
-    ),
+    ("keys missing and no room anywhere", [dev(A, keys=False, host_free=0)], None, "capacity_exhausted"),
     # a chosen device is a preference (rule E-78): when it is no candidate or cannot take the session, the reason is
     # the one of all candidates, never `placement_offline` or `placement_full`
     ("chosen: gone", [], A, "device_offline"),
@@ -461,9 +433,9 @@ WAITING: list[tuple[str, list[Candidate], str | None, str]] = [
     ("chosen: without the keys", [dev(A, keys=False, vm="running")], A, "keys_pending"),
     ("chosen: never reported a score", [dev(A, load=None, vm="running")], A, "load_unknown"),
     ("chosen: a stale score", [dev(A, age=31, vm="running")], A, "load_unknown"),
-    ("chosen: no room", [dev(A, free=0)], A, "capacity_exhausted"),
+    ("chosen: no room", [dev(A, host_free=0)], A, "capacity_exhausted"),
     ("chosen: refused the workgroup since its last report", [dev(A, refused=True)], A, "capacity_exhausted"),
-    ("chosen: offline beside a full device", [dev(A, online=False), dev(B, free=0)], A, "capacity_exhausted"),
+    ("chosen: offline beside a full device", [dev(A, online=False), dev(B, host_free=0)], A, "capacity_exhausted"),
 ]
 
 
@@ -520,17 +492,17 @@ def test_a_chosen_device_that_cannot_take_the_session_is_left_for_another() -> N
 V1, V2, V3 = "vm-0000000a", "vm-0000000b", "vm-0000000c"
 
 
-def test_a_chosen_vm_counts_alone_and_a_full_one_is_left() -> None:
-    vms = (Vm(V1, "running", 2), Vm(V2, "running", 0))
+def test_a_chosen_vm_gives_the_estimate_and_no_number_of_its_sessions_decides() -> None:
+    """A chosen VM's state gives the countdown; how many sessions it holds decides nothing (ADR-2928)."""
+    vms = (Vm(V1, "stopped", 2), Vm(V2, "running", 40))
     assert pick([dev(A, per_vm=2, vms=vms, pinned_vm=V2)], preferred=A) == Placement(A, 2500)
-    # the chosen VM is full: the device is judged without it and takes a new VM (no free slot: another device)
-    full = pick([dev(A, per_vm=2, vms=vms, pinned_vm=V1, pending=3)], preferred=A)
-    assert isinstance(full, Placement)
-    assert full.device_id == A
-    assert f"preferred={A}:full" in full.detail
-    assert pick([dev(A, per_vm=2, free=0, vms=(Vm(V1, "running", 2),), pinned_vm=V1)], preferred=A) == NoPlacement(
-        "capacity_exhausted"
-    )
+    assert pick([dev(A, per_vm=2, vms=vms, pinned_vm=V1, pending=3)], preferred=A) == Placement(A, 6500)
+    # the device is asked for the same as without the choice
+    assert pick([dev(A, host_free=0, vms=vms, pinned_vm=V2)], preferred=A) == NoPlacement("capacity_exhausted")
+    left = pick([dev(A, host_free=0, vms=vms, pinned_vm=V2), dev(B)], preferred=A)
+    assert isinstance(left, Placement)
+    assert left.device_id == B
+    assert f"preferred={A}:{NO_RAM}" in left.detail
     assert pick([dev(A, online=False, vm="running", pinned_vm=V1)], preferred=A) == NoPlacement("device_offline")
     assert pick([dev(A, vm="running", keys=False, pinned_vm=V1)], preferred=A) == NoPlacement("keys_pending")
     assert pick([dev(A, vm="running", load=None, pinned_vm=V1)], preferred=A) == NoPlacement("load_unknown")
@@ -540,74 +512,26 @@ def test_a_chosen_vm_counts_alone_and_a_full_one_is_left() -> None:
 
 # (name, candidate, level of the fit, needs a new VM, estimate)
 ROOM: list[tuple[str, Candidate, int, bool, int | None]] = [
+    # ADR-2928, KONZEPT E-84 point 1: a VM of the workgroup on the device only gives the estimate; the yes or no asks
+    # every device for a new session VM, and no number decides
     ("a running VM", dev(A, vm="running"), 1, False, 2500),
-    ("a running VM without a free slot", dev(A, free=0, vm="running"), 1, False, 2500),
-    (
-        "a current runner reports no number: a running VM has room",
-        dev(A, free=0, vms=(Vm(V1, "running", 40),)),
-        1,
-        False,
-        2500,
-    ),
-    ("room left after pending", dev(A, per_vm=3, free=0, vms=(Vm(V1, "running", 1),), pending=1), 1, False, 2500),
-    # #1855: a runner that measures its VM's room clones another VM when that one is full, and the hub reserves that VM
-    # for the session - so a full disk takes no session even beside a running VM; an older runner that names the room of
-    # its VMs (`sessions_per_vm`) still takes it there without new disk
-    (
-        "the disk too full beside a running VM whose room the runner measures",
-        dev(A, disk=0, vm="running"),
-        0,
-        False,
-        None,
-    ),
-    ("the disk too full but a running VM with room by count", dev(A, per_vm=4, disk=0, vm="running"), 1, False, 2500),
-    ("a stopped VM", dev(A, free=0, vm="stopped"), 2, False, 6500),
-    (
-        "a stopped VM with room beside a full running one",
-        dev(A, per_vm=2, free=0, vms=(Vm(V1, "running", 2), Vm(V2, "stopped", 0))),
-        2,
-        False,
-        6500,
-    ),
-    ("a VM in another state", dev(A, free=0, vm="other"), 3, False, 8000),
+    ("a running VM without free RAM", dev(A, host_free=0, vm="running"), 0, False, None),
+    ("a running VM with many sessions", dev(A, per_vm=2, free=0, vms=(Vm(V1, "running", 40),)), 1, False, 2500),
+    ("the disk too full beside a running VM", dev(A, disk=0, vm="running"), 0, False, None),
+    ("the disk too full beside a stopped VM", dev(A, disk=0, vm="stopped"), 0, False, None),
+    ("a stopped VM", dev(A, vm="stopped"), 2, False, 6500),
+    ("a running VM beside a stopped one", dev(A, vms=(Vm(V2, "stopped"), Vm(V1, "running", 2))), 1, False, 2500),
+    ("a stopped VM beside one in another state", dev(A, vms=(Vm(V1, "other"), Vm(V2, "stopped"))), 2, False, 6500),
+    ("a VM in another state", dev(A, vm="other"), 3, False, 8000),
     ("a VM in another state with a warm pool", dev(A, pool=1, vm="other"), 3, False, 3000),
-    ("a free slot", dev(A, free=1), 3, True, 8000),
-    ("a free slot and enough disk", dev(A, free=1, disk=20480), 3, True, 8000),
-    ("no free slot but a ready pool VM", dev(A, free=0, pool=1), 3, True, 3000),
-    ("a full running VM: a new VM on the same device", dev(A, per_vm=2, vms=(Vm(V1, "running", 2),)), 3, True, 8000),
-    (
-        "a full running VM and a ready pool VM",
-        dev(A, per_vm=1, free=0, pool=1, vms=(Vm(V1, "running", 1),)),
-        3,
-        True,
-        3000,
-    ),
-    (
-        "any number of VMs of the workgroup",
-        dev(A, per_vm=1, vms=tuple(Vm(f"vm-{n:08x}", "running", 1) for n in range(50))),
-        3,
-        True,
-        8000,
-    ),
-    (
-        "the new VM of a pending session has room for one more",
-        dev(A, per_vm=2, free=1, vms=(Vm(V1, "running", 2),), pending=1),
-        3,
-        False,
-        8000,
-    ),
-    ("a pending session on a fresh device", dev(A, per_vm=2, free=1, pending=1), 3, False, 8000),
-    ("a pending session without a number: its new VM has room", dev(A, free=1, pending=1), 3, False, 8000),
-    (
-        "pending sessions beyond the room take the last slot",
-        dev(A, per_vm=2, free=1, vms=(Vm(V1, "running", 2),), pending=2),
-        0,
-        False,
-        None,
-    ),
-    ("no free slot and no VM", dev(A, free=0), 0, False, None),
-    ("the disk too full for a new VM", dev(A, disk=20479), 0, False, None),
-    ("a full VM and no slot", dev(A, per_vm=2, free=0, vms=(Vm(V1, "running", 2),)), 0, False, None),
+    ("no VM and no free slot", dev(A, free=0, total=0), 3, True, 8000),
+    ("exactly the free RAM of the session VM", dev(A, host_free=8192), 3, True, 8000),
+    ("one MiB less", dev(A, host_free=8191), 0, False, None),
+    ("a ready pool VM saves no RAM", dev(A, host_free=0, pool=1), 0, False, None),
+    ("a ready pool VM", dev(A, pool=1), 3, True, 3000),
+    ("exactly the free disk of a start and the reserve", dev(A, disk=16384 + 20480), 3, True, 8000),
+    ("one MiB less disk", dev(A, disk=16384 + 20479), 0, False, None),
+    ("a pending session awaits a new VM already", dev(A, pending=1), 3, False, 8000),
 ]
 
 
@@ -622,13 +546,6 @@ def test_the_room_of_a_device(name: str, candidate: Candidate, level: int, new_v
         assert decision == Placement(A, estimate), name
         assert isinstance(decision, Placement)
         assert f" new_vm={'yes' if new_vm else 'no'} " in decision.detail
-
-
-def test_the_pending_sessions_count_against_the_slots() -> None:
-    fit = dev(A, per_vm=2, free=3, pending=3).fit()
-    assert (fit.pending_new_vms, fit.slots_free) == (2, 1)  # three pending sessions need two new VMs of two
-    assert dev(A, free=3, pending=7).fit().pending_new_vms == 1  # no number per VM: one new VM takes them all
-    assert dev(A, free=3).fit().pending_new_vms == 0
 
 
 def test_the_room_of_a_vm_orders_nothing() -> None:
@@ -661,16 +578,18 @@ def test_every_session_between_two_measurements_goes_to_the_same_device() -> Non
     assert placed == [C] * 25
 
 
-def test_what_bounds_a_burst_is_the_room_not_the_order() -> None:
-    """A device without room for one more VM is no candidate: the burst goes on at the next lowest score."""
-    devices = {A: dev(A, load=38, per_vm=1, free=30), C: dev(C, load=12, per_vm=1, total=3, free=3)}
+def test_what_bounds_a_burst_is_the_free_ram_not_the_order_or_a_count() -> None:
+    """A device whose free RAM less what the hub promised there holds no further VM is no candidate: the burst goes on
+    at the next lowest score."""
+    devices = {A: dev(A, load=38, host_free=99999, free=0), C: dev(C, load=12, host_free=3 * SESSION_RAM + 1, free=0)}
     placed = []
     for _ in range(5):
         decision = pick(list(devices.values()))
         assert isinstance(decision, Placement)
         placed.append(decision.device_id)
         there = devices[decision.device_id]
-        devices[decision.device_id] = replace(there, pending=there.pending + 1)
+        promised = diskroom.Reserved(session_memory_mib=there.reserved.memory_mib + SESSION_RAM)
+        devices[decision.device_id] = replace(there, reserved=promised)
     assert placed == [C, C, C, A, A]
 
 
@@ -874,37 +793,39 @@ one VM slot free, the CPU at 17 % (the tenth of the RAM above the reserve is 286
         ),
         # really short of memory, nothing waits: `memory` alone
         ({"memory_free_mib": 1000, "memory_measured_free_mib": 1000, "memory_queued_mib": 0}, ["memory"], 1000),
-        # the RAM is free, but every place is promised: the promise room is the smaller one
-        ({"memory_free_mib": 0, "memory_measured_free_mib": 11818, "memory_queued_mib": 0}, ["promised"], 0),
-        # every place promised and VMs waiting: both
+        # the RAM is free, but every place is promised: shown, and the free RAM stays what is measured (ADR-2928)
+        ({"memory_free_mib": 0, "memory_measured_free_mib": 11818, "memory_queued_mib": 0}, ["promised"], 11818),
+        # every place promised and VMs waiting, for which the measured RAM is enough: the promise alone
         (
             {"memory_free_mib": 0, "memory_measured_free_mib": 11818, "memory_queued_mib": 8192, "vms_queued": 1},
-            ["promised", "queued"],
-            0,
+            ["promised"],
+            3626,
         ),
         # both the measured RAM and, below it, the promise
         (
             {"memory_free_mib": 500, "memory_measured_free_mib": 2000, "memory_queued_mib": 0},
             ["memory", "promised"],
-            500,
+            2000,
         ),
-        # the promise binds, but leaves more than a tenth: not short
-        ({"memory_free_mib": 5000, "memory_measured_free_mib": 11818, "memory_queued_mib": 0}, [], 5000),
+        # the promise leaves more than a tenth: not short
+        ({"memory_free_mib": 5000, "memory_measured_free_mib": 11818, "memory_queued_mib": 0}, [], 11818),
         # a runner that does not report its queue: none is subtracted
         ({"memory_free_mib": 11818, "memory_measured_free_mib": 11818}, [], 11818),
     ],
 )
 def test_the_reasons_name_what_is_short(memory: dict[str, int], reasons: list[str], host_free: int) -> None:
     """CAPACITY-STATE: the hub names what is really short - the measured RAM, the promise or the queue - instead of
-    calling a queue "memory" (the RAM less the queue is `host_free_mib`, a figure of the warning and no key of the
-    order)."""
+    calling a queue "memory" (the measured RAM less the queue is `host_free_mib`, the free RAM of every
+    judgement)."""
     capacity = Capacity.of({**M6, **memory})
     assert capacity.warning() == {"capacity_low": bool(reasons), "capacity_reasons": reasons}
     assert capacity.host_free_mib == host_free
     # the same warning as the one figure of a runner before CAPACITY-STATE (its `memory_free_mib` less its queue)
-    old = Capacity.of({**M6, "memory_free_mib": max(memory["memory_free_mib"] - memory.get("memory_queued_mib", 0), 0)})
-    assert old.low is capacity.low
-    assert old.host_free_mib == capacity.host_free_mib
+    if memory["memory_free_mib"] == memory["memory_measured_free_mib"]:
+        left = max(memory["memory_free_mib"] - memory.get("memory_queued_mib", 0), 0)
+        old = Capacity.of({**M6, "memory_free_mib": left})
+        assert old.low is capacity.low
+        assert old.host_free_mib == capacity.host_free_mib
     # the load measurement of the report is no part of the warning and none of the capacity the hub keeps and serves
     assert measurement(M6) == (17, 59)
     assert measurement(capacity.json()) is None
@@ -980,8 +901,6 @@ def test_optional_counters_and_settings_are_kept() -> None:
     assert capacity.json() == stored
     # the load measurement is no counter of a stored capacity: the history and the device's two columns hold it
     assert Capacity.of({**stored, "cpu_use_pct": 63, "memory_use_pct": 47}).json() == stored
-    assert capacity.room(15) == 1
-    assert capacity.room(20) == 0
     assert capacity.disk_ok is True
     assert replace(capacity, disk_free_mib=20479).disk_ok is False
     assert replace(capacity, disk_free_mib=None).disk_ok is True
@@ -1026,10 +945,10 @@ OUTDATED_WAITING: list[tuple[str, list[Candidate], str]] = [
     ("every device is outdated, one unpaid", [outdated(A, unpaid=True), outdated(B)], "device_outdated"),
     # a device that runs the model decides the reason; an outdated one counts for no other reason
     ("the device that runs it is offline", [outdated(A), dev(B, online=False)], "device_offline"),
-    ("the device that runs it is full", [outdated(A), dev(B, free=0)], "capacity_exhausted"),
+    ("the device that runs it is full", [outdated(A), dev(B, host_free=0)], "capacity_exhausted"),
     ("the device that runs it has no fresh score", [outdated(A), dev(B, load=None)], "load_unknown"),
     ("the device that runs it has no keys", [outdated(A), dev(B, keys=False)], "keys_pending"),
-    ("an outdated device is unpaid", [outdated(A, unpaid=True), dev(B, free=0)], "capacity_exhausted"),
+    ("an outdated device is unpaid", [outdated(A, unpaid=True), dev(B, host_free=0)], "capacity_exhausted"),
 ]
 
 
