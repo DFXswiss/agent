@@ -10,6 +10,11 @@ requests that wait for a slot (for `agent-runner status`).
 root directory), so the next mirror sends only changed files. `runner.workvm_image` lists the work images (`ready`: the
 newest one is cloned).
 
+A work VM the hub placed on another device (`WorkVm.remote_placement`, migration `20261226101500_workvm_placed`,
+`agent_runner.workvm.placed_source`) is a row of its session's device as well, without a slot (`NO_SLOT`), RAM or disk
+of this device: `live` and every figure of the device's slots, memory and disk leave it out, `placed` names only such
+VMs, `every` both kinds; the lookups of one VM or of a scope (`get`, `for_scope`, `for_session`) find both.
+
 All queries take the daemon's `psycopg_pool.AsyncConnectionPool` (`db`). Column names in `update` are keyword names
 of the code, never input.
 """
@@ -30,12 +35,25 @@ from agent_runner.errors import RunnerError
 from agent_runner.vm.capacity import vm_footprint_mib
 from agent_runner.vm.diskfit import start_gib
 
+NO_SLOT = -1
+"""`WorkVm.slot` of a VM the hub placed on another device: it holds no slot here (the column is NULL)."""
 COLUMNS = (
-    "id, lima_name, slot, scope, task_id::text AS task_id, session_id::text AS session_id,"
+    f"id, lima_name, coalesce(slot, {NO_SLOT}) AS slot, scope, task_id::text AS task_id,"
+    " session_id::text AS session_id,"
     " requested_by::text AS requested_by, implicit, org_id::text AS org_id,"
     " wg_id::text AS wg_id, owner_id::text AS owner_id, size, cpus, memory_mib, disk_gib, image, state, created_at,"
-    " last_used_at, stopped_at, triggered_by::text AS triggered_by"
+    " last_used_at, stopped_at, triggered_by::text AS triggered_by, remote_placement::text AS remote_placement,"
+    " remote_target::text AS remote_target, remote_ticket"
 )
+INSERT = (
+    "INSERT INTO runner.workvm (id, lima_name, slot, scope, task_id, session_id, requested_by, implicit, org_id, wg_id,"
+    " owner_id, size, cpus, memory_mib, disk_gib, image, state, created_at, last_used_at, stopped_at, triggered_by,"
+    f" remote_placement, remote_target, remote_ticket, remote_key) VALUES ({', '.join(['%s'] * 25)})"
+    f" RETURNING {COLUMNS}"
+)
+"""One row of `_values`."""
+HERE = "remote_placement IS NULL"
+"""The rows of the VMs on this device (module docstring)."""
 LIVE_STATES = ("starting", "running", "stopping", "stopped", "deleting")
 MEMORY_STATES = ("starting", "running", "stopping", "deleting")
 """States in which a work VM holds its RAM (a stopped VM gives it back, 05-runner.md section 3.4)."""
@@ -69,6 +87,12 @@ class WorkVm:
     stopped_at: datetime | None
     triggered_by: str | None = None
     """The person whose turn requested the VM (ADR-083 section 2, migration 0026); None when unknown."""
+    remote_placement: str | None = None
+    """The hub's placement of a VM on another device (module docstring); None: the VM is on this device."""
+    remote_target: str | None = None
+    """The device that holds a placed VM."""
+    remote_ticket: str | None = None
+    """The ticket of the start of a placed VM: its polls answer the placement (`placed_source`)."""
 
 
 async def _rows(db: Any, query: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
@@ -103,8 +127,22 @@ async def for_session(db: Any, *, task_id: str, session_id: str) -> WorkVm | Non
 
 
 async def live(db: Any, *states: str) -> list[WorkVm]:
-    """Work VMs not deleted (only the given states when any), oldest first."""
-    query = f"SELECT {COLUMNS} FROM runner.workvm WHERE state <> 'deleted'"
+    """The work VMs on this device not deleted (only the given states when any), oldest first."""
+    return await _not_deleted(db, HERE, states)
+
+
+async def placed(db: Any, *states: str) -> list[WorkVm]:
+    """The sessions' work VMs on other devices, as `live`."""
+    return await _not_deleted(db, "remote_placement IS NOT NULL", states)
+
+
+async def every(db: Any, *states: str) -> list[WorkVm]:
+    """The sessions' work VMs wherever they run, as `live`."""
+    return await _not_deleted(db, "true", states)
+
+
+async def _not_deleted(db: Any, where: str, states: tuple[str, ...]) -> list[WorkVm]:
+    query = f"SELECT {COLUMNS} FROM runner.workvm WHERE state <> 'deleted' AND {where}"
     params: tuple[Any, ...] = ()
     if states:
         query += " AND state = ANY(%s)"
@@ -120,7 +158,7 @@ ENDED_LIMIT = 500
 async def ended_since(
     db: Any, since: datetime, excluded: Sequence[str] = (), limit: int = ENDED_LIMIT
 ) -> tuple[list[WorkVm], datetime | None]:
-    """The work VMs deleted after `since` of every scope but `excluded`, oldest first, at most `limit`
+    """The work VMs of this device deleted after `since` of every scope but `excluded`, oldest first, at most `limit`
     (the one sample of state `deleted` of a work VM that ended, `agent_runner.metrics.workvm._ended`), and the deletion
     time of the last one returned when the list was cut there (None when it holds every such VM): the next call goes on
     from that time. A row is `deleted` only once its instance is confirmed gone: Lima deleted it or its slot account
@@ -128,7 +166,7 @@ async def ended_since(
     or `stopped` and is never returned."""
     query = (
         f"SELECT {COLUMNS}, deleted_at AS ended_at FROM runner.workvm WHERE state = 'deleted' AND scope <> ALL(%s)"
-        " AND deleted_at > %s ORDER BY deleted_at, id LIMIT %s"
+        f" AND deleted_at > %s AND {HERE} ORDER BY deleted_at, id LIMIT %s"
     )
     rows = await _rows(db, query, (list(excluded), since, limit + 1))
     cut = len(rows) > limit
@@ -137,11 +175,11 @@ async def ended_since(
     return [WorkVm(**{key: value for key, value in row.items() if key != "ended_at"}) for row in rows], last
 
 
-def _values(vm: WorkVm) -> tuple[Any, ...]:
+def _values(vm: WorkVm, remote_key: bytes | None = None) -> tuple[Any, ...]:
     return (
         vm.id,
         vm.lima_name,
-        vm.slot,
+        vm.slot if vm.remote_placement is None else None,
         vm.scope,
         vm.task_id,
         vm.session_id,
@@ -160,22 +198,37 @@ def _values(vm: WorkVm) -> tuple[Any, ...]:
         vm.last_used_at,
         vm.stopped_at,
         vm.triggered_by,
+        vm.remote_placement,
+        vm.remote_target,
+        vm.remote_ticket,
+        remote_key,
     )
 
 
-async def insert(db: Any, vm: WorkVm) -> WorkVm:
-    """Insert a row; a second live VM of the scope or the slot raises `workvm_exists`."""
+async def insert(db: Any, vm: WorkVm, *, remote_key: bytes | None = None) -> WorkVm:
+    """Insert a row (`remote_key`: the sealed call key of a placed VM); a second live VM of the scope or the slot
+    raises `workvm_exists`."""
     try:
-        rows = await _rows(
-            db,
-            "INSERT INTO runner.workvm (id, lima_name, slot, scope, task_id, session_id, requested_by, implicit,"
-            " org_id, wg_id, owner_id, size, cpus, memory_mib, disk_gib, image, state, created_at, last_used_at,"
-            f" stopped_at, triggered_by) VALUES ({', '.join(['%s'] * 21)}) RETURNING {COLUMNS}",
-            _values(vm),
-        )
+        rows = await _rows(db, INSERT, _values(vm, remote_key))
     except psycopg.errors.UniqueViolation:
         raise RunnerError("workvm_exists") from None
     return WorkVm(**rows[0])
+
+
+async def remote_key(db: Any, workvm_id: str) -> bytes | None:
+    """The sealed call key of a placed VM (`placed_source`); None once the VM is deleted."""
+    rows = await _rows(db, "SELECT remote_key FROM runner.workvm WHERE id = %s", (workvm_id,))
+    return bytes(rows[0]["remote_key"]) if rows and rows[0]["remote_key"] is not None else None
+
+
+async def forget_placed(db: Any, workvm_id: str) -> None:
+    """Remove the row of a placed VM that never started: the hub gave its placement up and grants the start to this
+    device, whose VM takes the ID (`placed_source.PlacedSource.moved_here`)."""
+    await _rows(
+        db,
+        "DELETE FROM runner.workvm WHERE id = %s AND state = 'starting' AND remote_placement IS NOT NULL RETURNING id",
+        (workvm_id,),
+    )
 
 
 async def delete_reason(db: Any, workvm_id: str) -> str | None:
@@ -201,7 +254,7 @@ async def used_slots(db: Any) -> set[int]:
     """Slots held now: by a work VM that is not stopped (`SLOT_STATES`) and by pool entries (migration 0042)."""
     rows = await _rows(
         db,
-        "SELECT slot FROM runner.workvm WHERE state = ANY(%s) UNION SELECT slot FROM runner.workvm_pool",
+        f"SELECT slot FROM runner.workvm WHERE state = ANY(%s) AND {HERE} UNION SELECT slot FROM runner.workvm_pool",
         (list(SLOT_STATES),),
     )
     return {int(row["slot"]) for row in rows}
@@ -209,14 +262,15 @@ async def used_slots(db: Any) -> set[int]:
 
 async def vm_slots(db: Any) -> set[int]:
     """Slots held by a work VM that is not stopped (without pool entries)."""
-    rows = await _rows(db, "SELECT slot FROM runner.workvm WHERE state = ANY(%s)", (list(SLOT_STATES),))
+    rows = await _rows(db, f"SELECT slot FROM runner.workvm WHERE state = ANY(%s) AND {HERE}", (list(SLOT_STATES),))
     return {int(row["slot"]) for row in rows}
 
 
 async def parked(db: Any) -> dict[int, int]:
     """Stopped work VMs per slot (their disks stay in the slot's Lima home; they hold no slot)."""
     rows = await _rows(
-        db, "SELECT slot, count(*) AS n FROM runner.workvm WHERE state = 'stopped' GROUP BY slot ORDER BY slot"
+        db,
+        f"SELECT slot, count(*) AS n FROM runner.workvm WHERE state = 'stopped' AND {HERE} GROUP BY slot ORDER BY slot",
     )
     return {int(row["slot"]): int(row["n"]) for row in rows}
 
@@ -226,7 +280,7 @@ async def disk_in_use(db: Any, pool_disk_gib: int) -> int:
     entry made before it was recorded)."""
     rows = await _rows(
         db,
-        "SELECT (SELECT coalesce(sum(disk_gib), 0) FROM runner.workvm WHERE state <> 'deleted')"
+        f"SELECT (SELECT coalesce(sum(disk_gib), 0) FROM runner.workvm WHERE state <> 'deleted' AND {HERE})"
         " + (SELECT coalesce(sum(coalesce(disk_gib, %s)), 0) FROM runner.workvm_pool) AS gib",
         (pool_disk_gib,),
     )
@@ -238,7 +292,7 @@ async def disk_starting(db: Any, pool_disk_gib: int) -> int:
     entry made before its disk was recorded): the measured free space does not show their disks yet (ADR-2928)."""
     rows = await _rows(
         db,
-        "SELECT disk_gib AS gib FROM runner.workvm WHERE state = 'starting'"
+        f"SELECT disk_gib AS gib FROM runner.workvm WHERE state = 'starting' AND {HERE}"
         " UNION ALL SELECT coalesce(disk_gib, %s) FROM runner.workvm_pool WHERE state = 'starting'",
         (pool_disk_gib,),
     )
@@ -246,12 +300,13 @@ async def disk_starting(db: Any, pool_disk_gib: int) -> int:
 
 
 async def disks(db: Any) -> list[dict[str, Any]]:
-    """`slot`, `lima_name`, `state`, `disk_gib` and `image` of every work VM that is not deleted: the work VMs' disks of
-    the device's measured figures, each beside its slot's clone base of its image (`service.disk_measured_of`, #1855),
-    a `starting` one also charged as a start (`diskfit.start_gib`)."""
+    """`slot`, `lima_name`, `state`, `disk_gib` and `image` of every work VM of this device that is not deleted: the
+    work VMs' disks of the device's measured figures, each beside its slot's clone base of its image
+    (`service.disk_measured_of`, #1855), a `starting` one also charged as a start (`diskfit.start_gib`)."""
     return await _rows(
         db,
-        "SELECT slot, lima_name, state, disk_gib, image FROM runner.workvm WHERE state <> 'deleted' ORDER BY lima_name",
+        f"SELECT slot, lima_name, state, disk_gib, image FROM runner.workvm WHERE state <> 'deleted' AND {HERE}"
+        " ORDER BY lima_name",
     )
 
 
@@ -259,7 +314,7 @@ async def memory_in_use(db: Any) -> int:
     """MiB held by work VMs (states of `MEMORY_STATES`) and by pool entries."""
     rows = await _rows(
         db,
-        "SELECT (SELECT coalesce(sum(memory_mib), 0) FROM runner.workvm WHERE state = ANY(%s))"
+        f"SELECT (SELECT coalesce(sum(memory_mib), 0) FROM runner.workvm WHERE state = ANY(%s) AND {HERE})"
         " + (SELECT coalesce(sum(memory_mib), 0) FROM runner.workvm_pool) AS mib",
         (list(MEMORY_STATES),),
     )
@@ -371,12 +426,7 @@ async def _assign(
         if taken is None:
             return None
         vm = dataclasses.replace(build(str(taken["lima_name"]), int(taken["slot"])), disk_gib=int(taken["disk_gib"]))
-        await cursor.execute(
-            "INSERT INTO runner.workvm (id, lima_name, slot, scope, task_id, session_id, requested_by, implicit,"
-            " org_id, wg_id, owner_id, size, cpus, memory_mib, disk_gib, image, state, created_at, last_used_at,"
-            f" stopped_at, triggered_by) VALUES ({', '.join(['%s'] * 21)}) RETURNING {COLUMNS}",
-            _values(vm),
-        )
+        await cursor.execute(INSERT, _values(vm))
         row = await cursor.fetchone()
         assert row is not None
         return WorkVm(**row)
