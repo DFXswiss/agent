@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ops/task.capture.params.json",
+  "title": "operation task.capture params",
+  "description": "Parameters of the operation type task.capture (03-api.md section 9, ADR-2778); additionalProperties false.",
+  "$ref": "objects.json#/$defs/params_task_capture"
+}

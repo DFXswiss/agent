@@ -1,0 +1,8 @@
+{
+  "repo": "example-org/example-repo",
+  "list": "test-results",
+  "entry": "hub: tasks and sessions",
+  "title": "Repair the test run hub: tasks and sessions",
+  "text": "The run is red on the base branch as well.\nTwo tests of the queue fail since the last release.",
+  "wg_id": "01930002-0000-7000-8000-000000000002"
+}

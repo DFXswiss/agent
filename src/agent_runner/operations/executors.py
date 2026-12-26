@@ -20,6 +20,10 @@ and the executor fails one a hub accepted anyway.
 (`register.person_request`), the result is `{task_id}` of that task. The session reads the answers on its whiteboard
 (`get_whiteboard` level task) and is pinged for each one and for the close.
 
+`task.capture` (ADR-2778): the hub answered who repairs the entry when it accepted the registration
+(`register.task_capture`); the result is that answer, `{target}`, with `existing: true` when the target was open
+already, which the pipeline answers as `duplicate`. A subagent may ask as well: the operation asks nobody.
+
 `milestone.list`, `milestone.show`, `milestone.link_pr`, `milestone.link_task` (ADR-1049 section 8): the hub did the
 work when it accepted the registration (`register.milestone_fields` wrote its clear fields); the pipeline keeps the
 hub's answer in `checked`, and the result is that answer, or the operation fails with its error and reason.
@@ -37,7 +41,7 @@ from typing import Any
 
 from agent_runner.crypto.ids import uuid7
 from agent_runner.operations.extensions import OperationContext, OperationFailed
-from agent_runner.operations.register import MILESTONE_ANSWER, TODO_ANSWER
+from agent_runner.operations.register import CAPTURE_ANSWER, MILESTONE_ANSWER, TODO_ANSWER
 from agent_runner.sync.outbox import event_draft
 
 
@@ -91,6 +95,14 @@ async def request_person(ctx: OperationContext) -> dict[str, Any]:
     if not isinstance(task_id, str):
         raise OperationFailed("params_invalid", message="The request names no task.")
     return {"task_id": task_id}
+
+
+async def capture_answer(ctx: OperationContext) -> dict[str, Any]:
+    """`task.capture` (ADR-2778): the entry's target as the hub answered it. The executor decides nothing (E-76)."""
+    found = (ctx.operation.checked or {}).get(CAPTURE_ANSWER)
+    if not isinstance(found, dict):
+        raise OperationFailed("upstream_error", message="The hub sent no answer for this entry.")
+    return found
 
 
 MILESTONE_MESSAGES = {
@@ -170,4 +182,5 @@ EXECUTORS: dict[str, Callable[..., Any]] = {
     "task.todo_add": todo_answer,
     "task.todo_done": todo_answer,
     "task.todo_drop": drop_todo,
+    "task.capture": capture_answer,
 }
