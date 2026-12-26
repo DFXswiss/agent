@@ -472,6 +472,50 @@ describe('the name of a device', () => {
     // two labels of one short name are told apart by their numbers, the whole labels stay
     expect(shown.get(ids[3]!)).toEqual({ base: 'dfx02', source: 'label', number: 1, full: 'dfx02 (Mac mini M4)' });
   });
+
+  it('is the host name the hub knows while the label is missing or only hardware (ADR-3033)', () => {
+    const mini = { kind: 'platform', name_hint: 'Mac mini M4' };
+    const devices = listed([
+      { ...mini, host_name: 'runner-07' },
+      { ...mini, host_name: 'runner-08' },
+      { ...mini, host_name: 'runner-09' },
+      { ...mini, host_name: 'runner-10' },
+    ]);
+    const shown = deviceNames(
+      devices,
+      new Map([
+        [OTHER, 'Mac mini M4'],
+        [THIRD, 'runner-09 · Mac mini M4'],
+        [ids[3]!, 'Build machine'],
+      ]),
+    );
+    // five devices of one model read apart by their own names, without a number
+    expect(shown.get(DEVICE)).toEqual({ base: 'runner-07', source: 'host', number: null });
+    expect(shown.get(OTHER)).toEqual({ base: 'runner-08', source: 'host', number: null, full: 'Mac mini M4' });
+    // a label named the new way reads by its host part, a person's label stays
+    expect(shown.get(THIRD)).toEqual({
+      base: 'runner-09',
+      source: 'label',
+      number: null,
+      full: 'runner-09 · Mac mini M4',
+    });
+    expect(shown.get(ids[3]!)).toEqual({ base: 'Build machine', source: 'label', number: null });
+  });
+
+  it('numbers devices of one host name and keeps the hardware name while no host name is known', () => {
+    const devices = listed([
+      { kind: 'platform', name_hint: 'Mac mini M4', host_name: 'runner-07' },
+      { kind: 'platform', name_hint: 'Mac mini M4', host_name: 'RUNNER-07' },
+      { kind: 'platform', name_hint: 'Mac mini M4', host_name: 'runner-07.example.org' },
+    ]);
+    const shown = deviceNames(devices, new Map());
+    expect([...shown.values()].map((name) => [name.base, name.source, name.number])).toEqual([
+      ['runner-07', 'host', 2],
+      ['RUNNER-07', 'host', 1],
+      ['Mac mini M4', 'hint', null],
+    ]);
+    expect(devices.map((device) => device.host_name)).toEqual(['runner-07', 'RUNNER-07', undefined]);
+  });
 });
 
 describe('the short name of a label', () => {

@@ -4111,6 +4111,9 @@ The measured values open by themselves only for the warnings of the host beside 
   which evicts old entries; an event of these pages whose header names no device writes nothing at all.
   `agent-platform device list` does the same for an admin (all pages of the profile events, the same rule), and
   `device add --this-computer` names the new device after its Mac right away under the same rule.
+  Since ADR-3033 the label written is "<host name> · <hardware>" when the hub names the host name of a platform device (`host_name`), the host name alone without a hardware name, and the hardware name alone while no host name is known.
+  One exception to "never replaced": a device whose newest `device.profile` event (by position, from the same pages and the store) is verified and names exactly its hardware name gets "<host name> · <hardware>" once when the hub knows its host name; an unverifiable or pending newest event, and every other label, stays.
+  The new label no longer equals the hardware name, so this cannot repeat; the client also runs it when an admin opens `/platform/fleet` (once per org and sign-in, a failure at the next open), and `agent-platform device list` does the same.
 
 ### 7.4 Platform invitations (`/platform/invites`, `platform:inviter`)
 
@@ -4181,6 +4184,8 @@ all still shown, in these places:
   The name column shows only the device's own name: a label that also writes hardware (the hardware name, a Mac's hardware name in any case, a chip or a size such as "96 GB" or "28 cores") is shown without it, for example "dfx02" for "dfx02 Mac Studio M3 Ultra" or "dfx256" for "Mac mini M4 Pro (dfx256)" (`shortLabel`).
   The whole label stays the title of the name's link, a term of the search of the full list and a value "Label" on the device's page.
   A label that is nothing but hardware, and the hardware name of a device without a label, stay whole, and a name that more than one listed device shows gets its number as before.
+  Since ADR-3033 a platform device whose label is missing or nothing but hardware is named by the host name the hub serves (`host_name`), so devices of one model read apart without a number; a hardware-only label then stays the title of the link and the value "Label" on the device's page, and the hardware name a value of its own there.
+  The search and the order by name use the shown name; "· no. n" remains only for names that are truly equal.
   Only a hardware name in the form a Mac reports it (`<type> [<model>] [<chip> [<variant>]]`, for example "Mac Studio M3 Ultra") is split; any other name stands whole in the column of the model where the shown name does not already say it, and is never guessed apart.
   The CPU cores are the logical CPUs the runner reports (`capacity.cpus`), the total memory is `capacity.memory_total_mib`, and the total disk is `disk_limit_bytes` of the newest device sample, the size of the volume that holds the VMs.
   These totals stand apart from the bars of the use, and a value the device did not report is a dash.

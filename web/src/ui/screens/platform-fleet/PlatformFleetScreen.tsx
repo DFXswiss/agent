@@ -173,13 +173,20 @@ const MAIN = PAGE;
 const LINK = 'inline-flex min-h-11 min-w-0 items-center font-medium text-blue-800 underline [overflow-wrap:anywhere]';
 const FLEET = '/platform/fleet';
 
-/** Verifies the log of one of the admin's orgs and reads its names once (renders nothing). */
+/** Verifies the log of one of the admin's orgs, reads its names once and labels its devices once by their host names
+ *  (`device-names.ts`, ADR-3033; a lazy chunk as in the shell, a failure is tried at the next open) (renders nothing). */
 function NameSource({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const verified = useStore((state) => orgEntry(state.orgs, org).log !== null, app.store);
   useEffect(() => {
-    if (!verified) app.tasks.refreshLog(org).catch(() => false);
-    else pullOnce(app.tasks, org, org, { kinds: NAME_KINDS }).catch(() => 0);
+    if (!verified) {
+      app.tasks.refreshLog(org).catch(() => false);
+      return;
+    }
+    pullOnce(app.tasks, org, org, { kinds: NAME_KINDS }).catch(() => 0);
+    void import('../../../core/org/device-names')
+      .then((names) => names.labelUnnamedDevicesOnce(app.tasks, org))
+      .catch(() => null);
   }, [app, org, verified]);
   return null;
 }
@@ -2351,8 +2358,8 @@ function DeviceDetail({
             <Metric label={t('platform-fleet.col.vms')} testId="platform-fleet.device.inventory">
               <VmTotal device={device} groups={false} />
             </Metric>
-            {/* the hardware name the runner proposed, beside a label only: without a label it is the page's title */}
-            {shown.source === 'label' && device.name_hint !== undefined && (
+            {/* the hardware name the runner proposed, beside a label or a host name: alone it is the page's title */}
+            {shown.source !== 'hint' && device.name_hint !== undefined && (
               <Metric label={t('platform-fleet.hardware')} testId="platform-fleet.device.hardware">
                 {device.name_hint}
               </Metric>

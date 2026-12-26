@@ -22,8 +22,9 @@
   without a stored contact, `agent_hub.stream.presence`), agent version, capacity, `capacity_low`
   with `capacity_reasons` (`scheduler.core.Capacity.warning`, also in `workgroup` and `candidates`), the workgroups it
   is assigned to, `assigned_org` (assigned to the whole organization) and `vms` (live VMs of the
-  workgroups the user can read, with workgroup and occupying sessions, ordered by VM ID) and `name_hint` (as above);
-  newest enrolment first. A platform device also carries `serves` (ADR-471, rule E-50): the number of organizations
+  workgroups the user can read, with workgroup and occupying sessions, ordered by VM ID), `name_hint` (as above) and
+  `host_name` (the host name of a platform device, `agent_hub.device.host_name`, ADR-3033; absent while none is known
+  and always for an org device); newest enrolment first. A platform device also carries `serves` (ADR-471, rule E-50): the number of organizations
   it serves (it joins every organization with platform access by itself; one that excludes it for lack of platform
   access does not count), whether it joined this one by itself (`agent_hub.platformjoin.sql.self_joined`), and
   its occupying sessions and live VMs over every organization - counts only, nothing about other organizations.
@@ -86,6 +87,12 @@ def _name_hint(stored: str | None) -> dict[str, str]:
     """`name_hint` of a device row: the hardware name its runner proposed (`agent_hub.device.name_hint`), left out
     while none is known."""
     return {} if stored is None else {"name_hint": stored}
+
+
+def host_name_json(stored: str | None) -> dict[str, str]:
+    """`host_name` of a device row: the host name of a platform device (`agent_hub.device.host_name`, ADR-3033), left
+    out while none is known (always for an organization's own device, whose host name is never stored)."""
+    return {} if stored is None else {"host_name": stored}
 
 
 def _vm_rows(connection: Connection, where: str, params: tuple[Any, ...]) -> list[tuple[Any, ...]]:
@@ -240,7 +247,8 @@ def org_devices(
             " (SELECT count(*) FROM hub.session s WHERE s.device_id = d.id AND s.state = ANY(%(occupying)s)),"
             " (SELECT count(*) FROM hub.vm v WHERE v.device_id = d.id AND v.state <> 'deleted'),"
             # a row whose connection ended keeps the last contact time but is offline (agent_hub.stream.presence)
-            f" p.disconnected_at IS NULL, d.retired_at, d.retired_by, d.retire_reason, d.runner_version, {LOAD_COLUMNS}"
+            " p.disconnected_at IS NULL, d.retired_at, d.retired_by, d.retire_reason, d.runner_version, d.host_name,"
+            f" {LOAD_COLUMNS}"
             " FROM hub.org_member m JOIN hub.device d ON d.id = m.principal_id"
             " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
             f" WHERE m.org_id = %(org)s AND m.kind = 'device' AND m.removed_seq IS NULL{_keyset(window, params)}"
@@ -267,6 +275,7 @@ def org_devices(
                 "assigned_org": bool(row[7]),
                 "vms": vms.get(str(row[0]), []),
                 **_name_hint(row[9]),
+                **host_name_json(row[19]),
                 **_serves(row),
                 "retired": retirement_json(row[15], row[16], row[17]),
                 # KONZEPT E-89: the running and the expected runner version, `below_minimum_version` gets no work

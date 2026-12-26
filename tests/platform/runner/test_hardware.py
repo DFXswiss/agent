@@ -87,6 +87,37 @@ def test_other_systems_and_the_host_name_fallback() -> None:
     assert hardware.suggestion(platform="win32", hostname=broken) is None
 
 
+@pytest.mark.parametrize(
+    ("full", "expected"),
+    [
+        ("runner-07.example.org", "runner-07"),
+        ("runner-07", "runner-07"),
+        (" Runner-07.local\n", "Runner-07"),
+        ("localhost", None),
+        ("LOCALHOST.localdomain", None),
+        ("localhost.lan", None),
+        ("", None),
+        ("   ", None),
+        (".example.org", None),
+        ("r\u00e9seau-07.example.org", "r\u00e9seau-07"),
+        ("runner\u200b-07", "runner-07"),
+    ],
+)
+def test_this_host_name_is_the_first_label_of_the_host_name(full: str, expected: str | None) -> None:
+    """ADR-3033: the device's own name for `Agent-Host-Name`, whatever the hardware name is; never `localhost` or empty
+    (also not as the first label of a longer name)."""
+    assert hardware.this_host_name(lambda: full) == expected
+
+
+def test_this_host_name_without_a_readable_host_name() -> None:
+    def broken() -> str:
+        raise OSError("no name")
+
+    assert hardware.this_host_name(broken) is None
+    found = hardware.this_host_name()
+    assert found is None or 1 <= len(found) <= hardware.NAME_MAX
+
+
 def test_clean_makes_one_line_within_the_label_limit() -> None:
     assert hardware.clean(None) is None
     assert hardware.clean(" \t\n") is None

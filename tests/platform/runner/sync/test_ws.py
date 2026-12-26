@@ -31,11 +31,13 @@ from agent_runner.sync.ws import (
     EARLY_BEAT_S,
     FEATURES,
     HEARTBEAT_S,
+    HOST_HEADER,
     NAME_HEADER,
     RUNNER_VERSION,
     VERSION_HEADER,
     WsClient,
     connection_features,
+    host_headers,
     name_headers,
 )
 from agent_runner.vm import golden, records
@@ -626,6 +628,66 @@ def test_name_headers() -> None:
     assert name_headers(None) == {}
     assert name_headers(" \n ") == {}
     assert name_headers("MacBook Pro M4 Max") == {NAME_HEADER: "MacBook%20Pro%20M4%20Max"}
+
+
+@pytest.mark.parametrize(
+    ("host", "expected"),
+    [
+        ("runner-07.example.org", "runner-07"),
+        ("runner-07", "runner-07"),
+        ("r\u00e9seau-07.local", "r%C3%A9seau-07"),
+        ("localhost", None),
+        ("localhost.lan", None),
+        ("", None),
+        (" ", None),
+        (None, None),
+    ],
+)
+def test_host_headers(host: str | None, expected: str | None) -> None:
+    """ADR-3033: the first label of the host name, percent-encoded; none for an empty one or `localhost`."""
+    assert HOST_HEADER == "Agent-Host-Name"
+    assert host_headers(host) == ({} if expected is None else {HOST_HEADER: expected})
+
+
+def test_every_upgrade_names_the_host_name_read_again(harness: Harness) -> None:
+    """ADR-3033: every upgrade request carries `Agent-Host-Name` beside the hardware name, read again for each
+    connection, so a renamed computer reports its new name with its next connection."""
+
+    async def body() -> None:
+        hosts = iter(["runner-07.example.org", "runner-08"])
+
+        async with harness.env(
+            options={"device_name": lambda: "Mac mini M4", "host_name": lambda: next(hosts)}
+        ) as env:
+            env.hub.refuse_ws = 1
+            env.clock.on_sleep = lambda seconds: env.context.stopping.set() if seconds == HEARTBEAT_S else None
+            await asyncio.wait_for(env.sync.ws.run(env.context.stopping), 20)
+            assert env.hub.ws_hosts == ["runner-07", "runner-08"]
+            assert env.hub.ws_names == ["Mac%20mini%20M4", "Mac%20mini%20M4"]
+
+    run(body)
+
+
+@pytest.mark.parametrize("outcome", ["none", "localhost", "error"])
+def test_the_upgrade_without_a_host_name(harness: Harness, outcome: str) -> None:
+    """No host name, `localhost` or a failure to read it: no header, and the connection goes on; the log names the
+    class of a failure, never its text."""
+
+    async def body() -> None:
+        def host_name() -> str | None:
+            if outcome == "error":
+                raise RuntimeError("secret detail")
+            return None if outcome == "none" else "localhost"
+
+        async with harness.env(options={"host_name": host_name}) as env:
+            env.clock.on_sleep = lambda seconds: env.context.stopping.set() if seconds == HEARTBEAT_S else None
+            await asyncio.wait_for(env.sync.ws.run(env.context.stopping), 20)
+            assert env.hub.ws_hosts == [None]
+            log = env.log()
+            assert ("runner.sync host_name_failed error=RuntimeError\n" in log) is (outcome == "error")
+            assert "secret detail" not in log
+
+    run(body)
 
 
 def test_beat_soon_sends_the_next_heartbeat_at_once(harness: Harness) -> None:

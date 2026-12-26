@@ -9,13 +9,15 @@
   reasons, `memory_use`, `session_limit`), the device's `load` (ADR-819: its load score in percent with the CPU and
   RAM use it was computed from, the hub's time of the measurement and whether it is fresh; null for a device that
   never reported one), the device's VMs with workgroup and sessions and the
-  hardware name its runner proposed (`name_hint`) and, for a platform device, `serves` (ADR-471: the organizations it
+  hardware name its runner proposed (`name_hint`), the host name of a platform device (`host_name`, ADR-3033) and, for
+  a platform device, `serves` (ADR-471: the organizations it
   serves, whether it joined this one by itself, its sessions and VMs) and `runner_version` (KONZEPT E-89: the running
   and the expected runner version, `below_minimum_version` for a device the hub gives no work) and `start_failures`
   (rule E-78 point 6: the starts that failed there in the hub's window, `failing` when they take it out of the
   placement), and a device the log
   does not know is not shown. For an admin a
-  device without a label gets that proposal as its label once, without a question (`label_unnamed`, `named`). A device
+  device without a label gets "<host name> · <hardware>" (or the one known) as its label once, and one whose verified
+  label is only its hardware name gets that once, without a question (`label_unnamed`, `named`). A device
   whose hub row carries a retirement mark (`retired`, ADR-1006) is in no row; an admin gets each retired org device
   still in the log under `retired` with the `member remove` that takes it out (`next`).
 - `device unassign`: `device_unassign` plus the rotation of R (`membership.submit`), then the credential-key check;
@@ -41,7 +43,7 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import post_event, seal
 from agent_platform.hub import segment
 from agent_platform.orgs import EXPIRY_HOURS_MAX, crypto_refusal, device_unassign_org, find_org, now_text, with_retry
-from agent_platform.reader import VERIFIED, scope_events, settle
+from agent_platform.reader import VERIFIED, Settled, scope_events, settle
 from agent_runner.crypto import invite as invite_format
 from agent_runner.crypto.encoding import b64u_encode, format_time
 from agent_runner.crypto.errors import CryptoError
@@ -116,14 +118,60 @@ def name_hint(value: object) -> str | None:
         return None
 
 
+def host_name(value: object) -> str | None:
+    """A host name of the hub's list (`host_name`, ADR-3033) that is one label (a valid label without white space or
+    dot, not `localhost`), else None; twin of the web client's `hostName`."""
+    name = name_hint(value)
+    if name is None or name.lower() == "localhost" or any(char.isspace() or char == "." for char in name):
+        return None
+    return name
+
+
+def proposed_label(host: str | None, hint: str | None, fallback: bool = True) -> str | None:
+    """The label an admin writes for a device (ADR-3033): "<host name> · <hardware>", or the one of them that is known;
+    None when neither is, or when the two together exceed `LABEL_MAX` (then the hardware name alone when `fallback`);
+    twin of the web client's `proposedLabel`."""
+    if host is None:
+        return hint
+    if hint is None:
+        return host
+    both = f"{host} · {hint}"
+    return both if len(both) <= LABEL_MAX else hint if fallback else None
+
+
+def _label_of(event: Settled, ref: str) -> str | None:
+    """The label of a verified `device.profile` of `ref`, else None."""
+    body = event.body
+    if event.status != VERIFIED or event.header.get("ref") != ref or not isinstance(body, dict):
+        return None
+    label = body.get("label")
+    return label if isinstance(label, str) else None
+
+
+def newest_labels(account: Account, org: str) -> dict[str, str | None]:
+    """Device ID -> the label of its newest `device.profile` event by position (the unchecked header's `ref`), None
+    when that event is not verified (unverifiable, not yet readable) or holds no label."""
+    ring = account.keys(org)
+    newest: dict[str, Settled] = {}
+    for item in scope_events(account, org, {"kinds": DEVICE_PROFILE}):
+        event = settle(account, org, item, ring)
+        ref = event.raw.get("ref")
+        if isinstance(ref, str) and (ref not in newest or newest[ref].seq < event.seq):
+            newest[ref] = event
+    return {ref: _label_of(event, ref) for ref, event in newest.items()}
+
+
 def _hub_row(row: dict[str, Any]) -> dict[str, Any]:
     hint = name_hint(row.get("name_hint"))
+    host = host_name(row.get("host_name"))
     serves = row.get("serves")
     version = row.get("runner_version")
     failures = row.get("start_failures")
     return {
         **{key: row.get(key) for key in HUB_FIELDS},
         **({} if hint is None else {"name_hint": hint}),
+        # ADR-3033: the host name of a platform device (the hub sends none for an org device or while it knows none)
+        **({} if host is None else {"host_name": host}),
         # ADR-471: a platform device's organizations served, whether it joined this one by itself, its load
         **({"serves": serves} if isinstance(serves, dict) else {}),
         # KONZEPT E-89: the running and the expected runner version, `below_minimum_version` gets no work (the hub
@@ -183,25 +231,38 @@ def device_rows(account: Account, org: str) -> tuple[list[dict[str, Any]], list[
 
 
 def label_unnamed(account: Account, org: str, rows: list[dict[str, Any]]) -> list[str]:
-    """An admin names every device without a label once by the hardware name its runner proposed (`name_hint`): a
-    `device.profile` sealed and signed like `device rename`, without a question. A label a person set is never
-    touched: a device with any `device.profile` event counts as labelled, also one that cannot be verified
-    (`labelled`). A write that fails (no current org key, a refusal) is left for the next list. The devices named."""
+    """An admin names every device without a label once by what its runner names (ADR-3033): "<host name> ·
+    <hardware>" (`proposed_label`), the hardware name alone while the hub knows no host name: a `device.profile` sealed
+    and signed like `device rename`, without a question. A label is never replaced: a device with any
+    `device.profile` event counts as labelled, also one that cannot be verified (`labelled`). The one exception: a
+    device whose newest `device.profile` is verified and names exactly its hardware name (an earlier proposal) is
+    relabelled once to "<host name> · <hardware>" when the hub knows its host name (`newest_labels`, read only when
+    such a device is listed); the new label no longer equals the hardware name. A write that fails (no current org key,
+    a refusal) is left for the next list. The devices named; twin of the web client's `labelUnnamedDevices`."""
     if not account.org_log(org).state.is_admin(account.user_id):
         return []
     known = labelled(account, org)
     if known is None:
         return []
+    newest: dict[str, str | None] | None = None
     named = []
     for row in rows:
-        hint = (row["hub"] or {}).get("name_hint")
-        if row["label"] is not None or hint is None or row["device_id"] in known:
+        hub = row["hub"] or {}
+        hint, host = hub.get("name_hint"), hub.get("host_name")
+        if row["device_id"] not in known:
+            name = None if row["label"] is not None else proposed_label(host, hint)
+        elif host is None or hint is None or row["label"] != hint:
+            continue
+        else:
+            newest = newest_labels(account, org) if newest is None else newest
+            name = proposed_label(host, hint, fallback=False) if newest.get(row["device_id"]) == hint else None
+        if name is None:
             continue
         try:
-            device_rename(account, row["device_id"], hint, org)
+            device_rename(account, row["device_id"], name, org)
         except PlatformError:
             continue
-        row["label"] = hint
+        row["label"] = name
         named.append(row["device_id"])
     return named
 

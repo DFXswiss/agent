@@ -25,3 +25,31 @@ export function withNameHint(value: unknown): { readonly name_hint?: string } {
   const hint = nameHint(value);
   return hint === null ? {} : { name_hint: hint };
 }
+
+// The host name of a platform device (`host_name` of `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet`;
+// `agent_hub.device.host_name`, ADR-3033): the first label its runner names, the device's own name. The hub never sends
+// one for an organization's own device. It is a display name only: the page names the device by it while its label is
+// missing or nothing but hardware, and an admin's client writes it into the label (`device-names.ts`).
+
+/** The host name, or null when it is missing or not one label of 1–100 code points (no white space, dot or control
+ *  character, not `localhost`). */
+export function hostName(value: unknown): string | null {
+  const name = nameHint(value);
+  return name === null || /[\s.]/u.test(name) || name.toLowerCase() === 'localhost' ? null : name;
+}
+
+/** `{host_name}` for a row when the value is a host name, else nothing (rows without one keep their shape). */
+export function withHostName(value: unknown): { readonly host_name?: string } {
+  const host = hostName(value);
+  return host === null ? {} : { host_name: host };
+}
+
+/** The label an admin's client writes for a device (ADR-3033): "<host name> · <hardware>", the form of the labels
+ *  people write, or the one of them that is known; null when neither is, or when the two together exceed the label
+ *  limit (then the hardware name alone, as before ADR-3033, when `fallback`). */
+export function proposedLabel(host: string | undefined, hint: string | undefined, fallback = true): string | null {
+  if (host === undefined) return hint ?? null;
+  if (hint === undefined) return host;
+  const both = `${host} · ${hint}`;
+  return [...both].length <= NAME_MAX ? both : fallback ? hint : null;
+}

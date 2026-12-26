@@ -301,8 +301,13 @@ export function deviceOrder(
 // the hardware name of a device without a label: then the hardware name is the only name there is, and the number of
 // the device among the devices of that name tells it apart, as before.
 
+//
+// A platform device whose label is missing or nothing but hardware reads by the host name the hub knows for it
+// (`host_name`, ADR-3033): that is the device's own name, so five devices of one model read apart without a number. The
+// hardware-only label then stays in the name's title and on the device's page, as a label the name shortens does.
+
 /** Where the shown name of a device comes from. */
-export type DeviceNameSource = 'label' | 'hint' | 'none';
+export type DeviceNameSource = 'label' | 'host' | 'hint' | 'none';
 
 export interface DeviceName {
   /** The label without the hardware it also writes (`shortLabel`), else the label or the hardware name whole; null
@@ -385,12 +390,15 @@ export function deviceNames(
 ): ReadonlyMap<string, DeviceName> {
   const bases = devices.map((device): Omit<DeviceName, 'number'> => {
     const label = labels.get(device.device_id)?.trim() ?? '';
+    const host = device.host_name;
     if (label !== '') {
       const short = shortLabel(label, device.name_hint);
+      if (short === null && host !== undefined) return { base: host, source: 'host', full: label };
       return short === null || short === label
         ? { base: label, source: 'label' }
         : { base: short, source: 'label', full: label };
     }
+    if (host !== undefined) return { base: host, source: 'host' };
     const hint = device.name_hint?.trim() ?? '';
     return hint === '' ? { base: null, source: 'none' } : { base: hint, source: 'hint' };
   });
