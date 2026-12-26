@@ -154,6 +154,8 @@ The calls of these kinds:
   - Reason: the hub sends the query to the log store inside the request and waits up to 20 s for its answer (`agent_hub.loki.client.TIMEOUT_SECONDS`, applied in `agent_hub.loki.client.fetch`, which `agent_hub.loki.routes` calls); it reads up to 16 MiB of it (`agent_hub.loki.client.MAX_BODY_BYTES`).
     It is the only call to another system inside a request of the hub (the outbound clients found by a search for `httpx` in `src/agent_hub`: the other ones, web push and the GitHub App, run in a worker or a job).
   - Proposal: accept and return or a job (section 4) - the request records the query and answers at once, a job of the hub runs it, and the device fetches the result with calls that each answer within 100 ms.
+  - Repair: #2868 builds the proposal on the owner's order of 2026-12-26 to repair the row of this call; the hub answers `pending` once the query is admitted and runs it after the request, for every device that announced `loki.pending`.
+    The request of an older runner still waits for the log store, so the call stays open for it until no such runner is left.
 
 This section lists the calls of these kinds that exist at the snapshot of section 6.
 A call of one of these kinds that is found later or enters `develop` after the snapshot is reported for the owner's decision: the pull request that finds it adds a row of its own under rule E-87 to [part D of the concept file](../KONZEPT.md#d-offen), in the form of that list and closed by the owner's decision, and does not list the call here.

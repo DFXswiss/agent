@@ -6157,7 +6157,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A plain read: nothing is stored, audited as an unchanged write (`request.write`)
 - Endpoint: `POST /v1/device/loki/query` **(LOKI-01, ADR-775 §1, §4, §5)**
   - Right: device:session
-  - Request → Response: `{operation_id, session_id, attempt, params}` (`attempt` 1–4, `params` of `loki.query`) → `{outcome:"ok", result}` or `{outcome:"failed", code, message, retryable}`: the hub runs one attempt of a session's `loki.query` with its own login at the log store.
+  - Request → Response: `{operation_id, session_id, attempt, params}` (`attempt` 1–4, `params` of `loki.query`) → `{outcome:"pending"}`, `{outcome:"ok", result}` or `{outcome:"failed", code, message, retryable}`: the hub runs one attempt of a session's `loki.query` with its own login at the log store.
     An operation that is unknown, not a `loki.query` of that session or not of the asking device is `404 not_found`.
     The hub refuses (`failed`, audit `loki.read` `denied`) an operation that is not `accepted`/`executing`, a session that ended or a closed task, a workgroup not released (`rights_denied`), a task with a session that has not ended outside the permitted provider families
     (an own `api_key` or `subscription` of the first program's family `claude` or the second program's family `openai`, `agent_hub.agents.combinations.LOG_PROVIDERS`, ADR-775 section 3 as amended on 2026-12-23; DFX access and every other family are outside),
@@ -6170,7 +6170,10 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     then it sends `GET {url}/loki/api/v1/query_range` (one total deadline of 20 s, no redirects, the answer read as a stream of at most 16 MiB - beyond: `upstream_error`), parses and shapes the answer in a worker thread, records the outcome and the number of entries and audits them in a second `loki.read` (`ok`/`failed`);
     before it relays an `ok` answer it checks the task's sessions again (ADR-775 §3): a session the hub by then knows to resume, run outside the permitted access or hold an open claim of a start outside it withholds the result - the answer is `failed` `rights_denied`, while the record and the second `loki.read` stay `ok` with the entry count, so `logs_read` stays set;
     the result passes through memory only.
-    With its call to the log store inside the request and the deadline of 20 s, this route is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
+    A device that announced `loki.pending` gets `pending` as soon as the attempt is admitted (contracts/changes/LOKI-PENDING.md, ADR-1191 section 4): the query runs after the request (`agent_hub.loki.pending`), and the device asks again with the same body.
+    The answer waits for it in the memory of the hub's process at most 60 s after the query ended and is handed out once, after the check of the task's sessions; afterwards, and after a restart of the hub, the attempt is one that ran already.
+    Every request of such a device is an ordinary call of rule [E-87](../KONZEPT.md#e-87).
+    The request of an older runner, which does not know `pending`, still waits for the log store, with the deadline of 20 s: for it this route is open under that rule ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6) until no such runner is left.
 - Endpoint: `POST /v1/device/loki/claim` **(LOKI-02, ADR-775 §3)**
   - Right: device:session
   - Request → Response: `{session_id, position}` (`position`: the device's outbox position at the claim) → `{granted}`: while the hub sends `outside_claims` in the desired state, the device claims a start or resume of its session on a model access outside the permitted one before it makes it.

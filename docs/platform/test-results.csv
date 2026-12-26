@@ -35,11 +35,11 @@ hub/autofix,2026-12-25T01:25:15Z,109.350,4,pass,
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass,
 
-hub/automerge,2026-12-26T16:09:28Z,377.583,4,fail,2027-01-10T00:00:00Z
+hub/automerge,2026-12-26T16:56:13Z,349.105,4,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
-hub/automerge: decisions of the hub,2026-12-26T16:14:04Z,356.522,4,pass,
+hub/automerge: decisions of the hub,2026-12-26T17:00:29Z,407.598,4,pass,
 
 hub/automerge: read reasons,2026-12-25T02:25:49Z,247.635,4,pass,
 
@@ -63,7 +63,7 @@ hub/capacity,2026-12-26T14:47:49Z,314.660,4,pass,2026-12-28T00:00:00Z
 
 hub/capacity: rebalance and run placement,2026-12-25T02:06:22Z,231.042,4,pass,
 
-hub/capacity: work start,2026-12-26T13:37:46Z,575.543,4,fail,2027-01-24T00:00:00Z
+hub/capacity: work start,2026-12-26T15:16:29Z,650.828,2,fail,2027-01-24T00:00:00Z
 
 hub/central,2026-12-25T08:38:17Z,230.657,2,pass,
 
@@ -119,7 +119,7 @@ hub/guest link and host bridge,2026-12-26T14:03:05Z,177.726,2,fail,2027-01-09T00
 
 hub/launcher and mac booking,2026-12-26T10:46:07Z,112.732,2,pass,
 
-hub/logs,2026-12-26T12:38:10Z,268.865,4,pass,
+hub/logs,2026-12-26T16:13:38Z,425.355,2,pass,
 
 hub/main agents and me,2026-12-25T04:29:32Z,77.656,4,pass,
 
@@ -325,7 +325,7 @@ runner/install and metrics,2026-12-25T14:12:11Z,35.171,4,pass,
 
 runner/login,2026-12-25T02:58:33Z,215.116,2,pass,
 
-runner/logs and mail,2026-12-24T13:34:30Z,87.100,4,pass,
+runner/logs and mail,2026-12-26T13:49:12Z,98.551,2,pass,
 
 runner/mac,2026-12-26T10:43:59Z,22.206,2,pass,
 
@@ -351,7 +351,7 @@ runner/store pool,2026-12-25T20:33:09Z,80.890,2,pass,
 
 runner/subagents,2026-12-26T15:10:47Z,197.988,4,pass,
 
-runner/sync,2026-12-25T12:15:57Z,103.467,4,pass,
+runner/sync,2026-12-26T13:50:32Z,149.820,2,pass,
 
 runner/task wipe and vault,2026-12-26T12:29:04Z,127.253,4,pass,
 
