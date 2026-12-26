@@ -341,10 +341,10 @@ def test_with_records_the_executor_takes_the_reviews_of_the_review_columns(recor
 
 def test_the_switched_statement_appends_the_review_columns_to_the_one_from_before() -> None:
     """Review 2 of #2296, defect 4: the executor's statement of the switch off is the one from before the switch."""
-    columns, rest = engine._ROW.split(" FROM ", 1)
+    columns, rest = engine._ROW.split(" FROM hub.", 1)
     assert "review" not in columns
     assert "open_blockers" not in engine._ROW + engine._ROW_RECORDED
-    assert columns + ", " + review_columns.COLUMNS + " FROM " + rest == engine._ROW_RECORDED
+    assert columns + ", " + review_columns.COLUMNS + " FROM hub." + rest == engine._ROW_RECORDED
     assert engine.row_statement(classes=False, records=False) == engine._ROW
     assert engine.row_statement(classes=False, records=True) == engine._ROW_RECORDED
     # #2383: the merge blockers are counted at the head the statement reads, never taken from `p.open_blockers`
@@ -353,9 +353,9 @@ def test_the_switched_statement_appends_the_review_columns_to_the_one_from_befor
         " AND b.head_sha = p.head_sha AND b.kind = 'review')"
     )
     assert counted == engine.HEAD_BLOCKERS
-    assert engine.row_statement(classes=True, records=False) == columns + ", " + counted + " FROM " + rest
+    assert engine.row_statement(classes=True, records=False) == columns + ", " + counted + " FROM hub." + rest
     assert engine.row_statement(classes=True, records=True) == (
-        columns + ", " + counted + ", " + review_columns.COLUMNS + " FROM " + rest
+        columns + ", " + counted + ", " + review_columns.COLUMNS + " FROM hub." + rest
     )
     assert "open_blockers" not in engine._ROW_BLOCKERS + engine._ROW_RECORDED_BLOCKERS
 

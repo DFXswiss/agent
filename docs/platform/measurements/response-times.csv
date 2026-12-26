@@ -189,6 +189,12 @@ GET /o/{org}/topics/{topic}/automation,0,0,
 
 GET /o/{org}/topics/{topic}/automation/all,0,0,
 
+GET /o/{org}/topics/{topic}/backlog,0.6,2026-12-24T22:57:02.166Z,
+
+GET /o/{org}/topics/{topic}/backlog/sprints/{sprint},0.6,2026-12-24T22:57:06.485Z,
+
+GET /o/{org}/topics/{topic}/backlog/tasks,0.6,2026-12-24T22:57:10.778Z,
+
 GET /o/{org}/topics/{topic}/board,0,0,
 
 GET /o/{org}/topics/{topic}/board/columns/{column},0,0,
@@ -441,7 +447,7 @@ POST /v1/device/launcher/orders/{id}/result,0,0,
 
 POST /v1/device/launcher/report,0,0,
 
-GET /v1/device/logs,3.4,2026-12-24T19:16:06.431Z,
+GET /v1/device/logs,5.6,2026-12-25T07:38:21.672Z,
 
 POST /v1/device/loki/claim,6.4,2026-12-24T20:46:11.916Z,
 
@@ -473,7 +479,7 @@ POST /v1/device/operations,768.1,2026-12-24T08:58:08.345Z,
 
 POST /v1/device/orchestrator-pairings,7.4,2026-12-24T20:54:20.072Z,
 
-POST /v1/device/outbox,123.1,2026-12-25T00:06:15.712Z,
+POST /v1/device/outbox,110.9,2026-12-25T18:23:44.632Z,
 
 GET /v1/device/personal-rules/{owner},0,0,
 
@@ -483,7 +489,7 @@ GET /v1/device/platform-key,7.2,2026-12-24T08:58:07.067Z,
 
 POST /v1/device/platform-key/wraps,5.0,2026-12-24T20:47:11.798Z,
 
-GET /v1/device/platform-log,92.4,2026-12-24T08:58:09.224Z,
+GET /v1/device/platform-log,4.2,2026-12-25T07:38:26.483Z,
 
 POST /v1/device/pr-involvement,133.9,2026-12-24T08:58:02.483Z,
 
@@ -491,13 +497,13 @@ POST /v1/device/pr-links,243.9,2026-12-24T08:52:20.837Z,
 
 GET /v1/device/pr-links/{wg}/{epoch}/{tag},299.5,2026-12-24T08:55:31.953Z,
 
-POST /v1/device/pr-outcomes,888.8,2026-12-24T08:56:53.299Z,
+POST /v1/device/pr-outcomes,5.3,2026-12-25T20:02:02.298Z,
 
 GET /v1/device/pr-watch,4.8,2026-12-25T01:24:54.475Z,
 
 POST /v1/device/pr-watch,482.6,2026-12-24T08:58:08.170Z,
 
-GET /v1/device/pull,4.4,2026-12-24T23:51:05.744Z,
+GET /v1/device/pull,4.0,2026-12-25T07:38:54.786Z,
 
 POST /v1/device/relay-grants,0,0,
 
@@ -521,7 +527,7 @@ POST /v1/device/sessions/{session}/browser/live,3.6,2026-12-24T20:57:14.800Z,
 
 GET /v1/device/sessions/{session}/orchestrator,5.0,2026-12-24T20:17:28.092Z,
 
-GET /v1/device/state,486.5,2026-12-24T08:58:09.087Z,
+GET /v1/device/state,2.3,2026-12-25T17:49:50.070Z,
 
 GET /v1/device/subscriptions,3.4,2026-12-24T20:31:30.995Z,
 
@@ -529,9 +535,9 @@ GET /v1/device/subscriptions/{id},2.8,2026-12-24T20:31:46.883Z,
 
 PUT /v1/device/subscriptions/{id},14.3,2026-12-24T22:32:50.320Z,
 
-GET /v1/device/tasks/{task},496.4,2026-12-24T08:57:43.509Z,
+GET /v1/device/tasks/{task},8.6,2026-12-25T07:39:00.674Z,
 
-GET /v1/device/tasks/{task}/ci,5.4,2026-12-24T23:51:57.408Z,
+GET /v1/device/tasks/{task}/ci,4.3,2026-12-25T07:39:05.644Z,
 
 PUT /v1/device/tasks/{task}/modes/{mode},0,0,
 
@@ -573,11 +579,11 @@ GET /v1/device/workgroups/{wg}/metrics,7.7,2026-12-24T19:10:49.635Z,
 
 GET /v1/device/workgroups/{wg}/operations,616.8,2026-12-24T08:57:47.378Z,
 
-GET /v1/device/workgroups/{wg}/tasks,3.0,2026-12-24T20:19:19.831Z,
+GET /v1/device/workgroups/{wg}/tasks,6.1,2026-12-25T07:39:10.490Z,
 
 GET /v1/device/workgroups/{wg}/usage,583.8,2026-12-24T08:57:28.530Z,
 
-GET /v1/device/wraps,83.3,2026-12-24T08:58:09.265Z,
+GET /v1/device/wraps,4.2,2026-12-25T07:39:37.711Z,
 
 POST /v1/device/wraps,5.5,2026-12-24T20:59:11.136Z,
 
@@ -717,13 +723,13 @@ POST /v1/me/step-confirmations/{confirmation_id}/confirm,4.8,2026-12-24T20:55:03
 
 POST /v1/me/step-confirmations/{confirmation_id}/decline,0,0,
 
-GET /v1/me/subscriptions,5.3,2026-12-25T05:14:52.116Z,
+GET /v1/me/subscriptions,4.0,2026-12-25T07:40:06.900Z,
 
-GET /v1/me/subscriptions/summary,245.1,2026-12-24T08:58:08.958Z,
+GET /v1/me/subscriptions/summary,23.8,2026-12-25T07:40:13.531Z,
 
-GET /v1/me/subscriptions/usage,2.7,2026-12-24T20:25:52.390Z,
+GET /v1/me/subscriptions/usage,4.0,2026-12-25T07:40:27.345Z,
 
-GET /v1/me/subscriptions/usage/hours,3.9,2026-12-24T19:16:06.431Z,
+GET /v1/me/subscriptions/usage/hours,3.6,2026-12-25T07:40:44.640Z,
 
 GET /v1/me/tasks/counts,11.3,2026-12-24T20:23:24.742Z,
 
@@ -993,7 +999,7 @@ GET /v1/orgs/{org}/subscription-transfers/{id},4.5,2026-12-24T20:32:03.158Z,
 
 PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription},16.4,2026-12-25T05:15:24.289Z,
 
-GET /v1/orgs/{org}/subscriptions,9.6,2026-12-25T05:15:02.712Z,
+GET /v1/orgs/{org}/subscriptions,6.0,2026-12-25T07:40:55.033Z,
 
 GET /v1/orgs/{org}/support,3.8,2026-12-24T17:54:47.861Z,
 
@@ -1079,7 +1085,7 @@ POST /v1/platform/devices/{device}/retire,6.0,2026-12-24T20:58:37.729Z,
 
 PUT /v1/platform/devices/{device}/vm-class,0,0,
 
-GET /v1/platform/enrollments,2.9,2026-12-24T20:37:19.223Z,
+GET /v1/platform/enrollments,2.6,2026-12-25T07:40:59.564Z,
 
 GET /v1/platform/fleet,0,0,
 

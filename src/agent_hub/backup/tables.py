@@ -954,6 +954,16 @@ EXCLUDED: Mapping[str, str] = {
         " audit chain, a restored hub's next changes write such rows again, and the periodic review"
         " (models.access_review) decides again for the live sessions it covers"
     ),
+    "access_candidate": (
+        "the prepared candidate lists of the access decision (ADR-1963, migration 20261222133005_access_candidate),"
+        " derived from the records, uses and logs, their verdicts under a MAC of the hub's own key: a restored hub's"
+        " job access.candidate_rows builds them again, and until then the decision judges every candidate in the"
+        " request"
+    ),
+    "access_candidate_list": (
+        "the versions of the prepared candidate lists (ADR-1963, migration 20261222133005_access_candidate), derived"
+        " like access_candidate and built again with it"
+    ),
     "device_decision_carry": (
         "runtime state: the carries of a former operator root the devices asked for in their outbox pushes (migration"
         " 20261221211500_device_decision); the decision itself is in device_decision and the audit chain, and a"

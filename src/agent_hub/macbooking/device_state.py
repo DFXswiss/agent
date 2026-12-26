@@ -30,10 +30,9 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     if not request.config.features.enabled(MAC_BOOKING):
         return {FIELD: OMIT}
     found = []
-    for booking in store.on_device(request.connection, request.device_id, request.now):
+    for booking, held in store.on_device(request.connection, request.device_id, request.now):
         if store.pending_request(booking):
             continue  # its own mac.request books the box (in the runner's queue); the runner books none for it here
-        held = store.holder(request.connection, booking.id)
         found.append(
             {
                 "booking_id": str(booking.id),

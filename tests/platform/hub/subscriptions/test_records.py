@@ -8,11 +8,13 @@ from __future__ import annotations
 
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
 from agent_hub.credentials import records
 from agent_hub.crypto.ids import uuid7
+from agent_hub.models import candidate_rows
 from tests.platform.hub.conftest import SignedClient
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor
@@ -339,3 +341,32 @@ def test_the_measuring_device_renews_a_further_subscription(desk: Desk) -> None:
     _offline(desk, device)
     again = desk.record(writer, KIND, record_id=record_id, version=5, author=device)
     assert _device_put(client, writer, again, 4, None).json() == {"version": 5}
+
+
+def test_a_committed_record_write_announces_its_candidate_lists_and_a_refused_one_nothing(
+    desk: Desk, monkeypatch: Any
+) -> None:
+    """ADR-1963 section 2 (option (b) of the coordinating session, 2026-12-22): `PUT /v1/subscriptions/{id}` of a
+    user's record, `PUT /v1/device/subscriptions/{id}` and `DELETE /v1/subscriptions/{id}` announce, after their
+    commit, the prepared candidate lists that hold the record (`candidate_rows.moved`, `record`), which the worker
+    builds after the answer; a refused write announces nothing. A user's record moves no other record's list (no
+    `owner`)."""
+    moved: list[dict[str, Any]] = []
+    monkeypatch.setattr(candidate_rows, "moved", lambda **ids: moved.append(ids))
+    writer, device = desk.scene.writer, desk.scene.device
+    record = _created(desk, writer)
+    record_id = UUID(str(record["header"]["id"]))
+    assert moved == [{"record": record_id}]
+    # a version that is stored already: refused, nothing announced
+    assert _put(writer, _record(desk, writer, record_id=str(record_id), version=1), 0).status_code == 409
+    assert moved == [{"record": record_id}]
+    # a new version from a device (a renewal of its token)
+    request = _request(desk, writer, device)
+    newer = _record(desk, writer, record_id=str(record_id), version=2, author=device)
+    assert _device_put(desk.client(device), writer, newer, 1, request).status_code == 200
+    assert moved == [{"record": record_id}] * 2
+    # an unknown record cannot be removed: nothing announced
+    assert writer.browser.delete(f"/v1/subscriptions/{uuid7()}").status_code == 404
+    assert moved == [{"record": record_id}] * 2
+    assert writer.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 200
+    assert moved == [{"record": record_id}] * 3

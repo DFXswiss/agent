@@ -9,6 +9,8 @@ from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
+import pytest
+
 from agent_hub.credentials.eligibility import eligible_device_ids
 from agent_hub.credentials.records import identity_key, load_identity, record_json
 from agent_hub.crypto import credential as credential_format
@@ -16,6 +18,7 @@ from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, forma
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
 from agent_hub.log.wraps import cred_readers
+from agent_hub.models import candidate_rows, verdict_key
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import verdict
 from tests.platform.hub.agents.own import own_agent
@@ -627,3 +630,45 @@ def test_an_admins_agent_writes_for_the_organization_until_the_log_removes_it(de
     response = draft.post(admin, wraps)
     assert response.status_code == 200, response.text
     assert (_verdict(desk, by_agent), _verdict(desk, by_admin)) == (verdict.UNVERIFIABLE, verdict.VERIFIED)
+
+
+def test_the_prepared_candidate_list_judges_a_record_of_an_organization_as_the_verdict_does(desk: Desk) -> None:
+    """ADR-1963 with ADR-1892: the prepared candidate rows of the organization judge its own records by the readers of
+    its own `cred` scope (`Writers` with `org`), give the verdict `of_records` gives, and judge them again once an
+    entry of the organization's own log moved the basis."""
+    world = desk.world
+    draft = world.public_org()
+    admin, member = draft.founder, world.user()
+    world.join(draft, member)
+    records = [_org_record(desk, draft, admin), _org_record(desk, draft, admin)]
+    for record in records:
+        _released(desk, record, draft.id, used=10)
+    config = desk.hub.config
+    key = verdict_key.derive(config.signing_key, config.hub_key_id)
+    owner, now = UUID(draft.id), desk.hub.clock()
+
+    def read() -> list[str]:
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            return candidate_rows.read(connection, owner, None, now, key).verdicts
+
+    judged = 0
+    real = verdict.judged
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        nonlocal judged
+        judged += 1
+        return real(*args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(verdict, "judged", counted)
+        assert read() == [verdict.VERIFIED] * 2
+        assert judged == 2
+        assert read() == [verdict.VERIFIED] * 2
+        assert judged == 2
+        world.join(draft, world.user())  # the organization's own log moved
+        assert read() == [verdict.VERIFIED] * 2
+        assert judged == 4
+    with desk.hub.pool.connection() as connection:
+        assert verdict.of_records(connection, [(record, owner) for record in records], None) == dict.fromkeys(
+            records, verdict.VERIFIED
+        )

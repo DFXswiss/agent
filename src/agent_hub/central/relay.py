@@ -51,6 +51,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.central import store
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.device.features import announced
 from agent_hub.errors import HubError
 
 Connection = psycopg.Connection[Any]
@@ -136,11 +137,7 @@ def serves(connection: Connection, device: UUID, root_key: bytes, online: Online
     """`device` is a valid central executor that announced `central.relay` and is online (`store.online`, the check of
     `store.candidates`): a crashed or disconnected executor keeps its certificate and its features, but serves
     nothing, so its sessions go to another executor (ADR-538 section 1)."""
-    return (
-        store.is_executor(connection, device, root_key)
-        and bool(store._announced(connection, [device], FEATURE))
-        and bool(store.online(connection, [device], now=online.now, online_seconds=online.seconds))
-    )
+    return device in _serving(connection, [device], root_key, online)
 
 
 def _current_keys(connection: Connection, sessions: Iterable[UUID]) -> dict[UUID, tuple[UUID, bytes]]:
@@ -158,8 +155,17 @@ def _newest_grants(connection: Connection, sessions: Iterable[UUID]) -> dict[tup
 
 
 def _serving(connection: Connection, executors: Iterable[UUID], root_key: bytes, online: Online) -> set[UUID]:
-    """The executors among `executors` that serve the relay now (`serves`, each checked once)."""
-    return {executor for executor in set(executors) if serves(connection, executor, root_key, online)}
+    """The executors among `executors` that serve the relay now (`serves`), whatever their number from one read
+    (`store.executor_facts`); none without a statement for no executor."""
+    asked = set(executors)
+    if not asked:
+        return set()
+    valid = store.executor_facts(connection, root_key)
+    return {
+        found.device
+        for found in valid.values()
+        if found.device in asked and found.takes(store.RELAY) and found.online(online.now, online.seconds)
+    }
 
 
 def _live_rows(connection: Connection) -> list[Any]:
@@ -265,7 +271,7 @@ def grants_for(
     connection: Connection, device: UUID, sessions: Iterable[str], root_key: bytes, online: Online
 ) -> dict[str, dict[str, str]]:
     """`sessions[].relay` of the device's sessions (module docstring); empty for a runner without `model.relay`."""
-    if not store._announced(connection, [device], RUNNER_FEATURE):
+    if not announced(connection, device, RUNNER_FEATURE):
         return {}
     wanted = [UUID(session) for session in sessions]
     keys = _current_keys(connection, wanted)

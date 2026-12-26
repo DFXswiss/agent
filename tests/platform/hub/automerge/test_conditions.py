@@ -142,6 +142,10 @@ CASES = [
     # the pull request is closed or merged meanwhile
     ("closed", {"open": False}),
     ("draft", {"draft": True}),
+    # ADR-695, addendum of 2026-12-25: a label `waits-for:<login>` and an open earlier pull request, also of a draft
+    ("waits_for", {"waits_for": True}),
+    ("waits_for", {"waits_for": True, "earlier_open": True, "draft": True}),
+    ("earlier_open", {"earlier_open": True, "draft": True}),
     # decision D3: never a pull request from a fork
     ("fork", {"fork": True}),
     # ADR-695 section 2: never into a release branch, whatever `auto_merge.bases` says
@@ -228,6 +232,8 @@ def test_the_first_missing_condition_is_named_in_the_order_of_the_contract() -> 
     breaks: list[tuple[str, dict[str, Any]]] = [
         ("not_eligible", {"change_class": "none"}),
         ("closed", {"open": False}),
+        ("waits_for", {"waits_for": True}),
+        ("earlier_open", {"earlier_open": True}),
         ("draft", {"draft": True}),
         ("fork", {"fork": True}),
         ("release_base", {"base_release": True}),

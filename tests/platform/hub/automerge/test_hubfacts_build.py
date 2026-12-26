@@ -245,6 +245,7 @@ EXPECTED = {
     "ready_hold": {"state": "none", "holder": None, "else": "none"},
     "review2_model_read": True,
     "check_details": {"not_started": [], "helpers": [], "time_limit": []},
+    "after_pulls": [],
 }
 
 

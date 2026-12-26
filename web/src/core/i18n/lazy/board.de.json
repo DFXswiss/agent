@@ -22,7 +22,7 @@
   "sprint.none": "Dieses Scrum-Board hat keinen aktiven Sprint.",
   "sprint.active": "Dieses Scrum-Board zeigt seinen aktiven Sprint.",
   "column.limit": "Limit {max}",
-  "column.over": "Über seinem Limit von {max}",
+  "column.over": "Über ihrem Limit von {max}",
   "column.choice": "Spalte",
   "column.empty": "Keine Karten",
   "column.all": "Alle {count} anzeigen",
