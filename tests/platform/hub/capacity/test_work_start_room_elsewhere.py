@@ -85,6 +85,13 @@ ROOM_THERE = " Another device had room, but this start is not placed there."
 ONE_CORE_ADVICE = " End work VMs you no longer need, or ask again later."
 
 
+def started_run(scene: Moves, session: str, state: str = "executing") -> None:
+    """A `test.run` of the session on its own device, decided now as `agent_hub.operations.register` decides one: a
+    running turn with it is never cut (`marks.cut_prompt` reads the operations decided in the turn)."""
+    found = operation(scene, session, state=state)
+    scene.desk.execute("UPDATE hub.operation SET decided_at = %s WHERE id = %s", scene.now(), found)
+
+
 @pytest.mark.parametrize("state", ["working", "idle"])
 def test_a_test_vm_of_a_full_device_ends_with_the_true_reason(scene: Moves, state: str) -> None:
     """The case of production on 2026-12-26: a main session's `test.run` waits for the disk of its full device while
@@ -92,7 +99,7 @@ def test_a_test_vm_of_a_full_device_ends_with_the_true_reason(scene: Moves, stat
     records the room elsewhere, and the refusal names the binding instead of saying that no device came free. It never
     advises fewer cores for one core."""
     _, session = scene.task(state=state)
-    operation(scene, session)
+    started_run(scene, session)
     scene.desk.online(scene.short, MINI_FULL, load=(5, 10))
     scene.desk.online(scene.room, ROOMY, load=(55, 30))
     client = scene.fleet.client(scene.short)
@@ -109,7 +116,7 @@ def test_a_test_vm_of_a_full_device_ends_with_the_true_reason(scene: Moves, stat
 
 def test_a_refusal_without_room_elsewhere_names_no_other_device(scene: Moves) -> None:
     _, session = scene.task(state="working")
-    operation(scene, session)
+    started_run(scene, session)
     scene.desk.offline(scene.room)
     scene.desk.online(scene.short, MINI_FULL)
     client = scene.fleet.client(scene.short)
@@ -130,7 +137,7 @@ def test_a_suspended_or_resuming_session_keeps_its_waiting_test_vm(scene: Moves,
     `test.run` waited. The ticket now stays open, polled before its retry time and judged after it, and is granted once
     the device has the disk."""
     _, session = scene.task(state="working")
-    operation(scene, session)
+    started_run(scene, session)
     scene.desk.online(scene.short, MINI_FULL)
     scene.desk.online(scene.room, ROOMY)
     client = scene.fleet.client(scene.short)
@@ -156,7 +163,7 @@ def test_every_other_waiting_start_of_such_a_session_still_ends(
     """Only a running `test.run` keeps the ticket, and only while the session has not ended."""
     _, session = scene.task(state="working")
     if running is not None:
-        operation(scene, session, state=running)
+        started_run(scene, session, state=running)
     scene.desk.offline(scene.room)
     scene.desk.online(scene.short, MINI_FULL)
     client = scene.fleet.client(scene.short)
