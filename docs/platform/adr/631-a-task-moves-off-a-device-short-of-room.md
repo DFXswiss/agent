@@ -912,6 +912,9 @@ open, it is recorded here; the sections above stay as accepted.
       An answer `busy` between turns (or no answer) sets no cooldown, but the
       session goes to the end of that order, so two sessions that keep answering `busy` never take both releases of
       every round while another session of the device is never asked.
+      Since 2026-12-26 the job also leaves a session that answered `busy` between its turns alone for 5 minutes
+      (`marks.BUSY_WAIT`), since the device answers so for as long as a move would lose files git does not hold
+      (05-runner.md section 6.7); a prompt, `move_after_turn` and the cut do not wait for it.
     - A person's stop ends the hold (section 3 step 1): while the session is `stopping` with `device_short`, the hub
       holds back its prompts (whatever the switch says) and, behind the switch, refuses its task's operations only as
       long as no person asked to stop it
