@@ -171,5 +171,7 @@
     "memory_alarms": 1,
     "active_vms": 1,
     "active_sessions": 22
-  }
+  },
+  "built_at": "2026-12-25T11:00:00.000Z",
+  "outdated": false
 }
