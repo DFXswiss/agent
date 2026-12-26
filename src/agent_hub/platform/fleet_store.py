@@ -84,9 +84,15 @@ WANTED_SQL = "SELECT wanted FROM hub.fleet_answer WHERE id = 1"
 """Whether a reader asked since the newest build began (no row: none ever asked)."""
 STORE_SQL = (
     "UPDATE hub.fleet_answer SET seq = seq + 1, built_at = %s, overview = %s, checks = %s, marks = %s::jsonb"
+    " FROM (SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
     " WHERE id = 1"
 )
-"""The newest answer built, in the place of the one before, with the next number (`seq`)."""
+"""The newest answer built, in the place of the one before, with the next number (`seq`), and in the same statement
+`synchronous_commit` off for its transaction only (in autocommit the statement is its transaction), as
+`agent_hub.http.nonces.INSERT` does: the commit does not wait for the flush of the write-ahead log, which a stall of the
+disk put at 100.9 ms beside a test's `COMMIT` of 215.6 ms in the same second (run `tr-ba251e0d1578`). It is visible to
+every reader at once; a crash of the database before the next flush loses only this answer, which the next build
+writes again, and until then readers get the one before."""
 READ_SQL = (
     "SELECT r.admin, r.orgs, f.seq, f.built_at, CASE WHEN f.seq IS DISTINCT FROM %s::bigint THEN f.overview END,"
     " CASE WHEN f.seq IS DISTINCT FROM %s::bigint THEN f.checks END, m.changed,"

@@ -43,7 +43,7 @@ hub/automerge: decisions of the hub,2026-12-26T17:00:29Z,407.598,4,pass,
 
 hub/automerge: read reasons,2026-12-25T02:25:49Z,247.635,4,pass,
 
-hub/backup,2026-12-26T15:01:39Z,108.142,4,pass,
+hub/backup,2026-12-26T18:02:16Z,54.199,4,pass,
 
 hub/backup: restore,2026-12-26T14:45:19Z,782.718,2,pass,
 
@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-26T15:02:47Z,194.624,4,pass,
+hub/crypto and db,2026-12-26T18:21:24Z,114.329,4,pass,
 
 hub/dates and events,2026-12-25T18:35:10Z,217.419,2,pass,
 
@@ -151,11 +151,11 @@ hub/models: subscriptions,2026-12-26T14:33:08Z,540.147,2,fail,2027-01-24T00:00:0
 
 hub/monitor operations,2026-12-25T04:52:06Z,205.222,4,pass,
 
-hub/monitoring,2026-12-26T15:05:20Z,376.328,4,fail,2027-01-10T00:00:00Z
+hub/monitoring,2026-12-26T18:03:06Z,267.214,4,pass,
 
 hub/monitoring: capacity and delivery,2026-12-26T12:40:01Z,355.404,4,pass,
 
-hub/monitoring: fleet and devices,2026-12-26T14:28:03Z,345.059,4,pass,
+hub/monitoring: fleet and devices,2026-12-26T17:51:30Z,287.968,4,fail,2027-01-09T00:00:00Z
 
 hub/monitoring: github,2026-12-25T06:09:05Z,283.824,4,pass,
 
@@ -175,9 +175,9 @@ hub/organizations,2026-12-26T15:51:40Z,457.686,2,pass,
 
 hub/outbox,2026-12-25T18:29:48Z,200.633,2,pass,
 
-hub/placement,2026-12-26T15:12:09Z,154.288,4,fail,2027-01-10T00:00:00Z
+hub/placement,2026-12-26T18:06:51Z,67.711,4,fail,2027-01-10T00:00:00Z
 
-hub/platform,2026-12-26T15:14:29Z,160.440,4,pass,
+hub/platform,2026-12-26T17:56:06Z,83.640,4,fail,2027-01-09T00:00:00Z
 
 hub/profiles and reports,2026-12-25T14:36:38Z,113.945,2,pass,
 
@@ -197,7 +197,7 @@ hub/scheduler,2026-12-26T12:53:22Z,437.961,2,fail,2027-01-09T00:00:00Z
 
 hub/scheduler: occupancy,2026-12-25T03:45:44Z,77.904,4,pass,
 
-hub/scheduler: placement and reach,2026-12-26T15:15:58Z,250.607,4,fail,2027-01-10T00:00:00Z
+hub/scheduler: placement and reach,2026-12-26T18:07:54Z,148.927,4,fail,2027-01-10T00:00:00Z
 
 hub/sessions,2026-12-25T12:06:12Z,84.189,4,pass,
 
@@ -207,9 +207,9 @@ hub/sessions: routing,2026-12-24T13:34:17Z,376.495,4,pass,
 
 hub/sprints,2026-12-26T11:59:55Z,128.254,4,pass,
 
-hub/storage,2026-12-26T15:19:34Z,306.078,4,fail,2027-01-10T00:00:00Z
+hub/storage,2026-12-26T18:11:06Z,137.811,4,fail,2027-01-10T00:00:00Z
 
-hub/stream,2026-12-26T15:22:16Z,287.232,4,fail,2027-01-10T00:00:00Z
+hub/stream,2026-12-26T18:12:29Z,165.177,4,fail,2027-01-10T00:00:00Z
 
 hub/stream: terminal,2026-12-25T03:53:59Z,15.366,4,pass,
 

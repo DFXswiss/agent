@@ -808,24 +808,49 @@ def of_devices(column: str, devices: list[str] | None, hidden: list[str] | None 
     )
 
 
+AGENT_DETAILS_SQL = (
+    "SELECT v.id, v.device_id::text, v.wg_id::text, w.org_id::text, v.state, v.cpus, v.memory_mib, v.disk_gib,"
+    f" {SESSIONS_SQL.format(vm='v.id')}"
+    " FROM unnest(%s::text[]) WITH ORDINALITY AS k(id, n) JOIN hub.vm v ON v.id = k.id"
+    " LEFT JOIN hub.wg w ON w.id = v.wg_id"
+    " WHERE v.state <> 'deleted' ORDER BY k.n"
+)
+"""The columns and the count of occupying sessions of the workgroup and pool VMs of the keys `%s`, in their order, each
+VM by its primary key: one part of `agent_details`."""
+
+
+def agent_details(connection: Connection, keys: list[str]) -> list[tuple[Any, ...]]:
+    """The rows of `AGENT_DETAILS_SQL` of the VMs `keys`, in their order, in statements of at most `SAMPLES_BATCH` VMs
+    each. All 750 VMs of the fleet's timing estate in one statement took up to 107.0 ms at the hub (run
+    `tr-163051f84d93`, task 01a2a672) although the database ran it in about 1.3 ms: the hub's figure of a statement
+    grows with the rows it waits for while other threads of its process run, so each part returns few of them, as the
+    samples' parts do."""
+    found: list[tuple[Any, ...]] = []
+    for start in range(0, len(keys), SAMPLES_BATCH):
+        found.extend(connection.execute(AGENT_DETAILS_SQL, (keys[start : start + SAMPLES_BATCH],)).fetchall())
+    return found
+
+
 def agent_vms(
     connection: Connection, devices: list[str] | None, hidden: list[str] | None = None
 ) -> tuple[list[dict[str, Any]], bool]:
     """The workgroup and pool VMs of `devices` (`of_devices`, with the hosts `hidden` left out) with their newest
-    samples (`_vms`), and whether the read was cut: the VMs in one statement, their newest samples by their keys in
-    parts (`newest_samples`)."""
+    samples (`_vms`), and whether the read was cut: the keys of the VMs in one statement, then each VM's columns and
+    occupying sessions by those keys in parts (`agent_details`) and their newest samples by the same keys in parts
+    (`newest_samples`), as `work_vms` reads the work VMs."""
     found: list[dict[str, Any]] = []
     listed, params = of_devices("v.device_id", devices, hidden)
-    rows = connection.execute(
-        "SELECT v.id, v.device_id::text, v.wg_id::text, w.org_id::text, v.state, v.cpus, v.memory_mib, v.disk_gib,"
-        f" {SESSIONS_SQL.format(vm='v.id')}"
-        " FROM hub.vm v JOIN hub.device d ON d.id = v.device_id LEFT JOIN hub.wg w ON w.id = v.wg_id"
-        f" WHERE v.state <> 'deleted' AND {listed}"
-        " ORDER BY d.enrolled_at DESC, d.id DESC, (v.wg_id IS NULL), v.id LIMIT %s",
-        (*params, VMS_MAX + 1),
-    ).fetchall()
-    cut = len(rows) > VMS_MAX
-    rows = rows[:VMS_MAX]
+    keys = [
+        str(row[0])
+        for row in connection.execute(
+            "SELECT v.id FROM hub.vm v JOIN hub.device d ON d.id = v.device_id"
+            f" WHERE v.state <> 'deleted' AND {listed}"
+            " ORDER BY d.enrolled_at DESC, d.id DESC, (v.wg_id IS NULL), v.id LIMIT %s",
+            (*params, VMS_MAX + 1),
+        ).fetchall()
+    ]
+    cut = len(keys) > VMS_MAX
+    rows = agent_details(connection, keys[:VMS_MAX])
     samples = newest_samples(connection, "vm", [row[0] for row in rows])
     for row in rows:
         vm_id, device, wg, org, state, cpus, memory_mib, disk_gib, sessions = row[:9]
