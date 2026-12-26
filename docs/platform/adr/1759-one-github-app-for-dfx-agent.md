@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-19, the owner's decision that one existing GitHub App, "DFX Agent" 6080269, serves every DFX GitHub function of the Agent).
 Amended the same day by the owner's rule that DEV and STG are development environments without any real access to DFX repositories (section 0), by its correction that this restricts real access and real credentials, never features, and by the owner's rule that access to a repository is a decision of the organization, never of repository code (sections 0, 1 and 3).
+Amended on 2026-12-26 by [ADR-2842](2842-the-hub-acts-through-further-installations-of-its-app.md): beside the installation it chose, the organization may name further installations of the App on other GitHub accounts, each with its own verification, tokens and rate limit.
 Decides [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) D-1 against its recommendation of a second App held only by the hub.
 Supersedes the separate merge App of [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 7 and, once parity is verified (section 7), the separate read-only App of [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 2.
 It weakens no condition of [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md), [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) or [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md).
