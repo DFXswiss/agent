@@ -305,8 +305,8 @@ approves nothing):
 
 - `check_name` `agent/approval`; `check_app_id` the App whose check run of that name is the verdict (6 080 269, the
   rulesets' `integration_id`; read by the auto-merge facts of a repository in `a38.guard_removed`, second addendum of
-  2026-12-11); `repositories` the patterns the rule applies to (`DFXswiss/*`; inventory, never an access decision,
-  addendum of 2026-12-19);
+  2026-12-11); `repositories` the patterns the rule applies to (`DFXswiss/*` and, since the
+  addendum of 2026-12-26, two of 21gifts; inventory, never an access decision, addendum of 2026-12-19);
 - `bases`: `develop` takes any head that is no base branch and asks `reviews: a38`; `staging` takes only `develop`,
   `main` only `staging` - a listed head only from the repository itself, never a fork's branch of that name - both
   `reviews: none` (a release pull request: each of its commits was reviewed in its own pull request, the rule ADR-692
@@ -989,3 +989,22 @@ The hub takes over the function of the A38 guard, and no guard workflow runs for
 - Inline assessment: the three repositories carry `.github/a38.json` and `.github/pr-guard.json` on their default branch, which the gate reads wherever its environment switch is on.
 - Held runs: the pull requests that remove the guard also set `workflow_approval.enabled` and `lifecycle.auto_ready` false in their `.github/pr-guard.json`, so the gate is the only approver of their held runs, as in the six adopters.
 - Rollback (section 9): take a repository out of both lists once its guard workflows are back.
+
+## Addendum (2026-12-26): two repositories of a second GitHub organization
+
+The owner ordered on 2026-12-26 that the pull requests of `21gifts/app` and `21gifts/api` also run through the platform, by the same rules as those of DFXswiss.
+
+- Policy: `repositories`, `a38.inline` and `a38.guard_removed` name the two repositories, in the runner's `approval-policy.json` and in the hub's copy (`agent_hub.automerge.rules.policy.SHIPPED`).
+  They are named one by one, so another repository of that GitHub account is not judged.
+  This replaces, for these two alone, the decision of the addendum of 2026-12-19 that no further organization's pull requests get a verdict.
+- Rules: the bases, the Review 2 model and the conditions of a merge are those of every other repository of the policy.
+  The hub merges into `develop` only, and `main` stays with a person.
+  Who may have a pull request merged by the hub is no question of this policy; that rule holds for these repositories as for all others.
+- Guard: both repositories still carry the workflow `dfx pr guard`, whose runs end at the start, before a job, so no `A38 / report (<base>)` ever comes.
+  Without `a38.guard_removed` the merge would wait for that status forever; with it, the reviews and the light checks of the head decide as in the other repositories.
+  Should the guard ever run again, it judges beside the platform and decides nothing here; its workflow is to be removed there by a pull request of its own.
+- Access: the names grant none.
+  The hub reads and writes there only once its App is installed for the repositories and an admin of the organization has named that installation; until then nothing changes.
+- Light checks: those the repository's own trusted `.github/pr-guard.json` names.
+  A head on which one of them did not run is missing it, and nothing merges on it.
+- Rollback: take the two names out of the three lists.
