@@ -637,7 +637,7 @@
 - risk: low
 
 ### WV-45  Cadence and order of the housekeeping passes
-- where: `src/agent_runner/workvm/tasks.py` `run_workvm` (63), `run_workvm_health` (101), `INTERVAL` (32), `HEALTH_INTERVAL` (98), `run_workvm_disk` (118), `DISK_INTERVAL` (114), `run_workvm_placed` (131)
+- where: `src/agent_runner/workvm/tasks.py` `run_workvm` (63), `run_workvm_health` (102), `INTERVAL` (32), `HEALTH_INTERVAL` (99), `run_workvm_disk` (119), `DISK_INTERVAL` (115), `run_workvm_placed` (132)
 - names: `agent_runner.workvm.tasks:run_workvm`, `agent_runner.workvm.tasks:run_workvm_health`, `agent_runner.workvm.tasks:INTERVAL`, `agent_runner.workvm.tasks:HEALTH_INTERVAL`, `agent_runner.workvm.tasks:run_workvm_disk`, `agent_runner.workvm.tasks:DISK_INTERVAL`, `agent_runner.workvm.tasks:run_workvm_placed`
 - kind: schedule
 - decides: that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the pass of the placed work VMs (`workvm_placed`, ML-18) every 60 s beside them, health every 30 s, and the slots' disk answers (`workvm_disk`, #1855) every 15 s.
