@@ -828,8 +828,8 @@ def test_the_rotation_keeps_it_for_the_remaining_admins(hub: Hub) -> None:
 
 
 def test_the_list_names_the_signature_checks_the_hub_has_not_made_yet(hub: Hub) -> None:
-    alice, waiting = person(hub, "alice"), uuid7()
-    for unchecked, named in ((None, None), ([], None), ([waiting], [waiting])):
+    alice, waiting, most = person(hub, "alice"), uuid7(), [uuid7() for _ in range(401)]
+    for unchecked, named in ((None, None), ([], None), ([waiting], [waiting]), (most, most)):
         hub.unchecked = unchecked
         listed = orgsubs.org_list(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
         assert listed.get("unchecked") == named
@@ -844,7 +844,11 @@ def test_the_list_names_the_signature_checks_the_hub_has_not_made_yet(hub: Hub) 
         {},
         {"count": 0},
         {"subscriptions": []},
-        {"count": 2, "subscriptions": ["one"]},
+        {"count": 2, "subscriptions": [uuid7()]},
+        {"count": False, "subscriptions": []},
+        {"count": 1, "subscriptions": ["one"]},
+        {"count": 402, "subscriptions": [uuid7() for _ in range(402)]},
+        {"count": 0, "subscriptions": [], "more": True},
         {"count": 1, "subscriptions": [7]},
         {"count": 1, "subscriptions": "one"},
     ],
