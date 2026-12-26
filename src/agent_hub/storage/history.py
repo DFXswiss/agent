@@ -804,7 +804,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # the lists of test runs and response times (ADR-2784, 20261226090000_core_lists): only a changed file or row is
         # written
-        "core_list": (Kept(ORG, ("repo_id", "branch", "list")),),
+        "core_list": (Kept(ORG, ("repo_id", "branch", "list"), bumped=("asked_at",)),),
         "core_list_row": (Kept(ORG, ("repo_id", "branch", "list", "entry")),),
         # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed), `changed_at`
         # from the writes of the row, its checks and its review comments (20261215213012_core_pull_facts)

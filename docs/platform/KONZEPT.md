@@ -2832,6 +2832,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Umsetzung:** [ADR-080](adr/080-test-runs-as-operations.md), Nachtrag 2026-12-12 (mit dem Entscheid vom
     2026-12-14): kein Protokoll-Objekt, die Referenz nennt Grösse und Ort.
 - **Geändert durch [E-83](#e-83)** (2026-12-14): Den aktuellen Zustand jedes Pull Requests der Core-Repositories speichert der Hub, obwohl GitHub ihn hält; Texte, Diffs und Logs bleiben nur bei GitHub ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §4).
+- **Ausnahme auf Auftrag des Auftraggebers** (2026-12-25): Der Hub speichert die Werte der Zeilen der beiden Listen der Core-Repositories (Testläufe und Antwortzeiten) von `develop` und `staging`, nie die Datei und keinen anderen Inhalt eines Repositorys ([ADR-2784](adr/2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md)).
 
 <a id="e-68"></a>
 

@@ -31,7 +31,7 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -452,8 +452,18 @@ class Page:
     branches: tuple[Branch, ...] = ()
     guard: tuple[str, ...] | None = None
     """`one_review_authors` of `.github/pr-guard.json` on the default branch; None when not read."""
-    lists: tuple[str | None, ...] = ()
-    """The blob IDs of the asked files, None for one its branch does not have."""
+    lists: Mapping[int, str | None] = field(default_factory=dict)
+    """The blob IDs of the asked files by their index, None for one its branch does not have; a file whose part of the
+    query failed is not in it."""
+
+
+@dataclass(frozen=True)
+class ListText:
+    """The content of a list as GitHub answers it: `text` is None for what is no text (a binary file, a directory),
+    `cut` whether GitHub left its end out."""
+
+    text: str | None
+    cut: bool = False
 
 
 def _branch(repository: Any, index: int, name: str) -> Branch:
@@ -492,23 +502,35 @@ def _guard(repository: Any) -> tuple[str, ...]:
     return one_review_authors(None if blob is None else _optional_text(blob, "text"))
 
 
-def _blob_id(repository: Any, index: int) -> str | None:
-    blob = _get(repository, f"list{index}")
-    return None if blob is None else _sha(blob, "oid")
+def _blob_ids(answer: GraphQLAnswer, repository: Any, count: int) -> dict[int, str | None]:
+    """The blob IDs of `Page.lists`. GitHub answers null for a file the branch does not have and for a part that
+    failed; only the second one has an error, on its path or, when GitHub does not say which part, on none."""
+    failed = {issue.path[1] if len(issue.path) > 1 else None for issue in answer.issues}
+    found: dict[int, str | None] = {}
+    for index in range(count):
+        blob = _get(repository, f"list{index}")
+        if blob is not None:
+            found[index] = _sha(blob, "oid")
+        elif not failed & {None, f"list{index}"}:
+            found[index] = None
+    return found
 
 
-def parse_lists(answer: GraphQLAnswer, files: int) -> tuple[str | None, ...]:
-    """The texts of the blobs of a `lists_query` answer, None for one GitHub cut or does not answer as text (a binary
-    one). `repository` must be present, as for `parse_page`. A blob GitHub no longer has makes the answer invalid: the
-    next reconciliation names the current one."""
+def parse_lists(answer: GraphQLAnswer, files: int) -> tuple[ListText, ...]:
+    """The contents of the blobs of a `lists_query` answer. `repository` must be present, as for `parse_page`. An ID of
+    something else (a directory) has no text; a blob GitHub no longer has makes the answer invalid: the next
+    reconciliation names the current one."""
     repository = _get(answer.data, "repository")
     found = []
     for index in range(files):
         blob = _get(repository, f"list{index}")
+        if blob == {}:  # the fragment on a blob matched nothing
+            found.append(ListText(None))
+            continue
         text = _get(blob, "text")
         if text is not None and not isinstance(text, str):
             raise AnswerInvalid("text")
-        found.append(None if _get(blob, "isTruncated") else text)
+        found.append(ListText(text, bool(_get(blob, "isTruncated"))))
     return tuple(found)
 
 
@@ -537,7 +559,7 @@ def parse_page(answer: GraphQLAnswer, *, first: bool, guard: bool, branches: Seq
         _count(repository, "issues", "totalCount"),
         tuple(_branch(repository, index, name) for index, name in enumerate(branches)),
         _guard(repository) if guard else None,
-        tuple(_blob_id(repository, index) for index in range(lists)),
+        _blob_ids(answer, repository, lists),
     )
 
 

@@ -10,7 +10,8 @@
     ["blob_sha", "text"],
     ["written_at", "timestamp with time zone"],
     ["refused_sha", "text"],
-    ["refused", "text"]
+    ["refused", "text"],
+    ["asked_at", "timestamp with time zone"]
   ],
   "primary_key": ["repo_id", "branch", "list"],
   "closed": [

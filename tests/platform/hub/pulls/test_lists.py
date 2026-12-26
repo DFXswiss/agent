@@ -4,8 +4,10 @@ a double. No repository here is real."""
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -18,6 +20,7 @@ from agent_hub.pulls import graphql, lists
 from agent_hub.pulls.github_app import GraphQLAnswer
 from agent_hub.pulls.graphql import AnswerInvalid
 from agent_hub.pulls.lists import NEVER, RUN, TESTS, TIMES, UNREADABLE, ListUnreadable, Row, Spec, Wanted
+from agent_hub.pulls.reader import Reader
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.pulls.github_double import blob_id
 from tests.platform.hub.pulls.test_pull_reader import (  # noqa: F401 - its fixtures
@@ -149,6 +152,9 @@ def test_a_file_with_too_many_rows_is_refused(monkeypatch: pytest.MonkeyPatch) -
     with pytest.raises(ListUnreadable) as refused:
         lists.parse(TIMES, TIME_HEADER + "a,0,0,\nb,0,0,\nc,0,0,\n")
     assert refused.value.code == "too_large"
+    with pytest.raises(ListUnreadable) as repeated:  # the rows count, not their names
+        lists.parse(TIMES, TIME_HEADER + "a,0,0,\n" * 3)
+    assert repeated.value.code == "too_large"
 
 
 # --- the queries ---------------------------------------------------------------------------------------------------
@@ -169,10 +175,11 @@ def test_the_contents_of_an_answer() -> None:
     def answer(blob: Any) -> GraphQLAnswer:
         return GraphQLAnswer({"repository": {"list0": blob}})
 
-    assert graphql.parse_lists(answer({"isTruncated": False, "text": "x"}), 1) == ("x",)
-    assert graphql.parse_lists(answer({"isTruncated": True, "text": "x"}), 1) == (None,)
-    assert graphql.parse_lists(answer({"isTruncated": False, "text": None}), 1) == (None,)
-    for wrong in (None, {}, {"isTruncated": False, "text": 5}):
+    assert graphql.parse_lists(answer({"isTruncated": False, "text": "x"}), 1) == (graphql.ListText("x"),)
+    assert graphql.parse_lists(answer({"isTruncated": True, "text": "x"}), 1) == (graphql.ListText("x", cut=True),)
+    assert graphql.parse_lists(answer({"isTruncated": False, "text": None}), 1) == (graphql.ListText(None),)
+    assert graphql.parse_lists(answer({}), 1) == (graphql.ListText(None),)  # a directory
+    for wrong in (None, {"text": "x"}, {"isTruncated": False, "text": 5}):
         with pytest.raises(AnswerInvalid):
             graphql.parse_lists(answer(wrong), 1)
 
@@ -254,6 +261,17 @@ def test_a_changed_list_is_read_at_most_every_five_minutes(held: Scene) -> None:
     assert _rows(held, "develop", TESTS)[0] == ("a", "never", None, None, None, None, None)
 
 
+def test_the_wait_between_two_reads_holds_across_a_restart(held: Scene) -> None:
+    held.run()
+    held.reader = Reader(held.reader.app, queue=held.queue)
+    held.github.repos[NAME].files[("develop", TEST_PATH)] = TEST_HEADER + "b,0,0,,,\n"
+    held.run(299)
+    assert held.operations().count("lists") == 1
+    held.run(60)
+    assert held.operations().count("lists") == 2
+    assert [row[-1] is None for row in _rows(held, "develop", TESTS)] == [False, True]
+
+
 def test_a_list_that_vanishes_keeps_its_rows_and_says_so(held: Scene) -> None:
     held.run()
     sha = _files(held)[("develop", TIMES)][2]
@@ -281,6 +299,40 @@ def test_a_refused_list_keeps_the_last_rows_with_its_reason(held: Scene) -> None
     github.files[("develop", TEST_PATH)] = TEST_HEADER + "a,0,0,,,\n"
     held.run(300)
     assert _files(held)[("develop", TESTS)][4:] == (None, None)
+
+
+def test_a_list_that_is_no_text_is_refused_as_unreadable(held: Scene) -> None:
+    github = held.github.repos[NAME]
+    binary = blob_id(github.files[("develop", TEST_PATH)])
+    github.binary.add(binary)
+    held.run()
+    assert _files(held)[("develop", TESTS)][2:] == (None, None, binary, "unreadable")
+    assert _files(held)[("develop", TIMES)][5] is None  # the other files of the query are taken over
+
+
+@pytest.mark.parametrize(
+    ("path", "kept"),
+    [(["repository", "list1"], {("develop", TIMES)}), (None, {("develop", TESTS), ("develop", TIMES)})],
+    ids=["the file", "no path"],
+)
+def test_a_part_of_the_answer_that_failed_is_no_missing_list(
+    held: Scene, path: list[str] | None, kept: set[tuple[str, str]]
+) -> None:
+    """GitHub answers null for a file it could not read and for one the branch does not have; only the first has an
+    error, and the row of its file stays as it is."""
+    held.run()
+    before = _files(held)
+    github = held.github.repos[NAME]
+    del github.files[("develop", TEST_PATH)], github.files[("develop", TIME_PATH)]
+    held.github.part_errors = [
+        {"type": "INTERNAL", "message": "Something went wrong.", **({"path": path} if path else {})}
+    ]
+    held.run(60)
+    after = _files(held)
+    assert {file for file in before if after[file] == before[file]} == kept | {("staging", TESTS), ("staging", TIMES)}
+    held.github.part_errors = []
+    held.run(60)
+    assert [_files(held)[("develop", name)][0] for name in (TESTS, TIMES)] == [None, None]
 
 
 @pytest.mark.parametrize("failure", ["unavailable", "invalid_answer", "repository"])
@@ -320,6 +372,24 @@ def test_a_failed_read_of_the_lists_touches_no_reconciliation(
     assert _files(held)[("develop", TESTS)][2] is None
 
 
+def test_a_hold_of_the_read_itself_ends_the_pass(held: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    handle = held.github.handle
+
+    def limited(request: httpx.Request) -> httpx.Response:
+        if b"query Lists" in request.content and held.operations().count("lists") == 0:
+            held.github.answers.append(httpx.Response(429, headers={"retry-after": "30"}))
+        return handle(request)
+
+    assert held.reader.app is not None
+    monkeypatch.setattr(held.reader.app, "_transport", httpx.MockTransport(limited))
+    held.run()
+    assert held.reader.was_held
+    assert _files(held)[("develop", TESTS)][2] is None
+    held.run(300)
+    assert held.operations().count("lists") == 2
+    assert _files(held)[("develop", TESTS)][2] is not None
+
+
 def test_a_hold_before_the_lists_ends_the_pass_and_they_are_read_after_it(held: Scene) -> None:
     held.run()
     held.github.repos[NAME].files[("develop", TEST_PATH)] = TEST_HEADER + "a,0,0,,,\n"
@@ -339,14 +409,17 @@ def test_a_hold_before_the_lists_ends_the_pass_and_they_are_read_after_it(held: 
 
 
 @pytest.mark.timing
-def test_every_statement_of_a_list_stays_below_100_ms(held: Scene, migrated_db: HubDatabase) -> None:
+@pytest.mark.parametrize("size", [30, lists.MAX_ENTRY_BYTES])
+def test_every_statement_of_a_list_stays_below_100_ms(held: Scene, migrated_db: HubDatabase, size: int) -> None:
     """ADR-1191: each statement of `see`, `write` and `refuse` at the largest list the hub takes, over the rows of 40
-    lists (ten repositories): a first write, one that changes every row, one that changes none and one that removes
-    all but one."""
+    lists (ten repositories): a first write, one that changes every row, one that changes none, three that replace every
+    name and one that removes all but one; with names of today's length and with the longest ones the hub takes."""
     repo = held.repo()
     others = Spec("develop", TIMES, TIME_PATH)
     spec = Spec("develop", TESTS, TEST_PATH)
-    many = [Row(f"tests/platform/hub/{index:05}", RUN, AT, 1.0, 1, "pass") for index in range(lists.MAX_ROWS)]
+    # names no compression of the database shortens
+    names = [hashlib.shake_128(str(index).encode()).hexdigest(size // 2) for index in range(lists.MAX_ROWS)]
+    many = [Row(name, RUN, AT, 1.0, 1, "pass") for name in names]
     later = [Row(row.entry, RUN, AT + timedelta(hours=1), 2.0, 1, "pass") for row in many]
     taken: list[float] = []
 
@@ -383,11 +456,13 @@ def test_every_statement_of_a_list_stays_below_100_ms(held: Scene, migrated_db: 
             )
     quiet(migrated_db, "hub.core_list", "hub.core_list_row")
     timed = Timed(held.writer)
-    for rows in (many, later, later, later[:1]):
+    others_of = [[replace(row, entry=f"{turn}{row.entry[1:]}") for row in many] for turn in "xyz"]
+    for rows in (many, later, later, *others_of, later[:1]):
         with held.writer.transaction():
             lists.see(timed, repo, {spec: SHA, others: SHA}, FIXED_NOW)
+            assert lists.reserve(timed, repo, FIXED_NOW, timedelta(0))
             lists.write(timed, repo, Wanted(spec, SHA), rows, FIXED_NOW)
             lists.refuse(timed, repo, Wanted(others, SHA), "unreadable")
     print("the slowest statement in ms:", round(max(taken) * 1000, 1), "of", len(taken))
-    assert held.one("SELECT count(*) FROM hub.core_list_row WHERE gone_at IS NOT NULL") == (lists.MAX_ROWS - 1,)
+    assert held.one("SELECT count(*) FROM hub.core_list_row WHERE gone_at IS NOT NULL") == (4 * lists.MAX_ROWS - 1,)
     assert max(taken) < 0.100

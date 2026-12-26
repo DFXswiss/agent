@@ -168,6 +168,8 @@ class FakeRepo:
     """The text files the reader asks for (ADR-2784), by branch and path."""
     truncated: set[str] = field(default_factory=set)
     """The blob IDs whose text GitHub cuts."""
+    binary: set[str] = field(default_factory=set)
+    """The blob IDs GitHub answers without a text."""
 
 
 @dataclass
@@ -178,6 +180,8 @@ class GitHub:
     errors: dict[str, str] = field(default_factory=dict)
     answers: list[httpx.Response] = field(default_factory=list)
     queries: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    part_errors: list[dict[str, Any]] = field(default_factory=list)
+    """Errors of parts of the reconciliation, which GitHub answers beside its data."""
     remaining: int = 4990
     reset_at: str = "2026-11-21T13:00:00Z"
     page: int = 100
@@ -233,7 +237,8 @@ class GitHub:
                     ],
                 },
             )
-        return httpx.Response(200, json={"data": {"rateLimit": rate, "repository": data}})
+        errors = {"errors": self.part_errors} if self.part_errors and operation == "reconcile" else {}
+        return httpx.Response(200, json={"data": {"rateLimit": rate, "repository": data}, **errors})
 
     def _reconcile(self, repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
         open_pulls = [pull for pull in repo.pulls.values() if pull.state == "OPEN"]
@@ -266,7 +271,9 @@ class GitHub:
     def _lists(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
         held = {blob_id(text): text for text in repo.files.values()}
         return {
-            name: {"isTruncated": sha in repo.truncated, "text": held[sha]} if sha in held else None
+            name: {"isTruncated": sha in repo.truncated, "text": None if sha in repo.binary else held[sha]}
+            if sha in held
+            else None
             for name, sha in variables.items()
             if name.startswith("list")
         }

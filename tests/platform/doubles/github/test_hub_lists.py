@@ -35,3 +35,12 @@ def test_the_double_names_and_reads_the_files_of_a_branch(
     sha = page["list0"]["oid"]
     found = ask(gh, lists_query(2), list0=sha, list1="f" * 40)
     assert found == {"list0": {"isTruncated": False, "text": "x = 2\n"}, "list1": None}
+
+
+def test_a_binary_file_has_no_text(start_github: Callable[..., Any], seed: Callable[[], Any]) -> None:
+    world = seed()
+    world["repositories"][0]["branches"][0]["commits"].append({"files": {"docs/list.csv": {"base64": "/w=="}}})
+    gh = start_github(world)
+    page = ask(gh, reconcile_query(0, 1), first=True, guard=False, guardPath="", list0="refs/heads/main:docs/list.csv")
+    found = ask(gh, lists_query(1), list0=page["list0"]["oid"])
+    assert found == {"list0": {"isTruncated": False, "text": None}}

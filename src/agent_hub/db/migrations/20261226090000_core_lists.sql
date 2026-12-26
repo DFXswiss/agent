@@ -5,7 +5,9 @@
 -- (`test-results`) or of its response times (`response-times`). `seen_sha` is the blob ID GitHub named last, NULL for a
 -- branch without the file, `seen_at` when it was named first; `blob_sha` is the file whose rows `core_list_row` holds,
 -- taken over at `written_at`; `refused_sha` is a file the hub did not take over, with its reason (`refused`). The rows
--- are the current ones exactly while `blob_sha` = `seen_sha`.
+-- are the current ones exactly while `blob_sha` = `seen_sha`. `asked_at` is when the hub last asked GitHub for the
+-- content of lists of the repository, the same on all of its files: the wait between two questions holds across a
+-- restart.
 --
 -- `core_list_row` is one row of such a file: `state` `run` (it has a run or a measurement), `never` or `unreadable`;
 -- `at` its time, `duration` in seconds for a test run and in ms for an endpoint; `ignored_until` as the file has it
@@ -27,6 +29,7 @@ CREATE TABLE hub.core_list (
   written_at   timestamptz,
   refused_sha  text        CHECK (refused_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
   refused      text        CHECK (refused IN ('unreadable', 'too_large')),
+  asked_at     timestamptz,
   PRIMARY KEY (repo_id, branch, list),
   CHECK ((blob_sha IS NULL) = (written_at IS NULL)),
   CHECK ((refused_sha IS NULL) = (refused IS NULL))
@@ -51,8 +54,11 @@ CREATE TABLE hub.core_list_row (
   CHECK (state <> 'run' OR at IS NOT NULL)
 );
 
+-- the rows of a list as it is now, however many the files of the past have left behind
+CREATE INDEX core_list_row_listed ON hub.core_list_row (repo_id, branch, list) WHERE gone_at IS NULL;
+
 CREATE TRIGGER core_list_history AFTER UPDATE OR DELETE ON hub.core_list
-  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'repo_id,branch,list', '', '', '');
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'repo_id,branch,list', '', '', '', 'asked_at');
 CREATE TRIGGER core_list_row_history AFTER UPDATE OR DELETE ON hub.core_list_row
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'repo_id,branch,list,entry', '', '', '');
 

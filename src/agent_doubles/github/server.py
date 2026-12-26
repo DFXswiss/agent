@@ -2141,11 +2141,13 @@ class _Handler(DoubleHandler):
         return 200, {"data": {"rateLimit": rate, "repository": self._hub_reconcile(repo, variables)}}, []
 
     def _hub_blob(self, repo: Repo, sha: object) -> dict[str, Any] | None:
-        """A blob of ``query Lists``; null for an ID the repository does not have."""
+        """A blob of ``query Lists``, its text null for a binary one; null for an ID the repository does not have."""
         try:
             return {"isTruncated": False, "text": repo.objects.blob(str(sha)).decode()}
         except ObjectError:
             return None
+        except UnicodeDecodeError:
+            return {"isTruncated": False, "text": None}
 
     def _hub_listed(self, repo: Repo, pull: Pull) -> dict[str, Any]:
         """A pull request in the fields of the hub reader's list (`_LIST_FIELDS`)."""

@@ -19,6 +19,9 @@
     ["state", ["run", "never", "unreadable"]],
     ["result", ["pass", "fail"]]
   ],
+  "indexes": [
+    "(repo_id, branch, list) WHERE (gone_at IS NULL)"
+  ],
   "plaintext_allowed": [
     "repo_id",
     "branch",

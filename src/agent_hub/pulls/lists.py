@@ -8,6 +8,7 @@ its ID is another one than the hub holds.
 - `specs`: the files of a repository, by its listed branches; `PATHS` where they lie elsewhere than `DEFAULT`.
 - `see`: keeps the IDs GitHub names now (`hub.core_list.seen_sha`, None for a file the branch does not have) and answers
   the files still to read.
+- `reserve`: whether the content may be asked for now, kept before the request (`asked_at`).
 - `parse`: the rows of a file. A row that has another form, or stands twice, is kept as `unreadable`, never left out; a
   file with another header, or a row without a name the hub can keep, is refused as a whole (`ListUnreadable`).
 - `write`: the rows of a file into `hub.core_list_row`; a row the file no longer has gets `gone_at` and stays (E-66).
@@ -25,7 +26,7 @@ import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Any
 
@@ -186,6 +187,7 @@ def parse(name: str, text: str) -> tuple[Row, ...]:
     """The rows of the file `text` of the list `name`, in its order (module docstring)."""
     header = HEADERS[name]
     found: dict[str, Row] = {}
+    count = 0
     try:
         reader = csv.reader(io.StringIO(text, newline=""), strict=True)
         if tuple(next(reader, ())) not in (header, header[:-1]):
@@ -193,12 +195,13 @@ def parse(name: str, text: str) -> tuple[Row, ...]:
         for fields in reader:
             if not fields:
                 continue
+            count += 1
+            if count > MAX_ROWS:
+                raise ListUnreadable("too_large")
             entry = fields[0]
             if not storable(entry) or not 1 <= len(entry.encode()) <= MAX_ENTRY_BYTES:
                 raise ListUnreadable
             found[entry] = Row(entry, UNREADABLE) if entry in found else _row(name, fields)
-            if len(found) > MAX_ROWS:
-                raise ListUnreadable("too_large")
     except csv.Error:
         raise ListUnreadable from None
     return tuple(found.values())
@@ -227,6 +230,18 @@ def see(connection: Any, repo: Any, found: Mapping[Spec, str | None], now: datet
         if sha is not None and sha not in (blob, refused):
             wanted.append(Wanted(spec, sha))
     return changed, tuple(wanted)
+
+
+def reserve(connection: Any, repo: Any, now: datetime, wait: timedelta) -> bool:
+    """Whether the hub may ask GitHub for the content of the lists of `repo` at `now`: its last question lies `wait`
+    back. The time of this one is kept before the request, so that neither a failed read nor a restart shortens the
+    wait."""
+    kept = connection.execute(
+        "UPDATE hub.core_list SET asked_at = %s WHERE repo_id = %s AND NOT EXISTS"
+        " (SELECT FROM hub.core_list x WHERE x.repo_id = %s AND x.asked_at > %s)",
+        (now, repo.id, repo.id, now - wait),
+    )
+    return bool(kept.rowcount)
 
 
 _VALUES = ("state", "at", "duration", "cores", "result", "ignored_until", "ignored_unreadable", "gone_at")
