@@ -12,8 +12,9 @@
 //   (`?pages=<n>`), so a reload, a link and the browser's back show the same rows, and a live frame, "Reload" or the
 //   20 s fallback reads the same pages again, one after the other in one read of the shared one-read-at-a-time hook of
 //   the landing page (`useOrgRead`): the pages the person asked for, never more (at most `MAX_PAGES`).
-// - The way back leads to the landing page with the chosen person. Each number leads to the pull request on GitHub, a
-//   link the person follows; the page itself reads only the Agent API.
+// - The way back leads to the landing page with the chosen person and age, "All" named as `all`: an address of this page
+//   without a filter shows all, the landing page has defaults (`filters.ts`). Each number leads to the pull request on
+//   GitHub, a link the person follows; the page itself reads only the Agent API.
 // - An entry the setting does not name is the hub's `not_found`: the page says so and shows no row.
 import '../../../core/i18n/lazy/repos';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
@@ -28,8 +29,9 @@ import { SORT_KEY } from '../../../core/calm/query';
 import { useQueryParam } from '../../calm/useQuery';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
-import { openPullsPath, usePersonChoice, usePersonFilter, useOrgRead } from './OpenPullsScreen';
-import { AgeFilter, useAgeChoice } from './age';
+import { openPullsPath, usePersonFilter, useOrgRead } from './OpenPullsScreen';
+import { AgeFilter } from './age';
+import { useAgeChoice, useNamedChoices, usePersonChoice } from './filters';
 
 /** The key of the address that holds how many pages of 50 are loaded. */
 export const PAGES_KEY = 'pages';
@@ -127,10 +129,12 @@ export function RepoPullsScreen() {
   const { t, locale } = useI18n();
   const { org, owner, name } = useParams() as { readonly org: string; readonly owner: string; readonly name: string };
   const repo = `${owner}/${name}`;
-  const { choice, person } = usePersonChoice();
+  const { person, ready } = usePersonChoice();
   // the age of the filter at the top of the one page goes with the link here and stays the filter of this page
   // (ADR-1516 section 11): the hub counts and lists only the pull requests older than it
-  const { choice: ageChoice, age } = useAgeChoice();
+  const { age } = useAgeChoice();
+  // the way back names both choices, "All" as well: the one page has defaults, this page has none
+  const named = useNamedChoices();
   const [pagesValue, setPages] = useQueryParam(PAGES_KEY);
   const [sortValue] = useQueryParam(SORT_KEY);
   // an order other than the hub's (newest number first) sorts the whole list, never the newest loaded pages: it reads
@@ -143,7 +147,7 @@ export function RepoPullsScreen() {
   );
   // the read is the repository's and the person's: a further page keeps the rows on screen (the windowed list moves
   // the focus to the first new row) and reads the pages again with one more; the newest `load` names the pages
-  const read = useOrgRead<OpenList>(org, `${repo}\n${person ?? ''}\n${age ?? ''}`, load);
+  const read = useOrgRead<OpenList>(org, `${repo}\n${person ?? ''}\n${age ?? ''}`, ready ? load : null);
   const { reload } = read;
   const asked = useRef(pages);
   useEffect(() => {
@@ -175,7 +179,7 @@ export function RepoPullsScreen() {
   return (
     <FullListPage<Row>
       title={t('repos.open.repo.title', { repo })}
-      back={{ to: openPullsPath(org, choice, ageChoice), label: t('repos.open.back') }}
+      back={{ to: openPullsPath(org, named.person, named.age), label: t('repos.open.back') }}
       listId="open-pulls.repo"
       items={items}
       getKey={(item) => String(item.number)}

@@ -40,6 +40,7 @@ from tests.platform.hub.prflow.test_live import (
     _claims,
     _runs,
     _seed,
+    _trusted,
 )
 
 APP = "DFXswiss/app"
@@ -311,7 +312,7 @@ def test_a_pass_carries_out_only_the_marked_live_starts_each_once(
     repo = _seed(owner)
     start = _start(owner, repo, clock())
     recover = _start(owner, repo, clock(), kind="ci_recover")
-    unmarked = _start(owner, repo, clock(), marked=False)  # a start of `prflow.live`, behind `hub_pr_live`
+    unmarked = _start(owner, repo, clock() - timedelta(seconds=live.GATE_SECONDS), marked=False)
     shadow = _start(owner, repo, clock(), mode="shadow", marked=False)
     old = _start(owner, repo, clock() - live.LIVE_WINDOW - timedelta(minutes=1))
     status = _start(owner, repo, clock(), kind="status")  # no planner marks another kind; never written here
@@ -323,6 +324,7 @@ def test_a_pass_carries_out_only_the_marked_live_starts_each_once(
     assert {unmarked, shadow, old, status}.isdisjoint(_runs(owner))
     assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"ignored": 1}
     assert len(dispatcher.writes) == 2
+    _trusted(owner, repo, "pr-check.yml")
     # `prflow.live` with a writer of the organization leaves every marked row out: it writes only the unmarked start
     writer = Recording()
     assert live.run_pass(hub_pool, clock(), OrgWriters({ORG: writer}), Assessing()) == {"done": 1}
@@ -339,7 +341,8 @@ def test_prflow_live_running_first_leaves_the_marked_starts_to_this_job(
     repo = _seed(owner)
     start = _start(owner, repo, clock())
     recover = _start(owner, repo, clock(), kind="ci_recover")
-    unmarked = _start(owner, repo, clock(), marked=False)
+    unmarked = _start(owner, repo, clock() - timedelta(seconds=live.GATE_SECONDS), marked=False)
+    _trusted(owner, repo, "pr-check.yml")
     writer = Recording()
     assert live.run_pass(hub_pool, clock(), OrgWriters({ORG: writer}), Assessing()) == {"done": 1}
     assert _runs(owner) == {unmarked: "done"}

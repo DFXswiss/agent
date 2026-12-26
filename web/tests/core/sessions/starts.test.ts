@@ -94,9 +94,16 @@ const row = (task: string, overrides: Partial<TaskRow> = {}): TaskRow =>
   taskRow({ org: ORG, wg: WG, me: { id: PERSON } as never }, { task_id: task, ...overrides }) as TaskRow;
 
 /** A task of a read; its state, record and group default to none. */
-type TaskIn = Omit<StartTask, 'state' | 'record' | 'recorded' | 'group'> &
-  Partial<Pick<StartTask, 'state' | 'record' | 'recorded' | 'group'>>;
-const full = (item: TaskIn): StartTask => ({ state: null, record: null, recorded: true, group: null, ...item });
+type TaskIn = Omit<StartTask, 'state' | 'reason' | 'record' | 'recorded' | 'group'> &
+  Partial<Pick<StartTask, 'state' | 'reason' | 'record' | 'recorded' | 'group'>>;
+const full = (item: TaskIn): StartTask => ({
+  state: null,
+  reason: null,
+  record: null,
+  recorded: true,
+  group: null,
+  ...item,
+});
 
 function starts(overrides: Omit<Partial<Starts>, 'tasks'> & { readonly tasks?: readonly TaskIn[] } = {}): Starts {
   const { tasks, ...rest } = overrides;
@@ -803,7 +810,7 @@ describe('the read', () => {
     expect(read).toEqual({
       generatedAt: at(100),
       // an older hub names no state, record or group (and no field `attention` at all), and no figures
-      tasks: [{ ...body.tasks[0], state: null, record: null, recorded: false, group: null }],
+      tasks: [{ ...body.tasks[0], state: null, reason: null, record: null, recorded: false, group: null }],
       more: 3,
       sessions: [session(1, T1, null)],
       sessionsCut: true,
@@ -869,6 +876,8 @@ describe('the read', () => {
       [id(105), null, null, true, null],
       [id(106), null, `${at(70)} 1 `, true, null],
     ]);
+    // the reason goes with the state
+    expect(read.tasks.map((item) => item.reason)).toEqual(['working', null, null, null, null]);
     // the shared store is as it was: the read's records stay with the read
     expect(t.store.getState().attention).toBe(before);
     // the rows of the read and of the store carry no record

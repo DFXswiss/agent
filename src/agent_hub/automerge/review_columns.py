@@ -22,8 +22,8 @@ of exactly the head name that reviewed head with the visual record that decided 
 of the two heads, so a later rejection withdraws it at once.
 
 Apart from that carry only a review of exactly the head counts, and nothing stands for a missing Review 2:
-`one_review_authors` waives no Review 2 for a merge (ADR-1153, `agent_hub.automerge.conditions`); the Ready rule's
-waiver of a listed author stays where it is (`prflow.facts.fork_approval_allowed`, the kept fact `one_review_author`).
+`one_review_authors` waives no Review 2 for a merge (ADR-1153, `agent_hub.automerge.conditions`), and none for
+the approval of a fork's held runs (`prflow.facts.fork_approval_allowed`).
 
 The same records confirm the auto-merge class (`_CLASS1`, `_CLASS2`, `confirmed_class`;
 docs/platform/pull-request-records.md, "With the record deciding"): while the switch is on no review comment is
