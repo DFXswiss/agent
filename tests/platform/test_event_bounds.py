@@ -56,6 +56,7 @@ ITEM_BOUNDS = {
     "orchestrator_claim": "one per change of a handed-over orchestrator's measured claim or restore outcome (ADR-320)",
     "relay_key": "one per session and boot key its guest named (a start or resume), again after a restart (ADR-538 3a)",
     "central_channel": "one per ARCHIVE_URL of a central executor and daemon start while it acts (ADR-538 4b point 3)",
+    "run_usage": "one per placed run with model access, model and flush of the relay at most (ADR-2970)",
     "operator_quota": "one per changed operator quota snapshot, at most every quota.operator.REPORT_S",
     "dfx_key_state": "one per change of the device's issuer role (management key present or not)",
     "dfx_key_issued": "one per DFX key the issuer answers (one per org device request)",

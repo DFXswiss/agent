@@ -284,6 +284,9 @@
     "agent_runner.relay.loop": {
       "/v1/device/relay-grants": "credential"
     },
+    "agent_runner.relay.runs": {
+      "/v1/device/run-relay-grants": "credential"
+    },
     "agent_runner.relay.secrets": {
       "/v1/device/central-secrets": "credential"
     },

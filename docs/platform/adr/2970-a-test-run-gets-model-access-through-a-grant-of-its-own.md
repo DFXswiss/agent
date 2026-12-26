@@ -1,0 +1,97 @@
+# ADR-2970: A test run gets model access through a relay grant of its own
+
+Status: Proposed (2026-12-26); amends [ADR-538](538-a-runner-is-only-hardware.md) section 3a, [ADR-080](080-test-runs-as-operations.md) and [ADR-1776](1776-placed-test-runs.md).
+
+- [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-92](../KONZEPT.md#e-92)
+- Deviates from DESIGN.md: no
+- Summary: A `test.run` names up to four models and a token limit (`model`).
+  A central executor issues a grant of the central model relay for exactly that run, sealed to a key its VM made, and the job of the run finds the relay's address and the token in its environment.
+  The provider's credential reaches neither the runner devices nor the VM.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+The eval set of the session harness starts sessions of an agent program in a test VM and judges what they do, so its test run has to reach a model.
+Until now a test VM had no model access.
+A vault item would put a provider's credential into the VM, and the grant of the session belongs to the gateway of its guest, whose token a test must not take.
+The central model relay ([ADR-538](538-a-runner-is-only-hardware.md) section 3a) already gives a session access without its runner or its VM holding a credential.
+
+## Decision
+
+1. **The run asks, the hub decides.**
+   `model` is `{models, max_tokens}`: 1 to 4 model IDs and 1 to 20,000,000 tokens.
+   The hub cannot read the sealed parameters of an operation, so both travel in clear with the run ticket.
+   The hub judges them against the current access of the session and binds them to the operation with the first ticket (`hub.run_relay_ask`); every later ticket must name the same.
+   An ask it refuses ends the ticket `impossible` with the reason `model` and a sentence, and the operation fails `params_invalid` before any VM is used.
+2. **Only placed runs, only platform devices.**
+   The grant hangs on the attempt of a run the hub placed ([ADR-1776](1776-placed-test-runs.md)): an attempt has one target, a lease and an end the hub knows.
+   A run the hub does not place is refused `params_invalid`, and a run with `model` goes to platform devices only, as the relay serves no device of an organization (D-538-1).
+3. **The VM makes the key.**
+   After the workspace arrived, the helper of the run's VM makes an X25519 key; its private half stays in a file in the VM's memory that only root reads, and is removed when the grant was opened.
+   The target of the attempt names the public key with its report `alive` (`run_key`); the hub takes it from no other device and only one per attempt (`hub.run_relay_key`).
+4. **One grant per attempt, for good.**
+   The hub lists the attempt to the central executors in `central.relay.runs`, with the models, the limit and the current access order of the session.
+   One device state lists at most 100 attempts, those with a grant first, then the oldest: as many as one post of grants takes.
+   An executor issues one grant, sealed to the run's key, and posts it (`POST /v1/device/run-relay-grants`, `hub.run_relay_grant`).
+   The tables are the run's own, so the grant of a session is never replaced by one of its runs.
+5. **The answer to the report carries the ciphertext.**
+   The target repeats its report every 3 seconds, which also renews its lease, and gets the sealed grant in the answer; it is in no device state.
+   It waits at most 90 seconds.
+   Without a grant the run ends `error` with the reason `start_failed` before its command starts, and its tail says what was missing: no executor online, no grant in time, or a work image that is too old.
+   It is not placed on another device, because the relay would be the same.
+6. **The relay holds the run to its ask.**
+   It serves a run on the wire of the first agent program only, refuses a model that is not listed (400), a used-up limit (403), an ended run (401) and a fifth request at once (429), and resolves the credential of the session's current access order for every request.
+   A grant ends when the hub no longer lists its attempt, and 90 minutes after its issue in any case.
+7. **What a run used belongs to its session.**
+   The executor reports it as an outbox item of its own (`run_usage`).
+   The hub takes it only from the executor that issued the grant, also after the run ended, and counts it once per item: in the session's counters and its split by model, in the cost of the hour, in the day and the charge of the organization for platform access.
+   The session's own context figures, its provider and its cost basis stay as its own requests say.
+8. **The job gets two variables.**
+   `ANTHROPIC_BASE_URL` is the relay's address and `ANTHROPIC_AUTH_TOKEN` the token, which the helper masks in the output like a vault value.
+
+## Security
+
+- The root of the VM can read the token until the run ends, and the command of a test run is root.
+  Whoever controls the command can use the token also from outside the VM, because the relay checks the token and not where a request comes from.
+- The limits bound the cost of that and do not prevent it: only the listed models, no new request once the limit is reached, at most 4 at once, at most 90 minutes, and an end with the run.
+- The limit is judged before a request, so the requests that run at that moment, at most four, may exceed it.
+  A request whose answer does not say what it used counts as the rest of the limit.
+- The masking covers the output of the job, not a file it writes or a request it sends.
+- The runner device and the hub see ciphertext only.
+  The credential of the provider stays with the central executor.
+
+## Before the first use
+
+- **An operator switches the relay on.**
+  Production runs no relay today ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)).
+  Switching it on is not limited to test runs: it changes the model access of every session of the platform with a boot key, whose start then fails without a grant ([central-executor.md section 13.8](../runbooks/central-executor.md)).
+- **The hub places the test runs.**
+  It does so where the switch `placed_test_runs` of `src/agent_hub/features.json` is on; ADR-1776 section 9 names what has to be shown before it is switched on.
+  This decision adds no switch and changes none.
+- **Hub, runners and work image are of this release**: the hub first, then every platform device and the central executor, then the work image with helper version 10.
+
+Until all three hold, a run that names `model` fails with a sentence that says which part is missing, and every other run is as before.
+
+## Differences from the plan of the change
+
+- The ciphertext comes with the answer to the target's report, not in the device state: the device state gets no slower (violation V1 of the [hub call inventory](../hub-call-inventory.md)), and no device but the target ever sees it.
+- A third table binds the ask to the operation, because a run may have several attempts and its limit must not grow with them.
+  Each attempt has a grant and a count of its own, but at most one attempt of an operation ever starts its command.
+- The private key lies in a file in memory instead of a process, because the helper's commands are processes of their own.
+- The helper opens the seal with a small implementation of its own: the library of the distribution has X25519 and the cipher but no HPKE.
+  Its tests open what the library of the runner sealed.
+
+## Rejected
+
+- A vault item with a provider's key: the credential would be in the VM, without a limit.
+- The session's own grant: a test could use the session's access without a limit of its own, and the newest key of a session replaces its grant.
+- A gateway in the test VM: it would hold the same token under the same root and add a program to every work image.
+- Taking a run over by another executor when the first one goes away: the token would have to be replaced in a running job.
+
+## Limits
+
+- An executor that ends or restarts keeps the grants it posted (it stores their hashes and counts), but a grant whose post got no answer before a restart is lost: that run waits 90 seconds and ends `error`.
+- What a run used in the last two seconds before an executor stops may stay unreported.
+- The use of a subscription by a run is in the session's figures, not in the record of that subscription's use per session.
+- A run is served on the wire of the first agent program; sessions of other programs get no model access for their runs.

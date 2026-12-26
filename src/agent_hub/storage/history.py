@@ -1621,6 +1621,21 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted or changed: the writer may only insert, a new grant adds a row"
             " (20261212130513_relay_grants, central/relay.py)",
         ),
+        "run_relay_ask": (
+            "kept",
+            "never deleted or changed: the writer may only insert, one row per operation"
+            " (20261226141210_run_relay, runplace/relay.py)",
+        ),
+        "run_relay_key": (
+            "kept",
+            "never deleted or changed: the writer may only insert, one row per attempt"
+            " (20261226141210_run_relay, runplace/relay.py)",
+        ),
+        "run_relay_grant": (
+            "kept",
+            "never deleted or changed: the writer may only insert, one row per attempt"
+            " (20261226141210_run_relay, central/runs.py)",
+        ),
         "review2_fallback": (
             "kept",
             "never deleted or changed: the writer may only read and insert, every fallback of a task's Review 2 to the"

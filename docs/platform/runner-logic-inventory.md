@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 91 | 207 |
 | total | 424 | 69 | 109 | 602 |
 
-602 items in 1016 modules; 513 modules decide nothing (their line in the module table names why).
+602 items in 1018 modules; 513 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -3704,9 +3704,10 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: schedule, measure-decide
-  - Where: `src/agent_runner/relay/loop.py` `Relay.run_pass`, `PASS_S`, `WINDOW_S`, `quota_body`; `src/agent_runner/relay/server.py` `Relay.handle`; `src/agent_runner/relay/resolver.py` `ExecutorResolver.secret`; `src/agent_runner/relay/secrets.py` `CentralSecrets.take`, `import_pool`; `src/agent_runner/relay/tasks.py` `run`
+  - Where: `src/agent_runner/relay/loop.py` `Relay.run_pass`, `PASS_S`, `WINDOW_S`, `quota_body`; `src/agent_runner/relay/server.py` `Relay.handle`; `src/agent_runner/relay/resolver.py` `ExecutorResolver.secret`; `src/agent_runner/relay/secrets.py` `CentralSecrets.take`, `import_pool`; `src/agent_runner/relay/tasks.py` `run`; `src/agent_runner/relay/runs.py` `Runs.run_pass`, `Meter`
   - Decides: the central model relay and the operator's central secrets run only in a central executor (`RELAY_URL`, `RELAY_LISTEN`; ADR-538 section 1: a principal of the platform, never a runner device): it issues and ends grants as the hub lists the sessions, serves the hub's current order, takes the newest version of a secret and reports one quota reading per access per `WINDOW_S`.
     No runner device runs it.
+    It holds a placed test run to the models and the token limit the hub bound to it, with at most `PARALLEL` requests at once and a grant that ends with the run and after `LIFETIME` (ADR-2970).
     The address of its archive channel (`ARCHIVE_URL`, ADR-538 section 4b point 3) is a setting of a central executor as well, which it only reports to the hub (`central/channel.py`).
   - Package: -
 - ID: MQ-55
@@ -4735,6 +4736,7 @@ covers that.
   - Decides: the device's own bounds of a placed test run (ADR-1776 sections 4 and 6): how often each side polls and reports, and how long one try of its stream waits for its partner and for the target's answer.
     Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).
     Also how long a sender waits for its receiver's next credit, how much credit its end grants, how many whole records it holds for its reader, the size of one fragment on its socket, and how often a report to a hub that is away is tried again.
+    `modelaccess.py` `POLL_SECONDS` and `WAIT_SECONDS`: how often a target asks for the relay grant of its run and how long at most before the run ends without its command (ADR-2970).
     That count, `target.REPORT_TRIES`, is a transport retry of ADR-820 section 3 that the guard's word list does not name, so neither allow-list carries it; it bounds only `alive`, `refused` and `ended`, while `accepted` and `started`, which decide whether an attempt goes on, are asked until the hub answers (`target.UNTIL_ANSWERED`), so the hub's lease decides.
     Where the run goes, whether it may start, how long an attempt may wait for its workspace, how often a run is tried, when an attempt is lost and until when a result stays open the hub decides (ADR-1776 sections 2, 3 and 6).
     A target waits for a workspace while the hub keeps the attempt and keeps a sealed result until the hub's `keep_until`; a source offers the workspace whenever the hub answers that the attempt waits for it.
@@ -6338,6 +6340,8 @@ covers that.
   - Items: MQ-54
 - Module: `src/agent_runner/relay/resolver.py`
   - Items: AP-01, MQ-54
+- Module: `src/agent_runner/relay/runs.py`
+  - Items: MQ-54
 - Module: `src/agent_runner/relay/secrets.py`
   - Items: MQ-54
 - Module: `src/agent_runner/relay/server.py`
@@ -6395,6 +6399,8 @@ covers that.
 - Module: `src/agent_runner/runplace/__init__.py`
   - Items: none - the package of placed test runs (ADR-1776)
     Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).
+- Module: `src/agent_runner/runplace/modelaccess.py`
+  - Items: WV-51
 - Module: `src/agent_runner/runplace/reconcile.py`
   - Items: none - follows the attempts the hub placed on this device from the desired state (ADR-1776 section 1)
     The hub names them only while its switch `placed_test_runs` is on (`src/agent_hub/features.json`).

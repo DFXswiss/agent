@@ -449,6 +449,11 @@ RULES: tuple[TableRule, ...] = (
     # the attempts of the org's placed test runs (ADR-1776, migration 20261219103000_run_placement): metadata only (IDs,
     # devices, size, states, times), never deleted; after work_start, session, task and device (foreign keys)
     TableRule("run_placement", SESSION_ROWS),
+    # the model access those runs asked for, the key of each run's VM and its grant of the central model relay
+    # (ADR-2970, migration 20261226141210_run_relay): appended, never changed (E-66); each after the one it names
+    TableRule("run_relay_ask", SESSION_ROWS, append_only=True),
+    TableRule("run_relay_key", SESSION_ROWS, append_only=True),
+    TableRule("run_relay_grant", SESSION_ROWS, append_only=True),
     # the CI checks of the org's sessions the hub placed on a device with room (ML-20, migration
     # 20261222190103_ci_placement): kept after they ended (KONZEPT E-66); after session and device (foreign keys)
     TableRule("ci_placement", SESSION_ROWS),

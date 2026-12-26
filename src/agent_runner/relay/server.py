@@ -17,6 +17,10 @@
 6. **Report** - every `401`, `403`, `429`, `402` and refused model becomes an observation of the session's order, and
    the quota windows an answer carries become a reading of the access (`book.Reports`, written by the loop).
 
+A request under the grant of a **placed test run** (`runs`, ADR-2970) takes the same steps with the limits of the run
+before step 4 - a listed model, the token limit, `runs.PARALLEL` requests at once - and its answer is read to its end
+and metered in step 5, also when the client went away. Its observation names no order: only the quota windows count.
+
 Connections: at most `MAX_CONNECTIONS` at once, one thread each (`BoundedServer`); one more is answered `503` before
 its request is read and closed. Every read and write on a client's socket ends after `HANDLER_TIMEOUT` seconds, so a
 stalled client frees its slot; the wait for the provider's answer is bounded by `READ_TIMEOUT`.
@@ -37,8 +41,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
+from agent_guest import gateway as guest_gateway
 from agent_runner.relay import book as books
-from agent_runner.relay import families, grants, wires
+from agent_runner.relay import families, grants, runs, wires
 
 PREFIX = "/relay/v1/"
 CHUNK = 64 * 1024
@@ -66,6 +71,13 @@ DROPPED = frozenset(
     }
 )
 """Response headers the relay does not pass on (it frames the body itself)."""
+RUN_REFUSALS = {
+    runs.NOT_LISTED: (400, "invalid_request_error"),
+    runs.USED_UP: (403, "permission_error"),
+    runs.BUSY: (429, "rate_limit_error"),
+    books.GRANT_ENDED: (401, "authentication_error"),
+}
+"""The answer to a run's request outside its limits (`runs.Meter.begin`): only `BUSY` is worth another try."""
 
 
 def time_text(moment: datetime) -> str:
@@ -119,7 +131,40 @@ class Relay:
         query = {name: value for name, value in parse_qsl(target.query) if name in FORWARDED_QUERY}
         suffix = f"?{urlencode(query)}" if query else ""
         upstream_path = found.injection.upstream_path(path) + suffix
-        self._forward(handler, wire, found, path + suffix, body, upstream_path=upstream_path)
+        if found.run is None:
+            self._forward(handler, wire, found, path + suffix, body, upstream_path=upstream_path)
+        else:
+            self._forward_run(handler, wire, found, path + suffix, body, upstream_path=upstream_path)
+
+    def _forward_run(
+        self,
+        handler: BaseHTTPRequestHandler,
+        wire: wires.Wire,
+        served: books.Served,
+        path: str,
+        body: bytes,
+        *,
+        upstream_path: str,
+    ) -> None:
+        """A request of a placed test run: forwarded only within the run's limits, and metered (module docstring)."""
+        run, access = served.run, served.run_access
+        assert run is not None
+        assert access is not None
+        model = runs.model_in(body)
+        if model is None:
+            self._refuse(handler, wire, 400, "invalid_request_error", runs.BODY, served=served)
+            return
+        reason = run.begin(model, self.now())
+        if reason is not None:
+            status, kind = RUN_REFUSALS[reason]
+            self._refuse(handler, wire, status, kind, reason, served=served)
+            return
+        meter: guest_gateway.UsageMeter | None = None
+        try:
+            meter = self._forward(handler, wire, served, path, body, upstream_path=upstream_path)
+        finally:
+            used = None if meter is None else runs.used_of(meter, time_text(self.now()))
+            run.finish(model, access, used, unread=meter is not None and meter.unread)
 
     def _refuse(
         self,
@@ -165,9 +210,10 @@ class Relay:
         body: bytes,
         *,
         upstream_path: str,
-    ) -> None:
+    ) -> guest_gateway.UsageMeter | None:
         """`path` is the wire's (the model and the report are read from it), `upstream_path` the provider's
-        (`families.Injection.upstream_path`)."""
+        (`families.Injection.upstream_path`). For a run what its answer used, None when the provider was not reached
+        and for a session."""
         assert served.injection is not None
         assert served.secret is not None
         assert served.upstream is not None
@@ -185,25 +231,29 @@ class Relay:
             if connection is not None:
                 connection.close()
             self._refuse(handler, wire, 502, "api_error", "upstream_unreachable", served=served)
-            return
+            return None
+        meter = None
+        if served.run is not None:
+            streaming = (upstream.getheader("Content-Type") or "").strip().lower().startswith("text/event-stream")
+            meter = guest_gateway.UsageMeter(streaming=streaming)
         try:
-            kept = self._stream(handler, upstream)
+            kept = self._stream(handler, upstream, meter)
         finally:
             connection.close()
         self._observe(wire, served, upstream, path=path, body=body, kept=kept)
+        return meter
 
-    def _stream(self, handler: BaseHTTPRequestHandler, upstream: http.client.HTTPResponse) -> bytes:
-        """Send the answer on unchanged; the start of an error answer is returned for the refusal check."""
-        handler.send_response(upstream.status)
-        for name, value in upstream.getheaders():
-            if name.lower() not in DROPPED:
-                handler.send_header(name, value)
-        length = upstream.getheader("Content-Length")
-        if length is not None and length.isdigit():
-            handler.send_header("Content-Length", length)
-        handler.send_header("Connection", "close")
-        handler.end_headers()
-        handler.close_connection = True
+    def _stream(
+        self,
+        handler: BaseHTTPRequestHandler,
+        upstream: http.client.HTTPResponse,
+        meter: guest_gateway.UsageMeter | None = None,
+    ) -> bytes:
+        """Send the answer on unchanged; the start of an error answer is returned for the refusal check. With `meter`
+        (a run) the answer is read to its end also when the client went away: what it used counts either way."""
+        if meter is not None:
+            return self._metered(handler, upstream, meter)
+        self._head(handler, upstream)
         kept = bytearray()
         try:
             while chunk := upstream.read1(CHUNK):
@@ -214,6 +264,47 @@ class Relay:
         except (OSError, http.client.HTTPException):
             pass  # the provider or the gateway broke off: what was sent stays sent, the status is still a fact
         return bytes(kept)
+
+    def _metered(
+        self, handler: BaseHTTPRequestHandler, upstream: http.client.HTTPResponse, meter: guest_gateway.UsageMeter
+    ) -> bytes:
+        kept = bytearray()
+        gone = False
+        try:
+            self._head(handler, upstream)
+        except OSError:
+            gone = True
+        with contextlib.suppress(OSError, http.client.HTTPException):  # the provider broke off: counted as far as read
+            while chunk := upstream.read1(CHUNK):
+                meter.feed(chunk)
+                if upstream.status >= 400 and len(kept) < ERROR_BYTES:
+                    kept.extend(chunk[: ERROR_BYTES - len(kept)])
+                if not gone:
+                    gone = not self._sent(handler, chunk)
+        meter.finish()
+        return bytes(kept)
+
+    def _sent(self, handler: BaseHTTPRequestHandler, chunk: bytes) -> bool:
+        """Whether the client took the chunk."""
+        try:
+            handler.wfile.write(chunk)
+            handler.wfile.flush()
+        except OSError:
+            return False
+        return True
+
+    def _head(self, handler: BaseHTTPRequestHandler, upstream: http.client.HTTPResponse) -> None:
+        """The status and the headers of the answer."""
+        handler.send_response(upstream.status)
+        for name, value in upstream.getheaders():
+            if name.lower() not in DROPPED:
+                handler.send_header(name, value)
+        length = upstream.getheader("Content-Length")
+        if length is not None and length.isdigit():
+            handler.send_header("Content-Length", length)
+        handler.send_header("Connection", "close")
+        handler.close_connection = True
+        handler.end_headers()
 
     def _observe(
         self,

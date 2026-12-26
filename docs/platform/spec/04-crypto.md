@@ -1435,6 +1435,13 @@ sealed to the guest's boot key (§4.15b, step P3 part 1), carried by the runner,
   sealing draws an ephemeral key), a grant sealed under another session's `info` and a changed byte, each with its
   error.
 
+**Grant of a test run** ([ADR-2970](../adr/2970-a-test-run-gets-model-access-through-a-grant-of-its-own.md), `agent_runner.relay.runs`, helper `workvm-job` of the work image).
+The same seal to the key the VM of a placed test run made, with `info = P‖"run-grant\0"‖placement_id`, so neither a grant of a session nor one of another attempt opens as this one's.
+The document is body JSON `{"executor", "grant_id", "issued_at", "placement_id", "relay", "token", "v": 1, "wire"}`; the helper refuses any other key, version or form and another attempt or grant.
+The private key lies in a file of the VM's memory (`/run`, mode 0600, root) from the command `relaykey` until the job starts; the VM is used for this one run.
+The executor keeps `SHA-256(token)` only (`runner.run_grant`).
+Unlike the token of a session, this one is in the environment of the run's command, so the root of the VM reads it.
+
 ### 4.15e Central secret **(new, ADR-538 §1, §2 and §5, step P3, rule E-62)**
 
 A secret of the operator - the platform key of DFX access, the management key of the DFX key issuer, a token of the

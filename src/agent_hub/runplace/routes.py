@@ -32,18 +32,21 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
+from agent_hub.central.relay import Online
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
+from agent_hub.errors import HubError
 from agent_hub.features import PLACED_TEST_RUNS
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
-from agent_hub.runplace import store
+from agent_hub.runplace import relay, store
 from agent_hub.stream.publish import hint
 
 router = HubRouter()
 
 UUID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 REASON_PATTERN = r"^[a-z][a-z0-9_]{0,63}$"
+KEY_PATTERN = r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
 
 
 class Closed(BaseModel):
@@ -58,6 +61,8 @@ class ReportRequest(Closed):
     reason: Annotated[StrictStr, Field(pattern=REASON_PATTERN)] | None = None
     token: Annotated[StrictStr, Field(pattern=r"^[0-9a-f]{32}$")] | None = None
     outcome: Literal["passed", "failed", "error", "timed_out", "cancelled"] | None = None
+    run_key: Annotated[StrictStr, Field(pattern=KEY_PATTERN)] | None = None
+    """With `alive` only: the public key the run's VM made for its grant of the central model relay (ADR-2970)."""
 
 
 class CancelRequest(Closed):
@@ -78,10 +83,15 @@ async def _write[T](context: HubContext, work: Callable[[Any], T]) -> T:
 @router.post("/v1/device/run-placements/report", auth="device", right="device", feature=PLACED_TEST_RUNS)
 async def post_report(context: Context, principal: ActiveDevice, body: ReportRequest) -> dict[str, Any]:
     """The target's report of an attempt (`store.report`). A refusal hints `reconcile` to the source, so its next poll
-    of the work start places the run again at once."""
+    of the work start places the run again at once. With `run_key` the answer carries the run's grant of the central
+    model relay once it is stored (`agent_hub.runplace.relay.keyed`), and a new key hints `reconcile` to the executors
+    that serve the relay; the end of a run that has a grant hints it to the grant's executor, which then ends it."""
+    if body.run_key is not None and body.event != "alive":
+        raise HubError("request_invalid")
     device, now = device_id(principal), context.clock()
+    root, online = context.config.platform_root_key, Online(now, context.config.device_online_seconds)
 
-    def work(connection: Any) -> tuple[dict[str, Any], UUID]:
+    def work(connection: Any) -> tuple[dict[str, Any], UUID, list[UUID]]:
         answer = store.report(
             connection,
             device,
@@ -92,11 +102,19 @@ async def post_report(context: Context, principal: ActiveDevice, body: ReportReq
             token=body.token,
             outcome=body.outcome,
         )
-        return answer, store.of_target(connection, device, UUID(body.placement_id)).source
+        attempt = store.of_target(connection, device, UUID(body.placement_id))
+        tell: list[UUID] = []
+        if body.run_key is not None and attempt.state in relay.KEYED_STATES:
+            answer["relay"], tell = relay.keyed(connection, attempt, body.run_key, root, online)
+        elif attempt.state in store.ENDED:
+            tell = relay.executor_of(connection, attempt.id)
+        return answer, attempt.source, tell
 
-    answer, source = await _write(context, work)
+    answer, source, tell = await _write(context, work)
     if answer["state"] in ("refused", "ended"):
         hint(source, "reconcile")
+    for executor in tell:
+        hint(executor, "reconcile")
     return answer
 
 
@@ -104,12 +122,13 @@ async def post_report(context: Context, principal: ActiveDevice, body: ReportReq
 async def post_cancel(context: Context, principal: ActiveDevice, body: CancelRequest) -> dict[str, Any]:
     """The source ends its attempt (`store.cancel`); the target gets the hint `reconcile` and stops once its orders no
     longer name the attempt."""
-    device, now = device_id(principal), context.clock()
-    answer = await _write(
-        context,
-        lambda connection: store.cancel(
-            connection, device, attempt_id=UUID(body.placement_id), reason=body.reason, now=now
-        ),
-    )
-    hint(UUID(answer.pop("target")), "reconcile")
+    device, now, attempt = device_id(principal), context.clock(), UUID(body.placement_id)
+
+    def work(connection: Any) -> tuple[dict[str, Any], list[UUID]]:
+        answer = store.cancel(connection, device, attempt_id=attempt, reason=body.reason, now=now)
+        return answer, relay.executor_of(connection, attempt)
+
+    answer, tell = await _write(context, work)
+    for told in (UUID(answer.pop("target")), *tell):  # the grant's executor ends the grant of a cancelled run at once
+        hint(told, "reconcile")
     return answer

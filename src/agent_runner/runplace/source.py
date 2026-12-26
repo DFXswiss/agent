@@ -98,6 +98,9 @@ class Order:
     """The result files the run hands over (`resultfiles.Ask.wire`, ADR-2488); None: none."""
     files_to: Path | None = None
     """Where the source writes the run's archive of them; no part of the sealed order."""
+    model: Mapping[str, Any] | None = None
+    """The model access the run asks for (`{models, max_tokens}`, ADR-2970), in clear with the ticket: the hub checks it
+    and binds it to the operation. The sealed order says only that there is one."""
 
 
 @dataclass
@@ -152,6 +155,7 @@ class Source:
             "kind": "run",
             "operation_id": order.operation_id,
             "declared": None if order.declared is None else dict(order.declared),
+            **({} if order.model is None else {"model": dict(order.model)}),
         }
         follow = _Follow()
         try:
@@ -362,6 +366,7 @@ class Source:
                 "vault": list(order.vault),
                 "workspace": workspace,
                 **({} if order.files is None else {"files": order.files}),
+                **({} if order.model is None else {"model": True}),
             },
         )
         sig = seal.sign_order(self.signing, fields, sealed)
@@ -520,7 +525,10 @@ def _measure(path: Path) -> tuple[int, str]:
 
 def _impossible(answer: Mapping[str, Any]) -> OperationFailed:
     """The run's failure for the hub's end of its ticket (`impossible`), with the hub's message: retryable after a
-    wait the hub bounded (`wait`), not for a size no device can ever hold."""
+    wait the hub bounded (`wait`), not for a size no device can ever hold. A model access the hub refuses (`model`,
+    ADR-2970) is a fault of the parameters."""
+    if answer.get("reason") == "model":
+        return OperationFailed("params_invalid", message=str(answer.get("message") or "The model access was refused."))
     waited = answer.get("reason") == "wait"
     return OperationFailed(
         "workvm_unavailable",

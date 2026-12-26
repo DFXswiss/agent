@@ -243,6 +243,29 @@
     },
     {
       "type": "object",
+      "description": "ADR-2970: a start of kind run whose model access the hub refuses ends at once - a model the session's access does not cover, a session without an access, or an access the relay does not serve a run with; message says which. The ticket is closed.",
+      "properties": {
+        "state": {
+          "const": "impossible"
+        },
+        "reason": {
+          "const": "model"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        }
+      },
+      "required": [
+        "state",
+        "reason",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
       "description": "ML-16 (contracts/changes/ML-16-WORK-START-HELD-BACK.md): the answer waiting of a judgement of a start of the kind work or ci names why it has no grant, with the figures of disk, memory and cores the hub holds of the caller's device; an older runner ignores the field. The answer waiting has this branch alone: a poll before the ticket's retry time, the answers of a placed start and an older hub answer it without held_back.",
       "properties": {
         "state": {

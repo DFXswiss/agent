@@ -11,6 +11,8 @@ session's access is the hub's order (`Listed.access`), and the book only holds w
 - `Book.find(token)` - the session a bearer token belongs to (by the token's SHA-256, constant-time compare), or
   the reason it does not: `grant_unknown` (no grant of this executor), `grant_ended` (the hub lists a newer grant or
   no longer lists the session).
+- A placed test run with model access stands in the same book under the key `run:<attempt>` (`runs`, ADR-2970): its
+  grant is one of its own, so neither its token nor its end touches the grant of its session.
 - `Reports` - what the HTTP threads observed, for the loop to write to the outbox (thread-safe, bounded).
 """
 
@@ -22,10 +24,13 @@ import threading
 from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from agent_runner.relay import families
 from agent_runner.relay.grants import digest
+
+if TYPE_CHECKING:
+    from agent_runner.relay.runs import Access, Meter
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 KEY_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
@@ -119,6 +124,10 @@ class Served:
     secret: families.Secret | None = None
     upstream: str | None = None
     refusal: str | None = None
+    run: Meter | None = None
+    """The limits of a placed test run (`runs`, ADR-2970); None for a session."""
+    run_access: Access | None = None
+    """The access a run's request is sent on, for its usage."""
 
     def __repr__(self) -> str:
         return f"Served(session_id={self.session_id!r}, kind={self.kind!r}, refusal={self.refusal!r})"

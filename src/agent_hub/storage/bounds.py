@@ -904,6 +904,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per session grant a central executor issued, never deleted (ADR-538 section 3a)",
         ),
+        "run_relay_ask": ("record", "one per test run that asked for model access, never deleted (ADR-2970)"),
+        "run_relay_key": ("record", "at most one per attempt of such a run, never deleted (ADR-2970)"),
+        "run_relay_grant": ("record", "at most one per attempt of such a run, never deleted (ADR-2970)"),
         "renewal_handover": (
             "record",
             "one per pending renewal a runner device handed over and central executor it is sealed to, kept with its"

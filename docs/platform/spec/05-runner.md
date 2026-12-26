@@ -3569,6 +3569,18 @@ On a platform device whose hub names `relay` in `central.functions` (a valid cen
   bounded by 120 s. The settings `MODEL_UPSTREAM_ANTHROPIC` and `MODEL_UPSTREAM_OPENROUTER` are the central
   executor's.
 
+**Placed test runs at the relay** ([ADR-2970](../adr/2970-a-test-run-gets-model-access-through-a-grant-of-its-own.md), `agent_runner.relay.runs`).
+The central executor also serves the test runs of `central.relay.runs`: it issues one grant per attempt (`runner.run_grant`), posts it to `POST /v1/device/run-relay-grants` and matches a request's token against both kinds of grants.
+For a run it checks every request before it resolves a credential, with a refusal of its own that is no observation of the access:
+
+- an unknown or ended grant is `401`, a body without a listed model `400`, a used-up token limit `403` and a request beyond 4 at once `429`;
+- the wire is the one of the first agent program (`anthropic-messages`), for the families `claude` and `openrouter`.
+
+The tokens of an answer - input, output and both kinds of cache tokens - count against the limit; an answer that does not say them uses up the rest.
+A grant ends once the hub no longer lists its attempt, and 90 minutes after its issue in any case.
+Every 2 seconds the executor writes the new usage of its runs as outbox items `run_usage` in one transaction with the count of the grant.
+A failure of this part leaves the sessions of the relay as they are.
+
 ### 10.2b The direct path of the second agent program (owner decision of 2026-12-14)
 
 The second agent program (`codex-app-server`, family `openai`) runs exactly like the first, and its credentials are

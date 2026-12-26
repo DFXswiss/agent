@@ -8,6 +8,8 @@
   device;
 - `POST /v1/device/relay-grants` (`device:session`): the session grants a central executor issued for the central
   model relay (ADR-538 section 3a, `agent_hub.central.relay`);
+- `POST /v1/device/run-relay-grants` (`device:session`): the grants a central executor issued for placed test runs that
+  asked for model access (ADR-2970, `agent_hub.central.runs`);
 - `POST|GET /v1/platform/central-secrets` (`root`) and `GET /v1/device/central-secrets` (a central executor): the
   operator's secrets sealed to the central executors (ADR-538 section 5, `agent_hub.central.secrets`);
 - `POST|GET /v1/platform/build-rules` (`root`): the operator's root-signed build rules of the image builds, stored in
@@ -50,7 +52,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 
-from agent_hub.central import build_rules, minted, relay, renewals, secrets, store, transfers
+from agent_hub.central import build_rules, minted, relay, renewals, runs, secrets, store, transfers
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.http.context import Context, HubContext
@@ -178,6 +180,32 @@ async def post_relay_grants(context: Context, principal: ActiveDevice, body: Gra
     for device in devices:
         hint(device, "reconcile")
     return answer
+
+
+RUN_KEY_PATTERN = r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+
+
+class RunGrantItem(Closed):
+    placement_id: Id
+    grant_id: Id
+    run_key: Annotated[StrictStr, Field(pattern=RUN_KEY_PATTERN)]
+    sealed: Annotated[StrictStr, Field(pattern=GRANT_SEALED_PATTERN)]
+
+
+class RunGrantsRequest(Closed):
+    """Body of `POST /v1/device/run-relay-grants`."""
+
+    items: Annotated[list[RunGrantItem], Field(min_length=1, max_length=100)]
+
+
+@router.post("/v1/device/run-relay-grants", auth="device", right="device:session")
+async def post_run_relay_grants(context: Context, principal: ActiveDevice, body: RunGrantsRequest) -> dict[str, Any]:
+    """The grants a central executor issued for placed test runs (`agent_hub.central.runs.store_grants`). The run's
+    target asks for its grant every few seconds, so nobody is told."""
+    now, root, executor = context.clock(), context.config.platform_root_key, device_id(principal)
+    items = [item.model_dump() for item in body.items]
+    online = relay.Online(now, context.config.device_online_seconds)
+    return await _run(context, lambda connection: runs.store_grants(connection, executor, root, items, online))
 
 
 SECRET_SIG_PATTERN = r"^[A-Za-z0-9_-]{85}[AQgw]$"

@@ -41,7 +41,8 @@ field it does not know, so it keeps the behaviour of `api` 2):
   decertified or whose signature fails, instead of refusing it (the sender may be certified again, ADR-471); it
   refuses only at this head (`agent_runner.central.renewals.behind`);
 - `relay` - for a central executor that announced `central.relay`: the sessions whose grants it issues and serves
-  (`agent_hub.central.relay.listed`, ADR-538 section 3a); absent for every other device;
+  (`agent_hub.central.relay.listed`, ADR-538 section 3a) and the placed test runs that asked for model access
+  (`agent_hub.central.runs.listed`, ADR-2970); absent for every other device;
 - `builds` - for a central executor that announced `central.builds`: its running image builds with the step each
   orders (`agent_hub.centralbuilds.store.executor_orders`, ADR-538 section 4c point 2); absent for every other device.
 
@@ -79,7 +80,7 @@ from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any
 
-from agent_hub.central import minted, relay, renewals, store
+from agent_hub.central import minted, relay, renewals, runs, store
 from agent_hub.central.transfer import KEEP
 from agent_hub.central.transfers import GONE_AFTER
 from agent_hub.centralbuilds import store as builds
@@ -286,7 +287,10 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         **({} if head is None else {"platform_head": head[0]}),
     }
     if executor and relay.serves(request.connection, request.device_id, root, online):
-        section["relay"] = {"sessions": relay.listed(request.connection, request.device_id, root, online)}
+        section["relay"] = {
+            "sessions": relay.listed(request.connection, request.device_id, root, online),
+            "runs": runs.listed(request.connection, request.device_id),
+        }
     if executor:
         section["checks"] = _checks(request)
         section["redeliveries"] = _redeliveries(request)

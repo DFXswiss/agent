@@ -163,6 +163,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-1316",  # P4: a device fetches the hub's notices to its sessions and reports their outcome
         "CI-LOGS",  # ADR-080 clarification of 2026-12-16: a device reads a task's ci.check events for `get_task`
         "WORK-START",  # ADR-1452 amendment of 2026-12-17: a device polls the hub's central admission of a VM start
+        "ADR-2970",  # a central executor hands over the grants it issued for placed test runs
         "ADR-1776",  # a target reports its attempt of a placed test run, a source cancels it
         "ML-18",  # a target reports a placed work VM, a source ends it (runner-host-inventory.md, second part)
         "ADR-1417",  # addendum of 2026-12-21: a device reads the hub's state of a core pull request

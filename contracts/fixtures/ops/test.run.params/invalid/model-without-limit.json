@@ -1,0 +1,9 @@
+{
+  "kind": "custom",
+  "command": "python scripts/example.py",
+  "model": {
+    "models": [
+      "model-a"
+    ]
+  }
+}

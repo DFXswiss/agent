@@ -1569,6 +1569,23 @@ class Estate:
                 " VALUES (%s, %s, %s, %s, %s, %s)",
                 (new_id(), self.session, device.id, bytes(range(32)), secrets.token_bytes(96), now),
             ),
+            # the model access of the placed run above: what it asked for, its VM's key and its grant (ADR-2970)
+            (
+                "INSERT INTO hub.run_relay_ask (operation_id, session_id, models, max_tokens, created_at)"
+                " SELECT p.operation_id, p.session_id, ARRAY['model-a'], 1000, %s FROM hub.run_placement p"
+                " WHERE p.session_id = %s",
+                (now, self.session),
+            ),
+            (
+                "INSERT INTO hub.run_relay_key (placement_id, session_id, run_key, reported_at)"
+                " SELECT p.id, p.session_id, %s, %s FROM hub.run_placement p WHERE p.session_id = %s",
+                (bytes(range(32)), now, self.session),
+            ),
+            (
+                "INSERT INTO hub.run_relay_grant (placement_id, grant_id, session_id, executor_id, sealed, created_at)"
+                " SELECT p.id, %s, p.session_id, %s, %s, %s FROM hub.run_placement p WHERE p.session_id = %s",
+                (new_id(), device.id, secrets.token_bytes(96), now, self.session),
+            ),
             # the route of a handed-over operation of the org's session and a request for its re-delivery, metadata
             # of the transfer relay (ADR-538 section 4b)
             (
