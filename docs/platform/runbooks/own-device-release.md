@@ -13,17 +13,15 @@ Today it lists one key:
 - Key: `8AJLm3FUBZ5LTMxP8Ener4JeDhFYkCbV0lm_FRtXNjo`
   - Holder: the platform's first release operator (KOR-66)
 
-A second key, held by DFX, is planned so that DFX builds, notarises and publishes without the holder of the first key.
-Its holder creates it with the steps below; its private key then lives in the holder's macOS login keychain (generic
-password, account `dfx-runner-release`, service `DFX Agent runner release key`) with a copy in the DFX Vaultwarden.
-Its public half becomes the second entry of `release_keys.py` in its own reviewed pull request once its holder has sent
-that line; until then only the holder of the first key can publish a package that devices install.
-
+Only the holder of a listed key can publish a package that devices install.
 Each holder of a listed key builds, notarises and publishes alone; nobody needs the other's key.
 A private key never goes into a task, a pull request, a log, the hub or the agent vault of the platform.
 
-A new key, once, offline on the holder's Mac with the repository checked out at its newest `develop` and its
-virtual environment (`.venv`):
+A further holder (for example DFX, so that it publishes without the holder of the first key) adds a key once, on the
+holder's Mac with the repository checked out at its newest `develop` and its virtual environment (`.venv`).
+The private key then lives in the holder's macOS login keychain (generic password, account `dfx-runner-release`,
+service `DFX Agent runner release key`) with a copy in the holder's password safe (for DFX its Vaultwarden); steps 1
+and 2 need no network, step 3 does:
 
 1. Create the key straight into the login keychain; no file is written, and the value is never an argument of a
    process: it reaches `security` in its interactive mode through standard input, and its output is discarded, so a
@@ -43,8 +41,8 @@ virtual environment (`.venv`):
      | .venv/bin/python -c 'import sys; from agent_runner.install import release; from agent_runner.crypto.encoding import b64u_decode; print(release.public_key(b64u_decode(sys.stdin.read().strip(), 32)))'
    ```
 
-3. The copy for the DFX Vaultwarden: open the keychain item in Keychain Access ("Show password"), copy the value into
-   a new secure note of the DFX collection the holder keeps there, and name its service and account.
+3. The copy for the password safe: open the keychain item in Keychain Access ("Show password"), copy the value into
+   a new secure note of the holder's collection there (for DFX its Vaultwarden), and name its service and account.
 4. The holder sends only the printed public line; it is added to `src/agent_runner/install/release_keys.py`
    (`KEYS: tuple[str, ...] = ("<b64u>", "<b64u>")`, on one line: the build reads it from there) in a reviewed commit.
    The new key signs nothing that devices install before that commit is in a release.
@@ -70,8 +68,8 @@ virtual environment (`.venv`):
 
 With the key in the keychain, `--release-key-file` reads it through a pipe and nothing is written to disk:
 `--release-key-file <(security find-generic-password -a dfx-runner-release -s 'DFX Agent runner release key' -w)`.
-`<commit>` is the commit of the release, the head of `main` whose release was approved (ADR-2207 section 2 step 3); the
-build may come before the hub runs it, and a release that raises the runner minimum ships its runners first (ADR-2207
+`<commit>` is the commit of the release, the head of `main` the gate proposed (ADR-2207 section 2 steps 2 and 3); the
+build may come before its approval and before the hub runs it, and a release that raises the runner minimum ships its runners first (ADR-2207
 section 4a).
 It must contain the key (§1).
 
@@ -148,22 +146,27 @@ download for people stays closed.
 
 ## 4. Publish
 
-Copy `<out>/DFX-Agent-Runner-<version>.pkg`, `latest.json` and `latest.json.sig` into `<AGENT_HUB_DOWNLOADS_DIR>/runner/`
-of the hub (package first, the feed last, so no device sees a feed whose package is missing).
+First the key holder uploads the build's four outputs - `DFX-Agent-Runner-<version>.pkg`, `release.json`,
+`latest.json` and `latest.json.sig` from `<out>` - as the assets of the GitHub release `runner-<version>` of
+DFXswiss/agent ([ADR-2207](../adr/2207-one-approved-release-publishes-the-hub-and-its-runner-package.md) section 2 step
+3); this needs no access to the hub.
 
-Write each file under a temporary name and rename it, so a reader never sees half a file.
-In production the normal way is the device's publication timer of
-[ADR-2207](../adr/2207-one-approved-release-publishes-the-hub-and-its-runner-package.md) (sections 2 and 3), which
-needs no access to the device; a copy by hand (ADR-2207 section 4a) is a change of a running system, done only by an
-operator with the deployment access to the device, by the operations runbook of the infrastructure, and only with the
-owner's go for that one action.
+Then the package and its feed reach the hub: copy `DFX-Agent-Runner-<version>.pkg`, `latest.json` and
+`latest.json.sig` into `<AGENT_HUB_DOWNLOADS_DIR>/runner/` of the hub (package first, the feed last, so no device sees a
+feed whose package is missing), each file under a temporary name and renamed, so a reader never sees half a file.
+
+- Once the publication timer of ADR-2207 (sections 2 and 3) runs on the production device, it does this copy by itself
+  from the GitHub release after the hub of the same commit is released, and needs no access to the device.
+- Until then, and for a release that raises the runner minimum (ADR-2207 section 4a), every package is copied by hand:
+  a change of a running system, done only by an operator with the deployment access to the device, by the operations
+  runbook of the infrastructure, and only with the owner's go for that one action.
 Check:
 `curl -fsS https://<hub>/downloads/runner/latest.json` (the feed as published) and
 `curl -fsSI https://<hub>/downloads/runner/DFX-Agent-Runner-<version>.pkg` (`HEAD`, nothing downloaded): `200`,
 `Cache-Control: public, max-age=31536000, immutable` and a `Content-Length` equal to the size of
 `<out>/DFX-Agent-Runner-<version>.pkg` (`stat -f %z`).
-Re-sign the feed (a new build of the same commit, or a
-feed-only build) before its `expires` (at most 120 days): an expired feed stops all updates and shows `feed_expired`.
+Re-sign the feed with a new build of the same commit (`--expires-days`, default 90) before its `expires` (at most 120
+days) and publish it the same way: an expired feed stops all updates and shows `feed_expired`.
 
 ## 5. What devices do
 
@@ -200,6 +203,20 @@ sudo installer -pkg "DFX-Agent-Runner-$V.pkg" -target /
 
 Run `installer` only when `pkgutil` names `Developer ID Installer: DFX AG (Y4QBY6387T)` and `spctl` answers `accepted`
 with the source `Notarized Developer ID`; otherwise install nothing.
+
+With the signing key instead, in a checkout of the repository with its `.venv` on the device: `KEY` is the public key
+its holder read out to the owner outside the platform (by phone or in person), never one taken from the hub, a task or
+a pull request.
+The command prints `ok` only when that key signed the feed and the package's digest is the feed's:
+
+```sh
+V=<version>; KEY=<public key confirmed with its holder>; B=https://agent.dfx.swiss/downloads/runner
+curl -fsSLO "$B/DFX-Agent-Runner-$V.pkg" && curl -fsSLO "$B/latest.json" && curl -fsSLO "$B/latest.json.sig"
+.venv/bin/python -c 'import sys; from agent_runner.install import release; f=release.verify(open("latest.json","rb").read(), open("latest.json.sig").read(), [sys.argv[1]]); ok=f["package"]==sys.argv[2] and f["package_sha256"]==release.sha256_file(__import__("pathlib").Path(sys.argv[2])); print("ok" if ok else "mismatch")' "$KEY" "DFX-Agent-Runner-$V.pkg"
+sudo installer -pkg "DFX-Agent-Runner-$V.pkg" -target /
+```
+
+Run `installer` only after `ok`; `release_signature_invalid` or `mismatch` means install nothing.
 Then `agent-platform device list` shows the new version for the device within minutes.
 
 ## 6. Faults

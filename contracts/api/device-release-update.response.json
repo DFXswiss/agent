@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-release-update.response.json",
+  "title": "GET /v1/device/release-update response",
+  "description": "ADR-1821 section 14, contracts/changes/ADR-1821.md: the open update of the calling platform device in a production rollout, or null. commit is the merge commit the rollout installs, text the approved release text (request is its SHA-256) and signatures the armored approvals that count, as the persons signed them. The device's own update service trusts none of it before it checked the signature against its own keys and the commit against the text.",
+  "type": "object",
+  "properties": {
+    "update": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "device_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "request": {
+              "$ref": "../common.json#/$defs/sha256_hex"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "signatures": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16384
+              },
+              "maxItems": 16
+            }
+          },
+          "required": [
+            "device_id",
+            "request",
+            "commit",
+            "text",
+            "signatures"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "required": [
+    "update"
+  ],
+  "additionalProperties": false
+}
