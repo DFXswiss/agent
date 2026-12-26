@@ -180,6 +180,7 @@ LISTED = {
         "tests/core/costs/contract.test.ts",
         "tests/core/crypto/imports.test.ts",
         "tests/core/database-truth.test.ts",
+        "tests/core/explanations.test.ts",
         "tests/core/hygiene.test.ts",
         "tests/core/i18n-catalogs.test.ts",
         "tests/core/log/imports.test.ts",
