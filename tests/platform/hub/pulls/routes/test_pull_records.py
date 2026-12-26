@@ -199,9 +199,9 @@ def test_a_page_of_the_records_holds_the_named_limit_and_the_total_of_every_page
     assert get(desk, path, limit="5")["next"] is None  # exactly the last record: no page follows
     monkeypatch.setattr(lists, "RECORDS_TOTAL_MAX", 3)
     assert get(desk, path, limit="1")["total"] == 4
-    for value in ("0", "51", "-1", "01", "x", ""):
+    for value in ("0", "51", "-1", "01", "x", "", "9" * 5000):
         refused = get(desk, path, status=400, limit=value)
-        assert refused == {"error": "request_invalid", "detail": {"pointers": ["/limit"]}}, value
+        assert refused == {"error": "request_invalid", "detail": {"pointers": ["/limit"]}}, value[:9]
 
 
 def test_the_records_of_the_earlier_heads_leave_the_current_head_out(
@@ -328,11 +328,15 @@ def test_the_findings_of_a_record_in_pages(desk: Desk, seed: Seed) -> None:
     assert walk(order="class") == [[3, 5, 2, 1, 4]]
     assert walk(order="class", limit="2") == [[3, 5], [2, 1], [4]]
     assert walk(limit="5") == [[1, 2, 3, 4, 5]]  # exactly the last finding: no page follows
-    refusals = {"limit": ("0", "51", "x"), "order": ("harm", ""), "after": ("6", "0", "01", "x", "")}
+    refusals = {
+        "limit": ("0", "51", "x", "", "9" * 5000),
+        "order": ("harm", ""),
+        "after": ("6", "0", "01", "x", "", "9" * 5000),
+    }
     for name, values in refusals.items():
         for value in values:
             refused = get(desk, path, status=400, **{name: value})
-            assert refused == {"error": "request_invalid", "detail": {"pointers": [f"/{name}"]}}, (name, value)
+            assert refused == {"error": "request_invalid", "detail": {"pointers": [f"/{name}"]}}, (name, value[:9])
     empty = get(desk, findings_path(desk, str(world.notice(2).id)), limit="10")
     assert (empty["findings"], empty["next"], empty["total"]) == ([], None, 0)
 

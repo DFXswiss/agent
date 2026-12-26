@@ -5056,8 +5056,8 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Auth, right: browser, `org:member`, members only also for a public repository (read resource `org.pull_records`; histogram label `records`)
   - Answer: `{records:[pull_record], next, total}` the records of the pull request, newest first, `limit` a page (1 to 50, 50 without it, anything else `400 request_invalid` at `/limit`); three rows by key, one range of `pull_record_by_pull` for the page and one for the total.
     `total` counts the records of every page, at most 10,001 of them, which means more than 10,000 (absent from an older hub).
-  - `heads=earlier` answers only the records of the other heads than the pull request's current one, and `total` counts only those; without it every head, any other value `400 request_invalid` at `/heads`.
     The `review` of a review record names `automerge_class`, the auto-merge class the review confirms, null for none (absent from a hub before `limits.api` 14).
+  - `heads=earlier` answers only the records of the other heads than the pull request's current one, and `total` counts only those; without it every head, any other value `400 request_invalid` at `/heads`.
   - `before` is the `next` of the page before: `<time>,<id>` of its last record, any other form `400 request_invalid` at `/before`.
     The time has microseconds (`YYYY-MM-DDTHH:MM:SS.ffffffZ`), the exact stored time the range compares, so a record of the same millisecond is never skipped.
   - An unknown pull request, or one of another organization, is `404 not_found`.

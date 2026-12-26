@@ -336,9 +336,9 @@ def test_a_page_of_the_starts_holds_the_named_limit_and_the_total(
     assert ([item["id"] for item in whole["starts"]], whole["cut"], whole["total"]) == (every, False, len(every))
     monkeypatch.setattr(store, "STARTS_TOTAL_MAX", 3)
     assert listed(checkpoints, writer, 57, limit="1")[1]["total"] == 4
-    for value in ("0", "51", "x", ""):
+    for value in ("0", "51", "x", "", "9" * 5000):
         status, body = listed(checkpoints, writer, 57, limit=value, checked=False)
-        assert (status, body["detail"]["pointers"]) == (400, ["/limit"]), value
+        assert (status, body["detail"]["pointers"]) == (400, ["/limit"]), value[:9]
 
 
 def test_the_query_of_the_list_is_checked(checkpoints: Checkpoints) -> None:

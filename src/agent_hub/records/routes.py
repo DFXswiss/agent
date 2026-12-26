@@ -340,7 +340,11 @@ def _record_cursor(value: str | None) -> tuple[datetime, UUID] | None:
 
 
 def _limit(value: str | None, default: int, maximum: int) -> int:
-    """`limit` of a page, `default` without one; `400 request_invalid` at `/limit` for anything but 1 to `maximum`."""
+    """`limit` of a page, `default` without one; `400 request_invalid` at `/limit` for anything but 1 to `maximum`. A
+    text longer than `maximum` is refused before the conversion, which does not convert a text of thousands of
+    digits."""
+    if value is not None and len(value) > len(str(maximum)):
+        raise _invalid("limit")
     try:
         return parse_count(value, default, 1, maximum)
     except HubError:

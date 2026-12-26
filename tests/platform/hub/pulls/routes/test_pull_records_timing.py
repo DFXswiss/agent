@@ -18,6 +18,7 @@ coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from typing import Any
 
 import psycopg
@@ -126,6 +127,25 @@ SEEDED = ("hub.core_repo", "hub.core_pull", "hub.pull_record", "hub.pull_finding
 """The tables `SEED` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 
 
+def pages_of_ten(
+    timed: Callable[..., tuple[dict[str, Any], float]], pulls: list[str], findings: list[str]
+) -> list[float]:
+    """The milliseconds of the first pages of 10: the records of every head and of the earlier heads of `pulls`, the
+    busy one first, and the findings by class of each path of `findings`."""
+    took: list[float] = []
+    for pull in pulls:
+        whole, ms = timed(f"{pull}/records", limit="10")
+        earlier, earlier_ms = timed(f"{pull}/records", limit="10", heads="earlier")
+        assert (len(whole["records"]), len(earlier["records"])) == (10, 10)
+        assert earlier["total"] == ((BUSY_HEADS - 1) * 4 if pull == pulls[0] else 10)
+        took += [ms, earlier_ms]
+    for path in findings:
+        answer, ms = timed(path, limit="10", order="class")
+        assert (len(answer["findings"]), answer["total"]) == (10, 50)
+        took.append(ms)
+    return took
+
+
 @pytest.mark.timing
 def test_every_request_of_the_records_of_a_pull_request_stays_below_100_ms(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -184,19 +204,11 @@ def test_every_request_of_the_records_of_a_pull_request_stays_below_100_ms(
         took += [timed(pull)[1] for pull in pulls]
         for pull in pulls[:6]:
             took += pages(pull)[1]
-            for query in ({"limit": "10"}, {"limit": "10", "heads": "earlier"}):
-                shown, ms = timed(f"{pull}/records", **query)
-                assert len(shown["records"]) == 10
-                took.append(ms)
-        busy_earlier = timed(f"{busy}/records", limit="10", heads="earlier")[0]
-        assert (busy_earlier["total"], shown["total"]) == ((BUSY_HEADS - 1) * 4, 10)
         for record in reviews:
             answer, ms = timed(f"{base}/records/{record}/findings")
             assert len(answer["findings"]) == 50
             took.append(ms)
-            answer, ms = timed(f"{base}/records/{record}/findings", limit="10", order="class")
-            assert (len(answer["findings"]), answer["total"]) == (10, 50)
-            took.append(ms)
+        took += pages_of_ten(timed, pulls[:6], [f"{base}/records/{record}/findings" for record in reviews])
     snapshot = figures.snapshot()
     for route in ROUTES:
         statements = [kept for kept in snapshot.statements if kept.owner == route]

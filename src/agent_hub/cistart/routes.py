@@ -63,7 +63,10 @@ def _before(before: str | None) -> UUID | None:
 
 
 def _limit(limit: str | None) -> int:
-    """The query's `limit`, `store.SHOWN` without one; `400 request_invalid` at `/limit` otherwise."""
+    """The query's `limit`, `store.SHOWN` without one; `400 request_invalid` at `/limit` otherwise. A text longer than
+    `store.SHOWN_MAX` is refused before the conversion, which does not convert a text of thousands of digits."""
+    if limit is not None and len(limit) > len(str(store.SHOWN_MAX)):
+        raise HubError("request_invalid", detail={"pointers": ["/limit"]})
     try:
         return parse_count(limit, store.SHOWN, 1, store.SHOWN_MAX)
     except HubError:

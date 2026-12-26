@@ -689,9 +689,14 @@ Clear columns only; every text is a sealed event.
 
 The limit and its measurement are those of [every hub API call answers within 100 ms](adr/1191-every-hub-api-call-answers-within-100-ms.md).
 
-- Every read is a read by key or one bounded range of an index named above.
-  No read sorts without an index or joins more than the rows of one page.
-  The one count of a read is the total of the records of a pull request: it reads at most 10,001 entries of an index named above and stops there, so its cost does not grow with the data beyond that bound ([P-PR2360](hub-call-inventory/P-PR2360.md)).
+- Every read is a read by key or one bounded range of an index named above, except the page of the earlier heads (`heads=earlier`, below).
+  No other read sorts without an index or joins more than the rows of one page.
+- Two totals are counted when they are read: the records of a pull request ([P-PR2360](hub-call-inventory/P-PR2360.md)) and its starts of heavy checks ([P-PR2830](hub-call-inventory/P-PR2830.md)).
+  Each reads at most 10,001 entries of an index and stops there, so its cost does not grow with the data beyond that bound.
+- The page of the earlier heads has at most 50 records, but it passes over the records of the current head in the range of the pull request, and no limit bounds how many these are.
+  The worst case is a current head with very many records and fewer earlier ones than a page holds: PostgreSQL then reads the whole range of the pull request and sorts the few records it keeps.
+  With 12,000 records at the current head, ten times the records of the busiest pull request of the timing test, the page and its total took at most 4.6 ms, and at most 47.8 ms after a restart with the page cache emptied.
+  With 50,000 they took at most 92.2 ms, and up to 161.3 ms after such a restart, so the page stays within 100 ms at the realistic extreme of 12,000, not at every number of records ([P-PR2360](hub-call-inventory/P-PR2360.md)).
 - Every other count the page shows is a column, changed in the transaction that changes what it counts; the count of a release pull request is changed by the job that transaction queues (section "Releases"), and each statement of the queue and of the job stays within 100 ms on its own ([F-PR2406](hub-call-inventory/F-PR2406.md)).
 - Every write is one transaction with a fixed number of statements: the findings of a record and the to-dos they open are each one statement with several rows, bounded by the limits above.
 - No call makes a GitHub request: the link line and the dispatch of checks are jobs queued in the transaction, and the decision is recomputed by the next cycle of its job.

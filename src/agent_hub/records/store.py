@@ -411,7 +411,7 @@ RECORDS_OF_EARLIER_BEFORE: LiteralString = (
     " AND org_id = %(org)s" + EARLIER + " AND (at, id) < (%(at)s, %(id)s) ORDER BY at DESC, id DESC LIMIT %(limit)s"
 )
 """A page of the records of the earlier heads, newest first: the range of `RECORDS_OF_PULL`, passing over the records of
-the current head."""
+the current head, however many these are (docs/platform/hub-call-inventory/P-PR2360.md has the worst case)."""
 RECORDS_OF_EARLIER_OUTSIDE: LiteralString = (
     "SELECT "
     + READ_COLUMNS
