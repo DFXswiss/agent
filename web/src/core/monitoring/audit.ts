@@ -397,6 +397,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.org.subscriptions',
   'read.org.support',
   'read.org.task_handling',
+  'read.org.tasks',
   'read.org.tasks.counts',
   'read.org.tasks.counts.status',
   'read.org.topic.boards',

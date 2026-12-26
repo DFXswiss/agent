@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/orgs-tasks.response.json",
+  "title": "GET /v1/orgs/{org}/tasks response",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/tasks (03-api.md section 4.6): one page of the tasks of the listed workgroups by the latest activity, in the form of GET /v1/workgroups/{wg}/tasks. readers: as there, per task of the page what the answer holds for the caller alone; absent while the hub's feature work_management is off.",
+  "type": "object",
+  "properties": {
+    "tasks": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/task_row"
+      },
+      "minItems": 0,
+      "maxItems": 200
+    },
+    "readers": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/task_reader"
+      },
+      "minItems": 0,
+      "maxItems": 200
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10001,
+      "description": "the tasks the filters leave in all listed workgroups, the same on every page and counted in the same statement as the rows; the hub counts at most 10001, so 10001 means more than 10000"
+    }
+  },
+  "required": [
+    "tasks",
+    "next_before",
+    "total"
+  ],
+  "additionalProperties": false
+}

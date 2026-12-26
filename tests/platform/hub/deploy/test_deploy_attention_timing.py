@@ -5,7 +5,7 @@ Volume (synthetic): 20,000 other organizations with one workgroup each and 100,0
 the targets have an open proposal with ten asked people each (100,000 attention records, each person an active member
 with an unrevoked access, so the job ends none of them), the other 90,000 an expired one (200,000 entries in all);
 100,000 task attention records of other organizations; and in the scene's organization 20,000 task attention records
-and 200 deploy records of the measured reader.
+and 12,000 deploy records of the measured reader, more than the list's `total` counts (`attention.MINE_TOTAL_MAX`).
 
 Measured around the hub app's whole ASGI stack (`Timer` of `tests/platform/hub/auth/test_approval_passkeys_timing.py`,
 ADR-1191 section 2), `CALLS` calls each after the warm ones: `GET /v1/orgs/{org}/deploy-attention` (the first page and a
@@ -44,7 +44,7 @@ OPEN = 10_000
 ASKED = 10
 TASKS = 100_000
 OWN_TASKS = 20_000
-OWN_DEPLOYS = 200
+OWN_DEPLOYS = 12_000
 VOLUME = """
 CREATE TEMP TABLE seed_org AS SELECT gen_random_uuid() AS org, gen_random_uuid() AS wg, k
 FROM generate_series(1, %(orgs)s) AS k;

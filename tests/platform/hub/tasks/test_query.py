@@ -1131,7 +1131,7 @@ def test_the_switches_name_the_kinds_they_gate() -> None:
 
 @switched_off
 def test_switched_off_the_parameters_are_refused_like_unknown_ones(desk: Desk) -> None:
-    """Off: `query`, `tz` and `group` are no parameters of the three routes. Each is refused before the route runs,
+    """Off: `query`, `tz` and `group` are no parameters of the four routes. Each is refused before the route runs,
     byte for byte like a name the route never had - the same status and body, no audit row, and a second parameter
     out of form changes nothing - and the routes answer as before (ADR-906 section 12, invariant 11)."""
     task = _capture(desk)
@@ -1142,6 +1142,7 @@ def test_switched_off_the_parameters_are_refused_like_unknown_ones(desk: Desk) -
         (f"/v1/workgroups/{desk.wg}/tasks", ("query", "tz")),
         (f"/v1/orgs/{desk.org}/tasks/counts", ("query", "tz", "group")),
         ("/v1/me/tasks/counts", ("query", "tz", "group")),
+        (f"/v1/orgs/{desk.org}/tasks", ("query", "tz")),
     )
 
     def audited() -> int:
@@ -1160,7 +1161,7 @@ def test_switched_off_the_parameters_are_refused_like_unknown_ones(desk: Desk) -
                     assert (response.status_code, response.json()) == (400, {"error": "request_invalid"})
                     assert (between - before, audited() - between) == (0, 0), (path, name, more)
                     checked += 1
-    assert checked == 48
+    assert checked == 60
     # `group` is no parameter of the list with the switch on either
     _refused(_get(writer, routes[0][0], group="status", free=True))
     listed = _get(writer, routes[0][0], status="todo", order="urgency").json()

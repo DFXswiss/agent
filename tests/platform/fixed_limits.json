@@ -1020,6 +1020,7 @@
   "src/agent_hub/tasks/read.py": {
    "CHILDREN_MAX": "page",
    "LIST_MAX": "page",
+   "ORG_TOTAL_MAX": "page",
    "SESSIONS_MAX": "open",
    "RANK_CURSOR_MAX": "size"
   },
@@ -5845,6 +5846,14 @@
   },
   "contracts/api/deploy-entries-list.response.json": {
    "/properties/entries/maxItems": "page"
+  },
+  "contracts/api/orgs-tasks.request.json": {
+   "/properties/wg/maxItems": "answer"
+  },
+  "contracts/api/orgs-tasks.response.json": {
+   "/properties/tasks/maxItems": "page",
+   "/properties/readers/maxItems": "page",
+   "/properties/total/maximum": "integer"
   },
   "contracts/api/orgs-deploy-attention.response.json": {
    "/properties/items/maxItems": "page",

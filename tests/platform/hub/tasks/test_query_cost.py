@@ -10,7 +10,9 @@ through the real routes on PostgreSQL:
 - the list function `linkedTasks` by handle and by ID, in and not in, fifty times;
 - the fields derived from the attention record (`overview`, `situation`) fifty times, and mixed with list
   functions;
-- the grouped counts and the order by three fields over such a tree.
+- the grouped counts and the order by three fields over such a tree;
+- the list of the organization (`GET /v1/orgs/{org}/tasks`) with each of these trees that has no order: its total is
+  the counters' total up to its bound.
 
 Each request stays below `BUDGET` - chosen from measurement: on the machine the package was built on the slowest
 of them takes 0.7 s and all together 13 s, while before the statements were bounded fifty clauses of `linkedTasks`
@@ -31,7 +33,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.http import limits
-from agent_hub.tasks import kept, query
+from agent_hub.tasks import kept, query, read
 from agent_hub.tasks.query import Reader
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
@@ -172,6 +174,7 @@ def test_the_worst_trees_of_the_bounds_stay_in_their_budget(
     settle_counts(desk)
     quiet(migrated_db, *SEEDED, *COUNTED)  # the seed's and the job's checkpoints and autovacuum before the first call
     taken: list[tuple[float, str]] = []
+    counted: list[tuple[str, dict[str, Any], int]] = []
 
     def asked(name: str, tree: dict[str, Any] | None, *, listed: bool = False, **params: str) -> Any:
         path = f"/v1/workgroups/{desk.wg}/tasks" if listed else f"/v1/orgs/{desk.org}/tasks/counts"
@@ -181,7 +184,10 @@ def test_the_worst_trees_of_the_bounds_stay_in_their_budget(
         response = writer.browser.get(path, params=given)
         taken.append((time.perf_counter() - started, name))
         assert response.status_code == 200, (name, response.text)
-        return response.json()
+        body = response.json()
+        if not listed and tree is not None and not params:
+            counted.append((name, tree, body["total"]))
+        return body
 
     by_handle = _leaf("task", "in", list={"fn": "linkedTasks", "args": [{"number": scene.hub_number}]})
     by_id = _leaf("task", "in", list={"fn": "linkedTasks", "args": [scene.hub_task]})
@@ -205,6 +211,15 @@ def test_the_worst_trees_of_the_bounds_stay_in_their_budget(
     assert len(trees) > 250
     for name, tree in trees:
         asked(name, tree)
+    # the organization's list with every tree the counters answered: the same tasks, counted up to its bound
+    assert len(counted) > len(trees)
+    for name, tree, total in counted:
+        started = time.perf_counter()
+        response = writer.browser.get(f"/v1/orgs/{desk.org}/tasks", params={"query": _text(tree), "limit": "10"})
+        taken.append((time.perf_counter() - started, f"organization's list: {name}"))
+        assert response.status_code == 200, (name, response.text)
+        body = response.json()
+        assert (len(body["tasks"]), body["total"]) == (min(total, 10), min(total, read.ORG_TOTAL_MAX + 1)), name
     # grouped counts and an order by three fields over such trees
     derived = _most(_leaf("situation", "empty"), "or")
     for name, entry in query.registered().items():
