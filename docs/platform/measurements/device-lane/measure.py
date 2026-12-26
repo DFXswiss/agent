@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 # agent-resources: cpus=4 memory=8GiB
-"""What the small device calls wait for in front of and around their handlers, on the hub as it serves (V-PR3023).
+"""What the small device calls wait for in front of and around their handlers, on the hub as it serves (P-PR3023).
 
-A hub process of its own (`agent_hub.cli.serve`) on a database of its own gets the requests of `CALLS`, one after the
-other from one client, in two phases on the same hub:
+A hub process of its own (`agent_hub.cli.serve`) on `CORES` cores and a database of its own gets the requests of
+`Scene.calls`, one after the other from one client, in four phases on the same hub:
 
 - `quiet`: nothing else runs;
 - `load`: `DEVICES` devices pull at the pace of production on 2026-12-24 from 08:52 to 08:58 UTC (8,736 pulls in six
-  minutes, each over about 20 scopes and with nothing new) and each pushes eight items about once a second.
+  minutes, each over about 20 scopes and with nothing new) and each pushes eight items about once a second;
+- `bursts`: `load`, and the bursts of computing of `../outbox-push/outbox_push_bursts.py`, built after what production's
+  process showed at night. There they stand for all of its work, here they come on top of the load, so this is harder;
+- `busy`: `load`, and `BUSY` threads of the hub's process compute in Python all the time. In those minutes production's
+  process used 131 % of its two cores (#2497), far more than the devices' requests alone need here; what else ran in it
+  is not recorded, so the threads stand in for it.
 
 For every request the hub process keeps its own figures (`agent_hub.http.timing.Owner`): the whole time, the wait for a
 worker thread, the wait for a connection, the time and the number of its statements. `rest` is what is left: the work of
@@ -19,7 +24,7 @@ by the path of this file. It needs `.[platform,platform-test]`, `AGENT_HUB_TEST_
     python docs/platform/measurements/device-lane/measure.py --title develop --out /tmp/develop.json
 """
 
-# ruff: noqa: T201, PLC0415
+# ruff: noqa: PLC0415, PLR0915
 # (a measurement script, outside the linted paths of the Makefile; the hub's process imports no test module)
 
 from __future__ import annotations
@@ -27,6 +32,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -38,9 +44,10 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "hub-switch-interval"))
+sys.path[:0] = [str(HERE.parent / "hub-switch-interval"), str(HERE.parent / "outbox-push")]
 
 import measure as base  # noqa: E402
+import outbox_push_bursts as bursts  # noqa: E402
 
 Json = dict[str, Any]
 DEVICES = 13
@@ -52,6 +59,17 @@ CALL_S = 0.1
 """The time between two of the measured requests."""
 PIECE = 256 * 1024
 BUDGET_MS = 100.0
+CORES = 2
+"""The cores of the hub's process, as in production (#2497)."""
+BUSY = 2
+"""The computing threads of the phase `busy`, as in `tests/platform/hub/contexts/test_device_record_reads_load.py`."""
+PHASES = {
+    "quiet": (False, 0, False),
+    "load": (True, 0, False),
+    "bursts": (True, 0, True),
+    "busy": (True, BUSY, False),
+}
+"""Per phase: whether the devices pull and push, the threads that compute all the time, and whether the bursts run."""
 PARTS = ("ms", "thread", "pool", "db", "rest")
 
 
@@ -87,14 +105,27 @@ class Control:
         timing.TIMINGS.request = recorded  # type: ignore[method-assign]
         threading.Thread(target=self.run, daemon=True).start()
 
+    @staticmethod
+    def spin(stop: threading.Event) -> None:
+        """Computes in Python until the phase ends, as the hub's other work holds the interpreter."""
+        value = 0
+        while not stop.is_set():
+            value = (value * 31 + 7) % 1_000_003
+
     def run(self) -> None:
         for line in sys.stdin:
-            result = Path(line.strip())
+            order = json.loads(line)
+            result, stop = Path(order["result"]), threading.Event()
             self.requests.clear()
             before, started = base.usage(), time.perf_counter()
-            result.with_suffix(".ready").touch()
-            sys.stdin.readline()
+            spinning = [threading.Thread(target=self.spin, args=(stop,), daemon=True) for _ in range(order["busy"])]
+            for thread in spinning:
+                thread.start()
+            with bursts.Bursts() if order["bursts"] else contextlib.nullcontext():
+                result.with_suffix(".ready").touch()
+                sys.stdin.readline()
             after, seconds = base.usage(), time.perf_counter() - started
+            stop.set()
             found = {
                 "seconds": seconds,
                 "cpu_s": after["cpu_s"] - before["cpu_s"],
@@ -110,6 +141,8 @@ def serve(environ: Json) -> int:
     from agent_hub import cli
     from agent_hub.config import load_config
 
+    if hasattr(os, "sched_setaffinity"):
+        os.sched_setaffinity(0, set(sorted(os.sched_getaffinity(0))[:CORES]))
     cli.SERVER_OBSERVERS.append(Control().attach)
     return cli.serve(load_config(environ))
 
@@ -283,10 +316,10 @@ def drive(scene: Scene, rounds: int, *, load: bool) -> Counter[str]:
     def pushes(index: int, auth: Any, bodies: list[Json]) -> None:
         with httpx.Client(base_url=base.BASE, timeout=60) as client:
             due = time.perf_counter() + PUSH_S * index / DEVICES
-            for body in bodies:
+            while bodies:  # each push once: the next phase goes on with the rest
                 if done.wait(max(0.0, due - time.perf_counter())):
                     return
-                found = client.post("/v1/device/outbox", json=body, auth=auth)
+                found = client.post("/v1/device/outbox", json=bodies.pop(0), auth=auth)
                 answers[f"push {found.status_code}"] += 1
                 for result in found.json().get("results", []):
                     if result["status"] != "ok":
@@ -349,7 +382,10 @@ def report(title: str, phase: str, found: Json) -> None:
         cells = " | ".join(f"{parts[part]:.1f}" for part in PARTS)
         print(f"| `{name}` | {len(requests)} | {over} | {cells} | {worst[5]} |")
     parts = [split(request) for request in found["requests"]]
-    print("\nShare of all time: " + ", ".join(f"{p} {sum(i[p] for i in parts) / sum(i['ms'] for i in parts):.0%}" for p in PARTS[1:]))
+    whole = sum(item["ms"] for item in parts)
+    print(
+        "\nShare of all time: " + ", ".join(f"{part} {sum(i[part] for i in parts) / whole:.0%}" for part in PARTS[1:])
+    )
 
 
 def main() -> int:
@@ -357,6 +393,7 @@ def main() -> int:
     parser.add_argument("--serve", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--title", default="hub")
     parser.add_argument("--rounds", type=int, default=100)
+    parser.add_argument("--phases", nargs="+", choices=PHASES, default=list(PHASES))
     parser.add_argument("--out", type=Path)
     options = parser.parse_args()
     if options.serve is not None:
@@ -366,23 +403,24 @@ def main() -> int:
     figures: Json = {}
     with base.fresh_database() as database, tempfile.TemporaryDirectory() as directory:
         folder = Path(directory)
-        scene = build(database, int(options.rounds * 8 * CALL_S / PUSH_S) + 10)
+        scene = build(database, 4 * int(options.rounds * 8 * CALL_S / PUSH_S))
         environ, log = folder / "environ.json", folder / "hub.log"
         named = {"AGENT_HUB_PORT": base.PORT, "AGENT_HUB_CORE_REPOS_ORG": scene.org}
         named["AGENT_HUB_SLOW_REQUEST_MS"] = f"{BUDGET_MS:g}"
         environ.write_text(json.dumps(hub_environ(database, **named)), encoding="utf-8")
         with log.open("wb") as sink:
             command = [sys.executable, __file__, "--serve", str(environ)]
-            hub = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=sink, stderr=sink)  # noqa: S603
+            hub = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=sink, stderr=sink)
         assert hub.stdin is not None
         try:
             base.wait_for(base.healthy, hub, "the hub did not start", log)
-            for phase in ("quiet", "load"):
-                result = folder / f"{phase}.json"
-                hub.stdin.write(f"{result}\n".encode())
+            for phase in options.phases:
+                (load, busy, burst), result = PHASES[phase], folder / f"{phase}.json"
+                order = {"result": str(result), "busy": busy, "bursts": burst}
+                hub.stdin.write((json.dumps(order) + "\n").encode())
                 hub.stdin.flush()
                 base.wait_for(result.with_suffix(".ready").exists, hub, "the hub began no phase", log)
-                answers = drive(scene, options.rounds, load=phase == "load")
+                answers = drive(scene, options.rounds, load=load)
                 hub.stdin.write(b"end\n")
                 hub.stdin.flush()
                 base.wait_for(result.exists, hub, "the hub wrote no figures", log)
@@ -391,7 +429,7 @@ def main() -> int:
                 refused = {name: count for name, count in answers.items() if not name.endswith(" 200")}
                 print(f"\nAnswers other than 200: {refused or 'none'}", flush=True)
             slow = [line for line in log.read_text(encoding="utf-8").splitlines() if "hub.slow" in line]
-            print(f"\nThe hub's lines of requests over {BUDGET_MS:g} ms: {len(slow)}", *slow[-12:], sep="\n")
+            print(f"\nThe hub's lines of requests over {BUDGET_MS:g} ms: {len(slow)}")
         finally:
             hub.terminate()
             hub.wait(timeout=60)

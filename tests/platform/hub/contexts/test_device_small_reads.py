@@ -2,7 +2,7 @@
 `webhooks.routes._on_its_own`): no `BEGIN`, isolation level and `COMMIT` around them.
 
 Each of these commands is a round trip that waits for the server and then for the hub's interpreter again, so under load
-their number decides how long a call of a few milliseconds takes (V-PR2976, M-PR3023). Counted from the hub's own
+their number decides how long a call of a few milliseconds takes (V-PR2976, P-PR3023). Counted from the hub's own
 figures (`agent_hub.http.timing.TIMINGS`) for a repeated read: the first one of a window also writes the read log's row,
 in a transaction of its own."""
 
