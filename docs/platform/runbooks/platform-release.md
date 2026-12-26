@@ -605,7 +605,7 @@ An empty `RELEASE_APPROVERS` names no key and changes nothing on a Mac: the serv
 | another reason | a line of `runner_update.py`, see §4 (a `+` in it reads `_` here) |
 
 - After `service_not_ready`: read the service's log, then run the release command of this section with the commit production runs and the keys; it writes every file of the service anew.
-- After `update_timeout`: read the last lines of the release log, then `sudo launchctl print system/swiss.dfx.agent-runner`.
+- After `update_timeout`, or exit code 3 in `result.json`: read the last lines of the release log, then `sudo launchctl print system/swiss.dfx.agent-runner`.
   The service starts a stopped runner itself, except while `<base>/.switch-pending` exists: then act as §4 says for `switch_unfinished` before `sudo launchctl bootstrap system /Library/LaunchDaemons/swiss.dfx.agent-runner.plist`.
 
 ## 3. The hub's side
@@ -687,7 +687,7 @@ The daily backup and the organization exports
   - Meaning: a release command started another release on the device after the update service had checked its order (§2.4)
   - Action: nothing changed; compare the two commits and release the newer one
 - Line: `reason=workvm_slots_busy` (phase `all`, exit 1 or 4)
-  - Meaning: the settings on disk give the device another number of work VM slots than it serves now (for example a larger memory reserve without a restart), and a VM runs; an update the device started itself ends none for that (§2.4).
+  - Meaning: the settings on disk give the device fewer work VM slots than it serves now (for example a larger memory reserve without a restart), or one its boundary blocks, and a VM runs; an update the device started itself ends none for that (§2.4).
     The line before it names the slot, or `unknown` when the processes could not be read
   - Action: with exit 1 nothing changed: close the device, wait until its work VMs ended, then release again.
     With exit 4 the new runner runs and starts no work VM: end the VM of the named slot, then run `workvm install` by hand as root ([work-vms.md §3](work-vms.md)); the release command alone skips it when the installation's code did not change

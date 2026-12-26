@@ -878,21 +878,46 @@ def test_a_command_of_a_switch_that_hangs_leaves_the_old_runner_running(device: 
     assert hung == []
 
 
-def test_a_launchd_that_does_not_answer_never_counts_as_a_stopped_runner(device: FakeDevice) -> None:
+@pytest.mark.parametrize(
+    "case",
+    [
+        (False, 9, "daemon_did_not_stop", 1),  # it stopped, and launchd never says so
+        (True, 2, "daemon_did_not_stop", 1),  # it runs on, and launchd says so once the start was refused
+        (True, 9, "daemon_did_not_stop+bootstrap", 3),  # it runs on, and launchd never says so
+    ],
+)
+def test_a_launchd_that_does_not_answer_never_leaves_the_old_runner_stopped(
+    device: FakeDevice, case: tuple[bool, int, str, int]
+) -> None:
+    """Its silence never counts as a stopped runner, whose store would be copied, nor as one that runs, which nobody
+    would start again. Each case: the daemon ignores the stop, how many questions stay without an answer, the reason
+    and how often the old one was started."""
+    stuck, silences, reason, starts = case
     device.service.mkdir()
+    device.stuck = stuck
     probe = device.probe
+    asked: list[list[str]] = []
+    tried: list[list[str]] = []
 
     def silent(argv: Sequence[str], timeout: float) -> Any:
-        if list(argv[:2]) == ["launchctl", "print"]:
-            device.now += timeout
-            return ru.Done(ru.TIMED_OUT)
+        words = list(argv)
+        if words[:2] == ["launchctl", "print"]:
+            asked.append(words)
+            if len(asked) <= silences:
+                device.now += timeout
+                return ru.Done(ru.TIMED_OUT)
+        if words[:2] == ["launchctl", "bootstrap"]:
+            tried.append(words)
+            if device.loaded:  # launchd refuses a loaded one
+                return ru.Done(5)
         return probe(argv, timeout)
 
     device.probe = silent  # type: ignore[method-assign]
     assert main(device, "all", "--commit", NEW, "--exact") == 3
-    assert device.lines[-1] == "release.red phase=all reason=daemon_did_not_stop exit=3"
-    assert not any("-cpR" in call for call in device.calls)  # the store of a runner that may run is not copied
-    assert current(device) == OLD
+    assert device.lines[-1] == f"release.red phase=all reason={reason} exit=3"
+    assert not any("-cpR" in call for call in device.calls)
+    assert (current(device), device.loaded, device.started, device.resumed) == (OLD, True, OLD, [OLD])
+    assert len(tried) == starts
 
 
 def with_workvms(device: FakeDevice, quota: str = "400") -> None:

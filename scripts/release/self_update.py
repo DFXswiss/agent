@@ -90,6 +90,10 @@ RUNNER = "swiss.dfx.agent-runner"
 RUNNER_PLIST = Path("/Library/LaunchDaemons/swiss.dfx.agent-runner.plist")
 SWITCH_PENDING = ".switch-pending"
 """Beside `current`: a switch moved it and neither ended nor went back (`runner_update.py`)."""
+BROKEN = 3
+"""`runner_update.py` ends so when the runner may be stopped (`EXIT_BROKEN`)."""
+START_TRIES = 3
+START_PAUSE_S = 20
 PS = ("/bin/ps", "-A", "-o", "pid=", "-o", "ppid=")
 FRESH = timedelta(minutes=1)
 """How long ago the runner may have confirmed the order (its file's time); it does so every 15 seconds while the hub
@@ -491,11 +495,12 @@ def descendants(root: int) -> list[int]:
 
 
 def end(root: int) -> None:
-    """Kill the process group `root` leads and every process it started; stopped first, so it starts no other one."""
-    with contextlib.suppress(ProcessLookupError):
+    """Kill the process group `root` leads and every process it started; stopped first, so it starts no other one. macOS
+    may refuse the signal (`PermissionError`) for a group whose processes all ended."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(root, signal.SIGSTOP)
     started = descendants(root)
-    with contextlib.suppress(ProcessLookupError):
+    with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(root, signal.SIGKILL)
     for pid in started:
         with contextlib.suppress(ProcessLookupError):
@@ -644,17 +649,22 @@ def check(place: Place, config: Config, content: bytes, last: Mapping[str, Any])
 
 
 def start_runner(place: Place, config: Config) -> None:
-    """Start the runner's LaunchDaemon when an update that was killed left it stopped. Not while a switch is unfinished
+    """Start the runner's LaunchDaemon when an update that was killed or broke off (`BROKEN`) left it stopped. It looks
+    `START_TRIES` times, because launchd may end a daemon it was told to stop only now; one that does not answer says
+    nothing, so the start is tried: launchd refuses it for a loaded daemon. Not while a switch is unfinished
     (`SWITCH_PENDING`, also when that cannot be read): its store may be half moved, so a person looks first."""
-    try:
-        config.current.with_name(SWITCH_PENDING).lstat()
-        return
-    except FileNotFoundError:
-        pass
-    except OSError:
-        return
-    if command(place, [place.launchctl, "print", f"system/{RUNNER}"]).returncode not in (0, TIMED_OUT):
-        command(place, [place.launchctl, "bootstrap", "system", str(RUNNER_PLIST)])
+    for attempt in range(START_TRIES):
+        if attempt:
+            place.sleep(START_PAUSE_S)
+        try:
+            config.current.with_name(SWITCH_PENDING).lstat()
+            return
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return
+        if command(place, [place.launchctl, "print", f"system/{RUNNER}"]).returncode != 0:
+            command(place, [place.launchctl, "bootstrap", "system", str(RUNNER_PLIST)])
 
 
 def install(place: Place, config: Config, commit: str, script: bytes) -> None:
@@ -667,6 +677,8 @@ def install(place: Place, config: Config, commit: str, script: bytes) -> None:
     if done is None:
         start_runner(place, config)
         raise Refused("update_timeout")
+    if done.returncode == BROKEN:
+        start_runner(place, config)
     if done.returncode != 0:
         lines = done.stdout.decode("utf-8", "replace").splitlines()
         reasons = [found.group(1).lower().replace("+", "_")[:64] for found in map(RED.match, lines) if found]

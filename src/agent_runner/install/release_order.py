@@ -7,11 +7,12 @@ root-owned service `swiss.dfx.agent-runner.update` (`scripts/release/self_update
 it and leaves its result as `result.json` beside its own configuration. The runner posts a result only when it belongs
 to exactly the order it wrote (`order`, the digest of the file, or once it started `request`), each state once
 (`POST /v1/device/release-update/report`), also when the hub names no update any more: the service may have started or
-refused the order just before. A runner that restarted meanwhile reports the request the service names itself. That the
-service could not read the order counts only when it said so after the runner wrote this order. The time of the file
-says when the hub named the order last: the service leaves one the hub does not confirm any more. A device without the
-service reports `service_missing`, so the rollout stops with that reason instead of waiting. A hub that does not answer
-changes nothing.
+refused the order just before. What it asked last lies beside the order (`asked.json`) and stays there, so a runner that
+restarted meanwhile still knows whose result it finds; without that file it reports the request the service names
+itself. That the service could not read the order counts only when it said so after the runner wrote this order. The
+time of the file says when the hub named the order last: the service leaves one the hub does not confirm any more. A
+device without the service reports `service_missing`, so the rollout stops with that reason instead of waiting. A hub
+that does not answer changes nothing.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ import json
 import os
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,8 @@ SERVICE = Path("/Library/Application Support/DFXAgentRunner/update")
 """The directory of the update service (`scripts/release/runner_update.py`, `UPDATE_BASE`)."""
 ORDER = Path("release/order.json")
 """The order below the runner's home (`runner_update.UPDATE_ORDER`)."""
+ASKED = Path("release/asked.json")
+"""The order the runner wrote last (`Asked`), kept over its restart and after the order itself is gone."""
 MISSING = {"state": "failed", "reason": "service_missing", "exit": None, "runner": None}
 NOT_READY = {**MISSING, "reason": "service_not_ready"}
 """The service cannot trust or read its own files (`not-ready` beside them)."""
@@ -89,6 +92,15 @@ def keep(path: Path, content: bytes | None) -> None:
     os.replace(fresh, path)
 
 
+def remembered(path: Path) -> Asked | None:
+    """What `ASKED` holds; None without a file of its form."""
+    try:
+        found = json.loads(path.read_bytes())
+        return Asked(str(found["request"]), str(found["digest"]), float(found["since"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def stored(service: Path) -> tuple[dict[str, Any], float] | None:
     """The result the service left and the time it wrote it; None without a readable one."""
     try:
@@ -123,8 +135,8 @@ def result(service: Path, asked: Asked) -> Mapping[str, Any] | None:
 
 
 def left(service: Path, asked: Asked | None) -> tuple[str, Mapping[str, Any]] | None:
-    """The request and the result to report while the hub names no update: of the order written last, or after a restart
-    of the runner of the request the service names, which it does once it started one."""
+    """The request and the result to report while the hub names no update: of the order written last, or, when the
+    runner knows none, of the request the service names, which it does once it started one."""
     if asked is not None:
         ours = said(service, asked)
         return None if ours is None else (asked.request, ours)
@@ -157,7 +169,9 @@ async def deliver(context: Any, courier: Courier) -> float:
     if sync is None:
         return PERIOD_S
     update = (await sync.client.request("GET", TARGET)).get("update")
-    order = Path(context.config.home) / ORDER
+    order, kept = (Path(context.config.home) / name for name in (ORDER, ASKED))
+    if courier.asked is None:
+        courier.asked = await asyncio.to_thread(remembered, kept)
     if not isinstance(update, dict):
         await asyncio.to_thread(keep, order, None)
         late = await asyncio.to_thread(left, courier.service, courier.asked)
@@ -165,11 +179,14 @@ async def deliver(context: Any, courier: Courier) -> float:
             await post(context, courier, sync.client, *late)
         return PERIOD_S
     content = json.dumps(update, sort_keys=True).encode("utf-8")
-    await asyncio.to_thread(keep, order, content)
     request, digest = update["request"], hashlib.sha256(content).hexdigest()
     asked = courier.asked
     if asked is None or (asked.request, asked.digest) != (request, digest):
-        asked = courier.asked = Asked(request, digest, time.time())
+        asked = Asked(request, digest, time.time())
+        # before the order, so the service never answers one the runner would not know after a restart
+        await asyncio.to_thread(keep, kept, json.dumps(asdict(asked)).encode("utf-8"))
+        courier.asked = asked
+    await asyncio.to_thread(keep, order, content)
     found = await asyncio.to_thread(result, courier.service, asked)
     if found is not None:
         await post(context, courier, sync.client, request, found)

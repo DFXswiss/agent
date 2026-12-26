@@ -858,7 +858,8 @@ refused address-independently; private ranges are in the table.
   kills every process of them before the new anchor loads (while the old anchor still names them); the new anchor ends
   with `# retired slot account` and one `block return out quick user U` per such account.
   An installation the device started itself (`agent_runner.workvm.cli` `main`, ADR-1821 section 14) refuses instead while such an account runs a VM (`workvm_slots_busy`).
-  With `--check` it changes nothing and answers, before the runner restarts, whether the settings give the device other slots than the loaded anchor serves while a slot account runs a VM.
+  With `--check` it changes nothing and answers, before the runner restarts, whether the settings give the device fewer slots than are installed, or one the anchor blocks, while a slot account runs a VM.
+  It never adds a slot: it keeps to those the installed wrapper names, which are the ones a runner counts at its start.
   `check` accepts such
   block-all rules of accounts that are not slots.
   At its start the daemon reads these UIDs from

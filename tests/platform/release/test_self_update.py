@@ -712,18 +712,22 @@ exit 0
 @pytest.mark.parametrize(
     "case",
     [
-        (113, None, True),
-        (0, None, False),
-        (124, None, False),  # no answer is never a stopped runner
-        (113, "a file", False),
-        (113, "unreadable", False),
+        (113, None, None, True),
+        (0, None, None, False),
+        (124, None, None, True),  # launchd refuses to start a loaded one
+        (113, "a file", None, False),
+        (113, "unreadable", None, False),
+        (113, None, 3, True),  # the update itself could not start the old runner again
+        (113, "a file", 3, False),
+        (113, None, 1, None),  # a refused update stopped nothing, and a release command may be at work
     ],
 )
 def test_an_update_that_was_ended_leaves_no_stopped_runner(
-    bench: Bench, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: tuple[int, str | None, bool]
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: tuple[int, str | None, int | None, bool | None]
 ) -> None:
-    """Except while a switch is unfinished: its store may be half moved, so a person looks first."""
-    loaded, pending, started = case
+    """Except while a switch is unfinished: its store may be half moved, so a person looks first. It looks again,
+    because launchd may end a daemon it was told to stop only later."""
+    loaded, pending, code, started = case
     log, program = tmp_path / "launchctl.log", tmp_path / "launchctl"
     program.write_text(LAUNCHCTL.format(log=log, code=loaded), encoding="utf-8")
     program.chmod(0o755)
@@ -739,13 +743,15 @@ def test_an_update_that_was_ended_leaves_no_stopped_runner(
             return lstat(path)
 
         monkeypatch.setattr(Path, "lstat", broken)
-    monkeypatch.setattr(su, "bounded", lambda *args: None if args[3] == su.INSTALL_S else BOUNDED(*args))
+    ended = None if code is None else subprocess.CompletedProcess([], code, b"", b"")
+    monkeypatch.setattr(su, "bounded", lambda *args: ended if args[3] == su.INSTALL_S else BOUNDED(*args))
     found = bench.run(bench.ask())
-    assert (found["state"], found["reason"]) == ("failed", "update_timeout")
+    assert (found["state"], found["exit"]) == ("failed", code)
+    assert found["reason"] == ("update_timeout" if code is None else "update_failed")
     calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
-    asked = [] if pending else ["print system/swiss.dfx.agent-runner"]
+    asked = [] if pending or started is None else ["print system/swiss.dfx.agent-runner"]
     start = ["bootstrap system /Library/LaunchDaemons/swiss.dfx.agent-runner.plist"]
-    assert calls == [*asked, *(start if started else [])]
+    assert calls == [*asked, *(start if started else [])] * su.START_TRIES
 
 
 BOUNDED = su.bounded

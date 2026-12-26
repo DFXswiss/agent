@@ -328,6 +328,8 @@ SWITCH_BY_S = 60 * 60
 """How long after its start a run with `--exact` may still begin a switch. The update service ends such a run after two
 hours (`self_update.py` `INSTALL_S`), and every command of a switch ends within `STEP_S`, so a switch with its way back
 ends before that."""
+START_TRIES = 3
+"""How often the old daemon is started again while its service manager does not answer (`start_old`)."""
 STEP_S = 60
 """The longest one command of a switch or its way back may take in a run with `--exact` (`timed`), except the drain,
 which waits `DRAIN_WAIT_S` longer: one that hangs fails like any other, and the switch starts the old runner again. As
@@ -385,7 +387,8 @@ def _probe(argv: Sequence[str], timeout: float) -> Done:
         try:
             stdout, stderr = process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
-            with contextlib.suppress(ProcessLookupError):
+            # macOS may refuse the signal for a group whose processes all ended
+            with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(process.pid, signal.SIGKILL)
             with contextlib.suppress(subprocess.TimeoutExpired):  # a child in a session of its own may hold the output
                 process.communicate(timeout=KILLED_S)
@@ -1723,15 +1726,33 @@ def no_way_back(device: Device, sha: str, previous: str, reason: str) -> NoRetur
 
 
 def keep_old(device: Device, old: Path, drained: str, red: Red) -> NoReturn:
-    """Red before anything was switched: the old release runs on (started again if the stop got that far) and executes
-    again. Exit 1; exit 3 when the old daemon cannot be started again."""
+    """Red before anything was switched: the old release runs on (started again if the stop got that far, `start_old`)
+    and executes again. Exit 1; exit 3 when the old daemon cannot be started again: its drain is ended all the same,
+    because a daemon whose state nobody could read may still run."""
     try:
-        if not loaded(device):
-            start(device)
+        start_old(device)
     except Red as failed:
-        raise Red(f"{red.reason}+{failed.reason}", EXIT_BROKEN) from None
+        red = Red(f"{red.reason}+{failed.reason}", EXIT_BROKEN)
     resume(device, old, drained)
     raise red
+
+
+def start_old(device: Device) -> None:
+    """Start the unchanged old daemon unless it is loaded. A service manager that did not answer in time says neither
+    (`state_loaded`), so the start is tried - launchd refuses it for a loaded daemon - and then the state is asked
+    again, `START_TRIES` times."""
+    for left in reversed(range(START_TRIES)):
+        state = device.system.run(service_state(device))
+        unknown = state.returncode == TIMED_OUT
+        if not unknown and state_loaded(device, state):
+            return
+        try:
+            start(device)
+            return
+        except Red:
+            if not unknown or left == 0:
+                raise
+        device.system.sleep(1)
 
 
 def rollback(device: Device, sha: str, previous: str, clone: Path, before: str, *, rewind: bool) -> None:
@@ -2173,7 +2194,7 @@ def update_service(device: Device, sha: str) -> str:
         replace_file(plist, update_plist(device), 0o644)
         if update_damaged(device):  # its last result may be the damaged file; the note above holds what it said
             (base / UPDATE_RESULT).unlink(missing_ok=True)
-            (base / UPDATE_NOT_READY).unlink()
+            (base / UPDATE_NOT_READY).unlink(missing_ok=True)
     except OSError:
         raise Red("update_install", EXIT_IMAGES) from None
     service = f"system/{UPDATE_LABEL}"

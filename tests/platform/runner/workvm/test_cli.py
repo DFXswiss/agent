@@ -21,7 +21,7 @@ import pytest
 from agent_runner.cli import run_cli
 from agent_runner.errors import RunnerError
 from agent_runner.vm.lima import Lima
-from agent_runner.workvm import accounts, firewall, unquota, volume
+from agent_runner.workvm import accounts, firewall, service, unquota, volume
 from agent_runner.workvm import cli as workvm_cli
 
 SUDO = (firewall.SUDO, "-n")
@@ -581,6 +581,38 @@ def test_the_check_before_a_restart_names_a_vm_the_new_runner_would_end(
     monkeypatch.setattr(os, "geteuid", lambda: 501)
     assert workvm_cli.main(["--runner-account", "runner", "--check"]) == 1
     assert capsys.readouterr().err == "runner.error code=workvm_root_required\n"
+
+
+@pytest.mark.parametrize("table", [True, False], ids=["a wrapper with a table", "an older wrapper"])
+def test_an_installation_no_person_started_adds_no_slot(
+    fake: FakeMachine,
+    monkeypatch: pytest.MonkeyPatch,
+    runner_home: Path,
+    capsys: pytest.CaptureFixture[str],
+    table: bool,
+) -> None:
+    """The settings allow two slots, one is installed and runs a VM: the runner that just started counts one, so the
+    boundary it checks (`service.boundary_status`) must still be the one of that slot, and the VM stays."""
+    monkeypatch.setenv("AGENT_RUNNER_HOME", str(runner_home))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    fake.mounted = True
+    fake.uids["wvm00"] = 602
+    if table:
+        fake.files[accounts.WRAPPER_PATH] = (accounts.wrapper_script({"wvm00": 602}), 0o755)
+    fake.answers[_pgrep("wvm00")] = (0, f"42 limactl\n\n{unquota.EXIT_MARK}0\n")
+    monkeypatch.setattr(service, "installed", lambda slots: slots[0][1] in fake.uids)
+    possible = accounts.slot_accounts("", 2, 47200)
+    served = service.installed_slots(possible, lambda: fake.files.get(accounts.WRAPPER_PATH, ("", 0))[0])
+    assert workvm_cli.main(["--runner-account", "runner", "--check"]) == 0
+    assert capsys.readouterr().out == "runner.workvm.check result=ok slots=1 leaving=0\n"
+    assert workvm_cli.main(["--runner-account", "runner"]) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == "runner.workvm.install result=ok slots=1"
+    assert "wvm01" not in fake.uids
+    assert not any(call[0] == firewall.PKILL for call in fake.calls)
+    found = service.boundary_status(served, fake.run, fake.watcher_state)
+    assert found is not None
+    assert found.problems == ()
 
 
 def test_uninstall_removes_the_retired_accounts_too(
