@@ -5,6 +5,7 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { FilterBar, type FilterBarProps, type FilterDef, VISIBLE_CONTROLS } from '../../../src/ui/calm/FilterBar';
+import { Info } from '../../../src/ui/calm/Info';
 import { useUrlFilters } from '../../../src/ui/calm/useQuery';
 import { address, mount } from './harness';
 
@@ -72,6 +73,26 @@ describe('FilterBar', () => {
     expect(onChange).toHaveBeenLastCalledWith('owner', 'all');
     fireEvent.click(state!);
     expect(onChange).toHaveBeenLastCalledWith('state', '');
+  });
+
+  it('sets the (i) of the filters after the last control, and nothing without one', () => {
+    const { node } = bar({
+      filters: [STATE],
+      info: (
+        <Info topic="Filters" testId="bar.info">
+          The state narrows the list.
+        </Info>
+      ),
+    });
+    const view = mount(node);
+    const button = screen.getByRole('button', { name: 'About “Filters”' });
+    expect(button.parentElement!.previousElementSibling).toContainElement(screen.getByLabelText('State'));
+    expect(screen.queryByText('The state narrows the list.')).toBeNull();
+    fireEvent.click(button);
+    expect(screen.getByTestId('bar.info.text')).toHaveTextContent('The state narrows the list.');
+    view.update(bar({ filters: [STATE] }).node);
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getByLabelText('State').parentElement!.nextElementSibling).toBeNull();
   });
 
   it('puts the filters that do not fit behind "More filters" with the number of active ones', async () => {

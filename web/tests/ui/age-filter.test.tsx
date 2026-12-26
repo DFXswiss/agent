@@ -25,6 +25,7 @@ import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
 import { sealedRow } from '../core/pulls/rows';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { explained } from './explained';
 
 // uPlot draws in the browser specs; here it is replaced by the values it is given (as in `open-pull-history.test.tsx`)
 vi.mock('../../src/ui/charts/UPlotChart', () => ({
@@ -124,16 +125,6 @@ const onlyFigures = (target: string): boolean => /[?&]limit=1(&|$)/.test(target)
 const reads = (t: TaskWorld, part: string) =>
   t.client.calls.filter((call) => call.target.includes(part)).map((call) => call.target);
 
-/** What the filters filter, behind the (i) of their row: opened, read and closed again. */
-function filterText(): string {
-  const info = within(screen.getByTestId('open-pulls.filters')).getByTestId('open-pulls.person.info');
-  expect(info).toHaveAccessibleName('About “Filters”');
-  fireEvent.click(info);
-  const text = screen.getByTestId('open-pulls.person.info.text').textContent;
-  fireEvent.click(screen.getByTestId('open-pulls.person.info.close'));
-  return text;
-}
-
 /** The parts from the filter on: the chart directly below it, then the numbers per person (none with a person). */
 function expectOrder(people: boolean) {
   const filter = screen.getByTestId('open-pulls.person');
@@ -141,8 +132,8 @@ function expectOrder(people: boolean) {
   expect(filter.nextElementSibling).toBe(chart);
   // no sentence of the filter stands between its controls and the chart
   expect(filter.children).toHaveLength(1);
-  expect(filter.firstElementChild).toBe(screen.getByTestId('open-pulls.filters'));
-  expect(screen.queryByTestId('open-pulls.person.hint')).toBeNull();
+  expect(filter.firstElementChild).toContainElement(screen.getByTestId('open-pulls.filter'));
+  expect(filter.firstElementChild).toContainElement(screen.getByTestId('open-pulls.person.info'));
   if (people) expect(chart.nextElementSibling).toBe(document.getElementById('people'));
   else expect(document.getElementById('people')).toBeNull();
 }
@@ -205,7 +196,7 @@ describe('the age filter (switch on)', () => {
     switches(t, true);
     const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all&age=all`);
     const group = await screen.findByTestId('open-pulls.age.choice');
-    // the four choices, "All" chosen, in the row of the person filter, and the sentence names both filters
+    // the four choices, "All" chosen, in the row of the person filter, and one (i) after both that names both
     expect(
       within(group)
         .getAllByRole('button')
@@ -213,7 +204,8 @@ describe('the age filter (switch on)', () => {
     ).toEqual(['All', '> 24h', '> 3d', '> 7d']);
     expect(group).toHaveAttribute('data-age', '');
     expect(screen.getByTestId('open-pulls.filters')).toContainElement(group);
-    expect(filterText()).toContain('The responsible person and the age filter everything this page shows');
+    expect(within(screen.getByTestId('open-pulls.filters')).getAllByRole('button', { name: /^About/ })).toHaveLength(1);
+    expect(explained('open-pulls.person.info')).toContain('Both filters apply to the chart');
     // the figure "Older than 24 h" and the old ones per person are gone
     await waitFor(() => expect(screen.getByTestId('pulls.summary.figure.open')).toHaveTextContent('2'));
     expect(screen.queryByTestId('pulls.summary.figure.stale')).toBeNull();
@@ -338,7 +330,7 @@ describe('the age filter (switch off)', () => {
     await waitFor(() => expect(screen.getByTestId('pulls.summary.figure.open')).toHaveTextContent('2'));
     expect(screen.queryByTestId('open-pulls.age')).toBeNull();
     expect(screen.getByTestId('pulls.summary.figure.stale')).toBeInTheDocument();
-    expect(filterText()).toContain('The responsible person filters everything this page shows');
+    expect(explained('open-pulls.person.info')).toContain('The filter applies to the chart');
     const all = [...reads(t, '/pr-links?'), ...reads(t, '/open-counts'), ...reads(t, '/open-history')];
     expect(all.length).toBeGreaterThan(0);
     expect(all.every((target) => ageIn(target) === '')).toBe(true);

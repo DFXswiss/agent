@@ -132,17 +132,16 @@ export function usePersonFilter(org: string): FilterDef {
 }
 
 /** The filter bar of the landing page with the one filter "Responsible person" (`usePersonFilter`), which shows the
- *  effective choice, the default of the one page included, and what the chosen filter counts in one sentence: on this
- *  page below the bar while a person is chosen; on the one page, whose chart stands directly below the filter, always
- *  behind the (i) at the end of the filter's row (`info`). */
+ *  effective choice, the default of the one page included, and after it the (i) with what it filters (`hint`, by
+ *  default the sentence of this page); with a second filter beside it (`aside`) one (i) after both, for both. */
 export function PersonBar({
   org,
-  info,
+  hint,
   aside,
 }: {
   readonly org: string;
-  /** What the page's filter filters, shown behind the (i) of its row in place of the sentence below it. */
-  readonly info?: string;
+  /** What the page's filter filters, in place of the sentence of this page. */
+  readonly hint?: string;
   /** A second filter of the page beside the bar in the same row (the age filter of the one page, ADR-1516 section
    *  11), wrapping below it on a narrow screen. */
   readonly aside?: ReactNode;
@@ -152,44 +151,31 @@ export function PersonBar({
   const filters = useMemo(() => [filter], [filter]);
   const { choice } = usePersonChoice();
   const [, write] = useQueryParam(PERSON_KEY);
+  const info = (
+    <Info topic={t(aside === undefined ? 'repos.open.person' : 'calm.filter.label')} testId="open-pulls.person.info">
+      {hint ?? t('repos.open.person.hint')}
+    </Info>
+  );
   const bar = (
     <FilterBar
       filters={filters}
       values={{ [PERSON_KEY]: choice }}
       onChange={(_key, value) => write(value)}
       onReset={() => write(filter.all ?? null)}
+      {...(aside === undefined && { info })}
       testId="open-pulls.filter"
     />
   );
-  // the (i) keeps to the last control of the row, so it never wraps onto a line of its own
-  const explained = (control: ReactNode): ReactNode =>
-    info === undefined ? (
-      control
-    ) : (
-      <InfoField
-        info={
-          <Info topic={t('calm.filter.label')} testId="open-pulls.person.info">
-            {info}
-          </Info>
-        }
-      >
-        {control}
-      </InfoField>
-    );
   return (
     <div className="flex min-w-0 flex-col gap-1" data-testid="open-pulls.person">
-      {aside === undefined && info === undefined ? (
+      {aside === undefined ? (
         bar
       ) : (
         <div className="flex min-w-0 flex-wrap items-end gap-4" data-testid="open-pulls.filters">
-          {aside === undefined ? explained(bar) : bar}
-          {aside !== undefined && explained(aside)}
+          {bar}
+          {/* the (i) keeps to the last control of the row, so it never wraps onto a line of its own */}
+          <InfoField info={info}>{aside}</InfoField>
         </div>
-      )}
-      {info === undefined && choice !== '' && (
-        <p className="text-xs text-gray-600" data-testid="open-pulls.person.hint">
-          {t('repos.open.person.hint')}
-        </p>
       )}
     </div>
   );

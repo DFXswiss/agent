@@ -8,8 +8,9 @@
 - `apply_batches`: the log batches of a confirmation in the new form (`POST /v1/me/agents`) or of a conversion
   (`POST /v1/agent/identity`), in the caller's transaction: one batch per organization in which the user is an active
   member - no more, no fewer (`409 agent_batches_incomplete`, `detail.orgs`: the orgs missing or not expected) -
-  without an entry the log route refuses (`orgs.append.browser_refuses`: `invite`, `invite_revoke`, a device `accept`;
-  `400 request_invalid` at `/batches/{i}/entries/{j}`, before any batch is appended), each through the ordinary append
+  without an entry the log route refuses (`orgs.append.browser_refuses`: `invite`, `invite_revoke`, a device `accept`)
+  or one that makes an admin (`orgs.appoint`; `400 request_invalid` at `/batches/{i}/entries/{j}`, before any batch is
+  appended), each through the ordinary append
   path (`agent_hub.orgs.append.append_batch`: `check_batch`, W3 with `wrapped_by` = the user, storage, audit), each
   adding exactly this agent with exactly this generation and certificate (`agent_add` by the user with
   `alongside: true`, ADR-432: the user's other agents stay, the older form is `409 client_outdated`), then the
@@ -34,7 +35,7 @@ from agent_hub.agents import store
 from agent_hub.auth.keys import Principal
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.errors import HubError
-from agent_hub.orgs import logs
+from agent_hub.orgs import appoint, logs
 from agent_hub.orgs.append import (
     AGENT_APPENDER,
     Appender,
@@ -135,7 +136,8 @@ def apply_batches(
         raise HubError("agent_batches_incomplete", detail={"orgs": _orgs(missing | unexpected)})
     for index, batch in enumerate(batches):
         for position, entry in enumerate(batch.entries):
-            if browser_refuses(cast(dict[str, Any], entry).get("body")):
+            body = cast(dict[str, Any], entry).get("body")
+            if browser_refuses(body) or appoint.appoints(body):
                 raise HubError("request_invalid", detail={"pointers": [f"/batches/{index}/entries/{position}"]})
     for batch in batches:
         require_alongside(batch.entries)  # ADR-432: the new agent joins the user's other agents

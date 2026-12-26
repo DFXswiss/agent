@@ -22,6 +22,7 @@ import { idOf } from '../core/log/world';
 import { sealedRow } from '../core/pulls/rows';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { explained } from './explained';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
 const A = { repo: 'Org/App', number: 7 };
@@ -102,13 +103,14 @@ describe('the one page "Pull Requests" (switch on)', () => {
       'Open pull requests on GitHub per repository',
     );
     expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('Open on GitHub');
-    // the workgroup's figures, labelled as what they count, and the sentence why the two "open" figures differ
+    // the workgroup's figures, labelled as what they count, and behind the (i) why the two "open" figures differ
     await waitFor(() => expect(screen.getByTestId('pulls.summary.figure.open')).toHaveTextContent('2'));
     expect(screen.getByTestId('pulls.summary.figure.open')).toHaveTextContent('Open, linked to tasks');
     expect(screen.getByTestId('pulls.summary.figure.stale')).toHaveTextContent('1');
-    expect(screen.getByTestId('pulls.one.differ')).toHaveTextContent('count different things');
+    expect(explained('open-pulls.section.info')).toContain('counts something else');
+    expect(screen.queryByText(/counts something else/)).toBeNull();
     // the hub's numbers per person (open, older than 24 h with "should be 0" in the bad tone), each a choice of the
-    // filter at the very top, and behind the filter's (i) the whole sentence what it filters
+    // filter at the very top, and behind the filter's (i) what it filters
     const chip = await screen.findByTestId('pulls.one.person');
     expect(chip).toHaveAttribute('data-person', t.me.id);
     const choice = chip.closest<HTMLElement>('[data-testid="pulls.one.people.table.row"]')!;
@@ -119,14 +121,9 @@ describe('the one page "Pull Requests" (switch on)', () => {
     // jsdom has no layout, so its classes
     for (const name of ['min-h-11', 'min-w-11', 'justify-center']) expect(chip.classList).toContain(name);
     expect(chip.classList).not.toContain('min-w-0');
-    expect(screen.queryByTestId('open-pulls.person.hint')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'About “Filters”' }));
-    expect(screen.getByTestId('open-pulls.person.info.text')).toHaveTextContent(
-      'The responsible person filters everything this page shows: the chart, the figures, the repositories, the lists ' +
-        'and the merged pull requests; "Who worked on a pull request?", "Link a pull request" and the production ' +
-        'release are not filtered.',
+    expect(explained('open-pulls.person.info')).toContain(
+      'The filter applies to the chart, the figures and every list',
     );
-    fireEvent.click(screen.getByTestId('open-pulls.person.info.close'));
     expect(screen.queryByTestId('pulls.stale.people.table')).toBeNull();
     // the whole list; the merged ones with reviews or fixes pending; the lookup, the release and the link
     await waitFor(() => expect(within(screen.getByTestId('pulls.all')).getAllByTestId('pulls.item')).toHaveLength(2));

@@ -42,7 +42,7 @@ import {
 } from '../../../core/repos/openAll';
 import type { TasksContext } from '../../../core/tasks/pull';
 import { FilterBar, type FilterDef } from '../../calm/FilterBar';
-import { Info } from '../../calm/Info';
+import { Info, InfoRow } from '../../calm/Info';
 import { ReadState } from '../../calm/ReadState';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
@@ -248,9 +248,19 @@ function OpenList({
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid={testId}>
       <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h3 className={H3} data-testid={`${testId}.title`}>
-          {t(release ? 'pulls.every.release.title' : 'pulls.every.feature.title')}
-        </h3>
+        <InfoRow
+          info={
+            release && (
+              <Info topic={t('pulls.every.release.title')} testId="pulls.every.release.info">
+                {t('pulls.every.release.intro')}
+              </Info>
+            )
+          }
+        >
+          <h3 className={H3} data-testid={`${testId}.title`}>
+            {t(release ? 'pulls.every.release.title' : 'pulls.every.feature.title')}
+          </h3>
+        </InfoRow>
         {answer !== null && (
           <p className="text-sm text-gray-700" role="status" data-testid={`${testId}.total`} data-total={answer.total}>
             {t(answer.total === 1 ? 'pulls.every.total.one' : 'pulls.every.total', {
@@ -259,7 +269,6 @@ function OpenList({
           </p>
         )}
       </div>
-      {release && <p className="text-sm text-gray-600">{t('pulls.every.release.intro')}</p>}
       {answer !== null && answer.uncounted > 0 && (
         <p className="text-sm text-yellow-800" data-testid={`${testId}.uncounted`}>
           {t('pulls.every.uncounted', { count: formatNumber(answer.uncounted, locale) })}
