@@ -1290,8 +1290,8 @@ A task and its number appear only for a workgroup the caller reads; a caller who
 A client that shows the first tasks beside other content reads them here with a small `limit` and links to the whole list with `total`, instead of reading a page of every workgroup and merging them.
 
 **The query language (ADR-906 §6, work package WM-10; only while the feature `work_management` is on).**
-`GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and `GET /v1/me/tasks/counts` take `query`, the hub
-part of a query: the JSON text (2–8192 characters) of a `query_tree` (`contracts/api/objects.json`)
+`GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and
+`GET /v1/me/tasks/counts` take `query`, the hub part of a query: the JSON text (2–8192 characters) of a `query_tree` (`contracts/api/objects.json`)
 `{where?, order?}`.
 The hub never receives the text of a query or a name: the client parses the text, resolves every
 name to its ID through the sealed profiles and sends the part over values the hub holds in clear; the rest it
@@ -1362,7 +1362,7 @@ task without a value after those with one in either direction, then the task ID 
 that order (a cursor of another order is `/before`, and so is every text that is no cursor the hub wrote: more than
 256 characters, no base64url, no JSON, or JSON of another shape than `{id, k, o}` with an ID, the key values of the
 order and its mark - the shape is checked before anything of it is used).
-A counter request with an `order` is refused (`/query/order`).
+A counter request with an `order` is refused (`/query/order`), and so is one of `GET /v1/orgs/{org}/tasks`, whose order is fixed.
 The counters also take `group`, one of `workgroup`, `topic`, `status`, `priority`, `assignee`, `reporter`, `state`:
 the answer then holds `groups {field, values:[{value, count}], complete}`, the tasks `total` counts per value of that
 field (an ID or a code, null for the tasks without a value) from the same statement as the counters, the largest
@@ -1420,7 +1420,7 @@ Each entry of `people` (`people=1`) also names `by_work_state`: the person's tas
 The list takes `done_today=<zone>` (`UTC` or a region's zone, the form of `tz`; also while `work_management` is off): only the tasks closed at or after the start of the reader's day in that zone (`agent_hub.tasks.read.DONE_SINCE_SQL`), exactly the tasks `done_today` counts for a counters request in the same zone; another value is `400 request_invalid` `/done_today`.
 
 **My tasks (contracts/changes/MY-TASKS.md).**
-`GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and
+`GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and
 `GET /v1/me/tasks/counts` take `mine=0|1` (the form of `…/attention`; any other value is `400 request_invalid`
 `/mine`).
 `mine=1` keeps, and counts, only the tasks the caller created or is assigned to: the task's `owner_id` or
@@ -1428,7 +1428,7 @@ its `assignee_id` is the caller or an agent account of the caller.
 It combines with every other filter and order, and
 the counters keep their facets.
 The caller is the authenticated principal of the request, for an agent its user; the
-query names no person, so it selects nobody else's tasks, and the rights of the three routes are unchanged – it only
+query names no person, so it selects nobody else's tasks, and the rights of the four routes are unchanged – it only
 narrows what the caller reads anyway.
 The web client's "My tasks" and the agent tool's `task overview --mine` are this
 filter; neither works out from a row whose task it is.

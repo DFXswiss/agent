@@ -144,6 +144,21 @@ def _lists_beside_derived(
     assert asked("(47 distinct linkedTasks or situation) and (status or overview)", {"where": both})["total"] > 0
 
 
+def _organizations_lists(desk: Desk, counted: list[tuple[str, dict[str, Any], int]]) -> list[tuple[float, str]]:
+    """The organization's list with every tree the counters answered (`counted`: name, tree and total): the same tasks,
+    counted up to the list's bound. Answers what each request took."""
+    taken: list[tuple[float, str]] = []
+    for name, tree, total in counted:
+        params = {"query": _text(tree), "limit": "10"}
+        started = time.perf_counter()
+        response = desk.scene.writer.browser.get(f"/v1/orgs/{desk.org}/tasks", params=params)
+        taken.append((time.perf_counter() - started, f"organization's list: {name}"))
+        assert response.status_code == 200, (name, response.text)
+        body = response.json()
+        assert (len(body["tasks"]), body["total"]) == (min(total, 10), min(total, read.ORG_TOTAL_MAX + 1)), name
+    return taken
+
+
 @pytest.fixture
 def seeded(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> tuple[Desk, large.Large]:
     """The large workgroup, and no rate limit for the requests of one test. The seed's bulk inserts are the test's own
@@ -211,15 +226,8 @@ def test_the_worst_trees_of_the_bounds_stay_in_their_budget(
     assert len(trees) > 250
     for name, tree in trees:
         asked(name, tree)
-    # the organization's list with every tree the counters answered: the same tasks, counted up to its bound
     assert len(counted) > len(trees)
-    for name, tree, total in counted:
-        started = time.perf_counter()
-        response = writer.browser.get(f"/v1/orgs/{desk.org}/tasks", params={"query": _text(tree), "limit": "10"})
-        taken.append((time.perf_counter() - started, f"organization's list: {name}"))
-        assert response.status_code == 200, (name, response.text)
-        body = response.json()
-        assert (len(body["tasks"]), body["total"]) == (min(total, 10), min(total, read.ORG_TOTAL_MAX + 1)), name
+    taken += _organizations_lists(desk, counted)
     # grouped counts and an order by three fields over such trees
     derived = _most(_leaf("situation", "empty"), "or")
     for name, entry in query.registered().items():
