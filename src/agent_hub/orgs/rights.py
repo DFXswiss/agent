@@ -181,8 +181,11 @@ def readable_holding(connection: Connection, user_id: UUID | str, holds: str) ->
     they are: those of the user's own access and, for an active support person, the released ones for which `holds` is
     true (fixed SQL over the release `r`). Only those are read under the release, so only for them the first access is
     recorded, together and only while one is missing (`support.note_access`). The answer is the text of a PostgreSQL
-    `uuid[]` for the statements that follow, so thousands of IDs are never parsed here."""
-    readable, first = connection.execute(_holding(holds), {"user": user_id}).fetchone() or (None, None)
+    `uuid[]` for the statements that follow, so thousands of IDs are never parsed here. Never prepared
+    (`prepare=False`, as `agent_hub.prflow.view.read`), so PostgreSQL plans it on every call: one call can add a
+    thousand accesses, and a plan kept from an empty `support_access` would read the whole table once per release until
+    the next analyze (`docs/platform/hub-call-inventory/V-PR2834.md`)."""
+    readable, first = connection.execute(_holding(holds), {"user": user_id}, prepare=False).fetchone() or (None, None)
     if first:
         support.note_access(connection, first, user_id)
     return "{}" if readable is None else str(readable)

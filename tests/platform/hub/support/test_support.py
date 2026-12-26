@@ -266,9 +266,9 @@ class Counted:
     def __init__(self, connection: Any) -> None:
         self.connection, self.statements = connection, 0
 
-    def execute(self, *args: Any) -> Any:
+    def execute(self, *args: Any, **options: Any) -> Any:
         self.statements += 1
-        return self.connection.execute(*args)
+        return self.connection.execute(*args, **options)
 
 
 def _also_released(desk: Desk, count: int) -> list[uuid.UUID]:

@@ -235,10 +235,12 @@ MAY_NOT_RUN = "mo.task_id NOT IN (SELECT l.task_id FROM live l WHERE NOT l.close
 STATE = "coalesce(mo.state, 'running')"
 """The state of a monitor of `READABLE_ON` that may run (`agent_hub.sessions.rows.MONITOR_STATE`)."""
 HOLDS_SQL = (
-    f"EXISTS (SELECT 1 FROM hub.monitor mo WHERE mo.wg_id = r.wg_id) OR r.wg_id IN (SELECT t.wg_id FROM {SWITCHED_ON})"
+    "(SELECT true FROM hub.monitor mo WHERE mo.wg_id = r.wg_id LIMIT 1) IS NOT NULL"
+    f" OR r.wg_id IN (SELECT t.wg_id FROM {SWITCHED_ON})"
 )
 """The released workgroup `r` holds a monitor (`rights.readable_holding`: a release without one is not read, so no first
-access is recorded for it)."""
+access is recorded for it). A subquery with `LIMIT`, as the access in `rights._holding`: PostgreSQL may answer an
+`EXISTS` by hashing every monitor of the platform."""
 COUNTS_SQL = (
     f"{ON_SQL} SELECT c.state, least(count(*), %(bound)s) FROM (SELECT {STATE} AS state FROM {READABLE_ON}"
     " AND NOT live.closed) AS c GROUP BY c.state"

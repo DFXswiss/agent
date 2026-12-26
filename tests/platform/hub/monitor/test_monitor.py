@@ -490,9 +490,9 @@ class _Counting:
     def __init__(self, connection: Any) -> None:
         self.connection, self.statements = connection, 0
 
-    def execute(self, *arguments: Any) -> Any:
+    def execute(self, *arguments: Any, **options: Any) -> Any:
         self.statements += 1
-        return self.connection.execute(*arguments)
+        return self.connection.execute(*arguments, **options)
 
 
 def test_the_statements_of_the_list_do_not_grow_with_it(ops: Ops) -> None:

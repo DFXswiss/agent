@@ -1,8 +1,10 @@
 """The list of monitors for a user who reads very many workgroups (timing, ADR-1191): every call of `GET /v1/monitors`
 answers within 100 ms in the hub's process, on a real PostgreSQL, for a reader of `WORKGROUPS` workgroups and for a
 support person with `RELEASED` released ones, also when the call is the first access of all of these at once and records
-it: before each such call every release is given again, so it is a first access each time. The steps of the job that
-tells the organization of these accesses stay below 100 ms too (`hub-call-inventory/V-PR2834.md`).
+it: before each such call every release is given again, so it is a first access each time. These calls run twice: right
+after the reader's calls, whose connections planned their statements while no access was recorded, with no analyze in
+between, and once more after an analyze. The steps of the job that tells the organization of these accesses stay below
+100 ms too (`hub-call-inventory/V-PR2834.md`).
 
 The estate: `TASKS` tasks spread evenly over `ALL_WORKGROUPS` workgroups, each with a monitor that ran, except every
 hundredth, whose record is not written yet, and silent (`stale`) in every five hundredth; the mode is on for `ON` of
@@ -81,6 +83,8 @@ QUERIES: dict[str, dict[str, str]] = {
 }
 NEXT = "next page"
 FIRST, TOLD = "support, first access of every release", "job support.tell_access, one step"
+UNSEEN = "support, first access of every release, no analyze since the first one"
+ACCESSES = ("hub.support_release", "hub.support_access", "hub.support_access_due")
 
 
 def too_slow(name: str, seen: list[float]) -> list[float]:
@@ -89,10 +93,11 @@ def too_slow(name: str, seen: list[float]) -> list[float]:
     return [round(value * 1000, 1) for value in seen if value >= BOUND_SECONDS]
 
 
-def first_accesses(ops: Ops, timer: Timer, call: Callable[[], object]) -> list[float]:
+def first_accesses(ops: Ops, timer: Timer, name: str, call: Callable[[], object]) -> list[float]:
     """`CALLS` calls after `WARM` ones that are each the first access of every release, which is given again before each
-    call (not timed); the slow ones. Every call, and the one of the test before these, recorded each release and left
+    call (not timed); the slow ones. Every call, and each one of the test before these, recorded each release and left
     one row for the job."""
+    ((before,),) = ops.desk.rows("SELECT count(*) FROM hub.support_access_due")
     gc.collect()
     for n in range(WARM + CALLS):
         if n == WARM:
@@ -100,10 +105,10 @@ def first_accesses(ops: Ops, timer: Timer, call: Callable[[], object]) -> list[f
         ops.desk.execute("UPDATE hub.support_release SET granted_seq = granted_seq + 1")
         call()
     assert len(timer.seen) == CALLS
-    calls = 1 + WARM + CALLS
+    calls = before + WARM + CALLS
     assert ops.desk.rows("SELECT count(*) FROM hub.support_access") == [(calls * RELEASED,)]
     assert ops.desk.rows("SELECT count(*), min(cardinality(wg_ids)) FROM hub.support_access_due") == [(calls, RELEASED)]
-    return too_slow(FIRST, timer.seen)
+    return too_slow(name, timer.seen)
 
 
 def job_steps(ops: Ops) -> list[float]:
@@ -143,7 +148,9 @@ def test_the_list_over_thousands_of_workgroups_answers_every_call_within_100_ms(
     with migrated_db.admin() as admin:
         for statement in VOLUME.split(";"):
             admin.execute(statement, {name: value for name, value in values.items() if f"%({name})s" in statement})
-    quiet(migrated_db, *SEEDED)
+        # no analyze after the accesses of the case `UNSEEN`, which would plan anew what a connection kept
+        admin.execute("ALTER TABLE hub.support_access SET (autovacuum_enabled = false)")
+    quiet(migrated_db, *SEEDED, "hub.support_access")
     timer = Timer(ops.hub.app.middleware_stack)
     monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
 
@@ -162,14 +169,8 @@ def test_the_list_over_thousands_of_workgroups_answers_every_call_within_100_ms(
     # the many running ones stop at the bound, the few silent ones are counted all the same
     assert (first["by_state"]["running"], first["by_state"]["stale"]) == (TOTAL_MAX + 1, stale)
     person = ops.scene.stranger
-    supported = call({"limit": "10"}, person)
-    assert (len(supported["monitors"]), supported["total"], supported["truncated"]) == (10, TOTAL_MAX + 1, True)
-    assert ops.desk.rows("SELECT count(*) FROM hub.support_access") == [(RELEASED,)]
-    over = {}
-    queries = {**QUERIES, NEXT: {"limit": "10", "before": first["next_before"]}}
-    cases = [(name, reader, query) for name, query in queries.items()]
-    cases += [(f"support, {name}", person, query) for name, query in QUERIES.items()]
-    for name, user, query in cases:
+
+    def many(name: str, user: Any, query: dict[str, str]) -> list[float]:
         for _ in range(WARM):
             call(query, user)
         gc.collect()
@@ -177,8 +178,18 @@ def test_the_list_over_thousands_of_workgroups_answers_every_call_within_100_ms(
         for _ in range(CALLS):
             call(query, user)
         assert len(timer.seen) == CALLS
-        over[name] = too_slow(name, timer.seen)
-    quiet(migrated_db, "hub.support_release", "hub.support_access", "hub.support_access_due")
-    over[FIRST] = first_accesses(ops, timer, lambda: call({"limit": "10"}, person))
+        return too_slow(name, timer.seen)
+
+    queries = {**QUERIES, NEXT: {"limit": "10", "before": first["next_before"]}}
+    over = {name: many(name, reader, query) for name, query in queries.items()}
+    # every connection planned its statements while no access was recorded; then thousands are, with no analyze between
+    assert ops.desk.rows("SELECT count(*) FROM hub.support_access") == [(0,)]
+    supported = call({"limit": "10"}, person)
+    assert (len(supported["monitors"]), supported["total"], supported["truncated"]) == (10, TOTAL_MAX + 1, True)
+    assert ops.desk.rows("SELECT count(*) FROM hub.support_access") == [(RELEASED,)]
+    over[UNSEEN] = first_accesses(ops, timer, UNSEEN, lambda: call({"limit": "10"}, person))
+    quiet(migrated_db, *ACCESSES)
+    over |= {f"support, {name}": many(f"support, {name}", person, query) for name, query in QUERIES.items()}
+    over[FIRST] = first_accesses(ops, timer, FIRST, lambda: call({"limit": "10"}, person))
     over[TOLD] = job_steps(ops)
     assert not any(over.values()), over
