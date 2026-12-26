@@ -59,8 +59,13 @@ READ_AUDIT = "read.workgroup.ci_starts"
 OPEN_FOR_S = 3600
 """How long a start stays open for the controllers; older open ones are `expired` (module docstring)."""
 SHOWN = 20
-"""The starts of a pull request one page of a person's read answers, newest first; `cut` says when older ones follow
-(`before`)."""
+"""The starts of a pull request one page of a person's read answers without `limit`, newest first; `cut` says when older
+ones follow (`before`)."""
+SHOWN_MAX = 50
+"""The most starts one page of a person's read answers (`limit`)."""
+STARTS_TOTAL_MAX = 10_000
+"""The starts of a pull request the `total` of a page counts at most, so the count reads at most this many entries of
+one index and one more, whatever the pull request holds; that one more says "more than `STARTS_TOTAL_MAX`"."""
 DEVICE_SHOWN = 20
 """The oldest open starts the device's read answers; `cut` says when more are open. The answer travels to the
 controller on one line of the runner's socket (`agent_runner.ci.link.LINE_MAX`, 65536 bytes), so it must always fit:
@@ -121,6 +126,13 @@ OF_PULL_BEFORE = (
     " WHERE s.wg_id = %s AND s.repo = %s AND s.number = %s AND (s.created_at, s.id) < (%s, %s)"
     " ORDER BY s.created_at DESC, s.id DESC LIMIT %s"
 )
+TOTAL = (
+    "SELECT count(*) FROM (SELECT 1 FROM hub.ci_start WHERE wg_id = %s AND repo = %s AND number = %s"
+    " ORDER BY created_at DESC, id DESC LIMIT %s) AS c"
+)
+"""The starts of a pull request in the workgroup, counted up to the last parameter: at most so many entries of the index
+of its pages (`ci_start_newest`), in the index's order, so the planner takes no scan of the table that stops after so
+many matches."""
 OPEN_OF_WGS = (
     f"SELECT {S_COLUMNS} FROM hub.ci_start s{CURRENT}"
     " WHERE s.wg_id = ANY(%s::uuid[]) AND s.state = 'open' AND s.created_at > %s ORDER BY s.created_at, s.id LIMIT %s"
@@ -340,21 +352,24 @@ def list_starts(
     number: int,
     now: datetime,
     before: UUID | None = None,
+    limit: int = SHOWN,
 ) -> dict[str, Any]:
-    """`GET /v1/workgroups/{wg}/ci-starts?repo=&number=[&before=]` (`wg:read`): one page of the starts of the pull
-    request in the workgroup, newest first, at most `SHOWN`, older than the start `before` when it is named; `cut`
-    when older ones follow (the next page is `before` the last start of this one). A `before` that names no start of
-    this pull request in the workgroup is `400 request_invalid` at `/before`."""
+    """`GET /v1/workgroups/{wg}/ci-starts?repo=&number=[&before=][&limit=]` (`wg:read`): one page of the starts of the
+    pull request in the workgroup, newest first, at most `limit`, older than the start `before` when it is named; `cut`
+    when older ones follow (the next page is `before` the last start of this one); `total` the starts of every page,
+    the same on each, at most `STARTS_TOTAL_MAX` + 1, which says "more than `STARTS_TOTAL_MAX`" (`TOTAL`). A `before`
+    that names no start of this pull request in the workgroup is `400 request_invalid` at `/before`."""
     rights.require(connection, user, rights.WG_READ, wg_id=wg)
     name = repo.lower()
     if before is None:
-        rows = connection.execute(OF_PULL, (wg, name, number, SHOWN + 1)).fetchall()
+        rows = connection.execute(OF_PULL, (wg, name, number, limit + 1)).fetchall()
     else:
         anchor = connection.execute(ANCHOR, (before, wg, name, number)).fetchone()
         if anchor is None:
             raise HubError("request_invalid", detail={"pointers": ["/before"]})
-        rows = connection.execute(OF_PULL_BEFORE, (wg, name, number, anchor[0], anchor[1], SHOWN + 1)).fetchall()
-    return {"starts": [view(row, now) for row in rows[:SHOWN]], "cut": len(rows) > SHOWN}
+        rows = connection.execute(OF_PULL_BEFORE, (wg, name, number, anchor[0], anchor[1], limit + 1)).fetchall()
+    counted = cast(tuple[int], connection.execute(TOTAL, (wg, name, number, STARTS_TOTAL_MAX + 1)).fetchone())
+    return {"starts": [view(row, now) for row in rows[:limit]], "cut": len(rows) > limit, "total": counted[0]}
 
 
 def _wgs(found: DeviceView) -> list[str]:

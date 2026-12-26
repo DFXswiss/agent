@@ -67,11 +67,11 @@ def ask(checkpoints: Checkpoints, actor: Any, number: int, **extra: Any) -> tupl
     return error(client.post(starts_path(checkpoints), json=body))
 
 
-def listed(checkpoints: Checkpoints, actor: Any, number: int, before: str | None = None) -> tuple[int, Any]:
-    """`GET .../ci-starts?repo=&number=[&before=]` by `actor`."""
+def listed(checkpoints: Checkpoints, actor: Any, number: int, **query: str) -> tuple[int, Any]:
+    """`GET .../ci-starts?repo=&number=` with the further `query` (`before`, `limit`) by `actor`."""
     checkpoints.outbox.hub.clock.advance(1)
     client = getattr(actor, "browser", actor)
-    params = {"repo": REPO, "number": str(number), **({} if before is None else {"before": before})}
+    params = {"repo": REPO, "number": str(number), **query}
     return error(client.get(starts_path(checkpoints), params=params))
 
 

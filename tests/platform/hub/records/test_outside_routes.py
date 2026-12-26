@@ -219,6 +219,23 @@ def test_the_head_records_come_from_the_head_beyond_the_first_page(
     assert answer["head_records"] == [first.record.api(), second.record.api()]
 
 
+def test_the_records_outside_take_a_limit_the_earlier_heads_and_name_their_total(desk: Desk, seed: Seed) -> None:
+    """A pull request outside the core repositories pages, filters and counts its records as a core one; the first page
+    names its row and the records of its head under every parameter, a later page neither."""
+    pull = Outside(desk, seed)
+    old = [pull.review(1, seconds=1).record, pull.review(2, seconds=2).record]
+    assert pull.note(SHA_B, seconds=3)
+    current = pull.review(1, head=SHA_B, seconds=4).record
+    whole = get(desk, path(desk) + "/records", limit="1")
+    assert ([item["id"] for item in whole["records"]], whole["total"]) == ([str(current.id)], 3)
+    first = get(desk, path(desk) + "/records", limit="1", heads="earlier")
+    assert ([item["id"] for item in first["records"]], first["total"]) == ([str(old[1].id)], 2)
+    assert first["pull"]["head_sha"] == SHA_B
+    assert first["head_records"] == [current.api()]
+    later = get(desk, path(desk) + "/records", limit="1", heads="earlier", before=first["next"])
+    assert later == {"records": [old[0].api()], "next": None, "total": 2}
+
+
 def test_a_repository_listed_only_for_the_overview_keeps_no_row(
     desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -307,6 +324,9 @@ def test_every_statement_outside_reads_by_key_or_one_index_range(
         store.outside_names(explaining, [pull.id])
         page = store.records_of_pull(explaining, pull.org, pull.id, 3, outside=True)
         store.records_of_pull(explaining, pull.org, pull.id, 3, (page.rows[0].at, page.rows[0].id), outside=True)
+        cursor = (page.rows[0].at, page.rows[0].id)
+        store.records_of_pull(explaining, pull.org, pull.id, 3, outside=True, head=SHA_B)
+        store.records_of_pull(explaining, pull.org, pull.id, 3, cursor, outside=True, head=SHA_B)
         store.head_records(explaining, pull.org, pull.id, 3, SHA_A, outside=True)
         store.todos_of_pull(explaining, pull.org, pull.id, 3, outside=True)
         store.todos_of_pull(explaining, pull.org, pull.id, 3, stored.opened[0], outside=True)
@@ -322,6 +342,10 @@ def test_every_statement_outside_reads_by_key_or_one_index_range(
         store.OUTSIDE_ORG: "pull_record_pull_pkey",
         store.RECORDS_OF_OUTSIDE: "pull_record_outside_by_pull",
         store.RECORDS_OF_OUTSIDE_BEFORE: "pull_record_outside_by_pull",
+        store.RECORDS_OF_EARLIER_OUTSIDE: "pull_record_outside_by_pull",
+        store.RECORDS_OF_EARLIER_OUTSIDE_BEFORE: "pull_record_outside_by_pull",
+        store.TOTAL_OUTSIDE: "pull_record_outside_by_pull",
+        store.TOTAL_EARLIER_OUTSIDE: "pull_record_outside_head",
         store.HEAD_RECORDS_OUTSIDE: "pull_record_outside_head",
         store.TODOS_OF_OUTSIDE: "task_todo_item_outside",
         store.TODOS_OF_OUTSIDE_BEFORE: "task_todo_item_outside",

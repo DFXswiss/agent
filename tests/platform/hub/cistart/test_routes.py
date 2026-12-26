@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import pytest
+
 from agent_hub.cistart import store
 from tests.platform.hub.cistart.support import (
     ask,
@@ -310,6 +312,32 @@ def test_the_starts_of_a_pull_request_are_paged_newest_first(checkpoints: Checkp
     assert listed(checkpoints, writer, 58, before=made["id"])[0] == 400  # a start of another pull request
     status, body = listed(checkpoints, writer, 57, before="not-an-id")
     assert (status, body["detail"]["pointers"]) == (400, ["/before"])
+
+
+def test_a_page_of_the_starts_holds_the_named_limit_and_the_total(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`limit` bounds the page, also above the page without it, and `total` counts the starts of the pull request in
+    the workgroup on every page, never those of another pull request, up to the bound of the count."""
+    writer = checkpoints.scene.writer
+    reviewed(checkpoints, 57)
+    reviewed(checkpoints, 58)
+    assert listed(checkpoints, writer, 57) == (200, {"starts": [], "cut": False, "total": 0})
+    made = ask(checkpoints, writer, 57)[1]
+    assert ask(checkpoints, writer, 58)[0] == 200
+    every = [made["id"], *copies(checkpoints, made["id"], store.SHOWN)]
+    first = listed(checkpoints, writer, 57, limit="2")[1]
+    assert ([item["id"] for item in first["starts"]], first["cut"], first["total"]) == (every[:2], True, len(every))
+    second = listed(checkpoints, writer, 57, limit="2", before=every[1])[1]
+    assert ([item["id"] for item in second["starts"]], second["cut"]) == (every[2:4], True)
+    assert second["total"] == len(every)
+    whole = listed(checkpoints, writer, 57, limit=str(store.SHOWN_MAX))[1]
+    assert ([item["id"] for item in whole["starts"]], whole["cut"], whole["total"]) == (every, False, len(every))
+    monkeypatch.setattr(store, "STARTS_TOTAL_MAX", 3)
+    assert listed(checkpoints, writer, 57, limit="1")[1]["total"] == 4
+    for value in ("0", "51", "x", ""):
+        status, body = listed(checkpoints, writer, 57, limit=value)
+        assert (status, body["detail"]["pointers"]) == (400, ["/limit"]), value
 
 
 def test_the_query_of_the_list_is_checked(checkpoints: Checkpoints) -> None:

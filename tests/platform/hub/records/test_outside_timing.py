@@ -7,13 +7,13 @@ earlier heads) and `TODOS` to-dos of their records; the measured pull request wi
 
 Measured, `ROUNDS` times each: the involvement row of a push that names the head (`POST /v1/device/pr-involvement`, the
 row moves to the round's head), the review record of the round's head (`POST /v1/device/operations`, H3f outside,
-accepted), the first page of its records with the row and the records of its head and the page after it, the findings
-of the round's record, the first page of its to-dos, a person's to-do of the task done by it at the round's head
-(`POST /v1/tasks/{task}/todos/{todo}/done`), and the device's review facts of the round's head with and without the
-number and of the round's earlier head without it (`GET /v1/device/core-reviews/...`, `agent_hub.pulls.device_reviews`
-outside the core list, #2433). Every request and every statement of those routes must hold the bound, no percentile
-(ADR-1191 section 2); the test prints the figures of the hub call inventory. Marked `timing`: CI runs it without
-coverage tracing."""
+accepted), the first page of its records with the row and the records of its head and the page after it, the first 10
+records of its earlier heads with their total, the findings of the round's record, the first page of its to-dos, a
+person's to-do of the task done by it at the round's head (`POST /v1/tasks/{task}/todos/{todo}/done`), and the device's
+review facts of the round's head with and without the number and of the round's earlier head without it (`GET
+/v1/device/core-reviews/...`, `agent_hub.pulls.device_reviews` outside the core list, #2433). Every request and every
+statement of those routes must hold the bound, no percentile (ADR-1191 section 2); the test prints the figures of the
+hub call inventory. Marked `timing`: CI runs it without coverage tracing."""
 
 from __future__ import annotations
 
@@ -172,6 +172,10 @@ def test_every_call_outside_the_core_repositories_stays_below_100_ms(
         later, ms = _timed(partial(reader.get, base + "/records", params={"before": first.json()["next"]}))
         assert later.status_code == 200, later.text
         took.setdefault("records before", []).append(ms)
+        earlier, ms = _timed(partial(reader.get, base + "/records", params={"limit": "10", "heads": "earlier"}))
+        assert earlier.status_code == 200, earlier.text
+        assert (len(earlier.json()["records"]), earlier.json()["total"]) == (10, BUSY + RECORDS + round_)
+        took.setdefault("records of the earlier heads", []).append(ms)
         took.setdefault("findings", []).append(_findings(reader, ops.desk.org, first.json()))
         todos, ms = _timed(partial(reader.get, base + "/todos"))
         assert todos.status_code == 200, todos.text

@@ -3,8 +3,9 @@
 
 - `POST /v1/workgroups/{wg}/ci-starts` (`wg:write`, never a session): a person's start, stored `open` and answered at
   once; a refusal of the hub's own facts is audited in a transaction of its own (`store.Refused`).
-- `GET /v1/workgroups/{wg}/ci-starts?repo=<owner>/<name>&number=<n>[&before=<start>]` (`wg:read`): one page of the
-  starts of a pull request, newest first.
+- `GET /v1/workgroups/{wg}/ci-starts?repo=<owner>/<name>&number=<n>[&before=<start>][&limit=<n>]` (`wg:read`): one
+  page of the starts of a pull request, newest first, `store.SHOWN` without `limit`, at most `store.SHOWN_MAX`, with
+  the total of its starts.
 - `GET /v1/device/ci-starts` and `POST /v1/device/ci-starts/{start}` (`device:wg`): the open starts of the workgroups
   the device is assigned to and the one end of each by its CI controller (`agent_runner.ci.starts`).
 
@@ -24,6 +25,7 @@ from fastapi import Query
 from agent_hub.auth.keys import Principal
 from agent_hub.device.keys import ActiveDevice
 from agent_hub.errors import HubError
+from agent_hub.events.routes import parse_count
 from agent_hub.features import CI_START_ACTION, RECORDS_DECIDE
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
@@ -60,10 +62,22 @@ def _before(before: str | None) -> UUID | None:
         raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
 
 
-def _starts(context: HubContext, user: UUID, wg: UUID, pull: tuple[str, int], before: UUID | None) -> dict[str, Any]:
+def _limit(limit: str | None) -> int:
+    """The query's `limit`, `store.SHOWN` without one; `400 request_invalid` at `/limit` otherwise."""
+    try:
+        return parse_count(limit, store.SHOWN, 1, store.SHOWN_MAX)
+    except HubError:
+        raise HubError("request_invalid", detail={"pointers": ["/limit"]}) from None
+
+
+def _starts(
+    context: HubContext, user: UUID, wg: UUID, pull: tuple[str, int], *, before: UUID | None, limit: int
+) -> dict[str, Any]:
     with context.pool.connection() as connection:
         now = context.clock()
-        return store.list_starts(connection, user, wg, repo=pull[0], number=pull[1], now=now, before=before)
+        return store.list_starts(
+            connection, user, wg, repo=pull[0], number=pull[1], now=now, before=before, limit=limit
+        )
 
 
 @router.get(STARTS, auth="browser", right="wg:read", read_resource="workgroup.ci_starts", feature=CI_START_ACTION)
@@ -75,10 +89,11 @@ async def get_ci_starts(
     repo: Annotated[str | None, Query()] = None,
     number: Annotated[str | None, Query()] = None,
     before: Annotated[str | None, Query()] = None,
+    limit: Annotated[str | None, Query()] = None,
 ) -> dict[str, Any]:
-    wanted, after = _pull(repo, number), _before(before)
+    wanted, after, count = _pull(repo, number), _before(before), _limit(limit)
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_starts, context, user, path_id(wg), wanted, after)
+    return await asyncio.to_thread(_starts, context, user, path_id(wg), wanted, before=after, limit=count)
 
 
 def _create(context: HubContext, principal: Principal, wg: UUID, body: StartRequest) -> dict[str, Any]:
