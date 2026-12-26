@@ -92,7 +92,7 @@ class PullRuns(NamedTuple):
 
 
 def _run(row: Sequence[Any]) -> Run:
-    return Run(*row[:5], tuple(row[5]), *row[6:])
+    return Run._make((*row[:5], tuple(row[5]), *row[6:]))
 
 
 def pull_runs(
@@ -118,4 +118,4 @@ def pull_runs(
     unheld = connection.execute(ci.UNHELD, (repository[0], sha, owner)).fetchone()[0]
     if unheld or len(rows) > ci.MAX_ROWS or connection.execute(ci.AGAIN).fetchone() != (False, rebuilds, seq):
         return None
-    return PullRuns(repository[0], *pull[:9], tuple(_run(row) for row in rows))
+    return PullRuns._make((repository[0], *pull[:9], tuple(_run(row) for row in rows)))

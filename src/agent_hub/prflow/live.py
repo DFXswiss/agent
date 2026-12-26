@@ -500,6 +500,16 @@ def _gated(row: Sequence[Any], now: datetime) -> bool:
     return row[4] == "ci_dispatch" and not marked and now - row[7] < timedelta(seconds=GATE_SECONDS)
 
 
+def _left(row: Sequence[Any], view: Any, now: datetime) -> str | None:
+    """Why the pull request's state alone ends or holds back a pending row: `stale`, `DEFERRED`, or None."""
+    head_sha, kind = row[3], row[4]
+    at_head = view.state == "open" and view.head_sha == head_sha
+    # a cancellation is for a head the pull request left or a closed one: stale once it is open at that head again
+    if at_head == (kind == "ci_cancel") or (kind == "draft_hold" and view.draft):
+        return "stale"
+    return DEFERRED if _gated(row, now) else None
+
+
 def _revalidated(
     connection: Any, row: Sequence[Any], assessor: Assessor, now: datetime, *, mirror: bool = False
 ) -> Write | str:
@@ -513,12 +523,9 @@ def _revalidated(
     if pull.org_id != org:
         return FOREIGN
     view = pull.view
-    at_head = view.state == "open" and view.head_sha == head_sha
-    # a cancellation is for a head the pull request left or a closed one: stale once it is open at that head again
-    if at_head == (kind == "ci_cancel") or (kind == "draft_hold" and view.draft):
-        return "stale"
-    if _gated(row, now):
-        return DEFERRED
+    left = _left(row, view, now)
+    if left is not None:
+        return left
     allowed = _allowed(connection, pull, str(kind), dict(detail), assessor)
     if allowed is None:
         return DEFERRED

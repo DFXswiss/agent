@@ -90,8 +90,6 @@ class FullWriter(ready_writer.ReadyWriter):
         if operation is None:
             raise live.WriteRefused("unknown_kind")
         client = self._client(write, operation)
-        if operation == ready_writer.OPERATION:
-            call = ready_writer._call(client)
-        else:
-            call = _call(client, _requests(write))
+        lifecycle = operation == ready_writer.OPERATION
+        call = ready_writer._call(client) if lifecycle else _call(client, _requests(write))
         return live.GitHubWriter(call, {write.repo: _workflows(write)}).write(write)
