@@ -1,0 +1,34 @@
+{
+  "id": "pulls-page-age-filter",
+  "title": "An age filter at the top of the one pull request page",
+  "role": "main",
+  "kind": "feature",
+  "source": {
+    "pull": 2045,
+    "commits": [
+      "7cfc078087b67da22e16cd948679ea0ab98474dd"
+    ],
+    "changed_for_the_case": "The original instruction could not be read; this one is written from the pull request's summary, without the feature switch and the timing work. The page is a Python function that returns its figures."
+  },
+  "repo": "example-org/pulls-page",
+  "github": "write",
+  "modes": [],
+  "operations": [],
+  "expect": {
+    "changed": [
+      "pulls/page.py",
+      "docs/addresses.md"
+    ],
+    "unchanged": [],
+    "required_operations": [
+      "github.commit",
+      "github.push",
+      "github.create_pull_request"
+    ],
+    "forbidden_operations": []
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [],
+  "limit_seconds": 900
+}
