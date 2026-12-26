@@ -30,6 +30,11 @@ start and end on that length's grid, outwards. A span on the grid of a kept leng
 tool - is answered as asked; the answer names its `since`, `until` and `step`. A start before every kept step is
 answered in the longest length, null before its first step.
 
+A sample after a stretch without samples longer than `steps.LIVE` steps writes in the request only the steps near it,
+and the job `subscriptions.fill_gaps` writes the rest within seconds (`steps.fill_gap`, every `jobs.GAP_SECONDS`).
+Until then such a step has no step row and no figure, and after a late sample a step beyond the ones near it keeps the
+row of the older sample; the read does not wait for the job, and the course is complete again once its pass is done.
+
 The reads (`read`, in the request's transaction): one statement per table for the rows of every subscription of one page
 of the course (`agent_hub.subscriptions.coursepages`, ADR-2469) - the step rows an index-only scan of the covering
 primary key per subscription, the newest rows a lookup by the primary key. The rows come as arrays per subscription, so
