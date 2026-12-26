@@ -1174,9 +1174,9 @@ _RENEWAL_RANK = _RANK.replace(f" WHEN {_CHANGED} THEN 3", f" WHEN {_RENEWABLE} T
 of its open pull requests, about 88 changed ones waited while at most 20 were built in five minutes, and the facts of 9
 of 12 finished pull requests were up to 70 minutes old, so every decision on them was `unknown` for want of facts. With
 the renewals always first the incident of 2026-12-24 (`_RANK`) would come back, so both take turns."""
-_RENEWAL = f"CASE WHEN {_RANK} <= 2 THEN NULL ELSE coalesce({_RENEWABLE}, false) END"
-"""Whose turn a build uses up (`Due.renewal`): NULL for one that comes first on either turn (ranks 0 to 2), else
-whether it is a renewal."""
+_FIRST = f"({_RANK} <= 2)"
+"""The build comes first on either turn (`Due.first`): a live merge request, a finished or readied change, a head
+without facts."""
 URGENT_RANK = 3
 URGENT_PER_PASS = 24
 """The most builds of a change (ranks up to `URGENT_RANK`) at the start of each reader pass (`agent_hub.pulls.reader`):
@@ -1214,7 +1214,7 @@ builds whose lag after the change is measured (`_take`, `waiting`)."""
 _DUE = (
     f"SELECT p.repo_id, p.number, r.full_name, GREATEST(p.read_at, p.changed_at), {_COORDINATED},"
     f" COALESCE(p.changed_at, p.read_at), {_LAGGING}, f.repo_id IS NULL,"
-    f" {_RENEWAL}"
+    f" {_FIRST}"
     + _DUE_BODY
     # by `_RANK`: every change before every rebuild of facts that merely aged (incidents of 2026-12-22 and 2026-12-24)
     + f" ORDER BY {_RANK}, f.built_at ASC NULLS FIRST, p.repo_id, p.number LIMIT %(limit)s"
@@ -1262,7 +1262,7 @@ class Due:
     the triage of its red checks (`build`, ADR-1467); `conflicted` whether its build also lists the files both sides
     changed (`_CONFLICTED`, ADR-1469); `changed_at` the reader's time of its newest change, `changed` whether the
     kept facts are older than it and no build failed since (`_LAGGING`) rather than only aged, and `unbuilt` whether it
-    has no build at all, for the lag (`_take`); `renewal` whose turn its build uses up (`_RENEWAL`, `_RENEW_TURN`)."""
+    has no build at all, for the lag (`_take`); `first` whether it comes first on either turn (`_FIRST`)."""
 
     repo_id: UUID
     number: int
@@ -1273,7 +1273,7 @@ class Due:
     changed_at: datetime | None = None
     changed: bool = False
     unbuilt: bool = False
-    renewal: bool | None = None
+    first: bool = False
 
 
 def _params(now: datetime) -> dict[str, Any]:
@@ -1333,7 +1333,7 @@ def due(
             cast(datetime | None, row[5]),
             row[6] is True,
             row[7] is True,
-            cast(bool | None, row[8]),
+            row[8] is True,
         )
         for row in rows
     ]
@@ -1450,11 +1450,12 @@ def slow(app: Any, now: datetime) -> bool:
 _LOOKED: dict[str, datetime] = {}
 """When the reader of this process last measured what waits (`look`, at most every `WAITING_EVERY_S`)."""
 _RENEW_TURN: dict[str, bool] = {}
-"""Whether the next build of this process goes by `_RENEWAL_RANK` (`_take`): after a build that was no renewal, and not
-after a renewal. A build that comes first on either turn - a live merge request, a finished or readied change, a head
-without facts (`_RENEWAL`) - leaves the turn as it is: otherwise such builds between the others gave one side every
-contested build and the other none (Review 2 of #2864). Kept across the calls of `build_due`, since a call makes only a
-build or two when each takes long (`PASS_S`)."""
+"""Whether the next build of this process goes by `_RENEWAL_RANK` (`_take`): every second one of those that do not come
+first on either turn (`_FIRST`). A build that does leaves the turn as it is: otherwise such builds between the others
+gave one side every contested build and the other none (Review 2 of #2864). Every other build passes the turn on by the
+order it was taken in, never by what it is: a changed pull request that is also a renewal, taken in the order of the
+changes, must not keep the turn there (Review 2 of #2918). Kept across the calls of `build_due`, since a call makes
+only a build or two when each takes long (`PASS_S`)."""
 
 
 def reset() -> None:
@@ -1644,8 +1645,8 @@ def _take(context: Any, org_of: Mapping[UUID, UUID], state: _Pass, *, changes: b
         if not found:
             return None
         pull = found[0]
-        if pull.renewal is not None:  # a build that comes first on either turn uses up none
-            _RENEW_TURN["next"] = not pull.renewal
+        if not pull.first:  # a build that comes first on either turn uses up none
+            _RENEW_TURN["next"] = not renew
         key = (pull.repo_id, pull.number)
         state.taken.add(key)
         fell_back = key in review2_fallback.for_pulls(connection, [key])

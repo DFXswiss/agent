@@ -333,11 +333,11 @@ def test_a_clean_review_1_alone_is_renewed_where_review_2_follows_the_merge(
     _row(scene, changed, draft=False, ci="success", mergeable="clean")
     _kept(scene, changed, built=now - timedelta(minutes=30), changed=True)
 
-    def order() -> list[tuple[int, bool | None]]:
+    def order() -> list[int]:
         with scene.desk.hub.pool.connection() as connection:
-            return [(pull.number, pull.renewal) for pull in hubfacts.due(connection, now, 2, renew=True)]
+            return [pull.number for pull in hubfacts.due(connection, now, 2, renew=True)]
 
-    renewed, waiting = [(expiring, True), (changed, False)], [(changed, False), (expiring, False)]
+    renewed, waiting = [expiring, changed], [changed, expiring]
     monkeypatch.setattr(selfmerge, "_BOUND", [True])
     assert order() == waiting
     monkeypatch.setattr(selfmerge, "REVIEW2_AFTER", frozenset({("invented-org/invented-core", "main")}))
@@ -348,7 +348,48 @@ def test_a_clean_review_1_alone_is_renewed_where_review_2_follows_the_merge(
     assert order() == waiting
     monkeypatch.setattr(selfmerge, "_BOUND", [True])
     _row(scene, expiring, review1_result="defects")
-    assert order()[0] == (changed, False)
+    assert order() == waiting
+
+
+def test_changed_pull_requests_that_are_also_renewals_never_keep_the_turn(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2918: 16 reviewed pull requests with a red check change again and again; with builds of 31 seconds
+    one after another each returns after 496 seconds, so every one is a change and a renewal at once. A finished one
+    that did not change is renewed all the same. Red when a build passes the turn on by what it is instead of the order
+    it was taken in: the finished one was never built."""
+    hubfacts.reset()
+    _many(scene, 16)
+    clock = scene.desk.hub.clock
+    [(seeded,)] = scene.desk.rows("SELECT max(GREATEST(read_at, changed_at)) FROM hub.core_pull")
+    clock.advance(max(0.0, (seeded - clock()).total_seconds()) + 60)
+    start = clock()
+    finished, red = support.NUMBER, [support.NUMBER + n for n in range(1, 17)]
+    _row(scene, finished, **FINISHED)
+    _kept(scene, finished, built=start - timedelta(minutes=60), changed=False)
+    for number in red:
+        _row(scene, number, **{**FINISHED, "ci": "failure"})
+        _kept(scene, number, built=start - timedelta(minutes=30), changed=True)
+    started: list[int] = []
+
+    async def build(_read: Any, _repo: str, number: int, **_named: Any) -> hubfacts.Built:
+        started.append(number)
+        clock.advance(31.0)
+        return hubfacts.Built(HEAD, "develop", {}, hubfacts.Checked(True))
+
+    monkeypatch.setattr(hubfacts, "build", build)
+    monkeypatch.setattr(hubfacts, "_monotonic", lambda: clock().timestamp())
+    setattr(cast(Any, scene.reader.app), "concurrent_reads", False)  # noqa: B010 - the stand-in's client
+    for _ in range(24):
+        with seeding(scene.desk.hub.pool) as connection:  # the changes before the pass, off the hub's timed pool
+            connection.execute(
+                "UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s AND number = ANY(%s)",
+                (clock(), str(scene.repo.id), red),
+            )
+        scene.reader.loop.run_until_complete(scene.reader._pass(scene.context))
+    assert started[1] == finished, started
+    assert started.count(finished) >= 2, started
+    assert set(red) <= set(started), started
 
 
 def test_the_order_of_a_renewal_stays_within_100_ms_among_hundreds(scene: Scene) -> None:
