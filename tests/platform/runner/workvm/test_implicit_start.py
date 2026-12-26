@@ -98,7 +98,7 @@ async def settle(vms: WorkVms) -> None:
 
 
 def states(world: World) -> list[tuple[str, str | None]]:
-    return [(body["state"], body["reason"]) for _, kind, body in world.events if kind == "workvm.state"]
+    return world.vm_states()
 
 
 def failures(world: World) -> list[str]:
@@ -128,7 +128,6 @@ def test_two_concurrent_implicit_calls_produce_exactly_one_vm(world: World) -> N
     live = world.run(lambda vms: records.live(vms.deps.db))
     assert sorted(vm.scope for vm in live) == ["session", "task"]
     assert len(world.instances) == 2
-    assert [state for state, _ in states(world)].count("starting") == 2
     assert [state for state, _ in states(world)].count("created") == 2
     assert len(world.started) == 3
     task_vm = next(vm for vm in live if vm.scope == "task")
@@ -185,7 +184,7 @@ def test_calls_during_the_start_answer_starting_promptly_and_join_it(
     [row] = world.run(lambda vms: records.live(vms.deps.db))
     assert row.id == first["workvm_id"]
     assert len(world.started) == 1  # only the exec after the start ran
-    assert states(world) == [("starting", None), ("created", None)]
+    assert states(world) == [("created", None)]
 
 
 def test_the_starting_answer_names_the_place_among_the_requests_that_still_wait(
@@ -330,7 +329,7 @@ def test_a_failed_start_releases_the_marker_and_the_next_call_starts_again(world
     assert failed.message == DID_NOT_START
     assert left == {}
     assert ran["state"] == "running"
-    assert states(world) == [("starting", None), ("deleted", "failed"), ("starting", None), ("created", None)]
+    assert states(world) == [("deleted", "failed"), ("created", None)]
     assert failures(world) == ["upstream_error"]
 
 
@@ -392,7 +391,7 @@ def test_a_start_that_fails_unobserved_is_answered_once_to_the_next_call(
     assert (failed.error, failed.message) == ("unavailable", DID_NOT_START)
     assert ran["state"] == "running"
     assert failures(world) == ["upstream_error"]
-    assert states(world) == [("starting", None), ("deleted", "failed"), ("starting", None), ("created", None)]
+    assert states(world) == [("deleted", "failed"), ("created", None)]
     assert gate.waiting == 2
 
 
@@ -513,37 +512,35 @@ def test_a_start_in_flight_is_cancelled_when_its_session_ends_or_its_task_closes
     assert first["state"] == "starting"
     assert (starting, failed, live) == ({}, {}, [])
     assert world.instances == {}
-    assert states(world) == [("starting", None), ("deleted", "failed")]
+    assert states(world) == [("deleted", "failed")]
     assert failures(world) == ["cancelled"]
 
 
-class HeldDeleted:
-    """`Deps.emit` that holds the `deleted` event of a start (the teardown in `_end_start`) until `release`."""
+class HeldEnd:
+    """`WorkVms._end_start` (the teardown of a start that did not succeed) that waits until `release`."""
 
     def __init__(self, vms: WorkVms) -> None:
-        self.inner = vms.deps.emit
+        self.inner = vms._end_start
         self.held = asyncio.Event()
         self.release = asyncio.Event()
 
-    async def __call__(self, identity: Any, kind: str, body: Any) -> None:
-        if kind == "workvm.state" and body["state"] == "deleted":
-            self.held.set()
-            await self.release.wait()
-        await self.inner(identity, kind, body)
+    async def __call__(self, shape: Any, *, reason: str = "failed") -> None:
+        self.held.set()
+        await self.release.wait()
+        await self.inner(shape, reason=reason)
 
 
 def test_a_second_cancel_waits_for_the_teardown_of_a_start_without_a_row(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The start waits in the queue (no row) and is cancelled by a session end; a task close cancels it again while
-    its teardown writes the `deleted` event: the second one does not cancel again but waits, and the countdown ends
-    with exactly one `deleted`."""
+    its teardown runs: the second one does not cancel again but waits."""
     monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.0)
 
     async def body(vms: WorkVms) -> tuple[bool, dict[Any, Starting], dict[Any, Starting], list[Any]]:
         await current_guest_vm(vms)
-        held = HeldDeleted(vms)
-        vms.deps.emit = held
+        held = HeldEnd(vms)
+        monkeypatch.setattr(vms, "_end_start", held)
         vms.deps.sleep = poll
         earlier = Waiter("earlier")  # a request before it in the queue (a new VM)
         vms.queue.append(earlier)
@@ -552,7 +549,7 @@ def test_a_second_cancel_waits_for_the_teardown_of_a_start_without_a_row(
         while start.ticket is None:  # the start waits in the queue
             await asyncio.sleep(0.01)
         first = asyncio.ensure_future(vms._cancel_starts([("task", TASK)]))
-        await held.held.wait()  # the teardown writes the `deleted` event
+        await held.held.wait()  # the teardown runs
         second = asyncio.ensure_future(vms.close_task(TASK))
         await asyncio.sleep(0.05)
         waiting = not second.done()
@@ -564,22 +561,21 @@ def test_a_second_cancel_waits_for_the_teardown_of_a_start_without_a_row(
     waiting, starting, failed, live = world.run(body)
     assert waiting is True
     assert (starting, failed, live) == ({}, {}, [])
-    assert states(world) == [("starting", None), ("deleted", "failed")]
+    assert states(world) == []
     assert failures(world) == ["cancelled"]
 
 
 def test_a_cancel_during_the_teardown_of_a_failed_start_waits_for_it(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The clone failed (`_boot` removed the row) and the teardown writes the `deleted` event when the start is
-    cancelled twice: the teardown runs to its end, the countdown ends with exactly one `deleted`, no row is left and
-    the cancelled start keeps no failure."""
+    """The clone failed (`_boot` removed the row) and the teardown runs when the start is cancelled twice: the teardown
+    runs to its end, no row is left and the cancelled start keeps no failure."""
     monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.0)
 
     async def body(vms: WorkVms) -> tuple[bool, dict[Any, Starting], dict[Any, Starting], list[Any]]:
         await current_guest_vm(vms)
-        held = HeldDeleted(vms)
-        vms.deps.emit = held
+        held = HeldEnd(vms)
+        monkeypatch.setattr(vms, "_end_start", held)
         world.fail.add("clone")
         await vms.call(None, session(), "workvm_exec", EXEC)
         start = vms.starting[("task", TASK)]
@@ -597,7 +593,7 @@ def test_a_cancel_during_the_teardown_of_a_failed_start_waits_for_it(
     running, starting, failed, live = world.run(body)
     assert running is True  # the teardown was not cut short by the cancels
     assert (starting, failed, live) == ({}, {}, [])
-    assert states(world) == [("starting", None), ("deleted", "failed")]
+    assert states(world) == [("deleted", "failed")]
     assert failures(world) == ["cancelled"]
 
 
@@ -651,8 +647,8 @@ def test_a_session_end_keeps_the_task_failure_while_another_session_is_active(
 
 
 def test_an_unexpected_error_of_the_start_is_logged_and_leaves_no_row(world: World) -> None:
-    """An error that is no operation failure (here after the row was inserted) is logged with its type, ends the
-    countdown once, tears the row down, and reaches the call as the failure of the start."""
+    """An error that is no operation failure (here after the row was inserted) is logged with its type, tears
+    the row down, and reaches the call as the failure of the start."""
     gate = Gate()
     gate.fail = RuntimeError("broken base")
     gate.event.set()
@@ -667,7 +663,7 @@ def test_an_unexpected_error_of_the_start_is_logged_and_leaves_no_row(world: Wor
     assert (failed.error, failed.message) == ("unavailable", DID_NOT_START)
     assert (left, live) == ({}, [])
     assert failures(world) == ["RuntimeError"]
-    assert states(world) == [("starting", None), ("deleted", "failed")]
+    assert states(world) == [("deleted", "failed")]
     assert not any("broken base" in line for line in world.logs)
 
 
@@ -675,7 +671,7 @@ def test_a_cancelled_start_releases_the_marker_and_ends_the_waiting_calls(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The start is cancelled during its ready check (the runner shuts down): a waiting call ends with a tool error,
-    the row and the instance are torn down with exactly one `deleted` event, the marker is gone, and the next call
+    the row and the instance are torn down with exactly one deletion logged, the marker is gone, and the next call
     starts a new VM that runs."""
     monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 10.0)
     hold = asyncio.Event()
@@ -710,7 +706,7 @@ def test_a_cancelled_start_releases_the_marker_and_ends_the_waiting_calls(
     [row] = world.run(lambda vms: records.live(vms.deps.db))
     assert row.state == "running"
     assert failures(world) == ["cancelled"]
-    assert states(world) == [("starting", None), ("deleted", "failed"), ("starting", None), ("created", None)]
+    assert states(world) == [("deleted", "failed"), ("created", None)]
 
 
 def test_a_call_that_is_cancelled_leaves_the_start_running(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -857,28 +853,17 @@ def central_european_time(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 
 @pytest.mark.usefixtures("central_european_time")
-def test_started_at_is_utc_when_the_device_runs_in_another_time_zone(world: World) -> None:
-    """Regression: `created`, `stopped` and `deleted` carried `started_at` one hour late (the row's `created_at`, read
-    back from PostgreSQL in the device's zone, was formatted with `Z` without converting it)."""
+def test_the_times_are_utc_when_the_device_runs_in_another_time_zone(world: World) -> None:
+    """Regression: a time was answered one hour late (the row's `created_at`, read back from PostgreSQL in the device's
+    zone, was formatted with `Z` without converting it)."""
 
     async def body(vms: WorkVms) -> tuple[timedelta | None, dict[str, Any]]:
         await vms.call(None, session(), "workvm_exec", EXEC)
         [row] = await records.live(vms.deps.db)
         status = await vms.call(None, session(), "workvm_status", {})
-        assert await vms.stop(row, reason="session_paused")
-        await vms.release(session(), {})
         return row.created_at.utcoffset(), status
 
     offset, status = world.run(body)
     assert offset == timedelta(hours=1)  # the store really answers in local time
-    started = [(body["state"], body["started_at"]) for _, kind, body in world.events if kind == "workvm.state"]
-    assert started == [
-        ("starting", STARTED_AT),
-        ("created", STARTED_AT),
-        ("stopped", STARTED_AT),
-        ("deleted", STARTED_AT),
-    ]
-    ended = [body["ended_at"] for _, kind, body in world.events if kind == "workvm.state" and body["ended_at"]]
-    assert ended == [STARTED_AT, STARTED_AT]
     assert (status["workvm"]["created_at"], status["workvm"]["last_used_at"]) == (STARTED_AT, STARTED_AT)
     assert world.now == START

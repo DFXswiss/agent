@@ -1,47 +1,43 @@
 """The work VM of a session (11-agent-access.md section 8.4, 13-work-vm.md sections 8 and 10, ADR-059; twin of
 `web/src/core/chat/workvm.ts`, `ui/screens/session/WorkvmPanel.tsx` and `WorkvmRuntime.tsx`).
 
-- `parse_run` / `parse_state`: a decrypted `workvm.run` / `workvm.state` body checked against
-  `contracts/events/objects.json` (every field required except the optional `log` of a run, no other field);
-  anything else is None and counted as `invalid` (the web shows a neutral row instead);
+- a work VM is not logged (ADR-3022): no event names its start, its end or its commands. What the platform keeps of one
+  is its measured use (`workvms` of `GET /v1/tasks/{task}/consumption`, ADR-477);
+- `parse_run`: a decrypted `workvm.run` body of an event written before that, checked against
+  `contracts/events/objects.json` (every field required except the optional ones, no other field); anything else is
+  None and counted as `invalid` (the web shows a neutral row instead);
 - `latest_runs`: of the `workvm.run` events of one job only the latest is kept (the final one replaces the running
   one), as in the chat timeline;
-- `workvm_runtime`: per work VM the `runtime_ms` of its `deleted` event, else `now - started_at` while it runs;
-- `session workvm --session`: the session panel of the web: the phase of the session's work VM (`none`, `starting`
-  while a `workvm.request` operation of the session is open and no VM of the session runs, with the countdown to the
-  10 s target, `running`, `deleted` with its reason); the VM's facts, the runtime of the session's and of the task's
-  work VMs (the header), and the runs of the session (latest per job, newest start first). The events are the task's
-  `workvm.*` events of the workgroup scope, opened and verified like the chat; the operations are the first page of the
-  task's list (`ensureOperations`). There is no release command: only the session can request or release its VM
-  (decision UI-1 of KOR-29).
+- `session workvm --session`: the session panel of the web: the phase of the session's work VM (`starting` while a
+  `workvm.request` operation of the session is open, with the countdown to the 10 s target; else `measured` once the
+  hub measured one of the session, with its newest row as `vm` and `last_at` as the time of the last measurement;
+  else `none`, which says only that nothing was measured) and the measured runtime of the session's and of the task's
+  work VMs (the header). The operations are the first page of the task's list (`ensureOperations`). There is no
+  release command: only the session can request or release its VM (decision UI-1 of KOR-29).
 """
 
 from __future__ import annotations
 
 import re
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, cast
 from urllib.parse import urlencode
 
 from agent_platform import vmsize
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
-from agent_platform.eventio import open_all, pull, rows_of
+from agent_platform.eventio import rows_of
 from agent_platform.hub import segment
 from agent_platform.orgs import find_org
 from agent_platform.sessions import OPERATIONS_LIMIT, session_row
 from agent_platform.weblinks import task_url
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
-from agent_runner.crypto.log.state import WG
 
 RUN_KIND = "workvm.run"
-STATE_KIND = "workvm.state"
 REQUEST_TYPE = "workvm.request"
 RUN_STATES = ("running", "exited", "killed", "timed_out", "lost")
-REASONS = ("released", "idle", "session_ended", "task_closed", "failed", "restart", "resized")
-"""`resized`: the VM was replaced by a larger one for a job's resource declaration (ADR-390)."""
 FINAL_STATES = frozenset({"succeeded", "failed", "expired", "duplicate", "denied", "rejected"})
 START_TARGET_MS = 10_000
 MAX_SAFE_INTEGER = 2**53 - 1
@@ -162,26 +158,6 @@ RUN_SHAPE: Mapping[str, Check] = {
     "output_bytes": _COUNT,
 }
 
-VM_STATES = ("created", "deleted", "starting", "stopped")
-"""The states of `body_workvm_state` (contracts/events/objects.json)."""
-COUNTED_STATES = ("created", "deleted")
-"""The states the work VM panel reads: a VM is up from `created` until its `deleted` (the runtime reads every state,
-`workvm_runtime`)."""
-
-STATE_SHAPE: Mapping[str, Check] = {
-    "workvm_id": _WORKVM_ID,
-    "state": _one_of(*VM_STATES),
-    "scope": _one_of("task", "session"),
-    "cpus": _integer(1, 64),
-    "memory_mib": _integer(512, 262144),
-    "disk_gib": _integer(1, 4096),
-    "implicit": _one_of(True, False),
-    "reason": _nullable(_one_of(*REASONS)),
-    "started_at": _time,
-    "ended_at": _nullable(_time),
-    "runtime_ms": _COUNT,
-}
-
 
 def _matches(body: object, shape: Mapping[str, Check]) -> bool:
     return isinstance(body, dict) and set(body) == set(shape) and all(shape[key](body[key]) for key in shape)
@@ -208,19 +184,6 @@ def parse_run(body: object) -> dict[str, Any] | None:
     no output and only the program name, owner decision of 2026-12-12)."""
     extra = {"log": LOG_REF, "resources": RESOURCES, "output": _text(65536), **COMMAND_MEASURES}
     shape = optional(body, RUN_SHAPE, extra)
-    return cast(dict[str, Any], body) if _matches(body, shape) else None
-
-
-STATE_OPTIONAL: Mapping[str, Check] = {"requested_at": _time, "size": OLD_SIZE}
-"""The optional fields of a `workvm.state` body: when the request that obtained the VM came (ADR-477 section 6), and
-the size name of a body written before the VM packages (history; a body written since names only its cores, memory
-and disk)."""
-
-
-def parse_state(body: object) -> dict[str, Any] | None:
-    """A `workvm.state` body, or None when it does not follow the contract (`requested_at` and `size` are optional;
-    `cpus` up to 64, as a VM of the old size names had up to 16 cores)."""
-    shape = optional(body, STATE_SHAPE, STATE_OPTIONAL)
     return cast(dict[str, Any], body) if _matches(body, shape) else None
 
 
@@ -252,58 +215,10 @@ def _ms(text: object) -> int:
     return int(parse_time(text).timestamp() * 1000)
 
 
-def _by_vm(states: Iterable[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
-    """Per work VM its `deleted` state if there is one, else its first state."""
-    found: dict[str, Mapping[str, Any]] = {}
-    for state in states:
-        if state["workvm_id"] not in found or state["state"] == "deleted":
-            found[state["workvm_id"]] = state
-    return found
-
-
-ENDED_STATES = ("deleted", "stopped")
-"""The states that end a VM's running time: their `runtime_ms` counts."""
-
-
-def _current(states: Iterable[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
-    """Per work VM its newest state (in log order); a `deleted` state stays, nothing follows it."""
-    found: dict[str, Mapping[str, Any]] = {}
-    for state in states:
-        if state["workvm_id"] not in found or found[state["workvm_id"]]["state"] != "deleted":
-            found[state["workvm_id"]] = state
-    return found
-
-
-def workvm_runtime(states: Iterable[Mapping[str, Any]], now: int) -> dict[str, Any]:
-    """The summed runtime (ms) of the work VMs of `states` (in log order), their number and whether one still runs - as
-    the web's `workvmRuntime`: per VM its current state other than `starting`; a `deleted` or `stopped` one counts its
-    `runtime_ms`, a `created` one the time since its `started_at`."""
-    total = 0
-    running = False
-    vms = _current(state for state in states if state["state"] != "starting")
-    for state in vms.values():
-        if state["state"] in ENDED_STATES:
-            total += int(state["runtime_ms"])
-        else:
-            running = True
-            total += max(0, now - _ms(state["started_at"]))
-    return {"ms": total, "vms": len(vms), "running": running}
-
-
-def workvm_panel(
-    states: Sequence[Mapping[str, Any]], requests: Sequence[Mapping[str, Any]], now: int
-) -> dict[str, Any]:
-    """The state of the session's work VM (`workvmPanel`): `states` are the session's state bodies, `requests` its
+def workvm_panel(rows: Sequence[Mapping[str, Any]], requests: Sequence[Mapping[str, Any]], now: int) -> dict[str, Any]:
+    """The state of the session's work VM (`workvmPanel`): `rows` are the session's measured work VMs, `requests` its
     `workvm.request` operations."""
-    vms = _by_vm(states)
-    last: Mapping[str, Any] | None = None
-    for state in vms.values():
-        if last is None or _ms(state["started_at"]) >= _ms(last["started_at"]):
-            last = state
-    running = next((state for state in vms.values() if state["state"] == "created"), None)
-    idle = {"elapsed_ms": 0, "remaining_ms": 0, "overdue": False}
-    if running is not None:
-        return {"phase": "running", "vm": running, **idle}
+    last = max(rows, key=lambda row: (_ms(row["last_at"]), str(row["workvm_id"])), default=None)
     opened = [_ms(row["created_at"]) for row in requests if row["state"] not in FINAL_STATES]
     if opened:
         elapsed = max(0, now - min(opened))
@@ -314,7 +229,8 @@ def workvm_panel(
             "remaining_ms": max(0, START_TARGET_MS - elapsed),
             "overdue": elapsed > START_TARGET_MS,
         }
-    return {"phase": "none" if last is None else "deleted", "vm": last, **idle}
+    phase = "none" if last is None else "measured"
+    return {"phase": phase, "vm": last, "elapsed_ms": 0, "remaining_ms": 0, "overdue": False}
 
 
 def now_ms() -> int:
@@ -335,62 +251,42 @@ def _requests(account: Account, task: str, session: str) -> list[dict[str, Any]]
     return found
 
 
+def _measured(account: Account, task: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The summary of the task's consumption and its rows of measured work VMs."""
+    answer = account.call("GET", f"/v1/tasks/{segment(task)}/consumption")
+    total = answer.get("total")
+    if (
+        answer.get("task_id") != task
+        or not isinstance(total, dict)
+        or not all(_COUNT(total.get(name)) for name in ("workvms", "workvm_measured_ms"))
+    ):
+        raise unverified("response_invalid")
+    rows = rows_of(answer, "workvms")
+    if not all(
+        _WORKVM_ID(row.get("workvm_id")) and _COUNT(row.get("measured_ms")) and _time(row.get("last_at"))
+        for row in rows
+    ):
+        raise unverified("response_invalid")
+    return total, rows
+
+
 def session_workvm(account: Account, session: str) -> dict[str, Any]:
     row = session_row(account, session)["session"]
     wg, task = str(row["wg_id"]), row.get("task_id")
     if not isinstance(task, str):
         raise unverified("response_invalid")
-    items, _last = pull(account, wg, {"kinds": f"{RUN_KIND},{STATE_KIND}", "task": task})
-    org = find_org(account, wg)
-    events, skipped = open_all(account, org, (WG, wg), items)
-    invalid = 0
-    states: list[tuple[object, dict[str, Any]]] = []
-    runs: dict[str, dict[str, Any]] = {}
-    own: set[str] = set()
-    for event in sorted(events, key=lambda found: int(found["seq"])):
-        if event.get("locked"):
-            continue
-        if event["task"] != task or event["kind"] not in (RUN_KIND, STATE_KIND):
-            skipped += 1  # slipped in by the hub
-            continue
-        if event["kind"] == RUN_KIND:
-            run = parse_run(event.get("body"))
-            invalid += run is None
-            if run is not None and event["session"] == session:
-                own.add(run["workvm_id"])
-                runs.pop(run["job_id"], None)
-                runs[run["job_id"]] = run
-            continue
-        state = parse_state(event.get("body"))
-        invalid += state is None
-        if state is not None:
-            states.append((event["session"], state))
-            if event["session"] == session:
-                own.add(state["workvm_id"])
-    of_task = [state for _session, state in states]
-    of_session = [state for state in of_task if state["workvm_id"] in own]
-    now = now_ms()
-    # the panel reads the created and deleted states; the runtime every state, as the web's `workvmRuntime`
-    panel = workvm_panel(
-        [state for state in of_session if state["state"] in COUNTED_STATES], _requests(account, task, session), now
-    )
-    task_runtime = workvm_runtime(of_task, now)
-    ordered = sorted(enumerate(runs.values()), key=lambda pair: (-_ms(pair[1]["started_at"]), pair[0]))
+    total, rows = _measured(account, task)
+    own = [vm for vm in rows if vm.get("session_id") == session]
     return {
         "session_id": session,
         "task_id": task,
-        "url": task_url(account, org, task),  # the task's page (`agent_platform.weblinks`)
-        **panel,
+        "url": task_url(account, find_org(account, wg), task),  # the task's page (`agent_platform.weblinks`)
+        **workvm_panel(own, _requests(account, task, session), now_ms()),
         "runtime": {
-            "session_ms": workvm_runtime(of_session, now)["ms"],
-            "task_ms": task_runtime["ms"],
-            "vms": task_runtime["vms"],
-            "running": task_runtime["running"],
+            "session_ms": sum(int(vm["measured_ms"]) for vm in own),
+            "task_ms": total["workvm_measured_ms"],
+            "vms": total["workvms"],
         },
-        "runs": [{**run, "output_truncated": output_truncated(run)} for _index, run in ordered],
-        "locked": sum(1 for event in events if event.get("locked")),
-        "invalid": invalid,
-        "unverified": skipped,
     }
 
 
@@ -404,8 +300,8 @@ def register(tree: Tree) -> None:
         group,
         "workvm",
         _workvm,
-        "the session's work VM: state, size, runtime and runs",
+        "the session's work VM: start, measured runtime, CPU and memory",
         example="agent-platform session workvm --session <session_id>",
-        words="arbeitsmaschine laufzeit grösse sitzung virtual machine runtime size runs",
+        words="arbeitsmaschine laufzeit grösse sitzung virtual machine runtime cpu memory measured",
     )
     sub.add_argument("--session", required=True)

@@ -106,10 +106,12 @@ change.
    are readable in the web client with the session.
    Lifecycle (`created`, `deleted` with reason) and the runtime are
    the encrypted event `workvm.state`.
+   Since [ADR-3022](3022-what-the-hub-stops-keeping.md) a work VM is not logged: neither event is written any more, and the events stored before stay readable.
 10. **Runtime is measured to the second (idea 46).**
     Every work VM's runtime (start to teardown) is recorded per VM
     with task, session, workgroup and organization in the runner (`runner.workvm`, seconds) and in the `deleted`
     `workvm.state` event, shown in the web client.
+    Since [ADR-3022](3022-what-the-hub-stops-keeping.md) the web client shows the runtime the hub measured (ADR-477), and the event is gone.
     Billing and credit (ideas 46/47) are not part of this package; the
     measurement is complete and attributable for them (a later package moves the per-day sums to the hub as metadata,
     like the token usage of ADR-037).
@@ -557,6 +559,7 @@ is one `workvm.run` record (command, exit code, start, end, duration, output tai
 when it starts and when it ends, also at teardown and after a failure (`lost`), stored encrypted in the task's log and
 attributed to task and session (decision 9); the request and the release of the VM are operations with their own row
 and audit entry (decision 2).
+Since [ADR-3022](3022-what-the-hub-stops-keeping.md) no record of a command in a work VM is kept; the request and the release of the VM stay operations with their own row and audit entry.
 Not kept in the record: the output - since the owner decision of 2026-12-12 none of it
 (before: beyond the last 64 KiB); an output above 8 KiB (`RUN_OUTPUT_LIMIT`) goes whole into the run's log object,
 and the output stays readable with `workvm_output` while the VM lives.

@@ -159,7 +159,6 @@ async def nothing_left(world: World, target: PlacedTarget, vm: records.WorkVm) -
     assert vm.id not in vms.last_call
     assert vm.id not in vms.calls
     assert vm.id not in vms.placed_jobs
-    assert vm.id not in vms.requested
 
 
 @pytest.mark.parametrize("same", [False, True], ids=["two-devices", "one-device"])

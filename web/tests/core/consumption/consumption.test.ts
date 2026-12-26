@@ -1,10 +1,10 @@
 // U-WEB-consumption (core, ADR-477): the answer of `GET /v1/tasks/{task}/consumption` checked field by field (a
 // malformed answer is `unavailable`), the row figures of a task list ordered by consumption, their order and the merge
-// of live rows that never carry them, and the runtime of the task's work VMs and Macs from their sealed events.
+// of live rows that never carry them, and the runtime of the task's Macs from their sealed events.
 import { describe, expect, it } from 'vitest';
 import { cpu, loadTaskConsumption, memory, taskConsumption } from '../../../src/core/consumption/consumption';
 import { rowFigures } from '../../../src/core/consumption/figures';
-import { macRuntime, machineRuntime, selectMachineStates } from '../../../src/core/consumption/runtime';
+import { macRuntime, selectMachineStates } from '../../../src/core/consumption/runtime';
 import type { MacState } from '../../../src/core/mac/state';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { putEvents } from '../../../src/core/store/slices/events';
@@ -204,7 +204,7 @@ describe('the figures of a task list', () => {
   });
 });
 
-describe('the runtime of the work VMs and Macs', () => {
+describe('the runtime of the Macs', () => {
   const now = Date.parse('2026-11-21T12:00:00.000Z');
   const mac = (id: string, overrides: Partial<MacState> = {}): MacState => ({
     mac_id: id,
@@ -233,26 +233,11 @@ describe('the runtime of the work VMs and Macs', () => {
     expect(macRuntime([mac('mac-0000000c', { state: 'waiting' })], now)).toEqual({ ms: 0, vms: 1, running: false });
   });
 
-  it('reads the verified states of the task from its scope', async () => {
+  it('reads the verified states and test runs of the task from its scope', async () => {
     const t = await taskWorld();
-    const vm = {
-      workvm_id: 'wvm-0a1b2c3d',
-      state: 'deleted',
-      scope: 'session',
-      size: 'standard',
-      cpus: 2,
-      memory_mib: 4096,
-      disk_gib: 20,
-      implicit: false,
-      reason: 'idle',
-      started_at: '2026-11-21T11:00:00.000Z',
-      ended_at: '2026-11-21T11:01:30.000Z',
-      runtime_ms: 90_000,
-    };
     const elsewhere = verified(t, 'mac.state', mac('mac-0000000b'), { seq: 5 });
     putEvents(t.store, t.wg, [
-      verified(t, 'workvm.state', vm, { seq: 1 }),
-      verified(t, 'workvm.state', { workvm_id: 'x' }, { seq: 2 }),
+      verified(t, 'test.run', { run_id: 'x' }, { seq: 2 }),
       verified(t, 'mac.state', mac('mac-0000000a'), { seq: 3 }),
       verified(t, 'mac.state', { mac_id: 'x' }, { seq: 4 }),
       { ...elsewhere, header: { ...elsewhere.header!, task: 'other' } },
@@ -261,9 +246,7 @@ describe('the runtime of the work VMs and Macs', () => {
     const select = selectMachineStates(t.wg, TASK);
     const states = select(t.store.getState());
     expect(select(t.store.getState())).toBe(states);
-    expect(machineRuntime(states, now)).toEqual({
-      workvms: { ms: 90_000, vms: 1, running: false },
-      macs: { ms: 120_000, vms: 1, running: true },
-    });
+    expect(macRuntime(states.macs, now)).toEqual({ ms: 120_000, vms: 1, running: true });
+    expect(states.testRuns).toEqual([]);
   });
 });

@@ -365,6 +365,7 @@ the contract changes `contracts/changes/WM-02.md`).
      the rows it will append go if no other row comes first, built from the same reads and the same time,
      `moves.warm` and `audit.chain.touch`), so the time it holds its topic's configuration rows, the task rows and the
      audit lock is not spent reading the disk.
+     Since [ADR-3022](3022-what-the-hub-stops-keeping.md) the hash of an audit row has no index, so the step reads no leaves of it any more (`audit.chain.touch` is gone).
      The audit append stays in the step's transaction, as its last statement: only so every moved task has exactly one
      audit row after a crash and its row comes in the chain before the row of a later change of the task (a person's
      change waits for the task's row lock until the step commits); an append in a later transaction would need a record

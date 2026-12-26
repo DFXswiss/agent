@@ -166,7 +166,7 @@ def test_open_starts_a_browser_vm_and_records_the_browser_session(world: World) 
     starting, opened = events(world, "browser.state")
     assert starting["workvm_id"] == opened["workvm_id"] == vm["id"]
     assert (opened["operation_id"], opened["implicit"], opened["closed_at"]) == (OP, False, None)
-    assert events(world, "workvm.state") == []  # a browser VM writes none, like a run VM
+    assert events(world, "workvm.state") == []  # no VM of a session writes one (ADR-3022)
     assert (vm["id"], "browser.selftest") in world.shell_calls
     assert any(
         line.startswith(f"runner.browser opened browser_id={row['browser_id']} ready_ms=") for line in world.logs

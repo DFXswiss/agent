@@ -84,11 +84,7 @@ def live(world: World) -> list[Any]:
 
 
 def states(world: World) -> list[tuple[str, int, str | None]]:
-    return [(body["state"], body["cpus"], body["reason"]) for _, kind, body in world.events if kind == "workvm.state"]
-
-
-def run_events(world: World) -> list[dict[str, Any]]:
-    return [body for _, kind, body in world.events if kind == "workvm.run"]
+    return world.vm_changes()
 
 
 # -- workvm_exec -------------------------------------------------------------------------------------------------------
@@ -103,8 +99,7 @@ def test_an_implicit_start_takes_the_size_the_script_declares(world: World) -> N
     assert result["resources"] == LARGE_BODY
     [vm] = live(world)
     assert (vm.size, vm.cpus, vm.memory_mib, vm.implicit) == (None, 8, 16384, True)
-    assert states(world) == [("starting", 8, None), ("created", 8, None)]
-    assert [event["resources"] for event in run_events(world)] == [LARGE_BODY, LARGE_BODY]
+    assert states(world) == [("created", 8, None)]
     assert world.reads == [(".", ["ci.sh"])]
     assert world.heads == [resources.READ_LIMIT]  # only the bytes a declaration is read from, not a whole binary
     assert world.exports == []  # the declaration is read apart from the mirror
@@ -148,18 +143,17 @@ def test_without_a_declaration_standard_is_used_and_said(world: World) -> None:
     assert result["resources"] == NONE_BODY
     [vm] = live(world)
     assert vm.cpus == 4
-    assert run_events(world)[-1]["resources"] == NONE_BODY
     assert any(line.endswith("cpus=4 reason=requested declared=null") for line in world.logs)
 
 
-def test_a_guest_before_the_contract_gets_no_resources_but_the_job_records_them(world: World) -> None:
+def test_a_guest_before_the_contract_gets_no_resources_but_the_log_names_them(world: World) -> None:
     async def body(vms: WorkVms) -> dict[str, Any]:
         await guest(vms, "0.24.0")
         return await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
 
     result = world.run(body)
     assert "resources" not in result
-    assert run_events(world)[-1]["resources"] == LARGE_BODY
+    assert any(line.endswith('cpus=8 reason=declared declared="cpus=8 memory=16GiB"') for line in world.logs)
 
 
 @pytest.mark.parametrize(
@@ -212,8 +206,8 @@ def test_a_smaller_idle_vm_is_replaced_and_the_job_says_it_was_enlarged(world: W
     assert ("deleted", 4, "resized") in states(world)
     assert any(line.startswith("runner.workvm resizing") and "needed=8" in line for line in world.logs)
     # a larger VM serves a job that needs less: a VM never shrinks
-    world.run(lambda vms: vms.call(None, session(), "workvm_exec", run("jest", cpus=4)))
-    assert run_events(world)[-1]["resources"]["message"] == "No resource declaration - 8 CPU / 16 GiB."
+    small = world.run(lambda vms: vms.call(None, session(), "workvm_exec", run("jest", cpus=4)))
+    assert small["resources"]["message"] == "No resource declaration - 8 CPU / 16 GiB."
     assert [vm.cpus for vm in live(world)] == [8]
     assert world.exports == ["."]  # a later job with `sync: none` is not mirrored
 
@@ -1062,7 +1056,8 @@ def test_a_start_started_again_larger_keeps_its_place_in_the_queue(
     assert waiting == [(False, 0.0), (True, since)]  # behind the earlier request, with the first age of its place
     assert continued is True
     assert places == {}
-    assert ("deleted", 4, "resized") in states(world)
+    # the smaller start had no VM yet: nothing was deleted, its end is logged as `resized`
+    assert any(line.endswith("error=resized") for line in world.logs if "implicit_start_failed" in line)
 
 
 def test_enlarged_is_kept_while_the_larger_vm_still_starts(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

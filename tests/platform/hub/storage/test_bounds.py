@@ -31,7 +31,7 @@ def test_what_grows_with_time_has_a_retention() -> None:
 
 
 def test_the_keep_tables_are_records() -> None:
-    """Rule E-66: the row history and the archives are never deleted; every archived table names its archive."""
+    """Rule E-66: no reader needs the row history and the archives; every archived table names its archive."""
     assert {table: bounds.BOUNDS[table][0] for table in KEEP_TABLES} == dict.fromkeys(KEEP_TABLES, "record")
     for table in ARCHIVED:
         assert f"live rows move to {table}_removed" in bounds.BOUNDS[table][1]
@@ -49,7 +49,8 @@ def test_each_archive_names_how_its_rows_go() -> None:
         "context_object_removed": ["never removed"],
         "attachment_object_removed": ["never removed"],
         "context_chunk_removed": [
-            "the class checkpoint-superseded (#1127)",
+            "removed 72 hours after they came (storage.context_archive, ADR-3022)",
+            "by the classes checkpoint-superseded (#1127)",
             "checkpoint-oversized-archive and log-archive",
             emptied,
         ],

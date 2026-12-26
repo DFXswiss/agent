@@ -344,7 +344,7 @@ def _cursors(values: list[str]) -> list[pull.Cursor]:
     auth="device",
     right=("device:wg", "device:org"),
     read_resource="device.pull",
-    read_cursor=("cursor",),
+    read_cursor=("cursor", "kinds", "limit", "ref", "heads"),
 )
 async def get_pull(
     context: Context,

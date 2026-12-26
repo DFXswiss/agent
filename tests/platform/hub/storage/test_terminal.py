@@ -168,4 +168,9 @@ def test_no_job_keeps_deleting(hub: HubHarness) -> None:
     assert "storage.terminal_retention" not in found
     assert found["storage.context_retention"].interval_seconds == 3600
     assert found["storage.textfile"].interval_seconds == 60
-    assert [job.name for job in jobs.JOBS] == ["storage.context_retention", "storage.textfile"]
+    assert [job.name for job in jobs.JOBS] == [
+        "storage.context_retention",
+        "storage.context_archive",
+        "storage.event_retention",
+        "storage.textfile",
+    ]

@@ -20,9 +20,6 @@
     ["agent_id", "uuid"],
     ["on_behalf_of", "uuid"]
   ],
-  "unique": [
-    "hash"
-  ],
   "indexes": [
     "(on_behalf_of, seq DESC) WHERE (on_behalf_of IS NOT NULL)",
     "(wg_id, seq DESC) WHERE (wg_id IS NOT NULL)",

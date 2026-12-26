@@ -5,18 +5,19 @@
 // the sessions. As the design's card "What this task has consumed" (the prototype's `pages/task.js`): "Reload" in its
 // head, the figures as its facts list (the label beside the value), then the sessions as its table - Session (the role
 // and the short ID), Model, State (ring and word), Tokens, Runtime - whose row menu opens the sheet with every figure of
-// the session in words and the subscriptions that served it; below the card the breakdown of the work VMs, test runs
-// and jobs, one row each (a `WindowedList`, newest first). Read from
+// the session in words and the subscriptions that served it; below the card the breakdown of the work VMs and test
+// runs, one row each (a `WindowedList`, newest first). Read from
 // `GET /v1/tasks/{task}/consumption` when the tab opens, when the task changes its state, every minute while it works
-// (the figures grow), after a reconnect and with "Reload"; the work VM and Mac runtime comes from their sealed state
+// (the figures grow), after a reconnect and with "Reload"; the runtime of the work VMs is what the hub measured of them
+// (a work VM is not logged, ADR-3022), that of the Macs comes from their sealed state
 // events, which the tab pulls itself (`core/consumption/runtime.ts`; "loading" until they are read, never 0) and,
 // while it is open, receives live: it shows the task (`core/store/focus.ts`), so the live channel also stores the
-// task's test runs and jobs, and a resync or "Reload" pulls them anew. From the
-// same pull come the test runs and the work VM jobs (ADR-477 section 6, `core/consumption/machines.ts`): in the summary
+// task's test runs, and a resync or "Reload" pulls them anew. From the
+// same pull come the test runs (ADR-477 section 6, `core/consumption/machines.ts`): in the summary
 // their number by result, the waiting and the run time, and a note on the capacity the task's VMs reserved - its
 // vCPU-hours and GiB-hours stand once, in the USD equivalent: a reservation, not use, and where the use was not
 // measured -, in the breakdown one row per test run
-// and per job (all rows in one order, newest first). The pull reads at most `MACHINE_PAGES` pages; when older events
+// (all rows in one order, newest first). The pull reads at most `MACHINE_PAGES` pages; when older events
 // remain, a line says the figures miss them. A figure that was never measured says "not measured", never 0. Every
 // session row also names the Claude subscriptions that served it with their figures (ADR-103 section 5,
 // `ui/subscriptions/served.ts`). The real charges of the task (its total and per session) are on the tab "Costs" only
@@ -43,19 +44,12 @@ import {
   type WorkvmRow,
 } from '../../../core/consumption/consumption';
 import { type ServedName, servedText, useServedName } from '../../subscriptions/served';
-import {
-  type JobRow,
-  machineClock,
-  type Machines,
-  stillRunning,
-  type TestRunRow,
-} from '../../../core/consumption/machines';
+import { machineClock, type Machines, stillRunning, type TestRunRow } from '../../../core/consumption/machines';
 import {
   MACHINE_KINDS,
   MACHINE_PAGES,
   type MachineStates,
   macRuntime,
-  machineRuntime,
   selectMachineStates,
 } from '../../../core/consumption/runtime';
 import { PAGE_MAX } from '../../../core/net/pages';
@@ -82,8 +76,7 @@ type Locale = ReturnType<typeof useI18n>['locale'];
 export type Item =
   | { readonly kind: 'session'; readonly row: SessionRow; readonly name: ServedName; readonly now: number }
   | { readonly kind: 'workvm'; readonly row: WorkvmRow }
-  | { readonly kind: 'test'; readonly row: TestRunRow; readonly now: number }
-  | { readonly kind: 'job'; readonly row: JobRow; readonly now: number };
+  | { readonly kind: 'test'; readonly row: TestRunRow; readonly now: number };
 
 function itemKey(item: Item): string {
   switch (item.kind) {
@@ -93,20 +86,17 @@ function itemKey(item: Item): string {
       return item.row.workvmId;
     case 'test':
       return item.row.runId;
-    case 'job':
-      return item.row.jobId;
   }
 }
 
-/** The time of a row in the breakdown: a session's creation, a work VM's newest measurement, a test run's or job's
- * request. */
+/** The time of a row in the breakdown: a session's creation, a work VM's newest measurement, a test run's request. */
 function itemTime(item: Item): number {
   switch (item.kind) {
     case 'session':
       return item.row.createdAt;
     case 'workvm':
       return item.row.lastAt;
-    default:
+    case 'test':
       return item.row.requestedAt;
   }
 }
@@ -127,15 +117,14 @@ export function resultsText(t: Translate, locale: Locale, results: Readonly<Reco
 
 /** The size a VM reserved: "4 × package (4 cores, 8.0 GiB)" for one of the packages of 1 CPU core, 2 GiB RAM, 15 GiB disk,
  * "standard (4 cores, 8.0 GiB)" for an older one (history); the old size alone when the hub's `sizes` do not name it;
- * a job of a dedicated Mac has none. */
-function sizeText(t: Translate, locale: Locale, row: TestRunRow | JobRow): string {
-  if (row.size === null && (row.cpus === null || row.memoryMib === null)) return t('consumption.size.mac');
+ * "–" for a run that names neither. */
+function sizeText(t: Translate, locale: Locale, row: TestRunRow): string {
+  if (row.cpus === null || row.memoryMib === null) return row.size ?? '–';
   if (row.size === null)
     return t('consumption.size.package', {
-      cpus: formatNumber(row.cpus!, locale),
-      memory: formatBytes(row.memoryMib! * 1024 * 1024, locale),
+      cpus: formatNumber(row.cpus, locale),
+      memory: formatBytes(row.memoryMib * 1024 * 1024, locale),
     });
-  if (row.cpus === null || row.memoryMib === null) return row.size;
   return t('consumption.size.value', {
     size: row.size,
     cpus: formatNumber(row.cpus, locale),
@@ -143,7 +132,7 @@ function sizeText(t: Translate, locale: Locale, row: TestRunRow | JobRow): strin
   });
 }
 
-function MachineRow({ item }: { readonly item: Extract<Item, { kind: 'test' | 'job' }> }) {
+function MachineRow({ item }: { readonly item: Extract<Item, { kind: 'test' }> }) {
   const { t, locale } = useI18n();
   const row = item.row;
   const figures = {
@@ -154,15 +143,9 @@ function MachineRow({ item }: { readonly item: Extract<Item, { kind: 'test' | 'j
     result: t(`consumption.result.${row.result}`),
     size: sizeText(t, locale, row),
   };
-  if (item.kind === 'test')
-    return (
-      <span data-testid="consumption.test-run" data-run={item.row.runId} data-result={row.result}>
-        {t('consumption.test-run.row', { testrun: item.row.runId, ...figures })}
-      </span>
-    );
   return (
-    <span data-testid="consumption.job" data-job={item.row.jobId} data-result={row.result}>
-      {t('consumption.job.row', { job: item.row.jobId, machine: item.row.workvmId, ...figures })}
+    <span data-testid="consumption.test-run" data-run={row.runId} data-result={row.result}>
+      {t('consumption.test-run.row', { testrun: row.runId, ...figures })}
     </span>
   );
 }
@@ -360,12 +343,12 @@ function SessionTable({ items }: { readonly items: readonly SessionItem[] }) {
   );
 }
 
-/** A row of the breakdown below the sessions: a work VM, a test run or a job. */
+/** A row of the breakdown below the sessions: a work VM or a test run. */
 type MachineItem = Exclude<Item, { kind: 'session' }>;
 
 function BreakdownRow({ item }: RowProps<MachineItem>) {
   const { t, locale } = useI18n();
-  if (item.kind === 'test' || item.kind === 'job') return <MachineRow item={item} />;
+  if (item.kind === 'test') return <MachineRow item={item} />;
   const vm = item.row;
   return (
     <span data-testid="consumption.workvm" data-workvm={vm.workvmId}>
@@ -412,12 +395,10 @@ interface MachineView {
   readonly evicted: boolean;
   readonly now: number;
   readonly figures: Machines;
-  /** Work VMs that were up but have no measured row: the use inside them was not measured. */
-  readonly unmeasured: number;
 }
 
 const NO_SESSIONS: readonly SessionRow[] = [];
-const NO_MACHINES: MachineStates = { workvms: [], macs: [], timedWorkvms: [], testRuns: [], jobs: [] };
+const NO_MACHINES: MachineStates = { macs: [], testRuns: [] };
 const NO_SIZES: Sizes = {};
 
 function useMachines(
@@ -430,13 +411,13 @@ function useMachines(
   const { app } = useAppEnv();
   const select = useMemo(() => (wg === undefined ? () => NO_MACHINES : selectMachineStates(wg, task)), [wg, task]);
   const states = useStore(select, app.store);
-  // the events of the task's work VMs, Macs, test runs and jobs, whichever page of the chat is loaded
+  // the events of the task's Macs and test runs, whichever page of the chat is loaded
   // `cut`: the page limit left older events out (ADR-086 section 1: never every page), so the figures miss them
   const [pulled, setPulled] = useState<{ readonly task: string; readonly ok: boolean; readonly cut: boolean } | null>(
     null,
   );
   // while the tab is mounted it shows the task and its machine events as a paged list (core/store/focus.ts,
-  // slices/pages.ts): the live channel stores the task's test runs and jobs (bulk kinds it skips for a task no view
+  // slices/pages.ts): the live channel stores the task's test runs (a bulk kind it skips for a task no view
   // shows), the bounded event store keeps the list's events before everything else and raises its boundary when it
   // still drops one (then a note says so), and a resync of the channel reads the events again
   const [resynced, setResynced] = useState(0);
@@ -468,7 +449,7 @@ function useMachines(
       list: { scope: wg, query: { kinds: MACHINE_KINDS, task } },
     });
     // every opening of the tab, "Reload" and a resync read anew: while the tab was closed the live channel skipped the
-    // task's test runs and jobs (`attempt` only counts the rounds)
+    // task's test runs (`attempt` only counts the rounds)
     pullPages(app.tasks, org, wg, { kinds: MACHINE_KINDS, task, pages: MACHINE_PAGES }).then(
       (read) => done(true, read.cut),
       () => done(false, false),
@@ -482,44 +463,26 @@ function useMachines(
   const evicted = boundaryOf(page) > 0;
   // by the newest state of each machine: the clock stops once everything has ended (a Mac's running flag does not
   // depend on the time); read once per change of the events, not at every tick
-  const running = useMemo(
-    () => stillRunning(states.testRuns, states.jobs, states.timedWorkvms) || macRuntime(states.macs, 0).running,
-    [states],
-  );
+  const running = useMemo(() => stillRunning(states.testRuns) || macRuntime(states.macs, 0).running, [states]);
   const now = useNow(running, 1000);
   const sizes = found?.sizes ?? NO_SIZES;
   // the events are read once per change; a tick only applies the time to what grows with it (KOR-35, `machineClock`)
-  const clock = useMemo(() => machineClock(states.testRuns, states.jobs, states.timedWorkvms, sizes), [states, sizes]);
-  const figures = useMemo(() => clock.at(now), [clock, now]);
-  const measured = useMemo(() => new Set(found?.workvms.map((vm) => vm.workvmId) ?? []), [found]);
-  const unmeasured = useMemo(
-    () => [...clock.vms(now)].filter(([id, vm]) => vm.upMs > 0 && !measured.has(id)).length,
-    [clock, measured, now],
-  );
-  return useMemo(
-    () => ({ states, known, cut, evicted, now, figures, unmeasured }),
-    [states, known, cut, evicted, now, figures, unmeasured],
-  );
+  const clock = useMemo(() => machineClock(states.testRuns, sizes), [states, sizes]);
+  const figures = useMemo(() => clock(now), [clock, now]);
+  return useMemo(() => ({ states, known, cut, evicted, now, figures }), [states, known, cut, evicted, now, figures]);
 }
 
-/** The test runs or jobs of the summary: their number by result, waiting and run time (ADR-477 section 6). */
-function machineText(
-  t: Translate,
-  locale: Locale,
-  view: MachineView,
-  count: number,
-  results: Readonly<Record<string, number>>,
-  waitingMs: number,
-  runMs: number,
-): string {
+/** The test runs of the summary: their number by result, waiting and run time (ADR-477 section 6). */
+function machineText(t: Translate, locale: Locale, view: MachineView): string {
+  const { testRuns, testResults, testWaitingMs, testRunMs } = view.figures.summary;
   if (view.known !== true)
     return t(view.known === null ? 'consumption.machines.loading' : 'consumption.machines.unknown');
-  if (count === 0) return t('consumption.machines.none');
+  if (testRuns === 0) return t('consumption.machines.none');
   return t('consumption.machines.value', {
-    count: formatNumber(count, locale),
-    results: resultsText(t, locale, results),
-    waiting: formatRuntime(waitingMs),
-    run: formatRuntime(runMs),
+    count: formatNumber(testRuns, locale),
+    results: resultsText(t, locale, testResults),
+    waiting: formatRuntime(testWaitingMs),
+    run: formatRuntime(testRunMs),
   });
 }
 
@@ -539,8 +502,7 @@ function Summary({
   const id = useId();
   const machinesKnown = machines.known;
   const now = machines.now;
-  const runtime = machineRuntime(machines.states, now);
-  const summary = machines.figures.summary;
+  const testRuns = machines.figures.summary.testRuns;
   const total = found.total;
   const bases = total.valueBases.map((basis) => t(`consumption.basis.${basis}`)).join(', ');
   return (
@@ -572,8 +534,8 @@ function Summary({
             {machinesKnown === true
               ? t('consumption.runtime.value', {
                   sessions: formatRuntime(total.runtimeMs),
-                  workvms: formatRuntime(runtime.workvms.ms),
-                  macs: formatRuntime(runtime.macs.ms),
+                  workvms: formatRuntime(total.workvmMeasuredMs),
+                  macs: formatRuntime(macRuntime(machines.states.macs, now).ms),
                 })
               : t(
                   machinesKnown === null
@@ -581,6 +543,7 @@ function Summary({
                     : 'consumption.runtime.machines-unknown',
                   {
                     sessions: formatRuntime(total.runtimeMs),
+                    workvms: formatRuntime(total.workvmMeasuredMs),
                   },
                 )}
           </Figure>
@@ -603,30 +566,16 @@ function Summary({
                 })}
           </Figure>
           <Figure label={t('consumption.test-runs')} testId="consumption.test-runs">
-            {machineText(
-              t,
-              locale,
-              machines,
-              summary.testRuns,
-              summary.testResults,
-              summary.testWaitingMs,
-              summary.testRunMs,
-            )}
-          </Figure>
-          <Figure label={t('consumption.jobs')} testId="consumption.jobs">
-            {machineText(t, locale, machines, summary.jobs, summary.jobResults, summary.jobWaitingMs, summary.jobRunMs)}
+            {machineText(t, locale, machines)}
           </Figure>
           <Figure label={t('consumption.reserved')} testId="consumption.reserved">
             {machinesKnown !== true
               ? t(machinesKnown === null ? 'consumption.machines.loading' : 'consumption.machines.unknown')
               : t('consumption.reserved.value', {
                   unmeasured:
-                    summary.testRuns === 0 && machines.unmeasured === 0
+                    testRuns === 0
                       ? t('consumption.reserved.measured')
-                      : t('consumption.reserved.unmeasured', {
-                          tests: formatNumber(summary.testRuns, locale),
-                          workvms: formatNumber(machines.unmeasured, locale),
-                        }),
+                      : t('consumption.reserved.unmeasured', { tests: formatNumber(testRuns, locale) }),
                 })}
           </Figure>
           <Figure label={t('consumption.measured-at')} testId="consumption.measured-at">
@@ -719,7 +668,7 @@ export function useConsumption(
 }
 
 /**
- * The time the test-run and job rows are built with: such a row shows its times with the date unless it is today
+ * The time the test-run rows are built with: such a row shows its times with the date unless it is today
  * (`formatEventTime` through `logTime`), so its text changes with the clock only when the local date does. A tick within
  * the day keeps those rows as they are, and the list renders none of them anew (KOR-35). The session rows are not such
  * rows: their "first … / last …" are relative words (`servedText`) and take the clock of every tick.
@@ -752,7 +701,7 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
     setRetry((n) => n + 1);
   };
   const rowNow = useDayNow(machines.now);
-  const { testRuns, jobs } = machines.figures;
+  const { testRuns } = machines.figures;
   // the session rows say "first … / last …" in relative words (`servedText`), so they take the clock of every tick
   const sessionItems = useMemo<readonly SessionItem[]>(
     () =>
@@ -763,7 +712,7 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
         : [],
     [read, name, machines.now],
   );
-  // the test-run and job rows are rebuilt only when a row changes: a tick within the day keeps their arrays unless one
+  // the test-run rows are rebuilt only when a row changes: a tick within the day keeps their arrays unless one
   // of them grows (KOR-35, `useDayNow`)
   const items = useMemo<readonly MachineItem[]>(
     () =>
@@ -771,10 +720,9 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
         ? [
             ...read.found.workvms.map((vm): MachineItem => ({ kind: 'workvm', row: vm })),
             ...testRuns.map((run): MachineItem => ({ kind: 'test', row: run, now: rowNow })),
-            ...jobs.map((job): MachineItem => ({ kind: 'job', row: job, now: rowNow })),
           ].sort(newestFirst)
         : [],
-    [read, testRuns, jobs, rowNow],
+    [read, testRuns, rowNow],
   );
   const button = (
     <button type="button" className={`${BUTTON} min-h-11 md:min-h-8`} onClick={reload} data-testid="consumption.reload">

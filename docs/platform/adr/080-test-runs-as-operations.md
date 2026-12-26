@@ -140,6 +140,7 @@ Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, wo
   Since the ADR-111 addendum of
   2026-12-12 the `workvm.run` event keeps no output at all, and a job's output is captured as a log once it is longer
   than `RUN_OUTPUT_LIMIT` (8 KiB, `agent_runner.workvm.manager`).
+  Since [ADR-3022](3022-what-the-hub-stops-keeping.md) a work VM command writes no event and no log; test runs are unchanged.
 
 ### 4. Billing, credit and paused sessions
 - `workvm/billing_vms.py:VMS` gives every `running` work VM and run VM to the meter of ADR-062 (`vm_kind` `work`, the
@@ -173,6 +174,7 @@ Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, wo
   `task_closed` when the runner already knows the task is closed, else `session_ended`).
 - Implicit start: `workvm_exec`/`workvm_browse` without a VM write `workvm.state` `starting` first, so the panel shows
   the countdown as for `workvm.request`.
+  Since [ADR-3022](3022-what-the-hub-stops-keeping.md) this event is not written; the panel shows the measured work VMs.
 - Event `test.run` (scope `wg`, author the device): written when a run starts (`running`) and when it ends, with the
   result fields plus `operation_id`, `kind`, `command` (≤ 4096 characters), `cwd`, `size`, `started_at`, `ended_at`.
   Web: chat card "Tests: 3 failed – open log", the operation card, a windowed log viewer with download (the list of

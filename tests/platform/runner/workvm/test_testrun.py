@@ -147,7 +147,7 @@ def test_a_failing_run_gets_a_fresh_vm_keeps_its_tail_and_the_vm_goes(world: Wor
     # owner decision of 2026-12-12: the stored events carry no output; the session's answer keeps the tail
     assert all("tail" not in event for event in (running, final))
     assert "3 failed, 12 passed" not in json.dumps([running, final])
-    assert not [kind for _i, kind, _b in world.events if kind == "workvm.state"]  # a run VM is no work VM
+    assert not [kind for _i, kind, _b in world.events if kind == "workvm.state"]  # no VM writes one (ADR-3022)
     assert any(line.startswith("runner.testrun ready run_id=") for line in world.logs)
 
 

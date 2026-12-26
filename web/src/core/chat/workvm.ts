@@ -1,4 +1,5 @@
-// The work VM events of a session (13-work-vm.md sections 8 and 10, ADR-059 decisions 8-10):
+// The work VM of a session (13-work-vm.md sections 8 and 10, ADR-059 decisions 8-10). A work VM is not logged
+// (ADR-3022): its events are only those written before that, which the chat still shows.
 //
 // - `parseWorkvmRun` / `parseWorkvmState`: the decrypted body checked against `contracts/events/objects.json`
 //   (`body_workvm_run`, `body_workvm_state`: every field required except the optional `log`, `resources`, `output`
@@ -9,14 +10,10 @@
 //   record written before (history);
 // - `latestRuns`: a job (and a test run, `testrun.ts`) is written when it starts and again when it is final; the
 //   timeline keeps only the latest item per `job_id` / `run_id`, so a running item is replaced by the final one;
-// - `workvmRuntime`: the runtime of a set of work VMs (KONZEPT idea 46): `runtime_ms` of a VM's `deleted` or
-//   `stopped` event, or `now − started_at` while it is created;
-// - `selectWorkvmStates`: the valid `workvm.state` bodies of a task and of one of its sessions (every VM the session
-//   wrote a state event of or ran a job in, with all events of that VM in the task), memoized on the scope's events;
 // - `selectWorkvmRequests` and `workvmPanel`: the state of the session's work VM for the session panel – `starting`
-//   while a `workvm.request` operation of the session is open or an implicit start wrote `starting` and no VM of the
-//   session runs (with the countdown to the 10 s target of KONZEPT §3), `running`, `stopped` (paused session),
-//   `deleted` (the last VM, with its reason) or `none`.
+//   while a `workvm.request` operation of the session is open (with the countdown to the 10 s target of KONZEPT §3),
+//   `measured` once the hub measured a work VM of the session (`workvms` of the task's consumption, ADR-477), else
+//   `none`.
 import { parseTime } from '../encoding/time';
 import { isRecord } from '../registry';
 import {
@@ -34,15 +31,14 @@ import {
   oneOf,
   pattern,
   resources,
-  sortedEntries,
   text,
   time,
   type WorkvmResources,
   type WorkvmSize,
 } from './shape';
 import { parseTestRun, TEST_RUN_KIND } from './testrun';
+import type { WorkvmRow } from '../consumption/consumption';
 import { FINAL_STATES, type OperationRow } from '../store/slices/operations';
-import type { ScopeEvents } from '../store/slices/events';
 import type { StoreState } from '../store/store';
 import '../i18n/lazy/workvm';
 
@@ -244,50 +240,6 @@ export function latestRuns<T extends { readonly kind: string; readonly body: unk
   return kept.reverse();
 }
 
-export interface Runtime {
-  /** Summed runtime in ms. */
-  readonly ms: number;
-  /** Number of distinct work VMs. */
-  readonly vms: number;
-  /** Whether one of them is still created (its runtime grows with `now`). */
-  readonly running: boolean;
-}
-
-/**
- * Per `workvm_id` its current event: a `deleted` event stays (nothing follows a deletion, also when an earlier event
- * arrives late), else the last event in `states` order (scope order: a stopped VM that starts again is `starting`,
- * then `created`).
- */
-function currentByVm(states: readonly WorkvmState[]): Map<string, WorkvmState> {
-  const byVm = new Map<string, WorkvmState>();
-  for (const state of states) {
-    if (byVm.get(state.workvm_id)?.state !== 'deleted') byVm.set(state.workvm_id, state);
-  }
-  return byVm;
-}
-
-/** A VM that has ended its running time: `runtime_ms` of the event counts. */
-const ended = (state: WorkvmState): boolean => state.state === 'deleted' || state.state === 'stopped';
-
-/**
- * The runtime of the work VMs of `states`: per `workvm_id` the `runtime_ms` of its current `deleted` or `stopped`
- * event, else `now − started_at` of its `created` event (never negative); a VM that is only `starting` has no runtime.
- */
-export function workvmRuntime(states: readonly WorkvmState[], now: number): Runtime {
-  const byVm = currentByVm(states.filter((state) => state.state !== 'starting'));
-  let ms = 0;
-  let running = false;
-  for (const state of byVm.values()) {
-    if (ended(state)) {
-      ms += state.runtime_ms;
-    } else {
-      running = true;
-      ms += Math.max(0, now - parseTime(state.started_at));
-    }
-  }
-  return { ms, vms: byVm.size, running };
-}
-
 const UNITS: readonly [string, number][] = [
   ['h', 3_600_000],
   ['min', 60_000],
@@ -304,46 +256,6 @@ export function formatRuntime(ms: number): string {
     if (amount > 0) parts.push(`${amount} ${symbol}`);
   }
   return parts.length === 0 ? '0 s' : parts.join(' ');
-}
-
-export interface WorkvmStates {
-  readonly task: readonly WorkvmState[];
-  readonly session: readonly WorkvmState[];
-}
-
-function collectStates(scope: ScopeEvents | undefined, task: string, session: string): WorkvmStates {
-  const all: { session: unknown; body: WorkvmState }[] = [];
-  // the VMs of the session: those it wrote a state event of, and those it ran a job in (the task VM another session
-  // of the task obtained)
-  const own = new Set<string>();
-  for (const entry of sortedEntries(scope)) {
-    if (entry.status !== 'verified' || entry.header!.task !== task) continue;
-    if (entry.header!.kind === RUN_KIND) {
-      const run = entry.header!.session === session ? parseWorkvmRun(entry.body) : null;
-      if (run !== null) own.add(run.workvm_id);
-      continue;
-    }
-    if (entry.header!.kind !== STATE_KIND) continue;
-    const body = parseWorkvmState(entry.body);
-    if (body === null) continue;
-    all.push({ session: entry.header!.session, body });
-    if (entry.header!.session === session) own.add(body.workvm_id);
-  }
-  return {
-    task: all.map((state) => state.body),
-    session: all.filter((state) => own.has(state.body.workvm_id)).map((state) => state.body),
-  };
-}
-
-/** A selector of the valid `workvm.state` bodies of `task` and of `session`, memoized on the scope's events. */
-export function selectWorkvmStates(wg: string, task: string, session: string): (state: StoreState) => WorkvmStates {
-  let last: { scope: unknown; states: WorkvmStates } | null = null;
-  return (state) => {
-    const scope = state.events[wg];
-    if (last !== null && last.scope === scope) return last.states;
-    last = { scope, states: collectStates(scope, task, session) };
-    return last.states;
-  };
 }
 
 export const REQUEST_TYPE = 'workvm.request';
@@ -363,13 +275,13 @@ export function selectWorkvmRequests(session: string): (state: StoreState) => re
 /** The ready target of a work VM (KONZEPT §3: under ten seconds). */
 export const START_TARGET_MS = 10_000;
 
-export type PanelPhase = 'none' | 'starting' | 'running' | 'stopped' | 'deleted';
+export type PanelPhase = 'none' | 'starting' | 'measured';
 
 export interface WorkvmPanel {
   readonly phase: PanelPhase;
-  /** The running VM, else the last VM of the session (by start), else null. */
-  readonly vm: WorkvmState | null;
-  /** `starting`: time since the oldest open request or implicit start. */
+  /** The work VM of the session measured last, else null. */
+  readonly vm: WorkvmRow | null;
+  /** `starting`: time since the oldest open request. */
   readonly elapsedMs: number;
   /** `starting`: time left to the 10 s target (never negative). */
   readonly remainingMs: number;
@@ -378,39 +290,23 @@ export interface WorkvmPanel {
 }
 
 /**
- * The state of the session's work VM: `states` are the session's `workvm.state` bodies (`selectWorkvmStates`),
- * `requests` its `workvm.request` operations, `now` the browser time. A VM runs while its current event is
- * `created`; it starts while a request is open or its current event is `starting` (an implicit start writes it before
- * the VM exists, ADR-080 section 5); else the last VM is `stopped` (a paused session, it starts again on the next use)
- * or `deleted`.
+ * The state of the session's work VM: `rows` are the session's measured work VMs (of the task's consumption),
+ * `requests` its `workvm.request` operations, `now` the browser time. It starts while a request is open; else the VM
+ * measured last is named, with nothing said about whether it still runs (no event tells it, ADR-3022).
  */
-export function workvmPanel(
-  states: readonly WorkvmState[],
-  requests: readonly OperationRow[],
-  now: number,
-): WorkvmPanel {
-  const byVm = currentByVm(states);
-  let last: WorkvmState | null = null;
-  for (const state of byVm.values()) {
-    if (last === null || parseTime(state.started_at) >= parseTime(last.started_at)) last = state;
-  }
-  const current = [...byVm.values()];
-  const running = current.find((state) => state.state === 'created') ?? null;
-  const idle = { elapsedMs: 0, remainingMs: 0, overdue: false };
-  if (running !== null) return { phase: 'running', vm: running, ...idle };
-  const open = [
-    ...requests.filter((row) => !FINAL_STATES.has(row.state)).map((row) => parseTime(row.created_at)),
-    ...current.filter((state) => state.state === 'starting').map((state) => parseTime(state.started_at)),
-  ];
+export function workvmPanel(rows: readonly WorkvmRow[], requests: readonly OperationRow[], now: number): WorkvmPanel {
+  let vm: WorkvmRow | null = null;
+  for (const row of rows) if (vm === null || row.lastAt > vm.lastAt) vm = row;
+  const open = requests.filter((row) => !FINAL_STATES.has(row.state)).map((row) => parseTime(row.created_at));
   if (open.length > 0) {
     const elapsedMs = Math.max(0, now - Math.min(...open));
     return {
       phase: 'starting',
-      vm: last,
+      vm,
       elapsedMs,
       remainingMs: Math.max(0, START_TARGET_MS - elapsedMs),
       overdue: elapsedMs > START_TARGET_MS,
     };
   }
-  return { phase: last === null ? 'none' : last.state === 'stopped' ? 'stopped' : 'deleted', vm: last, ...idle };
+  return { phase: vm === null ? 'none' : 'measured', vm, elapsedMs: 0, remainingMs: 0, overdue: false };
 }

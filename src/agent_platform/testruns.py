@@ -15,7 +15,8 @@ in the session's chat and its log viewer; the work VM panel's own list of runs i
   (`memory`, JOB-TIMELINE: `GET /v1/monitoring/job`, every 5 s the job's bytes, the VM's available bytes and
   pressure, with the hub's cores per point and summary of peak, missed points and OOM kill; null when the hub has
   none, `run_memory`). A job ID
-  (`j-…`) shows a work VM job of a `workvm.run` event (key `job`) with its memory timeline the same way;
+  (`j-…`) shows the memory timeline of a job the same way; a work VM is not logged (ADR-3022), so its `job` is null
+  but for a job of a `workvm.run` event written before that;
 - `test log RUN_ID [--offset N] [--limit N] [--output FILE]`: the run's log, an encrypted object of the task the hub
   stored before 2026-12-12 (`GET /v1/tasks/{task}/logs/{object}` and `.../chunks/{index}`, 04-crypto.md section 4.12).
   Since then the hub stores no full log (ADR-080, addendum): a log reference without an object (`{bytes, kept}`) is
@@ -26,7 +27,8 @@ in the session's chat and its log viewer; the work VM panel's own list of runs i
   work VM job), `object` the log, org, workgroup, task, session and the sizes; otherwise the log is refused
   (`hub_refused`, `reason`). A window of the kept bytes is printed as text (chunks of `runlog.CHUNK_BYTES` bytes, only
   those of the window are fetched); `--output` writes the whole kept log to a file chunk by chunk and checks it
-  against the manifest's size and digest. A job ID (`j-…`) reads the log of a work VM job of a `workvm.run` event.
+  against the manifest's size and digest. A job ID (`j-…`) reads the log of a work VM job of a
+  `workvm.run` event written before ADR-3022.
 """
 
 from __future__ import annotations

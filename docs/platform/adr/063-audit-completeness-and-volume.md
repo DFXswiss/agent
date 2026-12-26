@@ -6,6 +6,7 @@ Status: Accepted (2026-11-24)
 - Deviates from DESIGN.md: no
 - Summary: The audit is complete by construction: the request pipeline settles every write (own row, else `request.write`; refusals `request.refused` after the rollback); reads recorded before the answer with repeats counted (`audit.repeat`); the session's own events summarised per session and scope (`event.append_batch`).
   Since the addendum of 2026-12-15 (section 4) the summary also counts the device's records `workvm.run`, `workvm.state`, `operation.params` and `operation.result`.
+  Since [ADR-3022](3022-what-the-hub-stops-keeping.md) work VMs write no events, and the pulls of a device in one window are one row whatever they filter by.
 
 ## Context
 - The concept requires every action, change and execution to be recorded with actor, time, task, session, workgroup,
@@ -147,6 +148,7 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   and `after` of `GET /v1/scopes/{scope_id}/events`.
   The polls of one feed by one reader are one row and a counted `audit.repeat` per window, as identical reads are;
   every other parameter (`kinds`, `task`, `limit`, ...) stays part of the key, so another filter is another row.
+  Since [ADR-3022](3022-what-the-hub-stops-keeping.md) `GET /v1/device/pull` leaves `kinds`, `limit`, `ref` and `heads` out as well: its row never named them, so another filter was a second row that said the same; its `task`, which the row names, stays part of the key.
   `before` of `GET /v1/scopes/{scope_id}/events` pages back through history (the web's newest page always names the
   same `before`) and stays part of the key: reading many history pages is many rows, as decision 8 of KOR-40 asks.
   The remaining trade-off, accepted by decision d for these three feeds: a forward catch-up through many pages with

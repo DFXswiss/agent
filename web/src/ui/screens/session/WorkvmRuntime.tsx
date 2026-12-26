@@ -1,30 +1,73 @@
-// The work VM time of a session (13-work-vm.md section 10, KONZEPT idea 46): the runtime of the work VMs of this session
-// and of the whole task from their `workvm.state` events (`core/chat/workvm.ts`), the tile "Work VM time" of the card
-// "Overview" on the session page (`SessionOverview.tsx`, the prototype's tile); it ticks every second while a VM is
-// created and not deleted. Null while the task had no work VM (the tile then names the session's runtime).
-import { useMemo } from 'react';
-import { selectWorkvmStates, workvmRuntime } from '../../../core/chat/workvm';
+// The work VMs of a session (13-work-vm.md section 10, KONZEPT idea 46): a work VM is not logged (ADR-3022), so its time
+// is what the hub measured of it (`workvms` of `GET /v1/tasks/{task}/consumption`, ADR-477), read once when the page
+// opens, every minute while the session runs, when its state changes and after a reconnect. The tile "Work VM time" of
+// the card "Overview" (`SessionOverview.tsx`) and the panel "Work VM" (`WorkvmPanel.tsx`) share this one read.
+import { useEffect, useMemo, useState } from 'react';
+import { loadTaskConsumption, type TaskConsumption, type WorkvmRow } from '../../../core/consumption/consumption';
+import { runtimeRuns } from '../../../core/sessions/runtime';
+import type { SessionEntry } from '../../../core/store/slices/tasks';
 import { useNow } from '../../countdown/useNow';
-import { useStore } from '../../hooks/useStore';
+import { useLiveReload } from '../../hooks/useLiveReload';
 import { useAppEnv } from '../../shell/context';
 
-export interface WorkvmTimes {
-  /** The runtime of the session's work VMs in ms. */
+/** How often the figures are read again while the session runs (the hub's figures grow every 5 minutes). */
+export const REFRESH_MS = 60_000;
+
+export interface SessionWorkvms {
+  /** `unknown`: the figures could not be read; then nothing is said about the work VMs, never "none". */
+  readonly status: 'loading' | 'ready' | 'unknown';
+  /** The measured work VMs of the session. */
+  readonly rows: readonly WorkvmRow[];
+  /** The measured runtime of the session's work VMs in ms. */
   readonly sessionMs: number;
-  /** The runtime of every work VM of the task in ms. */
+  /** The measured runtime of every work VM of the task in ms. */
   readonly taskMs: number;
-  /** A VM of the task runs now. */
-  readonly running: boolean;
+  /** The measured work VMs of the task. */
+  readonly vms: number;
 }
 
-export function useWorkvmTimes(wg: string, task: string, session: string): WorkvmTimes | null {
+const nothing = (status: 'loading' | 'unknown'): SessionWorkvms => ({
+  status,
+  rows: [],
+  sessionMs: 0,
+  taskMs: 0,
+  vms: 0,
+});
+
+/** The figures of `session` in the task's consumption. */
+export function sessionWorkvms(found: TaskConsumption, session: string): SessionWorkvms {
+  const rows = found.workvms.filter((vm) => vm.sessionId === session);
+  return {
+    status: 'ready',
+    rows,
+    sessionMs: rows.reduce((total, vm) => total + vm.measuredMs, 0),
+    taskMs: found.total.workvmMeasuredMs,
+    vms: found.total.workvms,
+  };
+}
+
+export function useSessionWorkvms(row: SessionEntry['row']): SessionWorkvms {
   const { app } = useAppEnv();
-  const select = useMemo(() => selectWorkvmStates(wg, task, session), [wg, task, session]);
-  const states = useStore(select, app.store);
-  const running = states.task.some((state) => state.state === 'created');
-  const now = useNow(running, 1000);
-  const ofTask = workvmRuntime(states.task, now);
-  if (ofTask.vms === 0) return null;
-  const ofSession = workvmRuntime(states.session, now);
-  return { sessionMs: ofSession.ms, taskMs: ofTask.ms, running: ofTask.running };
+  const { task_id: task, session_id: session, state } = row;
+  const [reload, setReload] = useState(0);
+  useLiveReload(app.store, () => setReload((n) => n + 1));
+  const runs = runtimeRuns(row);
+  const tick = useNow(runs, REFRESH_MS);
+  // the time of a tick only marks the round
+  const round = runs ? tick : 0;
+  const [read, setRead] = useState<{ readonly task: string; readonly found: TaskConsumption | null } | null>(null);
+  useEffect(() => {
+    let live = true;
+    const done = (found: TaskConsumption | null) => {
+      if (live) setRead({ task, found });
+    };
+    loadTaskConsumption(app.tasks, task).then(done, () => done(null));
+    return () => {
+      live = false;
+    };
+  }, [app, task, state, reload, round]);
+  return useMemo(() => {
+    if (read?.task !== task) return nothing('loading');
+    return read.found === null ? nothing('unknown') : sessionWorkvms(read.found, session);
+  }, [read, task, session]);
 }

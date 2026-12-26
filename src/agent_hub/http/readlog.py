@@ -6,7 +6,9 @@ A **read key** is everything an audit row of a read says except its time - actio
 device, organization, workgroup, task, session, target and detail - plus a fingerprint of the query (`query_key`), so
 reading many pages or filters is many rows. A polled feed's position parameters (the route's `read_cursor`: `after`,
 `cursor`; never `before`, which pages back through history) are left out of the fingerprint: a reader polling one feed
-with a moving position repeats one key (ADR-063 section 3, addendum of 2026-12-14). The first read of a key opens a
+with a moving position repeats one key (ADR-063 section 3, addendum of 2026-12-14). `GET /v1/device/pull` leaves out
+every parameter but `task`: the row never names a query, so its pulls of one window were rows that said the same
+(ADR-3022). The first read of a key opens a
 window of `window` seconds (300 by default) and is stored at once (`ReadLog.admit`, a worker thread of the request;
 the request pipeline answers `503 unavailable` when that fails, so no read leaves without its committed row). A read's
 first row is appended to the chain at once when the global audit lock is free; while another transaction holds it, the

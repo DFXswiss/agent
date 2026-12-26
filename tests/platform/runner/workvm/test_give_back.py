@@ -116,9 +116,9 @@ def test_the_vm_of_a_suspended_session_is_given_back_and_a_resume_gets_a_new_one
         assert result["synced"]["files"] == len(FILES)  # the whole workspace, not what changed since the old VM
 
     world.run(body)
-    ended = [(e["state"], e["reason"]) for _i, kind, e in world.events if kind == "workvm.state"]
-    assert ("stopped", "session_paused") in ended
-    assert ("deleted", "session_paused") in ended
+    states = world.vm_states()  # from the runner's log: no event names it (ADR-3022)
+    assert ("stopped", "session_paused") in states
+    assert ("deleted", "session_paused") in states
 
 
 def test_a_vm_stopped_idle_before_its_session_was_suspended_is_given_back(world: World) -> None:
