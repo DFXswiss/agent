@@ -940,8 +940,8 @@ def _test_running(db: room.Connection, device: UUID, req: Request, task_id: UUID
 def _live(db: room.Connection, device: UUID, req: Request, task_id: UUID, state: str) -> bool:
     """Whether a start of the kind `work` of a session in `state` is judged: in the states of `LIVE`, and in every other
     state but an ended one (`runplace.SESSION_ENDED`) while a `test.run` of the asking device runs (`_test_running`):
-    a session suspended for being idle, or resuming, keeps its waiting test VM as it keeps a placed run. Outside `LIVE`
-    each check of a request reads `TEST_RUNNING` once, at most three times in a request."""
+    a session suspended for being idle, or resuming, keeps its waiting test VM as it keeps a placed run. In a state
+    of neither tuple each check of a request reads `TEST_RUNNING` once, at most three times in a request."""
     return state in LIVE or (state not in runplace.SESSION_ENDED and _test_running(db, device, req, task_id))
 
 
