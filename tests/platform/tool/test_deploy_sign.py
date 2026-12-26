@@ -260,7 +260,8 @@ def test_sign_needs_a_terminal(tool: Tool, hub: HubFake, account: User, tmp_path
 
 def test_the_signatures_route_of_the_hub_double_refuses_as_the_hub(tool: Tool, hub: HubFake, account: User) -> None:
     """The double's `POST /v1/deploy-targets/{id}/signatures` answers each refusal of the hub's route: an unknown
-    target and a retired one `404 not_found`, an entry the hub's own check refuses `400 header_invalid`."""
+    target and a retired one `404 not_found`, an entry the hub's own check refuses `400 header_invalid`, the same entry
+    again its first `seq` with `200`, and another entry under a stored entry ID `409 event_conflict`."""
     device = Device(tool, hub, account)
     text = request_text()
     device.propose(text)
@@ -276,6 +277,13 @@ def test_the_signatures_route_of_the_hub_double_refuses_as_the_hub(tool: Tool, h
     assert post(device.id, wrong_kind) == (400, {"error": "header_invalid"})
     assert post(device.id, {"header": entry["header"]}) == (400, {"error": "header_invalid"})
     assert post(device.id, entry) == (201, {"seq": 2})
+    assert post(device.id, entry) == (200, {"seq": 2})
+    other = device.signature(text)
+    assert post(device.id, {**other, "header": {**other["header"], "id": entry["header"]["id"]}}) == (
+        409,
+        {"error": "event_conflict"},
+    )
+    assert len(device.entries) == 2
     tool.run("deploy", "target-retire", f"--wg={device.wg}", f"--id={device.id}")
     assert post(device.id, device.signature(text)) == (404, {"error": "not_found"})
     assert len(device.entries) == 2
@@ -744,6 +752,45 @@ def test_a_change_while_confirming_or_signing_is_seen(
     code, refused = tool.run("deploy", "sign", rid, f"--key={key}", f"--wg={other.wg}", stdin="yes\n")
     assert (code, refused["reason"]) == (1, "mailbox_cut")
     assert stored_signatures(hub) == []
+
+
+@pytest.mark.usefixtures("terminal")
+def test_a_slow_scan_that_passes_the_expiry_signs_and_stores_nothing(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The time is taken again after each mailbox is read: a request whose `not-after` passes while the mailbox is read
+    again after the confirmation is never signed, and one that passes while it is read after signing is never stored."""
+    key = make_key(tmp_path)
+    read, signer = deploy._mailbox, deploy.sign_text
+    signed: list[str] = []
+    clock = [datetime.now(UTC).replace(tzinfo=None)]
+    monkeypatch.setattr(deploy, "_now", lambda: clock[0])
+
+    def recording(*args: Any) -> str:
+        signed.append("signed")
+        return signer(*args)
+
+    monkeypatch.setattr(deploy, "sign_text", recording)
+    for slow_read, signatures in ((2, []), (3, ["signed"])):
+        device = Device(tool, hub, account, label=f"Service {slow_read}")
+        # valid for one more minute when the command starts
+        rid = device.propose(request_text(issued=datetime.now(UTC) - timedelta(hours=23, minutes=59)))
+        reads: list[int] = []
+
+        def slow(*args: Any, at: int = slow_read) -> Any:
+            found = read(*args)
+            reads.append(1)
+            if len(reads) == at:
+                clock[0] += timedelta(hours=2)  # the read took past the request's `not-after`
+            return found
+
+        monkeypatch.setattr(deploy, "_mailbox", slow)
+        code, refused = tool.run("deploy", "sign", rid, f"--key={key}", f"--wg={device.wg}", stdin="yes\n")
+        assert (code, refused["reason"]) == (1, "request_expired")
+        assert signed == signatures
+        assert stored_signatures(hub) == []
+        tool.run("deploy", "target-retire", f"--wg={device.wg}", f"--id={device.id}")
+        clock[0] = datetime.now(UTC).replace(tzinfo=None)
 
 
 @pytest.mark.usefixtures("terminal")

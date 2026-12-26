@@ -984,7 +984,9 @@ def _refused(error: approval.Refused) -> PlatformError:
     return PlatformError("deploy_refused", **fields_)
 
 
-def _find(account: Account, request_id: str, wg: str | None, now: datetime) -> tuple[Place, approval.RequestState]:
+def _find(
+    account: Account, request_id: str, wg: str | None, now: datetime | None
+) -> tuple[Place, approval.RequestState]:
     """The target whose mailbox holds the proposal of `request_id`; the reason of its proposal entry when the reader
     refused it, `not_found` when no target the user reads has it. A target whose entries were cut is never signed for
     (`mailbox_cut`): a newer proposal, a deployed status or this key's signature may lie past the cut. Nothing is
@@ -992,7 +994,8 @@ def _find(account: Account, request_id: str, wg: str | None, now: datetime) -> t
     (`request_ambiguous`: the request ID names the text, not the target), or when another target of the same mapping
     has a cut mailbox (`mailbox_cut`: a second copy of the text may lie past that cut), or when a target that is not
     retired has a record that does not open (`target_unreadable`: its mailbox cannot be read, so it may hold the
-    request). `_recheck` runs this scan again, so the same rules hold after the confirmation and after signing."""
+    request). `_recheck` runs this scan again, so the same rules hold after the confirmation and after signing. Without
+    `now` the time is taken after each mailbox is read, so a slow scan never checks a request at a time before it."""
     refusal: approval.Refused | None = None
     cut: list[Place] = []
     places, targets_cut, unreadable = _places(account, wg)
@@ -1006,7 +1009,7 @@ def _find(account: Account, request_id: str, wg: str | None, now: datetime) -> t
         if was_cut:
             cut.append(place)
         try:
-            matches.append((place, approval.state_of(box, request_id, now), was_cut))
+            matches.append((place, approval.state_of(box, request_id, now or _now()), was_cut))
         except approval.Refused as error:
             if error.code != "request_unknown":
                 refusal = error
@@ -1036,7 +1039,7 @@ def _same_mapping(place: Place, request: gate.Request) -> bool:
 
 
 def _recheck(
-    account: Account, place: Place, request_id: str, fingerprint: str, *, wg: str | None, now: datetime
+    account: Account, place: Place, request_id: str, fingerprint: str, *, wg: str | None, now: datetime | None
 ) -> approval.RequestState:
     """The target and the request read again at `now` and checked as before signing: the target not retired, the
     whole scan of `_find` again (`targets_cut`, `request_ambiguous`, a cut mailbox of the same mapping) with the same
@@ -1134,7 +1137,7 @@ def deploy_sign(
     if REQUEST_ID_RE.fullmatch(request_id) is None:
         raise PlatformError("invalid_argument", reason="request")
     # the request first: a release request is refused before `ssh-keygen` reads the key
-    place, state = _find(account, request_id, wg, now or _now())
+    place, state = _find(account, request_id, wg, now)
     fingerprint, key_type = key_fingerprint(key)
     if key_type not in SUPPORTED_KEY_TYPES:
         raise PlatformError("deploy_refused", reason="key_type_unsupported")
@@ -1145,14 +1148,14 @@ def deploy_sign(
     if not _confirm(context, place, state, fingerprint):
         raise PlatformError("deploy_refused", reason="not_confirmed")
     # the confirmation and ssh-keygen may take minutes: read the mailbox again before signing and before storing
-    state = _recheck(account, place, request_id, fingerprint, wg=wg, now=now or _now())
+    state = _recheck(account, place, request_id, fingerprint, wg=wg, now=now)
     armored = sign_text(key, state.request.text)
     try:
         if approval.verify_approval(armored, state.request.text) != fingerprint:
             raise approval.Refused("signature_invalid")
     except approval.Refused as error:
         raise _refused(error) from None
-    state = _recheck(account, place, request_id, fingerprint, wg=wg, now=now or _now())
+    state = _recheck(account, place, request_id, fingerprint, wg=wg, now=now)
     shown = place.target.shown
     header = {
         "enc_alg": deploy_mailbox.ENC_ALG,

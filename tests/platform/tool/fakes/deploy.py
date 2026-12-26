@@ -12,7 +12,8 @@ installed by `HubFake.start`:
   `POST /v1/deploy-targets/{id}/retire`;
 - `GET /v1/deploy-targets/{id}/entries?after=&limit=`: the entries of `entries[target]` as `{entries, more, next}`;
 - `POST /v1/deploy-targets/{id}/signatures`: an entry the hub's own check takes (`agent_hub.deploy.mailbox.check_entry`,
-  `400 header_invalid` otherwise) appended to `entries[target]`, answering `201 {"seq"}`;
+  `400 header_invalid` otherwise) appended to `entries[target]`, answering `201 {"seq"}`; an entry whose `id` the target
+  holds already answers its `seq` again with `200` when it is the same entry and `409 event_conflict` when it is another;
 - `GET /v1/workgroups/{wg}/release-approvals?repo=&number=`: the requests of `approvals[(wg, number)]` and
   `target`, the ID of the target an operator bound: `bound`, by default the newest target of the workgroup in use;
 - `GET /v1/workgroups/{wg}/release-overview?repo=&number=`: `overviews[(wg, number)]`, `404` without one.
@@ -191,6 +192,11 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         except HubCryptoError:  # the hub's own class, which `check_entry` raises
             return 400, {"error": "header_invalid"}
         listed = found.entries.setdefault(target, [])
+        for seq, stored in enumerate(listed, start=1):
+            if stored["header"]["id"] == body["header"]["id"]:
+                # the hub's repeat of an entry ID (`agent_hub.deploy.entries.append`): the same entry answers its seq
+                # again, another entry under that ID is refused
+                return (200, {"seq": seq}) if stored == body else (409, {"error": "event_conflict"})
         listed.append(body)
         return 201, {"seq": len(listed)}
 
