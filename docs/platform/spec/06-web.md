@@ -236,6 +236,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     Nothing is shown for a session the hub never decided for.
     Below the head stands the card "Sessions" (`session.graph`, `SessionGraph.tsx`) with the number of the task's sessions; it starts collapsed: the path from the task's main session down to this one, each session above a plain link named as the task tab "Sessions" names them, with the handle where the task has a number (`sessionName` of `SessionsTab.tsx`), then this session with its state.
     Its head holds "Show all" and "Back to the task"; "Show all" expands the whole tree of the task's sessions - the one implementation of that tree, `TaskSessionTree` of `SessionsTab.tsx`, the body of the task tab "Sessions", with this session marked - and "Hide" collapses it again (E-61: one implementation, shown on the task tab and, collapsed, on the session page; `one-place.test.tsx`).
+    Target (§12.3c C3): the path shows at most ten sessions, and one link "Show all {n}" leads to the list page of the task's sessions, with this session marked, in place of expanding the tree here.
   - Right: task:read
 - Route: `/o/:org/whiteboard` and `/o/:org/w/:wg/whiteboard`
   - Screen: whiteboards (§6.1)
@@ -3878,12 +3879,13 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
   The rows are built once per change of their inputs (log, names, the hub's list) and re-render only
   when their content changed.
   A row's workgroup chips show the first 8 and one link "Show all {n}" to the list page of the row's workgroups.
-  The members come
-  complete with `GET /v1/orgs/{org}` (ADR-086 §2) and are not paged.
-- Hub paging (ADR-086 §2, `core/org/pages.ts`): the open invitations (§7.1, §7.3), the devices (§7.3), the platform
+  Present state: the members come complete with `GET /v1/orgs/{org}` (ADR-086 §2) and are not paged.
+  Target (§12.3c C3): a page that shows anything else as well reads at most ten members and the hub's total, and only the list page reads larger pages.
+- Hub paging (ADR-086 §2, `core/org/pages.ts`), present state: the open invitations (§7.1, §7.3), the devices (§7.3), the platform
   candidates (§7.3) and the platform invitations (§7.4) read the hub's list page by page (`before`/`limit`; 100 rows,
-  devices 200) – the first page, the next one only while scrolling (also when a page holds no row the
+  devices 200) – the first page, the next one only with the list's "Load more" (also when a page holds no row the
   verified log keeps open).
+  Target (§12.3c C3, C4): on a page that shows anything else as well each of these lists asks the hub for at most ten rows and the total; only its list page reads pages of 100 or 200 rows, the next one while scrolling.
   A re-read (log change, creation, revocation, the device presence poll) reads the loaded
   range again: the same number of pages from the newest one.
   An old hub that refuses the parameters

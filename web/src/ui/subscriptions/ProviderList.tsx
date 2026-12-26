@@ -58,8 +58,9 @@ const LEVEL_CLASS = { ok: 'bg-blue-700', warn: 'bg-amber-500', low: 'bg-red-600'
 // The row of a subscription gives its texts the whole width of a phone, with bar and share left on one line below.
 const GRID =
   'grid grid-cols-[minmax(0,1fr)_minmax(8.5rem,max-content)] items-center gap-x-2 gap-y-1 sm:grid-cols-[minmax(10rem,1fr)_minmax(4rem,14rem)_9.5rem] sm:gap-x-4';
-/** The button that opens and closes a line: a full touch target. */
-const TOGGLE = 'flex min-h-11 min-w-11 items-center gap-x-2 text-left';
+/** The button that opens and closes a line: a full touch target, never wider than its place, so a long address wraps
+ *  there instead of running under what stands beside it. */
+const TOGGLE = 'flex min-h-11 min-w-11 max-w-full items-center gap-x-2 text-left';
 /** The text that stands in place of bar and share. */
 const NONE = 'text-sm text-gray-700 sm:col-span-2';
 const FREE = 'flex items-center justify-end gap-x-1 text-right text-sm whitespace-nowrap tabular-nums';
