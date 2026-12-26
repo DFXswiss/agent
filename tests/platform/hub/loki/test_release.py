@@ -129,6 +129,22 @@ def test_the_record_of_the_log_queries_newest_first_and_paged(logs: Logs) -> Non
     assert view(logs, before="not-a-cursor")[0] == 400
 
 
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("before", ""),
+        ("limit", ""),
+        ("limit", "0"),
+        ("limit", "201"),
+        pytest.param("limit", "1" * 4301, id="more digits than Python converts"),
+    ],
+)
+def test_a_malformed_page_of_the_record_is_refused(logs: Logs, name: str, value: str) -> None:
+    url = f"/v1/workgroups/{logs.scene.wg}/logs"
+    response = logs.scene.reader.browser.get(url, params={name: value}, extensions={"contract": False})
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+
+
 def test_the_capped_answer_says_when_it_was_cut(logs: Logs, monkeypatch: pytest.MonkeyPatch) -> None:
     logs.released()
     _task, session = logs.session()

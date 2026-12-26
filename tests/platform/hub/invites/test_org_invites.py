@@ -449,12 +449,21 @@ def test_list_pages_with_a_stable_order(world: World, monkeypatch: pytest.Monkey
         "next_before": None,
         "total": 0,
     }
-    for before in ("x", "eyJhdCI6MSwiaWQiOjF9"):
+    for before in ("", "x", "eyJhdCI6MSwiaWQiOjF9"):
         response = draft.founder.browser.get(url, params={"before": before}, extensions={"contract": False})
         assert (response.status_code, response.json()) == (
             400,
             {"error": "request_invalid", "detail": {"pointers": ["/before"]}},
         )
+
+
+def test_a_malformed_limit_is_refused(world: World) -> None:
+    """Also one of more digits than Python converts."""
+    draft = world.public_org()
+    for limit in ("", "0", "201", "x", "1" * 4301):
+        url = f"/v1/orgs/{draft.id}/invites"
+        response = draft.founder.browser.get(url, params={"limit": limit}, extensions=NO_CONTRACT)
+        assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
 
 
 def test_the_filters_keep_rows_and_total_alike(
@@ -520,11 +529,13 @@ def test_the_longest_invitation_still_stands_in_the_filtered_list(world: World) 
 
 def test_an_unknown_filter_is_refused(world: World) -> None:
     draft = world.public_org()
-    for query, pointer in (({"kind": "agent"}, "/kind"), ({"state": "expired"}, "/state")):
-        response = draft.founder.browser.get(f"/v1/orgs/{draft.id}/invites", params=query, extensions=NO_CONTRACT)
+    refused = [("kind", "agent"), ("kind", ""), ("state", "expired"), ("state", "")]
+    for name, value in refused:
+        url = f"/v1/orgs/{draft.id}/invites"
+        response = draft.founder.browser.get(url, params={name: value}, extensions=NO_CONTRACT)
         assert (response.status_code, response.json()) == (
             400,
-            {"error": "request_invalid", "detail": {"pointers": [pointer]}},
+            {"error": "request_invalid", "detail": {"pointers": [f"/{name}"]}},
         )
 
 

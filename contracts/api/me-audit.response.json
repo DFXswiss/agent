@@ -193,7 +193,7 @@
       "$ref": "../common.json#/$defs/next_before"
     },
     "total": {
-      "description": "only with `before` or `limit`: the rows of the time window, the same on every page; counted in the statement of the rows and bounded: 10001 means more than 10000",
+      "description": "only with `before` or `limit`: the rows of the time window; counted in the statement of the rows and bounded: 10001 means more than 10000; it does not depend on the cursor, but may change between two requests",
       "type": "integer",
       "minimum": 0,
       "maximum": 10001

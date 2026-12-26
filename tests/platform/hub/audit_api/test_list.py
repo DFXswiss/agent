@@ -406,6 +406,22 @@ def test_the_account_audit_names_the_total_of_what_it_lists(watch: Watch, monkey
         assert pages(4, **span) == (newest, {min(bound + 1, 9)})
 
 
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("before", ""),
+        ("before", "abc"),
+        ("limit", ""),
+        ("limit", "0"),
+        ("limit", "201"),
+        pytest.param("limit", "1" * 4301, id="more digits than Python converts"),
+    ],
+)
+def test_a_malformed_page_of_the_account_audit_is_refused(watch: Watch, name: str, value: str) -> None:
+    response = watch.member.browser.get("/v1/me/audit", params={name: value}, extensions={"contract": False})
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+
+
 def test_the_time_window_of_the_account_audit(watch: Watch) -> None:
     base = watch.now().replace(microsecond=0) - timedelta(hours=1)
     before = add(watch, "auth.login", watch.admin, account=True, at=base - timedelta(seconds=1))

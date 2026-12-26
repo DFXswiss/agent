@@ -8,7 +8,7 @@ its one link to the whole list.
   Both filter the rows and the `total` alike.
 - `api/org-invites-list.response.json`, `api/platform-invites-list.response.json`, `api/workgroup-logs.response.json`,
   `api/me-audit.response.json`: optional `total`, present only when the request names `before` or `limit`.
-  It is the same on every page and counted in the statement of the rows.
+  It is counted in the statement of the rows; it does not depend on the cursor, but may change between two requests.
   It is bounded: the hub counts at most 10001 rows, so 10001 means more than 10000 (`maximum` 10001).
 - `api/workgroup-agent-profiles.request.json`: optional `limit`, only the first profiles by name.
 - `api/workgroup-agent-profiles.response.json`: optional `total`, present only with `limit`, every usable profile.

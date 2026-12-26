@@ -33,7 +33,7 @@ read of the table, so the window's size `TARGET_SCAN` bounds the random reads of
 **Account.** `GET /v1/me/audit` (KOR-24) returns the caller's account audit in the same form and paging: the rows the
 user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, passkeys, recovery, agents) and every row
 written by a request of one of the user's agents (`agent_id`), in an org or not; the time window applies as for the
-org audit. A request with `before` or `limit` also gets `total`, the rows of the time window, the same on every page and
+org audit. A request with `before` or `limit` also gets `total`, the rows of the time window, whatever the cursor, and
 bounded (`agent_hub.events.totals`). Count and page are found from two indexes that hold only such rows
 (`account_statement`): a row of the audit read from the table is one random read on a cold cache, and no account walks
 the audit of everyone else, whatever its rows and its window.

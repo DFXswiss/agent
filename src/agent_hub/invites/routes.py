@@ -19,7 +19,7 @@ from agent_hub.agents.identity import actor
 from agent_hub.auth.fields import Strict, decode
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
-from agent_hub.events import paging
+from agent_hub.events import paging, totals
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.invites import orgs
@@ -98,7 +98,7 @@ async def list_invites(
     state: str | None = None,
 ) -> dict[str, Any]:
     org_id = _org(org)
-    window = paging.window(before, limit, orgs.MAX_LISTED)
+    window = paging.window(before, totals.bounded_limit(limit), orgs.MAX_LISTED)
     only = orgs.Filter(kind, state)
     now = context.clock()
     user = user_id(principal)

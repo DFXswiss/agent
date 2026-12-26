@@ -39,6 +39,8 @@ FEW = 100
 """Rows of the user with few, the oldest of the audit."""
 PAST = 850_000
 """Rows of the audit newer than the end of the window far in the past, one a second."""
+MORE = TOTAL_MAX + 1
+"""The total of a list with more rows than it counts."""
 SEEDED = ("hub.invite", "hub.log_query", "hub.audit", "hub.agent")
 
 _CODE = "translate(rtrim(encode(decode(md5(%(scope)s::text || i), 'hex'), 'base64'), '='), '+/', '-_')"
@@ -119,6 +121,60 @@ def estate(world: World, owner: psycopg.Connection[Any]) -> Iterator[Estate]:
     yield found
 
 
+Measure = Callable[..., Any]
+"""`measure` of the test: one list asked for again and again, its last answer."""
+
+
+def _invitations(estate: Estate, measure: Measure) -> None:
+    org = f"/v1/orgs/{estate.draft.id}/invites"
+    first = measure(estate.founder, org, "invites", 10, MORE, limit="10")
+    measure(estate.founder, org, "invites", 200, MORE, limit="200", before=first["next_before"])
+    # three days of one invitation a minute, a fifth of them revoked; half are of devices
+    standing = 3 * 24 * 60 - 1 - (3 * 24 * 60 - 1) // 5
+    measure(estate.founder, org, "invites", 10, standing, limit="10", state="open")
+    measure(estate.founder, org, "invites", 200, standing, limit="200", state="current")
+    measure(estate.founder, org, "invites", 1000, None)
+    platform = "/v1/platform/invites"
+    first = measure(estate.founder, platform, "invites", 10, MORE, limit="10")
+    measure(estate.founder, platform, "invites", 200, MORE, limit="200", before=first["next_before"])
+    measure(estate.heavy, platform, "invites", 10, MORE, limit="10")
+    measure(estate.nobody, platform, "invites", 0, 0, limit="10")
+
+
+def _logs_and_profiles(estate: Estate, measure: Measure) -> None:
+    wg = estate.draft.default_wg
+    logs = f"/v1/workgroups/{wg}/logs"
+    first = measure(estate.founder, logs, "queries", 10, MORE, limit="10")
+    measure(estate.founder, logs, "queries", 200, MORE, limit="200", before=first["next_before"])
+    profiles = f"/v1/workgroups/{wg}/agent-profiles"
+    whole = len(estate.founder.browser.get(profiles).json()["profiles"])
+    measure(estate.founder, profiles, "profiles", min(10, whole), whole, limit="10")
+
+
+def _account_audit(estate: Estate, measure: Measure) -> None:
+    audit = "/v1/me/audit"
+    until = {"to": "2026-11-21T11:59:59.000Z"}  # before the reads this test itself writes to the audit
+    first = measure(estate.heavy, audit, "rows", 10, MORE, limit="10", **until)
+    measure(estate.heavy, audit, "rows", 200, MORE, limit="200", before=first["next_before"], **until)
+    past = {"to": format_time(estate.world.hub.clock() - timedelta(seconds=PAST))}
+    first = measure(estate.heavy, audit, "rows", 10, MORE, limit="10", **past)
+    measure(estate.heavy, audit, "rows", 200, MORE, limit="200", before=first["next_before"], **past)
+    first = measure(estate.medium, audit, "rows", 10, MORE, limit="10", **until)
+    measure(estate.medium, audit, "rows", 200, MORE, limit="200", before=first["next_before"], **until)
+    older = estate.world.rows(
+        "SELECT count(*) FROM hub.audit WHERE actor_id = %s AND org_id IS NULL AND at < %s::timestamptz"
+        " + interval '1 millisecond'",
+        UUID(estate.medium.id),
+        past["to"],
+    )[0][0]
+    first = measure(estate.medium, audit, "rows", 10, older, limit="10", **past)
+    measure(estate.medium, audit, "rows", 200, older, limit="200", before=first["next_before"], **past)
+    first = measure(estate.sparse, audit, "rows", 10, FEW, limit="10", **until)
+    measure(estate.sparse, audit, "rows", FEW - 10, FEW, limit="200", before=first["next_before"], **until)
+    measure(estate.sparse, audit, "rows", 50, None, **until)
+    measure(estate.nobody, audit, "rows", 0, 0, limit="10", **until)
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_lists_with_a_total_answer_within_100_ms_at_production_volume(
@@ -130,7 +186,6 @@ def test_the_lists_with_a_total_answer_within_100_ms_at_production_volume(
     hub_time = HubTime(app.middleware_stack)
     monkeypatch.setattr(app, "middleware_stack", hub_time)
     figures: dict[str, float] = {}
-    more = TOTAL_MAX + 1
 
     def measure(actor: Actor, path: str, rows: str, count: int, total: int | None, **query: str) -> Any:
         answers: list[Any] = []
@@ -149,45 +204,8 @@ def test_the_lists_with_a_total_answer_within_100_ms_at_production_volume(
         assert all((len(answer[rows]), answer.get("total")) == (count, total) for answer in answers), name
         return answers[-1]
 
-    org, wg = f"/v1/orgs/{estate.draft.id}/invites", estate.draft.default_wg
-    first = measure(estate.founder, org, "invites", 10, more, limit="10")
-    measure(estate.founder, org, "invites", 200, more, limit="200", before=first["next_before"])
-    # three days of one invitation a minute, a fifth of them revoked; half are of devices
-    standing = 3 * 24 * 60 - 1 - (3 * 24 * 60 - 1) // 5
-    measure(estate.founder, org, "invites", 10, standing, limit="10", state="open")
-    measure(estate.founder, org, "invites", 200, standing, limit="200", state="current")
-    measure(estate.founder, org, "invites", 1000, None)
-    platform = "/v1/platform/invites"
-    first = measure(estate.founder, platform, "invites", 10, more, limit="10")
-    measure(estate.founder, platform, "invites", 200, more, limit="200", before=first["next_before"])
-    measure(estate.heavy, platform, "invites", 10, more, limit="10")
-    measure(estate.nobody, platform, "invites", 0, 0, limit="10")
-    logs = f"/v1/workgroups/{wg}/logs"
-    first = measure(estate.founder, logs, "queries", 10, more, limit="10")
-    measure(estate.founder, logs, "queries", 200, more, limit="200", before=first["next_before"])
-    profiles = f"/v1/workgroups/{wg}/agent-profiles"
-    whole = len(estate.founder.browser.get(profiles).json()["profiles"])
-    measure(estate.founder, profiles, "profiles", min(10, whole), whole, limit="10")
-    audit = "/v1/me/audit"
-    until = {"to": "2026-11-21T11:59:59.000Z"}  # before the reads this test itself writes to the audit
-    first = measure(estate.heavy, audit, "rows", 10, more, limit="10", **until)
-    measure(estate.heavy, audit, "rows", 200, more, limit="200", before=first["next_before"], **until)
-    past = {"to": format_time(estate.world.hub.clock() - timedelta(seconds=PAST))}
-    first = measure(estate.heavy, audit, "rows", 10, more, limit="10", **past)
-    measure(estate.heavy, audit, "rows", 200, more, limit="200", before=first["next_before"], **past)
-    first = measure(estate.medium, audit, "rows", 10, more, limit="10", **until)
-    measure(estate.medium, audit, "rows", 200, more, limit="200", before=first["next_before"], **until)
-    older = estate.world.rows(
-        "SELECT count(*) FROM hub.audit WHERE actor_id = %s AND org_id IS NULL AND at < %s::timestamptz"
-        " + interval '1 millisecond'",
-        UUID(estate.medium.id),
-        past["to"],
-    )[0][0]
-    first = measure(estate.medium, audit, "rows", 10, older, limit="10", **past)
-    measure(estate.medium, audit, "rows", 200, older, limit="200", before=first["next_before"], **past)
-    first = measure(estate.sparse, audit, "rows", 10, FEW, limit="10", **until)
-    measure(estate.sparse, audit, "rows", FEW - 10, FEW, limit="200", before=first["next_before"], **until)
-    measure(estate.sparse, audit, "rows", 50, None, **until)
-    measure(estate.nobody, audit, "rows", 0, 0, limit="10", **until)
+    _invitations(estate, measure)
+    _logs_and_profiles(estate, measure)
+    _account_audit(estate, measure)
     over = {name: f"{seconds * 1000:.1f} ms" for name, seconds in figures.items() if seconds > BOUND}
     assert over == {}, f"over 100 ms: {over}"

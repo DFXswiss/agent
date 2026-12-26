@@ -8,8 +8,9 @@ beside an empty page. Only a paged answer (`agent_hub.events.paging.Window.paged
 and `limit` runs the statement of the rows alone and answers as before.
 
 The caller names what is counted (`count`) and what is listed (`rows`): both take the same conditions, but the count
-takes no cursor, so every page names the same total. `count` must read one range of an index that holds only rows it
-counts, or a range that is bounded by itself: a `LIMIT` bounds the rows found, not the rows a filter throws away.
+takes no cursor: the total does not depend on the cursor, but may change between two requests. `count` must read one
+range of an index that holds only rows it counts, or a range that is bounded by itself: a `LIMIT` bounds the rows
+found, not the rows a filter throws away.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from typing import Any
 
 import psycopg
 
+from agent_hub.errors import HubError
 from agent_hub.events import paging
 
 Connection = psycopg.Connection[Any]
@@ -34,6 +36,15 @@ class Page:
     rows: list[tuple[Any, ...]]
     more: bool
     fields: dict[str, int]
+
+
+def bounded_limit(text: str | None) -> str | None:
+    """The `limit` of a request with its length bounded first, for the routes of these lists: a text longer than the
+    largest limit is `400 request_invalid` before `agent_hub.events.routes.parse_count` converts it, which fails on
+    thousands of digits."""
+    if text is not None and len(text) > len(str(paging.LIST_MAX)):
+        raise HubError("request_invalid", detail={"pointers": ["/limit"]})
+    return text
 
 
 def joined(count: str, rows: str, order: str) -> str:

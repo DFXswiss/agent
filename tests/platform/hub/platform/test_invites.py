@@ -65,8 +65,11 @@ def test_the_list_pages_and_is_capped(plat: Platform, hub: HubHarness, monkeypat
     monkeypatch.setattr(platform_invites, "MAX_LISTED", 2)
     capped = client.get("/v1/platform/invites").json()
     assert ([item["invite_id"] for item in capped["invites"]], capped["truncated"]) == (order[:2], True)
-    response = client.get("/v1/platform/invites", params={"limit": "0"}, extensions={"contract": False})
-    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+    # the last one has more digits than Python converts
+    refused = [("before", ""), ("before", "x"), ("limit", ""), ("limit", "0"), ("limit", "1" * 4301)]
+    for name, value in refused:
+        response = client.get("/v1/platform/invites", params={name: value}, extensions={"contract": False})
+        assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
 
 
 def test_an_inviter_creates_lists_and_revokes(plat: Platform, hub: HubHarness) -> None:

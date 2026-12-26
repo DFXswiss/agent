@@ -44,6 +44,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.credentials.eligibility import org_device_ids
 from agent_hub.device.features import AGENT_PROFILES, outdated_devices
 from agent_hub.errors import HubError
+from agent_hub.events import totals
 from agent_hub.events.paging import LIST_MAX
 from agent_hub.events.routes import parse_count
 from agent_hub.features import TASK_HANDLING
@@ -182,7 +183,7 @@ async def list_profiles(
 ) -> dict[str, Any]:
     user, wg_id = user_id(principal), path_id(wg)
     # `limit` (1 to 200): the first profiles by name with the `total` of them all; without it every profile, no total
-    first = None if limit is None else parse_count(limit, LIST_MAX, 1, LIST_MAX)
+    first = None if limit is None else parse_count(totals.bounded_limit(limit), LIST_MAX, 1, LIST_MAX)
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.WG_READ, wg_id=wg_id)
