@@ -4,6 +4,7 @@ Status: Proposed (2026-12-22).
 It amends [ADR-902](902-no-ci-before-review-1.md) (the gate posts a status before each dispatch; the last step of each light job runs after a failure, pinned whole).
 It amends [ADR-1065](1065-a38-test-and-review-protocol.md) sections 9 and 11 (the jobs of the release suites show in no pull request's checks; each suite shows as a commit status).
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the release suites are removed, so a heavy suite's status shows on the commit it tested and on no release pull request; `platform-heavy-results-check.yml` posts the status `heavy results check`, which informs and which no ruleset requires.
+Changed by [ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md): the part `platform` of `platform-pr-check` runs the static checks and posts their status `platform-static / static (workflow_dispatch)`; `platform-static` posts none, so the gate posts none for its dispatch.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
