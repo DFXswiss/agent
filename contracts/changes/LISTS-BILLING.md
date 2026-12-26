@@ -26,7 +26,7 @@ A request without one of the new parameters gets exactly the answer of before.
 
 ## Compatibility
 - An older client works with a newer hub: it sends none of the parameters.
-- A hub without this change refuses the new parameters with `400 request_invalid`, so the hub part is deployed first.
+- The hub image contains the web client and both ship in one release: the web part merges after its hub part and needs no fallback.
 
 ## Fixtures
 - `org-billing.request`: `valid/preview.json`, `valid/page.json`, `invalid/part-other.json`, `invalid/limit-over.json`.
