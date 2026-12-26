@@ -3,7 +3,8 @@
 Status: Accepted (2026-12-10, the owner's decision of the same day); amends [ADR-320](320-hosted-orchestrator.md) §3
 and its "Change of 2026-12-04", [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md) §8 and
 [ADR-094](094-rights-profiles-and-agent-roles.md) §2 (the right `browser.input`) and the test of the hosted orchestrator
-in [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2 (by its profile name alone)
+in [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2 (by its profile name alone).
+Amended by [ADR-2807](2807-both-orchestrators-of-a-user-have-the-same-mission.md): the profile also has the coordinating GitHub writes `github.comment`, `github.create_issue`, `github.update_issue` and `github.update_pull_request`, which §1 and §3 still leave out.
 
 - [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [E-11](../KONZEPT.md#e-11), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
