@@ -2415,8 +2415,9 @@ def decide(
     with the hint `reconcile {}` on `effects`. With a recorded order the hub writes what follows from it for a runner
     that obeys (`_written`: the wait of the session and the audit `session.model_switched`); the notification rows
     of a switch go to `notices`, which the caller publishes after its commit. A decision made again locks the task
-    row first - before the lock of the audit chain the decision takes, the order of every other writer of a
-    session."""
+    row first with `lock_task`, which takes the global audit lock right before the row - the one order of every writer
+    of a task and its sessions (`agent_hub.sessions.taskstate`): the audit lock, the task rows, the session rows, the
+    audit rows; the decision's own lock of the audit chain is then taken again without waiting."""
     facts = facts_of(connection, session_id, now, root_key, verified)
     if facts is None:
         return None
@@ -2552,9 +2553,10 @@ def _held(connection: Connection, task: TaskRow | None, judged: Judged) -> None:
     """Write the hold by urgency that begins or ends with the recorded order (ADR-1148 section 6 point 4), in the
     transaction that records it and under the task's row lock: the row the decision made again locked (`task`), else
     - a placement - the row its caller holds already (`agent_hub.sessions.lifecycle`: every caller of `place` holds
-    the task row or has just created it), which `lock_task` takes again without waiting, so no lock is taken after the
-    lock of the audit chain that another transaction could hold the other way round. The hold writes only rows of its
-    session (`urgency.store.record`), never the organization's stored figure."""
+    the task row or has just created it, after the global audit lock), which `lock_task` takes again without waiting,
+    together with the audit lock it holds already - so nothing here waits for a lock in another order than the one of
+    `agent_hub.sessions.taskstate`. The hold writes only rows of its session (`urgency.store.record`), never the
+    organization's stored figure."""
     if judged.verdict is None or judged.subject is None or not judged.verdict.differs:
         return
     held = task or lock_task(connection, judged.subject.task)
@@ -3216,8 +3218,9 @@ def decide_again(
     IDs; the sessions asked. `raised_from`: the decisions are made for a raise of their task's urgency from this
     urgency (`agent_hub.urgency.task_fields`, ADR-1148 section 3 point 3). `after_answer` as for `decide`: only the
     periodic review, the job `urgency.sweep` and the notification worker name it. The task
-    rows of all of them are locked first, in the order of their IDs, so two callers never hold them in different
-    orders and none is taken after the lock of the audit chain of these decisions. A session whose order stays the
+    rows of all of them are locked first, in the order of their IDs, after the global audit lock (`lock_tasks`), so two
+    callers never hold them in different orders and none waits for the audit lock while it holds a row. A session whose
+    order stays the
     same gets no new one. Without a bound configuration nothing is decided (`access.undecided`)."""
     known = bound.access()
     if known is None:
@@ -3225,7 +3228,7 @@ def decide_again(
             LOG.warning("access.undecided session=%s trigger=%s reason=unbound", session, trigger)
         return []
     asked = sorted(set(sessions))
-    # every task row first, in one order, before the first decision takes the lock of the audit chain
+    # the audit lock and every task row first, in one order, before the first decision (which holds both already)
     lock_tasks(connection, asked)
     # one pass for all of them: the platform state and each organization's figure are read once (ADR-1191 section 4),
     # and the open holds of all of them in one statement at the first ask - after the task rows are locked, so a hold
