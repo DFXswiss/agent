@@ -14,10 +14,10 @@
 --
 -- `usage_day_fill`: one row per source, which hours are in its day rows (from `folded_from` to `folded_to`) and where
 -- the past ends (`fill_to`). No row: none is. The job `subscriptions.sum_usage_days`
--- (`agent_hub.subscriptions.usagedays`) writes the row, then sums one finished hour per transaction, forward as hours
--- end and backward to the oldest stored slot. A reader takes every other hour from the five-minute rows, so its
--- figures are the same before, during and after that. This migration sums nothing itself: its statement would grow
--- with the stored use.
+-- (`agent_hub.subscriptions.usagedays`) writes the row and sums the past, back to the oldest stored slot, before the
+-- hub serves a request, some hours per transaction; then each hour that ended. A reader takes every other hour from
+-- the five-minute rows, so its figures are the same before, during and after that. This migration sums nothing itself:
+-- its statement would grow with the stored use.
 --
 -- `token_usage_late`, `subscription_usage_late`: what a write added to an hour that is summed already. The triggers
 -- below insert the difference, for every writer: this release's code, the previous hub code, which runs on this

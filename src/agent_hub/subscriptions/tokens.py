@@ -88,18 +88,20 @@ HOURS = (
     f"WITH {usagedays.RANGES.format(source=usagedays.TOKEN_USAGE.name)}"
     f" SELECT d.user_id, NULL::text, NULL::int, {usagedays.DAYS}"
     f" FROM hub.token_usage_person_day d WHERE d.org_id = %(org)s AND {usagedays.IN_DAYS} GROUP BY 1"
-    f" UNION ALL SELECT NULL::uuid, d.access, {usagedays.DAY_AT}, {usagedays.DAY}, NULL, NULL"
-    f" FROM hub.token_usage_access_day d WHERE d.org_id = %(org)s AND {usagedays.IN_DAYS}"
+    f" UNION ALL SELECT NULL::uuid, d.access, NULL, {usagedays.DAYS}"
+    f" FROM hub.token_usage_access_day d WHERE d.org_id = %(org)s AND {usagedays.IN_DAYS} GROUP BY 2"
+    f" UNION ALL SELECT NULL::uuid, NULL, {usagedays.DAY_AT}, {usagedays.DAY_SUMS}, NULL, NULL"
+    f" FROM hub.token_usage_access_day d WHERE d.org_id = %(org)s AND {usagedays.IN_DAYS} GROUP BY 3"
     f" UNION ALL SELECT u.user_id, u.access, {usagedays.SLOT_AT}, ARRAY[sum({usagedays.TOKENS})::bigint], NULL, NULL"
     " FROM r JOIN hub.token_usage u ON u.slot >= r.lo AND u.slot < r.hi WHERE u.org_id = %(org)s GROUP BY 1, 2, 3"
     f" UNION ALL SELECT u.user_id, u.access, {usagedays.SLOT_AT}, ARRAY[sum(u.tokens)::bigint], NULL, NULL"
     f" FROM hub.token_usage_late u WHERE u.org_id = %(org)s AND {usagedays.LATE_IN} GROUP BY 1, 2, 3"
 )
 """The tokens of the organization's sessions over the span, in one statement and so at one moment
-(`agent_hub.subscriptions.usagedays`): one row per person (no access kind) with all of the person's days and one per
-day and access kind (no person) by their primary keys, and per hour, person and access kind the slots that are not
+(`agent_hub.subscriptions.usagedays`): one row per person and one per access kind with all of their days, and one per
+day with the 24 hours of all of them, by the primary keys; per hour, person and access kind the slots that are not
 summed, by the index `token_usage_org`, and the late rows, by `token_usage_late_org`. Each row: person, access kind, the
-place of its first hour in the span and the tokens of its hours - of a person's days their places, their figures as text
+place of its first hour in the span and the tokens of its hours - of a line's days their places, their figures as text
 and their sum (`usagedays.DAYS`)."""
 
 
@@ -186,6 +188,12 @@ def _text(figures: Iterable[int]) -> str:
     return ",".join(map(str, figures))
 
 
+def _used(lines: Mapping[Any, usagedays.Line]) -> list[Written]:
+    """The lines of a split that hold tokens."""
+    written = ((str(name), *line.written()) for name, line in lines.items())
+    return [(name, total, figures) for name, figures, total in written if total > 0]
+
+
 def _lines(name: str, lines: Sequence[Written]) -> str:
     """The lines of a split as JSON; `name` is the field of their person or access kind, whose text needs no escape."""
     found = (f'{{"{name}":"{line}","total":{total},"tokens":[{figures}]}}' for line, total, figures in lines)
@@ -210,27 +218,20 @@ def answer(connection: Connection, org: UUID, query: Query) -> bytes:
     from the days' text (`usagedays.Line`), not from its numbers (ADR-2880 point 8)."""
     span = usagedays.span_of(query.since, query.until, query.minute)
     people: dict[UUID, usagedays.Line] = defaultdict(partial(usagedays.Line, span))
-    kinds: dict[str, list[int]] = defaultdict(span.line)
+    kinds: dict[str, usagedays.Line] = defaultdict(partial(usagedays.Line, span))
+    hours = span.line()  # every token has one person and one access kind, so the lines of either split add up to it
     connection.execute(usagedays.NO_JIT)
-    rows = connection.execute(HOURS, {"org": org, **span.params}).fetchall()
-    for user, access, at, figures, text, total in rows:
-        if access is None:
-            people[user].put(figures, text, total)
+    for user, access, at, figures, text, total in connection.execute(HOURS, {"org": org, **span.params}).fetchall():
+        if text is not None:
+            line = kinds[access] if user is None else people[user]
+            line.put(figures, text, total)
             continue
-        span.put(kinds[access], at, figures)
+        span.put(hours, at, figures)
         if user is not None:
             people[user].add(at, figures[0])
-    persons: list[Written] = []
-    for user, line in people.items():
-        text, total = line.written()
-        if total > 0:
-            persons.append((str(user), total, text))
-    persons.sort(key=lambda line: (-line[1], line[0]))
-    categories: list[Written] = [
-        (kind, total, _text(kinds[kind])) for kind in ACCESS if kind in kinds and (total := sum(kinds[kind])) > 0
-    ]
-    # every token has one person and one access kind, so the lines of either split add up to the hours
-    hours = [sum(values) for values in zip(span.line(), *kinds.values(), strict=True)]
+            kinds[access].add(at, figures[0])
+    persons = sorted(_used(people), key=lambda line: (-line[1], line[0]))
+    categories = sorted(_used(kinds), key=lambda line: ACCESS.index(line[0]))
     bars = (
         f'{{"start":"{start}","tokens":{found}}}' for start, found in zip(starts(query, span.count), hours, strict=True)
     )

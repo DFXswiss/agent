@@ -16,7 +16,7 @@ at once; the same answers byte for byte without and with the day rows; a push wi
 eight writers at once; the deletion of a subscription.
 """
 
-# ruff: noqa: T201, PLC0415, S603, S608
+# ruff: noqa: PLC0415
 # (a measurement script, outside the linted paths of the Makefile like `outbox-push/`)
 
 from __future__ import annotations
@@ -30,9 +30,10 @@ from hashlib import sha256
 
 
 def client(port: int) -> None:
-    """The client's process: one thread and connection per reader, its requests one after the other."""
+    """The client's process: one thread and connection per reader, its requests one after the other. It hashes the
+    answers once all are read: on one core its work would count as the hub's."""
     readers = json.load(sys.stdin)
-    answers: list[list[tuple[str, int, float, str]]] = [[] for _ in readers]
+    answers: list[list[tuple[str, int, bytes]]] = [[] for _ in readers]
     gate = threading.Barrier(len(readers))
 
     def read(number: int) -> None:
@@ -40,12 +41,9 @@ def client(port: int) -> None:
         connection.connect()
         gate.wait()
         for path, headers in readers[number]:
-            begun = time.perf_counter()
             connection.request("GET", path, headers=headers)
             answer = connection.getresponse()
-            body = answer.read()
-            took = time.perf_counter() - begun
-            answers[number].append((path, answer.status, took, sha256(body).hexdigest()))
+            answers[number].append((path, answer.status, answer.read()))
         connection.close()
 
     threads = [threading.Thread(target=read, args=(number,)) for number in range(len(readers))]
@@ -53,7 +51,8 @@ def client(port: int) -> None:
         thread.start()
     for thread in threads:
         thread.join()
-    json.dump([item for found in answers for item in found], sys.stdout)
+    found = [(path, status, sha256(body).hexdigest()) for read_ in answers for path, status, body in read_]
+    json.dump(found, sys.stdout)
 
 
 if __name__ == "__main__" and sys.argv[1:2] == ["client"]:
@@ -72,7 +71,6 @@ from uuid import UUID  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-import psycopg  # noqa: E402
 import pytest  # noqa: E402
 
 from agent_core.record.connection import parse_connection_string  # noqa: E402
@@ -137,7 +135,10 @@ class Bench:
         self.database = fixtures.get("migrated_db")
         self.clock = fixtures.get("clock")
         self.key = browser_key(self.meter.scene.writer)
-        self.paths = {"workspace": f"/v1/orgs/{self.meter.desk.org}/usage/hours", "caller": "/v1/me/subscriptions/usage/hours"}
+        self.paths = {
+            "workspace": f"/v1/orgs/{self.meter.desk.org}/usage/hours",
+            "caller": "/v1/me/subscriptions/usage/hours",
+        }
         self.kept: dict[str, str] = {}
         self.over: list[str] = []
         self.signed = 0
@@ -158,7 +159,7 @@ class Bench:
         command = [sys.executable, "-I", str(Path(__file__).resolve()), "client", str(self.live.port)]
         done = subprocess.run(command, input=json.dumps(work), capture_output=True, text=True, check=True)
         snapshot = figures.snapshot()
-        for path, status, _took, digest in json.loads(done.stdout):
+        for path, status, digest in json.loads(done.stdout):
             if status != 200:
                 sys.exit(f"{path}: status {status}")
             if self.kept.setdefault(path, digest) != digest:
@@ -174,7 +175,9 @@ class Bench:
                 for readers, each in ((1, one), (6, six)):
                     self.row(phase, route, span, readers, *self.read(route, span, readers, each))
 
-    def row(self, phase: str, route: str, span: str, readers: int, request: float, statement: float, count: int) -> None:
+    def row(
+        self, phase: str, route: str, span: str, readers: int, request: float, statement: float, count: int
+    ) -> None:
         mark = "" if max(request, statement) <= 100 else " OVER"
         say(f"| {phase} | {route} | {span} | {readers} | {count} | {request:.1f} | {statement:.1f} |{mark}")
 
@@ -217,7 +220,9 @@ def migration(bench: Bench) -> None:
     time.sleep(0.2)
     stop.set()
     thread.join()
-    say(f"migration: {took:.1f} ms in all, slowest statement {longest:.1f} ms; a writer beside it waited at most {max(waits):.1f} ms")
+    say(
+        f"migration: {took:.1f} ms in all, slowest statement {longest:.1f} ms; a writer beside it waited at most {max(waits):.1f} ms"
+    )
     with database.admin() as admin:
         admin.execute("DELETE FROM hub.token_usage WHERE model_id = 'far'")
 
@@ -253,17 +258,20 @@ def fill(bench: Bench) -> None:
     steps = jobs.sum_usage_days(bench.live.app.state.hub)
     took = time.perf_counter() - begun
     slowest = max(figures.snapshot().statements, key=lambda kept: kept.largest)
-    say(f"first pass: {took:.1f} s, {steps} steps, slowest statement {slowest.largest * 1000:.1f} ms: {slowest.shape.text[:60]}")
+    say(
+        f"first pass: {took:.1f} s, {steps} steps, slowest statement {slowest.largest * 1000:.1f} ms: {slowest.shape.text[:60]}"
+    )
     say(f"the past is summed: {'yes' if all(done for _source, done, _at in bench.marks()) else 'NO'}")
 
 
 def beside(bench: Bench) -> None:
-    """Both routes while the job runs its passes and a writer adds to summed hours all the time."""
+    """Both routes while the job runs its passes, five times as often as in the hub, and a writer adds to summed hours
+    all the time."""
     ended, passes, wrote = threading.Event(), [0, 0], [0]
     database, late = bench.database, bench.clock() - timedelta(hours=5)
 
     def job() -> None:
-        while not ended.wait(jobs.DAY_SECONDS):
+        while not ended.wait(jobs.DAY_SECONDS / 5):
             passes[1] += jobs.sum_usage_days(bench.live.app.state.hub)
             passes[0] += 1
 
@@ -276,7 +284,7 @@ def beside(bench: Bench) -> None:
     threads = [threading.Thread(target=job), threading.Thread(target=write)]
     for thread in threads:
         thread.start()
-    bench.cases("beside the job", 15, 5)
+    bench.cases("beside the job", 30, 10)
     ended.set()
     for thread in threads:
         thread.join()
@@ -303,7 +311,9 @@ def writes(bench: Bench) -> None:
             thread.start()
         for thread in threads:
             thread.join()
-        say(f"push, {name}, {writers} at once: slowest {max(took):.1f} ms, median {sorted(took)[len(took) // 2]:.2f} ms")
+        say(
+            f"push, {name}, {writers} at once: slowest {max(took):.1f} ms, median {sorted(took)[len(took) // 2]:.2f} ms"
+        )
 
     now, late = bench.clock(), bench.clock() - timedelta(hours=5)
     for state in ("DISABLE", "ENABLE ALWAYS"):
@@ -315,7 +325,9 @@ def writes(bench: Bench) -> None:
                 turn(f"{name}, {word}", writers, at, 100_000 if state == "DISABLE" else 900_000)
     meter = bench.meter
     timing.TIMINGS = figures = timing.Timings()
-    primary = meter.rows("SELECT id::text FROM hub.credential WHERE is_primary AND kind = 'claude_subscription' LIMIT 1")[0][0]
+    primary = meter.rows(
+        "SELECT id::text FROM hub.credential WHERE is_primary AND kind = 'claude_subscription' LIMIT 1"
+    )[0][0]
     _task, session = meter.session("subscription")
     for number in range(60):
         at = meter.time(-600 if number % 2 else -18_000)
@@ -325,7 +337,9 @@ def writes(bench: Bench) -> None:
     snapshot = figures.snapshot()
     for found in snapshot.routes:
         if "outbox" in found.route:
-            say(f"{found.method} {found.route}: {found.count} pushes over the API, slowest {found.largest * 1000:.1f} ms")
+            say(
+                f"{found.method} {found.route}: {found.count} pushes over the API, slowest {found.largest * 1000:.1f} ms"
+            )
     slowest = max(snapshot.statements, key=lambda kept: kept.largest)
     say(f"  slowest statement {slowest.largest * 1000:.1f} ms: {slowest.shape}"[:300])
     for source in usagedays.SOURCES:
@@ -336,14 +350,39 @@ def writes(bench: Bench) -> None:
 
 
 def deletion(bench: Bench) -> None:
-    """`DELETE FROM hub.credential` of one subscription, rolled back: in all and per foreign key."""
+    """The deletion of a subscription: the request with and without its day rows, and its statement, rolled back, in all
+    and per foreign key."""
+    further = "SELECT id FROM hub.credential WHERE kind = 'claude_subscription' AND NOT is_primary ORDER BY id LIMIT 7"
+    records = bench.meter.rows(further)
+    for number, record in enumerate(records[:6]):
+        word = "with its day rows"
+        if number % 2:
+            word = "without a day row, as before this change"
+            with bench.database.admin() as admin:
+                for days in usagedays.SUBSCRIPTION_USAGE.days:
+                    admin.execute(f"DELETE FROM {days.table} WHERE credential_id = %s", record)
+        timing.TIMINGS = figures = timing.Timings()
+        answer = bench.meter.scene.writer.browser.delete(f"/v1/subscriptions/{record[0]}")
+        if answer.status_code != 200:
+            sys.exit(f"deletion: {answer.status_code} {answer.text}")
+        snapshot = figures.snapshot()
+        request, statement = (
+            max(found.largest for found in kind) * 1000 for kind in (snapshot.routes, snapshot.statements)
+        )
+        say(f"DELETE /v1/subscriptions/{{id}} {word}: {request:.1f} ms, slowest statement {statement:.1f} ms")
     with bench.database.admin(autocommit=False) as admin:
-        for record in admin.execute("SELECT id FROM hub.credential WHERE kind = 'claude_subscription' LIMIT 3").fetchall():
+        for record in records[6:]:
             counts = [
                 admin.execute(f"SELECT count(*) FROM {table} WHERE credential_id = %s", record).fetchone()[0]  # type: ignore[index]
-                for table in ("hub.subscription_usage", "hub.subscription_usage_org_day", "hub.subscription_usage_person_day")
+                for table in (
+                    "hub.subscription_usage",
+                    "hub.subscription_usage_org_day",
+                    "hub.subscription_usage_person_day",
+                )
             ]
-            plan = admin.execute(f"EXPLAIN (ANALYZE, COSTS OFF) DELETE FROM hub.credential WHERE id = '{record[0]}'").fetchall()
+            plan = admin.execute(
+                f"EXPLAIN (ANALYZE, COSTS OFF) DELETE FROM hub.credential WHERE id = '{record[0]}'"
+            ).fetchall()
             say(f"deletion of a subscription, rows (five minutes, per organization, per person) {counts}:")
             for (line,) in plan:
                 if "Execution" in line or ("Trigger" in line and float(line.split("time=")[1].split()[0]) >= 1):
@@ -366,7 +405,9 @@ def main() -> None:
         meter = fixtures.get("meter")
         begun = time.perf_counter()
         test_usage_days_timing._seed(meter, fixtures.get("migrated_db"))
-        rows = meter.rows("SELECT (SELECT count(*) FROM hub.token_usage), (SELECT count(*) FROM hub.subscription_usage)")
+        rows = meter.rows(
+            "SELECT (SELECT count(*) FROM hub.token_usage), (SELECT count(*) FROM hub.subscription_usage)"
+        )
         say(f"== {sessions} sessions at a time: {rows[0]} rows, seeded in {time.perf_counter() - begun:.0f} s")
         sys.setswitchinterval(SWITCH_INTERVAL_S)
         with live_hub(fixtures.get("hub"), free_port(0)) as live:
@@ -386,15 +427,19 @@ def main() -> None:
             for table in (*OLD[:2], *NEW):
                 count = meter.rows(f"SELECT count(*) FROM {table}")[0][0]
                 with bench.database.admin() as admin:
-                    size = admin.execute("SELECT pg_size_pretty(pg_total_relation_size(%s::regclass))", (table,)).fetchone()
+                    size = admin.execute(
+                        "SELECT pg_size_pretty(pg_total_relation_size(%s::regclass))", (table,)
+                    ).fetchone()
                 say(f"  {table}: {count} rows, {size and size[0]}")
-            say(f"answers equal without and with the day rows: {'no' if bench.over else 'yes'} ({len(bench.kept)} questions)")
+            say(
+                f"answers equal without and with the day rows: {'no' if bench.over else 'yes'} ({len(bench.kept)} questions)"
+            )
             for line in sorted(set(bench.over)):
                 say(line)
             bench.kept.clear()  # the late rows change the figures
             late = test_usage_days_timing._late(meter)
             say(f"slowest write of a summed slot {late:.1f} ms")
-            bench.cases("late rows", 15, 5)
+            bench.cases("late rows", 30, 10)
             bench.kept.clear()
             beside(bench)
             bench.over.clear()  # the writer changed the figures between two answers
