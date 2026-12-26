@@ -188,6 +188,7 @@ def test_every_route_and_statement_stays_below_100_ms(
             plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + sql, params).fetchall())
             print(f"plan {name}\n{plan}")
             assert "Seq Scan" not in plan, (name, plan)
+            assert name != "RUNS" or "gh_workflow_run_open" in plan, plan  # never the whole primary key
             taken = []
             for _ in range(CALLS):
                 with connection.transaction(force_rollback=True):

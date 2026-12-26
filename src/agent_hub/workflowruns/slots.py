@@ -71,8 +71,10 @@ RUNS = (
     "SELECT w.id FROM hub.gh_workflow_run w WHERE w.repository_id = %(github)s AND w.owner = %(owner)s"
     " AND w.status <> 'completed' AND w.as_of > %(since)s AND w.workflow_file = ANY(%(files)s)"
     " AND (w.head_branch = %(branch)s OR w.head_branch IS NULL) AND NOT EXISTS (SELECT 1 FROM hub.gh_workflow_run n"
-    " WHERE n.id = w.id AND n.owner = w.owner AND n.attempt > w.attempt) ORDER BY w.id LIMIT 1"
+    " WHERE n.id = w.id AND n.owner = w.owner AND n.attempt > w.attempt) ORDER BY w.as_of, w.id LIMIT 1"
 )
+"""An unfinished run that holds the slot, the one GitHub named longest ago. In the order of the partial index of the
+unfinished runs (`gh_workflow_run_open`): by the ID alone, `LIMIT 1` made the planner walk the whole primary key."""
 NOBODY = UUID(int=0)
 
 
