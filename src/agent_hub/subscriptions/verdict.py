@@ -43,6 +43,13 @@ of the record it stores (`keep`, called by `agent_hub.credentials.records.verifi
 request and every hour after (`warm`; a failure never stops the start, and a failure of one owner leaves the others to
 it). A verdict that meets bytes not checked yet - a changed key, a record beyond `SIGNED_KEPT`, one a failed pass left
 out - checks them itself, as before: no check is ever skipped, and no record counts as verified without one.
+
+One reader never checks in its request: the organization's list (`GET /v1/orgs/{org}/subscriptions`), whose records can
+be 401 with both agent programs full (ADR-1882, "Built: a limit per program" point 7). It asks with `check` off and gets
+the third answer `unchecked` for a record without a kept check: neither verified nor refused, and never counted as
+verified. The list names these records, and the hub makes their checks right after the answer (`check`, called by
+`agent_hub.subscriptions.checks`), so the next read finds them kept. Nobody else asks with `check` off, so no decision
+ever meets `unchecked`.
 """
 
 from __future__ import annotations
@@ -51,8 +58,9 @@ import hashlib
 import json
 import logging
 import threading
+import time
 from collections import OrderedDict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Any
@@ -80,8 +88,14 @@ from agent_hub.orgs.logs import member_orgs, org_row, platform_state, verified_l
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.subscriptions")
-"""The log of `warm`'s failures (`subscriptions.warm_signatures ...`)."""
+"""The log of the failures of `warm` (`subscriptions.warm_signatures ...`) and `check` (`subscriptions.check_signatures
+...`)."""
+WARM_NAME, CHECK_NAME = "subscriptions.warm_signatures", "subscriptions.check_signatures"
 VERIFIED, UNVERIFIABLE = "verified", "unverifiable"
+UNCHECKED = "unchecked"
+"""The answer for a record whose signature check is not made yet, only to a reader that asks with `check` off."""
+_NOT_MADE: Any = object()
+"""The answer of `_signed_epoch` with `check` off when it keeps no check of the bytes under the key."""
 KINDS = frozenset({SUBSCRIPTION, "openai_subscription"})
 """The subscription kinds this rule judges, each sealed under the owner's `CK` (`agent_hub.crypto.credential.KINDS`):
 the first program's records and the second agent program's own login (`agent_hub.subscriptions.store.FAMILY_KINDS`,
@@ -93,6 +107,11 @@ _SIGNED: OrderedDict[bytes, Any] = OrderedDict()
 _SIGNED_LOCK = threading.Lock()
 WARM_PAGE = 200
 """The records one transaction of `warm` reads and checks."""
+CHECK_PAGE = 20
+"""The records one transaction of `check` reads and checks."""
+CHECK_PAUSE_SECONDS = 0.02
+"""The pause between two pages of `check`: it runs in the hub's process beside its requests (as
+`agent_hub.subscriptions.jobs.FILL_PAUSE_SECONDS`)."""
 _WARM = "SELECT id, owner_id FROM hub.credential WHERE kind = ANY(%s) AND id > %s ORDER BY id LIMIT %s"
 """The next page of the stored subscription records (`warm`), by the primary key."""
 _WARM_UPLOADED = (
@@ -196,22 +215,27 @@ def verdict(
     epochs: set[int],
     writers: Writers | None = None,
     platform: PlatformState | None = None,
+    *,
+    check: bool = True,
 ) -> str:
     """`verified` or `unverifiable` for one stored record of the owner (module docstring); `epochs`: `_epochs`;
-    `writers`: the writers looked up in this read so far (a new lookup with `platform` without)."""
+    `writers`: the writers looked up in this read so far (a new lookup with `platform` without). With `check` off a
+    signature without a kept check is not checked, and the answer is `unchecked`."""
     found = writers or Writers(connection, identity.owner.id, platform, org=identity.owner.kind == ORG)
-    return judged(identity, epochs, found)[0]
+    return judged(identity, epochs, found, check=check)[0]
 
 
-def judged(identity: Identity, epochs: set[int], writers: Writers) -> tuple[str, bytes]:
+def judged(identity: Identity, epochs: set[int], writers: Writers, *, check: bool = True) -> tuple[str, bytes]:
     """`verdict` with the signing key of the author it checked the signature under (empty when the header names no
     writer of the owner's records): the stored verdict of the access decision binds it
-    (`agent_hub.models.candidate_rows`, ADR-1963 section 3)."""
+    (`agent_hub.models.candidate_rows`, ADR-1963 section 3), which never asks with `check` off."""
     author = _author(identity)
     key = None if author is None else writers.key(author)
     if key is None:
         return UNVERIFIABLE, b""
-    epoch = _signed_epoch(identity.header_text, identity.ct, identity.sig, key)
+    epoch = _signed_epoch(identity.header_text, identity.ct, identity.sig, key, check=check)
+    if epoch is _NOT_MADE:
+        return UNCHECKED, key
     return (VERIFIED if epoch is not None and epoch in epochs else UNVERIFIABLE), key
 
 
@@ -240,18 +264,21 @@ def verify_stored(header: object, ct: bytes, sig: bytes, key: bytes) -> dict[str
     return checked
 
 
-def _signed_epoch(header_text: str, ct: bytes, sig: bytes, key: bytes) -> Any:
+def _signed_epoch(header_text: str, ct: bytes, sig: bytes, key: bytes, *, check: bool = True) -> Any:
     """The epoch the header of a stored record names when its signature verifies under `key`, else None (step 3 of
     the module docstring). Kept by the digest of the exact stored bytes and the key (`_signed_digest`, the last
     `SIGNED_KEPT` checks): the check of the same bytes under the same key always gives the same answer, while the
     list, the figures and the hours of every page load ask it for every record again (owner rule 2026-12-12: the page
     loads within 100 ms). Which key is the author's and which epochs count are read from the database at every
-    verdict, so a changed key or a removed epoch takes effect at once."""
+    verdict, so a changed key or a removed epoch takes effect at once. With `check` off a missing check is not made:
+    the answer is `_NOT_MADE`."""
     found = _signed_digest(header_text, ct, sig, key)
     with _SIGNED_LOCK:
         if found in _SIGNED:
             _SIGNED.move_to_end(found)
             return _SIGNED[found]
+    if not check:
+        return _NOT_MADE
     header = json.loads(header_text)
     try:
         epoch = verify_stored(header, ct, sig, key).get("epoch")
@@ -295,7 +322,35 @@ def warm(connect: Callable[[], AbstractContextManager[Connection]], root_key: by
         judged = _stored(connect, root_key)
         _uploaded(connect, SIGNED_KEPT - judged)
     except Exception as error:  # `warm` only fills a cache; the requests check themselves
-        LOG.warning("subscriptions.warm_signatures page_failed error=%s", type(error).__name__)
+        LOG.warning("%s page_failed error=%s", WARM_NAME, type(error).__name__)
+    return judged
+
+
+def check(
+    connect: Callable[[], AbstractContextManager[Connection]],
+    root_key: bytes,
+    owner: UUID,
+    records: Sequence[UUID],
+    *,
+    sleep: Callable[[float], None] = time.sleep,
+) -> int:
+    """Make the signature checks of these records of one owner, which a reader with `check` off answered `unchecked`:
+    their verdicts, `CHECK_PAGE` records per transaction of `connect`, with a pause (`sleep`) between two pages. The
+    records and the keys are read anew, so a record changed since is judged as it is stored now. Nothing is written;
+    the number of records judged. A failure is logged like one of `warm` and leaves the checks unmade: their records
+    stay `unchecked` for that reader, whose next read asks for them again."""
+    judged = 0
+    try:
+        for start in range(0, len(records), CHECK_PAGE):
+            if start:
+                sleep(CHECK_PAUSE_SECONDS)
+            pairs = [(record, owner) for record in records[start : start + CHECK_PAGE]]
+            with connect() as connection:
+                platform = _platform(connection, root_key, CHECK_NAME)
+                if platform is not _UNREADABLE:
+                    judged += _owner(connection, owner, pairs, platform, CHECK_NAME)
+    except Exception as error:  # the records stay `unchecked`, never verified
+        LOG.warning("%s page_failed error=%s", CHECK_NAME, type(error).__name__)
     return judged
 
 
@@ -307,13 +362,13 @@ def _stored(connect: Callable[[], AbstractContextManager[Connection]], root_key:
             page = connection.execute(_WARM, (kinds, after, min(WARM_PAGE, SIGNED_KEPT - judged))).fetchall()
             if not page:
                 break
-            platform = _platform(connection, root_key)
+            platform = _platform(connection, root_key, WARM_NAME)
             if platform is not _UNREADABLE:
                 owners: dict[UUID, list[tuple[UUID, UUID]]] = {}
                 for record, owner in page:
                     owners.setdefault(owner, []).append((record, owner))
                 for owner, pairs in owners.items():
-                    judged += _owner(connection, owner, pairs, platform, kinds)
+                    judged += _owner(connection, owner, pairs, platform, WARM_NAME)
         after = page[-1][0]
     return judged
 
@@ -336,13 +391,14 @@ _UNREADABLE: Any = object()
 """The answer of `_platform` for a platform state that could not be read."""
 
 
-def _platform(connection: Connection, root_key: bytes) -> Any:
-    """The verified platform state for one page of `warm`, or `_UNREADABLE` (logged with the kind of the failure)."""
+def _platform(connection: Connection, root_key: bytes, name: str) -> Any:
+    """The verified platform state for one page of `warm` or `check` (`name`), or `_UNREADABLE` (logged with the kind
+    of the failure)."""
     try:
         with connection.transaction():
             return platform_state(connection, root_key)
-    except Exception as error:  # `warm` only fills a cache; the requests check themselves
-        LOG.warning("subscriptions.warm_signatures platform_unreadable error=%s", type(error).__name__)
+    except Exception as error:  # it only fills a cache; no record counts as verified without its check
+        LOG.warning("%s platform_unreadable error=%s", name, type(error).__name__)
         return _UNREADABLE
 
 
@@ -351,15 +407,15 @@ def _owner(
     owner: UUID,
     pairs: list[tuple[UUID, UUID]],
     platform: PlatformState | None,
-    kinds: list[str],
+    name: str,
 ) -> int:
-    """`of_records` for the records of one owner in a savepoint of its own; the number judged, 0 when it failed
-    (logged with the owner and the kind of the failure, never its text)."""
+    """`of_records` for the records of one owner, of both `KINDS`, in a savepoint of its own; the number judged, 0 when
+    it failed (logged under `name` with the owner and the kind of the failure, never its text)."""
     try:
         with connection.transaction():
-            of_records(connection, pairs, platform, kinds=kinds)
-    except Exception as error:  # `warm` only fills a cache; the requests check themselves
-        LOG.warning("subscriptions.warm_signatures owner_failed owner=%s error=%s", owner, type(error).__name__)
+            of_records(connection, pairs, platform, kinds=KINDS)
+    except Exception as error:  # it only fills a cache; no record counts as verified without its check
+        LOG.warning("%s owner_failed owner=%s error=%s", name, owner, type(error).__name__)
         return 0
     return len(pairs)
 
@@ -381,19 +437,31 @@ def _author(identity: Identity) -> str | None:
 
 
 def verdicts(
-    connection: Connection, owner: UUID, identities: list[Identity], platform: PlatformState | None
+    connection: Connection,
+    owner: UUID,
+    identities: list[Identity],
+    platform: PlatformState | None,
+    *,
+    check: bool = True,
 ) -> dict[UUID, str]:
-    """The verdict of every given record of the owner, by record ID; `platform` the verified platform state."""
-    return _verdicts(connection, owner, identities, platform, _epochs(connection, owner))
+    """The verdict of every given record of the owner, by record ID; `platform` the verified platform state; with
+    `check` off no signature is checked, and a record without a kept check is `unchecked` (module docstring)."""
+    return _verdicts(connection, owner, identities, platform, _epochs(connection, owner), check=check)
 
 
 def _verdicts(
-    connection: Connection, owner: UUID, identities: list[Identity], platform: PlatformState | None, epochs: set[int]
+    connection: Connection,
+    owner: UUID,
+    identities: list[Identity],
+    platform: PlatformState | None,
+    epochs: set[int],
+    *,
+    check: bool = True,
 ) -> dict[UUID, str]:
     """`verdicts` with the owner's epochs read already (`_epochs_of`)."""
     org = any(identity.owner == Owner(owner, ORG) for identity in identities)
     writers = Writers(connection, owner, platform, org=org)
-    return {identity.id: verdict(connection, identity, epochs, writers) for identity in identities}
+    return {identity.id: verdict(connection, identity, epochs, writers, check=check) for identity in identities}
 
 
 def of_records(
