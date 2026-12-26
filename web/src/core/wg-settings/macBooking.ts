@@ -24,7 +24,7 @@ export const MAC_BOOKING = 'mac_booking';
 export const macBookingOn = (state: StoreState): boolean => featureOn(state.config.config, MAC_BOOKING);
 
 export type BookingState = 'pending' | 'active' | 'ended' | 'void';
-export type HolderReason = 'moved' | 'released' | 'ended';
+export type HolderReason = 'moved' | 'released' | 'ended' | 'session_ended' | 'task_closed' | 'request_failed';
 
 export interface MacHolder {
   readonly sessionId: string;
@@ -67,7 +67,8 @@ export interface MacAgent {
 
 export interface MacBookingView {
   readonly booking: MacBooking | null;
-  /** The hub's answer whether a member may end the booking now (active, its minimum period passed). */
+  /** The hub's answer whether a member may end the booking now (active, its minimum period passed), or cancel it (a
+   * member's booking that still waits for its box). */
   readonly canEnd: boolean;
   readonly agents: readonly MacAgent[];
   readonly hours: { readonly minimum: number; readonly maximum: number };
@@ -81,7 +82,7 @@ const optionalText = (value: unknown): value is string | null => value === null 
 const whole = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value);
 const optionalWhole = (value: unknown): value is number | null => value === null || whole(value);
 const STATES: readonly string[] = ['pending', 'active', 'ended', 'void'];
-const REASONS: readonly string[] = ['moved', 'released', 'ended'];
+const REASONS: readonly string[] = ['moved', 'released', 'ended', 'session_ended', 'task_closed', 'request_failed'];
 
 function invalid(): never {
   throw new RequestError('response_invalid');

@@ -87,7 +87,7 @@ def holders(bill: Bill) -> list[tuple[Any, ...]]:
 def mac_item(bill: Bill, session: str, ms: int, **extra: Any) -> tuple[str, str | None]:
     """A runtime item of the Mac, numbered after the items the operations helper pushed."""
     bill.meter.seqs[bill.device.id] = bill.meter.outbox.position()
-    return bill.runtime(session, ms, vm_kind="mac", size="mac", vm_id="mac-0000abcd", **extra)
+    return bill.runtime(session, ms, **{"vm_kind": "mac", "size": "mac", "vm_id": "mac-0000abcd", **extra})
 
 
 def charges(bill: Bill) -> list[tuple[int, Json]]:
