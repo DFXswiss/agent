@@ -22,7 +22,8 @@ may read the workgroup (ADR-089) and checks every row again. The hub only reads 
   entries (the most a session sees, ADR-097 section 3): first those of `FIRST_DETAIL_KEYS` (what the row is about),
   then the key the value of `reason` names when the detail has it (the fact a waiting `pr.auto_merge` row waits for,
   ADR-695 section 10 point 6), then the others by key order. `group_by=action`: the counts per action and result of
-  the filtered rows instead (largest first, at most `LIST_MAX` groups, `truncated`).
+  the filtered rows instead (largest first, at most `LIST_MAX` groups, `truncated`). Both read through the kept counts
+  of `agent_hub.audit.counts` (V54); only the counts of one task or session read its rows.
 - **Operations**: the operation rows of every task of the workgroup newest first (`created_at DESC, id DESC`),
   filtered by period, type and state; `group_by=type`: the counts per type, state and error code instead.
 - **Metrics**: the series of `agent_hub.monitoring.read.series` for a session, workgroup VM or work VM of the workgroup
@@ -40,6 +41,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import compat
+from agent_hub.audit import counts as audit_counts
 from agent_hub.audit import period as audit_period
 from agent_hub.audit import query as audit_query
 from agent_hub.audit.period import query_time
@@ -254,26 +256,36 @@ def audit(
     """The audit rows of the workgroup (module docstring); `filters` from `audit_query.parse_filters` without `wg` and
     `actor`; `grouped`: the counts per action and result instead."""
     org = _workgroup(connection, view, wg)
-    # never the spread rows of moves (`agent_hub.audit.query.HIDDEN`), in a count neither
-    clauses = ["org_id = %s", "wg_id = %s", audit_query.HIDDEN]
-    params = list[Any]([org, wg])
-    audit_period.bounds(when.since, when.until, clauses, params)
-    for name, value in filters.items():
-        if name == "action":
-            clauses.append("(action = %s OR left(action, %s) = %s)")
-            params.extend([value, len(value) + 1, value + "."])
-        else:
-            clauses.append(f"{name}_id = %s")
-            params.append(value)
+    action, task, session = (filters.get(name) for name in ("action", "task", "session"))
+    if grouped and task is None and session is None:
+        counted = audit_counts.grouped(connection, org, wg, when.since, when.until, action=action, limit=LIST_MAX + 1)
+        groups = [dict(zip(("action", "result", "count"), item, strict=True)) for item in counted[:LIST_MAX]]
+        return {"groups": groups, "truncated": len(counted) > LIST_MAX}
     if grouped:
+        # never the spread rows of moves (`agent_hub.audit.query.HIDDEN`), in a count neither
+        clauses = ["org_id = %s", "wg_id = %s", audit_query.HIDDEN]
+        params = list[Any]([org, wg])
+        audit_period.bounds(when.since, when.until, clauses, params)
+        if action is not None:
+            clauses.append("(action = %s OR left(action, %s) = %s)")
+            params.extend([action, len(action) + 1, action + "."])
+        for name, value in (("task_id", task), ("session_id", session)):
+            if value is not None:
+                clauses.append(f"{name} = %s")
+                params.append(value)
         return _groups(connection, "hub.audit", ("action", "result"), clauses, params)
-    if before is not None:
-        clauses.append("seq < %s")
-        params.append(audit_query.decode_before(before))
-    found = connection.execute(
-        f"SELECT {audit_query.COLUMNS} FROM hub.audit WHERE {' AND '.join(clauses)} ORDER BY seq DESC LIMIT %s",
-        (*params, limit + 1),
-    ).fetchall()
+    found = audit_counts.page(
+        connection,
+        org,
+        wg,
+        when.since,
+        when.until,
+        action=action,
+        task=task,
+        session=session,
+        before=None if before is None else audit_query.decode_before(before),
+        limit=limit + 1,
+    )
     rows = [audit_query.row(record) for record in found[:limit]]
     for row in rows:
         row["detail"] = detail_entries(row["detail"])

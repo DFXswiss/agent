@@ -26,6 +26,7 @@
   "indexes": [
     "(on_behalf_of, seq DESC) WHERE (on_behalf_of IS NOT NULL)",
     "(wg_id, seq DESC) WHERE (wg_id IS NOT NULL)",
+    "(wg_id, action, seq DESC) WHERE (wg_id IS NOT NULL)",
     "(org_id, at) WHERE (org_id IS NOT NULL)",
     "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))",
     "(agent_id, at) WHERE (agent_id IS NOT NULL)"

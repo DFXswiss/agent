@@ -1,0 +1,201 @@
+"""U-HUB-analysis (kept audit counts, V54, migration `20261226113000_audit_counts`): the pages and counts of
+`GET /v1/device/workgroups/{wg}/audit` read through `hub.audit_count` and never drift from `hub.audit`: before, between
+and after the steps of the job `audit.counts`, for every cut of a period, with every filter, and after the one removal
+of audit rows (`hub.prune_audit_reads`)."""
+
+from __future__ import annotations
+
+import random
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from agent_hub.audit import counts
+from agent_hub.audit.query import COLUMNS, HIDDEN
+from agent_hub.jobs import Job
+from agent_hub.registry import JOBS, concat_sequences
+from tests.platform.hub.analysis.support import Reads
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.orgs.support import World
+
+_ACTIONS = ("operation.failed", "operation.accepted", "hook.denied", "read.device.pull")
+_CURSOR = "SELECT seq FROM hub.audit_count_cursor"
+_DERIVED = (
+    "SELECT a.wg_id, w.minutes, date_bin(make_interval(mins => w.minutes), a.at, timestamptz '2000-01-01 00:00:00+00'),"
+    " a.action, a.result, count(*) FROM hub.audit a CROSS JOIN (VALUES (10), (1440)) w (minutes)"
+    f" WHERE a.wg_id IS NOT NULL AND {HIDDEN} GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2, 3, 4, 5"
+)
+_KEPT = "SELECT wg_id, minutes, start, action, result, rows FROM hub.audit_count ORDER BY 1, 2, 3, 4, 5"
+_WHERE = (
+    f" FROM hub.audit WHERE org_id = %(org)s AND wg_id = %(wg)s AND {HIDDEN} AND at >= %(since)s AND at < %(until)s"
+    " AND (%(action)s::text IS NULL OR action = %(action)s OR left(action, length(%(action)s) + 1) = %(action)s || '.')"
+)
+_RAW_COUNTS = f"SELECT action, result, count(*){_WHERE} GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2"
+_RAW_PAGE = f"SELECT {COLUMNS}{_WHERE} AND (%(before)s::bigint IS NULL OR seq < %(before)s) ORDER BY seq DESC LIMIT 7"
+"""The reads as the route sent them before: every row of the period."""
+
+
+@pytest.fixture
+def reads(world: World, fleet: Fleet) -> Reads:
+    return Reads.build(world, fleet)
+
+
+def _rows(reads: Reads, query: str, params: Any = None) -> list[tuple[Any, ...]]:
+    with reads.hub.pool.connection() as connection:
+        return list(connection.execute(query, params).fetchall())
+
+
+def _day(reads: Reads) -> datetime:
+    return reads.now().astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def _scene(reads: Reads, rows: int = 160) -> list[int]:
+    """Rows over eight days in no order of time, at whole ten minutes and days as well, some of them hidden from every
+    list, of another workgroup or of none."""
+    chosen = random.Random(54)
+    made = []
+    for index in range(rows):
+        at = _day(reads) - timedelta(days=8) + timedelta(minutes=10 * chosen.randrange(8 * 144))
+        if index % 5:
+            at += timedelta(seconds=chosen.random() * 600)
+        action, result = chosen.choice(_ACTIONS), chosen.choice(("ok", "failed"))
+        made.append(reads.audit(action, at, result=result))
+        if index % 20 == 0:
+            reads.audit("task.rank", at, detail={"cause": "spread", "shifted": 3})
+            reads.audit(action, at, wg=reads.other_wg)
+            reads.audit("task.create", at, wg="")
+    return made
+
+
+def _periods(reads: Reads) -> list[tuple[datetime, datetime]]:
+    chosen, day = random.Random(1), _day(reads)
+    periods = [
+        (day - timedelta(days=8), day),  # whole days
+        (day - timedelta(days=3, hours=5), day - timedelta(days=1, hours=-7)),  # whole ten minutes
+        (day - timedelta(days=2), day - timedelta(days=2, minutes=-10)),  # ten minutes
+        (
+            day - timedelta(days=2, minutes=4),
+            day - timedelta(days=2, minutes=-4),
+        ),  # no whole ten minutes, over midnight
+        (day - timedelta(days=2, minutes=9), day - timedelta(days=2, minutes=2)),  # inside ten minutes
+        (day - timedelta(days=92), day + timedelta(days=1)),
+        (day - timedelta(days=60), day - timedelta(days=50)),  # nothing in it
+    ]
+    for _ in range(15):
+        since = day - timedelta(days=chosen.random() * 8)
+        periods.append((since, since + timedelta(hours=chosen.choice((0.1, 1.1, 5, 30, 60, 150)))))
+    return periods
+
+
+def _assert_equal(reads: Reads) -> None:
+    """Counts and pages of every period and action are those of the rows themselves."""
+    org, wg = reads.scene.org, reads.wg
+    for since, until in _periods(reads):
+        for action in (None, "operation", "operation.failed", "milestone"):
+            params: dict[str, Any] = {"org": org, "wg": wg, "since": since, "until": until, "action": action}
+            case = (since, until, action)
+            with reads.hub.pool.connection() as connection:
+                counted = counts.grouped(connection, org, wg, since, until, action=action, limit=1000)
+            assert counted == _rows(reads, _RAW_COUNTS, params), case
+            before = None
+            for _ in range(3):
+                with reads.hub.pool.connection() as connection:
+                    page = counts.page(connection, org, wg, since, until, action=action, before=before, limit=7)
+                assert page == _rows(reads, _RAW_PAGE, {**params, "before": before}), (*case, before)
+                if len(page) < 7:
+                    break
+                before = page[-1][0]
+
+
+def test_the_reads_equal_the_audit_before_between_and_after_the_steps(reads: Reads) -> None:
+    _scene(reads)
+    assert _rows(reads, _CURSOR) == [(0,)]
+    _assert_equal(reads)  # nothing counted yet
+    with reads.hub.pool.connection() as connection:
+        assert counts.fold(connection, 90) == 90
+    _assert_equal(reads)  # a part counted
+    assert counts.run_fold(reads.hub.app.state.hub) > 0
+    assert _rows(reads, _KEPT) == _rows(reads, _DERIVED) != []
+    assert _rows(reads, _CURSOR) == _rows(reads, "SELECT max(seq) FROM hub.audit")
+    _assert_equal(reads)
+    assert counts.run_fold(reads.hub.app.state.hub) == 0
+    reads.audit("operation.failed", _day(reads) - timedelta(days=3))  # a row of an older time than the last one
+    _assert_equal(reads)
+    assert counts.run_fold(reads.hub.app.state.hub) == 1
+    assert _rows(reads, _KEPT) == _rows(reads, _DERIVED)
+    _assert_equal(reads)
+
+
+def test_a_fold_between_the_two_statements_of_a_page_loses_no_row(
+    reads: Reads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page takes the cursor from its first statement: rows a fold takes before the second one stay in the page."""
+    counts.run_fold(reads.hub.app.state.hub)
+    made = [reads.audit("hook.denied", reads.ago(hours=1)) for _ in range(3)]
+    with reads.hub.pool.connection() as connection:
+        sent = connection.execute
+
+        def execute(query: Any, params: Any = None, **options: Any) -> Any:
+            answer = sent(query, params, **options)
+            if "hub.audit_count_cursor AS folded" in str(query):
+                counts.run_fold(reads.hub.app.state.hub)
+            return answer
+
+        monkeypatch.setattr(connection, "execute", execute)
+        page = counts.page(
+            connection, reads.scene.org, reads.wg, reads.ago(hours=2), reads.now(), action="hook", limit=10
+        )
+    assert [row[0] for row in page] == made[::-1]
+
+
+def test_the_removal_of_audit_rows_leaves_the_counts_equal(reads: Reads, migrated_db: HubDatabase) -> None:
+    """`hub.prune_audit_reads` takes counted rows out of the counts and rows behind the cursor only out of the audit."""
+    made = _scene(reads)
+    with reads.hub.pool.connection() as connection:
+        counts.fold(connection, 100)
+    legacy = _rows(reads, "SELECT seq FROM hub.audit WHERE action = 'read.device.pull' AND seq = ANY(%s)", (made,))
+    (cursor,) = _rows(reads, _CURSOR)[0]
+    assert min(legacy)[0] <= cursor < max(legacy)[0]
+    owner = migrated_db.connect(migrated_db.owner_role)
+    try:
+        gone = owner.execute("SELECT hub.prune_audit_reads(%s::bigint[])", ([row[0] for row in legacy],)).fetchone()
+        owner.commit()
+    finally:
+        owner.close()
+    assert gone == (len(legacy),)
+    _assert_equal(reads)
+    counts.run_fold(reads.hub.app.state.hub)
+    assert _rows(reads, _KEPT) == _rows(reads, _DERIVED)
+    _assert_equal(reads)
+
+
+def test_a_fold_gives_way_to_a_fold_that_holds_the_lock(reads: Reads, migrated_db: HubDatabase) -> None:
+    reads.audit("hook.denied", reads.ago(hours=2))
+    holder = migrated_db.connect(migrated_db.writer_role)
+    try:
+        holder.execute("SELECT pg_advisory_xact_lock(hashtextextended('hub.audit_count_fold', 0))")
+        with reads.hub.pool.connection() as connection:
+            assert counts.fold(connection) == -1
+        assert counts.run_fold(reads.hub.app.state.hub) == 0
+        assert _rows(reads, _CURSOR) == [(0,)]
+        holder.rollback()
+    finally:
+        holder.close()
+    assert counts.run_fold(reads.hub.app.state.hub) > 0
+
+
+def test_a_pass_takes_every_row_in_bounded_steps(reads: Reads, monkeypatch: pytest.MonkeyPatch) -> None:
+    for _ in range(9):
+        reads.audit("hook.denied", reads.ago(hours=2))
+    monkeypatch.setattr(counts, "FOLD_ROWS", 4)
+    monkeypatch.setattr(counts.fold, "__defaults__", (4,))
+    rows = _rows(reads, "SELECT count(*) FROM hub.audit")[0][0]
+    assert counts.run_fold(reads.hub.app.state.hub) == rows > 8
+    assert _rows(reads, _KEPT) == _rows(reads, _DERIVED)
+
+
+def test_the_job_is_registered() -> None:
+    found = {job.name: job for job in concat_sequences(JOBS) if isinstance(job, Job)}
+    assert found["audit.counts"].interval_seconds == counts.FOLD_SECONDS == 10

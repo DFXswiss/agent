@@ -2637,6 +2637,16 @@ may only read and insert; 08-monitoring.md section 4.1).
     The partial index `audit_org_target_newest` (`org_id`, `target_id`, `(- seq)`) WHERE both are set and `seq > 0` serves the list's filter `target` (ADR-1660 amendment of 2026-12-18), which reads at most a window of the target's newest rows per request in the order `(- seq)` that only this index and the next return (`agent_hub.audit.query.target_window_statement`).
     The partial index `audit_org_target_action_newest` (`org_id`, `target_id`, `action`, `(- seq)`) WHERE both are set and `action IS NOT NULL` narrows that window to one action without dotted children; migration `20261218203702_audit_target_action` builds both concurrently and drops `audit_org_target` of migration `20261218190123_audit_target`.
     `seq` is gapless as written; after `agent-hub audit prune-reads --apply` (ADR-063 §6) the rows up to the anchor of `audit_anchor` have gaps where the legacy read rows went, and from the anchor on `seq` is gapless again.
+    The partial index `audit_wg_action` (`wg_id`, `action`, `seq` DESC) WHERE `wg_id` is set holds the rows of a workgroup by action (V54, built concurrently, migration `20261226113001_audit_wg_action`).
+- Table: `audit_count` (V54, #2865, hub migration `20261226113000_audit_counts`)
+  - Columns: (`wg_id`,`minutes`,`start`,`action`,`result`) PK, `minutes` smallint CHECK in (10,1440), `start` (the ten minutes or the UTC day), `rows` bigint, `first_seq` and `last_seq` bigint: how many audit rows of the workgroup lie there and between which `seq`.
+  - Rows no list shows (the spread row of a move) and rows without a workgroup are not counted.
+  - Written only by `hub.audit_count_fold(rows)` (owner's rights, an advisory lock), which the job `audit.counts` calls every 10 s in steps of at most 5000 rows, and by `hub.prune_audit_reads`, which takes the rows it removes out of the counts.
+  - Writer gets `SELECT` only; derived from `audit`, so no export carries it (`agent_hub.backup.tables.EXCLUDED`) and a restored hub counts again.
+  - Notes: `GET /v1/device/workgroups/{wg}/audit` counts a period from it and learns which actions occur in the period and where, so a page reads no row outside of it (`agent_hub.audit.counts`).
+- Table: `audit_count_cursor` (V54, #2865, hub migration `20261226113000_audit_counts`)
+  - Columns: `id` smallint PK (= 1), `seq` bigint: the last audit row counted; a reader takes the rows after it from `audit` itself.
+  - One row, seeded by the migration, class `cursor` (§2.10); writer gets `SELECT` only; not exported, a restored hub starts at 0.
 - Table: `audit_checkpoint` [AO]
   - Columns: (`hub_key_id`,`seq`) PK, `hash`, `published_at`, `signature`
   - Notes: hourly, text `agent-audit-head-v1\n<key>\n<seq>\n<hash>\n<time>` signed with the hub key (format of `record/checkpoint.py`)
@@ -2893,6 +2903,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables: `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`, `metric_rollup_2h`, `device_capacity_step`,
     `runner_usage_entity`, `runner_usage_last`, `runner_usage_2h`, `runner_usage_day` (recomputed from `metric_rollup`, whose rows `metric_rollup_removed` keeps, and from `metric_rollup_2h`)
   - Tables (ADR-103 section 6): `subscription_usage_hour` (the sums of `subscription_usage`, kept by its trigger and the job `subscriptions.fill_usage_hours`)
+  - Tables (V54): `audit_count` (counted by the job `audit.counts` from `audit`)
   - Tables (ADR-1811): `org_access_totals` (counted again by the job `orgs.access_totals` from `org_member`, `passkey`, `agent` and `browser_session`)
   - Tables (ADR-2032 S3a): `gh_compare` (recomputed by each pass of the job `ghmirror.compare`; each new difference is counted in `gh_count`)
   - Tables (ADR-2032 S3a): `gh_total` (the running totals of `gh_count`, `gh_compare` and the open reasons of `gh_sync_reason`, moved with their rows; `agent-hub ghmirror totals` counts them again)
@@ -2918,6 +2929,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `github_delivery_relay` (the relay's position in `github_delivery_raw`, only moved forward; `20261221213000_github_delivery_raw`),
     `gh_hook_health` (how far a webhook's list of deliveries was compared, replaced by each pass of the ledger job; the gaps stay in `gh_delivery_gap`, `20261222182000_github_delivery_ledger`),
     `gh_position` (the positions of the mirror's projector and comparison, ADR-2032 S3a; `20261222201947_github_mirror`)
+  - Tables (V54): `audit_count_cursor` (how far the job `audit.counts` counted the audit, `20261226113000_audit_counts`)
   - Tables (ADR-1191): `audit_verify` (how far the job `audit.verify` verified the audit chain, `20261215151724_audit_verify`)
   - Tables (ADR-906 §7): `report_cursor` (how far the job `reports.project` read the audit chain, `20261219174310_reports`)
   - Tables (ADR-1316 P8): `pr_link_outcome_compare_cycle` (the newest complete cycle of the job `contexts.pr_outcomes_compare`, `20261223040233_pr_outcome_compare`)

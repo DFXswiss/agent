@@ -1,0 +1,27 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["minutes", "smallint"],
+    ["start", "timestamp with time zone"],
+    ["action", "text"],
+    ["result", "text"],
+    ["rows", "bigint"],
+    ["first_seq", "bigint"],
+    ["last_seq", "bigint"]
+  ],
+  "primary_key": ["wg_id", "minutes", "start", "action", "result"],
+  "plaintext_allowed": ["result"],
+  "writer": ["SELECT"],
+  "owner_written": true,
+  "notes": {
+    "columns": [
+      "the number of audit rows per workgroup, ten minutes and UTC day, action and result with the range of their seq",
+      "(V54, migration 20261226113000_audit_counts)"
+    ],
+    "owner_written": [
+      "[AO] tables only the owner role writes: the counts of the audit only through the owner's functions",
+      "`hub.audit_count_fold` and `hub.prune_audit_reads`, migration 20261226113000_audit_counts: the writer may read",
+      "them, nothing else."
+    ]
+  }
+}

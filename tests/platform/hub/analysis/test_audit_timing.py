@@ -1,0 +1,93 @@
+"""U-HUB-analysis (time, V54, ADR-1191): `GET /v1/device/workgroups/{wg}/audit` answers every request within 100 ms with
+500,000 audit rows of one workgroup over the longest period of 92 days: a page, a page of a period far back, of an
+action that does not occur or only at the far end, of a task and a session, and the counts of the whole period. Every
+request is timed around the client's call, which includes the hub's whole answer."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from agent_hub.audit import counts
+from agent_hub.crypto.encoding import format_time
+from tests.platform.hub.analysis.support import Reads
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.orgs.support import World
+from tests.platform.hub.quiet import quiet
+
+ROWS = 500_000
+DAYS = 91
+OF_TASK = 50
+"""Every `OF_TASK`th row is of the one task and session: 10,000 rows."""
+CALLS = 20
+BOUND_MS = 100.0
+_SEED = """
+INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, wg_id, task_id, session_id, detail, prev_hash, hash)
+SELECT h.seq + i, date_trunc('milliseconds', %(now)s - (%(rows)s - i) * %(step)s - interval '1 minute'), 'device',
+  'area_' || chr(97 + i %% 12) || '.kind_' || translate((i %% 60)::text, '0123456789', 'abcdefghij'),
+  CASE WHEN i %% 10 < 9 THEN 'ok' ELSE 'failed' END, %(org)s, %(wg)s,
+  CASE WHEN i %% %(of_task)s = 0 THEN %(task)s::uuid END, CASE WHEN i %% %(of_task)s = 0 THEN %(session)s::uuid END,
+  '{}', repeat('0', 64), encode(sha256(('row-' || i)::bytea), 'hex')
+FROM (SELECT max(seq) AS seq FROM hub.audit) h CROSS JOIN generate_series(1, %(rows)s) i
+"""
+
+
+@pytest.mark.timing
+def test_every_audit_request_stays_within_100_ms_at_volume(
+    world: World, fleet: Fleet, migrated_db: HubDatabase
+) -> None:
+    reads = Reads.build(world, fleet)
+    task = reads.task(reads.ago(days=92))
+    session = reads.session(task, reads.ago(days=92))
+    oldest = reads.audit("hook.denied", reads.ago(days=91, hours=12))
+    step = (reads.now() - reads.ago(days=DAYS)) / ROWS
+    seed = {"now": reads.now(), "rows": ROWS, "step": step, "of_task": OF_TASK, "task": task, "session": session}
+    with migrated_db.admin() as admin:
+        admin.execute(_SEED, {**seed, "org": reads.scene.org, "wg": reads.wg})
+    quiet(migrated_db, "hub.audit")
+    steps = []
+    with reads.hub.pool.connection() as connection:
+        while True:
+            started = time.perf_counter()
+            taken = counts.fold(connection)
+            steps.append((time.perf_counter() - started) * 1000)
+            if taken < counts.FOLD_ROWS:
+                break
+    print(f"\n{len(steps)} steps of the job, slowest {max(steps):.1f} ms")
+    quiet(migrated_db, "hub.audit", "hub.audit_count", "hub.audit_count_cursor")
+    since = format_time(reads.ago(days=92))
+    far = {"since": since, "until": format_time(reads.ago(days=60))}
+    calls: dict[str, dict[str, str]] = {
+        "page": {},
+        "page far back": far,
+        "page of an action": {"action": "area_d.kind_d", "limit": "200"},
+        "page of a group": {"action": "area_d", "limit": "200"},
+        "page of a group far back": {**far, "action": "area_d", "limit": "200"},
+        "page of an action at the far end": {"action": "hook.denied"},
+        "page of an absent action": {"action": "milestone.create"},
+        "page of a task": {"task": task, "limit": "200"},
+        "page of a task far back": {**far, "task": task},
+        "page of a task and an action": {"task": task, "action": "area_k.kind_ba"},
+        "page of a task and an action it has not": {"task": task, "action": "area_d.kind_d"},
+        "page of a session": {"session": session, "limit": "200"},
+        "counts": {"group_by": "action"},
+        "counts of a group": {"group_by": "action", "action": "area_d"},
+        "counts of a week": {"group_by": "action", "since": format_time(reads.ago(days=7))},
+        "counts of a task": {"group_by": "action", "task": task},
+    }
+    slowest: dict[str, float] = {}
+    for label, query in calls.items():
+        for _ in range(CALLS):
+            started = time.perf_counter()
+            body = reads.ok("audit", **{"since": since, **query})
+            slowest[label] = max(slowest.get(label, 0.0), (time.perf_counter() - started) * 1000)
+        if label.endswith("far end"):
+            assert [row["seq"] for row in body["rows"]] == [oldest], label
+        elif label == "counts of a group":
+            assert sum(group["count"] for group in body["groups"]) == len(range(3, ROWS + 1, 12))
+        elif label == "counts of a task":
+            assert sum(group["count"] for group in body["groups"]) == ROWS // OF_TASK
+    print("slowest request in ms:", {label: round(value, 1) for label, value in slowest.items()})
+    assert {label: value for label, value in slowest.items() if value > BOUND_MS} == {}
