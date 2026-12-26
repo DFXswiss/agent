@@ -953,6 +953,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   With an older hub, which sends no `owner_requests`, both are the rows whose status asks their owner (`asksOwner`).
   ADR-1892 (switch `org_subscriptions`): an active admin of an organization also finds, on `/subscriptions` (the first ten, then "Show all {n}") and on `/subscriptions/all?waiting=1` (all of them), one section per organization "Waiting for your login or check as an admin of the organization" (`ui/subscriptions/OrgSubscriptions.tsx`).
   It holds exactly the organization's subscriptions the hub names in `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, the cases the tile "Needs a decision" adds for the admin, each with its name and address opened with the organization's key, what it needs and since when.
+  While the hub has not checked the signature of some records yet (`unchecked`), the section also says how many checks are open and offers "Read again", because one of them can wait as well (ADR-1882, "Built: a limit per program" point 7).
   Each has "Log in now", one of the first agent program also "Own mailbox": the login goes to a device the hub names for the organization's key and its verified log confirms (`orgLoginDevices`), names the organization (`owner`, `org_id`), and its check for humans is shown and clicked here with the admin's own identity like an own one.
   The own mailbox is set, removed and checked under the organization's key.
   A subscription of the second agent program is logged in with its link and code, as on "Manage subscriptions" (`OrgProgramLogin`).
@@ -1644,8 +1645,12 @@ workgroup uploads nothing again and re-sends the identical prompt.
 
 ### 4.4 Countdown panel
 
-- Starts at `min(estimate_ms, 10000)` from the `POST /v1/tasks` response, counting down in whole seconds (tenths
-  below 3 s), rendered as large digits with a progress ring.
+- Starts at `min(estimate_ms, 10000)`, counting down in whole seconds (tenths below 3 s), rendered as large digits
+  with a progress ring.
+  The `POST /v1/tasks` response names the main session waiting without an estimate, because the scheduler's worker
+  places it right after the answer (`03-api.md` §4.6.1, ADR-2431 decision 9 as amended): the countdown starts from
+  the moment the session's `estimate_ms` arrives (SSE `session` frame, `GET /v1/sessions/{id}`; `estimatedAt` in
+  the store), or from the response when it already names one; until then the panel shows the waiting state below.
   **No spinner** anywhere in this panel.
 - Below: **status step list** built from `session_transition` rows (SSE `session` frames, `GET /v1/sessions/{id}`):
   `requested`, `vm_assigning`, `vm_ready`, `sandbox_ready`, `agent_starting`, `prompt_delivering`, `working`, each

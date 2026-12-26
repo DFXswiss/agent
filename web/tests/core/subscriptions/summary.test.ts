@@ -210,7 +210,7 @@ describe('the course in pages (SUB-COURSE-PAGED)', () => {
       partial.push(summary.coursePage!.counted);
     });
     expect(partial).toEqual([1, 2]);
-    expect(found.coursePage).toEqual({ next: null, counted: 3, total: 3 });
+    expect(found.coursePage).toEqual({ next: null, counted: 3, total: 3, prepared: true });
     expect(courseIncomplete(found)).toBe(false);
     const queries = client.calls.map((call) => new URLSearchParams(call.target.split('?')[1]));
     expect(queries.map((query) => query.get('cursor'))).toEqual([null, `${CURSOR}.1`, `${CURSOR}.2`]);
@@ -253,12 +253,18 @@ describe('the course in pages (SUB-COURSE-PAGED)', () => {
       { next: null, counted: 1.5, total: 3 },
       { next: null, counted: 1, total: 'all' },
       { next: null, counted: 4, total: 3 },
+      { next: null, counted: 3, total: 3, prepared: 'no' },
     ]) {
       expect(codeOf(() => parseSummary({ ...base, history_page: page }))).toBe('unavailable');
     }
     expect(
       parseSummary({ ...base, history_page: { next: null, counted: 3, total: 3, restarted: true } }).coursePage,
-    ).toEqual({ next: null, counted: 3, total: 3 });
+    ).toEqual({ next: null, counted: 3, total: 3, prepared: true });
+    // the hub still prepares the course (SUB-COURSE-PREPARED)
+    expect(
+      parseSummary({ ...base, history_page: { next: null, counted: 3, total: 3, restarted: false, prepared: false } })
+        .coursePage,
+    ).toEqual({ next: null, counted: 3, total: 3, prepared: false });
   });
 });
 

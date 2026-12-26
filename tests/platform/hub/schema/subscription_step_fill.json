@@ -8,13 +8,20 @@
     ["label", "text"],
     ["file_bucket", "timestamp with time zone"],
     ["file_read", "timestamp with time zone"],
-    ["done", "boolean"]
+    ["done", "boolean"],
+    ["newest_record", "uuid"],
+    ["newest_owner", "uuid"],
+    ["newest_records_done", "boolean"],
+    ["newest_device", "uuid"],
+    ["newest_label", "text"],
+    ["newest_done", "boolean"]
   ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [
-      "the cursor of the one-time backfill of the step tables (migration 20261224093006_subscription_step_fill)"
+      "the cursor of the one-time backfill of the step tables (migration 20261224093006_subscription_step_fill)",
+      "and of the rows of the newest samples (20261224221700_subscription_newest)"
     ]
   }
 }
