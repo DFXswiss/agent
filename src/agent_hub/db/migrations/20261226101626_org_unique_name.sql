@@ -1,5 +1,5 @@
 -- 20261226101626_org_unique_name: the unique name of an organization for its links, and every name ever used (ADR-2813)
--- requires: 20261223114500_vm_images
+-- requires: 20261225094600_audit_wait_pieces
 --
 -- ADR-2813: links to the pages of an organization can carry a name an admin chose (`/o/<name>`) in place of its ID.
 --
@@ -16,8 +16,8 @@
 --   every request (E-87, ADR-1191). The organization exists because the admin right is checked in the same transaction,
 --   and no organization is ever deleted.
 -- - The check of the waiting audit rows (ADR-1191 V51) also admits the row of the change, `org.unique_name`, and the
---   write log's rows of its route `PUT /v1/orgs/{org}/unique-name`. The rest of the check is unchanged; it stays
---   `NOT VALID` as before, so no stored row is read.
+--   write log's rows of its route `PUT /v1/orgs/{org}/unique-name`. The rest is the check of
+--   20261225094600_audit_wait_pieces; it stays `NOT VALID` as before, so no stored row is read.
 --
 -- An older hub reads and writes neither table. The hub deletes no row of them.
 
@@ -108,6 +108,13 @@ ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check
         OR (
           detail->>'method' = 'POST'
           AND detail->>'route' IN ('/v1/device/image-builds/{id}/report', '/v1/platform/image-builds')
+        )
+        OR (
+          detail->>'method' = 'PUT'
+          AND detail->>'route' IN (
+            '/v1/device/contexts/{object}/chunks/{index}',
+            '/v1/workgroups/{wg}/attachments/{object}/chunks/{index}'
+          )
         )
       )
     ) IS TRUE
