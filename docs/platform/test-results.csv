@@ -209,7 +209,7 @@ hub/sprints,2026-12-26T11:59:55Z,128.254,4,pass,
 
 hub/storage,2026-12-26T16:40:52Z,382.733,2,fail,2027-01-25T00:00:00Z
 
-hub/stream,2026-12-25T03:51:51Z,177.564,4,pass,2026-12-28T00:00:00Z
+hub/stream,2026-12-26T15:51:46Z,240.324,2,fail,2027-01-10T00:00:00Z
 
 hub/stream: terminal,2026-12-25T03:53:59Z,15.366,4,pass,
 
@@ -365,9 +365,9 @@ runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
 runner/vm: pool and placement,2026-12-24T13:45:26Z,97.112,4,pass,
 
-runner/workvm,2026-12-26T16:25:36Z,294.042,2,pass,
+runner/workvm,2026-12-26T17:31:20Z,298.097,2,pass,
 
-runner/workvm: browser,2026-12-24T14:46:20Z,36.014,4,pass,
+runner/workvm: browser,2026-12-26T14:48:24Z,31.062,4,pass,
 
 runner/workvm: manager and remote shell,2026-12-26T16:28:13Z,200.511,2,pass,
 
