@@ -160,36 +160,36 @@ def queue_json(
     size = QUEUE_MAX if limit is None else limit
     rest = [entry for entry in queue if entry[0].scope_seq > after]
     shown = rest[:size]
-    ids = [prompt.event_id for prompt, _session, _device in shown]
-    agent, withdrawing = prompts.via_agent(connection, ids), prompts.withdrawing(connection, ids)
-    online = presence.online_devices(
-        connection, [device for _p, _s, device in shown if device is not None], now, window
-    )
-    late = [session for prompt, session, _device in shown if now - prompt.received_at >= UNDELIVERED_AFTER]
-    states = session_states(connection, late, now) if late else {}
+    agent = prompts.via_agent(connection, [prompt.event_id for prompt, _session, _device in shown])
+    withdrawing = prompts.withdrawing_of_task(connection, task_id)
+    devices = {device for _prompt, _session, device in shown if device is not None}
+    online = presence.online_devices(connection, list(devices), now, window)
+    overdue = now - UNDELIVERED_AFTER
+    late = {session for prompt, session, _device in shown if prompt.received_at <= overdue}
+    states = session_states(connection, list(late), now) if late else {}
+    # what every prompt of a session shares is worked out once per session, not per prompt (up to `QUEUE_MAX`)
+    holding: dict[str, tuple[str | None, str, str]] = {}
+    for session, device in {session: device for _prompt, session, device in shown}.items():
+        state = "waiting" if device in online else "waiting_for_device"
+        reason = undelivered_reason(state, states.get(session))
+        holding[session] = (None if device is None else str(device), state, reason)
     entries = []
-    for prompt, session, device in shown:
-        if prompt.event_id in withdrawing:
-            state = "withdrawing"
-        elif device is None or device not in online:
-            state = "waiting_for_device"
-        else:
-            state = "waiting"
+    for prompt, session, _device in shown:
+        device_text, state, reason = holding[session]
+        event, received = prompt.event_id, prompt.received_at
+        taken_back = event in withdrawing
         entry: dict[str, Any] = {
-            "event_id": prompt.event_id,
+            "event_id": event,
             "author_id": prompt.author_id,
-            "via_agent": prompt.event_id in agent,
+            "via_agent": event in agent,
             "scope_seq": prompt.scope_seq,
-            "received_at": format_time(prompt.received_at),
+            "received_at": format_time(received),
             "session_id": session,
-            "device_id": None if device is None else str(device),
-            "state": state,
+            "device_id": device_text,
+            "state": "withdrawing" if taken_back else state,
         }
-        if state != "withdrawing" and now - prompt.received_at >= UNDELIVERED_AFTER:
-            entry["undelivered"] = {
-                "since": format_time(prompt.received_at + UNDELIVERED_AFTER),
-                "reason": undelivered_reason(state, states.get(session)),
-            }
+        if not taken_back and received <= overdue:
+            entry["undelivered"] = {"since": format_time(received + UNDELIVERED_AFTER), "reason": reason}
         entries.append(entry)
     withdrawals = connection.execute(
         "SELECT event_id, requested_at, withdrawn_at FROM hub.prompt_withdrawal WHERE task_id = %s"
