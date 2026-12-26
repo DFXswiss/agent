@@ -183,11 +183,11 @@ hub/profiles and reports,2026-12-26T16:55:05Z,141.345,2,pass,
 
 hub/pull request flow,2026-12-26T22:34:10Z,130.488,2,pass,
 
-hub/pulls,2026-12-26T20:12:56Z,291.843,4,pass,
+hub/pulls,2026-12-26T21:19:06Z,284.063,2,fail,2027-01-10T00:00:00Z
 
 hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
-hub/pulls: routes,2026-12-26T14:10:40Z,247.860,2,pass,
+hub/pulls: routes,2026-12-26T21:23:43Z,452.993,2,fail,2027-01-10T00:00:00Z
 
 hub/records,2026-12-26T18:14:37Z,86.393,2,pass,
 
