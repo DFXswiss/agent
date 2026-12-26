@@ -1,0 +1,85 @@
+# ADR-2807: Both orchestrators of a user have the same mission, and the hosted one has every right it needs
+
+Status: Accepted (2026-12-26), on the owner's order of the same day.
+It replaces, for the hosted orchestrator, the limit of [ADR-320](320-hosted-orchestrator.md) section 3, [ADR-912](912-orchestrator-reads-code-and-web-pages.md) section 3 and [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) section 4, and completes [ADR-1750](1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md).
+
+- [KONZEPT](../KONZEPT.md): [E-91](../KONZEPT.md#e-91), [E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93), [E-66](../KONZEPT.md#e-66)
+- Deviates from DESIGN.md: no
+- Summary: A user's local orchestrator and hosted orchestrator have one mission: they keep the user's tasks and pull requests moving until the hub has merged them.
+  The hosted orchestrator gets the coordinating GitHub writes this needs, may merge through the hub under a standing order, and still writes no code, documentation or review.
+  Per duty a matrix names the rights and tools, and a test holds it.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+- [E-91](../KONZEPT.md#e-91) gives both kinds of agent the same platform actions; it says nothing about their task.
+- The hosted orchestrator captured tasks, managed sessions and looked things up; a local orchestrator also comments merge blockers, sets labels, starts missing suites, merges under a standing order and works in passes.
+- So the two could not take over from each other, and the user had to keep their own computer running.
+
+## Decision
+
+### 1. One mission
+
+- Both orchestrators of a user have the mission of [orchestrator-mission.md](../orchestrator-mission.md): its duties, and per duty the rights and tools it needs.
+- The user's own mission text, repository list, standing instructions and state are the user's sealed content on the platform; the repository holds the mechanism and a neutral default.
+- Only one orchestrator runs the passes at a time, and none touches what another session of the user leads.
+
+### 2. The rights of the hosted orchestrator
+
+- Its profile gets `github.comment`, `github.create_issue`, `github.update_issue` and `github.update_pull_request` (`agent_hub.profiles.model.ORCHESTRATOR_WRITES`).
+- A migration gives them to the hosted orchestrators that exist, because a profile is stored as a snapshot.
+- The existing checks of these types stay: the comment rules, the Ready rule, and the label `ci` only after Review 1 stands at the current head.
+- A standing order of the user is an order to merge: the orchestrator asks the hub with `pr merge` without asking the user again for each pull request, and the hub checks every condition at the current head.
+- The hub starts and re-runs workflows for the user's agents, local and hosted alike, as an action of its own; the session operations `github.workflow_dispatch` and `github.rerun` keep their limit to the pull request of the session's own task.
+  The hub does not see the parameters of a session's operation, so only an action of the hub can hold the list of workflows, the branches and the limit of one heavy run at a time.
+- An ordinary task session gains nothing: no other profile changes, and only the platform gives the profile `orchestrator`.
+
+### 3. What it still does not do
+
+- It writes no code, documentation or review, runs no test and opens no pull request: tasks do that.
+- The operation `github.merge` stays refused: there is one way to a merge, through the hub.
+- It reads no production data (`dfx.debug`, `loki.query`): no duty needs it, a task investigates a cause in production, and that data holds text customers typed (section 4).
+- The person's steps stay the person's: passkeys, the account's security, personal approvals, merges into production branches and releases.
+- It does not administer runner devices.
+
+### 4. How a prompt injection is bounded
+
+Everything it reads on GitHub, in a log, on a web page or in a task may hold a text that poses as an instruction.
+With write rights such a text could do harm, so the bound does not rest on the model alone:
+
+- **What counts as an order.**
+  Only a prompt whose platform line names the user, and the user's stored standing instructions, are orders of the user; the rules say so, and the platform sets that line outside the text.
+  A prompt whose line names the platform counts for what it asks, never as an order of the user.
+- **What cannot be reached.**
+  Hub, runner and guest each refuse every type outside its profile: no commit, branch or pull request, no execution in a work or test VM, no web request, no mail or Telegram message, no acting in a web page, no vault item, no production data, nothing on the user's computer.
+  A test names these groups, and another shows the hub refusing and auditing every such type.
+- **What a merge needs.**
+  A merge is the hub's decision from its own records of the reviews and checks at the current head; no text and no request of the orchestrator replaces one of them.
+  The orchestrator gives no review record, and `pr merge` reaches no release base.
+- **What a write can do.**
+  A comment, an issue, a label or a draft state changes no code and can be taken back; each is audited as made by the orchestrator's agent for its user, with the user's rights.
+- **What remains.**
+  A deceived orchestrator could write a wrong or unwanted comment or issue, also one that carries text it read elsewhere into a public repository, or give a task a wrong prompt.
+  The rules forbid carrying private content into another repository, no check can prove it, and the audit names each write.
+  The agent tool acts for the user as before: it can send a message to a member of the organization and ask for the start of a heavy check of a pull request (`pr ci-start`).
+  While the switch `ci_start_action` is off, a comment `/agent-ci run <head sha>` of an account with write access starts such checks as well; the rules allow it only on an order of the user.
+  Either start needs a Review 1 of exactly that head without a merge blocker, so no unreviewed code runs.
+  A task that gets a wrong prompt still needs both reviews before anything of it is merged.
+  A release merge under a grant the user holds for a release base stays possible for every agent of the user, as before ([ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)); the rules leave it to the person, and `main` of this repository needs the person's release approval.
+
+## Consequences
+
+- An older runner or guest applies the wider profile unchanged, because both apply the profile the hub sends (E-76); a running session gets the new types with its next start or resume.
+- A device without the feature `orchestrator.lookups` still gets the profile without any type.
+- The rules of the session and its brief reach a device with the next golden image.
+- Rollback: an older hub keeps the wider snapshots and sends them unchanged; a migration would have to narrow them.
+- The parts still open are named in the matrix with the pull request that builds them.
+
+## Alternatives considered
+
+- **Give it every right of a task session**: it would write code itself, and every bound of section 4 would be gone.
+- **Let a task do each comment and label**: a whole session for one sentence, and two sessions on one pull request.
+- **Allow `github.rerun` and `github.workflow_dispatch`**: both refuse a run that belongs to no pull request of the own task, and widening them would widen every session.
+- **Allow `dfx.debug` and `loki.query`**: it would bring text from customers into the session that writes on GitHub.
+- **A rule number of its own in the concept**: the order completes [E-91](../KONZEPT.md#e-91), so it stands there.
