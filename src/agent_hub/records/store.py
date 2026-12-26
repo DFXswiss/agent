@@ -401,6 +401,67 @@ RECORDS_OF_OUTSIDE_BEFORE: LiteralString = (
 )
 """A page of the records of a pull request outside the core repositories, newest first (`pull_record_outside_by_pull`,
 read backwards; `repo` is its row of `hub.pull_record_pull`)."""
+EARLIER: LiteralString = " AND head_sha <> %(head)s"
+"""The records of the earlier heads: every head but the pull request's current one (`records_of_pull`, `head`)."""
+RECORDS_OF_EARLIER: LiteralString = (
+    "SELECT " + READ_COLUMNS + " FROM hub.pull_record WHERE repo_id = %(repo)s AND number = %(number)s"
+    " AND org_id = %(org)s" + EARLIER + " ORDER BY at DESC, id DESC LIMIT %(limit)s"
+)
+RECORDS_OF_EARLIER_BEFORE: LiteralString = (
+    "SELECT " + READ_COLUMNS + " FROM hub.pull_record WHERE repo_id = %(repo)s AND number = %(number)s"
+    " AND org_id = %(org)s" + EARLIER + " AND (at, id) < (%(at)s, %(id)s) ORDER BY at DESC, id DESC LIMIT %(limit)s"
+)
+"""A page of the records of the earlier heads, newest first: the range of `RECORDS_OF_PULL`, passing over the records of
+the current head, however many these are (docs/platform/hub-call-inventory/P-PR2360.md has the worst case)."""
+RECORDS_OF_EARLIER_OUTSIDE: LiteralString = (
+    "SELECT "
+    + READ_COLUMNS
+    + " FROM hub.pull_record WHERE pull_id = %(repo)s AND org_id = %(org)s"
+    + EARLIER
+    + " ORDER BY at DESC, id DESC LIMIT %(limit)s"
+)
+RECORDS_OF_EARLIER_OUTSIDE_BEFORE: LiteralString = (
+    "SELECT "
+    + READ_COLUMNS
+    + " FROM hub.pull_record WHERE pull_id = %(repo)s AND org_id = %(org)s"
+    + EARLIER
+    + " AND (at, id) < (%(at)s, %(id)s) ORDER BY at DESC, id DESC LIMIT %(limit)s"
+)
+"""`RECORDS_OF_EARLIER` of a pull request outside the core repositories."""
+TOTAL: LiteralString = (
+    "SELECT count(*) FROM (SELECT 1 FROM hub.pull_record WHERE repo_id = %(repo)s AND number = %(number)s"
+    " ORDER BY at DESC, id DESC LIMIT %(bound)s) AS c"
+)
+TOTAL_OUTSIDE: LiteralString = (
+    "SELECT count(*) FROM (SELECT 1 FROM hub.pull_record WHERE pull_id = %(repo)s"
+    " ORDER BY at DESC, id DESC LIMIT %(bound)s) AS c"
+)
+"""The records of a pull request, counted up to `bound` (`records_of_pull`): on a vacuumed table at most `bound` entries
+of the index of its pages, in the index's order; near the bound, on a table not yet vacuumed, the planner may scan and
+sort instead. The statement names no organization, which the index does not hold; the caller has checked the row that
+owns the range (`_owns`)."""
+TOTAL_EARLIER: LiteralString = (
+    "SELECT count(*) FROM ((SELECT 1 FROM hub.pull_record WHERE repo_id = %(repo)s AND number = %(number)s"
+    " AND head_sha < %(head)s ORDER BY head_sha, kind, at, id LIMIT %(bound)s) UNION ALL"
+    " (SELECT 1 FROM hub.pull_record WHERE repo_id = %(repo)s AND number = %(number)s"
+    " AND head_sha > %(head)s ORDER BY head_sha, kind, at, id LIMIT %(bound)s) LIMIT %(bound)s) AS c"
+)
+TOTAL_EARLIER_OUTSIDE: LiteralString = (
+    "SELECT count(*) FROM ((SELECT 1 FROM hub.pull_record WHERE pull_id = %(repo)s"
+    " AND head_sha < %(head)s ORDER BY head_sha, kind, at, id LIMIT %(bound)s) UNION ALL"
+    " (SELECT 1 FROM hub.pull_record WHERE pull_id = %(repo)s"
+    " AND head_sha > %(head)s ORDER BY head_sha, kind, at, id LIMIT %(bound)s) LIMIT %(bound)s) AS c"
+)
+"""The records of the earlier heads, counted up to `bound`: the two ranges of `pull_record_head` (outside the core
+repositories `pull_record_outside_head`) beside the current head, whose own records are never read."""
+_PAGES: dict[tuple[bool, bool], tuple[LiteralString, LiteralString, LiteralString]] = {
+    (False, False): (RECORDS_OF_PULL, RECORDS_OF_PULL_BEFORE, TOTAL),
+    (False, True): (RECORDS_OF_EARLIER, RECORDS_OF_EARLIER_BEFORE, TOTAL_EARLIER),
+    (True, False): (RECORDS_OF_OUTSIDE, RECORDS_OF_OUTSIDE_BEFORE, TOTAL_OUTSIDE),
+    (True, True): (RECORDS_OF_EARLIER_OUTSIDE, RECORDS_OF_EARLIER_OUTSIDE_BEFORE, TOTAL_EARLIER_OUTSIDE),
+}
+"""The first page, a later page and the total of `records_of_pull` by `outside` and whether only the earlier heads are
+read."""
 HEAD_RECORDS: LiteralString = (
     "SELECT r.* FROM unnest(%(kinds)s::text[], %(runs)s::smallint[], %(types)s::text[]) AS k(kind, run, type)"
     " CROSS JOIN LATERAL (SELECT " + READ_COLUMNS + " FROM hub.pull_record p WHERE p.repo_id = %(repo)s"
@@ -800,10 +861,12 @@ class Stored:
 
 @dataclass(frozen=True)
 class Page:
-    """One page of rows and the cursor of the next one (None at the end)."""
+    """One page of rows and the cursor of the next one (None at the end); `total` of a page of records only: the
+    records of every page, counted up to a bound (`records_of_pull`)."""
 
     rows: list[Any]
     next: Any = None
+    total: int = 0
 
 
 def _record(row: Sequence[Any]) -> Record:
@@ -1526,22 +1589,27 @@ def records_of_pull(
     before: tuple[datetime, UUID] | None = None,
     *,
     outside: bool = False,
+    limit: int | None = None,
+    head: str | None = None,
 ) -> Page:
     """A page of the records of a pull request of the organization, newest first; `before` is the `next` of the page
     before. A repository of another organization is an empty page, read by its key alone. `outside`: `repo` is the row
-    of a pull request outside the core repositories (`hub.pull_record_pull`, `RECORDS_OF_OUTSIDE`)."""
+    of a pull request outside the core repositories (`hub.pull_record_pull`, `RECORDS_OF_OUTSIDE`). `limit`: the
+    records of the page, `lists.PAGE` without it. `head`: only the records of the other heads (`EARLIER`). `total` of
+    the page counts the records of every page (`TOTAL`), at most `lists.RECORDS_TOTAL_MAX` + 1, which says "more than
+    `lists.RECORDS_TOTAL_MAX`"."""
     if not _owns(connection, OUTSIDE_ORG if outside else REPO_ORG, repo, org):
         return Page([])
-    params: dict[str, Any] = {"org": org, "repo": repo, "number": number, "limit": lists.PAGE + 1}
-    first, later = (RECORDS_OF_PULL, RECORDS_OF_PULL_BEFORE)
-    if outside:
-        first, later = (RECORDS_OF_OUTSIDE, RECORDS_OF_OUTSIDE_BEFORE)
+    size = lists.PAGE if limit is None else limit
+    params: dict[str, Any] = {"org": org, "repo": repo, "number": number, "limit": size + 1, "head": head}
+    first, later, total = _PAGES[outside, head is not None]
     if before is None:
         rows = connection.execute(first, params).fetchall()
     else:
         rows = connection.execute(later, {**params, "at": before[0], "id": before[1]}).fetchall()
-    found = [_record(row) for row in rows[: lists.PAGE]]
-    return Page(found, (found[-1].at, found[-1].id) if len(rows) > lists.PAGE else None)
+    counted = connection.execute(total, {**params, "bound": lists.RECORDS_TOTAL_MAX + 1}).fetchone()
+    found = [_record(row) for row in rows[:size]]
+    return Page(found, (found[-1].at, found[-1].id) if len(rows) > size else None, int(counted[0]))
 
 
 def head_records(
