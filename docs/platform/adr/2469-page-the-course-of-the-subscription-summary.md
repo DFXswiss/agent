@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-24), the orchestrator's decision of 2026-12-24 for part 3 of the subscription step table, reversible by the owner.
 Applies the paging of option 2 of ADR-2200 (Accepted 2026-12-24, option 2; #2200) to the course of `GET /v1/me/subscriptions/summary` alone; builds on the step table of #2448 and its backfill of #2458; amends nothing else of ADR-2200.
+Amended by [ADR-2721](2721-read-the-course-from-prepared-rows-only.md) (2026-12-24): points 3 and 4, every span is read from prepared rows and comes in pages, and `history_page` has `prepared`.
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -29,10 +30,11 @@ Its sections 2.1 and 2.5 page the course of the summary from the step table of #
 3. The pass lives in the hub's memory (exactly one hub process per database), keyed by the random part of the cursor, at most `coursepages.PASSES` passes, each `coursepages.KEPT_SECONDS` after its last page.
    It fixes the time of the course (its grid and probes) at its first page.
    A pass restarts at page one (`restarted` true) for an unknown or expired cursor, another user, another span, variant or names, rows that changed since the first page (a subscription added or removed, another category, provider or name), or a cursor used twice; the answer then is page one of a new pass, never an error.
-4. `history_page` is a top-level field of the answer, so the course objects keep their form; without a span the answer has none, and before the backfill the course of one answer carries one page of every subscription.
+4. `history_page` is a top-level field of the answer, so the course objects keep their form; without a span the answer has none.
+   Before the backfill is done the course comes in pages as well, with `prepared` false (ADR-2721; before, it was one page of every subscription computed from the samples).
 5. The page size is set by the cold measurement at the hub (F-PR2469, V11): 10 subscriptions, `coursepages.PAGE`.
    Of 10, 20 and 40 a page, measured cold for 200 shared subscriptions over 90 days, 10 had the lowest median and 99th percentile of a page request, and its read of the course took at most 43 to 47 ms; no size kept every cold request at about 70 ms, since the rest of a request is the part every request reads, the same for every size.
-   Cold page requests over 100 ms remain at page size 10 (4 of 336 in the timing test's cold rounds) and keep V11 open.
+   Cold page requests over 100 ms remain at page size 10 (4 of 336 in the timing test's cold rounds); ADR-2721 repairs them.
 6. The web reads the pages one after the other, draws each page's course and names it incomplete (`subscriptions.history.incomplete`, `data-complete="false"`) until the last one; a complete course of the same range stays shown until the new one is complete; the card "Model availability" draws the past only from a complete course.
    `agent-platform subscriptions history` follows the pages and prints only the last one; more than `subsummary.RESTARTS` restarts in a row is `hub_refused` (`course_changing`).
    The Agent frontend reads only the Agent API.
