@@ -2754,6 +2754,10 @@
    "MAX_DURATION": "integer",
    "MAX_CORES": "integer"
   },
+  "src/agent_hub/pulls/owner.py": {
+   "MAX_AGE": "time",
+   "IGNORED_MAX": "page"
+  },
   "src/agent_hub/pulls/overview.py": {
    "MAX_REPOS": "setting",
    "OPEN_LIST_MAX": "answer"
@@ -6088,6 +6092,12 @@
   },
   "contracts/api/org-pull-todos.response.json": {
    "/properties/todos/maxItems": "page"
+  },
+  "contracts/api/org-github.response.json": {
+   "/properties/ignored/maxItems": "page"
+  },
+  "contracts/api/org-github-entries.response.json": {
+   "/properties/entries/maxItems": "page"
   },
   "contracts/api/org-repairs.response.json": {
    "/properties/repairs/maxItems": "page"
