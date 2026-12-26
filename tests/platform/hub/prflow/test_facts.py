@@ -86,9 +86,19 @@ def _approval(found: Any = ALLOWING, **changes: Any) -> bool:
 
 def test_the_held_runs_of_a_fork_may_be_approved_on_the_hub_s_own_facts() -> None:
     assert _approval() is True
-    # the one-review waiver of the trusted file stands for Review 2, never for Review 1
-    assert _approval({**ALLOWING, "one_review_author": True}, review2="missing") is True
-    assert _approval({**ALLOWING, "one_review_author": True}, review1="missing") is False
+
+
+def test_an_approval_needs_both_reviews_of_exactly_the_head_for_every_fork() -> None:
+    listed = {**ALLOWING, "one_review_author": True}
+    assert _approval(listed) is True
+    assert _approval(listed, review2="missing") is False  # the one-review waiver of the trusted file stands for none
+    assert _approval(listed, review1="missing") is False
+    carried = [{"base": "b" * 40, "record": "invented"}]
+    kept: dict[str, Any] = {hubfacts.FORK_APPROVAL: ALLOWING, "visual_carried": carried}
+    assert facts.assessment_of(FORK, NOW, kept).fork_approval_allowed is False  # a carried review names another head
+    kept["visual_carried"] = []
+    after = facts.assessment_of(replace(FORK, review2="missing"), NOW, kept, review2_after=True)
+    assert after.fork_approval_allowed is False  # where Review 2 follows the merge as well
 
 
 def test_each_condition_of_the_fork_approval_fails_closed() -> None:
@@ -485,7 +495,9 @@ def test_the_live_re_check_of_a_dispatch_follows_the_switch(
     decides, as before."""
     comment_only, record_only = _record_only(owner)
     # the light checks of the head have not run: the dispatch is wanted while Review 1 is clean
-    _facts_set(owner, [comment_only.repo_id, record_only.repo_id], {"checks": "pending", "light_missing": True})
+    named = {"config": {"lifecycle": {"light_workflows": [".github/workflows/pr-check.yml"]}}}
+    changed = {"checks": "pending", "light_missing": True, "merge_policy": named}
+    _facts_set(owner, [comment_only.repo_id, record_only.repo_id], changed)
 
     planned = datetime(2026, 11, 21, 12, tzinfo=UTC)
 

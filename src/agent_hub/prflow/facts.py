@@ -37,11 +37,12 @@ The mapping:
   trusted guard configuration enables `workflow_approval`; the local report gate holds as the guard decides it for a
   public repository whose trusted file sets `public_ci_on_github` (its `PUBLIC_WAIVER`, `public_ci` exactly true)
   and the head changes no workflow, action or `.github/pr-guard.json`, whose change the guard refuses as a policy
-  migration (`ci_unchanged` exactly true); and the
-  review rule of Ready holds: Review 1 `clean` and Review 2 `clean`, or Review 1 `clean` for an opener listed in
-  `one_review_authors` (`one_review_author` exactly true). Everything else - an accepted local report of a private
-  repository, the author's write access, the owner's Review 2 waiver, facts without `fork_approval` - is not decided
-  from the facts and so allows nothing.
+  migration (`ci_unchanged` exactly true); and Review 1 and Review 2 of exactly the head are both `clean`, for every
+  fork: no review the visual baseline carry kept from an earlier head (`visual_carry.KEY`), no opener listed in
+  `one_review_authors` (the kept flag `one_review_author`, which nothing reads any more) and no Review 2 that follows
+  the merge stands for one.
+  Everything else - an accepted local report of a private repository, the author's write access, the owner's Review 2
+  waiver, facts without `fork_approval` - is not decided from the facts and so allows nothing.
 
 The comparison with the decision engine of ADR-1658 (`agent_hub.mergepolicy`) stays the engine's shadow; this assessor
 reads only what auto-merge reads, so the orchestration never acts on facts the hub would not merge by.
@@ -55,7 +56,7 @@ from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
-from agent_hub.automerge import conditions, holds, hubfacts, review_columns, selfmerge
+from agent_hub.automerge import conditions, holds, hubfacts, review_columns, selfmerge, visual_carry
 from agent_hub.automerge.rules import checks, policy
 
 from .plan import Assessment, LightState, ReviewState
@@ -92,7 +93,7 @@ _IN_SCOPE = 13 + review_columns.COUNT
 def from_records(facts: conditions.Facts, row: Any) -> conditions.Facts:
     """`facts` with Review 1 and Review 2 taken from the review columns of the pull request's row (from `row[13]` on,
     `_FACTS_RECORDED`, switch `records_decide`, `review_columns.reviews_of`): the record decides, not the comment the
-    build read, and nothing stands for a missing Review 2 (the Ready rule's waiver stays in `fork_approval_allowed`)."""
+    build read, and nothing stands for a missing Review 2."""
     return review_columns.reviews_of(facts, row[13 : 13 + review_columns.COUNT])
 
 
@@ -151,7 +152,7 @@ def fork_approval_allowed(facts: conditions.Facts, kept: Mapping[str, Any]) -> b
         return False
     if found.get("public_ci") is not True or found.get("ci_unchanged") is not True:
         return False
-    return facts.review1 == "clean" and (facts.review2 == "clean" or found.get("one_review_author") is True)
+    return facts.review1 == "clean" and facts.review2 == "clean" and not kept.get(visual_carry.KEY)
 
 
 def assessment_of(
