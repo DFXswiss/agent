@@ -58,6 +58,7 @@ The review does not change files.
   One exception ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78), [ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md) §6): new runner devices of the platform are added before P6, with no operator secret file or setting and with `LOGIN_AUTOMATION=off`.
   Everything else on such a device is as for a runner device, and P6 strips it like every other runner device; the exception covers nothing else.
   For exactly these devices this exception overrides the next sentence; it covers nothing else.
+  A second exception of the owner of 2026-12-25 ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78), [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 13): the one canary task of a production rollout stays bound to the canary device it checks; it runs in a Lima VM, and nothing else is bound to a device.
   What contradicts it today (KONZEPT part D) is being removed and is no permission: never set it up on a device and never extend it.
   All private keys and the whole key management lie centrally (those that open content at the central executor; the hub application stays blind), never on a runner device; the key a device signs in with is none of them as long as it only shows that it is a device of the platform, opens nothing and can be re-issued at any time without loss ([A25](docs/platform/KONZEPT.md#a-25)).
   Changed by [E-83](docs/platform/KONZEPT.md#e-83) (2026-12-14): for the pull requests of the core repositories the hub application is not blind; it reads them itself with the key of a read-only GitHub App and keeps their state in the clear ([ADR-1137](docs/platform/adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
@@ -71,6 +72,7 @@ The review does not change files.
   Put every other function on the hub, or inside a Lima VM where it must be on the device.
   Never weaken a hard limit of the launcher (ADR-2020 section 6): no directory lookup at run time, bounded process creation, bounded memory, files and threads, a time limit on every call, no local database, no per-slot accounts and a watchdog that needs no login; each has its test.
   The inventory [runner-host-inventory.md](docs/platform/runner-host-inventory.md) lists what runs on macOS today and the work packages ML-01 to ML-22 that move it; fixes of what runs there until its package are allowed, extending it is not.
+  The owner's one exception of 2026-12-25 ([KONZEPT E-96](docs/platform/KONZEPT.md#e-96) point 5, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14): a runner device installs exactly the approved, signed release of the platform's own runner software by itself, with one service that does nothing else.
   Only the owner changes the rule.
 - **Every VM is self-contained; one device or two makes no difference** ([KONZEPT E-92](docs/platform/KONZEPT.md#e-92), [ADR-1774](docs/platform/adr/1774-every-vm-is-self-contained-and-placed-independently.md)): a VM is always self-contained; it makes no difference whether two VMs run on the same device or on two separate devices, and no element makes such a difference.
   It covers every VM and every interaction between VMs: session, development work VM, `test.run`, browser, subagent, CI and image builds.
@@ -89,6 +91,7 @@ The review does not change files.
   Only the responsible central executors write to GitHub, through the platform's central write operations; the merge executor sends only the approved merge command for the exact checked head and confirms success only through independently synchronized database facts.
   All open pull requests are reassessed completely and periodically, and promptly on relevant database changes, into one persisted decision with the head, the rule version and every blocker.
   What the built state still does differently is an implementation gap in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen), never an exception; older statements that contradict the rule are superseded by it, and the limits of E-87 stay.
+  The owner's one exception of 2026-12-26 ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93) point 11, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14): a runner device of the platform downloads its own approved release directly from GitHub, checks its signature and checksum before it installs, and gets nothing else from GitHub.
 - **No work below the minimum runner version** ([KONZEPT E-89](docs/platform/KONZEPT.md#e-89), [ADR-1299](docs/platform/adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)): the hub gives no orders to a device that does not run the expected minimum version locally.
   Every release has one runner version, `agent_runner.sync.ws.RUNNER_VERSION`, and its hub expects a minimum that is never above it (`agent_hub.device.runner_version.MINIMUM`).
   A change that gives the runner something new raises `RUNNER_VERSION` and records why, with the kind `vm` or `rule`: in a raise file of its own (below), or in `runner_version.RAISES` for the released raises 2 to 11 and the raises a freeze moved there.
@@ -762,23 +765,30 @@ Move all work beyond the budget to manually triggered workflows.
 Required checks remain required even when run manually.
 
 The budget is held by the measured running time of the jobs ([ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md), amendment on runners of their own).
-The sums of the longest measured running times per event, with their runs in `tests/platform/test_ci_budget.py`:
+Since [ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md) the static checks of the platform's Python run in `platform tests` with its one setup, and `static` ends within seconds; the figures of a pull request update are measured on cold runs, and those of a push are estimates of a cold run until the first push runs measure them.
+The sums per event, with their runs and the basis of each estimate in `tests/platform/test_ci_budget.py`:
 
-- Feature PR after Review 1 — 600 s: 13 for the dispatch, 273 for `platform tests` with the step `scripts/due_tests.py check`, 194 for `web checks and release build`, 9 for `check` and 111 for `static`.
-- Push to `develop` — 432 s: 265 for `platform tests` with the step `scripts/due_tests.py check`, 15 for `web checks and release build` (an estimate until a push run measures it), 4 for `check`, 109 for `static`, 10 for opening release PRs and 29 for checking the release source.
-- Push to `staging` — 449 s: the same as `develop` with 250 for `platform tests`, measured before staging held that step, and 32 for judging the release PR into `main`.
-- Push to `main` — 279 s: 151 for `platform tests`, measured before main held that step, 15 for `web checks and release build`, 4 for `check` and 109 for `static`.
+- Feature PR after Review 1 — 526 s, each job at its longest measured run: 13 for the dispatch, 308 for `platform tests` with the step `scripts/due_tests.py check` and the static checks (cold), 194 for `web checks and release build`, 9 for `check` and 2 for `static`.
+- Push to `develop` — 426 s: 363 for `platform tests` with the step `scripts/due_tests.py check` and the static checks (an estimate on the same basis), 15 for `web checks and release build` (an estimate until a push run measures it), 4 for `check`, 5 for `static` (an estimate), 10 for opening release PRs and 29 for checking the release source.
+- Push to `staging` — 443 s: the same as `develop` with 348 for `platform tests`, on a measurement from before staging held that step, and 32 for judging the release PR into `main`.
+- Push to `main` — 273 s: 249 for `platform tests`, on a measurement from before main held that step, 15 for `web checks and release build`, 4 for `check` and 5 for `static`.
 
-The runs of `web checks and release build` on a pull request replaced its estimate of 202 s with their longest time, 194 s; `tests/platform/test_ci_budget.py` names the run of each figure.
-The sum of a pull request update reaches the 600 s of the budget and leaves no room: the next longer measurement crosses it, and its work then moves to the manual suites.
+The runs of `web checks and release build` on a pull request replaced its estimate of 202 s with their longest time, 194 s, before ADR-2775; since then it installs `login` and the cached environment, and its cold runs took at most 166 s, so 194 s stays its figure; `tests/platform/test_ci_budget.py` names the run of each figure.
+The sum of a cold pull request update stays within the warning limit of 540 s; the warm figure is measured on the next run of the branch of ADR-2775.
 `tests/platform/test_ci_budget.py` sums every automatic job of every automatic workflow per event, fails above 600 s and checks that it names exactly the automatic jobs the workflow files run for each event.
-The job `check` of `platform-pr-check` sums the running time of the jobs of its run and warns above the run's share of the budget, 360 s for a dispatch and 360 s for a push.
+The job `check` of `platform-pr-check` compares the whole event with the budget ([ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
+It sums the running time of the jobs of its run, the static checks included, the jobs of the run of `platform-static` for the same head and event, and the longest measured other automatic work of the event, 13 s for a dispatch and 71 s for a push.
+Where the run of `platform-static` cannot be read, its figure counts: 2 s measured for a dispatch and the merge queue, an estimate of 5 s for a push.
+It warns when that total passes 540 s; the warning never fails or cancels a job.
+The light jobs that install the platform's Python packages keep that environment in a cache, and `platform tests` also keeps mypy's results ([ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
+A run reads only caches its own ref wrote and, on a branch other than `develop`, `staging` and `main`, those of `develop`; it saves only on a push or a dispatch, under its own ref and after every check passed, so no cache a pull request's branch wrote reaches `develop`, `staging` or `main`.
+A cache that does not fit costs time and never hides an error: the install command runs on every run and checks the restored environment, and mypy checks every cached result against the bytes of the files.
 
-- `platform-pr-check` runs its parts as jobs on runners of their own: `platform tests` (the JSON and Markdown checks and the platform consistency tests, on every event) and `web checks and release build` (the web and E2E static checks and the web consistency and UI tests, then the release build checks, on one runner with one setup and one `npm ci`).
+- `platform-pr-check` runs its parts as jobs on runners of their own: `platform tests` (the JSON and Markdown checks, the static checks of the platform's Python and the platform consistency tests, on every event) and `web checks and release build` (the web and E2E static checks and the web consistency and UI tests, then the release build checks, on one runner with one setup and one `npm ci`).
   Each part sets itself up, so the parts cost more runner time than one job and less wall time.
   A push and a dispatch on `staging` have the work of `platform tests` alone: `web checks and release build` still starts, since the release gate judges every job of the run and a skipped job fails it, decides in its second step that the run does not need its work and ends green within seconds.
 - Its job `check` starts after the parts and is the required check: it is green only when every part is green.
-- `platform-static` has one job `static`.
+- `platform-static` has one job `static`, which keeps its triggers and its name for every reader of its run and ends within seconds; `platform tests` posts the commit status `platform-static / static (workflow_dispatch)` of its static checks ([ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
 - A run of `platform-pr-check` holds at most two runners at once (the organization has 20 concurrent jobs).
 - The web part keeps no cache of `npm`: on a push it installs nothing, and a cache of a feature branch serves only that branch, so a cache would cost the save and restore on most runs that use it once.
 - The `timeout-minutes` of every light job is 10 on every event: a safety net against a hung job, never the budget, chosen far above the longest measured healthy run so that no healthy run is cancelled.
