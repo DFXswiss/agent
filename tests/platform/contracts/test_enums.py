@@ -729,8 +729,8 @@ INDEX.json."""
 CI_START_AUDIT = "pr.ci_start"
 """A member asked for a start of heavy checks, the hub refused it, or the CI controller ended it
 (pull-request-records.md, "The comments end", contracts/changes/CI-START.md); the reads come from INDEX.json."""
-ADR2852_AUDIT = "measuring_run.start measuring_run.stop"
-"""An admin of the organization started or stopped a measuring run of develop by hand (ADR-2852,
+ADR2852_AUDIT = "measuring_run.start measuring_run.stop measuring_setting.set"
+"""An admin of the organization started or stopped a measuring run of develop by hand or set its task (ADR-2852,
 contracts/changes/ADR-2852.md); the read comes from INDEX.json."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""

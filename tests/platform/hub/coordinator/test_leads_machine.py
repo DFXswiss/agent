@@ -55,16 +55,16 @@ def test_review_1_waits_for_the_test_runs_of_the_quick_checks() -> None:
         "quick_checks",
     )
     # the run ended and the session has not taken its result yet
-    ended = led(operated_at=NOW + 6 * MINUTE, helper_quiet_since=NOW)
+    ended = led(operated_at=NOW + 6 * MINUTE, moved_at=NOW)
     assert step(ended, running, 7 * MINUTE).wait_reason == "quick_running"
-    taken = replace(ended, helper_quiet_since=NOW + 8 * MINUTE)
+    taken = replace(ended, moved_at=NOW + 8 * MINUTE)
     assert order_of(step(taken, running, 9 * MINUTE)).kind == "review_1"
     # bounded: an operation that never ends holds Review 1 at most `FIX_WAIT`
     assert order_of(step(led(operating=True), running, machine.FIX_WAIT + MINUTE)).kind == "review_1"
 
 
 def test_the_first_job_of_a_head_waits_for_the_task_s_own_work() -> None:
-    for busy in ({"operating": True}, {"helpers_read": True, "helper_busy_since": NOW - MINUTE}):
+    for busy in ({"operating": True}, {"helping": True}):
         waiting = step(led(**busy), State())
         assert (waiting.step, waiting.wait_reason, waiting.order) == ("observe", "work_running", None)
         assert order_of(step(led(**busy), waiting, machine.FIX_WAIT + MINUTE)).kind == "quick_checks"
@@ -81,6 +81,14 @@ def test_a_subagent_of_another_pull_request_holds_no_job() -> None:
     assert order_of(review).kind == "review_1"
     again = step(elsewhere, delivered(review), 2 * MINUTE + machine.REVIEW_IDLE + MINUTE)
     assert (order_of(again).kind, again.tries) == ("review_1", 2)
+
+
+def test_a_helper_that_writes_the_head_is_no_running_review() -> None:
+    """Review 2 of #2867: a development subagent on this pull request holds the quick checks, but no review."""
+    writes = led(helpers_read=True, helping=True)
+    assert step(writes, State()).wait_reason == "work_running"
+    second = step(replace(writes, review1=clean(1)), State())
+    assert (order_of(second).kind, second.wait_reason) == ("review_2", None)
 
 
 def test_a_conflict_is_ordered_at_once() -> None:

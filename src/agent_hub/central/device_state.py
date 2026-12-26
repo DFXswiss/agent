@@ -27,7 +27,8 @@ field it does not know, so it keeps the behaviour of `api` 2):
   `handover-boot` signature over it, which the executor verifies, 04-crypto.md section 4.15f; null without hand-over);
 - `routed` - for the device of the sessions: its operations routed to a central executor that are open or ended within
   the last `ROUTED_WINDOW`, with their state and result event, at most `PAGE`: the open ones first, each group oldest
-  decision first, so the bound cuts only ended operations while fewer than `PAGE` are open;
+  decision first, so the bound cuts only ended operations while fewer than `PAGE` are open; of more than `PAGE` ended
+  ones the list takes those that ended first;
 - `renewals` - for a central executor: the pending renewals runner devices handed to it, sealed to its valid
   certification, that nobody confirmed (`agent_hub.central.renewals.listed`, ADR-538 section 6, step P2), oldest
   first: it opens each with its device key,
@@ -142,18 +143,18 @@ ROUTED = (
     " UNION ALL"
     " (SELECT id, executor_id, state, error_code, result_event_id, decided_at, false AS open FROM hub.operation"
     " WHERE device_id = %s AND executor_id IS NOT NULL AND finished_at > %s AND finished_at < %s"
-    " AND state NOT IN ('accepted', 'executing'))) r"
+    " AND state NOT IN ('accepted', 'executing') ORDER BY finished_at, id LIMIT %s)) r"
     " ORDER BY r.open DESC, r.decided_at, r.id LIMIT %s"
 )
 """A device's operations routed to a central executor that are open or finished within `ROUTED_WINDOW` (module
-docstring), at most `PAGE`: the open ones first, each group oldest first. Each half is a range of its own index
-(migration `20261216141431_operation_routed_window_indexes`): the open ones of `operation_routed_open` in the order
-of the list, cut at the page; the finished ones of `operation_routed_finished` within the window, which bounds them.
-Both on purpose for the generic plan a prepared statement keeps after its first runs: the finished half has no order
-and no limit of its own (with them, it walks `operation_routed` by decision time through every routed operation of the
-device), and its window is a range with an upper bound one window after the hub's time, which excludes nothing the hub
-wrote (with a lower bound alone, a generic plan takes a third of the table for it and reads it whole). The states are
-those of `OPEN`."""
+docstring), at most `PAGE`: the open ones first, each group oldest first. Each half walks its own index
+(migration `20261216141431_operation_routed_window_indexes`) in its order and stops at the page, however many
+operations the window holds (ADR-1191): the open ones on `operation_routed_open` by their decision, the finished ones
+on `operation_routed_finished` by their end. The finished half is cut by its end and not by its decision on purpose:
+ordered by the decision, the generic plan a prepared statement keeps after its first runs walks `operation_routed`
+through every routed operation of the device. Its window is a range with an upper bound one window after the hub's
+time, which excludes nothing the hub wrote (with a lower bound alone, a generic plan takes a third of the table for it
+and reads it whole). The states are those of `OPEN`."""
 
 
 def _text(value: object) -> str | None:
@@ -244,7 +245,7 @@ def _transfers(request: StateRequest) -> list[dict[str, Any]]:
 
 def _routed(request: StateRequest) -> list[dict[str, Any]]:
     since, until = request.now - ROUTED_WINDOW, request.now + ROUTED_WINDOW
-    params = (request.device_id, PAGE, request.device_id, since, until, PAGE)
+    params = (request.device_id, PAGE, request.device_id, since, until, PAGE, PAGE)
     rows = request.connection.execute(ROUTED, params).fetchall()
     return [
         {
