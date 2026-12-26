@@ -1737,6 +1737,13 @@ describe('retired devices (ADR-1006)', () => {
     devices.push(hubRow(pdev.id, { kind: 'platform', online: false, retired: RETIRED }));
     mount(w, at, `/o/${w.org}/devices`);
     const notice = await screen.findByTestId('devices.retired');
+    // what to do about them stands on the page, the rest behind the (i)
+    expect(within(notice).getByTestId('devices.retired.remove-each')).toHaveTextContent(
+      'Remove each device so that it cannot read new content.',
+    );
+    expect(explained('devices.retired.info', notice)).toEqual([
+      'The platform operator retired these devices: they no longer connect and are not listed.',
+    ]);
     expect(
       screen
         .getAllByTestId('devices.item')

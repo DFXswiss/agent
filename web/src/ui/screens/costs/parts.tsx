@@ -377,15 +377,11 @@ function PriceLists({ view }: { readonly view: CostView }) {
 /** What the computed costs are, with every rate of the span. */
 export function ComputedFormula({ view }: { readonly view: CostView }) {
   const { t } = useI18n();
-  const time = useTimeText(view);
   return (
     <>
       <p data-testid="costs.formula.computed">{t('costs.formula.computed')}</p>
       <TokenBases view={view} />
       <MarketPrices view={view} resource={null} />
-      {view.egressThrough !== null && (
-        <p data-testid="costs.egress-through">{t('costs.egress.through', { time: time(view.egressThrough) })}</p>
-      )}
     </>
   );
 }
@@ -454,6 +450,12 @@ export function Headline({ view }: { readonly view: CostView }) {
           <dd className={TILE_VALUE} data-testid="costs.computed.value">
             {money(totals.computedMicroUsd)}
           </dd>
+          {/* what the figure leaves out stays in sight (06-web.md section 12.3c, C15) */}
+          {view.egressThrough !== null && (
+            <dd className={QUIET} data-testid="costs.egress-through">
+              {t('costs.egress.through', { time: time(view.egressThrough) })}
+            </dd>
+          )}
         </div>
         <div className={TILE} data-testid="costs.tokens">
           <dt className="text-sm text-gray-700">{t('costs.col.tokens')}</dt>

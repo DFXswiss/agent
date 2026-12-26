@@ -129,7 +129,9 @@ describe('the overview of the costs', () => {
     const link = within(computed).getByTestId('costs.rates.link');
     expect(link).toHaveTextContent('Market prices with their sources (Billing)');
     expect(link).toHaveAttribute('href', `/o/${ORG}/billing#billing-market`);
-    expect(within(computed).getByTestId('costs.egress-through')).toHaveTextContent(
+    // what the figure leaves out stands on the page, below the figure
+    expect(within(computed).queryByTestId('costs.egress-through')).toBeNull();
+    expect(within(screen.getByTestId('costs.computed')).getByTestId('costs.egress-through')).toHaveTextContent(
       'Network egress after 12/11/2026, 18:00 is not in the figures yet.',
     );
   });
@@ -341,12 +343,9 @@ describe('the overview of the costs', () => {
     expect(explained('costs.figures.info').map(normal)).toEqual([
       "Before 12/08/2026, 05:30 the course is spread evenly over each session's lifetime.",
     ]);
-    fireEvent.click(screen.getByTestId('costs.computed.info'));
-    const computed = screen.getByTestId('costs.computed.info.text');
-    expect(normal(within(computed).getByTestId('costs.egress-through').textContent)).toBe(
+    expect(normal(screen.getByTestId('costs.egress-through').textContent)).toBe(
       'Network egress after 12/11/2026, 23:30 is not in the figures yet.',
     );
-    fireEvent.click(screen.getByTestId('costs.computed.info.close'));
     // the course's time labels: the buckets of the hub in the answer's zone (midnight and 05:30 of 10 December)
     const card = screen.getByTestId('costs.course-card');
     fireEvent.click(within(card).getByTestId('costs.course.table.toggle'));
@@ -369,7 +368,7 @@ describe('the overview of the costs', () => {
     const computed = screen.getByTestId('costs.computed.info.text');
     expect(within(computed).queryByTestId('costs.rates.bases')).toBeNull();
     expect(within(computed).getByTestId('costs.rates.none')).toHaveTextContent('No market price was in force');
-    expect(within(computed).queryByTestId('costs.egress-through')).toBeNull();
+    expect(screen.queryByTestId('costs.egress-through')).toBeNull();
     fireEvent.click(screen.getByTestId('costs.computed.info.close'));
     fireEvent.click(screen.getByTestId('costs.real.info'));
     expect(within(screen.getByTestId('costs.real.info.text')).queryByTestId('costs.rates.versions')).toBeNull();

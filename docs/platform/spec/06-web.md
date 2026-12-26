@@ -4069,6 +4069,7 @@ The measured values open by themselves only for the warnings of the host beside 
   its name, "Retired by the platform operator", the time (relative, the exact time on demand) and the operator's
   reason, with the one action "Remove from the organization" - the "Unpair" above with its confirmation and rotation
   batch.
+  One visible sentence says to remove each device, so that it cannot read new content (`devices.retired.remove-each`); why they are here stands behind the i symbol (`devices.retired.info`).
   A retired platform device is only left out (the root's decertification takes it out of the log, and the
   rotation job unassigns it).
   Members who are no admins see nothing of it.
@@ -5151,6 +5152,7 @@ task by its number and, where the caller reads it, its title.
   Where the span reaches back before `recorded_since` (its `from` lies before it; a span that begins exactly at
   `recorded_since` has nothing spread) the i symbol of the figures (`costs.figures.info`) says "Before <time> the course is spread evenly over each
   session's lifetime"; `recorded_since` and `egress_through` may be null (no sentence then, and without the first no symbol).
+  Up to when the network egress is in the figures stands visibly below the computed costs (`costs.egress-through`).
   Every time of the page is
   in the answer's `time_zone`: the times of the lines and of the rates (the spread sentence, the egress line) as the app writes an exact time (`exactTime` of `web/src/core/calm/time.ts`, "12/08/2026,
   05:30"); the time labels of the course chart (tooltip and data table) with the chart's own `Intl.DateTimeFormat` of
