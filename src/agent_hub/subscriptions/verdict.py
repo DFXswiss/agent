@@ -409,8 +409,8 @@ def _owner(
     platform: PlatformState | None,
     name: str,
 ) -> int:
-    """`of_records` for the records of one owner, of both `KINDS`, in a savepoint of its own; the number judged, 0 when it failed
-    (logged under `name` with the owner and the kind of the failure, never its text)."""
+    """`of_records` for the records of one owner, of both `KINDS`, in a savepoint of its own; the number judged, 0 when
+    it failed (logged under `name` with the owner and the kind of the failure, never its text)."""
     try:
         with connection.transaction():
             of_records(connection, pairs, platform, kinds=KINDS)
