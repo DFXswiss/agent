@@ -748,12 +748,12 @@ def test_notice_text(contracts: Contracts, n: int, kinds: list[str], ok: bool) -
 
 def test_deny_reason_file_matches_the_schema(deny: dict[str, Any], contracts: Contracts) -> None:
     reasons = deny["pre_tool_use"]
-    assert {row["rule"] for row in reasons} == {1, 2, 3, 4, 5, 6}  # rule 1: question_passed (KOR-39)
+    assert {row["rule"] for row in reasons} == {2, 3, 4, 5, 6}  # rules 1 and 7 allow (ADR-2911: no rule 1a)
     assert "input_invalid" in {row["id"] for row in reasons}
     assert len({row["id"] for row in reasons}) == len(reasons)
     fixed = [row["text"] for row in reasons if "text" in row]
     schema = contracts.schemas["mcp/objects.json"]["$defs"]["deny_reason"]
-    assert sorted(schema["anyOf"][0]["enum"]) == sorted(fixed)  # same sentences; the file lists rule 1 first
+    assert sorted(schema["anyOf"][0]["enum"]) == sorted(fixed)  # same sentences
     template = next(row for row in reasons if "template" in row)
     assert template["template"] == SPEC_TOOL_FORBIDDEN.replace("<name>", "{name}")
     rel = "mcp/hooks/PreToolUse.response.json"

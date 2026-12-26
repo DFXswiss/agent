@@ -68,8 +68,8 @@ since ADR-912 (where its model access offers it)."""
 FILE_WRITE_TOOLS = ("Edit", "NotebookEdit", "Write")
 """Claude Code's tools that write files: never offered to a session that writes no file (``writes_files``)."""
 ORCHESTRATOR_WITHHELD = ("AskUserQuestion", "Edit", "NotebookEdit", "Write")
-"""Claude Code's own tools the orchestrator is not offered: no file is written, and a question to the user is asked in
-its own chat, never as the operation ``human.question`` (ADR-320 section 3). ``Read``, ``Glob`` and ``Grep`` stay: it
+"""Claude Code's own tools the orchestrator is not offered: no file is written, and it talks to its user in its own
+chat (ADR-320 section 3). ``Read``, ``Glob`` and ``Grep`` stay: it
 reads a repository it checked out into its own workspace (ADR-912), within the workspace like every session."""
 ORCHESTRATOR_READS = frozenset({"get_context", "get_notifications", "get_task", "get_task_messages", "list_tasks"})
 """The platform tools the orchestrator keeps for its own work: reading the state and messages of tasks."""

@@ -622,6 +622,7 @@ class HubFake:
             ("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/attention", self.r_attention),
             ("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/attention/summary", self.r_attention_summary),
             ("GET", r"/v1/me/attention/summary", self.r_me_attention_summary),
+            ("GET", r"/v1/me/open-steps", self.r_me_open_steps),
             ("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/tasks/counts", self.r_task_counts),
             ("GET", r"/v1/me/tasks/counts", self.r_me_task_counts),
             *self.routes,
@@ -1376,6 +1377,27 @@ class HubFake:
         total = {name: sum(entry["summary"][name] for entry in each) for name in SUMMARY_FIELDS}
         # the caller's subscriptions that ask their owner to act, counted by the hub (none in this double)
         return 200, {"total": total, "orgs": each, "subscription_requests": 0}
+
+    def r_me_open_steps(self, request: Request, body: Any) -> tuple[int, Any]:
+        """`GET /v1/me/open-steps` (OPEN-STEPS): the assigned tasks that wait for the caller, urgent ones first."""
+        ranks = ("urgent", "high", "normal", "low")
+        rows = [
+            (task, row)
+            for org in self.orgs.values()
+            for task, row in self._attention_rows(request, org.id)
+            if row["reason"] == "assigned" and row.get("ref_id") == request.user
+        ]
+        keyed = sorted(
+            (f"{ranks.index(task.get('urgency') or 'normal')}|{row['since']}|{row['task_id']}", task, row)
+            for task, row in rows
+        )
+        before = request.query.get("before")
+        left = [item for item in keyed if before is None or item[0] > before]
+        limit = min(int(request.query.get("limit", "50")), 100)
+        return 200, {
+            "items": [{"task": task, "attention": row} for _key, task, row in left[:limit]],
+            "next_before": left[limit - 1][0] if len(left) > limit else None,
+        }
 
 
 def head_of(log: VerifiedLog) -> Head:

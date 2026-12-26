@@ -384,7 +384,8 @@ def test_scheduling_without_a_reachable_or_assigned_device(situation: Situation)
     assert situation.refresh(task) is True
     record = situation.record(task)
     assert record is not None
-    assert (record.kind, record.ref_kind, record.seq) == (("needs_decision", "device_missing"), None, 2)
+    # the record of the creation, of the placement after the answer, and this one
+    assert (record.kind, record.ref_kind, record.seq) == (("needs_decision", "device_missing"), None, 3)
 
 
 def test_closing_and_reopening(situation: Situation, published: MemoryPublisher) -> None:

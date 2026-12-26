@@ -30,7 +30,7 @@
   "features.vms.title": "Eine VM, wenn sie gebraucht wird",
   "features.vms.body": "Auf Anforderung bekommt ein Agent eine eigene Linux-VM mit Root-Rechten und Internet, Testläufe in frischen VMs mit gespeicherten Logs und einen Browser, dem Sie live zusehen.",
   "features.live.title": "Live, auch auf dem Telefon",
-  "features.live.body": "Verfolgen Sie jede Session in Echtzeit, beantworten Sie Rückfragen vom Telefon aus und werden Sie benachrichtigt, wenn ein Agent Sie braucht.",
+  "features.live.body": "Verfolgen Sie jede Session in Echtzeit, erledigen Sie offene Schritte vom Telefon aus und werden Sie benachrichtigt, wenn ein Agent Sie braucht.",
   "features.resume.title": "Nichts geht verloren",
   "features.resume.body": "Ein Task lässt sich später mit seinem vollständigen Kontext fortsetzen – nach einem Geräteausfall auch auf einem anderen Gerät.",
   "security.title": "Verschlüsselt in Ihrem Browser",

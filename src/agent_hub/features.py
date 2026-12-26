@@ -586,14 +586,15 @@ tool and the web client carry this change (ADR-418 as amended) - a tool from bef
 readers, so its rotation of the organization's key is blocked once the admin who stored the record has left."""
 WORK_THROUGH = "work_through"
 """Sessions work their task through to the end (the owner's order of 2026-12-23, ADR-2194): on, the device state names
-the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `human.question`,
-`human.approval` or `person.request` of a main session whose `reason` is not one of the rule's reasons with
-`question_needs_reason`, and the guest refuses `AskUserQuestion` of a main session with the same text instead of passing
-it on. The continuation of an early stop of a main session (`agent_hub.earlystop`) is behind it as well: the route
+the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `person.request` of a
+main session whose `reason` is not one of the rule's reasons with `question_needs_reason`. That no session asks a
+question (`human.question`, `human.approval`, `AskUserQuestion`; ADR-2911) holds whatever the switch. The
+continuation of an early stop of a main session (`agent_hub.earlystop`) is behind it as well: the route
 `GET /v1/device/early-stop-rule` (`feature=WORK_THROUGH`), the device-state field `early_stop_rule_version`, the job
 `earlystop.decide` and the notice kind `early_stop` (`agent_hub.notices.early_stop`). Off, the device state names
 `question_rule` null and leaves out `early_stop_rule_version`, the route does not exist (`404`), the job reads and
-writes nothing and no notice of the kind is listed: every question is passed and every turn end left as before."""
+writes nothing and no notice of the kind is listed: the reason of a `person.request` is not checked and every turn end
+is left as before."""
 CI_START_ACTION = "ci_start_action"
 """The start of the heavy checks of a pull request head as a platform action (docs/platform/pull-request-records.md,
 "The comments end"; `agent_hub.cistart`): on, a member with write rights asks the hub with

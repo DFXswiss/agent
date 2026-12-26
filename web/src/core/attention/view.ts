@@ -95,8 +95,15 @@ export function approvalText(approve: boolean, comment: string): string {
 }
 
 /** Why only a person can answer a question or give an approval (ADR-2194): the closed list the agent names in the
- *  operation's `reason`; the web shows only these, an older operation without one as before. */
-export const QUESTION_REASONS = ['sign_in', 'missing_access', 'reserved_approval', 'order_conflict'] as const;
+ *  operation's `reason`; the web shows only these, an older operation without one as before. No session asks a new
+ *  question (ADR-2911); one asked before stays readable. */
+export const QUESTION_REASONS = [
+  'sign_in',
+  'missing_access',
+  'reserved_approval',
+  'order_conflict',
+  'security',
+] as const;
 export type QuestionReason = (typeof QUESTION_REASONS)[number];
 
 /** The reason of the operation's sealed parameters, null without one of the list (an older operation names none). */

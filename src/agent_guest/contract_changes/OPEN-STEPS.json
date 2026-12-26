@@ -1,0 +1,12 @@
+{
+  "summary": "The guest refuses AskUserQuestion of every main session with the rewritten sentence question_needs_reason, whatever its start held, and passes no question on any more (the deny reason question_passed is gone): a session asks no question, and what only a person can do is a person.request (ADR-2911).",
+  "parts": [
+    "contracts/guest/objects.json",
+    "contracts/guest/sessions-create.request.json",
+    "contracts/mcp/hook-deny-reasons.json",
+    "contracts/mcp/objects.json"
+  ],
+  "covers": [
+    "1f2765e897211659b714994f1857c4a50add4683"
+  ]
+}

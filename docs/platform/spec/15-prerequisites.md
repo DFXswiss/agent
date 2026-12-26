@@ -1051,7 +1051,7 @@ packages that add them.
   - Where: operation
   - Class: `rights`
   - Why it is needed: the rights model of the concept (§8: reading and writing per workgroup; a subagent asks its main agent); for `web.request` and for `mail.find` on a mailbox with the provider's own sign-in (ADR-904 S1b, S2c) also an address that is not on the public internet (`third_party`: the executing device never reaches its own network, the hub or a metadata service)
-  - Handling: the step the platform starts (E-05): the agent does the work that needs none of it first, then asks a person with the right (`human.question`, reason `missing_access`); for an address the owner corrects the item or signs the mailbox in again with the provider's public addresses
+  - Handling: the step the platform starts (E-05): the agent does the work that needs none of it first, then records an open step for a person with the right (`person.request`, reason `missing_access`); for an address the owner corrects the item or signs the mailbox in again with the provider's public addresses
   - Started by: agent
 - Code: `rotation_required`
   - Where: request
@@ -1373,13 +1373,13 @@ packages that add them.
   - Where: operation (GitHub)
   - Class: `third_party`
   - Why it is needed: merging the base would replace uncommitted or unpushed work of the session in the workspace directory (KOR-48, ADR-084 §4)
-  - Handling: the step the platform starts (E-05): the agent commits and pushes first and calls again, or calls with `discard: true` only after the person agreed to drop the changes, asked with `human.approval` and the reason `reserved_approval` (ADR-084, ADR-2194)
+  - Handling: the step the platform starts (E-05): the agent commits and pushes first and calls again, or calls with `discard: true` only after the person agreed to drop the changes, which it records as an open step with the reason `reserved_approval` (ADR-084, ADR-2911)
   - Started by: agent
 - Code: `question_needs_reason`
-  - Where: operation (`human.question`, `human.approval`, `person.request` of a main session; the runner's pre-check of the rules area)
+  - Where: operation (`human.question`, `human.approval`, `person.request` of a main session; the hub's check H4a and the runner's pre-check of the rules area)
   - Class: `rights`
-  - Why it is needed: a person is asked only for what a person alone can do, one of the closed list of the hub's question rule - `sign_in`, `missing_access`, `reserved_approval`, `order_conflict` (ADR-2194, the switch `work_through`, contracts/changes/QUESTION-RULE.md)
-  - Handling: the step the platform starts (E-05): the session evaluates how the repository and the platform already solve it, decides by the principle "consistent with what exists, and professional", records the decision with its reason and goes on, or asks again with the reason that applies
+  - Why it is needed: a session asks no question (ADR-2911, contracts/changes/OPEN-STEPS.md), and an open step of a person is only what a person alone can do, one of the closed list of the hub's question rule - `sign_in`, `missing_access`, `reserved_approval`, `order_conflict`, `security` (ADR-2194, the switch `work_through`)
+  - Handling: the step the platform starts (E-05): the session evaluates how the repository and the platform already solve it, decides by the principle "consistent with what exists, and professional", records the decision with its reason and goes on, or records an open step with the reason that applies
   - Started by: agent
 - Code: `host_offline`
   - Where: operation (`host.exec`, `host.file`, `host.applescript`, `host.browser.*`; hub)

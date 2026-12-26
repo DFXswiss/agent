@@ -14,6 +14,8 @@ the session's device through the hub's device API, signed with the device key, a
   device-authored `task.meta` with the new title, for an accepted `subagent.request` the result names the child
   session the hub created. Answers the registration (`state`,
   `duplicate_of`, `child_session_id`) with `operation_id`.
+  The hub refuses every `human.question` and `human.approval` (ADR-2911); a question from before that rule still
+  shows and is answered, so the double turns the refused row into the accepted one of such a hub (`_asked_before`).
 
 Only loopback, only for tests.
 """
@@ -37,6 +39,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.kdf import dedupe_key
 from agent_hub.crypto.keys import Identity
 from agent_hub.crypto.wrap import unwrap_key
+from agent_hub.operations.types import QUESTIONS
 from agent_hub.wraps.rules import wraps_for
 
 Json = dict[str, Any]
@@ -134,6 +137,16 @@ def _push(pool: Pool, signed: Signed, device: str, items: list[tuple[str, Json]]
     raise RuntimeError("outbox kept refusing the pace")
 
 
+def _asked_before(pool: Pool, operation_id: str) -> Json:
+    """The question the hub refused just now as one a hub before ADR-2911 accepted (module docstring)."""
+    with pool.connection() as connection:
+        connection.execute(
+            "UPDATE hub.operation SET state = 'accepted', error_code = NULL WHERE id = %s AND state = 'rejected'",
+            (operation_id,),
+        )
+    return {"operation_id": operation_id, "state": "accepted"}
+
+
 def operation(pool: Pool, signed: Signed, identity_of: Callable[[str], Identity], session_id: str, spec: Json) -> Json:
     """Registers (and finishes) one operation of the session (module docstring)."""
     sealer = Sealer(pool, identity_of, session_id)
@@ -166,6 +179,8 @@ def operation(pool: Pool, signed: Signed, identity_of: Callable[[str], Identity]
     if answer.status_code != 200:
         raise RuntimeError(f"registration refused: {answer.text}")
     decided: Json = {"operation_id": operation_id, **answer.json()}
+    if op_type in QUESTIONS:
+        decided = _asked_before(pool, operation_id)
     outcome = spec.get("outcome")
     if decided["state"] != "accepted" or not isinstance(outcome, dict):
         return decided

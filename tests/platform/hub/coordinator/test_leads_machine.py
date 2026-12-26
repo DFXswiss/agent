@@ -262,6 +262,8 @@ def test_an_order_auto_fix_gave_before_is_waited_for() -> None:
     waiting = step(conflict, State())
     assert (waiting.step, waiting.order, waiting.wait_reason) == ("conflict", None, "auto_fix")
     assert step(conflict, waiting, machine.FIX_WAIT).order is None
+    working = step(replace(conflict, operating=True), waiting, machine.FIX_WAIT + MINUTE)
+    assert (working.order, working.wait_reason, working.conflict_given) == (None, "work_running", False)
     asked = step(conflict, waiting, machine.FIX_WAIT + MINUTE)
     assert (order_of(asked).kind, order_of(asked).reason, asked.conflict_given) == ("ask", "no_push", True)
     # the order ended without a new head: the conflict has no job, so the machine gives it

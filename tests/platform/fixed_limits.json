@@ -432,8 +432,7 @@
    "MAX_LIST": "page"
   },
   "src/agent_guest/policy.py": {
-   "MAX_SYMLINKS": "integer",
-   "QUESTION_MAX": "size"
+   "MAX_SYMLINKS": "integer"
   },
   "src/agent_guest/routing.py": {
    "MAX_JSON_BODY": "size",

@@ -30,7 +30,7 @@
   "features.vms.title": "A VM when it is needed",
   "features.vms.body": "On request an agent gets its own Linux VM with root access and internet, test runs in fresh VMs with stored logs, and a browser you can watch live.",
   "features.live.title": "Live, also on your phone",
-  "features.live.body": "Follow every session as it happens, answer questions from your phone and get notified when an agent needs you.",
+  "features.live.body": "Follow every session as it happens, complete open steps from your phone and get notified when an agent needs you.",
   "features.resume.title": "Nothing gets lost",
   "features.resume.body": "A task can be continued later with its full context – after a device failure also on another device.",
   "security.title": "Encrypted in your browser",

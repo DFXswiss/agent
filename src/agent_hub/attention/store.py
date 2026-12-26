@@ -67,6 +67,7 @@ from agent_hub.attention.derive import (
 )
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.billing import credit
+from agent_hub.operations.types import PERSON_REQUEST
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
 
@@ -185,7 +186,11 @@ _INPUTS = (
     " FROM hub.task_supervision v WHERE v.task_id = t.id AND v.event <> 'delivered'"
     " ORDER BY v.at DESC, v.id DESC LIMIT 1), false),"
     # rule 2a b: the main session's current access order still waits (by the primary key of `hub.session_access`)
-    " EXISTS (SELECT 1 FROM hub.session_access q WHERE q.session_id = m.id AND q.wait IS NOT NULL)"
+    " EXISTS (SELECT 1 FROM hub.session_access q WHERE q.session_id = m.id AND q.wait IS NOT NULL),"
+    # rule 6 (ADR-2911): the person an open step waits for - a task a `person.request` captured (by the primary key of
+    # `hub.operation`); one nobody is assigned to any more waits for its owner
+    " (SELECT COALESCE(t.assignee_id, t.owner_id) FROM hub.operation r WHERE r.id = t.request_operation_id"
+    f" AND r.type = '{PERSON_REQUEST}')"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
@@ -434,7 +439,7 @@ def _read(
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent = row[:9]
     _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to, pulls_open = row[10:20]
     github_wait, retry_until = row[20:22]
-    pulls_unfinished, order_waits = row[25:27]
+    pulls_unfinished, order_waits, step_of = row[25:28]
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -454,6 +459,7 @@ def _read(
         credit_exhausted=credit_exhausted,
         main_held=held,
         assigned_to=assigned_to,
+        step_of=step_of,
         # a time that passed is no wait: a runner restarted during a reported wait never sends its end (review of
         # HOT-52 stage 3b), and the operation is checked again at that time anyway
         github_wait_until=github_wait if github_wait is not None and github_wait > now else None,

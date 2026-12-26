@@ -6,12 +6,12 @@
   "$defs": {
     "question_reason": {
       "type": "string",
-      "description": "ADR-2194 (contracts/changes/QUESTION-RULE.md): the name of one thing only a person can do, the reason of a human.question, human.approval or person.request; which names count is the hub's question rule (question_rule), today sign_in, missing_access, reserved_approval and order_conflict",
+      "description": "ADR-2194 (contracts/changes/QUESTION-RULE.md): the name of one thing only a person can do, the reason of a person.request; which names count is the hub's question rule (question_rule), today sign_in, missing_access, reserved_approval, order_conflict and security (ADR-2911)",
       "pattern": "^[a-z][a-z_]{0,31}$"
     },
     "question_rule": {
       "type": "object",
-      "description": "ADR-2194 (the switch work_through, contracts/changes/QUESTION-RULE.md): the hub's question rule (agent_hub.sessions.question_rule): reasons, the closed list of what only a person can do; a human.question, human.approval or person.request of a main session whose reason is none of them is refused with question_needs_reason, and AskUserQuestion of a main session, which carries no reason, is refused with the same text",
+      "description": "ADR-2194 (the switch work_through, contracts/changes/QUESTION-RULE.md): the hub's question rule (agent_hub.sessions.question_rule): reasons, the closed list of what only a person can do; a person.request of a main session whose reason is none of them is refused with question_needs_reason; a human.question, a human.approval and AskUserQuestion of a main session are refused whatever the rule (ADR-2911, contracts/changes/OPEN-STEPS.md)",
       "properties": {
         "reasons": {
           "type": "array",

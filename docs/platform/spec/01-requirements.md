@@ -1871,9 +1871,9 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-98
   - Ref: [E-98](../KONZEPT.md#e-98)
   - Rule (short): A session that is unsure of the right method evaluates the existing solutions, decides by the principle "consistent with what exists, and professional", records the decision and goes on; it does everything it can do and comes to a standstill only when that is done, naming each remaining point in one exact line.
-    A person is needed only for `sign_in`, `missing_access`, `reserved_approval` or `order_conflict`; a subagent reports to its main agent and does not ask.
+    No session asks a question; what only a person can do (`sign_in`, `missing_access`, `reserved_approval`, `order_conflict`, `security`) is an open step of that person, listed until it is closed ([ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)); a subagent reports to its main agent.
   - Status: offen
-  - Where: [ADR-2194](../adr/2194-sessions-work-their-task-through-to-the-end.md): `images/harness/RULES.md` (section "Work your task through to the end"); the reason of `human.question` and the continuation of an early stop behind the switch `work_through` (`src/agent_hub/features.json`)
+  - Where: [ADR-2194](../adr/2194-sessions-work-their-task-through-to-the-end.md): `images/harness/RULES.md` (section "Work your task through to the end"); the reason of an open step and the continuation of an early stop behind the switch `work_through` (`src/agent_hub/features.json`)
 - ID: E-99
   - Ref: [E-99](../KONZEPT.md#e-99)
   - Rule (short): Where `claude-opus-5-5` was the platform's default for a session without a chosen model, it is `claude-opus-5-6`: the catalog's `first_program_defaults.opus` and DFX's executor and single-session model; the value is the hub's, every explicit or stored choice stays, and the Sonnet, Haiku and Fable defaults stay.

@@ -139,8 +139,7 @@ def test_a_question_of_the_same_turn_keeps_the_task_open(ops: Ops) -> None:
     task, session = ops.session()
     done, _answer = ops.decide(session, COMPLETE)
     ops.finish(done)
-    question, _answer = ops.decide(session, "human.question")
-    ops.finish(question)
+    ops.finish(ops.asked(session))
     _end_turn(ops, session)
     # the question waits for its person: the agent's report does not close the task (the scene's session has no turn
     # history, so this holds without the attention record's rule 3 as well)

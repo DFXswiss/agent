@@ -64,10 +64,10 @@ OWN_ONLY_TEXT = (
 REACH_TEXT = (
     "This session's rights profile reads only its own {reach}. A subagent does the work that needs none of it, then"
     " reports this refusal and the work it completed to the session that started it and asks no person; a main session"
-    " does the work that needs none of it first, then asks the person with human.question and the reason"
-    " missing_access."
+    " does the work that needs none of it first, then records an open step for the person with person.request and the"
+    " reason missing_access."
 )
-"""ADR-2194, #2310: the reads that refuse beyond the reach know no depth, so the sentence names what a subagent and a
+"""ADR-2911, #2310: the reads that refuse beyond the reach know no depth, so the sentence names what a subagent and a
 main session each do; it never tells a subagent to ask a person."""
 HIDDEN = ("org_id", "wg_id", "device_id", "event_id")
 

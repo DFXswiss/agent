@@ -2,12 +2,6 @@
   "description": "Fixed English deny sentences of the PreToolUse policy (05-runner.md section 5.3; rule = step number there) and the UserPromptSubmit block reason (03-api.md section 8.2). The guest uses exactly these texts; tool_forbidden inserts the tool name when it matches name_pattern, else tool_forbidden_unnamed is used.",
   "pre_tool_use": [
     {
-      "id": "question_passed",
-      "rule": 1,
-      "text": "Your question was passed to the person through agent.dfx.swiss. End your turn now; the answer arrives as your next prompt.",
-      "when": "rule 1a: AskUserQuestion of a main session; the guest requested the operation human.question for the session (KOR-39, ADR-076 section 3)"
-    },
-    {
       "id": "tool_forbidden",
       "rule": 2,
       "template": "Tool {name} is forbidden in agent.dfx.swiss sessions. Request actions through the platform tools (mcp__platform__request_operation).",
@@ -17,8 +11,8 @@
     {
       "id": "question_needs_reason",
       "rule": 2,
-      "text": "AskUserQuestion was not passed to a person: a person is asked only for what a person alone can do, named in reason: sign_in (a login, captcha or second factor), missing_access (a missing right, connection or secret), reserved_approval (an approval the rules reserve for a person, such as production) or order_conflict (a contradiction to an explicit order of the person or a change of the core the person decided). Decide everything else yourself: evaluate how the repository and the platform already solve the same kind of thing, decide by the principle 'consistent with what exists, and professional', record the decision with its reason (in the pull request text, or in your answer when there is no pull request) and go on. When one of the four applies, ask with request_operation type human.question and its reason, for example params {question: '...', reason: 'sign_in'}.",
-      "when": "AskUserQuestion of a main session whose start held the hub's question rule (sessions-create question_rule, the switch work_through, ADR-2194): it carries no reason, so it is refused and nobody is asked"
+      "text": "AskUserQuestion was not passed to a person: a session asks no question. Decide it yourself: evaluate how the repository and the platform already solve the same kind of thing, decide by the principle 'consistent with what exists, and professional' - your recommendation is the decision -, record it with its reason (in the pull request text, or in your answer when there is no pull request) and go on. What only a person can do (a login, a missing right or secret, a reserved approval, spending money, an irreversible step, a contradiction to an explicit order, a security message) is an open step: do everything else first, then record it with request_operation type person.request for that person (the task owner is task.owner.id of get_context), naming what to do, why only a person can do it and the link or command.",
+      "when": "AskUserQuestion of a main session: a session asks no question, so it is refused and nobody is asked (ADR-2911)"
     },
     {
       "id": "tool_forbidden_unnamed",

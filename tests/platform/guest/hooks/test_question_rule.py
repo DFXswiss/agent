@@ -1,7 +1,5 @@
-"""U-GST-policy rule 1a with the hub's question rule (ADR-2194, the switch `work_through`; guest change
-`WORK-THROUGH`): ``AskUserQuestion`` carries no reason, so a main session whose start held the rule is denied by
-rule 2 with the sentence of ``question_needs_reason`` and nobody is asked; without the rule the call is passed on as
-before (``test_ask_question.py``)."""
+"""The hub's question rule on the guest (ADR-2911, ADR-2194, the switch `work_through`): the form of the rule a start
+hands, and that ``AskUserQuestion`` of a main session is denied whatever its start held (``test_ask_question.py``)."""
 
 from __future__ import annotations
 
@@ -20,10 +18,10 @@ from agent_guest.policy import REASONS, TOOL_FORBIDDEN, deny_reason
 from agent_guest.schema import SchemaSet
 from agent_guest.state import Session
 from tests.platform.guest.hooks.conftest import HookClient, bodies, tool_body
-from tests.platform.guest.hooks.test_ask_question import ASK_INPUT, ASK_TEXT, PASSED
+from tests.platform.guest.hooks.test_ask_question import ASK_INPUT
 from tests.platform.guest.test_profiles import LOOKUPS
 
-RULE = {"reasons": ["sign_in", "missing_access", "reserved_approval", "order_conflict"]}
+RULE = {"reasons": ["sign_in", "missing_access", "reserved_approval", "order_conflict", "security"]}
 
 
 @pytest.fixture(autouse=True)
@@ -56,16 +54,18 @@ def start(context: ControlContext, session: Session, rule: Any) -> None:
 
 def test_the_rule_of_a_start() -> None:
     assert questions.reasons_of(RULE) == frozenset(RULE["reasons"])
-    assert questions.refuses_ask({questions.FIELD: RULE})
-    # a start without the rule (the switch off, an older runner or hub) or with one out of form asks as before
-    metas: list[dict[str, Any]] = [
-        {},
-        {questions.FIELD: None},
-        {questions.FIELD: {"reasons": []}},
-        {questions.FIELD: ["sign_in"]},
+    rules: list[Any] = [
+        None,
+        ["sign_in"],
+        {"reasons": []},
+        {"reasons": "sign_in"},
+        {"reasons": ["Not a name"]},
+        {"reasons": ["sign_in", "sign_in"]},
+        {"reasons": ["sign_in"], "other": 1},
+        {"reasons": [f"r{'a' * n}" for n in range(questions.REASONS_MAX + 1)]},
     ]
-    for meta in metas:
-        assert not questions.refuses_ask(meta), meta
+    for rule in rules:
+        assert questions.reasons_of(rule) is None, rule
 
 
 def test_the_sentence_is_a_deny_reason_of_the_contract(schemas: SchemaSet) -> None:
@@ -73,7 +73,8 @@ def test_the_sentence_is_a_deny_reason_of_the_contract(schemas: SchemaSet) -> No
     assert schemas.errors("mcp/objects.json#/$defs/deny_reason", questions.ASK_REFUSED) == []
     # the start request of the guest takes the rule; a reason has the form of the contract
     assert schemas.errors("guest/objects.json#/$defs/question_rule", RULE) == []
-    assert schemas.errors("ops/human.question.params.json", {"question": ASK_TEXT, "reason": "sign_in"}) == []
+    # the two types stay in the contract, so an older runner reads their refusal
+    assert schemas.errors("ops/human.question.params.json", {"question": "q", "reason": "sign_in"}) == []
     assert schemas.errors("ops/human.approval.params.json", {"question": "q", "reason": "reserved_approval"}) == []
     assert schemas.errors("ops/human.question.params.json", {"question": "q", "reason": "Not a name"}) != []
 
@@ -81,50 +82,13 @@ def test_the_sentence_is_a_deny_reason_of_the_contract(schemas: SchemaSet) -> No
 # ---------------------------------------------------------------- end to end
 
 
-def test_a_main_session_with_the_rule_asks_nobody(
-    hook_client: HookClient, context: ControlContext, session: Session, depth: dict[str, int | None]
-) -> None:
-    start(context, session, RULE)
-    answer = hook_client.post("PreToolUse", tool_body("PreToolUse", "AskUserQuestion", ASK_INPUT)).json()
-    assert answer == {
-        "hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": questions.ASK_REFUSED,
-        }
-    }
-    assert bodies(context, "operation.request") == []
-    # rule 2: the runner audits it as `hook.denied` and counts it with the session's hook denies
-    assert bodies(context, "session.hook") == [
-        {
-            "event": "PreToolUse",
-            "tool": "AskUserQuestion",
-            "decision": "deny",
-            "rule": 2,
-            "reason": questions.ASK_REFUSED,
-        }
-    ]
-
-
-@pytest.mark.parametrize("rule", [None, {"reasons": []}])
-def test_a_main_session_without_a_usable_rule_asks_as_before(
+@pytest.mark.parametrize("rule", [RULE, None, {"reasons": []}])
+def test_a_main_session_asks_nobody_whatever_its_start_held(
     hook_client: HookClient, context: ControlContext, session: Session, depth: dict[str, int | None], rule: Any
 ) -> None:
     start(context, session, rule)
     answer = hook_client.post("PreToolUse", tool_body("PreToolUse", "AskUserQuestion", ASK_INPUT)).json()
-    assert answer["hookSpecificOutput"]["permissionDecisionReason"] == PASSED
-    (request,) = bodies(context, "operation.request")
-    assert (request["type"], request["params"]) == ("human.question", {"question": ASK_TEXT})
-
-
-@pytest.mark.parametrize("value", [1, None])
-def test_a_subagent_is_denied_by_rule_2_as_before(
-    hook_client: HookClient, context: ControlContext, session: Session, depth: dict[str, int | None], value: int | None
-) -> None:
-    start(context, session, RULE)
-    depth["depth"] = value
-    answer = hook_client.post("PreToolUse", tool_body("PreToolUse", "AskUserQuestion", ASK_INPUT)).json()
-    assert answer["hookSpecificOutput"]["permissionDecisionReason"] == TOOL_FORBIDDEN.format(name="AskUserQuestion")
+    assert answer["hookSpecificOutput"]["permissionDecisionReason"] == questions.ASK_REFUSED
     assert bodies(context, "operation.request") == []
 
 
@@ -144,14 +108,12 @@ def test_the_hosted_orchestrator_keeps_its_own_way_of_asking(
     depth: dict[str, int | None],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Review 1 of #2194 at 9318e82: the hosted orchestrator asks in its own chat, never as an operation; its profile
-    withholds `AskUserQuestion` (ADR-320), and that denial comes before the question rule's, so a start that held the
-    rule changes nothing for it - no `question_needs_reason` sentence that would send it to `human.question`."""
+    """The hosted orchestrator talks with its user in its own chat, never as an operation (ADR-2911 decision 10); its
+    profile withholds `AskUserQuestion` (ADR-320), and that denial comes first."""
     orchestrator = {"name": "orchestrator", "operations": LOOKUPS, "reads": "all"}
     monkeypatch.setattr(control_hooks, "session_profile", lambda ctx, session_id: orchestrator)
     start(context, session, RULE)
     answer = hook_client.post("PreToolUse", tool_body("PreToolUse", "AskUserQuestion", ASK_INPUT)).json()
     reason = answer["hookSpecificOutput"]["permissionDecisionReason"]
     assert reason == TOOL_FORBIDDEN.format(name="AskUserQuestion")
-    assert reason != questions.ASK_REFUSED
     assert bodies(context, "operation.request") == []

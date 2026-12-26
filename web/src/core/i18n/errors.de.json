@@ -676,7 +676,7 @@
   },
   "question_needs_reason": {
     "title": "Nicht an eine Person weitergegeben",
-    "body": "Eine Session fragt eine Person nur nach dem, was allein eine Person kann: eine Anmeldung, einen fehlenden Zugang, eine Freigabe, die die Regeln einer Person vorbehalten, oder einen Widerspruch zu einem ausdrücklichen Auftrag. Diese Frage nannte nichts davon, darum entscheidet die Session selbst, konsistent zum Bestehenden, und hält die Entscheidung mit ihrem Grund fest.",
+    "body": "Eine Session unterbricht ihre Arbeit nicht mit Fragen. Sie entscheidet selbst, konsistent zum Bestehenden, und hält die Entscheidung mit ihrem Grund fest. Was nur eine Person kann, hält sie als offenen Schritt mit seinem Grund fest; er steht auf der Startseite dieser Person.",
     "action": "Keine Aktion nötig. Die Session arbeitet weiter."
   },
   "quota_exceeded": {

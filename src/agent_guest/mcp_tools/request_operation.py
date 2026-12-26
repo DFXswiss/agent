@@ -208,10 +208,11 @@ def draft_event(call: ToolCall, body: dict[str, Any], result: dict[str, Any]) ->
 TOOL = Tool(
     name="request_operation",
     description="Request a platform operation (for example github.checkout, github.commit, github.create_pull_request, "
-    "subagent.request, human.question, mail.find) with its parameters; returns the result, or status pending after "
-    "20 s (then use get_operation); mail.find waits for its wait_seconds on the platform. human.question, "
-    "human.approval and person.request take reason, what only a person can do: sign_in, missing_access, "
-    "reserved_approval or order_conflict. GitHub writes to a "
+    "subagent.request, person.request, mail.find) with its parameters; returns the result, or status pending after "
+    "20 s (then use get_operation); mail.find waits for its wait_seconds on the platform. A session asks no question "
+    "(human.question and human.approval are refused): decide yourself, record the decision and its reason, go on. "
+    "person.request records an open step for a person, the task owner included, with its reason: sign_in, "
+    "missing_access, reserved_approval, order_conflict or security. GitHub writes to a "
     "repository the account may only read go through the account's fork by themselves (the result names it as fork); "
     "always name the original repository. Give the parameters as the object params, or as params_json, the same "
     'object as JSON text (e.g. "{\\"repo\\":\\"example-org/example-repo\\",\\"number\\":42}"), when your params '

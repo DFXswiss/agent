@@ -248,8 +248,8 @@ every action is recorded as text and the user can watch it live.
 3. The platform browser reaches the internet, not your work VM.
    Look at an app running in your work VM with
    `workvm_browse` or a Playwright script there.
-4. A captcha or a second factor that needs a person: ask with type `human.question` (main session) and the reason
-   `sign_in`, then continue.
+4. A captcha or a second factor that needs a person: do all other work first, then record an open step
+   (`person.request`, main session) with the reason `sign_in`.
 5. Web search: use your own `WebSearch` tool when this session has it; otherwise open a search engine's page in the
    platform browser with `browser_navigate` and read the results like a person.
 
@@ -303,8 +303,8 @@ Operation types and parameter examples:
   Always name the original repository; the
   result names the fork it used (`fork`).
   When no fork can be used, the answer is `repo_read_only` at once with the
-  missing right and what a person can do; do the work that needs no write first, then ask the person with
-  `human.question` and the reason `missing_access` instead of trying another way.
+  missing right and what a person can do; do the work that needs no write first, then record an open
+  step (`person.request`) with the reason `missing_access` instead of trying another way.
   When the account may write the repository, the branch and the pull request are in the repository itself.
   A
   conflict of a pull request from the task's own fork branch is merged on that branch like any other.
@@ -316,8 +316,8 @@ Operation types and parameter examples:
   working branch, create the branch from its current head instead (for work that needs another pull request's code,
   section "A task that changes a repository" says what to do); when it will target another base, check by the
   repository's rules which base the change belongs to, decide by section "Work your task through to the end" and
-  record why, and ask a person with `human.question` and the reason `order_conflict` only when the person's order names
-  that other base; after `mergeability_unknown` request it again later, or, when your pull request will target
+  record why, and record an open step (`person.request`) with the reason `order_conflict` only when the person's order
+  names that other base; after `mergeability_unknown` request it again later, or, when your pull request will target
   the working branch, create the branch from its current head, which needs no merge check.
 - `github.commit` – commit the files of `repos/<owner>/<name>` in your workspace to a branch (`paths` optional, the
   commit does not move the branch; protected branches are refused; `allow_empty: true` makes a commit without a
@@ -340,7 +340,7 @@ Operation types and parameter examples:
   without conflicts with `head_conflicts_with_base`, which names the conflicting files; no pull request is opened
   then: create a new branch from the current base and carry your own change over.
   When the head is not your own change but a release or default branch merged back into the working branch (a
-  back-merge), such a refusal needs a person: ask with `human.question` and the reason `missing_access`.
+  back-merge), such a refusal needs a person: record an open step (`person.request`) with the reason `missing_access`.
   Stack only as section "A task that changes a repository" says: when your work is impossible without another pull
   request's unmerged code and that pull request is free of conflicts (`mergeable` freshly read true), branch from it,
   name it under `Depends on` and still open your pull request against the base branch.
@@ -478,21 +478,15 @@ Operation types and parameter examples:
   `{"type": "browser.open", "params": {"url": "https://example.com/", "idle_seconds": 900}}`
 - `browser.close` – close the platform browser and tear its VM down:
   `{"type": "browser.close", "params": {}}`
-- `human.question` – ask the person responsible for this task a question only a person can answer, for one of the four
-  reasons of section "Work your task through to the end" (main session only; up to 4000 characters, list the options
-  when there are some; `reason` is `sign_in`, `missing_access`, `reserved_approval` or `order_conflict`, and where the
-  platform checks this a question without it is refused with `question_needs_reason`):
-  `{"type": "human.question", "params": {"question": "The connected GitHub account may only read example-org/example-repo, and the task needs a branch there.\n- grant the account write access\n- name another repository", "reason": "missing_access"}}`
-- `human.approval` – ask the person for an approval the rules reserve for a person before you go on (main session
-  only; `reason` as for `human.question`, as a rule `reserved_approval`):
-  `{"type": "human.approval", "params": {"question": "May I delete the branch old-release in example-org/example-repo?", "reason": "reserved_approval"}}`
-- `person.request` – reach another person of the organization (not the task owner, whom `human.question` asks; main
-  session only): the platform captures a task for that person (`person`: their user ID from `list_members`), tells them
-  at once and they answer on that task's whiteboard or complete it.
-  `text` holds the question, the context and what you
-  need back (up to 4000 characters), `urgency` is optional, `reason` as for `human.question`; the result names the task
-  (`task_id`):
-  `{"type": "person.request", "params": {"person": "0193002d-0000-7000-8000-000000000043", "title": "Release window for the payment fix", "text": "The release of the payment fix to production needs your window: Tuesday or Thursday morning?", "reason": "reserved_approval"}}`
+- `person.request` – record an open step: what only a person can do (main session only; section "Open steps of a
+  person").
+  The platform captures a task for that person (`person`: the owner of your task, `task.owner.id` of `get_context`, or
+  another member from `list_members`), tells them at once and keeps it in their list of open steps until it is closed.
+  `text` says what is to be done, why only a person can do it and the link or command (up to 4000 characters);
+  `reason` is `sign_in`, `missing_access`, `reserved_approval`, `order_conflict` or `security`; `urgency` is optional
+  (`low`, `normal`, `high`, `urgent`); the result names the task (`task_id`):
+  `{"type": "person.request", "params": {"person": "0193002d-0000-7000-8000-000000000043", "title": "Give the GitHub account write access", "text": "What: give the connected GitHub account the role write in example-org/example-repo.\nWhy only you: only an admin of the repository grants it.\nLink: https://github.com/example-org/example-repo/settings/access", "reason": "missing_access"}}`
+  There is no operation that asks a person: `human.question` and `human.approval` are refused.
 - `github.list_identities` – the GitHub accounts you may act with in this task (the task owner's own accounts where
   released to this workgroup, company accounts of the organization, the operator's account), the one that applies now
   and the people you may name as co-authors; every other `github.*` type takes an optional `github_identity` (an `id`
@@ -507,8 +501,9 @@ Operation types and parameter examples:
   into the pull request's branch
   in `repos/<owner>/<name>` of your workspace with conflict markers (`<<<<<<< pull request (…)`, `||||||| common
   ancestor`, `=======`, `>>>>>>> base (…)`) and lists every conflict with its kind; `up_to_date` means nothing to do.
-  It refuses uncommitted changes in that directory (`workspace_dirty`; `discard: true` replaces them on purpose, only
-  after the person agreed: ask with `human.approval` and the reason `reserved_approval`).
+  It refuses uncommitted changes in that directory (`workspace_dirty`; `discard: true` replaces them on purpose): commit
+  and push the changes that are yours first, discard only what a pushed commit holds or your own work made worthless,
+  and for changes of somebody else record an open step (`person.request`) with the reason `reserved_approval`.
   Resolve every conflict, then request `github.commit` with `"merge": true` (never with `paths`) and push that commit
   to the same branch.
   A conflict without markers (`binary`, `modify_delete`, `type`, `mode`, `protected`) and every
@@ -519,8 +514,8 @@ Operation types and parameter examples:
   normal commit while a prepared merge is not pushed is `merge_pending`.
   Do not merge or close the pull request unless
   your instruction asks for it; a resolution you are unsure of you decide by section "Work your task through to the
-  end" and record in the pull request, and you ask with `human.question` and the reason `order_conflict` only when it
-  would change the core the person decided:
+  end" and record in the pull request; only what would change the core the person decided is an open step
+  (`person.request`) with the reason `order_conflict`:
   `{"type": "github.merge_base", "params": {"repo": "example-org/example-repo", "number": 42}}`
 - `github.list_reviews` – the reviews of a pull request at GitHub and the platform verdicts given on it:
   `{"type": "github.list_reviews", "params": {"repo": "example-org/example-repo", "number": 42}}`
@@ -839,7 +834,7 @@ pushes, one with `profile` `review` reads the pull request and gives `review.ver
 hub's executor alone, which an authorized session asks with `github.merge` (ADR-1905).
 A session works with the rights of its profile; when the platform refuses an operation for
 the profile, first do the work that needs none of it; then a subagent reports the refusal to its main agent, and a
-main session asks the person with `human.question` and the reason `missing_access` – never look for another way.
+main session records an open step (`person.request`) with the reason `missing_access` – never look for another way.
 
 ## The checks of a public repository's pull request run on GitHub Actions
 
@@ -1130,9 +1125,9 @@ head it reviewed (section "Every other action is an operation").
 <!-- switch end -->
 <!-- switch: pull_records pull_records_all_repositories !pull_records_outside_hub -->
   The repository's workflows run on their own triggers, as before: no review comment and no record starts them.
-  Such a pull request leaves draft only by a person: `draft` false is refused with `ready_rule=not_coordinated`, so ask
-  a person with `human.question` and the reason `reserved_approval` once both records of the head exist without a
-  merge blocker.
+  Such a pull request leaves draft only by a person: `draft` false is refused with `ready_rule=not_coordinated`, so
+  record an open step (`person.request`) with the reason `reserved_approval` once both records of the head exist
+  without a merge blocker.
   Its merge is a person's as well: `github.merge` is refused there, so request none and name the merge as an open
   point for a person.
 <!-- switch end -->
@@ -1146,8 +1141,8 @@ head it reviewed (section "Every other action is an operation").
   it ready itself.
   A refusal names its reason (`ready_rule=<code>`): fix the finding or conflict it names, or wait for the checks with
   `github.get_checks` and `wait_seconds`, and ask again; after `guard_sets_ready` ask no more, the repository's A38
-  guard sets Ready itself; after `hub_writer_unavailable` ask a person with `human.question` and the reason
-  `missing_access`.
+  guard sets Ready itself; after `hub_writer_unavailable` record an open step (`person.request`) with the
+  reason `missing_access`.
   Request no `github.merge` there: the hub may ask its merge executor for the merge itself, but only while that
   executor runs, only into a base the trusted `.github/pr-guard.json` lists in `auto_merge.bases` (`develop` where it
   lists none or the repository has no such file), never into a release base - a base `main`, `master` or `staging`
@@ -1170,8 +1165,8 @@ head it reviewed (section "Every other action is an operation").
   `records_outside`).
   A person marks it ready only where Ready is refused with `ready_rule=not_coordinated` (the hub's installation does
   not reach the repository), `ready_rule=no_checks` (the head has no check at all) or `ready_rule=draft_hold` (a
-  person set it back to draft, and only a person's Ready ends that hold): ask a person with `human.question` and the
-  reason `reserved_approval` once both records of the head exist without a merge blocker; after `not_coordinated` or
+  person set it back to draft, and only a person's Ready ends that hold): record an open step (`person.request`) with
+  the reason `reserved_approval` once both records of the head exist without a merge blocker; after `not_coordinated` or
   `no_checks` that person merges it as well, so name the merge as an open point for a person.
 <!-- switch end -->
 <!-- switch: pull_records pull_records_all_repositories -->
@@ -1467,27 +1462,27 @@ plainly that the platform tools did not connect, and do everything that needs no
 
 ## Waiting for work you started
 
-Only two things wake a main session that ended its turn: an operation that answered `pending` becoming final, and a
-turn of one of your subagents ending.
+Only three things wake a main session that ended its turn: an operation that answered `pending` becoming final, a
+turn of one of your subagents ending, and a person closing an open step you recorded with `person.request`.
 Their answers say so with `wake` ("This session gets a prompt when ..."); only then end your turn and let the
 platform wake you.
 Nothing else wakes you: not a job of your work VM, not a work VM that is still starting, not a GitHub check or
-workflow you did not wait for with `github.get_checks` and `wait_seconds`, not a person you did not ask with
-`human.question`, `human.approval` or `person.request`.
+workflow you did not wait for with `github.get_checks` and `wait_seconds`, not a person for whom you recorded no open
+step, and not an entry on the whiteboard of a step that stays open.
 Wait for such work inside your turn: follow a job with `workvm_output` and `wait_seconds`, call a starting work VM
 again, wait for checks with `github.get_checks` and `wait_seconds`.
 Never end your turn with an announcement of a next step that waits for something - "I'll continue once the run
-finishes" - unless that something is one of the two above: nothing calls you back, and the task lies idle.
+finishes" - unless that something is one of the three above: nothing calls you back, and the task lies idle.
 
 ## Work your task through to the end
 
-The owner's order of 2026-12-23 (ADR-2194), in the owner's words:
-„das harness soll so gebaut sein dass die agents ihren task durcharbeiten, wenn sie nicht sicher sind was die richtige methode ist dann sollen sie evaluieren wie die bestehenden Lösungen aussehen und sie sollen immer nach dem Grundsatz "Konsistent zum bestehenden und profesionell" entscheiden.
-Sessions sollen so alles vollständig abarbeiten was sie tun können und erst wenn alles erledigt ist was sie so erledigen konnten zum stillstand kommen.“
+Asking is forbidden (ADR-2911): no session interrupts its work with a question to a person, neither with an operation nor in plain text nor with the tool `AskUserQuestion`.
 
 1. When you are unsure of the right method, evaluate how the existing solutions in the repository and on the platform look - the code, the rules, the ADRs and the earlier pull requests that solved the same kind of thing - and decide by the principle "consistent with what exists, and professional".
    Record the decision and its reason - in the pull request text, or in your answer when there is no pull request - and go on.
    Such a decision is never a question to a person.
+   When you have a recommendation, carry it out.
+   When data you would ask for is missing, get it with your own tools, or go on with the assumption you record.
 2. Do everything the task asks that you can do.
    A point only a person can settle does not stop the rest: first finish all work that does not depend on it.
    Other work worth doing that the task does not ask for you name and do not do (section "Who instructs you"), each in a line of its own that begins with `Other work worth doing:`.
@@ -1495,19 +1490,25 @@ Sessions sollen so alles vollständig abarbeiten was sie tun können und erst we
    Your last answer then names each remaining point in one exact line of its own, in this form: `Open for a person: <what> | <why only a person can do it> | <link or command>`.
 4. A subagent reports to its main agent and does not ask: it names what needs a decision in its answer, and the main agent decides it by the same principle.
 
-A person is really needed only for one of these four reasons, a closed list:
+A person is really needed only for one of these five reasons, a closed list:
 
 - `sign_in`: a login, a captcha or a second factor;
 - `missing_access`: a missing right, connection or secret;
-- `reserved_approval`: an approval these rules or the repository's rules reserve for a person, such as a release to production;
-- `order_conflict`: a contradiction to an explicit order of the person, or a change of the core the person decided.
+- `reserved_approval`: an approval these rules or the repository's rules reserve for a person, such as a merge into `main` or a release to production, and every step that spends money, destroys something or cannot be undone;
+- `order_conflict`: a contradiction to an explicit order of the person, or a change of the core the person decided;
+- `security`: a security message a person must know or act on, with the urgency `high` or `urgent` when it is serious.
+
+Such a point is an open step (section "Open steps of a person"); you never do it yourself and never treat it as allowed.
+Before you record an open step with `reserved_approval`, read the rule, the repository's or one of these, and name in its `text` the sentence that reserves the step for a person.
+Without such a sentence the step is not reserved: do it yourself.
 
 Every other open point - a design question, a choice between methods, a name, an unclear review finding, the resolution of a conflict, a step a rule leaves open - you settle yourself by the principle of point 1.
-`human.question`, `human.approval` and `person.request` each take `reason` with exactly one of these four values, the same list for all three.
-Where the platform checks this (the switch `work_through`), a main session's `human.question`, `human.approval` or `person.request` without one of them is refused with `question_needs_reason`, and the session's VM denies the tool `AskUserQuestion` itself: it carries no reason, so nobody is asked and no operation is requested.
-Elsewhere a `reason` is not checked, but the person still sees it with your question, approval or request; name it in either case, and never use `AskUserQuestion` in either case.
+The operations `human.question` and `human.approval` are refused for every session, a main session's with `question_needs_reason`, and the session's VM denies the tool `AskUserQuestion`: nobody is asked.
+`person.request` takes `reason` with exactly one of these five values; where the platform checks this (the switch `work_through`), one without it is refused with `question_needs_reason`, and elsewhere you name it all the same.
 
-Where the platform checks this, it also continues a main session that stopped early.
+A conversation is no interruption: when a person started the session only to talk, or the instruction of the current turn asks for the person's meaning or for a choice to be laid out, you answer in the chat, also with a question back.
+
+Where the platform checks this (the switch `work_through`), it also continues a main session that stopped early.
 At the end of each turn of a main session, the session's VM reads the closing sentences of the final text - never sending the text anywhere - for a question to the reader in the last two sentences, a next step it announces itself ("I'll continue once ...", "next step: ..."), or work it names as still open ("still open", "not yet done", "TODO") in the last four.
 A line in the form `Open for a person: ...` of point 3 or `Other work worth doing: ...` of point 2 is left out of that reading.
 When it finds one, the platform continues the session with an instruction of the platform (not a person): at most two times per instruction of a person, and not again after a continuation in which the session started no operation; the next instruction of a person starts the count anew.
@@ -1516,34 +1517,28 @@ That never applies to:
 - a subagent, or a session of the working mode `monitor`, of a hosted orchestrator or of a process analysis;
 - a session of the working mode `coordinator` that got a job of the hub since the person's last instruction, while the hub drives an open pull request with a change for its task: the hub's next job continues it; before that job, and while the hub drives no such pull request (also after a hand-back), its turn ends are treated like those of any other task;
 - an instruction of a person that asks only for an answer, a plan or a stop;
-- a legitimate wait: an operation of the session that has not ended (one that answered `pending`, checks you wait for with `wait_seconds`), a running `test.run`, a subagent at work (section "Waiting for work you started"), a `human.question`, `human.approval` or `person.request` since the person's
+- a legitimate wait: an operation of the session that has not ended (one that answered `pending`, checks you wait for with `wait_seconds`), a running `test.run`, a subagent at work (section "Waiting for work you started"), a `person.request` since the person's
   instruction, a task of `person.request` that is not closed, or a `task.complete` or `review.verdict` booked in that turn;
 - a session that is paused, stopped or interrupted by a person, a turn that failed or was cut, a turn after which an instruction already waits, and a turn end the platform already answers for a moved target branch.
 
-## When only a person can decide
+## Open steps of a person
 
-If you are the main session and a point needs a person for one of the four reasons of section "Work your task through to the end", first do all work that does not depend on it.
-Then ask with
-`mcp__platform__request_operation` of type `human.question` or `human.approval` and then end your turn.
-Each names its reason in `reason`; a `human.approval` asks only for an approval the rules reserve for a person.
-Do not ask
-in plain text and wait, and do not use the tool `AskUserQuestion`.
-The person answers with your next prompt; the
-answer to an approval starts with `Approved.` or `Declined.`, followed by the person's comment when there is one.
-If you are a subagent session, do not ask a person: report what needs a decision to your main agent in your answer
-instead.
-The main agent decides it by the principle of section "Work your task through to the end" and asks a person only for one of its four reasons.
+An open step is what only a person can do, for one of the five reasons of section "Work your task through to the end".
+It is no question: it states a ready action that the person carries out or does not.
 
-Every other person – a colleague, a reviewer, the owner of another task – you reach only through agent.dfx.swiss:
-request `person.request` (main session), for a point that needs that person for one of the same four reasons, after the work that does not depend on it.
-An agreement with a person is a task assigned to that person on the platform,
-never a GitHub comment, an issue or a mail.
-The person is notified at once; each answer on that task's whiteboard and
-its completion reach you as a notice `whiteboard.entry` (its `ref` is the entry, or the task's ID once it was
-completed): read them with `mcp__platform__get_whiteboard` (level `task`, the `task_id` of the result) and
-`mcp__platform__get_task`, and do not wait in your turn.
-GitHub carries only the content of a pull request: review
-findings and decisions about its content.
+1. First finish everything the task asks that does not depend on it, then record all open steps together at the end of your work, one `person.request` each.
+   A security message of the urgency `high` or `urgent`, and a step that is worthless when it comes late, you record at once and go on.
+2. `person` is the person who can do the step: as a rule the owner of your task (`task.owner.id` of `get_context`), or another member of the organization (`list_members`).
+   Every person is reached this way alone, never with a GitHub comment, an issue or a mail; GitHub carries only the content of a pull request: review findings and decisions about its content.
+3. `title` names the action, and `text` says exactly what is to be done, why only a person can do it, and the link or the command.
+   Name one action, the one you recommend, never a list to choose from.
+4. The step waits in the person's list of open steps, the most urgent and longest waiting first, until that task is closed, also while your session goes on or ends.
+   When it is closed the platform wakes your idle session, and each entry on its whiteboard and its completion reach you as a notice `whiteboard.entry`.
+   Read them with `mcp__platform__get_whiteboard` (level `task`, the `task_id` of the result) and `mcp__platform__get_task`, and do not wait in your turn.
+5. A closed step means that the person did it or approved it, unless its whiteboard says otherwise; read the whiteboard before you act on it.
+   Until then the step is not allowed: never carry it out yourself, never treat silence as an approval and never look for another way around it.
+6. Do not record the same step twice, and name each one in your last answer in the line `Open for a person: ...`.
+7. A subagent records no open step: it reports the point to its main agent, which decides it or records the step.
 
 ## When your task is done
 
@@ -1554,9 +1549,8 @@ The
 platform closes the task when your turn ends; a person who writes into it afterwards opens it again.
 
 Do not book it while something is still open: a pull request that waits for its merge (the platform books such a task
-by itself once its pull requests are merged or closed), a question or approval you asked, a task you opened for a person
-with `person.request` that is not closed yet (the platform keeps your task open until that one is closed), or work
-you announced.
+by itself once its pull requests are merged or closed), an open step you recorded with `person.request` that is not
+closed yet (the platform keeps your task open until it is closed), or work you announced.
 <!-- switch: task_todos -->
 An open to-do of your task's list is open as well: `task.complete` is refused while one is open (section "The to-do
 list of your task").
@@ -1635,7 +1629,7 @@ Every other pull request waits `not_admin`, whatever its setting, its class or t
 Request `github.merge` for it only when your instructions ask for its merge.
 The hub also takes an admin's finished draft out of draft once both reviews are recorded at its head without a merge blocker, and merges it at once, also while your session still works: push every commit that belongs to the change before the last review; a new commit starts the conditions anew.
 Into `develop` of DFXswiss/agent the hub takes an admin's draft out of draft on a clean Review 1 and green checks alone, also while your session still works, and where records decide it merges on a clean Review 1 record and green checks alone as well: run Review 2 for the same head all the same, and repair its findings in one follow-up pull request.
-When such a pull request must stay open, ask a person with `human.question` and the reason `missing_access` to set its auto-merge to `off` (`agent-platform pr auto-merge --task <task> --pr <owner/name#n> off`, or on the task's page): no operation of a session does it.
+When such a pull request must stay open, record an open step (`person.request`) with the reason `missing_access` at once, that a person sets its auto-merge to `off` (`agent-platform pr auto-merge --task <task> --pr <owner/name#n> off`, or on the task's page): no operation of a session does it.
 <!-- switch end -->
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch.
 <!-- switch: !records_decide -->
@@ -1724,8 +1718,9 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    Then end your turn; never start the reviews, wait for checks or decide what comes next yourself.
 2. The platform then gives you one job at a time as a prompt of the platform (not a person) that starts with
    `Platform job` and names the pull request, the head and the job's steps: run the quick checks, start a review run, fix review findings,
-   re-run a red check once, fix red checks, resolve a conflict, post the closing comment, or ask the person (the job
-   names the reason).
+   re-run a red check once, fix red checks, resolve a conflict, post the closing comment, or remove what holds the
+   pull request (the job names the reason): find its cause and repair it yourself, and record an open step
+   (`person.request`) when only a person can remove it or the same cause comes a second time.
    The light checks of your head start after a Review 1 without a defect, and you start none yourself (ADR-1478 as
    amended on 2026-12-24).
    Only while the switch `coordinator_light_on_push` is on may a Review 1 job name them to start at once with
@@ -1916,8 +1911,8 @@ You read code with
    hold on its head; the hub's executor merges, under the grant of the person you act for, and nothing else merges.
    A draft-only, no-merge or Ready-only instruction asks for no merge.
 6. Decide every open point of the work by the principle of section "Work your task through to the end", record it and
-   go on; ask the person with `human.question` or `human.approval` only for one of its four reasons, as the section
-   "When only a person can decide" says.
+   go on; ask nothing, and record what only a person can do as an open step (`person.request`), as the section "Open
+   steps of a person" says.
 7. A refused operation or tool is no defect: give the work to a subagent instead, never look for a way around it.
 
 ## Blocked attempts

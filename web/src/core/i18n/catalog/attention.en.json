@@ -120,6 +120,7 @@
   "question.reason.missing_access": "Why a person: a missing right, connection or secret.",
   "question.reason.reserved_approval": "Why a person: an approval the rules reserve for a person.",
   "question.reason.order_conflict": "Why a person: it contradicts your order or changes what you decided.",
+  "question.reason.security": "Why a person: a security message.",
   "answer.label": "Your answer",
   "answer.send": "Send answer",
   "comment.label": "Comment (optional)",

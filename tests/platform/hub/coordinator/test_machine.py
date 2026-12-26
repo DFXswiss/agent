@@ -265,6 +265,42 @@ def test_review_2_findings_in_its_comment_are_fixed_and_a_missing_push_is_asked(
     assert (pushed.step, pushed.rounds, pushed.head) == ("observe", 0, OTHER)  # a new head after asked: rounds from 0
 
 
+@pytest.mark.parametrize("leads", [False, True])
+@pytest.mark.parametrize(
+    ("work", "ended", "reason"),
+    [
+        ({"checking": True}, "checked_at", "checks_pending"),
+        ({"operating": True}, "operated_at", "work_running"),
+        ({"helpers_read": True, "helper_busy_since": NOW}, None, "work_running"),
+    ],
+    ids=["check run", "operation", "subagent"],
+)
+def test_work_on_the_pull_request_is_no_missing_head(
+    work: dict[str, object], ended: str | None, reason: str, leads: bool
+) -> None:
+    """A run whose result the session pushes worked longer than `FIX_WAIT` after the fix job, and the coordinator
+    stopped with "no new head came": the work goes on, `DELIVERY_BOUND` after its end is left for the push (a subagent's
+    end wakes the session at once), and an end that never comes is bounded by `CHECKS_WAIT`."""
+    found = facts(review1=clean(1), review2=Review(machine.DEFECTS, 41, NOW), leads=leads)
+    fixing = delivered(step(found, State()))
+    late = machine.FIX_WAIT + timedelta(minutes=1)
+    running = step(replace(found, **work), fixing, late)  # type: ignore[arg-type]
+    assert (running.order, running.step, running.wait_reason) == (fixing.order, "fixing", reason)
+    assert step(replace(found, **work), running, machine.CHECKS_WAIT).order == fixing.order  # type: ignore[arg-type]
+    over, pushing = found, running
+    if ended is not None:
+        over = replace(found, **{ended: NOW + late})  # type: ignore[arg-type]
+        pushing = step(over, running, late + DELIVERY_BOUND)
+        assert (pushing.order, pushing.wait_reason) == (fixing.order, "work_running")
+    for stuck in (
+        step(over, pushing, late + DELIVERY_BOUND + timedelta(seconds=1)),
+        step(replace(found, **work), running, machine.CHECKS_WAIT + timedelta(seconds=1)),  # type: ignore[arg-type]
+    ):
+        assert stuck.order is not None
+        assert (stuck.order.kind, stuck.order.reason, stuck.wait_reason) == ("ask", "no_push", None)
+        assert "Ask nothing and decide yourself" in texts.text(stuck.order, REPO, 7)
+
+
 def test_review_2_names_review_1_the_label_and_the_report() -> None:
     draft = step(facts(review1=clean(1), private=True), State())
     assert draft.order is not None
@@ -415,10 +451,11 @@ def test_agent_checks_use_the_budget_once_even_with_a_retry_candidate() -> None:
     assert (fix.order.kind, fix.reran) == ("fix_checks", ())
     prompt = texts.text(fix.order, repo, 7)
     assert "github.get_job_logs" in prompt
-    assert "human.question" in prompt
+    assert "open step with person.request and the reason reserved_approval" in prompt
     assert "github.rerun" not in prompt
     queued = texts.text(_order("rerun", runs=red.rerun), repo, 7)
-    assert "manual retry" in queued
+    assert "Do not re-run this check" in queued
+    assert "open step with person.request" in queued
     assert "github.rerun" not in queued
     # Other repositories still use the standard one-retry rule.
     other = step(replace(red, repo="DFXswiss/app"), State())
@@ -1344,10 +1381,10 @@ def test_the_conflict_job_with_the_hub_s_list() -> None:
     assert "Both sides changed 2 file(s) since the merge base (the hub's read): src/a.py, docs/b?c.md." in listed
     assert f"2. Call github.merge_base with {call}." in listed
     assert texts.PREPARED_CALL.format(call=call) in listed
-    # ADR-084, KOR-48: deleting uncommitted work stays the person's decision, asked as a reserved approval (ADR-2194)
-    assert "discard: true only after the person agreed to drop them" in listed
-    assert "human.approval and the reason reserved_approval" in texts.PREPARED_CALL
-    assert "human.question" not in texts.PREPARED_CALL
+    # ADR-084, KOR-48: deleting uncommitted work stays the person's decision, an open step (ADR-2911)
+    assert "discard: true, which drops them for good, only after a person closed the open step for it" in listed
+    assert "person.request, reason reserved_approval" in texts.PREPARED_CALL
+    assert "human." not in texts.PREPARED_CALL
     assert texts.PREPARED_RESOLVE in listed
     assert texts.PREPARED_COMMIT in listed
     for refusal in ("workspace_dirty", "merge_unsupported", "conflicts_unresolved", "merge_pending", "merge_outdated"):
@@ -1835,7 +1872,9 @@ def test_a_carried_record_is_named_by_record_and_head_and_a_person_merges_it() -
     assert "carried_records" not in _order("closing", comments=(101, 102)).json()  # a job of comments keeps its form
 
 
-def test_every_question_names_its_reason() -> None:
+def test_a_stuck_coordinator_lets_the_session_repair_the_cause_and_asks_nobody() -> None:
+    """ADR-2911: the job `ask` names why the coordinator stopped; the session repairs the cause itself, and only the
+    same cause again, or one only a person can remove, becomes an open step."""
     reasons = {
         "rounds": "it took 10 rounds of fixes",
         "no_verdict": "review run 1 gave no valid result for this head after 2 starts",
@@ -1845,7 +1884,9 @@ def test_every_question_names_its_reason() -> None:
     for reason, words in reasons.items():
         text = texts.text(_order("ask", reason=reason, run=1), REPO, 7)
         assert words in text
-        assert "human.question" in text
+        assert "Ask nothing and decide yourself how it goes on" in text
+        assert "record an open step with person.request" in text
+        assert "human." not in text
     assert set(reasons) == set(machine.REASONS)
 
 

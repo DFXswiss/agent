@@ -52,7 +52,7 @@ STALLED = "stalled"
 CANDIDATES = ("result", "merge")
 """The hub's situations of an idle task that may be stalled (module docstring, rule 2)."""
 IDLE_MAIN = ("idle", "suspended")
-ASKING = ("human.question", "human.approval", "person.request")
+ASKING = ("human.question", "human.approval", "person.request")  # the first two: asked before ADR-2911
 OPEN_STATES = ("received", "accepted", "executing")
 """The operation states that are not final (an operation that waits for the GitHub quota is `executing`)."""
 OPERATIONS_LIMIT = 50

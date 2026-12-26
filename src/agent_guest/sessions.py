@@ -864,7 +864,7 @@ class SessionManager:
                 "profile": data.get("profile"),
                 # the hub's moved-target rule of this start (ADR-1316 D-5), applied at each turn's end
                 moved_target.FIELD: data.get(moved_target.FIELD),
-                # the hub's question rule of this start (ADR-2194): AskUserQuestion is refused, not passed on
+                # the hub's question rule of this start (ADR-2194): the runner checks a person.request by it
                 questions.FIELD: data.get(questions.FIELD),
                 # the hub's early-stop rule of this start (#2194), applied to each accepted prompt and turn end
                 early_stop.FIELD: data.get(early_stop.FIELD),
@@ -1048,7 +1048,7 @@ class SessionManager:
                 "profile": data.get("profile"),
                 # the hub's moved-target rule of this start (ADR-1316 D-5), applied at each turn's end
                 moved_target.FIELD: data.get(moved_target.FIELD),
-                # the hub's question rule of this start (ADR-2194): AskUserQuestion is refused, not passed on
+                # the hub's question rule of this start (ADR-2194): the runner checks a person.request by it
                 questions.FIELD: data.get(questions.FIELD),
                 # the hub's early-stop rule of this start (#2194), applied to each accepted prompt and turn end
                 early_stop.FIELD: data.get(early_stop.FIELD),
@@ -2421,11 +2421,6 @@ class SessionManager:
         identity = self._meta(session_id).get("identity")
         depth = identity.get("depth") if isinstance(identity, dict) else None
         return depth if type(depth) is int else None
-
-    def meta_of(self, session_id: str) -> dict[str, Any]:
-        """The meta of the session's current start (empty when unknown): the rules of that start the control process
-        applies (``agent_guest.questions``)."""
-        return self._meta(session_id)
 
     def _meta(self, session_id: str) -> dict[str, Any]:
         try:

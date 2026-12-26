@@ -623,6 +623,50 @@ def test_a_review_run_with_an_operation_that_has_not_ended_is_not_ordered_again(
     assert (state.order.kind, state.tries) == ("review_1", 2)
 
 
+def test_a_running_check_run_of_the_head_is_no_missing_head(ops: Ops) -> None:
+    """On the hub's own facts (`store.checking`): while a check run of the head works - a run whose result the session
+    pushes - the fix job does not end in `no_push`; a pending commit status is no such run."""
+    task, session, repo, now, job = _first_job(ops)
+    _post(ops, job["id"], session)
+    _turn(ops, session)
+    _review(ops, repo, 1, "defects", comment=None, at=now, record=(task, session))
+    assert _sweep(ops, now) == 1
+    fixing = cast(machine.Order, _state(ops, task).order)
+    assert fixing.kind == "fix_review"
+    _post(ops, str(fixing.id), session)
+    _turn(ops, session)
+    for number, (kind, status) in enumerate((("check_run", "in_progress"), ("status", "pending")), start=1):
+        ops.desk.execute(
+            "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, github_id,"
+            " started_at, read_at) VALUES (%s, %s, %s, %s, %s, 'Baselines', 'update', %s, %s, now(), now())",
+            str(uuid7()),
+            ops.desk.org,
+            repo,
+            HEAD,
+            kind,
+            status,
+            number,
+        )
+    late = now + machine.FIX_WAIT + timedelta(minutes=30)
+    assert _sweep(ops, late) == 0
+    state = _state(ops, task)
+    assert (state.step, cast(machine.Order, state.order).id, state.wait_reason) == (
+        "fixing",
+        fixing.id,
+        "checks_pending",
+    )
+    ops.desk.execute(
+        "UPDATE hub.core_check SET status = 'completed', conclusion = 'success', completed_at = %s"
+        " WHERE repo_id = %s AND kind = 'check_run'",
+        late,
+        repo,
+    )
+    assert _sweep(ops, late + DELIVERY_BOUND) == 0  # the session's time to push the result
+    assert _sweep(ops, late + DELIVERY_BOUND + timedelta(minutes=1)) == 1
+    stuck = cast(machine.Order, _state(ops, task).order)
+    assert (stuck.kind, stuck.reason) == ("ask", "no_push")
+
+
 def test_with_records_deciding_the_closing_record_alone_closes_review_rows_of_records(ops: Ops) -> None:
     """`records_decide` and `pull_records_closing` on (the test hub's state): the review rows of the head come from
     review records and name no comment (`comment_id` NULL); the closing job names no closing comment and no comment

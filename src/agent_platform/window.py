@@ -796,7 +796,8 @@ def _output(view: View, when: str, event: dict[str, Any]) -> str:
 
 
 def _params(view: View, when: str, event: dict[str, Any]) -> str:
-    """An operation the session requested; a question to a person (`human.question`, `human.approval`) in full."""
+    """An operation the session requested; a question to a person (`human.question`, `human.approval`; none is asked
+    since ADR-2911) in full."""
     body = event["body"]
     kind = str(body.get("type"))
     view.operations[str(body.get("operation_id"))] = kind

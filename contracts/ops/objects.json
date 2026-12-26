@@ -3440,7 +3440,7 @@
     },
     "params_human_question": {
       "type": "object",
-      "description": "human.question (KOR-39, ADR-076 section 3): a main session asks a person; the task waits in needs_decision/question until the next prompt answers it",
+      "description": "human.question (KOR-39, ADR-076 section 3): refused with question_needs_reason, since a session asks no question (ADR-2911, contracts/changes/OPEN-STEPS.md); the type stays for older runners and guests and for the questions asked before",
       "properties": {
         "question": {
           "type": "string",
@@ -3459,12 +3459,12 @@
     },
     "question_reason": {
       "type": "string",
-      "description": "ADR-2194 (contracts/changes/QUESTION-RULE.md): why only a person can answer - sign_in (a login, captcha or second factor), missing_access (a missing right, connection or secret), reserved_approval (an approval the rules reserve for a person, such as production) or order_conflict (a contradiction to an explicit order of the person or a change of its decided core); while the hub names a question rule (question_rule of the device state, the switch work_through) a human.question, human.approval or person.request of a main session whose reason is none of the rule's is refused with question_needs_reason; without a rule it is not checked, but it still travels with the operation and is shown to the person (pull request #2310); the same form as guest/objects.json#/$defs/question_reason",
+      "description": "ADR-2194 as amended by ADR-2911 (contracts/changes/QUESTION-RULE.md, contracts/changes/OPEN-STEPS.md): why only a person can do it - sign_in (a login, captcha or second factor), missing_access (a missing right, connection or secret), reserved_approval (an approval the rules reserve for a person, spending money or an irreversible step), order_conflict (a contradiction to an explicit order of the person or a change of its decided core) or security (a security message); while the hub names a question rule (question_rule of the device state, the switch work_through) a person.request of a main session whose reason is none of the rule's is refused with question_needs_reason; without a rule it is not checked, but it still travels with the operation and is shown to the person (pull request #2310); the same form as guest/objects.json#/$defs/question_reason",
       "pattern": "^[a-z][a-z_]{0,31}$"
     },
     "params_human_approval": {
       "type": "object",
-      "description": "human.approval (KOR-39, ADR-076 section 3): as human.question, the person approves or declines (needs_decision/approval)",
+      "description": "human.approval (KOR-39, ADR-076 section 3): refused as human.question (ADR-2911); an approval only a person gives is an open step, person.request with the reason reserved_approval",
       "properties": {
         "question": {
           "type": "string",
@@ -4125,11 +4125,11 @@
     },
     "params_person_request": {
       "type": "object",
-      "description": "person.request (ADR-351): a main session reaches another person of the organization through the platform; the hub captures a task for that person (no agent), the person is notified, answers on the task's whiteboard or completes it, and the session is pinged",
+      "description": "person.request (ADR-351, ADR-2911): a main session records an open step only a person can do, for the task's own user or another person of the organization; the hub captures a task for that person (no agent), the person is notified, answers on the task's whiteboard or completes it, and the session is pinged; an idle session goes on once the person completed it",
       "properties": {
         "person": {
           "$ref": "../common.json#/$defs/uuid",
-          "description": "the user ID of the person (an active member of the task's organization who reads the task's workgroup); not the task's own user (human.question asks that one)"
+          "description": "the user ID of the person (an active member of the task's organization who reads the task's workgroup); the task's own user included (ADR-2911; task.owner.id of get_context)"
         },
         "title": {
           "type": "string",
@@ -4138,7 +4138,7 @@
         },
         "text": {
           "type": "string",
-          "description": "the request: question, context and what is needed back, 1-4000 characters (line breaks allowed); sealed in operation.params and in the task.meta of the captured task",
+          "description": "the open step: what to do, why only a person can do it, the link or command, and what is needed back, 1-4000 characters (line breaks allowed); sealed in operation.params and in the task.meta of the captured task",
           "minLength": 1,
           "maxLength": 4000
         },

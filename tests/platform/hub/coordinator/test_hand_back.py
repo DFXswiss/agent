@@ -994,7 +994,7 @@ HAND_BACK_STEP_OUTSIDE_BEFORE = (
 HAND_BACK_OUTSIDE_BEFORE = (
     "2a. Where its repository is one the organization does not list at all, its reviews are records only: give Review 1"
     " and Review 2 as review.verdict with record at exactly the head and post no review comment; the repository's"
-    " workflows run on their own triggers, a person marks it ready (ask with human.question and the reason"
+    " workflows run on their own triggers, a person marks it ready (an open step: person.request with the reason"
     " reserved_approval once both records of the head exist without a merge blocker) and a person merges it"
     " (github.merge is refused there, so request none)."
     " Where the platform answers review_record not_core - it keeps no row of the pull request, or your task is not the"
@@ -1002,8 +1002,8 @@ HAND_BACK_OUTSIDE_BEFORE = (
     " Where it refuses review_record=stale_head, wait a few minutes and give the verdict once more, at most twice in"
     " all; after the second refusal, as for a head pushed outside the platform, the review stays a comment."
 )
-"""Steps 2 and 2a of a hand-back outside the core repositories before the switch `pull_records_outside_hub`, copied
-from develop: with that switch off the hand-back stays exactly these."""
+"""Steps 2 and 2a of a hand-back outside the core repositories before the switch `pull_records_outside_hub`, with the
+open step of ADR-2911: with that switch off the hand-back stays exactly these."""
 
 
 @pytest.mark.parametrize(
@@ -1044,7 +1044,7 @@ def test_the_hand_back_names_the_hub_s_own_ready_and_merge_only_while_it_acts_ou
         " checks itself",
         "request github.update_pull_request with draft false and the hub marks it ready itself",
         "after guard_sets_ready ask no more, the repository's A38 guard sets Ready itself",
-        "after hub_writer_unavailable ask with human.question and the reason missing_access",
+        "after hub_writer_unavailable record an open step with person.request and the reason missing_access",
         "Request no github.merge there: the hub may ask its merge executor for the merge itself, but only while that"
         " executor runs",
         "develop where it lists none or the repository has no such file",

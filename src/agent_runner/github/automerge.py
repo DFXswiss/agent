@@ -657,26 +657,27 @@ TELL_TEXTS: Mapping[str, str] = {
     ),
     "waiting": (
         "Pull request {repo}#{number} is finished at head {head} (Review 1 and Review 2 clean), but the hub cannot"
-        " merge it: {reason}. Fix it with a new head, or, where only a person can give it, ask with human.question and"
-        " the reason that applies (missing_access or reserved_approval); the hub decides again once it holds."
+        " merge it: {reason}. Fix it with a new head, or, where only a person can give it, record it as an open step"
+        " with person.request and the reason that applies (missing_access or reserved_approval); the hub decides"
+        " again once it holds."
     ),
     NO_WORKFLOW: (
         "The hub had the light checks of pull request {repo}#{number} at head {head} started, but the repository has"
         " no workflow {workflow} on its default branch (GitHub answered 404), so they never start and the hub cannot"
-        " merge it. Ask a person with human.question and the reason missing_access to add the CI gate of ADR-902 or to"
-        " start the checks by hand."
+        " merge it. Record an open step with person.request and the reason missing_access: a person adds the CI gate of"
+        " ADR-902 or starts the checks by hand."
     ),
     NOT_DISPATCHED: (
         "The hub had the light checks of pull request {repo}#{number} at head {head} started, but the start with the"
         " workgroup's merge account failed ({code}), so they did not start and the hub does not start them again for"
-        " this head. Push a new head, or ask an admin of the organization with human.question and the reason"
-        " missing_access to grant the merge account `Actions: write` or to start the checks by hand."
+        " this head. Push a new head, or record an open step with person.request and the reason missing_access:"
+        " an admin of the organization grants the merge account `Actions: write` or starts the checks by hand."
     ),
     NOT_READY: (
         "Pull request {repo}#{number} is finished at head {head}, but the hub's own marking of the draft ready for"
         " review did not happen ({code}), so it is still a draft. The hub asks for it again while the head stays"
-        " finished; if it stays a draft, ask a person with human.question and the reason missing_access to mark it"
-        " ready."
+        " finished; if it stays a draft, record an open step with person.request and the reason missing_access: a"
+        " person marks it ready."
     ),
 }
 """The notices of the hub's `tell` (module docstring, "Told"), written by the device: the hub never sees them."""
@@ -697,20 +698,20 @@ NOT_READY_TEXTS: Mapping[str, str] = {
     ),
     "draft_hold": (
         "Pull request {repo}#{number} is finished at head {head}, but a person set it to draft after its newest Ready"
-        " by a person, so the hub does not mark it ready (ADR-1905): only a person's Ready ends that hold. Ask that"
-        " person with human.question and the reason order_conflict to mark it ready."
+        " by a person, so the hub does not mark it ready (ADR-1905): only a person's Ready ends that hold."
+        " Record an open step for that person with person.request and the reason order_conflict: they mark it ready."
     ),
     "stopped": (
         "Pull request {repo}#{number} is finished at head {head}, but the hub's own marking of the draft ready for"
         " review did not happen three times ({code}), so it is still a draft and the hub does not ask for it again for"
-        " this head. Push a new head, or ask a person with human.question and the reason missing_access to mark it"
-        " ready."
+        " this head. Push a new head, or record an open step with person.request and the reason missing_access: a"
+        " person marks it ready."
     ),
     "ready_writer_unavailable": (
         "Pull request {repo}#{number} is finished at head {head}, but the hub cannot mark the draft ready for review"
         " for this organization now (its writer is not set up), and this device writes no Ready, so it stays a draft."
-        " Ask a person with human.question and the reason missing_access to mark it ready; the hub marks it ready"
-        " itself once it can."
+        " Record an open step with person.request and the reason missing_access: a person marks it ready; the hub marks"
+        " it ready itself once it can."
     ),
 }
 """The notices of a `not_ready` tell with a reason (Review 2 of #1939): the hub stopped asking for the head's Ready,

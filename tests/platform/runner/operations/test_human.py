@@ -1,7 +1,9 @@
 """U-RUN-operations: `human.question` and `human.approval` (KOR-39, ADR-076 section 3; 03-api.md section 9) through the
-real pipeline with the contract-checking hub: checked, registered without a dedupe slot (idempotency key only), the
-question sealed in the `operation.params` event, `succeeded` with `{}` at once; a subagent's request is denied by the
-hub, and one a hub accepts anyway is never answered `succeeded`."""
+real pipeline with the contract-checking hub. No session asks a question (ADR-2911): with the registered pre-check a
+main session's is rejected `question_needs_reason` with the sentence that says what to do instead. A question a
+runner before that rule let through still ends as it did: checked, registered without a dedupe slot (idempotency key
+only), the question sealed in the `operation.params` event, `succeeded` with `{}` at once. A subagent's request is
+denied by the hub, and one a hub accepts anyway is never answered `succeeded`."""
 
 from __future__ import annotations
 
@@ -9,9 +11,11 @@ from typing import Any
 
 import pytest
 
+from agent_guest import questions as guest_rule
 from agent_runner.operations import executors
 from agent_runner.operations.executors import EXECUTORS
 from agent_runner.operations.failures import HUB_REASONS
+from agent_runner.rules import op_prechecks
 
 from ..reconcile.rig import Rig
 from ..sessions.kit import TASK
@@ -22,7 +26,28 @@ QUESTION = "Which database should the service use?\n- PostgreSQL\n- SQLite"
 
 
 @pytest.mark.parametrize("op_type", TYPES)
-def test_a_question_succeeds_at_once_with_an_empty_result(rig: Rig, op_type: str) -> None:
+@pytest.mark.parametrize("extra", [{}, {"reason": "sign_in"}], ids=["plain", "reasoned"])
+def test_a_question_of_a_main_session_is_rejected(rig: Rig, op_type: str, extra: dict[str, str]) -> None:
+    """ADR-2911: the registered pre-check refuses it, with a reason as well; the hub books the refusal and the session
+    reads what to do instead."""
+
+    async def body(env: Any) -> None:
+        kit_ = await setup(env, executors=EXECUTORS, prechecks=op_prechecks.PRECHECKS)
+        sid = await kit_.session()
+        kit_.hub.decisions.append({"state": "rejected", "error_code": "question_needs_reason"})
+        op = await kit_.run(sid, op_type, {"question": QUESTION, **extra})
+        assert (op.state, op.error_code) == ("rejected", "question_needs_reason")
+        error = {"code": "question_needs_reason", "message": guest_rule.REFUSED}
+        assert op.answer == {"operation_id": op.id, "status": "rejected", "error": error}
+        (registration,) = kit_.hub.requests
+        assert (registration["local_check"], registration["error_code"]) == ("rejected", "question_needs_reason")
+        assert "PostgreSQL" not in str(kit_.hub.requests)
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("op_type", TYPES)
+def test_a_question_let_through_succeeds_at_once_with_an_empty_result(rig: Rig, op_type: str) -> None:
     async def body(env: Any) -> None:
         kit_ = await setup(env, executors=EXECUTORS)
         sid = await kit_.session()

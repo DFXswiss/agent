@@ -439,6 +439,20 @@ def operating(connection: Connection, task_id: UUID) -> bool:
     return bool(row is not None and row[0])
 
 
+_CHECKING = (
+    "SELECT coalesce(bool_or(status <> 'completed'), false), max(completed_at) FROM hub.core_check"
+    " WHERE repo_id = %s AND head_sha = %s AND kind = 'check_run'"
+)
+"""Whether a check run of the head has not ended, and when the newest one ended, through the unique key `(repo_id,
+head_sha, kind, workflow, name)` (`checking`). A commit status is no run: nothing works while it is pending."""
+
+
+def checking(connection: Connection, repo_id: UUID, head: str) -> dict[str, Any]:
+    """The check runs of the head as the machine reads them (`machine.Facts.checking`, `checked_at`)."""
+    running, ended = cast(tuple[bool, datetime | None], connection.execute(_CHECKING, (repo_id, head)).fetchone())
+    return {"checking": running, "checked_at": ended}
+
+
 def continuing(connection: Connection, newest: Newest, switches: Switches | None, now: datetime) -> bool:
     """Whether the early-stop check may still continue the task's resting main session `newest`
     (`agent_hub.earlystop.store.pending`; only while its switch `work_through` is on): the session's own work goes on
@@ -814,6 +828,7 @@ def _facts_of(
         helper_busy_since=busy_since,
         helper_quiet_since=quiet_since,
         operating=operating(connection, task_id) if work is None else work.operating,
+        **checking(connection, repo_id, head),
         fixer=merge == "conflict" and autofix.in_effect(connection, switches, pull_id),
         carriable=carriable,
         carry_on=carry_on,
