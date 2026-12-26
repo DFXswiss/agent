@@ -54,8 +54,9 @@ RECOUNTED_EXCLUDED = ("session_open_count", "session_open_delta")
 the numbers of open sessions per workgroup and VM, counted from the restored sessions as delta rows (migration
 `20261222182519_session_active_order`), so the restored hub holds the source's numbers (`open_numbers`: the totals and
 the deltas summed, as the overview reads them; how they are split between the two tables depends on the folds)."""
-REFILLED_EXCLUDED = ("subscription_address_head", "subscription_usage_hour")
+REFILLED_EXCLUDED = ("merge_obligation_open", "subscription_address_head", "subscription_usage_hour")
 """The tables no export carries that the insert trigger of a restored table fills again from its restored rows: the
+links of the open merge obligations (migration `20261226171500_merge_obligation_open`), the
 current address per subscription record and organization, kept from the restored history `subscription_address`
 (migration `20261224090137_subscription_address_head`), and the token use of a subscription per hour, summed from the
 restored rows of `subscription_usage` (migration `20261225031248_subscription_usage_hour`), so the restored hub holds

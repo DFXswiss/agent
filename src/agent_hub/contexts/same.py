@@ -34,7 +34,7 @@ stay the task's.
 
 Nothing here reads a repository or a number: the hub learns only that tags of one workgroup name one pull request.
 Each read is a probe of the index `pr_link_root` per open link (ADR-1191, 100 ms): almost every link has no other link
-of its pull request, so the probe finds only the link itself.
+of its pull request, so the probe finds only the link itself and nothing more is read for it.
 
 Invariant of the marks, at every commit, for the links of a workgroup the hub was told name one pull request (linked
 by marks); the marks only group the links, whatever their state, and the rule above reads the group:
@@ -103,6 +103,12 @@ def _members(member: str, link: str) -> str:
     return f"{member}.wg_id = {link}.wg_id AND {_ROOT.format(link=member)} = {_ROOT.format(link=link)}"
 
 
+def _other(member: str, link: str) -> str:
+    """SQL that holds when `member` is not the link `link` itself, for a member of its pull request (`_members`). It is
+    a comparison of the row the probe holds, so the planner decides it before every look at another table."""
+    return f"({member}.epoch, {member}.tag) <> ({link}.epoch, {link}.tag)"
+
+
 def _kept(link: str, states: str) -> str:
     """SQL that holds when the conflict watch kept one of `states` (an SQL list) for the link `link`."""
     return (
@@ -132,7 +138,9 @@ def watched(link: str) -> str:
 
 def _worked(link: str) -> str:
     """The part of `watched` after `not_ended`, for a link known not to have ended: its task is open, or an open task
-    adopted it."""
+    adopted it. `OFFSET 0` keeps the second look a probe of `pr_involvement_pull` per link: without it the planner may
+    hash the involvement rows of every open task of every workgroup for the few links of closed tasks (ADR-1191:
+    132,400 rows, about 75 ms in each of two statements of a workgroup's open list)."""
     from agent_hub.automerge.store import OUTCOME_PENDING  # noqa: PLC0415 - the contexts area imports this module
     from agent_hub.contexts.watch import WORKING_ROLES  # noqa: PLC0415 - the watch imports the readers of this area
 
@@ -143,20 +151,22 @@ def _worked(link: str) -> str:
         + OUTCOME_PENDING.format(link=link)
         + " AND EXISTS (SELECT 1 FROM hub.pr_involvement same_i JOIN hub.task same_it ON same_it.id = same_i.task_id"
         f" WHERE same_i.wg_id = {link}.wg_id AND same_i.epoch = {link}.epoch AND same_i.tag = {link}.tag"
-        f" AND same_it.state <> 'closed' AND same_i.role IN ({roles}))))"
+        f" AND same_it.state <> 'closed' AND same_i.role IN ({roles}) OFFSET 0)))"
     )
 
 
 def counted(alias: str) -> str:
     """The condition on the open link `alias` of `hub.pr_link` (module docstring, "Counting"): it is the link that
-    stands for its pull request - no link of the pull request is merged, and no other link of it that has not ended
-    ranks before it (a watched link before one that is not watched, then the newer before the older: `created_at`,
-    then epoch and tag). A link of no other link's pull request is the probe of `pr_link_root` alone, finding itself:
-    it is not merged and ranks not before itself, so the condition needs no exception for it. Both reasons stand in one
+    stands for its pull request - no other link of the pull request is merged, and no other link of it that has not
+    ended ranks before it (a watched link before one that is not watched, then the newer before the older:
+    `created_at`, then epoch and tag). `alias` itself is left out (`_other`): the caller keeps it only while it has not
+    ended (`agent_hub.contexts.store.OPEN_FILTER`), so it is not merged, and it never ranks before itself. A link of no
+    other link's pull request - almost every one - is the probe of `pr_link_root` alone: whether it is watched, a look
+    at each of its involvement rows, is asked only where two links are compared (ADR-1191). Both reasons stand in one
     condition, so the links of the pull request are read once for both."""
     return (
         f" AND NOT EXISTS (SELECT 1 FROM hub.pr_link same_link WHERE {_members('same_link', alias)}"
-        f" AND ({merged('same_link')} OR ({not_ended('same_link')}"
+        f" AND {_other('same_link', alias)} AND ({merged('same_link')} OR ({not_ended('same_link')}"
         f' AND ({_worked("same_link")}, same_link.created_at, same_link.epoch, same_link.tag COLLATE "C")'
         f' > ({_worked(alias)}, {alias}.created_at, {alias}.epoch, {alias}.tag COLLATE "C"))))'
     )
@@ -164,10 +174,11 @@ def counted(alias: str) -> str:
 
 def opened(alias: str) -> str:
     """The age of the pull request of the open link `alias` as an SQL expression (module docstring, "Counting"): the
-    `created_at` of its oldest link that has not ended, `alias` itself included."""
+    `created_at` of its oldest link that has not ended, `alias` itself included: it is open (`counted`), so only the
+    other links are asked whether they have ended."""
     return (
-        f"(SELECT min(same_age.created_at) FILTER (WHERE {not_ended('same_age')}) FROM hub.pr_link same_age"
-        f" WHERE {_members('same_age', alias)})"
+        f"LEAST({alias}.created_at, (SELECT min(same_age.created_at) FROM hub.pr_link same_age"
+        f" WHERE {_members('same_age', alias)} AND {_other('same_age', alias)} AND {not_ended('same_age')}))"
     )
 
 

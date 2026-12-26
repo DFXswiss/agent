@@ -664,6 +664,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per change of a merge obligation: new review facts, the instruction, the fix, the close; a few per"
             " obligation, kept by decision (E-66, ADR-1153), append-only",
         ),
+        "merge_obligation_open": (
+            "latest",
+            "one per link of an open merge obligation, removed when it is met; kept by the insert triggers of"
+            " merge_obligation and merge_obligation_step (ADR-1191, 20261226171500_merge_obligation_open)",
+        ),
         "merge_review": (
             "record",
             "one per change of the review facts a device reported for a merged pull-request link: a few per merged"

@@ -1041,6 +1041,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " of that append-only table, which keeps every row it replaces (ADR-1892 section 6c, migration"
             " 20261224090137_subscription_address_head)",
         ),
+        "merge_obligation_open": (
+            "3c",
+            "the links of the open merge obligations, added and removed only by the insert triggers of merge_obligation"
+            " and merge_obligation_step, whose append-only rows keep every change"
+            " (20261226171500_merge_obligation_open)",
+        ),
         "subscription_usage_hour": (
             "3c",
             "the sums of subscription_usage per UTC hour, kept by its trigger and its back-fill; the rows they sum keep"
