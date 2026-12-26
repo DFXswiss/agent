@@ -9,6 +9,7 @@ import { type CompanyIdentity, usableIn } from '../../../core/github/identities'
 import { requestErrorCode } from '../../../core/requests/client';
 import { type AutoMergeRelease, loadAutoMerge, setAutoMerge } from '../../../core/wg-settings/autoMerge';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { useIdentities, useIdentityText } from '../../settings/sections/github/identities';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/wg-settings';
@@ -133,26 +134,21 @@ export function AutoMergeSection({
             <p className="font-medium">{t('wg-settings.auto-merge.account')}</p>
           )}
           {admin ? (
-            <select
+            <PickerSelect
               id={`${id}-account`}
               className={FORM_FIELD}
+              options={[
+                { value: NONE, label: t('wg-settings.auto-merge.account.none') },
+                ...(release.identityId !== null && chosen === undefined
+                  ? [{ value: release.identityId, label: t('wg-settings.auto-merge.account.other') }]
+                  : []),
+                ...accounts.map((item) => ({ value: item.id, label: text(item) })),
+              ]}
               value={release.identityId ?? NONE}
               disabled={busy}
-              onChange={(event) =>
-                void change(release.enabled, event.target.value === NONE ? null : event.target.value)
-              }
-              data-testid="wg-settings.auto-merge.account"
-            >
-              <option value={NONE}>{t('wg-settings.auto-merge.account.none')}</option>
-              {release.identityId !== null && chosen === undefined && (
-                <option value={release.identityId}>{t('wg-settings.auto-merge.account.other')}</option>
-              )}
-              {accounts.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {text(item)}
-                </option>
-              ))}
-            </select>
+              onChange={(value) => void change(release.enabled, value === NONE ? null : value)}
+              testId="wg-settings.auto-merge.account"
+            />
           ) : (
             <p data-testid="wg-settings.auto-merge.account.view">{account}</p>
           )}

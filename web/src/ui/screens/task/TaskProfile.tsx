@@ -25,6 +25,7 @@ import type { TaskRow } from '../../../core/store/slices/tasks';
 import { taskAction } from '../../../core/tasks/details';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/analysis';
 import '../../../core/i18n/lazy/profiles';
@@ -92,20 +93,17 @@ export function TaskProfile({ row, writer }: { readonly row: TaskRow; readonly w
       </p>
       {choices !== null && (
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <PickerSelect
             className="min-h-11 rounded-[10px] border border-gray-300 bg-white px-4 text-sm text-gray-900"
-            aria-label={t('profiles.task.current')}
+            label={t('profiles.task.current')}
+            options={[
+              { value: NONE, label: t('profiles.task.none') },
+              ...choices.map((item) => ({ value: item.name, label: item.name })),
+            ]}
             value={value}
-            onChange={(event) => setValue(event.target.value)}
-            data-testid="task.profile.select"
-          >
-            <option value={NONE}>{t('profiles.task.none')}</option>
-            {choices.map((item) => (
-              <option key={item.name} value={item.name}>
-                {item.name}
-              </option>
-            ))}
-          </select>
+            onChange={setValue}
+            testId="task.profile.select"
+          />
           <button type="button" className={PRIMARY} onClick={save} data-testid="task.profile.save">
             {t('profiles.save')}
           </button>

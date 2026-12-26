@@ -27,6 +27,7 @@ import { taskHandlingOn } from '../../core/work/features';
 import { useNow } from '../countdown/useNow';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
+import { PickerSelect } from '../lists/PickerSelect';
 import { useAppEnv } from '../shell/context';
 import '../../core/i18n/lazy/model';
 
@@ -131,42 +132,30 @@ export function ModelChoice({
       <label htmlFor={id} className="text-sm">
         {t('model.task.label')}
       </label>
-      <select
+      <PickerSelect
         id={id}
         className="min-h-11 rounded border border-gray-400 px-4"
+        options={[
+          { value: DEFAULT_MODEL, label: fallback.label },
+          ...list.models.map((item) => ({
+            value: item.modelId,
+            label: text.option(item),
+            disabled: !selectable(item),
+            attributes: { 'data-state': modelState(item).kind, 'data-testid': `${testId}.option` },
+          })),
+          ...list.withheld.map((item) => ({
+            value: item.modelId,
+            label: `${item.label} – ${t(`model.task.withheld.${item.reason}`)}`,
+            disabled: true,
+            group: t('model.task.withheld'),
+            attributes: { 'data-state': item.reason, 'data-testid': `${testId}.withheld.option` },
+          })),
+        ]}
         value={value}
         disabled={disabled}
-        onChange={(event) => onChange(event.target.value)}
-        data-testid={testId}
-      >
-        <option value={DEFAULT_MODEL}>{fallback.label}</option>
-        {list.models.map((item) => (
-          <option
-            key={item.modelId}
-            value={item.modelId}
-            disabled={!selectable(item)}
-            data-state={modelState(item).kind}
-            data-testid={`${testId}.option`}
-          >
-            {text.option(item)}
-          </option>
-        ))}
-        {list.withheld.length > 0 && (
-          <optgroup label={t('model.task.withheld')} data-testid={`${testId}.withheld`}>
-            {list.withheld.map((item) => (
-              <option
-                key={item.modelId}
-                value={item.modelId}
-                disabled
-                data-state={item.reason}
-                data-testid={`${testId}.withheld.option`}
-              >
-                {`${item.label} – ${t(`model.task.withheld.${item.reason}`)}`}
-              </option>
-            ))}
-          </optgroup>
-        )}
-      </select>
+        onChange={onChange}
+        testId={testId}
+      />
       {value === DEFAULT_MODEL && defaultOrder !== null && (
         <p className="text-xs text-gray-600" data-testid={`${testId}.default-order`}>
           {defaultOrder}

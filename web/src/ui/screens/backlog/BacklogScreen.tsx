@@ -64,6 +64,7 @@ import { Page, PageHead } from '../../calm/Page';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { personName } from '../../names/names';
 import { DIALOG_BUTTON, DialogActions, Sheet } from '../../responsive/Sheet';
 import { useReason } from '../../settings/sections/github/reason';
@@ -574,19 +575,18 @@ function FurtherChoice({
       <label htmlFor={id} className="text-sm font-medium text-theme-text">
         {t('backlog.further', { count: formatNumber(sprints.length, locale) })}
       </label>
-      <select
+      <PickerSelect
         id={id}
         className="min-h-11 min-w-0 max-w-full rounded border border-theme-border bg-theme-surface px-2 text-sm text-theme-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus md:min-h-9"
+        options={sprints.map((sprint) => ({
+          value: sprint.id,
+          label: `${name(sprint)} (${t(`backlog.state.${sprint.state}`)})`,
+        }))}
         value={chosen}
-        onChange={(event) => onChange(event.target.value)}
-        data-testid="backlog.further.choice"
-      >
-        {sprints.map((sprint) => (
-          <option key={sprint.id} value={sprint.id}>
-            {`${name(sprint)} (${t(`backlog.state.${sprint.state}`)})`}
-          </option>
-        ))}
-      </select>
+        onChange={onChange}
+        testId="backlog.further.choice"
+        overlay
+      />
     </div>
   );
 }
@@ -1258,21 +1258,18 @@ function CompleteDialog({
     >
       <p className="text-sm text-theme-text-body">{t('backlog.complete.intro')}</p>
       <Field id={`${id}-to`} label={t('backlog.complete.to')}>
-        <select
+        <PickerSelect
           id={`${id}-to`}
           className={INPUT}
+          options={[
+            { value: BACKLOG, label: t('backlog.part.backlog') },
+            ...planned.map((item) => ({ value: item.id, label: name(item) })),
+          ]}
           value={to}
           disabled={busy}
-          onChange={(event) => setTo(event.target.value)}
-          data-testid="backlog.complete.to"
-        >
-          <option value={BACKLOG}>{t('backlog.part.backlog')}</option>
-          {planned.map((item) => (
-            <option key={item.id} value={item.id}>
-              {name(item)}
-            </option>
-          ))}
-        </select>
+          onChange={setTo}
+          testId="backlog.complete.to"
+        />
       </Field>
     </DialogShell>
   );

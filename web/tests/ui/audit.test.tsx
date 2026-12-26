@@ -794,8 +794,13 @@ describe('audit task tab', () => {
     expect(screen.getByTestId('audit.rows')).toHaveAttribute('data-list', 'task.audit');
     expect(screen.queryByTestId('audit.filter.task')).toBeNull();
     expect(w.client.of(`GET /v1/orgs/${w.org}/audit`)[0]!.target).toContain(`task=${TASK}`);
+    // more than ten actions: the field is searched
     fireEvent.change(screen.getByTestId('audit.filter.action'), { target: { value: 'event' } });
+    fireEvent.click(
+      screen.getAllByTestId('audit.filter.action.option').find((option) => option.dataset.value === 'event')!,
+    );
     expect(router.state.location.search).toBe('?action=event&tab=audit');
+    expect(screen.getByTestId('audit.filter.action')).toHaveValue('event');
     fireEvent.click(screen.getByTestId('audit.filter.reset'));
     expect(router.state.location.search).toBe('?tab=audit');
     await waitFor(() => expect(w.client.of(`GET /v1/orgs/${w.org}/audit`).at(-1)!.target).toContain(`task=${TASK}`));

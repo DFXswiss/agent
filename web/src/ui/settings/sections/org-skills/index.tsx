@@ -5,7 +5,7 @@
 // it. There is no default. The starts with the commit they were pinned to or their error are the org audit's
 // `session.skills` rows: their one place is the audit of the organization, linked here (E-61, ADR-642). Its texts are
 // the lazy area `orgskills`, loaded with the settings screen, not with the first load (06-web.md section 12.2).
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import '../../../../core/i18n/lazy/orgskills';
 import {
@@ -24,6 +24,7 @@ import { orgEntry } from '../../../../core/store/slices/orgs';
 import type { SettingsSection } from '../../../registries/settings-sections';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
+import { PickerSelect } from '../../../lists/PickerSelect';
 import { useDirectory } from '../../../screens/tasks/hooks';
 import { useAppEnv } from '../../../shell/context';
 import { ActiveOrg } from '../../ActiveOrg';
@@ -58,6 +59,7 @@ export function OrgSkills({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
+  const id = useId();
   const log = useStore((state) => orgEntry(state.orgs, org).log, app.store);
   const userId = useStore((state) => state.me.userId, app.store);
   const sources = useStore(selectSources(org), app.store);
@@ -117,22 +119,20 @@ export function OrgSkills({ org }: { readonly org: string }) {
       </dl>
       {admin ? (
         <form className="flex flex-col gap-2" onSubmit={submit} data-testid="skills.form">
-          <label className="flex flex-col gap-1">
-            {t('orgskills.target')}
-            <select
+          <div className="flex flex-col gap-1">
+            <label htmlFor={id}>{t('orgskills.target')}</label>
+            <PickerSelect
+              id={id}
               className={INPUT}
+              options={[
+                { value: org, label: t('orgskills.org') },
+                ...workgroups.map((wg) => ({ value: wg, label: name(wg) })),
+              ]}
               value={target}
-              onChange={(event) => setTarget(event.target.value)}
-              data-testid="skills.target"
-            >
-              <option value={org}>{t('orgskills.org')}</option>
-              {workgroups.map((wg) => (
-                <option key={wg} value={wg}>
-                  {name(wg)}
-                </option>
-              ))}
-            </select>
-          </label>
+              onChange={setTarget}
+              testId="skills.target"
+            />
+          </div>
           {(['repo', 'ref', 'manifest'] as const).map((field) => (
             <label key={field} className="flex flex-col gap-1">
               {t(`orgskills.${field}`)}

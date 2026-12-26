@@ -9,6 +9,7 @@ import { connectDevices, type DeviceChoice } from '../../../../core/github/conne
 import { requestErrorCode } from '../../../../core/requests/client';
 import type { TasksContext } from '../../../../core/tasks/pull';
 import { useI18n } from '../../../i18n';
+import { PickerSelect } from '../../../lists/PickerSelect';
 import { useProfileDeviceNames } from '../../../screens/devices/labels';
 import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
@@ -93,22 +94,21 @@ export function DevicePicker({
   return (
     <div className="flex flex-col gap-2">
       <label htmlFor={id}>{t('credentials.devices.label')}</label>
-      <select
+      <PickerSelect
         id={id}
         className="min-h-11 rounded border border-gray-400 px-4"
-        value={phase.selected}
-        onChange={(event) => setPhase({ ...phase, selected: event.target.value })}
-        data-testid={`${testId}.devices.select`}
-      >
-        {phase.devices.map((device) => {
+        options={phase.devices.map((device) => {
           const label = t('credentials.devices.option', { device: deviceName(device.device) });
-          return (
-            <option key={device.device} value={device.device} disabled={!device.online}>
-              {device.online ? label : t('credentials.devices.offline', { label })}
-            </option>
-          );
+          return {
+            value: device.device,
+            label: device.online ? label : t('credentials.devices.offline', { label }),
+            disabled: !device.online,
+          };
         })}
-      </select>
+        value={phase.selected}
+        onChange={(selected) => setPhase({ ...phase, selected })}
+        testId={`${testId}.devices.select`}
+      />
       {children}
       <button type="button" className={PRIMARY} onClick={() => onPick(phase.selected)} data-testid={`${testId}.start`}>
         {startLabel}

@@ -133,6 +133,7 @@ import { UsageBar } from '../../calm/UsageBar';
 import { useUrlFilters } from '../../calm/useQuery';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { type RowProps, WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { CapacityBadge } from '../devices/CapacityBadge';
@@ -1325,34 +1326,29 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
               data-testid="platform-fleet.filter.search"
             />
           </label>
-          <label htmlFor={ids.sort} className={`${FIELD_LABEL} min-w-40 max-w-72 grow basis-44`}>
-            {t('platform-fleet.filter.sort')}
-            <select
+          <div className={`${FIELD_LABEL} min-w-40 max-w-72 grow basis-44`}>
+            <label htmlFor={ids.sort}>{t('platform-fleet.filter.sort')}</label>
+            <PickerSelect
               id={ids.sort}
               className={FIELD}
+              options={[
+                { value: '', label: t('platform-fleet.sort.hub') },
+                { value: 'name', label: t('platform-fleet.landing.sort.name') },
+                { value: 'state', label: t('platform-fleet.landing.sort.state') },
+                ...(hardware ? [{ value: 'memory', label: t('platform-fleet.landing.sort.memory') }] : []),
+                { value: 'cpu', label: t('platform-fleet.landing.sort.cpu') },
+                ...(hardware ? [{ value: 'disk_use', label: t('platform-fleet.landing.sort.disk_use') }] : []),
+                { value: 'active', label: t('platform-fleet.landing.sort.active') },
+                { value: 'vms', label: t('platform-fleet.landing.sort.vms') },
+                // every sortable head of the table has its option, so the field always names the order shown
+                ...HARDWARE_SORTS.map((column) => ({ value: column, label: t(HARDWARE_HEADERS[column]) })),
+              ]}
               value={sort?.column ?? ''}
-              onChange={(event) => {
-                const column = event.target.value;
-                setSort(column === '' ? null : { column, direction: firstOf(column) });
-              }}
-              data-testid="platform-fleet.filter.sort"
-            >
-              <option value="">{t('platform-fleet.sort.hub')}</option>
-              <option value="name">{t('platform-fleet.landing.sort.name')}</option>
-              <option value="state">{t('platform-fleet.landing.sort.state')}</option>
-              {hardware && <option value="memory">{t('platform-fleet.landing.sort.memory')}</option>}
-              <option value="cpu">{t('platform-fleet.landing.sort.cpu')}</option>
-              {hardware && <option value="disk_use">{t('platform-fleet.landing.sort.disk_use')}</option>}
-              <option value="active">{t('platform-fleet.landing.sort.active')}</option>
-              <option value="vms">{t('platform-fleet.landing.sort.vms')}</option>
-              {/* every sortable head of the table has its option, so the select always names the order shown */}
-              {HARDWARE_SORTS.map((column) => (
-                <option key={column} value={column}>
-                  {t(HARDWARE_HEADERS[column])}
-                </option>
-              ))}
-            </select>
-          </label>
+              onChange={(column) => setSort(column === '' ? null : { column, direction: firstOf(column) })}
+              testId="platform-fleet.filter.sort"
+              overlay
+            />
+          </div>
           <label htmlFor={ids.presence} className={`${FIELD_LABEL} min-w-40 max-w-72 grow basis-44`}>
             {t('platform-fleet.col.state')}
             <select

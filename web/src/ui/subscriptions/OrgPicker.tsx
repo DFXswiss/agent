@@ -24,6 +24,7 @@ interface Choice {
 
 const choiceKey = (item: Choice): string => item.org;
 const choiceText = (item: Choice): string => item.text;
+const choiceChosen = (item: Choice): string | null => (item.chosen ? item.text : null);
 
 function ChoiceRow({ item }: RowProps<Choice>) {
   const label = useOrgLabel(item.org, item.own);
@@ -58,7 +59,8 @@ export function OrgPicker({
     return names.map(([org, name]): Choice => ({
       org,
       own: ownSet.has(org),
-      text: ownSet.has(org) ? `${name} ${t('orgs.private')}` : name,
+      // as the row names it (`useOrgLabel`), so the search and the line of the chosen one say the same
+      text: ownSet.has(org) ? `${name || t('orgs.unnamed')} (${t('orgs.private')})` : name || t('orgs.unnamed'),
       chosen: org === value,
       name: group,
       testId: `${testId}.${org}`,
@@ -75,6 +77,7 @@ export function OrgPicker({
         Row={ChoiceRow}
         testId={`${testId}.list`}
         label={t('subscription-login.org.search')}
+        chosen={choiceChosen}
       />
     </fieldset>
   );

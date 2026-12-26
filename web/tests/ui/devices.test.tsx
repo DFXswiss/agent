@@ -632,6 +632,7 @@ describe('hub paging', () => {
 
   it('renders a bounded number of candidates however many are loaded, searchable by device ID', async () => {
     const { w, one, pdev } = await deviceWorld({ private: true });
+    w.world.add(pdev);
     const many = Array.from({ length: 25 }, (_, index) => ({
       device_id: `cand-${String(index).padStart(2, '0')}`,
       platform_seq: 2,
@@ -641,14 +642,30 @@ describe('hub paging', () => {
       capacity_low: false,
     }));
     w.client.on(`GET /v1/workgroups/${w.world.defaultWg}/device-candidates`, () => ({ candidates: [] }));
-    w.client.on(`GET /v1/workgroups/${one}/device-candidates`, () => ({ candidates: many, next_before: null }));
+    w.client.on(`GET /v1/workgroups/${one}/device-candidates`, () => ({
+      // the last one is certified in the platform log, so it can be chosen
+      candidates: [...many, { ...many[0]!, device_id: pdev.id }],
+      next_before: null,
+    }));
     mount(w, at, `/o/${w.org}/devices`);
     fireEvent.click(screen.getByTestId('devices.assign.open'));
     fireEvent.change(screen.getByTestId('devices.assign.scope'), { target: { value: one } });
-    await waitFor(() => expect(screen.getAllByTestId('devices.assign.candidate')).toHaveLength(20));
-    expect(screen.getByTestId('devices.assign.candidates.more')).toHaveTextContent('Showing 20 of 25');
-    fireEvent.change(screen.getByTestId('devices.assign.candidates.search'), { target: { value: 'cand-24' } });
+    await waitFor(() => expect(screen.getAllByTestId('devices.assign.candidate')).toHaveLength(10));
+    expect(screen.getByTestId('devices.assign.candidates.more')).toHaveTextContent('Showing 10 of 26');
+    const search = screen.getByTestId('devices.assign.candidates.search');
+    fireEvent.change(search, { target: { value: 'cand-24' } });
     expect(screen.getAllByTestId('devices.assign.candidate').map((row) => row.dataset.device)).toEqual(['cand-24']);
+    expect(screen.queryByTestId('devices.assign.candidates.chosen')).toBeNull();
+    // the chosen device stays named while the search hides it, and stays chosen
+    fireEvent.change(search, { target: { value: pdev.id } });
+    fireEvent.click(within(screen.getByTestId('devices.assign.candidate')).getByRole('radio'));
+    fireEvent.change(search, { target: { value: 'no such device' } });
+    expect(screen.queryAllByTestId('devices.assign.candidate')).toHaveLength(0);
+    expect(screen.getByTestId('devices.assign.candidates.chosen')).toHaveTextContent(
+      `Chosen (1): Device without a name · ID: ${pdev.id}`,
+    );
+    fireEvent.change(search, { target: { value: pdev.id } });
+    expect(within(screen.getByTestId('devices.assign.candidate')).getByRole('radio')).toBeChecked();
   });
 });
 
@@ -808,7 +825,7 @@ describe('admin controls', () => {
     expect(screen.getByTestId('devices.add.submit')).toBeDisabled();
     fireEvent.click(screen.getByTestId('devices.add.cancel'));
     fireEvent.click(screen.getByTestId('devices.assign.open'));
-    const choices = within(screen.getByTestId('devices.assign.wg')).getAllByRole('option');
+    const choices = within(screen.getByTestId('devices.assign.scope')).getAllByRole('option');
     expect(choices.map((option) => (option as HTMLOptionElement).value)).toEqual([w.world.defaultWg, one]);
     expect(screen.getByTestId('devices.assign')).toHaveTextContent('The device can then run tasks of this workgroup.');
     fireEvent.click(screen.getByTestId('devices.assign.cancel'));

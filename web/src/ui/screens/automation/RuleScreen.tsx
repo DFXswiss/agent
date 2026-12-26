@@ -16,7 +16,7 @@
 // and the actions - the name too - wait for the rule's read (`held`); an
 // open dialog closes when the rule is held or no longer editable. An archive the hub confirmed holds also when that
 // read fails: the rule is shown archived and offers no action.
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { requestErrorCode } from '../../../core/requests/client';
@@ -39,6 +39,7 @@ import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import type { RowProps } from '../../lists/WindowedList';
 import { DIALOG_BUTTON, DialogActions, Sheet } from '../../responsive/Sheet';
 import { useReason } from '../../settings/sections/github/reason';
@@ -193,20 +194,22 @@ function WorkgroupSelect({
   const { t } = useI18n();
   const { state } = useOrgView(org);
   const words = useRuleWords(org);
-  const ref = useHandOnFocus<HTMLLabelElement>();
+  const ref = useHandOnFocus<HTMLDivElement>();
+  const id = useId();
   // a reader of workgroups has the organization's verified log: its state names them as the start page's composer does
   const name = (wg: string) => workgroupLabel(t, words.directory, state!, wg);
   return (
-    <label ref={ref} className="flex min-w-0 flex-col gap-1 text-sm text-theme-text md:max-w-sm">
-      {t('automation.runs.workgroup')}
-      <select className={INPUT} value={wg} onChange={(event) => onChoose(event.target.value)} data-testid={testId}>
-        {wgs.map((id) => (
-          <option key={id} value={id}>
-            {name(id)}
-          </option>
-        ))}
-      </select>
-    </label>
+    <div ref={ref} className="flex min-w-0 flex-col gap-1 text-sm text-theme-text md:max-w-sm">
+      <label htmlFor={id}>{t('automation.runs.workgroup')}</label>
+      <PickerSelect
+        id={id}
+        className={INPUT}
+        options={wgs.map((wg) => ({ value: wg, label: name(wg) }))}
+        value={wg}
+        onChange={onChoose}
+        testId={testId}
+      />
+    </div>
   );
 }
 

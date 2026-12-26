@@ -18,7 +18,7 @@ import {
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
-import { Picker } from '../../lists/Picker';
+import { noneChosen, Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { NO_REFS, readError, useNewest, valueError } from './fieldkit';
 import '../../../core/i18n/lazy/ticketing';
@@ -192,6 +192,7 @@ export function ViewsBar({
                 Row={ViewChoice}
                 testId="views.picker"
                 label={t('ticketing.views.search')}
+                chosen={noneChosen}
               />
             )}
           </div>

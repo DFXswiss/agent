@@ -9,7 +9,8 @@ import { CONSENTS, type Consent, isAccount } from '../../core/requests/bodies';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
-import { AdminPrivateNote, OrgName } from './UseEditor';
+import { OrgChecks } from './OrgChecks';
+import { AdminPrivateNote } from './UseEditor';
 import '../../core/i18n/lazy/subscription-login';
 import '../../core/i18n/lazy/credentials';
 
@@ -181,17 +182,7 @@ export function OrgChoice({
     <fieldset className="flex flex-col gap-1" data-testid={id}>
       <legend>{t('subscription-login.orgs')}</legend>
       <AdminPrivateNote id={id} />
-      {orgs.map((org) => (
-        <label key={org} className="flex min-h-11 items-center gap-2">
-          <input
-            type="checkbox"
-            checked={value.includes(org)}
-            onChange={() => toggle(org)}
-            data-testid={`${id}.${org}`}
-          />
-          <OrgName org={org} />
-        </label>
-      ))}
+      <OrgChecks id={id} orgs={orgs} chosen={value} onToggle={toggle} />
     </fieldset>
   );
 }

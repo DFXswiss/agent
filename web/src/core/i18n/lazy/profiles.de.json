@@ -11,6 +11,7 @@
   "reads.all": "wie die Person",
   "name": "Name",
   "operations": "Erlaubte Operationstypen",
+  "operations.search": "Operationstypen suchen",
   "save": "Speichern",
   "cancel": "Abbrechen",
   "delete": "Löschen",

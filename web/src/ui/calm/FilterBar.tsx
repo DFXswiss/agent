@@ -12,6 +12,7 @@ import { type ReactNode, useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { SEARCH_KEY } from '../../core/calm/query';
 import { useI18n } from '../i18n';
+import { PickerSelect } from '../lists/PickerSelect';
 import { Sheet } from '../responsive/Sheet';
 import { PRIMARY } from '../screens/members/ActionDialog';
 
@@ -105,8 +106,10 @@ function FilterSelect(props: {
   readonly value: string;
   readonly onChange: (key: string, value: string) => void;
   readonly testId: string;
+  /** In the row of the bar the choices of a long filter lie over the page; in the sheet they stand in its flow. */
+  readonly overlay: boolean;
 }) {
-  const { filter, value, onChange, testId } = props;
+  const { filter, value, onChange, testId, overlay } = props;
   const { t } = useI18n();
   const id = useId();
   return (
@@ -114,21 +117,16 @@ function FilterSelect(props: {
       <label htmlFor={id} className="text-xs text-gray-600">
         {filter.label}
       </label>
-      <select
+      <PickerSelect
         id={id}
         className={FIELD}
+        options={[{ value: '', label: t('calm.filter.all') }, ...filter.options]}
         value={value}
-        onChange={(event) => onChange(filter.key, event.target.value === '' ? (filter.all ?? '') : event.target.value)}
-        data-testid={`${testId}.select`}
-        data-key={filter.key}
-      >
-        <option value="">{t('calm.filter.all')}</option>
-        {filter.options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
+        onChange={(next) => onChange(filter.key, next === '' ? (filter.all ?? '') : next)}
+        testId={`${testId}.select`}
+        overlay={overlay}
+        attributes={{ 'data-key': filter.key }}
+      />
     </span>
   );
 }
@@ -186,6 +184,7 @@ export function FilterBar(props: FilterBarProps) {
             value={value(filter.key)}
             onChange={onChange}
             testId={testId}
+            overlay
           />
         ))}
         {(hidden.length > 0 || custom !== undefined) && (
@@ -227,6 +226,7 @@ export function FilterBar(props: FilterBarProps) {
                 value={value(filter.key)}
                 onChange={onChange}
                 testId={testId}
+                overlay={false}
               />
             ))}
             {custom !== undefined && (

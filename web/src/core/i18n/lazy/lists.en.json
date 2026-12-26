@@ -10,5 +10,10 @@
   "clip.download": "Download the full text",
   "picker.search": "Search",
   "picker.more": "Showing {shown} of {total} – type to narrow the list",
-  "picker.none": "Nothing matches the search"
+  "picker.none": "Nothing matches the search",
+  "picker.count": "Matches: {count}",
+  "picker.chosen": "Chosen ({count}): {names}",
+  "picker.choices": "Choices",
+  "picker.workgroups": "Search workgroups",
+  "picker.orgs": "Search organizations"
 }

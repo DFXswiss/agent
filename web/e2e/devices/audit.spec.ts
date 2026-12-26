@@ -3,6 +3,7 @@
 // a referenced event (the prompt on the task page, a session event on the session detail).
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
+import { pick } from '../helpers/picker.ts';
 import { sessionEvents } from '../helpers/sessions.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 
@@ -38,7 +39,7 @@ test('the task tab shows the task rows and links the referenced events @R-7.6', 
   await expect(page.getByTestId('audit.row.event')).toBeVisible();
   await page.getByTestId('audit.row.dialog.dismiss').click();
   // filters keep the tab
-  await page.getByTestId('audit.filter.action').selectOption('event');
+  await pick(page, 'audit.filter.action', 'event');
   await expect(page).toHaveURL(/\?action=event&tab=audit$/);
   await expect(rows.first()).toHaveAttribute('data-action', 'event.append');
   await rows.first().getByTestId('audit.row.detail.open').click();

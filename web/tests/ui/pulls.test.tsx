@@ -920,16 +920,7 @@ describe('paste a pull-request address', () => {
     expect(screen.queryByTestId('pulls.link.invalid')).toBeNull();
     await waitFor(() => expect(within(screen.getByTestId('pulls.link.task')).getAllByRole('option')).toHaveLength(2));
     expect(screen.getByRole('option', { name: 'Release notes' })).toBeInTheDocument();
-    // the search over the titles narrows the choice; a chosen task stays a choice
-    const options = () => within(screen.getByTestId('pulls.link.task')).getAllByRole('option').length;
-    const search = screen.getByTestId('pulls.link.task.search');
-    fireEvent.change(search, { target: { value: 'nothing like it' } });
-    expect(options()).toBe(1);
-    fireEvent.change(search, { target: { value: 'RELEASE' } });
-    expect(options()).toBe(2);
     fireEvent.change(screen.getByTestId('pulls.link.task'), { target: { value: TASK } });
-    fireEvent.change(search, { target: { value: 'nothing like it' } });
-    expect(options()).toBe(2);
     expect(screen.getByTestId('pulls.link.task')).toHaveValue(TASK);
     fireEvent.click(submit);
     expect(await screen.findByTestId('pulls.link.invalid')).toBeInTheDocument();

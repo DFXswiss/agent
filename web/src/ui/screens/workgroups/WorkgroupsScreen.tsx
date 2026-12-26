@@ -74,6 +74,8 @@ interface MemberChoice {
   readonly id: string;
   readonly text: string;
   readonly access: string;
+  /** The name with the access in words; null without an access. */
+  readonly chosen: string | null;
   readonly choose: (user: string, value: string) => void;
 }
 
@@ -89,6 +91,8 @@ interface DeviceChoice {
 
 const choiceKey = (choice: { readonly id: string }) => choice.id;
 const choiceText = (choice: { readonly text: string }) => choice.text;
+const deviceChosen = (choice: DeviceChoice) => (choice.checked ? choice.text : null);
+const memberChosen = (choice: MemberChoice) => choice.chosen;
 
 function MemberChoiceRow({ item }: RowProps<MemberChoice>) {
   const { t } = useI18n();
@@ -166,12 +170,17 @@ function CreateDialog({ org, state, userId, directory, retired, onClose }: Creat
   const toggle = (device: string, on: boolean) =>
     setDevices(on ? [...devices, device] : devices.filter((item) => item !== device));
   // the choices as picker items (searched by name; a filtered-out choice keeps its value)
-  const members = others.map((row): MemberChoice => ({
-    id: row.id,
-    text: memberName(t, row),
-    access: grants[row.id] ?? '',
-    choose,
-  }));
+  const members = others.map((row): MemberChoice => {
+    const text = memberName(t, row);
+    const access = grants[row.id];
+    return {
+      id: row.id,
+      text,
+      access: access ?? '',
+      chosen: access === undefined ? null : `${text} (${t(`workgroups.access.${access}`)})`,
+      choose,
+    };
+  });
   const deviceChoices = choices.map((device): DeviceChoice => ({
     id: device.id,
     text: deviceNames(device.id),
@@ -224,6 +233,7 @@ function CreateDialog({ org, state, userId, directory, retired, onClose }: Creat
             Row={MemberChoiceRow}
             testId="workgroups.create.members"
             label={t('workgroups.create.members.search')}
+            chosen={memberChosen}
           />
         </fieldset>
       )}
@@ -237,6 +247,7 @@ function CreateDialog({ org, state, userId, directory, retired, onClose }: Creat
             Row={DeviceChoiceRow}
             testId="workgroups.create.devices"
             label={t('workgroups.create.devices.search')}
+            chosen={deviceChosen}
           />
         </fieldset>
       )}

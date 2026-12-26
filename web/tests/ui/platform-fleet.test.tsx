@@ -33,6 +33,7 @@ import { orgWorld, type OrgWorld } from '../core/org/world';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { setConfig } from '../../src/core/store/slices/config';
 import { DEVICE, deviceJson, NO_GROUPS, retiredJson, sample, vmJson } from '../core/platform/fleet-fixtures';
+import { choices, choose } from './lists/choose';
 import { mount, names } from './org-world';
 
 const at = [
@@ -426,13 +427,13 @@ describe('platform overview: the landing page', () => {
     sortBy('state');
     expect(header('state')).toHaveAttribute('aria-sort', 'ascending');
     // the filter card: the sort, the search, the kind and "needs attention" apply on change to the listed rows
-    fireEvent.change(screen.getByTestId('platform-fleet.filter.sort'), { target: { value: 'name' } });
+    choose(screen.getByTestId('platform-fleet.filter.sort'), 'Name');
     expect(order()).toEqual([OTHER_DEVICE, DEVICE]);
-    expect(
-      within(screen.getByTestId('platform-fleet.filter.sort'))
-        .getAllByRole('option')
-        .map((option) => option.textContent),
-    ).toEqual([
+    // more than ten orders: the opened field shows the first ten, its search finds every other one
+    const orders = screen.getByTestId('platform-fleet.filter.sort');
+    const named = () => choices(orders).map((option) => option.textContent);
+    fireEvent.click(orders);
+    expect(named()).toEqual([
       'Newest first',
       'Name',
       'State',
@@ -444,12 +445,14 @@ describe('platform overview: the landing page', () => {
       'Model',
       'Chip',
       'Variant',
-      'CPU cores (logical)',
-      'Total memory',
-      'Total disk',
     ]);
+    expect(screen.getByTestId('platform-fleet.filter.sort.more')).toHaveTextContent('Showing 10 of 13');
+    for (const name of ['CPU cores (logical)', 'Total memory', 'Total disk']) {
+      fireEvent.change(orders, { target: { value: name } });
+      expect(named()).toEqual([name]);
+    }
     // "most VMs": the inventory decides, the most first
-    fireEvent.change(screen.getByTestId('platform-fleet.filter.sort'), { target: { value: 'vms' } });
+    choose(screen.getByTestId('platform-fleet.filter.sort'), 'Most VMs');
     expect(order()).toEqual([OTHER_DEVICE, DEVICE]);
     expect(header('vms')).toHaveAttribute('aria-sort', 'descending');
     fireEvent.change(screen.getByTestId('platform-fleet.filter.search'), { target: { value: 'alpha' } });
@@ -497,10 +500,10 @@ describe('platform overview: the landing page', () => {
     expect(screen.queryByTestId('platform-fleet.tile.tests')).toBeNull();
     const order = () => devices().map((row) => row.dataset.device);
     const sort = screen.getByTestId('platform-fleet.filter.sort');
-    fireEvent.change(sort, { target: { value: 'name' } });
+    choose(sort, 'Name');
     expect(order()).toEqual([OTHER_DEVICE, DEVICE]);
     // back to the first option: the hub's order, nothing chosen, no reset
-    fireEvent.change(sort, { target: { value: '' } });
+    choose(sort, 'Newest first');
     expect(order()).toEqual([DEVICE, OTHER_DEVICE]);
     expect(screen.queryByTestId('platform-fleet.filter.reset')).toBeNull();
     const state = screen.getByTestId('platform-fleet.filter.presence');
@@ -565,19 +568,19 @@ describe('platform overview: the landing page', () => {
     expect(screen.getByTestId('platform-fleet.devices-truncated')).toBeVisible();
     // the default order is the hub's, the newest enrolment first (C4, 06-web.md section 7.6), and leaves the address
     const sort = screen.getByTestId('platform-fleet.all.sort');
-    expect(sort).toHaveValue('newest');
-    expect(within(sort).getAllByRole('option')[0]).toHaveTextContent(/^newest first$/);
+    expect(sort).toHaveAttribute('data-value', 'newest');
+    expect(sort).toHaveValue('newest first');
     expect(
       devices()
         .slice(0, 4)
         .map((row) => within(row).getByTestId('platform-fleet.device.link').textContent),
     ).toEqual(['Device 00', 'Device 01', 'Device 02', 'Device 03']);
     // "needs attention first" is a choice
-    fireEvent.change(sort, { target: { value: 'state' } });
+    choose(sort, 'needs attention first');
     expect(address(router)).toBe('/platform/fleet/all?sort=state');
     expect(devices()[0]).toHaveAttribute('data-online', 'false');
     expect(within(devices()[0]!).getByTestId('platform-fleet.device.link')).toHaveTextContent('Device 03');
-    fireEvent.change(sort, { target: { value: 'newest' } });
+    choose(sort, 'newest first');
     expect(address(router)).toBe('/platform/fleet/all');
     expect(within(devices()[0]!).getByTestId('platform-fleet.device.link')).toHaveTextContent('Device 00');
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search devices' }), { target: { value: 'device 07' } });
@@ -597,10 +600,16 @@ describe('platform overview: the landing page', () => {
     expect(devices()).toHaveLength(1);
     expect(address(router)).toBe('/platform/fleet/all?attention=yes');
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
-    fireEvent.change(screen.getByTestId('platform-fleet.all.sort'), { target: { value: 'name' } });
+    choose(screen.getByTestId('platform-fleet.all.sort'), 'name');
     expect(within(devices()[0]!).getByTestId('platform-fleet.device.link')).toHaveTextContent('Device 00');
-    for (const column of ['active', 'vms', 'cpu', 'memory', 'state'])
-      fireEvent.change(screen.getByTestId('platform-fleet.all.sort'), { target: { value: column } });
+    for (const name of [
+      'most active sessions',
+      'most VMs',
+      'highest CPU use',
+      'highest memory use',
+      'needs attention first',
+    ])
+      choose(screen.getByTestId('platform-fleet.all.sort'), name);
     expect(devices()[0]).toHaveAttribute('data-online', 'false');
     // a row is what a row of the landing page shows
     const row = devices()[1]!;
@@ -1891,9 +1900,9 @@ describe('platform overview: devices of one model and their work', () => {
     all.client.on(GET, () => model(all));
     mount(all, at, '/platform/fleet/all');
     await waitFor(() => expect(devices()).toHaveLength(4));
-    fireEvent.change(screen.getByTestId('platform-fleet.all.sort'), { target: { value: 'active' } });
+    choose(screen.getByTestId('platform-fleet.all.sort'), 'most active sessions');
     expect(order()).toEqual([OTHER_DEVICE, DEVICE, THIRD, FOURTH]);
-    fireEvent.change(screen.getByTestId('platform-fleet.all.sort'), { target: { value: 'vms' } });
+    choose(screen.getByTestId('platform-fleet.all.sort'), 'most VMs');
     expect(order()).toEqual([DEVICE, THIRD, OTHER_DEVICE, FOURTH]);
   });
 
@@ -1907,7 +1916,7 @@ describe('platform overview: devices of one model and their work', () => {
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
     fireEvent.change(screen.getByLabelText('State'), { target: { value: 'paused' } });
     expect(devices().map((row) => row.dataset.device)).toEqual([THIRD]);
-    fireEvent.change(screen.getByTestId('platform-fleet.all.sort'), { target: { value: 'active' } });
+    choose(screen.getByTestId('platform-fleet.all.sort'), 'most active sessions');
     fireEvent.change(screen.getByLabelText('State'), { target: { value: '' } });
     expect(devices().map((row) => row.dataset.device)).toEqual([OTHER_DEVICE, DEVICE, THIRD, FOURTH]);
     expect(within(devices()[0]!).getByTestId('platform-fleet.device.active')).toHaveTextContent('5 sessions');
@@ -2000,11 +2009,8 @@ describe('platform overview: devices of one model and their work', () => {
         .getAllByRole('option')
         .map((option) => option.textContent),
     ).toEqual(['Alle', 'Online', 'Eingeschränkt', 'Offline']);
-    expect(
-      within(screen.getByTestId('platform-fleet.filter.sort'))
-        .getAllByRole('option')
-        .map((option) => option.textContent),
-    ).toContain('Meiste VMs');
+    choose(screen.getByTestId('platform-fleet.filter.sort'), 'Meiste VMs');
+    expect(screen.getByTestId('platform-fleet.filter.sort')).toHaveValue('Meiste VMs');
     cleanup();
     // the full list keeps the active work and the groups of the VMs in German
     const all = await adminWorld();
@@ -2209,11 +2215,11 @@ describe('platform overview: the hardware of every device', () => {
     expect(header('cores')).toHaveAttribute('aria-sort', 'descending');
     // the sort select names the order a head chose, and its first option leads back to the hub's order
     const select = screen.getByTestId('platform-fleet.filter.sort');
-    expect(select).toHaveValue('cores');
+    expect(select).toHaveAttribute('data-value', 'cores');
     sortBy('chip');
-    expect(select).toHaveValue('chip');
-    fireEvent.change(select, { target: { value: '' } });
-    expect(select).toHaveValue('');
+    expect(select).toHaveAttribute('data-value', 'chip');
+    choose(select, 'Newest first');
+    expect(select).toHaveAttribute('data-value', '');
     expect(order()).toEqual([DEVICE, OTHER_DEVICE, THIRD, FOURTH, FIFTH]);
     sortBy('cores');
     expect(order()).toEqual([DEVICE, THIRD, OTHER_DEVICE, FIFTH, FOURTH]);
@@ -2264,10 +2270,9 @@ describe('platform overview: the hardware of every device', () => {
     expect(devices().map((item) => item.dataset.device)).toEqual([DEVICE]);
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
     const sort = screen.getByTestId('platform-fleet.all.sort');
-    expect(within(sort).getByRole('option', { name: 'most CPU cores' })).toBeInTheDocument();
-    fireEvent.change(sort, { target: { value: 'cores' } });
+    choose(sort, 'most CPU cores');
     expect(devices().map((item) => item.dataset.device)).toEqual([DEVICE, THIRD, OTHER_DEVICE, FIFTH, FOURTH]);
-    fireEvent.change(sort, { target: { value: 'chip' } });
+    choose(sort, 'chip');
     expect(
       devices()
         .map((item) => item.dataset.device)
@@ -2283,9 +2288,8 @@ describe('platform overview: the hardware of every device', () => {
     expect(within(row(OTHER_DEVICE)).getByTestId('platform-fleet.device.hardware-line')).toHaveTextContent(
       /^Typ: MacBook · Modell: Pro · Chip: M4 · Variante: Max · CPU-Kerne \(logisch\): 14 · Arbeitsspeicher gesamt: 36 GiB · Platte gesamt: 100 GiB$/,
     );
-    expect(
-      within(screen.getByTestId('platform-fleet.all.sort')).getByRole('option', { name: 'grösste Platte' }),
-    ).toBeInTheDocument();
+    choose(screen.getByTestId('platform-fleet.all.sort'), 'grösste Platte');
+    expect(screen.getByTestId('platform-fleet.all.sort')).toHaveValue('grösste Platte');
   });
 });
 
@@ -3076,7 +3080,7 @@ describe('platform overview: the minimum runner version (KONZEPT E-89, ADR-1299)
     w.client.on(GET, () => versions(w));
     mount(w, at, '/platform/fleet/all');
     await waitFor(() => expect(devices()).toHaveLength(6));
-    fireEvent.change(screen.getByTestId('platform-fleet.all.sort'), { target: { value: 'state' } });
+    choose(screen.getByTestId('platform-fleet.all.sort'), 'needs attention first');
     expect(
       devices()
         .map((item) => item.dataset.device)
@@ -3312,9 +3316,9 @@ describe('platform overview: the real RAM and disk of every device (FLEET-HARDWA
     expect(order()).toEqual([BARE, OTHER_DEVICE, DEVICE]);
     sortBy('disk_use');
     expect(order()).toEqual([OTHER_DEVICE, DEVICE, BARE]);
-    fireEvent.change(screen.getByTestId('platform-fleet.filter.sort'), { target: { value: 'memory' } });
+    choose(screen.getByTestId('platform-fleet.filter.sort'), 'RAM');
     expect(order()).toEqual([DEVICE, OTHER_DEVICE, BARE]);
-    fireEvent.change(screen.getByTestId('platform-fleet.filter.sort'), { target: { value: 'disk_use' } });
+    choose(screen.getByTestId('platform-fleet.filter.sort'), 'Disk');
     expect(order()).toEqual([OTHER_DEVICE, DEVICE, BARE]);
   });
 

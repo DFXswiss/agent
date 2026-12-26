@@ -415,10 +415,11 @@ function Workgroup({
 }
 
 /** Moves the focus to the filter "Responsible person" at the top of the page, which now holds the choice: a choice
- *  removes the numbers per person, and with them the link that had the focus. */
+ *  removes the numbers per person, and with them the link that had the focus. The filter is a select, or a searched
+ *  field when there are more than ten choices (`PickerSelect`); its chip carries the same key and is neither. */
 const focusPersonFilter = (): void =>
   document
-    .querySelector<HTMLSelectElement>(`[data-testid="open-pulls.person"] select[data-key="${PERSON_KEY}"]`)
+    .querySelector<HTMLElement>(`[data-testid="open-pulls.person"] :is(select, input)[data-key="${PERSON_KEY}"]`)
     ?.focus();
 
 /** The hub's numbers of the chosen workgroup per person (module comment, part 4), directly below the chart and on the
@@ -459,7 +460,7 @@ function PersonCounts({
     [location, namedAge],
   );
   const open = list.openPeople;
-  // without the hub's numbers (the feature `pulls_stale_by_person` off, an older hub) the select at the top stays the filter
+  // without the hub's numbers (the feature `pulls_stale_by_person` off, an older hub) the filter at the top stays alone
   if (open === undefined || list.stalePeople === undefined) return null;
   const stale = new Map(list.stalePeople.map((entry) => [entry.person, entry.count]));
   const all: readonly Column<StalePerson>[] = [

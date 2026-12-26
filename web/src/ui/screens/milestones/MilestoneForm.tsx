@@ -16,6 +16,7 @@ import { GOAL_MAX, goalValid, type Profile, TITLE_MAX, titleValid } from '../../
 import { dayValid, targetOf, timeOfTarget, timeValid, zones } from '../../../core/milestones/target';
 import type { Directory } from '../../../core/tasks/directory';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { knownPersonName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
 import { LoadError } from '../errors/pages';
@@ -127,24 +128,23 @@ function Form(props: FormProps) {
         />
       </label>
       {scopes !== null && (
-        <label htmlFor={ids.scope} className={label}>
-          {t('milestone.form.scope')}
-          <select
+        <div className={label}>
+          <label htmlFor={ids.scope}>{t('milestone.form.scope')}</label>
+          <PickerSelect
             id={ids.scope}
             className={FIELD}
-            value={values.scope}
-            onChange={(event) => set('scope')(event.target.value)}
-            data-testid={`${testId}.scope`}
-          >
-            {scopes.map((scope) => (
-              <option key={scope} value={scope}>
-                {scope === ORG_SCOPE
+            options={scopes.map((scope) => ({
+              value: scope,
+              label:
+                scope === ORG_SCOPE
                   ? t('milestone.form.scope.org')
-                  : (directory.workgroups.get(scope) ?? t('milestone.wg.unnamed'))}
-              </option>
-            ))}
-          </select>
-        </label>
+                  : (directory.workgroups.get(scope) ?? t('milestone.wg.unnamed')),
+            }))}
+            value={values.scope}
+            onChange={set('scope')}
+            testId={`${testId}.scope`}
+          />
+        </div>
       )}
       <fieldset className="flex min-w-0 flex-wrap gap-4" disabled={textOnly}>
         <legend className="mb-1 text-sm">{t('milestone.form.target')}</legend>
@@ -172,41 +172,36 @@ function Form(props: FormProps) {
             data-testid={`${testId}.time`}
           />
         </label>
-        <label htmlFor={ids.zone} className={label}>
-          {t('milestone.form.zone')}
-          <select
+        <div className={label}>
+          <label htmlFor={ids.zone}>{t('milestone.form.zone')}</label>
+          <PickerSelect
             id={ids.zone}
             className={FIELD}
+            options={zoneList.map((zone) => ({ value: zone, label: zone }))}
             value={values.zone}
-            onChange={(event) => set('zone')(event.target.value)}
-            data-testid={`${testId}.zone`}
-          >
-            {zoneList.map((zone) => (
-              <option key={zone} value={zone}>
-                {zone}
-              </option>
-            ))}
-          </select>
-        </label>
+            onChange={set('zone')}
+            testId={`${testId}.zone`}
+          />
+        </div>
       </fieldset>
-      <label htmlFor={ids.person} className={label}>
-        {t('milestone.form.responsible')}
-        <select
+      <div className={label}>
+        <label htmlFor={ids.person}>{t('milestone.form.responsible')}</label>
+        <PickerSelect
           id={ids.person}
           className={FIELD}
+          options={[
+            { value: '', label: t('milestone.form.responsible.choose') },
+            ...people.map((person) => ({
+              value: person,
+              label: knownPersonName(t, directory, person) ?? t('milestone.person.unknown'),
+            })),
+          ]}
           value={values.responsible}
           disabled={textOnly}
-          onChange={(event) => set('responsible')(event.target.value)}
-          data-testid={`${testId}.responsible`}
-        >
-          <option value="">{t('milestone.form.responsible.choose')}</option>
-          {people.map((person) => (
-            <option key={person} value={person}>
-              {knownPersonName(t, directory, person) ?? t('milestone.person.unknown')}
-            </option>
-          ))}
-        </select>
-      </label>
+          onChange={set('responsible')}
+          testId={`${testId}.responsible`}
+        />
+      </div>
       {code !== null && <Failure code={code} testId={`${testId}.error`} />}
       <span className="flex flex-wrap gap-4">
         <button type="submit" className={PRIMARY} disabled={busy || !ready} data-testid={`${testId}.submit`}>

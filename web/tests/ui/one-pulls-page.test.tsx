@@ -18,7 +18,7 @@ import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
 import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
 import { setQueue } from '../../src/core/store/slices/jobs';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
-import { idOf } from '../core/log/world';
+import { actors, idOf } from '../core/log/world';
 import { sealedRow } from '../core/pulls/rows';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
@@ -194,6 +194,27 @@ describe('the one page "Pull Requests" (switch on)', () => {
     await act(() => router.navigate(`/o/${t.org}/pulls?person=all`));
     expect(await screen.findByTestId('pulls.one.person')).toHaveAttribute('data-person', t.me.id);
     expect(t.store.getState().pulls.lists[figuresKey(t.wg)]?.openPeople).toEqual([{ person: t.me.id, count: 2 }]);
+  });
+
+  it('moves the focus to the filter also when more than ten choices make it a searched field', async () => {
+    const t = await taskWorld();
+    // "All", "Mine" and nine people
+    for (const person of await actors('p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'))
+      await t.world.admitUser(t.ada, person);
+    setLog(t.store, t.org, t.world.log!);
+    await scene(t);
+    switches(t, true);
+    mount(t, ROUTES, `/o/${t.org}/pulls`);
+    const link = await screen.findByTestId('pulls.one.person');
+    expect(screen.getByTestId('open-pulls.filter.select').tagName).toBe('INPUT');
+    link.focus();
+    fireEvent.click(link);
+    await waitFor(() => expect(screen.queryByTestId('pulls.one.people')).toBeNull());
+    // the chip of the choice has the same key and does not take the focus
+    expect(screen.getByTestId('open-pulls.filter.chip')).toHaveAttribute('data-key', 'person');
+    const filter = screen.getByTestId('open-pulls.filter.select');
+    expect(filter).toHaveFocus();
+    expect(filter).toHaveAttribute('data-value', t.me.id);
   });
 
   it.each(['mine', '0190f000-0000-7000-8000-0000000000e1'])(

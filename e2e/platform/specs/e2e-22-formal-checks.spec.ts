@@ -14,6 +14,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
 import type { Page } from '@playwright/test';
+import { filterAudit } from '../fixtures/audit.ts';
 import { expectNoPlaintext } from '../fixtures/guest.ts';
 import {
   allowRepositories,
@@ -238,14 +239,10 @@ const issuesScenario: unknown = JSON.parse(
 const CREATE_ISSUE = 'POST /repos/{owner}/{repo}/issues';
 const SECRET = 'octo-org/secret';
 
-/** The audit screen filtered to `action` of `task` (the filter form; client-side navigation keeps the unlock). */
+/** The audit screen filtered to `action` of `task` (client-side navigation keeps the unlock). */
 async function auditOf(page: Page, task: string, action: string) {
   await navTo(page, 'audit');
-  await page.getByTestId('audit.filter.reset').click();
-  await page.getByTestId('audit.filter.action').fill(action);
-  await page.getByTestId('audit.filter.task').fill(task);
-  await page.getByTestId('audit.filter.apply').click();
-  await expect(page.getByTestId('audit.loading')).toHaveCount(0, { timeout: 30_000 });
+  await filterAudit(page, { action, task });
   return page.locator(`[data-testid="audit.row"][data-action="${action}"]`);
 }
 

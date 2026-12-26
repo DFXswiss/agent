@@ -51,6 +51,7 @@ interface PersonChoice {
 
 const choiceKey = (item: PersonChoice): string => item.id;
 const choiceText = (item: PersonChoice): string => item.name;
+const choiceChosen = (item: PersonChoice): string | null => (item.chosen ? item.name : null);
 
 function PersonRow({ item }: RowProps<PersonChoice>) {
   return (
@@ -118,7 +119,15 @@ export function PersonPicker({
       }}
     >
       <legend className="text-xs text-gray-600">{legend}</legend>
-      <Picker items={choices} getKey={choiceKey} text={choiceText} Row={PersonRow} testId={testId} label={search} />
+      <Picker
+        items={choices}
+        getKey={choiceKey}
+        text={choiceText}
+        Row={PersonRow}
+        testId={testId}
+        label={search}
+        chosen={choiceChosen}
+      />
     </fieldset>
   );
 }

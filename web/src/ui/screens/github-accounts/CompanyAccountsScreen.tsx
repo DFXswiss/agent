@@ -25,6 +25,7 @@ import {
   setGithubDefault,
 } from '../../../core/github/identities';
 import { useI18n } from '../../i18n';
+import { CheckPicker } from '../../lists/CheckPicker';
 import { Dialog } from '../members/Dialog';
 import { useAppEnv } from '../../shell/context';
 import { useIdentities, useIdentityText } from '../../settings/sections/github/identities';
@@ -339,25 +340,19 @@ export function CompanyAccountsScreen() {
         >
           <fieldset className="flex flex-col gap-1">
             <legend className="sr-only">{t('identities.company.workgroups.edit')}</legend>
-            {workgroups.map((wg) => (
-              <label key={wg.id} className="flex min-h-11 items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={open.chosen.includes(wg.id)}
-                  onChange={(event) =>
-                    setOpen({
-                      ...open,
-                      chosen: event.target.checked
-                        ? [...open.chosen, wg.id]
-                        : open.chosen.filter((item) => item !== wg.id),
-                    })
-                  }
-                  data-testid="company-github.workgroups.option"
-                  data-wg={wg.id}
-                />
-                <span className="break-all">{wg.name}</span>
-              </label>
-            ))}
+            <CheckPicker
+              options={workgroups}
+              chosen={open.chosen}
+              onToggle={(id) =>
+                setOpen({
+                  ...open,
+                  chosen: open.chosen.includes(id) ? open.chosen.filter((item) => item !== id) : [...open.chosen, id],
+                })
+              }
+              attributes={(id) => ({ 'data-testid': 'company-github.workgroups.option', 'data-wg': id })}
+              testId="company-github.workgroups.choices"
+              label={t('lists.picker.workgroups')}
+            />
           </fieldset>
           {failed !== null && <ChangeFailed org={org} error={failed} testId="company-github.failed" />}
           <DialogActions>

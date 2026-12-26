@@ -73,6 +73,7 @@ import { ReadState } from '../../calm/ReadState';
 import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import type { RowProps } from '../../lists/WindowedList';
 import { DIALOG_BUTTON, DialogActions, Sheet } from '../../responsive/Sheet';
 import { useReason } from '../../settings/sections/github/reason';
@@ -834,21 +835,18 @@ function ColumnsDialog({ org, board, onClose, onSaved, onConflict }: DialogProps
                 <label htmlFor={`placement-${board.id}-${key}`} className="min-w-0 flex-1 text-sm text-theme-text">
                   {statusLabel(key, statusNames, t)}
                 </label>
-                <select
+                <PickerSelect
                   id={`placement-${board.id}-${key}`}
                   className={`${INPUT} sm:w-60`}
+                  options={[
+                    { value: '', label: t('topicconfig.boards.no-column') },
+                    ...draft.columns.map((item, index) => ({ value: item.id, label: columnLabel(item.id, index + 1) })),
+                  ]}
                   value={draft.placement.get(key) ?? ''}
                   disabled={busy}
-                  onChange={(event) => setDraft((before) => withPlacement(before, key, event.target.value || null))}
-                  data-testid="topicconfig.status.column"
-                >
-                  <option value="">{t('topicconfig.boards.no-column')}</option>
-                  {draft.columns.map((item, index) => (
-                    <option key={item.id} value={item.id}>
-                      {columnLabel(item.id, index + 1)}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(column) => setDraft((before) => withPlacement(before, key, column || null))}
+                  testId="topicconfig.status.column"
+                />
               </li>
             ))}
           </ul>

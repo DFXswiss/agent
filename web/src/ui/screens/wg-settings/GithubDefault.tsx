@@ -10,6 +10,7 @@
 import { useId, useState } from 'react';
 import { type CompanyIdentity, loadIdentities, setGithubDefault, usableIn } from '../../../core/github/identities';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { useAppEnv } from '../../shell/context';
 import { useIdentities, useIdentityText } from '../../settings/sections/github/identities';
 import { ChangeFailed } from '../github-accounts/Outdated';
@@ -79,21 +80,18 @@ export function GithubDefault({
           <label htmlFor={id} className="sr-only">
             {t('identities.wg-default.title')}
           </label>
-          <select
+          <PickerSelect
             id={id}
             className={FORM_FIELD}
+            options={[
+              { value: NONE, label: t('identities.wg-default.none') },
+              ...offered.map((item) => ({ value: item.id, label: text(item) })),
+            ]}
             value={current}
             disabled={busy}
-            onChange={(event) => void change(event.target.value)}
-            data-testid="wg-settings.github.select"
-          >
-            <option value={NONE}>{t('identities.wg-default.none')}</option>
-            {offered.map((item) => (
-              <option key={item.id} value={item.id}>
-                {text(item)}
-              </option>
-            ))}
-          </select>
+            onChange={(value) => void change(value)}
+            testId="wg-settings.github.select"
+          />
         </>
       ) : (
         <p data-testid="wg-settings.github.view">{shown}</p>

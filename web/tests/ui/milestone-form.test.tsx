@@ -8,6 +8,7 @@ import { openProfile, textScope } from '../../src/core/milestones/sealed';
 import { changesOf, type Values } from '../../src/ui/screens/milestones/MilestoneForm';
 import { AT, M1, milestoneRow, showAnswer } from '../core/milestones/fixtures';
 import type { TaskWorld } from '../core/tasks/world';
+import { choose } from './lists/choose';
 import {
   expectNotAvailable,
   HIDDEN_FAILURES,
@@ -35,7 +36,8 @@ describe('a new milestone', () => {
     fill('title', 'Staff login');
     fill('goal', 'Hardware keys only');
     fill('day', '2026-12-20');
-    fill('zone', 'UTC');
+    // the zones are more than ten: searched by name
+    choose(field('zone'), 'UTC');
     expect(field('submit')).toBeEnabled();
     fireEvent.click(field('submit'));
     await waitFor(() =>

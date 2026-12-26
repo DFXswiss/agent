@@ -20,7 +20,7 @@ import { sendErrorCode } from '../../../core/tasks/send';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
-import { Picker } from '../../lists/Picker';
+import { noneChosen, Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { NO_REFS, useNewest } from './fieldkit';
 import '../../../core/i18n/lazy/query';
@@ -369,6 +369,7 @@ export function SavedFilters({
             Row={FilterRow}
             testId="query.filters.picker"
             label={t('query.filters.label')}
+            chosen={noneChosen}
           />
         )}
       </div>

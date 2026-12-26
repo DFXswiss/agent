@@ -24,6 +24,7 @@ import { TimeLabel } from '../../calm/TimeLabel';
 import { HandlingChoice } from '../../composer/HandlingChoice';
 import { useOrgModels } from '../../composer/ModelChoice';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 import { useOrgView } from '../tasks/hooks';
@@ -126,22 +127,19 @@ function ModelSelect({
   const { t } = useI18n();
   const listed = list?.models.some((item) => item.modelId === value) === true;
   return (
-    <select
+    <PickerSelect
       id={id}
       className="min-h-11 w-full min-w-0 max-w-[560px] rounded-[10px] border border-gray-300 bg-white px-4 text-sm text-gray-900 disabled:opacity-60"
+      options={[
+        ...(listed ? [] : [{ value, label: t('handling.settings.not-listed', { model: value }) }]),
+        ...(list?.models ?? []).map((item) => ({ value: item.modelId, label: item.label })),
+      ]}
       value={value}
       disabled={disabled}
-      aria-invalid={invalid ? true : undefined}
-      onChange={(event) => onChange(event.target.value)}
-      data-testid={testId}
-    >
-      {!listed && <option value={value}>{t('handling.settings.not-listed', { model: value })}</option>}
-      {list?.models.map((item) => (
-        <option key={item.modelId} value={item.modelId}>
-          {item.label}
-        </option>
-      ))}
-    </select>
+      {...(invalid && { invalid })}
+      onChange={onChange}
+      testId={testId}
+    />
   );
 }
 

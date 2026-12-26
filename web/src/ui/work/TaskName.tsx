@@ -69,6 +69,10 @@ export function TaskKey({
 
 const noRow = (): null => null;
 
+/** `text` with the key or handle before it, where there is one. */
+export const labelled = (label: TaskLabel | null, text: string): string =>
+  label === null || label.kind === 'none' ? text : `${label.text} ${text}`;
+
 /** The key or handle of the task `task` the store holds a row of; null while off or while the store holds none. */
 export function useStoredLabel(task: string): TaskLabel | null {
   const env = useAppEnvOrNull();
@@ -84,6 +88,5 @@ export function useStoredLabel(task: string): TaskLabel | null {
  * management is off or the store holds no row of the task.
  */
 export function useKeyedText(task: string, text: string): string {
-  const label = useStoredLabel(task);
-  return label === null || label.kind === 'none' ? text : `${label.text} ${text}`;
+  return labelled(useStoredLabel(task), text);
 }

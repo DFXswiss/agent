@@ -16,6 +16,7 @@ import { expect, test } from '../fixtures/test.ts';
 import { expectNoPlaintext } from '../fixtures/guest.ts';
 import { connectGitHub, githubRepo, hubOperations, repository, seedGitHub, worldOf } from '../fixtures/github.ts';
 import { navigate } from '../fixtures/identity.ts';
+import { pick } from '../../../web/e2e/helpers/picker.ts';
 import {
   expectAnswerInChat,
   home,
@@ -163,7 +164,7 @@ test('@E2E-75 @needs-vm a milestone is reached when its pull request is merged a
   await form.getByTestId('milestone.new.form.title').fill(TITLE);
   await form.getByTestId('milestone.new.form.goal').fill(GOAL);
   await form.getByTestId('milestone.new.form.day').fill('2999-12-31');
-  await form.getByTestId('milestone.new.form.zone').selectOption('UTC');
+  await pick(page, 'milestone.new.form.zone', 'UTC');
   await form.getByTestId('milestone.new.form.submit').click();
   const screen = page.getByTestId('milestone.screen');
   await expect(screen).toHaveAttribute('data-milestone', /^[0-9a-f-]{36}$/, { timeout: 30_000 });

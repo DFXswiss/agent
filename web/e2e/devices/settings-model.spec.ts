@@ -8,6 +8,7 @@
 import { devices, type Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { answer, unassign } from '../helpers/credentials.ts';
+import { pick } from '../helpers/picker.ts';
 import { freshUser } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 
@@ -46,16 +47,19 @@ test('saves the model access from the hub catalog @R-4.2', async ({ page, baseUR
     'Default (deepseek/deepseek-v4.1-flash-1017)',
   );
   await page.getByTestId('model.access.api_key').check();
-  await page.getByTestId('model.model').selectOption('claude-sonnet-5-5');
+  // more than ten models: the field is searched
+  await pick(page, 'model.model', 'claude-sonnet-5-5');
   // the subagents' model (ADR-1032): directly under the main agent's, "Like the main agent" by default, the same list
   await expect(page.getByLabel('Main agent')).toHaveValue('claude-sonnet-5-5');
   const subagents = page.getByLabel('Subagents');
-  await expect(subagents).toHaveValue('');
-  await expect(subagents.locator('option').first()).toHaveText('Like the main agent');
-  expect(await subagents.locator('option').allTextContents()).toEqual([
-    'Like the main agent',
-    ...(await page.getByTestId('model.model').locator('option').allTextContents()).slice(1),
-  ]);
+  await expect(subagents).toHaveValue('Like the main agent');
+  const offered = async (testId: string): Promise<string[]> => {
+    await page.getByTestId(testId).click();
+    const names = await page.getByTestId(`${testId}.option`).allTextContents();
+    await page.getByTestId(testId).press('Escape');
+    return names;
+  };
+  expect(await offered('model.subagents')).toEqual(['Like the main agent', ...(await offered('model.model')).slice(1)]);
   await expect(page.getByTestId('model.subagents.hint')).toHaveText(
     'Applies to every subagent for which the main agent names no model of its own at the start.',
   );
@@ -65,20 +69,20 @@ test('saves the model access from the hub catalog @R-4.2', async ({ page, baseUR
   await expect(page.getByTestId('model.access.api_key')).toBeChecked();
   await expect(page.getByTestId('model.model')).toHaveValue('claude-sonnet-5-5');
   // never set: still like the main agent
-  await expect(page.getByTestId('model.subagents')).toHaveValue('');
+  await expect(page.getByTestId('model.subagents')).toHaveValue('Like the main agent');
   // a model for the subagents is stored by the hub and read again; the main agent's model stays
-  await page.getByTestId('model.subagents').selectOption('claude-haiku-5-5');
+  await pick(page, 'model.subagents', 'claude-haiku-5-5');
   await page.getByTestId('model.save').click();
   await expect(page.getByTestId('model.saved')).toBeVisible();
   await settings(page);
   await expect(page.getByTestId('model.model')).toHaveValue('claude-sonnet-5-5');
   await expect(page.getByTestId('model.subagents')).toHaveValue('claude-haiku-5-5');
   // back to "Like the main agent"
-  await page.getByTestId('model.subagents').selectOption('');
+  await pick(page, 'model.subagents', 'Like the main agent');
   await page.getByTestId('model.save').click();
   await expect(page.getByTestId('model.saved')).toBeVisible();
   await settings(page);
-  await expect(page.getByTestId('model.subagents')).toHaveValue('');
+  await expect(page.getByTestId('model.subagents')).toHaveValue('Like the main agent');
 });
 
 test('stores, checks and deletes the API key encrypted @R-4.2 @R-5.1', async ({ page, baseURL }) => {
