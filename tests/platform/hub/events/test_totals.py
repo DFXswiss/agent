@@ -41,7 +41,9 @@ def _numbers(page: totals.Page) -> list[int]:
 
 
 def test_every_page_names_the_total_of_the_list(listed: psycopg.Connection[Any]) -> None:
-    seen, before, pages = [], None, 0
+    seen: list[int] = []
+    before: str | None = None
+    pages = 0
     while True:
         page = totals.read(listed, LISTING, {"owner": 1}, paging.page(before, "3", UUID))
         assert (page.total, page.figures) == (7, ())
