@@ -113,7 +113,7 @@ hub/failover,2026-12-25T02:37:48Z,106.871,4,pass,
 
 hub/github,2026-12-26T13:32:56Z,201.892,4,fail,2027-01-10T00:00:00Z
 
-hub/github mirror,2026-12-26T16:43:24Z,359.160,2,fail,
+hub/github mirror,2026-12-26T17:46:22Z,328.204,2,pass,
 
 hub/guest link and host bridge,2026-12-26T14:03:05Z,177.726,2,fail,2027-01-09T00:00:00Z
 
