@@ -3854,7 +3854,8 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
   search by name and an order.
 - **One conversation** (`/o/:org/messages/:member`): the hub's unread count and the time of the newest message, the
   newest five messages in the order of a chat (`MESSAGES_SHOWN`: ten message cards made the page 1 493 px high on the
-  desktop and 2 711 px on the phone in the volume gate, over C2 of §12.3c), "Show all {n}", and the composer (the
+  desktop and 2 711 px on the phone in the volume gate, over C2 of §12.3c; the page reads these five and no more, so an
+  answer to an older one reads "In reply to an earlier message"), "Show all {n}", and the composer (the
   shared text composer: Enter sends, Shift+Enter breaks the line, a counter near the limit, "Reply" on a message
   answers it).
   A message shows who wrote it
@@ -5985,9 +5986,11 @@ The parts are `web/src/ui/screens/automation/`, their reads and writes `web/src/
 a condition `web/src/core/work/rule-text.ts`.
 
 - **What the lists show.**
-  The organization's page shows how many rules are switched on and off and the first ten that are not archived, the
-  switched-on ones first, each newest first as the hub sends them; a topic's view shows the rules of the topic and those
-  of the whole organization, which act on its tasks too.
+  The organization's page shows how many rules are switched on and off and the newest ten that are not archived, in
+  the hub's order and all it reads; with more than ten a line says so.
+  The full list shows the switched-on ones first, each newest first as the hub sends them.
+  A topic's view shows the newest ten of the topic's rules and those of the whole organization, which act on its
+  tasks too, with the same line when there are more.
   The two figures are those of the live state; the archived rules are reached through the full list.
   The figures are the hub's answer for the list's scope, and whether the organization reached a bound and which one
   the hub's answer for the whole organization, also on a topic's view (`figures`, `full`, `full_reason`, #2323); where

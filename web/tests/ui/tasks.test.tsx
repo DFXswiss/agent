@@ -1209,6 +1209,34 @@ describe('task list and home', () => {
     expect(within(custom).queryByTestId('tasks.row.agent')).toBeNull();
   });
 
+  it('loads no more tasks for the landing page of a workgroup than it shows', async () => {
+    const t = await taskWorld();
+    let fail = true;
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { tasks: [], next_before: null };
+    });
+    const limits = () =>
+      t.client
+        .of(`GET /v1/workgroups/${t.wg}/tasks`)
+        .map((call) => new URL(call.target, 'https://hub').searchParams.get('limit'));
+    mount(t, [{ path: '/o/:org/w/:wg', element: <TaskListScreen /> }], `/o/${t.org}/w/${t.wg}`);
+    const failed = await screen.findByTestId('tasks.error');
+    const first = limits().length;
+    // "Reload" after the failure
+    fail = false;
+    fireEvent.click(within(failed).getByRole('button'));
+    await waitFor(() => expect(screen.queryByTestId('tasks.error')).toBeNull());
+    const reloaded = limits().length;
+    expect(reloaded).toBeGreaterThan(first);
+    // a reconnect of the live channel
+    act(() => {
+      applyFrame(t.store, 'hello', { heads: {}, hub_time: '2026-11-22T12:00:00Z' }, 0, frameHandlers());
+    });
+    await waitFor(() => expect(limits().length).toBeGreaterThan(reloaded));
+    expect(new Set(limits())).toEqual(new Set(['10']));
+  });
+
   it('waits for the verified log and hides unknown or unreadable workgroups', async () => {
     const t = await taskWorld();
     t.store.update('orgs', (orgs) => ({

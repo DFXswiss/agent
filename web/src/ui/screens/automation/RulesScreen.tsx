@@ -1,19 +1,20 @@
 // The lists of automation rules (ADR-906 sections 8 and 10; work package WM-15a): the organization's page
 // `/o/:org/settings/automation` of the category "Organization" with its full list `/o/:org/settings/automation/all`, and
 // a topic's view "Automation" `/o/:org/topics/:topic/automation` with its full list
-// `/o/:org/topics/:topic/automation/all`. A landing page shows how many rules run and are switched off and the first ten
-// that are not archived, the enabled ones first (calm pages C3 and C4, ADR-796) - the figures and whether the
-// organization holds as many rules as it may, and by which bound, are the hub's (`figures`, `full`, `full_reason`),
-// never a count of the rows here (ADR-906 invariant 7); the full list adds the archived ones,
-// page by page. A topic shows its own rules and those of the whole organization, which act on its tasks as well. Each
-// row leads to the rule's page (`RuleScreen.tsx`), the one place of a rule. An admin of the organization saves one of the
+// `/o/:org/topics/:topic/automation/all`. A landing page shows how many rules run and are switched off and the newest ten
+// that are not archived, all it reads (calm pages C3 and C4, ADR-796) - the figures and whether the organization holds as
+// many rules as it may, and by which bound, are the hub's (`figures`, `full`, `full_reason`), never a count of the rows
+// here (ADR-906 invariant 7); the full list shows the enabled ones first and adds the archived ones, page by page. A
+// topic shows its own rules and those of the whole organization, which act on its tasks as well. Each row leads to the
+// rule's page (`RuleScreen.tsx`), the one place of a rule. An admin of the organization saves one of the
 // ready rules of the catalog ("New rule"); a member reads. Nothing is deleted. "New rule" waits while the list is read
 // again, and once a new rule is no longer permitted - the organization is full, the reader lost the right - a catalog
 // that answers late opens nothing and a dialog not submitted yet closes; a submitted one stays, so it can be recovered.
 //
-// The rows are the hub's (`GET /v1/orgs/{org}/rules`, at most 200 not archived, so one page is the whole list), the names
-// the sealed `rule.profile`, and beside them the names of the topics the rows name (`usePageNames`); all are read again
-// at every visit and after every write, and a failed read is said with "Reload".
+// The rows are the hub's (`GET /v1/orgs/{org}/rules`): a landing page reads its ten, the full list every rule that is not
+// archived in one page (the hub keeps at most 200 of them). The names are the sealed `rule.profile`, and beside them the
+// names of the topics the rows name (`usePageNames`); all are read again at every visit and after every write, and a
+// failed read is said with "Reload".
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
@@ -77,8 +78,11 @@ function useRuleList(org: string, topic: string | undefined, full: boolean) {
     if (value === null) return [];
     // one row per rule: a rule archived between the reads of the live and the archived rules, or before a later page,
     // is in both, and its archived row wins (`oneRowPerRule`; one React key per row)
-    return shownOrder(oneRowPerRule([...value.live, ...(value.archived?.items ?? []), ...more.rules]));
-  }, [page.read.value, more.rules]);
+    const found = oneRowPerRule([...value.live, ...(value.archived?.items ?? []), ...more.rules]);
+    // a landing page holds the newest rules alone, in the hub's order: sorted by their state they would look like the
+    // first ones of the full list, which they are not
+    return full ? shownOrder(found) : found;
+  }, [page.read.value, more.rules, full]);
   const profiles = useRuleProfiles(org, rules);
   const items = useMemo(() => ruleItems(org, rules, profiles, words, t), [org, rules, profiles, words, t]);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -253,6 +257,7 @@ function Landing({
   // the total of the list is the hub's number of the scope's live rules (`figures.live`), never a count of the rows
   const total = figures?.live ?? null;
   const numbered = total !== null && total > OVERVIEW_LIMIT;
+  const further = total === null ? value?.further === true : numbered;
   return (
     <Page
       head={<PageHead title={title} tools={newButton} testId={`${testId}.head`} />}
@@ -310,11 +315,7 @@ function Landing({
               {...(total !== null && { total, allTo })}
               {...(!numbered && {
                 remainder: {
-                  label: t(
-                    total === null && items.length > OVERVIEW_LIMIT
-                      ? 'automation.rules.show-all'
-                      : 'automation.rules.archived-link',
-                  ),
+                  label: t(further ? 'automation.rules.show-all' : 'automation.rules.archived-link'),
                   to: allTo,
                 },
               })}
@@ -326,13 +327,20 @@ function Landing({
                   {t(newButton !== undefined ? 'automation.rules.empty-admin' : 'automation.rules.empty')}
                 </p>
               ) : (
-                <OverviewList<RuleItem>
-                  items={items}
-                  getKey={ruleKey}
-                  Row={RuleRow}
-                  label={t('automation.rules.title')}
-                  testId={`${testId}.list`}
-                />
+                <>
+                  {further && (
+                    <p className="text-sm text-theme-text-body" data-testid={`${testId}.newest`}>
+                      {t('automation.rules.newest', { count: OVERVIEW_LIMIT })}
+                    </p>
+                  )}
+                  <OverviewList<RuleItem>
+                    items={items}
+                    getKey={ruleKey}
+                    Row={RuleRow}
+                    label={t('automation.rules.title')}
+                    testId={`${testId}.list`}
+                  />
+                </>
               )}
             </Overview>
             {page.admin && full && (

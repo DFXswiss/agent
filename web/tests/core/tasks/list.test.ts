@@ -69,6 +69,109 @@ describe('loadTasks', () => {
     expect(taskList(t.store.getState().tasks, t.wg, null).ids).toEqual(['b']);
   });
 
+  it('asks for no more rows than a landing page shows, also when it reads them again', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => page([taskRow(t, { task_id: 'a' })]));
+    await loadTasks(t.context, t.wg, null, false, false, 10);
+    await loadTasks(t.context, t.wg, null, false, true, 10);
+    expect(t.client.calls.map((call) => new URL(call.target, 'https://hub').searchParams.get('limit'))).toEqual([
+      '10',
+      '10',
+    ]);
+  });
+
+  it.each(['small first', 'large first'])(
+    'reads a list opened while the few rows of a landing page load, whose answer is dropped (%s)',
+    async (order) => {
+      const t = await taskWorld();
+      const answers = new Map<string, (failed?: HubError) => void>();
+      t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+        const limit = new URL(target, 'https://hub').searchParams.get('limit')!;
+        return new Promise((resolve, reject) => {
+          answers.set(limit, (failed) =>
+            failed === undefined
+              ? resolve(page([taskRow(t, { task_id: `of ${limit}` })], `after ${limit}`))
+              : reject(failed),
+          );
+        });
+      });
+      const list = () => taskList(t.store.getState().tasks, t.wg, null);
+      const small = loadTasks(t.context, t.wg, null, false, false, 10);
+      const large = loadTasks(t.context, t.wg, null);
+      // no more rows than the running read asks for, and a further page: nothing is sent
+      expect(await loadTasks(t.context, t.wg, null)).toEqual([]);
+      expect(await loadTasks(t.context, t.wg, null, false, false, 10)).toEqual([]);
+      expect(await loadTasks(t.context, t.wg, null, true)).toEqual([]);
+      expect([...answers.keys()]).toEqual(['10', '50']);
+      if (order === 'small first') {
+        answers.get('10')!();
+        expect(await small).toEqual([]);
+        expect(list()).toMatchObject({ ids: [], status: 'loading' });
+        answers.get('50')!();
+        expect(await large).toHaveLength(1);
+      } else {
+        answers.get('50')!();
+        expect(await large).toHaveLength(1);
+        // a late failure of the dropped read is no failure of the list
+        answers.get('10')!(new HubError('unavailable', 503));
+        expect(await small).toEqual([]);
+      }
+      expect(list()).toMatchObject({ ids: ['of 50'], nextBefore: 'after 50', status: 'ready', code: null });
+      // a first page asked for while a further one loads sends nothing: the list has its first page
+      const more = loadTasks(t.context, t.wg, null, true);
+      const sent = t.client.calls.length;
+      expect(await loadTasks(t.context, t.wg, null)).toEqual([]);
+      expect(t.client.calls).toHaveLength(sent);
+      answers.get('50')!();
+      await more;
+      expect(list().status).toBe('ready');
+    },
+  );
+
+  it.each(['answered', 'failed'])(
+    'lets a refresh of more rows take the place of the running first read of few (%s)',
+    async (outcome) => {
+      const t = await taskWorld();
+      const answers: ((failed?: HubError) => void)[] = [];
+      t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+        const limit = new URL(target, 'https://hub').searchParams.get('limit')!;
+        return new Promise((resolve, reject) => {
+          answers.push((failed) =>
+            failed === undefined
+              ? resolve(page([taskRow(t, { task_id: `of ${limit}` })], `after ${limit}`))
+              : reject(failed),
+          );
+        });
+      });
+      const list = () => taskList(t.store.getState().tasks, t.wg, null);
+      const small = loadTasks(t.context, t.wg, null, false, false, 10);
+      const refresh = loadTasks(t.context, t.wg, null, false, true);
+      // a refresh of no more rows than the running read runs beside it: its failure changes nothing
+      const beside = loadTasks(t.context, t.wg, null, false, true);
+      answers[2]!(new HubError('unavailable', 503));
+      expect(await beside).toEqual([]);
+      expect(list()).toMatchObject({ ids: [], status: 'loading', code: null });
+      if (outcome === 'answered') {
+        answers[1]!();
+        expect(await refresh).toHaveLength(1);
+      } else {
+        // nobody else reads the list any more: the failure is its state, never an endless loading
+        answers[1]!(new HubError('unavailable', 503));
+        expect(await refresh).toEqual([]);
+      }
+      const settled = list();
+      expect(settled).toMatchObject(
+        outcome === 'answered'
+          ? { ids: ['of 50'], nextBefore: 'after 50', status: 'ready', code: null }
+          : { ids: [], status: 'error', code: 'unavailable' },
+      );
+      // the late answer of the few rows is dropped
+      answers[0]!();
+      expect(await small).toEqual([]);
+      expect(list()).toBe(settled);
+    },
+  );
+
   it('takes the attention record each row carries into the attention store, never into the task row', async () => {
     const t = await taskWorld();
     const other = 'o2';

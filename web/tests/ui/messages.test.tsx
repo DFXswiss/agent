@@ -402,6 +402,10 @@ describe('a conversation', () => {
     // a hidden page marks nothing read
     expect(w.client.of('PUT /v1/direct-messages/read')).toHaveLength(0);
     expect(first.id).toBeTruthy();
+    // the page asks for the five messages it shows, no more
+    const asked = w.client.of('GET /v1/direct-messages');
+    const limits = asked.map((call) => new URL(call.target, 'https://hub').searchParams.get('limit'));
+    expect(new Set(limits)).toEqual(new Set(['5']));
   });
 
   it('marks the newest unread message of the other person read while the page is visible', async () => {
@@ -822,7 +826,7 @@ describe('the full list of a conversation', () => {
     expect(screen.queryByTestId('direct.message.reply')).toBeNull();
     fireEvent.click(screen.getByTestId('direct.thread.all.rows.load-more'));
     await waitFor(async () => expect(await texts()).toHaveLength(6));
-    expect(w.client.of('GET /v1/direct-messages')[1]!.target).toContain('before=page-2');
+    expect(w.client.of('GET /v1/direct-messages')[1]!.target).toContain('limit=50&before=page-2');
     fireEvent.change(screen.getByTestId('direct.thread.all.sort'), { target: { value: 'oldest' } });
     // a message without a readable time counts as the oldest
     await waitFor(async () => expect((await texts()).slice(0, 2)).toEqual(['answer to an old one', 'very old']));

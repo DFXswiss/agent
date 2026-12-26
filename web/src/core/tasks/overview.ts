@@ -176,14 +176,16 @@ export function selectOverview(query: OverviewQuery): (state: StoreState) => Ove
   };
 }
 
-/** Loads the first page of every list (`refresh`: again after a reconnect, keeping further pages; KOR-11). */
+/** Loads the first page of every list (`refresh`: again after a reconnect, keeping further pages; KOR-11). The first
+ *  `size` merged rows need no more than `size` rows of each list. */
 export async function loadOverview(
   context: TasksContext,
   wgs: readonly string[],
   state: string | null,
   refresh = false,
+  size = PAGE_SIZE,
 ): Promise<void> {
-  await Promise.all(wgs.map((wg) => loadTasks(context, wg, state, false, refresh)));
+  await Promise.all(wgs.map((wg) => loadTasks(context, wg, state, false, refresh, size)));
 }
 
 /**

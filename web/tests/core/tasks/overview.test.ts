@@ -266,6 +266,27 @@ describe('loads', () => {
     expect(t.client.calls).toHaveLength(3);
   });
 
+  it('merges the first ten rows of several workgroups from ten rows of each', async () => {
+    const t = await taskWorld();
+    const q = query(t, ['w1', 'w2']);
+    // the newest ten are three of w1 and seven of w2: a list that has more rows never hides one of the first ten
+    const listed = {
+      w1: Array.from({ length: 30 }, (_, index) => row(t, `a${index}`, 'w1', index < 3 ? 900 - index : 100 - index)),
+      w2: Array.from({ length: 30 }, (_, index) => row(t, `b${index}`, 'w2', 800 - index)),
+    };
+    for (const [wg, rows] of Object.entries(listed)) {
+      t.client.on(`GET /v1/workgroups/${wg}/tasks`, (_body, target) => {
+        const size = Number(new URL(target, 'https://hub').searchParams.get('limit'));
+        return { tasks: rows.slice(0, size), next_before: 'more' };
+      });
+    }
+    await loadOverview(t.context, q.wgs, null, false, 10);
+    expect(ids(overview(t.store.getState(), q).merged).slice(0, 10)).toEqual([
+      ...['a0', 'a1', 'a2'],
+      ...['b0', 'b1', 'b2', 'b3', 'b4', 'b5', 'b6'],
+    ]);
+  });
+
   it('loads pages of the binding list until a page more is shown or nothing more comes', async () => {
     const t = await taskWorld();
     const q = query(t, ['w1', 'w2']);

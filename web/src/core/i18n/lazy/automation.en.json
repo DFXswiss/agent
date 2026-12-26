@@ -12,6 +12,7 @@
   "rules.empty": "There is no rule yet.",
   "rules.empty-admin": "There is no rule yet. Add one of the ready rules with \"New rule\".",
   "rules.archived-link": "All rules, the archived ones too",
+  "rules.newest": "The newest {count} rules, whether switched on or off.",
   "rules.show-all": "Show all rules, the archived ones too",
   "rules.full-live": "The organization has {count} rules that are not archived, as many as the platform allows. Archive one to add another.",
   "rules.full-stored": "The organization holds as many rules as the platform can store, the archived ones included. No new rule can be added.",

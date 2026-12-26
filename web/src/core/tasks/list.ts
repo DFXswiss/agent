@@ -14,6 +14,7 @@ import { isRecord } from '../registry';
 import {
   isTaskRow,
   listFailed,
+  listKey,
   listLoading,
   listPage,
   type TaskList,
@@ -54,25 +55,43 @@ export const selectListRows =
 
 /**
  * The request target of a page; `tz` the reader's time zone of the readers the page brings (`core/work/zone.ts`),
- * named only while the hub has work management on.
+ * named only while the hub has work management on; `size` the rows of the page.
  */
-export function listTarget(wg: string, filter: string | null, before: string | null, tz: string | null = null): string {
+export function listTarget(
+  wg: string,
+  filter: string | null,
+  before: string | null,
+  tz: string | null = null,
+  size = PAGE_SIZE,
+): string {
   const params = new URLSearchParams();
   filterParams(filter, params);
   if (before !== null) params.set('before', before);
-  params.set('limit', String(PAGE_SIZE));
+  params.set('limit', String(size));
   // the order of the key (ADR-108 section 2), else the latest activity (KOR-32)
   if (!params.has('order')) params.set('order', 'activity');
   if (tz !== null) params.set('tz', tz);
   return `/v1/workgroups/${encodeURIComponent(wg)}/tasks?${params.toString()}`;
 }
 
+/** The newest running read of a list, without a refresh that runs beside it: the rows it asked for, `Infinity` for a
+ *  further page, which only a list that has its first one reads. */
+interface ListRead {
+  readonly generation: number;
+  readonly size: number;
+}
+
+const listReads = new WeakMap<Store, Map<string, ListRead>>();
+
 /**
  * Loads the first page (`more` false) or the next page of a list; a list that is loading, or that has no further
  * page, is left alone. Failures are recorded in the list (`status: error`, `code`), never thrown. `refresh` (after a
  * reconnect or resync of the live channel, KOR-11) loads the first page again even while another load runs (that one
  * may have been answered before the lost frames) and keeps the further pages already loaded and the list's state: a
- * failure leaves the rows as they are for the next round.
+ * failure leaves the rows as they are for the next round. `size` is the rows of the page: a page that shows only the
+ * first rows of a list loads no more than these. A first page of more rows than the running read asked for is loaded at
+ * once and takes that read's place, whose answer is then dropped: a list opened meanwhile never stays at the few rows.
+ * A refresh of more rows does the same and is the first load then, so its failure is the list's.
  */
 export async function loadTasks(
   context: TasksContext,
@@ -80,16 +99,30 @@ export async function loadTasks(
   filter: string | null,
   more = false,
   refresh = false,
+  size = PAGE_SIZE,
 ): Promise<readonly TaskRow[]> {
   const { store } = context;
   const list = taskList(store.getState().tasks, wg, filter);
-  if (!refresh && (list.status === 'loading' || (more && list.nextBefore === null))) return [];
   const generation = store.generation;
-  if (!refresh) listLoading(store, wg, filter);
+  const key = listKey(wg, filter);
+  const reads = listReads.get(store) ?? new Map<string, ListRead>();
+  listReads.set(store, reads);
+  const running = reads.get(key);
+  const larger = !more && running !== undefined && running.generation === generation && running.size < size;
+  if (!refresh && ((list.status === 'loading' && !larger) || (more && list.nextBefore === null))) return [];
+  const read: ListRead = { generation, size: more ? Infinity : size };
+  // a refresh runs beside the other reads, unless it takes the place of a smaller one
+  const beside = refresh && !larger;
+  if (!beside) {
+    reads.set(key, read);
+    listLoading(store, wg, filter);
+  }
+  // the answer counts while the store is the same and no newer read took this one's place
+  const counts = () => store.generation === generation && (beside || reads.get(key) === read);
   try {
     const before = more ? list.nextBefore : null;
     const body = await readWithZone(store.getState(), (tz) =>
-      context.client.request('GET', listTarget(wg, filter, before, tz)),
+      context.client.request('GET', listTarget(wg, filter, before, tz, size)),
     );
     const valid =
       isRecord(body) &&
@@ -97,7 +130,7 @@ export async function loadTasks(
       body.tasks.every(isTaskRow) &&
       (body.next_before === null || typeof body.next_before === 'string');
     if (!valid) throw new HubError('unavailable', 200);
-    if (store.generation !== generation) return [];
+    if (!counts()) return [];
     // each row brings its attention record (the hub's state of the row): it enters the `attention` slice, where
     // live frames keep it current; the task row is kept without it
     const listed = body.tasks as ListedRow[];
@@ -121,8 +154,10 @@ export async function loadTasks(
     );
     return rows;
   } catch (error) {
-    if (store.generation === generation && !refresh) listFailed(store, wg, filter, sendErrorCode(error));
+    if (counts() && !beside) listFailed(store, wg, filter, sendErrorCode(error));
     return [];
+  } finally {
+    if (reads.get(key) === read) reads.delete(key);
   }
 }
 

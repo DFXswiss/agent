@@ -478,9 +478,12 @@ export function TaskTable({
       void loadTaskFields(app.tasks, view.merged);
     }
   }, [app, columns, groupedBySealed, readsFields, view.merged]);
+  const filtering = clientFiltered(query);
+  // a landing page loads no more than the rows it shows; what the browser filters itself it searches in whole pages
+  const size = limit === undefined || filtering || notUnique ? PAGE_SIZE : limit;
   useEffect(() => {
-    void loadOverview(app.tasks, lists, state);
-  }, [app, lists, state]);
+    void loadOverview(app.tasks, lists, state, false, size);
+  }, [app, lists, state, size]);
   // a list by overview of the open tasks, and "My tasks", load again when a row of their workgroups appears or changes
   // its state, status, urgency or person (a row does not carry its attention record, and whose task it is the hub
   // decides for the reader, so the store cannot move it between such lists itself; ADR-108, `hubDecides`)
@@ -493,10 +496,9 @@ export function TaskTable({
   useEffect(() => {
     if (signature === seen.current) return;
     seen.current = signature;
-    void loadOverview(app.tasks, lists, state, true);
-  }, [app, lists, state, signature]);
-  useLiveReload(app.store, () => void loadOverview(app.tasks, query.wgs, query.state, true));
-  const filtering = clientFiltered(query);
+    void loadOverview(app.tasks, lists, state, true, size);
+  }, [app, lists, state, signature, size]);
+  useLiveReload(app.store, () => void loadOverview(app.tasks, query.wgs, query.state, true, size));
   const scan = useSearchScan(app.tasks, query, view, filtering);
   const unnamed = t('tasks.wg.unnamed');
   const unnamedOrg = t('home.org.unnamed');
@@ -586,7 +588,7 @@ export function TaskTable({
           <button
             type="button"
             className="min-h-11 underline"
-            onClick={() => void loadOverview(app.tasks, view.failed, query.state)}
+            onClick={() => void loadOverview(app.tasks, view.failed, query.state, false, size)}
           >
             {t('tasks.reload')}
           </button>

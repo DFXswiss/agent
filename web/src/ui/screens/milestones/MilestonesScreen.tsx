@@ -17,6 +17,7 @@ import '../../../core/i18n/lazy/calm';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
+import { withAddress } from '../../../core/calm/query';
 import { type Listed, listMilestones, milestoneErrorCode } from '../../../core/milestones/api';
 import type { Counts } from '../../../core/milestones/model';
 import { creatableScopes } from '../../../core/milestones/rights';
@@ -315,6 +316,12 @@ export function MilestonesScreen() {
       ? [...found].sort((a, b) => name(a.listed.profile).localeCompare(name(b.listed.profile), locale))
       : found;
   }, [read.value, org, page.directory, query, sort, tile, name, locale]);
+  // the full list opens with the filters of this page; the hub's list knows open and ended alone, so a tile's state at
+  // risk or overdue leads to the open ones, whose number the link names; the ended ones are the same list by its state
+  const every = (state: string | null = null) => ({
+    pathname: milestonePath(org, undefined, 'all'),
+    ...withAddress({ search: '', hash: '' }, { q: query, wg, sort, state }),
+  });
   // a failed read is the shared error page (06-web.md section 12.6): not found and forbidden alike "not available"
   if (read.code !== null) return <LoadError code={read.code} testId="milestones.error" retry={read.reload} />;
   return (
@@ -334,7 +341,7 @@ export function MilestonesScreen() {
                 {t('milestone.create')}
               </Link>
             )}
-            <Link className={GHOST_LINK} to={milestonePath(org, undefined, 'all')} data-testid="milestones.every">
+            <Link className={GHOST_LINK} to={every()} data-testid="milestones.every">
               {t('milestone.all.title')}
             </Link>
           </>
@@ -375,7 +382,7 @@ export function MilestonesScreen() {
                 {read.value.counts.live > OVERVIEW_LIMIT && (
                   <Link
                     className={MORE_LINK}
-                    to={milestonePath(org, undefined, 'all')}
+                    to={every()}
                     data-testid="milestones.open.show-all"
                     data-total={read.value.counts.live}
                   >
@@ -383,11 +390,7 @@ export function MilestonesScreen() {
                   </Link>
                 )}
                 {read.value.counts.ended > 0 && (
-                  <Link
-                    className={MORE_LINK}
-                    to={milestonePath(org, undefined, 'all?state=ended')}
-                    data-testid="milestones.open.remainder"
-                  >
+                  <Link className={MORE_LINK} to={every('ended')} data-testid="milestones.open.remainder">
                     {t('milestone.overview.ended', { count: formatNumber(read.value.counts.ended, locale) })}
                   </Link>
                 )}

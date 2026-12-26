@@ -12,6 +12,7 @@
   "rules.empty": "Es gibt noch keine Regel.",
   "rules.empty-admin": "Es gibt noch keine Regel. Füge mit \"Neue Regel\" eine der fertigen Regeln hinzu.",
   "rules.archived-link": "Alle Regeln, auch die archivierten",
+  "rules.newest": "Die {count} neuesten Regeln, ob ein- oder ausgeschaltet.",
   "rules.show-all": "Alle Regeln anzeigen, auch die archivierten",
   "rules.full-live": "Die Organisation hat {count} Regeln, die nicht archiviert sind, so viele wie die Plattform erlaubt. Archiviere eine, um eine weitere hinzuzufügen.",
   "rules.full-stored": "Die Organisation hat so viele Regeln, wie die Plattform speichern kann, die archivierten eingeschlossen. Es kann keine neue Regel hinzugefügt werden.",
