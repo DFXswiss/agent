@@ -183,7 +183,7 @@ def create_child(
     target = None if isinstance(device, placement.Waits) else device
     elsewhere = target != parent.device_id
     if target is not None:
-        # a booking takes the placement lock after the audit lock (ADR-2951, `occupancy`, "Lock order"), also of a child
+        # a booking takes the placement lock after the audit lock (ADR-2964, `occupancy`, "Lock order"), also of a child
         # bound to its parent's device, whose placement counted nothing (`placement.device_for`)
         occupancy.lock(connection)
     # the owner's setting for subagents, read once and kept with the child (ADR-1032 section 2)

@@ -40,7 +40,7 @@ placement lock first (`LOCK`, `pg_advisory_xact_lock`), so a second placement wa
 then counts it. Requests that arrive together between two heartbeats are therefore counted one after the other and
 never all land on the same device (the burst of ADR-819 section 7 is gone).
 
-**Lock order** (ADR-2951). The placement lock is a lock of its own, so the placement of a waiting session never waits
+**Lock order** (ADR-2964). The placement lock is a lock of its own, so the placement of a waiting session never waits
 for a writer of the audit chain, which holds the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`) to its commit.
 Two kinds of transaction take it:
 

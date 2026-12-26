@@ -14,7 +14,7 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    to the commit, so a transaction never waits for the audit lock while it holds an attention row: the attention row
    adds no cycle to the existing lock order (the order of the task, session and audit locks among the other writers is
    unchanged by this area). The placement of a waiting session takes no audit lock (`audit.chain.without_audit_lock`,
-   ADR-2951): the attention row alone serializes it with the other refreshes of the task, and its waits are bounded
+   ADR-2964): the attention row alone serializes it with the other refreshes of the task, and its waits are bounded
    (`agent_hub.scheduler.occupancy`, "Lock order");
 2. reads the inputs (`read_inputs_all`; the open holds of the urgency rule, `agent_hub.urgency.store.held_sessions`,
    only while the switch `urgency_quota_pause` is on, ADR-1148) and derives the record (`agent_hub.attention.derive`);

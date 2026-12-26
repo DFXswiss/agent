@@ -21,7 +21,7 @@ device needs `capacity.move` instead of `subagent.retry`) - and once its `subage
 it, so the hub ends it `stopped` (`child_retry.Waiting.orphaned`), which also releases its parent's task, whether the
 switch is on or off.
 
-**Locks** (ADR-2951, `agent_hub.scheduler.occupancy`, "Lock order"). A placement never waits for the global audit lock:
+**Locks** (ADR-2964, `agent_hub.scheduler.occupancy`, "Lock order"). A placement never waits for the global audit lock:
 its transaction runs inside `audit.chain.without_audit_lock` and takes that lock nowhere. It takes the placement lock
 first (`occupancy.lock_alone`), then the task row and the session row, each only tried (`NOWAIT`, `_locked`). For a
 first child it then holds the row of its `subagent.request` in share mode (`_request_held`), also only tried: every

@@ -97,7 +97,7 @@ A hash of the work's key was considered and left: keyed on a random task ID it g
 
 `load.refreshed` reads the units after the placement lock (`agent_hub.scheduler.occupancy.LOCK`), right before each decision.
 A second placement waits for the first one's commit and counts it.
-It is a lock of its own ([ADR-2951](2951-a-placement-never-waits-for-the-audit-lock.md)): every booking that appends audit rows takes the global audit lock first and the placement lock after it, and the placement of a waiting session takes the placement lock alone.
+It is a lock of its own ([ADR-2964](2964-a-placement-never-waits-for-the-audit-lock.md)): every booking that appends audit rows takes the global audit lock first and the placement lock after it, and the placement of a waiting session takes the placement lock alone.
 The one lock order of the hub puts the audit lock after the rows `append_events` locks (`agent_hub.workitems.store.LOCK_ORDER`), so a booking of such a writer decides only after that step.
 The creation of a task therefore appends its events first and places its main session after them (`agent_hub.tasks.service.create_task`, recorded by `tests/platform/hub/workitems/test_lock_order.py`), as a follow-up prompt already did.
 The candidates themselves carry no occupancy (`load.candidates` counts nothing), so a placement runs the count once, under the lock (`load.refreshed`).

@@ -3,7 +3,7 @@
 `scheduler.reschedule` binds the process's hub context for the signal subscribers (`agent_hub.scheduler.signals`) and
 the scheduler settings (`agent_hub.scheduler.settings`) and sweeps every waiting session: a safety net for signals that
 arrived before a context was bound or in another hub process. Every 15 s (the heartbeat interval of 03-api.md section
-6.2). The placements come first, since they wait for no audit lock (ADR-2951); what appends audit rows comes after them
+6.2). The placements come first, since they wait for no audit lock (ADR-2964); what appends audit rows comes after them
 and runs also when they failed.
 
 - The attempts after a stored model credential that no path created (`agent_hub.sessions.model_retry.catch_up`: those a

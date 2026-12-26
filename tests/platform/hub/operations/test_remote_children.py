@@ -2499,7 +2499,7 @@ def test_the_sweep_never_waits_for_the_audit_lock_of_a_registration_that_waits_f
     """Review 2 of #2046 at 47a5b110, defect 1: a registration takes the global audit lock and then its task's row
     (`agent_hub.operations.register.register`: `pg_advisory_xact_lock`, then `lock_task`). Here a registration of the
     child's task (the test's `holder`, with the same two calls) holds both and ends the child's request, uncommitted.
-    The sweep waits for neither: on (`reschedule.reschedule`, which takes no audit lock, ADR-2951) it finds the task row
+    The sweep waits for neither: on (`reschedule.reschedule`, which takes no audit lock, ADR-2964) it finds the task row
     held, off (`reschedule.end_leftovers`) the audit lock. It rolls the child's transaction back, logs `reschedule.held`
     with that lock and leaves the child as it was. Once the holder committed, the next pass reads the ended request and
     ends the child `stopped` without a reason - on never placed on a device with room, off never with the reason of a

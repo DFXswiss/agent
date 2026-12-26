@@ -218,7 +218,7 @@ lock (`ACCESS_LOCK`) is held from reading the candidates to the commit that reco
 waits for the first and counts it; no network call and no file work happens under it. It is always taken after the
 lock of the audit chain (`agent_hub.audit.chain.AUDIT_LOCK`), which the transactions that append audit rows hold, so the
 order of the two never differs between two transactions; the placement of a waiting session takes it after the placement
-lock and never the audit lock (`agent_hub.scheduler.occupancy`, "Lock order", ADR-2951).
+lock and never the audit lock (`agent_hub.scheduler.occupancy`, "Lock order", ADR-2964).
 """
 
 from __future__ import annotations

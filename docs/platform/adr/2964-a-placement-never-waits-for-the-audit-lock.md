@@ -1,4 +1,4 @@
-# ADR-2951: The placement of a waiting session never waits for the audit lock
+# ADR-2964: The placement of a waiting session never waits for the audit lock
 
 Status: Accepted (2026-12-26, the owner's rule that the placement gets a short lock of its own and that no attempt is lost silently).
 Amends [ADR-1452](1452-all-work-symmetric-across-eligible-runners.md) section 3, whose placement lock was the global audit lock, and [ADR-2431](2431-multi-session-routes-place-after-the-answer.md), whose scheduler's worker was one thread for the placements and for work that writes audit rows.

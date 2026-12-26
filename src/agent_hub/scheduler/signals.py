@@ -25,7 +25,7 @@ and send nothing before one is bound - the job's sweep places those sessions at 
 the work on a background thread (the emitter may run on the event loop or in a request); failures there are logged.
 `wait` drains the queues (tests, shutdown).
 
-There are two such threads, each with its own queue (`_Lane`, ADR-2951). `_PLACING` runs only `run`, the placement of
+There are two such threads, each with its own queue (`_Lane`, ADR-2964). `_PLACING` runs only `run`, the placement of
 waiting sessions, which waits for no audit lock (`agent_hub.scheduler.reschedule`, "Locks"). `_WRITING` runs the work
 that appends audit rows and waits for the audit lock - the device-failure sweep of `retired`, the attempts of
 `model_retry` and `catch_up` -, so a busy audit lock holds up no placement; what that work leaves waiting it queues on
@@ -209,7 +209,7 @@ def catch_up(_where: str = "", _params: tuple[Any, ...] = ()) -> None:
 
 def catch_up_later() -> None:
     """`catch_up` queued for the job `scheduler.reschedule`, one pending entry: the attempts append audit rows, and the
-    job's next sweep must not wait for them (ADR-2951)."""
+    job's next sweep must not wait for them (ADR-2964)."""
     _queue(catch_up, "", (), lane=_WRITING)
 
 

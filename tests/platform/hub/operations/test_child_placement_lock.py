@@ -1,4 +1,4 @@
-"""U-HUB-scheduler (ADR-2951): the placement of a waiting session never waits for the global audit lock.
+"""U-HUB-scheduler (ADR-2964): the placement of a waiting session never waits for the global audit lock.
 
 The scenes are those of `test_remote_children.py` and `test_child_retry.py`: `device` (the parent's) without room and
 `other_device`, which gets room once the sessions wait. Another connection holds what a writer of the audit chain holds

@@ -439,7 +439,7 @@ class AuditNeeded(Exception):
 
 @contextmanager
 def without_audit_lock(connection: psycopg.Connection[Any]) -> Iterator[None]:
-    """A block of one transaction on `connection` that takes the global audit lock nowhere (ADR-2951: the placement of a
+    """A block of one transaction on `connection` that takes the global audit lock nowhere (ADR-2964: the placement of a
     waiting session, `agent_hub.scheduler.reschedule`). `wait_audit_lock` and `try_audit_lock` of the functions the
     placement shares with writers that hold the lock answer at once and take nothing; what they guarded is guarded by
     the locks the caller names (`agent_hub.scheduler.occupancy`, "Lock order"). An append raises `AuditNeeded` instead

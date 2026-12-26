@@ -1,4 +1,4 @@
-"""U-HUB-scheduler (ADR-2951): the placement lock (`agent_hub.scheduler.occupancy`, "Lock order"), the block without the
+"""U-HUB-scheduler (ADR-2964): the placement lock (`agent_hub.scheduler.occupancy`, "Lock order"), the block without the
 audit lock (`agent_hub.audit.chain.without_audit_lock`) and the scheduler's two threads: work that waits for the audit
 lock holds up no placement."""
 
