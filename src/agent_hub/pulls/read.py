@@ -492,7 +492,9 @@ def _filtered(org: UUID, user: UUID, found: Filter) -> tuple[LiteralString, Lite
 
 
 def _total(connection: Any, org: UUID, user: UUID, found: Filter) -> int:
-    """The pull requests of the filter, at most `TOTAL_MAX` + 1 (`total`)."""
+    """The pull requests of the filter, at most `TOTAL_MAX` + 1 (`total`). The pull requests of a repository are counted
+    in no order on purpose: they come from its range of an index either way, and with one the planner sorted all of
+    them first (measured with 90,000 in one repository: 39 instead of 5 ms)."""
     source, where, params = _filtered(org, user, replace(found, after=None))
     pulls_of: LiteralString = " CROSS JOIN LATERAL (SELECT 1 FROM hub.core_pull p WHERE " + where + " OFFSET 0) p"
     query: LiteralString = "SELECT count(*) FROM (SELECT 1" + source + pulls_of + " LIMIT %(most)s) c"

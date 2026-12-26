@@ -186,6 +186,20 @@ def test_the_total_leaves_out_what_the_caller_ignores(desk: Desk, seed: Seed, re
     assert get(desk, "", ignored="1", limit="1", total="true")["total"] == 1
 
 
+def test_the_later_pages_of_the_ignored_and_of_the_merged_ones(desk: Desk, seed: Seed, repos: dict[str, str]) -> None:
+    """Three ignored and three merged pull requests of two repositories: every page brings the next ones once."""
+    merged = {"state": "merged", "merged_by": "someone", "merged_at": seed.now, "closed_at": seed.now}
+    for name, number in (("web", 11), ("web", 12), ("api", 11)):
+        seed.pull(repos[name], number + 10, **merged)
+        row = {"id": seed.id(), "org_id": desk.scene.org, "user_id": desk.scene.reader.id, "created_at": seed.now}
+        seed.insert("core_pull_ignore", {**row, "core_pull_id": seed.pull(repos[name], number)})
+    for params, offset in (({"ignored": "1"}, 0), ({"state": "merged"}, 10)):
+        every = [("dfxswiss/web", 12 + offset), ("dfxswiss/web", 11 + offset), ("dfxswiss/api", 11 + offset)]
+        for limit in (1, 2):
+            found, answers = pages(desk, limit, **params)
+            assert (found, answers[0]["total"], len(answers)) == (every, 3, -(-3 // limit)), params
+
+
 @pytest.mark.usefixtures("repos")
 def test_the_total_ends_at_its_bound(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(read, "TOTAL_MAX", 3)
@@ -196,12 +210,14 @@ def test_the_total_ends_at_its_bound(desk: Desk, monkeypatch: pytest.MonkeyPatch
 @pytest.mark.parametrize(
     ("path", "params"),
     [
+        ("/summary", {"limit": ""}),
         ("/summary", {"limit": "0"}),
         ("/summary", {"limit": "51"}),
         ("/summary", {"limit": "05"}),
         ("/summary", {"sort": "open"}),
         ("/summary", {"show": "red"}),
         ("/summary", {"repo": "a/b/c"}),
+        ("", {"limit": ""}),
         ("", {"limit": "0"}),
         ("", {"limit": "51"}),
         ("", {"limit": "x"}),
