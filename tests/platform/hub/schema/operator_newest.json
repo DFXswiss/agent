@@ -1,0 +1,25 @@
+{
+  "columns": [
+    ["device_id", "uuid"],
+    ["label", "text"],
+    ["read", "boolean"],
+    ["at", "timestamp with time zone"],
+    ["starts", "ARRAY"],
+    ["general", "ARRAY"],
+    ["fable", "ARRAY"]
+  ],
+  "primary_key": ["device_id", "label", "read"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the figures of a device's token file's newest sample, read and never read, from its time on",
+      "(20261224221700_subscription_newest)"
+    ],
+    "primary_key": [
+      "migration 20261224221700_subscription_newest"
+    ],
+    "writer": [
+      "derived, written by the sample-insert transaction (20261224221700_subscription_newest)"
+    ]
+  }
+}

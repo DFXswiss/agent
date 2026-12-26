@@ -1182,6 +1182,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.release_update",
+      "group": "read"
+    },
+    {
       "action": "read.device.guest_links",
       "group": "read"
     },
@@ -2092,6 +2096,18 @@
     {
       "action": "pull_ignore.remove",
       "group": "pull_ignore"
+    },
+    {
+      "action": "read.org.measuring_runs",
+      "group": "read"
+    },
+    {
+      "action": "measuring_run.start",
+      "group": "measuring_run"
+    },
+    {
+      "action": "measuring_run.stop",
+      "group": "measuring_run"
     },
     {
       "action": "read.org.pull_open_counts",
