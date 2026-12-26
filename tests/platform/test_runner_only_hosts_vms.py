@@ -52,6 +52,10 @@ RULE_TEXTS = {
         "### E-96 \N{EN DASH} Auf dem macOS eines Runner-Geräts läuft nur ein minimaler Starter von Lima-VMs",
         "**Ein Programm auf macOS.**",
         "**Schlimmstenfalls eine VM.**",
+        "A runner device has exactly one job: to host Lima VMs.",
+        "After a VM ended the device is as it was before the VM started",
+        "it never grows with the number of VMs that ran",
+        "Only the software that hosting a Lima VM needs is installed; everything else is uninstalled.",
         "**Das Update der eigenen Runner-Software (Auftraggeber, 2026-12-25).**",
         "Builds, Tests, Sessions und jede andere Arbeit bleiben ausgeschlossen",
     ),
@@ -71,6 +75,8 @@ RULE_TEXTS = {
         "**A customer orders a VM in packages of 1, 2, 4, 8 or 12 CPU cores, nothing else**",
         "a size of the class table of its device",
         "**On macOS a runner device runs only a minimal VM launcher - the worst case is one blocked VM**",
+        "A runner device has one job, to host Lima VMs, and looks the same after every VM",
+        "Only the packages this job needs are installed on a runner device",
     ),
     "REVIEW.md": (
         "## Runner devices are plain, interchangeable VM hosts (E-78)",
@@ -80,6 +86,8 @@ RULE_TEXTS = {
         "possible only on the device its session already runs on",
         "offers a VM size other than the sizes of the class table",
         "## Only a minimal VM launcher on macOS (E-96)",
+        "A change leaves something of an ended VM on the device",
+        "A change installs a software package on a runner device that hosting a Lima VM does not need",
     ),
     "docs/platform/runbooks/ci-controller.md": ("**Stop: install nothing from this runbook on a device.**",),
     "docs/platform/runbooks/runner-installation.md": (

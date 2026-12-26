@@ -13,7 +13,7 @@ afterwards, `vm.cli.existing_store`); it makes no hub request. Facts, one per li
         cordoned=no|cordon|replace|cordon,replace      (per VM, not deleted; closed for new sessions, `vm cordon`)
     runner.status.session session_id=… state=… wg_id=… vm_id=<id|none> depth=<n>        (per session not ended)
     runner.status.golden version=… guest_version=<v|unknown> state=ready|retired|building|unknown vms=<n>
-        supported=yes|no role=current|previous|unused|kept bytes=<n|unknown>       (per golden version, HOT-38)
+        supported=yes|no role=current|unused|kept bytes=<n|unknown>       (per golden version, HOT-38)
     runner.status.goldens count=<n> bytes=<n> unused=<n> unused_bytes=<n> min_guest=<v> vms_unsupported=<n>
     runner.status.pool size=<n> ready=<n> warm=on|off|unknown|unreadable    (the hub's pool.session while its switch
         `warm_vm_pool` is on, else 0; ADR-1824, ADR-820)
@@ -23,7 +23,7 @@ afterwards, `vm.cli.existing_store`); it makes no hub request. Facts, one per li
 
 The golden facts (`vm.guest_stand.golden_uses`, HOT-38) say how many VMs (not `deleted`, pool VMs included) run each
 golden and so each guest stand, whether that guest reaches the runner's minimum (`supported`), the golden's role
-(`current`, `previous`, `unused`: what the clean-up of the daemon removes, `kept`: in use or being built) and the space
+(`current`, `unused`: what the clean-up of the daemon removes, `kept`: in use or being built) and the space
 its instance takes in the Lima home (allocated blocks; `unknown` for a shared cache or an unreadable directory).
 `vms_unsupported` counts the VMs on a guest below `min_guest`.
 

@@ -105,6 +105,7 @@ agent_hub = [
   "static/**",
   "db/migrations/*.sql",
   "features.json",
+  "measuring/repositories.json",
   "pulls/core_repos.json",
   "vm_packages.json",
   "runner_raises/*.json",
