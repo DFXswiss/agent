@@ -21,10 +21,10 @@ It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) 
 | Item | Where | Today on macOS | Target |
 |---|---|---|---|
 | Runner daemon | `service.py` `plist_data`, `install/daemons.py` `runner_plist` | LaunchDaemon `swiss.dfx.agent-runner`, Python 3.12, about 49 processes | removed (ML-12) |
-| Daemon tasks of the runner | `<area>/tasks.py:TASKS`, `supervisor.py` | 43 asyncio tasks in the runner process: 35 of `execution.json`, 8 of P8 to P12 | by class, next rows |
+| Daemon tasks of the runner | `<area>/tasks.py:TASKS`, `supervisor.py` | 44 asyncio tasks in the runner process: 36 of `execution.json`, 8 of P8 to P12 | by class, next rows |
 | Tasks of class `execution:VM` | runner-coordination-inventory.md, "Daemon tasks" | `vm-pool`, `vm-idle`, `vm-class`, `workvm`, `workvm_health`, `workvm_disk`, `workvm_placed`, `mac` | launcher (start, stop, delete, report); choices hub (WP-01, WP-03, WP-05) |
 | Tasks of class `execution:session` | runner-coordination-inventory.md, "Daemon tasks" | `operations`, `prompts`, `guestlink`, `subagents`, `agent_liveness`, `model_fallback`, `usage_merge` | in VM (guest) and hub (ML-06, ML-11) |
-| Tasks of class `execution:support` | `tests/platform/runner_coordination/execution.json` | 16 tasks: `sync`, `ws`, `inbox`, `metrics`, `self-check`, `github_fix_orders` and more | launcher report (load, capacity, health); the rest hub |
+| Tasks of class `execution:support` | `tests/platform/runner_coordination/execution.json` | 17 tasks: `sync`, `ws`, `inbox`, `metrics`, `self-check`, `github_fix_orders` and more | launcher report (load, capacity, health); the rest hub |
 | Tasks of class `credential` | `tests/platform/runner_coordination/execution.json` | `operator_subscriptions`, `quota`, `model_relay`, `dfx_keys` | hub (central executor, ADR-538 P5 to P7) |
 | Coordination tasks of P8 to P11a | `tests/platform/runner_coordination/P8.json` to `P11a.json` | `contexts` (P8), `github_pr_watch` (P9), `github_approval_gate` (P10), `ci` (P11a) | hub (P8 to P11a) |
 | Coordination tasks of P12 | `tests/platform/runner_coordination/P12.json` | `github_budgets`, `github_events`, `github_operator_users`, `telegram` | hub (P12) |
@@ -146,7 +146,7 @@ Pull request #2031 (ML-02, merged, `develop` 3f911fe) removes every launchd limi
 | Dedicated Macs round | `mac/tasks.py` `INTERVAL` | every 30 s, idle and erase passes over SSH | hub (WP-05), owner (O-2020-4) |
 | Metrics sampler | `metrics/tasks.py` `INTERVAL_S`, `metrics/probes.py` | every 15 seconds, `top` twice, `vm_stat`, `df`, `netstat`, `sysctl`, `lsof`, `ps`, `nettop` | launcher report by `sysctl` and `host_statistics` (ADR-2020 section 3, no process) |
 | Volume look | `workvm/manager.py` `VOLUME_POLL`, `volume_pass`, 13-work-vm.md section 6.1 | every minute, every 10 seconds while away, `diskutil list` | launcher report (statfs, no process) |
-| Supervisor rounds | `supervisor.py`, the 43 tasks | their own periods inside the runner | by class (Processes and daemons) |
+| Supervisor rounds | `supervisor.py`, the 44 tasks | their own periods inside the runner | by class (Processes and daemons) |
 | Heartbeat | `sync/`, E-71 | every 15 seconds with the load | launcher report (section 3 point 4) |
 | Health wait of the release step | `scripts/release/runner_update.py` `HEALTH_POLL_S` | every 5 s during a release, root | install: the release's device step (ADR-2020 section 5) |
 
