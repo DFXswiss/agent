@@ -235,8 +235,7 @@ MAY_NOT_RUN = "mo.task_id NOT IN (SELECT l.task_id FROM live l WHERE NOT l.close
 STATE = "coalesce(mo.state, 'running')"
 """The state of a monitor of `READABLE_ON` that may run (`agent_hub.sessions.rows.MONITOR_STATE`)."""
 HOLDS_SQL = (
-    "EXISTS (SELECT 1 FROM hub.monitor mo WHERE mo.wg_id = r.wg_id)"
-    f" OR r.wg_id IN (SELECT t.wg_id FROM {SWITCHED_ON})"
+    f"EXISTS (SELECT 1 FROM hub.monitor mo WHERE mo.wg_id = r.wg_id) OR r.wg_id IN (SELECT t.wg_id FROM {SWITCHED_ON})"
 )
 """The released workgroup `r` holds a monitor (`rights.readable_holding`: a release without one is not read, so no first
 access is recorded for it)."""

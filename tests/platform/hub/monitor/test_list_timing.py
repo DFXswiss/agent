@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import gc
 import time
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -82,6 +83,47 @@ NEXT = "next page"
 FIRST, TOLD = "support, first access of every release", "job support.tell_access, one step"
 
 
+def too_slow(name: str, seen: list[float]) -> list[float]:
+    """Print the figures of a case; those of its values that reach the bound, in ms."""
+    print("ms max/p99/median", name, [round(value, 1) for value in figures(seen)])
+    return [round(value * 1000, 1) for value in seen if value >= BOUND_SECONDS]
+
+
+def first_accesses(ops: Ops, timer: Timer, call: Callable[[], object]) -> list[float]:
+    """`CALLS` calls after `WARM` ones that are each the first access of every release, which is given again before each
+    call (not timed); the slow ones. Every call, and the one of the test before these, recorded each release and left
+    one row for the job."""
+    gc.collect()
+    for n in range(WARM + CALLS):
+        if n == WARM:
+            timer.seen.clear()
+        ops.desk.execute("UPDATE hub.support_release SET granted_seq = granted_seq + 1")
+        call()
+    assert len(timer.seen) == CALLS
+    calls = 1 + WARM + CALLS
+    assert ops.desk.rows("SELECT count(*) FROM hub.support_access") == [(calls * RELEASED,)]
+    assert ops.desk.rows("SELECT count(*), min(cardinality(wg_ids)) FROM hub.support_access_due") == [(calls, RELEASED)]
+    return too_slow(FIRST, timer.seen)
+
+
+def job_steps(ops: Ops) -> list[float]:
+    """`CALLS` steps of the job over the rows `first_accesses` left, each a transaction; the slow ones."""
+    steps: list[float] = []
+    with ops.hub.pool.connection() as connection:
+        waiting = notify.access_due(connection)
+    for due in waiting:
+        told: int | None = 0
+        while told is not None and len(steps) < CALLS:
+            started = time.perf_counter()
+            with transaction(ops.hub.pool) as connection:
+                told = notify.tell_due(connection, due)
+            if told is not None:
+                assert told >= notify.STEP_WORKGROUPS  # an admin at least, each workgroup
+                steps.append(time.perf_counter() - started)
+    assert len(steps) == CALLS
+    return too_slow(TOLD, steps)
+
+
 @pytest.mark.timing
 def test_the_list_over_thousands_of_workgroups_answers_every_call_within_100_ms(
     ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -135,35 +177,8 @@ def test_the_list_over_thousands_of_workgroups_answers_every_call_within_100_ms(
         for _ in range(CALLS):
             call(query, user)
         assert len(timer.seen) == CALLS
-        print("ms max/p99/median", name, [round(value, 1) for value in figures(timer.seen)])
-        over[name] = [round(value * 1000, 1) for value in timer.seen if value >= BOUND_SECONDS]
+        over[name] = too_slow(name, timer.seen)
     quiet(migrated_db, "hub.support_release", "hub.support_access", "hub.support_access_due")
-    gc.collect()
-    for n in range(WARM + CALLS):
-        if n == WARM:
-            timer.seen.clear()
-        ops.desk.execute("UPDATE hub.support_release SET granted_seq = granted_seq + 1")  # given again: not timed
-        call({"limit": "10"}, person)
-    assert len(timer.seen) == CALLS
-    print("ms max/p99/median", FIRST, [round(value, 1) for value in figures(timer.seen)])
-    over[FIRST] = [round(value * 1000, 1) for value in timer.seen if value >= BOUND_SECONDS]
-    # the very first call above and these: every one recorded each release and left one row for the job
-    calls = 1 + WARM + CALLS
-    assert ops.desk.rows("SELECT count(*) FROM hub.support_access") == [(calls * RELEASED,)]
-    assert ops.desk.rows("SELECT count(*), min(cardinality(wg_ids)) FROM hub.support_access_due") == [(calls, RELEASED)]
-    steps: list[float] = []
-    with ops.hub.pool.connection() as connection:
-        waiting = notify.access_due(connection)
-    for due in waiting:
-        told: int | None = 0
-        while told is not None and len(steps) < CALLS:
-            started = time.perf_counter()
-            with transaction(ops.hub.pool) as connection:
-                told = notify.tell_due(connection, due)
-            if told is not None:
-                assert told >= notify.STEP_WORKGROUPS  # an admin at least, each workgroup
-                steps.append(time.perf_counter() - started)
-    assert len(steps) == CALLS
-    print("ms max/p99/median", TOLD, [round(value, 1) for value in figures(steps)])
-    over[TOLD] = [round(value * 1000, 1) for value in steps if value >= BOUND_SECONDS]
+    over[FIRST] = first_accesses(ops, timer, lambda: call({"limit": "10"}, person))
+    over[TOLD] = job_steps(ops)
     assert not any(over.values()), over
