@@ -15,10 +15,13 @@ from agent_hub.dfx_app.binding import FURTHER_BOUND, Binding, further_of
 from agent_hub.github.identities import MAX_FURTHER
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, figures
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.credentials.conftest import desk, fresh_state, published
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.github.test_installation_timing import APP, VOLUME, _record
 from tests.platform.hub.quiet import quiet
+
+__all__ = ["desk", "fresh_state", "published"]
 
 RUNS = 200
 FURTHER_VOLUME = """
