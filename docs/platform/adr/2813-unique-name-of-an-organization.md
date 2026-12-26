@@ -49,6 +49,7 @@ Status: Accepted (2026-12-26), on the owner's order of that day.
     The organization exists because the admin right is checked in the same transaction, and no organization is ever deleted.
     Two changes of one organization are ordered by its row of `hub.org_current_name`, which the first change creates; two organizations that take one name at once meet at the primary key of `hub.org_unique_name`.
     Both waits last at most as long as another change of a name, whose transaction waits for nothing else.
+    Once the organization's row is locked, the change checks the admin right a second time, so a right that ended while it waited refuses it with nothing kept, and a right that ends later is ordered after the change.
 13. The change never waits for the global audit lock: its audit row and the write log's rows of the route take the way of `org.pull_overview` through `hub.audit_read_wait` (ADR-1191 V51), in the order of the changes of one organization.
 14. A device gets the names with its device state: `org_names` of `GET /v1/device/state` lists the current and the former names of the organizations whose content it reads and that have or had one.
     The one link a runner device writes itself is the CI controller's to a task; an operator configured its address, with the ID or a name.

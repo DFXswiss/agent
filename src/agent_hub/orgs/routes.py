@@ -325,7 +325,8 @@ async def get_access(
 def _put_unique_name(
     context: HubContext, org_id: UUID, user: UUID, body: UniqueNameRequest
 ) -> tuple[dict[str, Any], bool]:
-    """The answer of `PUT /v1/orgs/{org}/unique-name` and whether the name changed."""
+    """The answer of `PUT /v1/orgs/{org}/unique-name` and whether the name changed. The right is checked here before any
+    lock, so nobody without it holds up a change, and again by `unique_name.put` once the name's row is locked."""
     with transaction(context.pool) as connection:
         rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id, write=True)
         changed = unique_name.put(connection, org_id, user, body.unique_name, now=context.clock())

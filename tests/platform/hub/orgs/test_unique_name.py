@@ -1,9 +1,10 @@
 """U-HUB-orgs unique name: `PUT /v1/orgs/{org}/unique-name` and the names in `GET /v1/me` (03-api.md sections 4.1 and
 4.3, ADR-2813).
 
-The form of a name; a name belongs to one organization for ever, also when two take it at once; who may set it; the
-former names, the way back to an own one and the limit; the audit row; the frame `org`; what the reads of the names
-answer; and that a change and `GET /v1/me` wait neither for an append to the organization's log nor for the audit lock.
+The form of a name; a name belongs to one organization for ever, also when two take it at once; who may set it, also
+when the right ends while a change waits for another one; the former names, the way back to an own one and the limit;
+the audit row; the frame `org`; what the reads of the names answer; and that a change and `GET /v1/me` wait neither for
+an append to the organization's log nor for the audit lock.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, LiteralString
 
 import psycopg
 import pytest
@@ -349,6 +350,73 @@ def test_only_an_active_admin_sets_the_name(world: World, draft: OrgDraft) -> No
     )
     assert response.status_code == 401
     assert registered(world) == [("dfx", draft.id)]
+
+
+REMOVED = "removed_seq = joined_seq + 1"
+DEMOTED = "role = 'member'"
+
+
+def refused_after_the_wait(
+    world: World, draft: OrgDraft, second: Actor, name: str | None, *, lost: LiteralString, commit: bool = True
+) -> None:
+    """The founder's request passes the first check and waits for the name's row, which the change of the `second` admin
+    to `acme` holds; the founder's right ends (`lost`, as the log's projection writes it) and commits; then the change
+    of the second admin commits, or is rolled back without `commit`. The founder's request is refused."""
+    pool = world.hub.pool
+    org = uuid.UUID(draft.id)
+    with ThreadPoolExecutor(max_workers=1) as worker, pool.connection() as connection:
+        with connection.transaction(force_rollback=not commit):
+            assert unique_name.put(connection, org, uuid.UUID(second.id), "acme", now=world.hub.clock())
+            answer = worker.submit(put, draft.founder.browser, draft.id, name, 403)
+            until_waiting(pool, what="the founder's request")
+            assert not answer.done()
+            with pool.connection() as log:
+                log.execute(
+                    "UPDATE hub.org_member SET " + lost + " WHERE org_id = %s AND principal_id = %s",
+                    (draft.id, draft.founder.id),
+                )
+        assert answer.result(timeout=10) == {"error": "forbidden"}
+    readwait.chain_all(pool)
+
+
+@pytest.mark.parametrize("lost", [REMOVED, DEMOTED], ids=["removed", "demoted"])
+@pytest.mark.parametrize(
+    ("first", "name"),
+    [(None, "late"), (None, "acme"), ("dfx", "late"), ("dfx", "acme"), ("dfx", None)],
+    ids=["first-new", "first-same", "new", "same", "remove"],  # a removal before the first name has no row to wait for
+)
+def test_a_right_lost_while_the_change_waits_refuses_it(
+    world: World,
+    draft: OrgDraft,
+    published: publish.MemoryPublisher,
+    lost: LiteralString,
+    first: str | None,
+    name: str | None,
+) -> None:
+    """Nothing of the refused change is kept: the other admin's name stays, no audit row, no frame, and the name it
+    asked for is still free."""
+    second, other = world.user(), world.public_org()
+    world.join(draft, second, role="admin")
+    if first is not None:
+        put(draft.founder.browser, draft.id, first)
+    before, sent = audited(world), len(frames(published))
+    refused_after_the_wait(world, draft, second, name, lost=lost)
+    former = [] if first is None else [first]
+    assert names(second.browser)[draft.id] == ("acme", former)
+    assert registered(world) == [(text, draft.id) for text in ["acme", *former]]
+    assert audited(world) == [*before, (second.id, {"before": first, "after": "acme"})]
+    assert len(frames(published)) == sent
+    assert put(other.founder.browser, other.id, "late")["unique_name"] == "late"
+
+
+def test_a_refused_first_change_leaves_no_row_when_the_other_one_is_rolled_back(world: World, draft: OrgDraft) -> None:
+    """The waiting request then creates the organization's row itself before it is refused: the row goes with it."""
+    second = world.user()
+    world.join(draft, second, role="admin")
+    refused_after_the_wait(world, draft, second, "late", lost=REMOVED, commit=False)
+    assert (registered(world), audited(world)) == ([], [])
+    assert world.rows("SELECT count(*) FROM hub.org_current_name") == [(0,)]
+    assert put(second.browser, draft.id, "late")["unique_name"] == "late"
 
 
 def test_a_refusal_of_the_right_does_not_tell_that_a_name_exists(world: World, draft: OrgDraft) -> None:

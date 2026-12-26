@@ -14,6 +14,12 @@
   Both waits last as long as another change of a name, whose transaction waits for nothing else: the audit row
   `org.unique_name` with the old and the new name is written in the same transaction without waiting for the audit lock
   (`agent_hub.audit.readwait.record`, ADR-1191 V51). The caller sends the frame (`announce`) after the commit.
+  Once the organization's row is locked, `put` reads the admin right again, as `credentials.orgkas` does under its lock:
+  the transaction is READ COMMITTED (PostgreSQL's default), so this statement sees a removal or demotion that committed
+  while the change waited, and the change is refused with nothing kept. A removal that commits after this read is
+  ordered after the change: the row stays locked until the change's commit, so no change another admin made after that
+  removal is overwritten, and the name taken is one an admin asked for. Holding the removal off instead would need a
+  lock of the membership, whose holder may wait for the audit lock.
 - `FORMER`: the former names of an organization in the snapshot of a statement, for `GET /v1/me` and the answer here.
   `GET /v1/me` is a person's only read that resolves a name, and only for the caller's own organizations: the web client
   looks a name up there, so an unknown name and the name of a foreign organization look alike.
@@ -38,6 +44,7 @@ from agent_hub.audit import readwait
 from agent_hub.audit.chain import AuditRow
 from agent_hub.audit.recorder import deferred, unchanged
 from agent_hub.errors import HubError
+from agent_hub.orgs import rights
 from agent_hub.stream.publish import Audience, publish
 
 Connection = psycopg.Connection[Any]
@@ -103,7 +110,8 @@ def answer(connection: Connection, org_id: UUID) -> dict[str, Any]:
 
 
 def put(connection: Connection, org_id: UUID, user: UUID, text: str | None, *, now: datetime) -> bool:
-    """Set the name of the organization, or remove it with None (module docstring); True when it changed. A name the
+    """Set the name of the organization, or remove it with None (module docstring); True when it changed. A user who is
+    no active admin any more once the organization's row is locked is refused with `403 forbidden`. A name the
     organization had before is its own and is taken again without a new row; `409 conflict` with the reason
     `names_limit` for one name more than `MAX_NAMES`, decided before any name of another organization is looked at, and
     with `name_taken` for a name another organization has or had."""
@@ -114,6 +122,8 @@ def put(connection: Connection, org_id: UUID, user: UUID, text: str | None, *, n
         connection.execute(_FIRST, (org_id, user, now))
         row = connection.execute(_LOCKED, (org_id,)).fetchone()
         assert row is not None
+    # after the last wait for this row: a caller who lost the right meanwhile changes nothing (module docstring)
+    rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id, write=True)
     before: str | None = None if row is None else row[0]
     if name == before:
         unchanged()
