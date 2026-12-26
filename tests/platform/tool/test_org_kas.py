@@ -13,6 +13,7 @@ import io
 import json
 import logging
 import secrets
+from collections import defaultdict
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -95,10 +96,8 @@ class Hub:
         self.builder = builder
         self.log = verify_log(builder.entries, v.sig_pk("alice"), platform=PLATFORM)
         self.org = self.log.state.org
-        self.joined = self.log
-        """The log of every other organization a person names (`Person.org_log`): its members joined it themselves."""
-        self.others: dict[str, VerifiedLog] = {}
-        """Organization -> its log, where it is another one than `joined`."""
+        self.others = defaultdict[str, VerifiedLog](lambda first=self.log: first)
+        """Every other organization a person names (`Person.org_log`) -> its log; as a rule one its members joined."""
         self.features: Json = dict(BOTH)
         """The switches of `GET /v1/config`: the organization's KAS login is on exactly while both are on (`on`)."""
         self.keys: dict[int, tuple[bytes, set[str]]] = {}
@@ -409,7 +408,7 @@ class Person:
         return {"orgs": self.orgs}
 
     def org_log(self, org: str) -> VerifiedLog:
-        return self.hub.log if org == self.hub.org else self.hub.others.get(org, self.hub.joined)
+        return self.hub.log if org == self.hub.org else self.hub.others[org]
 
     def all_user_logs(self) -> list[VerifiedLog]:
         """Every log of the person's organizations (`resign.Resigner`): the one organization's."""
@@ -491,8 +490,8 @@ def _args(**given: Any) -> Any:
     return SimpleNamespace(**{"org": None, **given})
 
 
-def store(who: Person, password: str = SECRET) -> Json:
-    return orgkas.store(cast(Any, who), _args(login=KAS_LOGIN), password + "\n")
+def store(who: Person, password: str = SECRET, org: str | None = None) -> Json:
+    return orgkas.store(cast(Any, who), _args(login=KAS_LOGIN, org=org), password + "\n")
 
 
 def _opened(hub: Hub, epoch: int) -> Json:
@@ -3346,9 +3345,10 @@ def test_a_failure_of_reading_the_log_or_the_wraps_never_drops_or_deletes_a_live
         return [call for call in hub.calls if call[1] in ("PUT", "DELETE") and call[2].startswith(base)]
 
     before = writes()
+    # the organization is named: without `--org` its log is read before, to choose it (`orgkas.team_org`)
     commands_run: dict[str, Callable[[], object]] = {
-        "set-kas": lambda: store(alice, "KASCANARY-new-login-password"),
-        "delete-kas": lambda: orgkas.delete(cast(Any, alice), _args()),
+        "set-kas": lambda: store(alice, "KASCANARY-new-login-password", hub.org),
+        "delete-kas": lambda: orgkas.delete(cast(Any, alice), _args(org=hub.org)),
     }
     for command, run in commands_run.items():
         _fail_once_while_opening(hub, alice, failure, monkeypatch)

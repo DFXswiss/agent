@@ -14,8 +14,6 @@
    with `now` (invitation expiry, certification validity), the decertified platform devices excluded and the support
    roster of the verified platform log (wraps to support persons, ADR-096; read after the org row lock, so a
    platform-log append that ends a role is ordered against the batch);
-4a. while the organization holds its KAS login, no new admin from an agent paired to a session (`403 forbidden`
-   `human_only`, `agent_hub.orgs.appoint`);
 5. `accept` of a user: `pub` is the appender's registered identity (`log_accept`) and the invitation is not bound to
    another registered user (`409 invite_registered`, 04-crypto.md section 5.2a); the invitation (of a user or a device)
    is marked used, its package deleted and the use audited (`invite.use`); `support_grant`/`support_revoke` (ADR-096):
@@ -80,7 +78,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.log.state import DEVICE, USER, WG, OrgState
 from agent_hub.log.verify import VerifiedLog, platform_join
 from agent_hub.notifications.rules import Notification
-from agent_hub.orgs import appoint, logs, projection
+from agent_hub.orgs import logs, projection
 from agent_hub.orgs.admit import MAX_DETAIL_DEVICES, admitted_notices, check_admits
 from agent_hub.support import notify as support_notify
 from agent_hub.support import store as support
@@ -108,13 +106,11 @@ AGENT_APPENDER = "agent"
 class Appender:
     """The cryptographic actor that appends: a user (browser session, or an agent that signs with its user's
     identity), a device, or an own-identity agent (`kind` `agent`, `user` its user; ADR-082 section 1). Audit rows name
-    the user of an agent (`actor_kind`, `actor_id`; the agent ID is in `audit.agent_id`). `session`: the request comes
-    from an agent paired to a platform session (`agents.scope.session_paired`; `orgs.appoint`)."""
+    the user of an agent (`actor_kind`, `actor_id`; the agent ID is in `audit.agent_id`)."""
 
     id: str
     kind: str
     user: str | None = None
-    session: bool = False
 
     @property
     def actor_kind(self) -> str:
@@ -523,7 +519,6 @@ def append_batch(
     batch = check(log, entries, wraps, appender=appender, platform=platform, now=now, access=access)
     after = batch.log
     bodies = [cast(Body, entry["body"]) for entry in after.entries[log.head.seq + 1 :]]
-    appoint.require_person(connection, org_id, log, bodies, session=appender.session)
     require_org_assign_feature(connection, log.state, after.state, bodies)
     require_support_feature(connection, log, after, bodies)
     require_alongside_feature(connection, log, after, bodies)

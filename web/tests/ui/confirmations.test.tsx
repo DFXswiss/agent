@@ -136,6 +136,35 @@ describe('the confirmations section', () => {
     expect(release).toHaveTextContent(`other${EN.t('confirmations.value.yes')}`);
   });
 
+  it('says that a request makes an admin and of which account, on the log route and for an invitation', async () => {
+    const org = '0193d5c4-8f00-7000-8000-000000000009';
+    const account = '0193d5c4-8f00-7000-8000-000000000008';
+    const asked = (part: string, id: string, fields: Record<string, unknown>) => ({
+      ...KNOWN,
+      confirmation_id: id,
+      method: 'POST',
+      route: `/v1/orgs/{org}/${part}`,
+      target: `/v1/orgs/${org}/${part}`,
+      fields,
+    });
+    const rows = [
+      asked('log', KNOWN.confirmation_id, { expected_seq: 4, makes_admin: true, account }),
+      asked('invites', UNKNOWN.confirmation_id, { makes_admin: true }),
+      asked('log', '0193d5c4-8f00-7000-8000-000000000007', { expected_seq: 4 }),
+    ];
+    mountSection({ 'GET /v1/me/step-confirmations': { confirmations: rows, cut: false } });
+    const [role, invite, trust] = await screen.findAllByTestId('confirmations.item');
+    for (const item of [role, invite]) {
+      expect(item).toHaveTextContent(EN.t('confirmations.step.org-admin'));
+      expect(item).toHaveTextContent(
+        `${EN.t('confirmations.field.makes_admin')}${EN.t('confirmations.value.yes')}`,
+      );
+    }
+    expect(role).toHaveTextContent(`${EN.t('confirmations.field.account')}${account}`);
+    expect(invite).not.toHaveTextContent(EN.t('confirmations.field.account'));
+    expect(trust).toHaveTextContent(EN.t('confirmations.step.org-trust'));
+  });
+
   it('confirms one request with a fresh passkey assertion and reads the list again', async () => {
     fresh.assertion.mockResolvedValue({ ceremony_id: 'c' });
     let open = [KNOWN];

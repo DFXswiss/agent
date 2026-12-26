@@ -29,8 +29,10 @@ export interface StepConfirmation {
 }
 
 /** Every decisive field a step of the person can show, each with a name in words (`confirmations.field.<name>`);
- *  `tests/platform/hub/stepconfirm` holds it equal to the fields of the steps' request contracts and to the catalog. */
+ *  `tests/platform/hub/stepconfirm` holds it equal to the fields of the steps' request contracts, those the hub adds for
+ *  a request that makes an admin (`makes_admin`, `account`) and to the catalog. */
 export const FIELD_WORDS: ReadonlySet<string> = new Set([
+  'account',
   'allow',
   'business',
   'ceremony_id',
@@ -38,6 +40,7 @@ export const FIELD_WORDS: ReadonlySet<string> = new Set([
   'epoch',
   'expected_seq',
   'gen',
+  'makes_admin',
   'minutes',
   'pairing_id',
   'session_vm_cpus',
@@ -73,7 +76,15 @@ export const STEP_WORDS: Readonly<Record<string, string>> = {
   'POST /v1/sessions/{session}/orchestrator': 'session-orchestrator',
   'POST /v1/agent-pairings/{pairing_id}/orchestrator-handover': 'orchestrator-handover',
   'POST /v1/orgs/{org}/log': 'org-trust',
+  'POST /v1/orgs/{org}/invites': 'org-admin',
 };
+
+/** The catalog key of a request's step (`STEP_WORDS`), undefined when it has none. A request that makes an admin says so
+ *  on every route: the log route also takes the confirmation of an organization. */
+export const stepWords = (row: StepConfirmation): string | undefined =>
+  row.fields.some(([name, value]) => name === 'makes_admin' && value === true)
+    ? 'org-admin'
+    : STEP_WORDS[`${row.method} ${row.route}`];
 
 const time = (value: unknown): number | null => {
   if (typeof value !== 'string') return null;

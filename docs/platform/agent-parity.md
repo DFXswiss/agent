@@ -2288,6 +2288,9 @@ Every request is audited with its agent for its user.
 - Actions: org-trust (`org catch-up --trust`)
   - Hosted orchestrator: the command runs; the hub decides the log batch with a `trust` entry like the steps above (with the switch on the person's confirmation for both sides, off `403 forbidden` for an agent paired to a session)
   - Reason: ADR-1750 gap G1, ADR-082 §9.1: the person's confirmation of an organization is the account's security
+- Actions: members-invite, members-admit and members-role with the role `admin`
+  - Hosted orchestrator: the command runs with the person's confirmation of that request (`403 confirmation_required`, step-confirmations-confirm in the web, then the same request again); without a possible one `403 forbidden` `human_only`; a local agent as before
+  - Reason: ADR-1528 §3: a new admin of an organization is the person's decision
 - Actions: passkey-add, recovery-new, the laptop bridge
   - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden`)
   - Reason: a passkey needs the person's authenticator; a new recovery code is shown on the agent's terminal, so the person would never see it (ADR-1750 gap G1, still open); the laptop bridge is the person's own laptop (ADR-1750 §2)

@@ -4,13 +4,13 @@
   user (routes, scopes and rights stay the user's, ADR-056 section 4), but what it signs - log entries `by`, events
   `author`, wraps `wrapped_by`, credential records `author`, device requests `header.user` - carries the agent's ID
   and is checked with the agent's key. Every other user request (a browser session, an agent that still signs with
-  its user's identity) acts as the user, a device as the device. `log_actor(principal)`: the same for an append to an
-  organization's log, with whether the request comes from an agent paired to a platform session.
+  its user's identity) acts as the user, a device as the device.
 - `apply_batches`: the log batches of a confirmation in the new form (`POST /v1/me/agents`) or of a conversion
   (`POST /v1/agent/identity`), in the caller's transaction: one batch per organization in which the user is an active
   member - no more, no fewer (`409 agent_batches_incomplete`, `detail.orgs`: the orgs missing or not expected) -
-  without an entry the log route refuses (`orgs.append.browser_refuses`: `invite`, `invite_revoke`, a device `accept`;
-  `400 request_invalid` at `/batches/{i}/entries/{j}`, before any batch is appended), each through the ordinary append
+  without an entry the log route refuses (`orgs.append.browser_refuses`: `invite`, `invite_revoke`, a device `accept`)
+  or one that makes an admin (`orgs.appoint`; `400 request_invalid` at `/batches/{i}/entries/{j}`, before any batch is
+  appended), each through the ordinary append
   path (`agent_hub.orgs.append.append_batch`: `check_batch`, W3 with `wrapped_by` = the user, storage, audit), each
   adding exactly this agent with exactly this generation and certificate (`agent_add` by the user with
   `alongside: true`, ADR-432: the user's other agents stay, the older form is `409 client_outdated`), then the
@@ -24,7 +24,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -32,11 +32,10 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.agents import store
-from agent_hub.agents.scope import session_paired
 from agent_hub.auth.keys import Principal
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.errors import HubError
-from agent_hub.orgs import logs
+from agent_hub.orgs import appoint, logs
 from agent_hub.orgs.append import (
     AGENT_APPENDER,
     Appender,
@@ -62,12 +61,6 @@ def actor(principal: Principal) -> Appender:
     if isinstance(agent, UUID) and principal.attributes.get("own_identity") is True:
         return Appender(str(agent), AGENT_APPENDER, principal_id)
     return Appender(principal_id, "user")
-
-
-def log_actor(principal: Principal) -> Appender:
-    """`actor` for an append to an organization's log: it says whether the request comes from an agent paired to a
-    platform session (`Appender.session`, for `orgs.appoint`)."""
-    return replace(actor(principal), session=session_paired(principal))
 
 
 @dataclass(frozen=True)
@@ -143,7 +136,8 @@ def apply_batches(
         raise HubError("agent_batches_incomplete", detail={"orgs": _orgs(missing | unexpected)})
     for index, batch in enumerate(batches):
         for position, entry in enumerate(batch.entries):
-            if browser_refuses(cast(dict[str, Any], entry).get("body")):
+            body = cast(dict[str, Any], entry).get("body")
+            if browser_refuses(body) or appoint.appoints(body):
                 raise HubError("request_invalid", detail={"pointers": [f"/batches/{index}/entries/{position}"]})
     for batch in batches:
         require_alongside(batch.entries)  # ADR-432: the new agent joins the user's other agents

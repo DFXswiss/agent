@@ -92,7 +92,8 @@ def test_an_org_a_superseded_agent_joined_waits_for_the_persons_confirmation() -
 def test_an_organization_counts_as_agreed_until_the_agent_that_joined_it_is_replaced() -> None:
     stub = Stub({v.ORG: founded_by_agent(), v.ORG_B: superseding()})
     assert trust.agreed(stub, [v.ORG, v.ORG_B]) == {v.ORG_B}  # type: ignore[arg-type]
-    assert trust.agreed(stub, [v.ORG]) == {v.ORG}  # type: ignore[arg-type] - no log revokes the agent
+    # no log revokes the agent
+    assert trust.agreed(stub, [v.ORG]) == {v.ORG}  # type: ignore[arg-type]
     # an organization whose log cannot be read is no answer
     with pytest.raises(PlatformError):
         trust.agreed(stub, [v.ORG_B, v.W1])  # type: ignore[arg-type]

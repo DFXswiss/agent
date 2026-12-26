@@ -157,12 +157,6 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         "the hosted orchestrator's own record (ADR-763) and whether its session serves its tools (`connected`, the"
         " delivery of a monitor notice, ADR-940 section 7), no admission of an action",
     ),
-    "agents/identity.py": (
-        1,
-        "names the appender of a log batch as an agent paired to a session: while the organization holds its KAS login,"
-        " which never reaches a session (ADR-418 as amended on 2026-12-23, the owner's order), such an agent makes no"
-        " admin of it (`human_only`, `orgs/appoint.py`); without the login both sides do",
-    ),
     "agents/orchestrator.py": (
         17,
         "out of scope: pairing, handing over and taking over a session's agent (ADR-1750 section 2; the takeover by the"
@@ -172,11 +166,6 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     "capacity/marks.py": (1, "a session's capacity mark, no admission of an action of the user"),
     "monitorops/notices.py": (1, "the delivery of a monitor notice to the hosted orchestrator's chat, no admission"),
     "sessions/starts.py": (2, "names the session a task's creating agent runs in; attribution, no admission"),
-    "orgs/appoint.py": (
-        1,
-        "an admin's invitation that an agent paired to a session created is not accepted while the organization holds"
-        " its KAS login (the rule of `agents/identity.py`)",
-    ),
     "orgs/access.py": (
         1,
         "the read-only members view names how each agent was paired (`agent_kind`: hosted, remote or local, #1811);"
@@ -184,8 +173,10 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     ),
     "http/pipeline.py": (1, "the gate of `GAPS`"),
     "orgs/routes.py": (
-        1,
-        "the trust entry (`org catch-up --trust`): with the switch on the person's confirmation for both sides, off G1",
+        2,
+        "the trust entry (`org catch-up --trust`): with the switch on the person's confirmation for both sides, off G1;"
+        " an entry that makes an admin (`admin_gate`, ADR-1528 section 3): the hosted orchestrator with the person's"
+        " confirmation, another session's agent not (E-72)",
     ),
     "hostbridge/routes.py": (5, "out of scope: the person's own laptop bridge (ADR-1750 section 2)"),
     "hostbridge/service.py": (3, "out of scope: the definition of the laptop bridge's check"),
