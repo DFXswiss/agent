@@ -338,6 +338,12 @@ def test_a_repository_the_mirror_does_not_hold(scene: Scene) -> None:
     assert scene.reason() == "incomplete"
 
 
+def test_a_row_without_the_delivery_of_its_text(scene: Scene) -> None:
+    scene.write("UPDATE hub.gh_pull SET text_seq = NULL")
+    assert scene.reason() == "incomplete"
+    assert scene.reason("comments") is None  # the comments need no text of the pull request
+
+
 def test_the_task_s_own_write_sends_the_read_to_github(scene: Scene) -> None:
     ops = scene.ops
     operation(ops, scene.task, scene.session, "github.comment", state="succeeded", finished=-60)

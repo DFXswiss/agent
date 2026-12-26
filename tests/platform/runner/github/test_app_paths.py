@@ -26,7 +26,7 @@ from agent_runner.subagents import guest_features
 from ..credentials.identity_kit import ORG_A, identity_body, operation_of
 from ..credentials.kit import ALICE
 from .conftest import OTHER_TOKEN, PUBLIC, REPO
-from .run10_kit import R10, run10
+from .run10_kit import R10, rest_only, run10
 from .test_app_pipeline import BOT, HIDDEN, Kit, app_body, app_world
 
 A, B, C, D, E = "a" * 40, "b" * 40, "c" * 40, "d" * 40, "e" * 40
@@ -40,7 +40,7 @@ def mock_client(answer: Callable[[httpx.Request], Any]) -> GitHubClient:
         wall=lambda: 1_800_000_000.0,
         sleep=asyncio.sleep,
         gate=RateGate(),
-        transport=httpx.MockTransport(answer),
+        transport=rest_only(answer),
     )
 
 
