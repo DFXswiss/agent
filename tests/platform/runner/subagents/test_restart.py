@@ -4,6 +4,7 @@ next daemon finds the operation `executing` and takes it up again (`operations.d
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from agent_runner.crypto.ids import uuid7
@@ -15,9 +16,11 @@ from agent_runner.subagents.controller import CUT_OFF
 from ..operations.kit import MODEL
 from ..reconcile.rig import Rig
 from ..sessions.kit import deciding, wire
+from ..settle import until
 from .kit import ORG, PROMPT, PURPOSE, TASK, WG, Book, SKit, run
 from .kit import setup as kit_setup
 from .test_reconcile import child_desired, parents
+from .test_remote import listed, placed_elsewhere, routed, sql, state
 from .test_start import creates
 from .test_turns import full_child, guest, rows, setup, turn_ends
 
@@ -216,5 +219,51 @@ def test_an_instruction_whose_guest_is_away_stays_handed_over_until_the_guest_an
         assert (await found.ops.op(op_id)).state == "succeeded"
         assert [entry[1] for entry in guest(found).registered()] == [op_id, op_id]
         assert (await rows(found, child))[-1].delivered_at is not None
+
+    run(rig, body)
+
+
+def test_an_instruction_to_a_child_elsewhere_waits_for_the_first_device_state(rig: Rig) -> None:
+    """The new daemon takes it up before the hub's first device state arrived: it cannot tell yet whether the hub takes
+    the instruction, so it waits and never fails it."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _request = await placed_elsewhere(found)
+        op_id = await instructed(found, parent, child, delivered=False)
+        found.ops.kit.session_env.desired = None
+        slept = len(found.env.clock.sleeps)
+        task = asyncio.ensure_future(found.ops.pipeline.process(op_id))
+        await until(lambda: len(found.env.clock.sleeps) > slept, "the wait for the device state")
+        assert not task.done()
+        assert [item for item in await routed(found) if item["operation_id"] == op_id] == []
+        state(found, remote_children=[listed(child, parent, accepted=[op_id])])
+        await task
+        op = await found.ops.op(op_id)
+        assert (op.state, op.result) == ("succeeded", {"session_id": child, "instruction_id": op_id})
+        assert (await rows(found, child))[-1].delivered_at is not None
+
+    run(rig, body)
+
+
+def test_an_instruction_a_child_elsewhere_accepted_is_answered_also_after_its_end(rig: Rig) -> None:
+    """Accepted before the restart, by the hub's listing or by this device's own row: done, although the child ended
+    since. One the child never accepted fails, as its child took nothing."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _request = await placed_elsewhere(found)
+        accepted = await instructed(found, parent, child, delivered=False)
+        noted = await instructed(found, parent, child, delivered=True)
+        lost = await instructed(found, parent, child, delivered=False)
+        await sql(env, "UPDATE runner.remote_child SET state = 'stopped', ended_at = now()")
+        state(found, remote_children=[listed(child, parent, "stopped", accepted=[accepted])])
+        for op_id in (accepted, noted):
+            await found.ops.pipeline.process(op_id)
+            op = await found.ops.op(op_id)
+            assert (op.state, op.result) == ("succeeded", {"session_id": child, "instruction_id": op_id})
+        await found.ops.pipeline.process(lost)
+        op = await found.ops.op(lost)
+        assert (op.state, op.error_code) == ("failed", "not_found")
 
     run(rig, body)

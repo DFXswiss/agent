@@ -43,6 +43,7 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
 6. **A subagent's start and instruction are repeated.**
    Both are the same step when repeated: a child that started is answered, a start cut off goes on (on another VM when a guest may hold a half-made session), and an instruction is registered under the same prompt ID.
    The access of a child comes from the device state of the hub; until it names the child, the attempt waits.
+   An instruction to a child on another device waits for the first device state after the restart, and the hub's listing answers it, also when the child ended meanwhile; the hub keeps a repeated routing once.
 7. **A start that waits during a rollout is not ended.**
    While a release request holds the caller's device closed, the hub's backstop does not end the ticket and counts anew from the last such judgement; the runner's queue deadline follows the field `rollout` of the answer.
    A pause older than 60 minutes no longer counts, so a rollout that ended early keeps nothing waiting.
