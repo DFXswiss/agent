@@ -10,6 +10,7 @@ from __future__ import annotations
 import random
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from importlib.resources import files
 from typing import Any
@@ -24,6 +25,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.subscriptions import history, jobs, steps, summary
 from agent_hub.subscriptions.store import store_reading
+from tests.platform.hub.models.steps_support import drained
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_quotas import _subscription
 from tests.platform.hub.models.test_subscription_history import _further
@@ -215,6 +217,39 @@ def test_the_deletion_of_a_former_owner_meets_a_step_in_progress(keys: Keys) -> 
         _raw(meter, record, reader.id, moment, _record_sample(rng, moment, meter.low.id))
     _start(meter)
     meter.execute("UPDATE hub.subscription_step_fill SET record_id = %s WHERE id = 1", record)
+    # the former owner's samples and their steps
+    _delete_during(keys, reader.id, lambda connection: steps.fill(connection, now) or 0)
+    assert meter.rows("SELECT count(*) FROM hub.subscription_sample WHERE owner_id = %s", reader.id)[0][0] == 0
+    assert _table(meter, record, reader.id) == {}
+    # a later step finds none of the deleted owner's samples
+    _fill(keys, now, samples=100)
+    assert _table(meter, record, reader.id) == {}
+    assert _newest_table(meter) == _newest_expected(meter) == []
+
+
+def test_the_deletion_of_a_former_owner_meets_a_step_of_the_check_in_progress(keys: Keys) -> None:
+    """The same for a step of the check of the newest rows, also once the backfill is done; while the deletion holds
+    the cursor row, a step does nothing and stays at its place."""
+    meter = keys.bill.meter
+    writer, reader = meter.scene.writer, meter.scene.reader
+    record = _further(meter, writer)  # the writer's now, transferred from the reader
+    now = meter.hub.clock()
+    _fill(keys, now, samples=100)
+    moment = now - timedelta(hours=1)
+    _raw(meter, record, reader.id, moment, _record_sample(random.Random(61), moment, meter.low.id))
+    with transaction(keys.hub.pool) as deletion:
+        deletion.execute("SELECT 1 FROM hub.subscription_step_fill WHERE id = 1 FOR UPDATE")
+        with transaction(keys.hub.pool) as connection:
+            assert steps.check_newest(connection, steps.Checked()) == (steps.Checked(), 0)
+    _delete_during(keys, reader.id, lambda connection: steps.check_newest(connection, steps.Checked())[1])
+    assert meter.rows("SELECT count(*) FROM hub.subscription_sample WHERE owner_id = %s", reader.id)[0][0] == 0
+    assert _newest_table(meter) == []
+
+
+def _delete_during(keys: Keys, user: Any, step: Callable[[Any], int]) -> None:
+    """Delete the samples of `user` and their rows as `auth.jobs.USER_ROWS` does while a step that wrote rows has not
+    committed yet."""
+    meter = keys.bill.meter
     parts = ("subscription_step", "subscription_newest", "subscription_sample")
     deletion = [s for s in auth_jobs.USER_ROWS if any(part in s for part in parts)]
     errors: list[BaseException] = []
@@ -223,13 +258,13 @@ def test_the_deletion_of_a_former_owner_meets_a_step_in_progress(keys: Keys) -> 
         try:
             with transaction(keys.hub.pool) as connection:
                 for statement in deletion:
-                    connection.execute(statement, {"user": reader.id})
+                    connection.execute(statement, {"user": user})
         except BaseException as error:  # handed to the test's thread
             errors.append(error)
 
     thread = threading.Thread(target=delete)
     with transaction(keys.hub.pool) as connection:
-        assert steps.fill(connection, now)  # the former owner's samples and their steps, not yet committed
+        assert step(connection)
         thread.start()
         for _ in range(200):  # until the deletion waits for the step (or, without the cursor's lock, is done)
             if not thread.is_alive() or meter.rows("SELECT count(*) FROM pg_locks WHERE NOT granted")[0][0]:
@@ -238,12 +273,6 @@ def test_the_deletion_of_a_former_owner_meets_a_step_in_progress(keys: Keys) -> 
     thread.join(timeout=30)
     assert not thread.is_alive()
     assert errors == []
-    assert meter.rows("SELECT count(*) FROM hub.subscription_sample WHERE owner_id = %s", reader.id)[0][0] == 0
-    assert _table(meter, record, reader.id) == {}
-    # a later step finds none of the deleted owner's samples
-    _fill(keys, now, samples=100)
-    assert _table(meter, record, reader.id) == {}
-    assert _newest_table(meter) == _newest_expected(meter) == []
 
 
 def test_the_deletion_of_a_former_owner_takes_the_rows_of_its_newest_samples(keys: Keys) -> None:
@@ -441,7 +470,15 @@ def test_two_readings_of_one_record_in_different_buckets_meet_on_the_callers_loc
     assert not thread.is_alive()
     assert errors == []
     found = _table(meter, record, writer.id)
-    assert found == _reference(meter, record, writer.id)
+    reference = _reference(meter, record, writer.id)
+    # the second reading saw the first: the steps near it before its own take the first (a reading that missed it
+    # writes no step before its own); the job writes the rest of the three hours between them
+    assert {key: found[key] for key in found} == {key: reference[key] for key in found}
+    size = 300_000
+    assert (300, summary.ms_of(second) // size * size - (steps.LIVE - 1) * size) in found
+    drained(keys.hub)
+    found = _table(meter, record, writer.id)
+    assert found == reference
     assert {at for at, _general, _fable in found.values()} == {summary.ms_of(first), summary.ms_of(second)}
 
 

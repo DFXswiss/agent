@@ -11,8 +11,9 @@ as *settling* (`records.settling_mib`): the room of a measured host is cut by th
 touched their memory yet; the VMs started for a request settle in the device's admission (`Admission.settling_mib`,
 ADR-364 addendum of 2026-12-15).
 
-The disks of every work VM that is not deleted (also a stopped one) and of the pool entries are the area's `disk_gib`:
-the work VMs' side of the device's disk sum (`vm.capacity.disk_room_gib`, ADR-1085 D3).
+The work VMs and pool entries being started are the area's `disk_starting_gib`, each charged as every start
+(`vm.diskfit.start_gib`): the measured free space does not show their disks yet, so the workgroup VMs' last check takes
+them off (`vm.pool.Pool.disk_room_mib`, ADR-2928).
 """
 
 from __future__ import annotations
@@ -45,7 +46,7 @@ async def usage(context: Any) -> Usage:
         memory_mib=await records.memory_in_use(db),
         yielding_vms=len(pooled) + len(idle),
         yielding_mib=sum(entry.memory_mib for entry in pooled) + sum(vm.memory_mib for vm in idle),
-        disk_gib=await records.disk_in_use(db, _pool_gib(context, workvms)),
+        disk_starting_gib=await records.disk_starting(db, _pool_gib(context, workvms)),
         settling_mib=records.settling_mib(pooled),
         keys=records.memory_keys(live, pooled),
     )
