@@ -479,7 +479,7 @@ POST /v1/device/operations,10.5,2026-12-26T18:02:03.485Z,
 
 POST /v1/device/orchestrator-pairings,5.1,2026-12-26T11:05:25.061Z,
 
-POST /v1/device/outbox,53.2,2026-12-26T10:29:12.360Z,
+POST /v1/device/outbox,62.1,2026-12-26T20:57:36.840Z,
 
 GET /v1/device/personal-rules/{owner},2.4,2026-12-26T09:25:35.423Z,
 
@@ -523,17 +523,17 @@ POST /v1/device/requests/{id}/release-review,2.3,2026-12-26T10:15:35.639Z,
 
 POST /v1/device/requests/{id}/responses,4.1,2026-12-26T10:55:22.611Z,
 
-POST /v1/device/run-placements/cancel,3.3,2026-12-26T09:24:57.497Z,
+POST /v1/device/run-placements/cancel,2.7,2026-12-26T20:54:41.281Z,
 
-POST /v1/device/run-placements/report,3.8,2026-12-26T09:30:13.928Z,
+POST /v1/device/run-placements/report,3.7,2026-12-26T20:52:56.079Z,
 
-POST /v1/device/run-relay-grants,0,0,
+POST /v1/device/run-relay-grants,14.3,2026-12-26T20:50:29.757Z,
 
 POST /v1/device/sessions/{session}/browser/live,2.1,2026-12-26T11:10:32.219Z,
 
 GET /v1/device/sessions/{session}/orchestrator,3.7,2026-12-26T10:55:07.151Z,
 
-GET /v1/device/state,7.4,2026-12-26T17:26:03.306Z,
+GET /v1/device/state,2.8,2026-12-26T20:57:29.408Z,
 
 GET /v1/device/subscriptions,3.0,2026-12-26T11:03:02.172Z,
 
@@ -577,7 +577,7 @@ POST /v1/device/work-placements/cancel,2.0,2026-12-26T10:16:59.340Z,
 
 POST /v1/device/work-placements/report,2.7,2026-12-26T09:25:00.329Z,
 
-POST /v1/device/work-start,54.1,2026-12-26T12:14:51.870Z,
+POST /v1/device/work-start,2.1,2026-12-26T20:56:42.102Z,
 
 GET /v1/device/workgroups/{wg}/audit,135.1,2026-12-24T08:57:27.408Z,2027-01-24T00:00:00Z
 

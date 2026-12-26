@@ -27,7 +27,7 @@ hub/analysis and attachments,2026-12-26T16:36:50Z,194.749,2,pass,
 
 hub/attention,2026-12-25T19:24:08Z,87.408,2,pass,
 
-hub/audit,2026-12-26T17:29:46Z,231.523,4,pass,
+hub/audit,2026-12-26T20:47:15Z,118.378,2,pass,
 
 hub/auth,2026-12-26T10:15:06Z,128.827,2,pass,
 
@@ -51,7 +51,7 @@ hub/backup: split and memory,2026-12-26T10:23:28Z,275.665,4,pass,
 
 hub/basics,2026-12-26T18:24:46Z,256.010,2,pass,
 
-hub/billing and costs,2026-12-26T14:33:18Z,152.389,2,pass,
+hub/billing and costs,2026-12-26T20:46:01Z,119.378,2,fail,
 
 hub/boards,2026-12-25T00:43:00Z,93.559,4,pass,
 
@@ -173,7 +173,7 @@ hub/operations: register and dispatch,2026-12-26T18:25:40Z,436.016,2,fail,2027-0
 
 hub/organizations,2026-12-26T16:53:23Z,171.568,2,pass,
 
-hub/outbox,2026-12-26T18:13:52Z,347.415,4,pass,
+hub/outbox,2026-12-26T20:41:16Z,163.663,2,pass,
 
 hub/placement,2026-12-26T18:06:51Z,67.711,4,fail,2027-01-10T00:00:00Z
 
@@ -227,7 +227,7 @@ hub/telegram and telemetry,2026-12-25T19:35:36Z,79.670,2,pass,
 
 hub/urgency,2026-12-25T04:06:39Z,176.324,4,pass,
 
-hub/usage,2026-12-25T18:37:28Z,105.401,2,pass,
+hub/usage,2026-12-26T20:45:03Z,86.895,2,fail,
 
 hub/watchers and whiteboards,2026-12-25T14:37:54Z,66.177,2,pass,
 
@@ -289,7 +289,7 @@ repository/images and migrations,2026-12-26T18:31:19Z,88.320,2,pass,
 
 runner/assignments and catch-up,2026-12-25T12:08:37Z,67.764,4,pass,
 
-runner/basics,2026-12-26T13:32:37Z,66.280,4,pass,
+runner/basics,2026-12-26T20:43:19Z,54.627,2,pass,
 
 runner/central,2026-12-25T05:32:24Z,46.821,2,pass,
 
