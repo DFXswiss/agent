@@ -1,0 +1,11 @@
+{
+  "skill": "review-rules",
+  "path": "SKILL.md",
+  "text": "---\nname: review-rules\ndescription: How we review.\n---\n\nRead the diff.\n",
+  "next_offset": null,
+  "files": [
+    "SKILL.md",
+    "checklists/review.md"
+  ],
+  "root": "/srv"
+}
