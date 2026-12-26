@@ -3748,7 +3748,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - Each of these lines says a count of one in the singular.
 - The hub serves both pages with status 200 for their routes and for every spelling of them the client accepts (`DEEP_LINK` of `agent_hub.static_routes`); their figures are M40 of the hub call inventory.
 - The view type of the UI health report is `other` for both; the volume gate measures both routes and the list with a linked pull request of the volume workgroup (`e2e/volume/github-pull.spec.ts`).
-- Test IDs of the overview: `deeplink.screen` (`data-pull`, `data-status`), `deeplink.title`, `deeplink.github`, `deeplink.loading`, `deeplink.none`, `deeplink.links`, `deeplink.overview` (`.show-all`), `deeplink.list` (`.item`), `deeplink.hit` (`data-org`, `data-wg`, `data-task`), `deeplink.place`, `deeplink.tasks`, `deeplink.org`.
+- Test IDs of the overview: `deeplink.screen` (`data-pull`, `data-status`), `deeplink.title`, `deeplink.github`, `deeplink.loading`, `deeplink.none`, `deeplink.rest` (`data-waits`), `deeplink.links`, `deeplink.overview` (`.show-all`), `deeplink.list` (`.item`), `deeplink.hit` (`data-org`, `data-wg`, `data-task`), `deeplink.place`, `deeplink.tasks`, `deeplink.org`.
 - Test IDs of the lines, the malformed address and the sub-page: `deeplink.unverified`, `deeplink.locked`, `deeplink.unchecked`, `deeplink.retry`, `deeplink.invalid` (`.title`, `.body`), `deeplink.home`, `deeplink.all` (`.back`, `.title`, `.intro`, `.count`, `.sort`, `.rows`, `.empty`).
 
 ## 6. Whiteboards and notifications
