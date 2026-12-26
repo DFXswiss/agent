@@ -129,6 +129,7 @@ The review does not change files.
   no workspace in a context checkpoint (it carries the conversation and the reference of the repositories - repository, branch, commit -, never file contents), no file contents or patches in an event, a journal record, a log, a result or any other stored object, no bundle or archive of a repository.
   Paths, counts, sizes and commit IDs are no copies.
   The one place where file contents the session read or wrote remain is the conversation a checkpoint carries: a checkpoint holds only what the hub needs to continue a session - the transcript (with its tool results and tool inputs) and the session metadata, encrypted -, never the workspace or a repository.
+  By the owner's decision of 2026-12-26 the hub also keeps the read values of exactly two lists per core repository, its test runs and its response times, never the file itself and no other file ([ADR-2784](docs/platform/adr/2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md)).
   There is no other exception; only the owner changes the rule.
   Work that git does not hold yet is pushed by the session (`github.commit`, `github.push`), not saved by the hub.
 - **Calm pages** ([KONZEPT E-70](docs/platform/KONZEPT.md#e-70), [ADR-796](docs/platform/adr/796-calm-pages.md)): every page of the web client, when it is opened, shows only data that is easy to understand, clearly arranged and professionally presented.

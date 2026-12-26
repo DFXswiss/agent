@@ -1,5 +1,5 @@
 test,last_run,duration_seconds,cpu_cores,result,ignored_until
-doubles/github and mail,2026-12-24T22:34:10Z,45.028,2,pass,
+doubles/github and mail,2026-12-26T10:56:06Z,46.383,1,pass,
 
 doubles/model and login,2026-12-24T20:42:49Z,70.953,1,pass,
 
@@ -43,7 +43,7 @@ hub/automerge: decisions of the hub,2026-12-25T11:42:20Z,277.491,4,pass,
 
 hub/automerge: read reasons,2026-12-25T02:25:49Z,247.635,4,pass,
 
-hub/backup,2026-12-25T20:18:48Z,59.088,2,pass,
+hub/backup,2026-12-26T10:52:11Z,58.689,1,pass,
 
 hub/backup: restore,2026-12-25T20:19:32Z,381.512,2,pass,
 
@@ -167,7 +167,7 @@ hub/operations: child sessions,2026-12-25T17:41:29Z,209.841,2,pass,
 
 hub/operations: records,2026-12-25T03:19:31Z,205.267,4,fail,2027-01-24T00:00:00Z
 
-hub/operations: register and dispatch,2026-12-25T14:18:01Z,195.131,2,pass,
+hub/operations: register and dispatch,2026-12-26T11:03:47Z,236.645,2,pass,
 
 hub/organizations,2026-12-25T08:42:53Z,256.070,2,pass,
 
@@ -205,7 +205,7 @@ hub/sessions: routing,2026-12-24T13:34:17Z,376.495,4,pass,
 
 hub/sprints,2026-12-25T03:50:53Z,66.960,4,fail,2027-01-24T00:00:00Z
 
-hub/storage,2026-12-25T20:30:17Z,153.201,2,pass,
+hub/storage,2026-12-26T10:50:37Z,163.363,1,pass,
 
 hub/stream,2026-12-25T03:51:51Z,177.564,4,pass,
 
