@@ -437,8 +437,8 @@ milestone, `task_id` where a task is linked:
   - Detail: `{item}`
 - Action: `milestone.state`
   - Detail: `{seq, from, to, reasons, cause, notified}` (actor the hub)
-- Action: `read.milestones` / `read.milestone`
-  - Detail: the read log of the two read routes (`read_resource`)
+- Action: `read.milestones` / `read.milestone` / `read.milestone.prs` / `read.milestone.tasks` / `read.milestone.items`
+  - Detail: the read log of the five read routes (`read_resource`): the list, one milestone and the pages of its three parts
 
 An audit detail is flat (strings, integers, booleans and null, `agent_hub.audit.detail_schemas`): `milestone.edit`
 writes each changed field as `<field>_from` and `<field>_to` (for example `due_at_from`, `due_at_to`) instead of the
