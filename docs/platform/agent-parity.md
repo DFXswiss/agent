@@ -1449,6 +1449,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/pull-overview (the organization's list of the repositories of that overview, one `owner/name` per line; an admin saves it, a member reads it; ADR-1516 section 1)
   - Command: `api GET /v1/orgs/{org}/pull-overview`, `api PUT /v1/orgs/{org}/pull-overview --body -`
   - State: done
+- Action: merge-rules
+  - Screen: screens/merge-rules (when the hub merges, per repository and target branch: the stored rules; an admin sets one, a member reads them; ADR-1153, amendment of 2026-12-26)
+  - Command: `repo merge-rule list --org`, `repo merge-rule set --org --repo --base --merge-after --pulls`
+  - State: done
 - Action: measuring-runs
   - Screen: – (agent only until the page of the measuring runs: the runs of develop per repository with their state and counts, the start for one repository or all and the stop, both for org admins; ADR-2852)
   - Command: `measure list --org --before`, `measure start --org --repo`, `measure stop --org`
@@ -1972,6 +1976,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: pull-overview-setting
 - Route: `PUT /v1/orgs/{org}/pull-overview`
   - Actions: pull-overview-setting
+- Route: `GET /v1/orgs/{org}/merge-rules`
+  - Actions: merge-rules
+- Route: `PUT /v1/orgs/{org}/merge-rules`
+  - Actions: merge-rules
 - Route: `POST /v1/orgs/{org}/pulls/ignores`
   - Actions: pull-ignores
 - Route: `POST /v1/orgs/{org}/pulls/ignores/{id}/remove`

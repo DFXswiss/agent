@@ -125,6 +125,6 @@ Why it passed:
 
 ## Amendment (2026-12-24): Review 2 follows the merge
 
-- While the hub's switch `hub_self_merge` is on, Review 2 of a pull request into `develop` of DFXswiss/agent follows the merge ([ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), amendment of 2026-12-24; `agent_hub.automerge.selfmerge.REVIEW2_AFTER`).
+- While the hub's switch `hub_self_merge` is on, Review 2 follows the merge where the organization's setting says so, as for `develop` of DFXswiss/agent ([ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), amendments of 2026-12-24 and 2026-12-26; `agent_hub.automerge.mergerules`).
 - For such a pull request the rule of this decision asks for a valid Review 1 of exactly the current head alone (`agent_hub.operations.readying.refusal_of`, `Assessment.review2_after`); Review 2 of that head still runs, and its findings go into a follow-up pull request.
 - The session rules say so only while the switch is on (`images/harness/RULES.md`, the block of `hub_self_merge`); every other pull request keeps both reviews as above.

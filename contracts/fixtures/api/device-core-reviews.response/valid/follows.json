@@ -1,0 +1,17 @@
+{
+  "records": true,
+  "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "pull": {
+    "number": 2345,
+    "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "review1": {
+    "at": "2026-12-23T10:00:00.000Z",
+    "defects": 0,
+    "model": null,
+    "counts": true,
+    "clean": true
+  },
+  "review2": null,
+  "review2_follows": true
+}

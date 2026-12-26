@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/org.merge_rule.json",
+  "title": "audit detail org.merge_rule",
+  "description": "detail of audit rows with action org.merge_rule: an admin changed when the hub merges into a base of a core repository (target the organization; ADR-1153, amendment of 2026-12-26): the repository, the base and both values before and after; without a stored rule the values before are the default, both and all. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "repo": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+    },
+    "base": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "before_merge_after": {
+      "type": "string",
+      "enum": [
+        "review1",
+        "both"
+      ]
+    },
+    "before_pulls": {
+      "type": "string",
+      "enum": [
+        "all",
+        "admins"
+      ]
+    },
+    "merge_after": {
+      "type": "string",
+      "enum": [
+        "review1",
+        "both"
+      ]
+    },
+    "pulls": {
+      "type": "string",
+      "enum": [
+        "all",
+        "admins"
+      ]
+    }
+  },
+  "required": [
+    "repo",
+    "base",
+    "before_merge_after",
+    "before_pulls",
+    "merge_after",
+    "pulls"
+  ],
+  "additionalProperties": false
+}

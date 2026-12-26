@@ -32,7 +32,7 @@ the condition's reason.
   (a second run of an older head the guard lets cover it is `missing`, owner decision of 2026-12-15, DFXswiss/app#1983);
   `defects`, `missing` and `waived` (the word of an older runner for an opener of `one_review_authors` without a second
   run) do not - `one_review_authors` waives no Review 2 for a merge (ADR-1153). Where Review 2 follows the merge
-  (`Conditions.review2_after`, ADR-1153 amendment of 2026-12-24) it holds nothing, whatever it says.
+  (`Conditions.review2_after`, ADR-1153 amendments of 2026-12-24 and 2026-12-26) it holds nothing, whatever it says.
 - `checks`: only `success` passes - every check of the head and of GitHub's merge commit ran and concluded `success`
   and every workflow and check the trusted lifecycle requires ran on them and passed; `none` (nothing ran but the
   documented skips and the verdicts on the pull request), skipped, neutral, cancelled, missing or pending checks do not
@@ -69,9 +69,10 @@ checks green, no conflict, no protected path, no release, no draft, not set off.
 
 With the switch `hub_self_merge` (`agent_hub.automerge.selfmerge`) no head needs a class (`Conditions.self_merge`): the
 hub merges every finished pull request into an allowed base once every condition after `not_eligible` holds, as under a
-merge order; the class stays recorded information. In a repository and base of `selfmerge.REVIEW2_AFTER` Review 2 then
-follows the merge (`Conditions.review2_after`): Review 1 and the checks decide, and a draft leaves draft only once its
-checks passed (`ready_wanted`), since nothing but them is left to wait for.
+merge order; the class stays recorded information. Where the organization's setting of the repository and base names
+Review 1 (`agent_hub.automerge.mergerules`) Review 2 then follows the merge (`Conditions.review2_after`): Review 1 and
+the checks decide, and a draft leaves draft only once its checks passed (`ready_wanted`), since nothing but them is
+left to wait for.
 
 `dispatch_wanted` is the hub's decision to have the light checks of ADR-902 started for a head that has none: the
 first missing condition is `guard`, `review2` or `checks` (`DISPATCH_AFTER`), Review 1 of the head is clean, no check
@@ -276,8 +277,9 @@ class Conditions:
     the head needs no class, every other condition holds. Never stored with the link's conditions; the hub sets it from
     the switch when it reads the link or the request."""
     review2_after: bool = False
-    """Review 2 follows the merge of this pull request and does not hold it (`selfmerge.review2_after`, ADR-1153
-    amendment of 2026-12-24). Never stored with the link's conditions, as `self_merge`."""
+    """Review 2 follows the merge of this pull request and does not hold it by the setting of its repository and base
+    (`selfmerge.review2_after`, ADR-1153 amendment of 2026-12-26). Never stored with the link's conditions, as
+    `self_merge`."""
 
 
 def _unclassed(facts: Facts, conditions: Conditions) -> bool:

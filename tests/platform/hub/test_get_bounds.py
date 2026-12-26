@@ -104,6 +104,8 @@ BOUNDS: dict[str, str] = {
     # ADR-1516: the organization's one setting of at most `pulls.overview.MAX_REPOS` (50) repositories, and one count
     # per repository of that setting
     "/v1/orgs/{org}/pull-overview": "capped:50",
+    # ADR-1153, amendment of 2026-12-26: at most `automerge.mergerules.RULES_MAX` rules and `REPOS_MAX` repositories
+    "/v1/orgs/{org}/merge-rules": "capped:100",
     "/v1/orgs/{org}/pulls/open-counts": "capped:50",
     # the owner's decision of 2026-12-19: a page of one repository's open pull requests (`overview.OPEN_LIST_MAX`)
     "/v1/orgs/{org}/pulls/open-list": "capped:50",

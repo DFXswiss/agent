@@ -1617,7 +1617,7 @@
             },
             "review2_after": {
               "type": "array",
-              "description": "ADR-1153, amendment of 2026-12-24: the repositories (in lower case) and bases whose Review 2 follows the hub's merge, named only while hub_self_merge is true (empty while it is false); the device's approval gate holds no merge of such a pull request on its Review 2. Absent (an older hub): none",
+              "description": "ADR-1153, amendments of 2026-12-24 and 2026-12-26: the repositories (in lower case) and bases whose Review 2 follows the hub's merge of every pull request, by the organization's setting as it is now, named only to a device of that organization and only while hub_self_merge is true (else empty); a rule for the pull requests of admins alone is not named, the device asks per pull request (follows of device-core-reviews.request.json); the device's approval gate holds no merge of such a pull request on its Review 2. Absent (an older hub): none",
               "maxItems": 100,
               "items": {
                 "type": "object",

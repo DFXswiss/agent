@@ -23,9 +23,11 @@ extension point `<area>/device_state.py:SECTION`).
   no section (an older hub) does no local pre-check and shows the limits as unknown.
   `pull_records_all_repositories` is the hub's switch of that name, which states the session rules as well.
   `hub_self_merge` is the hub's switch of that name (the hub merges by itself, docs/pull-request-lifecycle.md), which
-  states the session rules as well; `review2_after` names, only while it is on, the repositories and bases whose
-  Review 2 follows the merge (`agent_hub.automerge.selfmerge.REVIEW2_AFTER`; empty while it is off), so the device's
-  approval gate holds no merge there on Review 2 (`agent_runner.github.review_records.follows`).
+  states the session rules as well; `review2_after` names, only while it is on and only to a device of the core
+  organization, the repositories and bases whose Review 2 follows the merge of every pull request by that
+  organization's setting as it is now (`agent_hub.automerge.mergerules.for_all`; empty while it is off), so the device's
+  approval gate holds no merge there on Review 2 (`agent_runner.github.review_records.follows`). A rule for the pull
+  requests of admins alone is not in it: the gate asks per pull request (`agent_hub.pulls.device_reviews`, API 15).
   `pull_records_outside_hub` is the hub's switch of that name (the hub's own light checks, Ready and merge outside the
   core repositories, `agent_hub.records.outside_read.acting`), which states the session rules as well.
 - `remote_children`: the children of the device's sessions that the hub placed on another device
@@ -44,7 +46,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from agent_hub.automerge import selfmerge
+from agent_hub.automerge import mergerules
 from agent_hub.device.features import SUBAGENT_RETRY
 from agent_hub.device.state import OMIT, Section, StateRequest
 from agent_hub.features import (
@@ -60,7 +62,7 @@ from agent_hub.features import (
 from agent_hub.operations import releases, remote
 from agent_hub.records import kinds
 
-API = 14
+API = 15
 """1: the limits (ADR-088); 2: the hub also takes `label_ci` in a registration and refuses the types that set labels
 without it (ADR-983, `agent_hub.operations.labels`); 3: the hub also takes `review_once` in a registration and refuses
 the types that can write a review comment without it, only from a device that announced `review.once` (ADR-1145 as
@@ -95,12 +97,17 @@ reason (`agent_hub.operations.notice_records`); it takes `visual_record` in a re
 `pull_records` and `pull_records_visual_review` are on and, while `records_decide` and `pull_records_visual_review` are
 on, answers `decides` and refuses the visual review comment (docs/platform/pull-request-records.md, the kind
 `visual_review`); 14: the hub also takes the optional `automerge_class` in `review_record`, the auto-merge class the
-review confirms, and stores it with the review record (docs/platform/pull-request-records.md, "Shapes")."""
+review confirms, and stores it with the review record (docs/platform/pull-request-records.md, "Shapes"); 15: the hub
+also takes the query `follows` of `GET /v1/device/core-reviews/{owner}/{name}/{head}` and answers `review2_follows` to
+it (ADR-1153, amendment of 2026-12-26)."""
 
 
-def _self_merge(on: bool) -> dict[str, Any]:
-    """`hub_self_merge` and `review2_after` of `limits` (module docstring): the pairs only while the switch is on."""
-    pairs = sorted(selfmerge.REVIEW2_AFTER) if on else []
+def _self_merge(request: StateRequest) -> dict[str, Any]:
+    """`hub_self_merge` and `review2_after` of `limits` (module docstring): the pairs only while the switch is on, one
+    statement by the key of the organization."""
+    on, org = request.config.features.enabled(HUB_SELF_MERGE), request.config.core_repos_org
+    asked = on and org is not None and request.view.org(org) is not None
+    pairs = mergerules.for_all(request.connection, org) if asked and org is not None else []
     return {"hub_self_merge": on, "review2_after": [{"repo": repo, "base": base} for repo, base in pairs]}
 
 
@@ -129,7 +136,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             # the records of the pull requests outside the core repositories (`agent_hub.records.outside`)
             "pull_records_all_repositories": request.config.features.enabled(PULL_RECORDS_ALL_REPOSITORIES),
             # the hub merges by itself (`agent_hub.automerge.selfmerge`): the rules' switch and where Review 2 follows
-            **_self_merge(request.config.features.enabled(HUB_SELF_MERGE)),
+            **_self_merge(request),
             # the hub's own light checks, Ready and merge outside the core repositories (`records.outside_read`)
             "pull_records_outside_hub": request.config.features.enabled(PULL_RECORDS_OUTSIDE_HUB),
         },

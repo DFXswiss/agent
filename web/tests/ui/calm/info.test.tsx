@@ -73,6 +73,7 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/screens/repos/ReposScreen.tsx', 'repos.info', 'repos.intro'],
   ['src/ui/screens/open-pulls/OpenPullsScreen.tsx', 'open-pulls.info', 'repos.open.intro'],
   ['src/ui/screens/pull-overview/PullOverviewScreen.tsx', 'pull-overview.info', 'repos.setting.intro'],
+  ['src/ui/screens/merge-rules/MergeRulesScreen.tsx', 'merge-rules.info', 'repos.rules.intro'],
   ['src/ui/screens/costs/value/ValueScreen.tsx', 'value.info', 'value.intro'],
   ['src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx', 'value.subscriptions.info', 'value.subscriptions.intro'],
   ['src/ui/subscriptions/UsageOverview.tsx', 'subusage.info', 'subusage.intro'],

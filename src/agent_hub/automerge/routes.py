@@ -10,6 +10,9 @@
   `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (`org:admin`, never a session: `403 mode_needs_instruction`;
   the user's hosted orchestrator for its user, ADR-1528): the merge orders of a person, set centrally and carried out
   by the hub (ADR-1433, `orders`).
+- `GET /v1/orgs/{org}/merge-rules` (`org:member`) and `PUT /v1/orgs/{org}/merge-rules` (`org:admin`, never a session:
+  `403 mode_needs_instruction`; the user's hosted orchestrator for its user): when the hub merges, per repository and
+  base (ADR-1153, amendment of 2026-12-26, `mergerules`). A change sends the frame `pulls` after its commit.
 
 The device's part - the assignment and the report of `GET`/`POST /v1/device/pr-watch` - goes through the watch of
 linked pull requests (`agent_hub.contexts.watch`).
@@ -23,15 +26,17 @@ from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.auth.keys import Principal
-from agent_hub.automerge import orders, store
+from agent_hub.automerge import mergerules, orders, store
 from agent_hub.automerge.conditions import Conditions
-from agent_hub.automerge.models import LinkRequest, OrderRequest, ReleaseRequest
+from agent_hub.automerge.models import LinkRequest, MergeRuleRequest, OrderRequest, ReleaseRequest
 from agent_hub.contexts.routes import EPOCH_RE, MAX_EPOCH, TAG_RE
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.modes.choice import session_agent
+from agent_hub.orgs import rights
+from agent_hub.pulls import frames
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -140,6 +145,41 @@ def _end_order(context: HubContext, principal: Principal, wg: UUID, order: UUID)
 @router.post("/v1/workgroups/{wg}/merge-orders/{order}/end", auth="browser", right="org:admin")
 async def post_merge_order_end(context: Context, principal: CurrentPrincipal, wg: str, order: str) -> dict[str, Any]:
     return await asyncio.to_thread(_end_order, context, principal, path_id(wg), path_id(order))
+
+
+def _rules(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+        return mergerules.answer(connection, org)
+
+
+@router.get("/v1/orgs/{org}/merge-rules", auth="browser", right="org:member", read_resource="org.merge_rules")
+async def get_merge_rules(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
+    return await asyncio.to_thread(_rules, context, cast(UUID, principal.principal_id), path_id(org))
+
+
+def _put_rule(
+    context: HubContext, principal: Principal, org: UUID, body: MergeRuleRequest
+) -> tuple[dict[str, Any], bool]:
+    user = cast(UUID, principal.principal_id)
+    rule = mergerules.Rule(body.repo.lower(), body.base, body.merge_after, body.pulls)
+    with context.pool.connection() as connection, connection.transaction():
+        rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
+        if session_agent(connection, principal):
+            raise HubError("mode_needs_instruction")  # a session reads the rules and never changes one
+        changed = mergerules.put(connection, org, user, rule, now=context.clock())
+        return mergerules.answer(connection, org), changed
+
+
+@router.put("/v1/orgs/{org}/merge-rules", auth="browser", right="org:admin")
+async def put_merge_rule(
+    context: Context, principal: CurrentPrincipal, org: str, body: MergeRuleRequest
+) -> dict[str, Any]:
+    org_id = path_id(org)
+    answer, changed = await asyncio.to_thread(_put_rule, context, principal, org_id, body)
+    if changed:
+        frames.send([org_id])  # after the commit: what the pull request pages say of a waiting merge changed
+    return answer
 
 
 @router.put("/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge", auth="browser", right="wg:write")

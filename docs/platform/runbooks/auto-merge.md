@@ -152,7 +152,10 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
   Its light checks start with the label `ci` after the Review 1 comment or by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`), and the session asks the hub to merge it (`github.merge`) under its task owner's merge grant.
 - While the hub's switch `hub_self_merge` is on, no head waits `not_eligible`: the class is information only, and the hub takes a finished draft nobody works on out of draft itself (`docs/pull-request-lifecycle.md`, "The hub merges by itself").
   A finished draft that stays a draft then has a session still at work, a prompt not delivered yet, `off`, or a person's draft hold.
-  Into `develop` of DFXswiss/agent a clean Review 1 and green checks are enough and a session at work holds nothing: Review 2 follows the merge (ADR-1153, amendment of 2026-12-24).
+  Where the organization's setting names Review 1 for the repository and base, a clean Review 1 and green checks are enough and a session at work holds nothing: Review 2 follows the merge (ADR-1153, amendments of 2026-12-24 and 2026-12-26).
+  An admin of the organization reads and changes the setting on the page "When the hub merges" (`/o/:org/settings/merge-rules`) or with `agent-platform repo merge-rule list --org <org_id>` and `repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both [--pulls all|admins]`.
+  It counts with the hub's next decision, needs no deploy, and each change is the audit row `org.merge_rule` with the values before and after.
+  The check run `agent/approval` a device wrote on a head before the change is judged again on that pull request's next event or within an hour.
   Marking it ready needs the organization's coordinator-role writer (`ready_writer_unavailable` below); without one every finished draft stays a draft.
 - Before the switch `hub_self_merge` goes on, the evidence report of DFXswiss/agent#2556 (`agent-hub evaluation self-merge --days 3`, hub environment, read only) prints from the stored decisions which heads the hub would have merged by itself and what happened to them; it exits 1 when one of them has an open merge blocker.
   Where Review 2 follows the merge, a missing Review 2 holds no head back in this report, and its merge blockers are counted apart as `review2_blockers`, without the exit code 1.

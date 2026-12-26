@@ -1,0 +1,7 @@
+{
+  "repo": "example-org/app",
+  "base": "develop",
+  "merge_after": "review1",
+  "pulls": "admins",
+  "person": "0193002d-0000-7000-8000-000000000001"
+}

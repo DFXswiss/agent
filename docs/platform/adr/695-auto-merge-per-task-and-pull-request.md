@@ -429,7 +429,7 @@ A pull request that cannot be merged as it is is built again after eight minutes
 A build that failed after the last change is not built again for a minute (`hubfacts.FAILED_RETRY_S`), so the second call of a pass does not read it again.
 The reader measures what waits and logs an error for a head whose change waits longer than two minutes (`hubfacts.LATE_S`).
 Amendment of 2026-12-26 (#2864 and its follow-up): the facts of a pull request with two clean reviews of its head are renewed once they are older than seven minutes (`hubfacts.RENEW_S`), in turns with the changes of others: every second build puts such a renewal before them.
-Where Review 2 follows the merge (`selfmerge.REVIEW2_AFTER`), a clean Review 1 alone is enough for the renewal.
+Where Review 2 follows the merge by the setting of the repository and base (`agent_hub.automerge.mergerules`), a clean Review 1 alone is enough for the renewal.
 A pull request that cannot be merged as it is and did not change, for example with a failed check or a conflict, is renewed after eight minutes instead (`hubfacts.REBUILD_UNMERGEABLE_S`).
 A merge request, a finished or readied pull request that changed and a head without facts come before both and use up neither's turn, so neither the renewals nor the changes starve.
 Before, those rebuilds waited until no change was left, which on a busy day never came: the facts passed their limit of ten minutes, and the hub neither merged the finished pull requests nor took them out of draft.

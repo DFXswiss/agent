@@ -1,0 +1,13 @@
+{
+  "rules": [
+    {
+      "repo": "example-org/app",
+      "base": "develop",
+      "merge_after": "never",
+      "pulls": "admins",
+      "set_by": "0193002d-0000-7000-8000-000000000001",
+      "set_at": "2026-12-26T12:00:00.000Z"
+    }
+  ],
+  "repos": []
+}

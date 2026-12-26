@@ -1227,6 +1227,12 @@ class Estate:
                 (org, ["example-org/app", "example-org/docs"], writer.id, now),
             ),
             (
+                # when the hub merges the pull requests of a repository into a base (ADR-1153, amendment of 2026-12-26)
+                "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_by, set_at)"
+                " VALUES (%s, 'example-org/app', 'develop', 'review1', 'admins', %s, %s)",
+                (org, writer.id, now),
+            ),
+            (
                 # a complete snapshot of that list's open pull requests and its row of one person (ADR-1516 section 8)
                 "INSERT INTO hub.core_pull_open_snapshot (id, org_id, slot, at, repos, total, uncounted, complete,"
                 " unattributed) VALUES (%s, %s, date_trunc('hour', %s::timestamptz), %s, %s, 3, 0, true, 1)",

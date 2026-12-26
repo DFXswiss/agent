@@ -23,6 +23,11 @@ read; twin of the web client's pages `web/src/core/repos/` and `web/src/ui/scree
   `.../ignores/{id}/remove`). The hub's reads of the core pull requests (`/v1/orgs/{org}/pulls...`) leave them out of
   the user's lists, counts and changes; `repo ignore list --org ORG` names them with their number, title and state
   (`GET /v1/orgs/{org}/pulls/ignores`). These read no switch: the routes of ADR-1137 have none.
+- `repo merge-rule list|set --org ORG` (ADR-1153, amendment of 2026-12-26): when the hub merges a finished pull request,
+  the organization's setting per repository and base (`GET` and `PUT /v1/orgs/{org}/merge-rules`). `list` names the
+  stored rules and the repositories a rule may name; without a rule the hub merges after both reviews. `set` writes one
+  rule (org admins, never a session): `--merge-after review1` (Review 2 follows the merge) or `both`, and with `review1`
+  `--pulls` `all` or `admins`; the hub's next decision follows it.
 
 A pull request's task carries the link of its page `url` (`agent_platform.weblinks`); the pull request's own `url` is
 its address at GitHub; a hub that joins no task names none.
@@ -468,6 +473,26 @@ def ignore_remove(account: Account, org: str, refs: list[str]) -> dict[str, Any]
     return {"removed": [{"pull": ref, "id": row} for ref, row in targets]}
 
 
+def _rules_of(answer: dict[str, Any]) -> dict[str, Any]:
+    rules, repos = answer.get("rules"), answer.get("repos")
+    if not isinstance(rules, list) or not all(isinstance(rule, dict) for rule in rules) or not isinstance(repos, list):
+        raise unverified("response_invalid")
+    return {"rules": rules, "repos": repos}
+
+
+def merge_rules(account: Account, org: str) -> dict[str, Any]:
+    """`repo merge-rule list` (module docstring)."""
+    org = member_org(account, org)
+    return _rules_of(account.call("GET", f"/v1/orgs/{segment(org)}/merge-rules"))
+
+
+def merge_rule_set(account: Account, args: Any) -> dict[str, Any]:
+    """`repo merge-rule set` (module docstring); the hub checks the repository, the base and the right."""
+    org = member_org(account, args.org)
+    rule = {"repo": args.repo, "base": args.base, "merge_after": args.merge_after, "pulls": args.pulls}
+    return _rules_of(account.call("PUT", f"/v1/orgs/{segment(org)}/merge-rules", rule))
+
+
 def _overview(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return overview(account, args)
 
@@ -563,3 +588,39 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--org", required=True)
     sub.add_argument("pulls", nargs="+", metavar="owner/name#number")
+    rules = tree.group("merge-rule", "when the hub merges, per repository and base", parent=group)
+    sub = tree.command(
+        rules,
+        "list",
+        lambda account, args, context: merge_rules(account, args.org),
+        "when the hub merges a finished pull request: the organization's rules per repository and base",
+        example="agent-platform repo merge-rule list --org <org_id>",
+        words="merge regel wann merged der hub review 1 review 2 rule setting timing",
+        then="agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both",
+    )
+    sub.add_argument("--org", required=True)
+    sub = tree.command(
+        rules,
+        "set",
+        lambda account, args, context: merge_rule_set(account, args),
+        "set when the hub merges into a base of a repository (org admins); the hub's next decision follows it",
+        writes=True,
+        example="agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both",
+        words="merge regel setzen nach review 1 beide reviews rule set change timing",
+        then="agent-platform repo merge-rule list --org <org_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--repo", required=True, help="a listed core repository, owner/name")
+    sub.add_argument("--base", default="develop", help="the target branch (default develop; never staging or main)")
+    sub.add_argument(
+        "--merge-after",
+        required=True,
+        choices=("review1", "both"),
+        help="after a clean Review 1 with Review 2 following, or after both reviews (as without a rule)",
+    )
+    sub.add_argument(
+        "--pulls",
+        default="all",
+        choices=("all", "admins"),
+        help="with review1: everyone's pull requests (default) or only those of the organization's admins",
+    )

@@ -218,7 +218,7 @@ class FactsAssessor:
         facts = hubfacts.facts_of(kept, conditions.Conditions())
         if recorded:
             facts = from_records(facts, row)
-        after = selfmerge.review2_after(pull.full_name, pull.view.base)
+        after = selfmerge.review2_after(kept.facts, pull.view.base)
         found = assessment_of(facts, now, kept.facts, review2_after=after)
         if found.light != "failed":
             return found

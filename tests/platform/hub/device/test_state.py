@@ -20,7 +20,7 @@ from agent_hub.movedtarget import rule as moved_rule
 from agent_hub.registry import DEVICE_STATE_SECTIONS, RegistryError, discover
 from agent_hub.sessions import question_rule, review2, run_files, run_lifetime, test_rule, work_cap
 from tests.platform.hub.device.support import Fleet, org_device_scene
-from tests.platform.hub.orgs.support import PlatformLog, World, insert_platform_entries
+from tests.platform.hub.orgs.support import PlatformLog, World, insert_platform_entries, new_id
 
 EMPTY_SECTIONS: dict[str, Any] = {
     "sessions": [],
@@ -52,8 +52,8 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # pull request records: `review_record` in a registration of `review.verdict` (12); `local_ci_record` in a
         # registration of a local CI report, `notice_record` in a registration of `github.update_issue` and
         # `github.update_pull_request`, and the visual review records `visual_record` and `visual_comment` (13); the
-        # auto-merge class a review confirms in `review_record` (14)
-        "api": 14,
+        # auto-merge class a review confirms in `review_record` (14); the query `follows` of the core reviews (15)
+        "api": 15,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -75,7 +75,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "pull_records_all_repositories": True,  # the records outside the core repositories (every feature on)
         # the hub merges by itself (every feature on): the switch and the pairs whose Review 2 follows the merge
         "hub_self_merge": True,
-        "review2_after": [{"repo": "dfxswiss/agent", "base": "develop"}],
+        "review2_after": [],  # only to a device of the core organization, by its setting
         # the hub's own light checks, Ready and merge outside the core repositories (every feature on)
         "pull_records_outside_hub": True,
     },
@@ -177,7 +177,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 14,
+        "api": 15,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,
@@ -196,7 +196,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
         "release_record": True,  # the release record of a `github.comment`: `pull_records` of the tests' hub
         "pull_records_all_repositories": True,
         "hub_self_merge": True,
-        "review2_after": [{"repo": "dfxswiss/agent", "base": "develop"}],
+        "review2_after": [],  # only to a device of the core organization, by its setting
         "pull_records_outside_hub": True,
     }
 
@@ -265,22 +265,57 @@ def test_the_limits_name_the_switch_finding_classes_as_the_hub_runs_it(fleet: Fl
     assert fleet.client(device).get("/v1/device/state").json()["limits"]["finding_classes"] is True
 
 
-def test_the_limits_name_no_pair_whose_review_2_follows_while_the_hub_does_not_merge_by_itself(fleet: Fleet) -> None:
+def test_the_limits_name_the_pairs_whose_review_2_follows_by_the_core_organizations_setting(
+    world: World, fleet: Fleet
+) -> None:
     """The hub merges by itself (`agent_hub.automerge.selfmerge`): `limits.hub_self_merge` is the hub's switch and
-    `limits.review2_after` names the pairs only while it is on, from the config alone."""
-    device, _ = fleet.platform_device()
+    `limits.review2_after` names, only while it is on and only to a device of the core organization, the listed
+    coordinated repositories and bases whose rule names Review 1 for every pull request
+    (`agent_hub.automerge.mergerules.for_all`), as the setting is at the read; a rule for admins is asked per pull
+    request."""
+    scene = org_device_scene(world)
+    outsider, _ = fleet.platform_device()
     app_state = fleet.hub.app.state
     original = app_state.hub
-    switches = original.config.features
-    off = features.Switches(switches.environment, switches.on - {features.HUB_SELF_MERGE})
-    app_state.hub = replace(original, config=replace(original.config, features=off))
-    try:
-        limits = fleet.client(device).get("/v1/device/state").json()["limits"]
-    finally:
-        app_state.hub = original
-    assert (limits["hub_self_merge"], limits["review2_after"]) == (False, [])
-    on = fleet.client(device).get("/v1/device/state").json()["limits"]
-    assert (on["hub_self_merge"], on["review2_after"]) == (True, [{"repo": "dfxswiss/agent", "base": "develop"}])
+    for name, coordinated in (("one", True), ("two", True), ("three", True), ("overview", False)):
+        fleet.execute(
+            "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, coordinated)"
+            " VALUES (%s, %s, %s, now(), 'ok', 60, %s)",
+            new_id(),
+            scene.org,
+            f"example-org/{name}",
+            coordinated,
+        )
+    rules = (("one", "review1", "all"), ("two", "review1", "admins"), ("three", "both", "all"))
+    for name, merge_after, pulls in (*rules, ("overview", "review1", "all"), ("unlisted", "review1", "all")):
+        fleet.execute(
+            "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_at)"
+            " VALUES (%s, %s, 'develop', %s, %s, now())",
+            scene.org,
+            f"example-org/{name}",
+            merge_after,
+            pulls,
+        )
+
+    def limits(device: Any, *, on: bool = True, core: str | None = str(scene.org)) -> tuple[Any, Any]:
+        switches = original.config.features
+        lifted = features.Switches(switches.environment, switches.on - {features.HUB_SELF_MERGE})
+        config = replace(original.config, core_repos_org=core, features=switches if on else lifted)
+        app_state.hub = replace(original, config=config)
+        try:
+            found = fleet.client(device).get("/v1/device/state").json()["limits"]
+        finally:
+            app_state.hub = original
+        return found["hub_self_merge"], found["review2_after"]
+
+    one = {"repo": "example-org/one", "base": "develop"}
+    assert limits(scene.device) == (True, [one])
+    assert limits(scene.device, on=False) == (False, [])
+    assert limits(scene.device, core=None) == (True, [])
+    assert limits(outsider) == (True, [])
+    # a change of the setting is in the next answer
+    fleet.execute("UPDATE hub.core_merge_rule SET merge_after = 'review1' WHERE repo = 'example-org/three'")
+    assert limits(scene.device) == (True, [one, {"repo": "example-org/three", "base": "develop"}])
 
 
 def test_the_limits_name_the_switch_of_the_hub_s_own_work_outside_the_core_as_the_hub_runs_it(fleet: Fleet) -> None:

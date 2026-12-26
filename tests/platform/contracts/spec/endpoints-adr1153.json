@@ -1,0 +1,28 @@
+{
+  "description": "Endpoints added by ADR-1153 (amendment of 2026-12-26): when the hub merges, per repository and base (03-api.md section 4.5).",
+  "rights": [
+    "org:member",
+    "org:admin"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/merge-rules",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.5"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/merge-rules",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.5"
+    }
+  ]
+}

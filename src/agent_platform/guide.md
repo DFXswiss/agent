@@ -1417,6 +1417,16 @@ agent-platform repo ignore remove --org <org_id> <owner/name>#<n>... # show them
 agent-platform repo ignore list --org <org_id>                       # your ignored pull requests with number and title
 ```
 
+**When the hub merges** (ADR-1153, amendment of 2026-12-26) is a setting of the organization per repository and target branch, never a constant of the code.
+With `review1` the hub merges a finished pull request after a clean Review 1 and Review 2 follows; with `both`, and without a rule, after both reviews.
+`--pulls admins` lets `review1` hold only for the pull requests of the organization's admins.
+A change counts with the hub's next decision; conflicts, checks, protected paths, `staging` and `main` keep their conditions.
+
+```sh
+agent-platform repo merge-rule list --org <org_id>                   # the rules and the repositories a rule may name
+agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both   # org admins; --base (develop), --pulls all|admins
+```
+
 **Measuring runs** (ADR-2852): a run renews every row of a repository's lists of test runs and response times at one commit of develop.
 The hub leads it from start to end; no session and no model takes part.
 An org admin starts and stops it by hand; while one runs for a repository, a second start joins it and says so (`joined`).

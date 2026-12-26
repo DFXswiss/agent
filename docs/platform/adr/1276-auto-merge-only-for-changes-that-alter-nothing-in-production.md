@@ -223,7 +223,7 @@ This is the owner's change of the rule of 2026-12-15, for merges into an allowed
 - No other condition changes: Review 1 and Review 2 of exactly the head, the checks, no conflict, no change request, the protected paths, forks, the freeze, `off` and a person's draft hold hold as before (ADR-695 §3, ADR-1153).
 - A finished draft is taken out of draft by the hub itself once no session of a task works on it (`docs/pull-request-lifecycle.md`, "The hub merges by itself").
 - Nothing changes for a release pull request into `staging` or `main`.
-- Into `develop` of DFXswiss/agent, Review 2 follows the merge: Review 1 and the green checks decide there ([ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), "Amendment (2026-12-24)").
+- Where the organization's setting lets Review 2 follow the merge, as for `develop` of DFXswiss/agent, Review 1 and the green checks decide ([ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), amendments of 2026-12-24 and 2026-12-26).
 - Built in: `agent_hub.automerge.selfmerge`, `conditions.Conditions.self_merge` and `review2_after`, `hubdecide._FINISHED_DRAFTS` and `_REVIEWED_ONCE`, migration `20261224130000_core_pull_finished_draft`.
 - Off, every decision is as before this amendment.
 

@@ -28,9 +28,12 @@ applies its answer (KONZEPT E-76):
   without a pull request, a time outside its ranges) or that answers another head or another pull request than the
   asked one - read without a number, a pull request whose current head is another (`BROKEN`): never `COMMENTS`, never
   an exception.
-- `follows(repo, base)`: whether Review 2 of such a pull request follows the hub's merge (`limits.review2_after`, named
-  by the hub only while its switch `hub_self_merge` is on; ADR-1153, amendment of 2026-12-24): the approval gate then
-  holds no merge on that Review 2 (`approval_gate.record_reasons`).
+- `follows(repo, base)`: whether Review 2 of every such pull request follows the hub's merge (`limits.review2_after`,
+  named by the hub from its setting and only while its switch `hub_self_merge` is on; ADR-1153, amendments of 2026-12-24
+  and 2026-12-26): the approval gate then holds no merge on that Review 2 (`approval_gate.record_reasons`).
+  `Reviews.follows` says the same of the read pull request alone, for a setting that holds for some of them: a hub of
+  `limits.api` `FOLLOWS_API` is asked with `follows=1` and answers `review2_follows`; an older hub is not asked, and
+  Review 2 holds the merge as before.
 - `Reviews.review1_at()`: the time of the clean, counting Review 1 record of the head (`at` of `review1`), '' without
   one; the approval gate gives it the guard for the order of the local CI report to Review 1 while the records decide
   (`approval_gate.read_facts`), in the place of the first defect-free Review 1 comment's time.
@@ -49,6 +52,9 @@ from agent_runner.sync.runtime import runtime
 
 TARGET = "/v1/device/core-reviews/{owner}/{name}/{head}"
 NUMBERED = "?number={number}"
+FOLLOWS_API = 15
+"""The `limits.api` from which the hub takes the query `follows` (`agent_hub.operations.device_state.API`)."""
+FOLLOWS_KEY = "review2_follows"
 REASONS = frozenset({"switch", "not_core"})
 """The reasons of `records` false (`contracts/api/device-core-reviews.response.json`)."""
 COMMENTS_KEYS = frozenset({"records", "reason"})
@@ -81,6 +87,10 @@ named them (`limits.review2_after`, only while its switch `hub_self_merge` is on
 device state and from an older hub."""
 
 
+ASKS: list[bool] = [False]
+"""Whether the hub of the last device state takes the query `follows` (`publish`, `FOLLOWS_API`)."""
+
+
 def _pairs(value: object) -> frozenset[tuple[str, str]]:
     """The pairs of `limits.review2_after` (`contracts/api/device-state.response.json`); an entry outside the contract
     is left out, and anything but a list names none."""
@@ -100,6 +110,8 @@ def publish(desired: Mapping[str, Any] | None) -> None:
     found = None if desired is None else desired.get("limits")
     PUBLISHED[0] = isinstance(found, Mapping) and found.get("records_decide") is True
     AFTER[0] = _pairs(found.get("review2_after")) if isinstance(found, Mapping) else frozenset()
+    api = found.get("api") if isinstance(found, Mapping) else None
+    ASKS[0] = type(api) is int and api >= FOLLOWS_API
 
 
 def published() -> bool | None:
@@ -139,6 +151,8 @@ class Reviews:
     review2: Run | None = None
     unread: str | None = None
     """Why the hub's answer could not be read while the records may decide: nothing counts, the place holds."""
+    follows: bool = False
+    """Review 2 of the read pull request follows the hub's merge (`review2_follows`, module docstring)."""
 
     def clean(self, run: int) -> bool:
         """Whether the hub counts a review of run `run` of the head without a merge blocker."""
@@ -228,25 +242,26 @@ def _pull(value: object, head: str, number: int | None) -> tuple[int, str] | Non
     return (named, current) if asked else None
 
 
-def _parsed(answer: object, head: str, number: int | None) -> Reviews | None:
+def _parsed(answer: object, head: str, number: int | None, *, asked: bool = False) -> Reviews | None:
     """The answer to the read of `head` (of the pull request `number`, when asked) as `Reviews`, or None when it is
-    outside the contract, contradicts itself or answers another request: every key and type checked, no exception."""
+    outside the contract, contradicts itself or answers another request: every key and type checked, no exception.
+    `asked`: the read asked for `review2_follows`, so the answer must hold it."""
     if isinstance(answer, Mapping) and answer.get("records") is False:
         found = _exactly(answer, COMMENTS_KEYS)
         reason = None if found is None else found["reason"]
         return COMMENTS if isinstance(reason, str) and reason in REASONS else None
-    records = _exactly(answer, RECORDS_KEYS)
+    records = _exactly(answer, RECORDS_KEYS | {FOLLOWS_KEY} if asked else RECORDS_KEYS)
     if records is None or records["records"] is not True or records["head_sha"] != head:
         return None
-    runs = _runs(records)
-    if runs is None:
+    runs, after = _runs(records), records[FOLLOWS_KEY] if asked else False
+    if runs is None or type(after) is not bool:
         return None
     if records["pull"] is None:  # the hub keeps no such pull request: it counts no review (a run would contradict it)
-        return Reviews(records=True, head=head) if runs == (None, None) else None
+        return Reviews(records=True, head=head) if runs == (None, None) and not after else None
     pull = _pull(records["pull"], head, number)
     if pull is None:
         return None
-    return Reviews(records=True, head=head, pull=pull[0], current=pull[1], review1=runs[0], review2=runs[1])
+    return Reviews(True, head, *pull, review1=runs[0], review2=runs[1], follows=after)
 
 
 async def read(context: Any, repo: str, head: str, number: int | None = None) -> Reviews:
@@ -265,11 +280,14 @@ async def read(context: Any, repo: str, head: str, number: int | None = None) ->
     target = TARGET.format(owner=quote(owner), name=quote(name), head=head)
     if number is not None:
         target += NUMBERED.format(number=number)
+    asks = ASKS[0] and number is not None
+    if asks:
+        target += "&follows=1"
     try:
         answer = await sync.client.request("GET", target)
     except HubTransportError:
         return _unread(UNREACHABLE)
     except HubRefusal as refused:
         return _unread(REFUSED.format(code=refused.code))
-    found = _parsed(answer, head, number)
+    found = _parsed(answer, head, number, asked=asks)
     return _unread(BROKEN) if found is None else found

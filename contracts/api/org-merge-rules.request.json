@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-merge-rules.request.json",
+  "title": "GET /v1/orgs/{org}/merge-rules request",
+  "description": "query parameters of GET /v1/orgs/{org}/merge-rules (03-api.md section 4.5): none",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}

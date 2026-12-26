@@ -2650,7 +2650,12 @@
    "SETTLED_MAX": "size",
    "SETTLED_MAX_BYTES": "size"
   },
+  "src/agent_hub/automerge/mergerules.py": {
+   "REPOS_MAX": "answer",
+   "RULES_MAX": "setting"
+  },
   "src/agent_hub/automerge/hubdecide.py": {
+   "ASKED_LIMIT": "size",
    "SCAN_LIMIT": "size",
    "TRIED_MAX": "size"
   },
@@ -5820,6 +5825,14 @@
   },
   "contracts/api/workgroup-merge-orders.response.json": {
    "/properties/orders/maxItems": "page"
+  },
+  "contracts/api/org-merge-rules-put.response.json": {
+   "/properties/repos/maxItems": "answer",
+   "/properties/rules/maxItems": "setting"
+  },
+  "contracts/api/org-merge-rules.response.json": {
+   "/properties/repos/maxItems": "answer",
+   "/properties/rules/maxItems": "setting"
   },
   "contracts/api/org-pull-overview-put.request.json": {
    "/properties/repos/maxItems": "setting"

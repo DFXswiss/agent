@@ -1,0 +1,24 @@
+{
+  "rules": [
+    {
+      "repo": "example-org/app",
+      "base": "develop",
+      "merge_after": "review1",
+      "pulls": "admins",
+      "set_by": "0193002d-0000-7000-8000-000000000001",
+      "set_at": "2026-12-26T12:00:00.000Z"
+    },
+    {
+      "repo": "example-org/docs",
+      "base": "develop",
+      "merge_after": "both",
+      "pulls": "all",
+      "set_by": null,
+      "set_at": "2026-12-26T12:00:00.000Z"
+    }
+  ],
+  "repos": [
+    "example-org/app",
+    "example-org/docs"
+  ]
+}
