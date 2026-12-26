@@ -314,7 +314,8 @@ def test_a_running_relay_keeps_its_old_stream(tmp_path: Path) -> None:
         assert (hub.streams, first.returncode) == (1, None)
         link: Any = first.link
         hub.break_stream(link.ends)
-        assert await asyncio.wait_for(asyncio.gather(first.wait(), second.wait()), 10.0) == [remote.LOST] * 2
+        ended = await asyncio.wait_for(asyncio.gather(first.wait(), second.wait()), 10.0)
+        assert list(ended) == [remote.LOST] * 2
         await shell.close()
         await until(lambda: hub.server.processes == 0)
 
@@ -325,7 +326,7 @@ class Stuck:
     """The stdin of a process that takes nothing: `drain` never returns."""
 
     def write(self, _data: bytes) -> None:
-        return None
+        """Takes the piece from its caller and drops it."""
 
     async def drain(self) -> None:
         await asyncio.Event().wait()
@@ -591,12 +592,12 @@ def test_the_source_ends_a_stream_that_breaks_the_rules(records: list[Record]) -
     async def body() -> None:
         opener, opened = scripted(answer)
         shell = remote.RemoteShell(opener, keys)
-        try:
-            process = await shell.spawn(AGENT)
-        except remote.SpawnFailed as error:
-            assert records[0] != STARTED
-            assert str(error) == "stream"
+        if records[0] != STARTED:
+            with pytest.raises(remote.SpawnFailed) as failed:
+                await shell.spawn(AGENT)
+            assert str(failed.value) == "stream"
         else:
+            process = await shell.spawn(AGENT)
             closed = (remote.CLOSE, {"returncode": 0}, b"", 1) in records
             assert await asyncio.wait_for(process.wait(), 10.0) == (0 if closed else remote.LOST)
         await until(lambda: shell._link is None)

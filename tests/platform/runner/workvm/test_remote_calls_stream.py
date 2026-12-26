@@ -279,7 +279,8 @@ def test_a_long_lived_process_runs_over_the_device_sockets(tmp_path: Path, same:
         assert not any(frame["more"] for frame in hub.data())
         lost = await shell.spawn(AGENT)
         await hub.source.socket_ended()
-        assert await asyncio.wait_for(asyncio.gather(screencast.wait(), lost.wait()), 10.0) == [remote.LOST] * 2
+        ended = await asyncio.wait_for(asyncio.gather(screencast.wait(), lost.wait()), 10.0)
+        assert list(ended) == [remote.LOST] * 2
         assert hub.target.calls is not None
         server = hub.target.calls.server(PLACEMENT)
         assert server is not None

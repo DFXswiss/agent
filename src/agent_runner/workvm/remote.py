@@ -1231,8 +1231,10 @@ class RemoteServer:
                 task.add_done_callback(tasks.discard)
                 task.add_done_callback(functools.partial(_forget, inputs, call))
         finally:
-            for end in [*(task.cancel for task in tasks), *(process.stop for process in processes.values())]:
-                end()
+            for task in tasks:
+                task.cancel()
+            for process in processes.values():
+                process.stop()
 
     def _opened(self, header: dict[str, Any], put: Put) -> _Served:
         """A long-lived process, run as a task of the server: it ends its process also after its stream has gone."""
