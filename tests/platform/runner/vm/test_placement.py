@@ -684,9 +684,9 @@ def test_the_pool_follows_the_current_size(harness: Harness) -> None:
 
 
 def test_a_placement_that_waited_for_its_workgroup_says_how_long(harness: Harness) -> None:
-    """2026-12-04: a start's step `vm` took 11 minutes (`path=clone`). Every choice of a workgroup - with the clone or
-    restart it ends in - runs under the workgroup's lock, so a start waits behind the others of its workgroup; the
-    placement line names that wait (`wg_wait_ms`) from `WG_WAIT_NOTED_S` on, a short one is left out (tests above)."""
+    """2026-12-04: a start's step `vm` took 11 minutes (`path=clone`). Every choice of a workgroup runs under the
+    workgroup's lock (its clones and restarts do not, `test_parallel_starts`); the placement line names that wait
+    (`wg_wait_ms`) from `WG_WAIT_NOTED_S` on, a short one is left out (tests above)."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     first = new_session(harness)
@@ -696,7 +696,7 @@ def test_a_placement_that_waited_for_its_workgroup_says_how_long(harness: Harnes
         later = [0.0]
         manager.env.clock = lambda: real() + later[0]
         lock = manager.lock(WG_A)
-        await lock.acquire()  # another start of the workgroup holds it (its clone runs)
+        await lock.acquire()  # another start of the workgroup holds it (it chooses)
         placing = asyncio.ensure_future(manager.ensure_vm(ORG, WG_A, session_id=first))
         while not getattr(lock, "_waiters", None):
             await asyncio.sleep(0.01)  # the placement asked and waits for the lock
@@ -714,7 +714,7 @@ def test_a_start_behind_others_of_its_workgroup_goes_back_to_the_hub(
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-2928 (2026-12-26: five sessions waited 6 to 15 minutes on one device): a start the hub places again does not
-    stay behind the clones of its workgroup longer than `LOCK_WAIT_S`; it is refused, so another device takes it. One
+    wait for its turn to choose longer than `LOCK_WAIT_S`; it is refused, so another device takes it. One
     without a task of the hub, and a resume, wait as before, and the lock is free for the next one."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
@@ -723,7 +723,7 @@ def test_a_start_behind_others_of_its_workgroup_goes_back_to_the_hub(
 
     async def body(manager: VmManager) -> Any:
         lock = manager.lock(WG_A)
-        await lock.acquire()  # another start of the workgroup holds it (its clone runs)
+        await lock.acquire()  # another start of the workgroup holds it (it chooses)
         with pytest.raises(RunnerError) as caught:
             await manager.ensure_vm(ORG, WG_A, session_id=first, task_id=str(uuid.uuid4()))
         patient = asyncio.ensure_future(manager.ensure_vm(ORG, WG_A, session_id=second))

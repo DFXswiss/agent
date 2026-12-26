@@ -226,6 +226,10 @@ def _unknown() -> int | None:
     return None
 
 
+def _no_claim(_vm_id: str) -> None:
+    return None
+
+
 def _not_measured(_lima_name: str) -> int | None:
     return None
 
@@ -271,8 +275,6 @@ def format_time(value: datetime) -> str:
 
 GIB_BYTES = 1024**3
 CONTAINER_FREE = "disk_container_free_mib"
-CONTAINER_GROWTH = "disk_container_growth_mib"
-CONTAINER_EXPECTED = "disk_container_expected_mib"
 CONTAINER_SIZE = "disk_container_size_mib"
 """The measured container figures of the heartbeat (`diskfit.Figures.heartbeat`, DISK-MEASURED.md)."""
 
@@ -892,12 +894,14 @@ class Pool:
         *,
         on_change: Callable[[], None],
         reserved: Callable[[], int],
+        on_take: Callable[[str], None] = _no_claim,
     ) -> None:
         self.env = env
         self.provisioner = provisioner
         self.filling = 0
         self._on_change = on_change
         self._reserved = reserved
+        self._on_take = on_take  # the start that takes a warm VM holds it until it booked it (`vm.claims`)
         # Held from a capacity check to its claim (`filling` here, `VmManager.reserved` for clones and restarts): the
         # check awaits the store, so without it two claimants could both take the last free slot. It is the device's
         # one transaction (`Admission.lock`), so the work VMs never claim the same RAM meanwhile.
@@ -905,10 +909,10 @@ class Pool:
         self._pool_disks: dict[str, int] = {}
         """`pool_disk_gib` per golden version."""
         self.disk_reserved = 0
-        """GiB checked under `slot_lock` that the store's rows do not show yet (`VmManager._slot`): the disk of a clone
-        until its row holds it, the growth of a restart until it ends, each as a start is charged
-        (`diskfit.start_gib`). Counted in `disk_room_gib` and, through
-        `Admission.pending_disk`, in the work VMs' disk room (`disk_in_flight`)."""
+        """GiB of the clones and restarts of workgroup VMs from the check under `slot_lock` until each start ended
+        (`VmManager._slot`), charged as every start (`diskfit.start_gib`): the measured free space does not show them
+        yet. Counted in `disk_room_mib` and, through `Admission.pending_disk`, in the work VMs' disk room
+        (`disk_in_flight`)."""
 
     async def pool_disk_gib(self, golden: GoldenRef) -> int:
         """The disk a pool VM cloned from `golden` gets (`clone_disk_gib` at the pool's cores), read from Lima once per
@@ -920,42 +924,29 @@ class Pool:
         return found
 
     def disk_in_flight(self) -> int:
-        """GiB of workgroup VMs in flight that no row shows yet (`disk_reserved` and the pool VMs being filled): the
-        device's `Admission.pending_disk`, which every area's disk room counts (ADR-1085 D3; review 1 of #1306: a
-        restart's growth was invisible to the work VMs)."""
+        """GiB of workgroup VMs being started (`disk_reserved` and the pool VMs being filled), each charged as a start
+        (`diskfit.start_gib`): the device's `Admission.pending_disk`, which every area's disk room counts (ADR-1085 D3;
+        review 1 of #1306: a restart's disk was invisible to the work VMs)."""
         filling = self.filling * diskfit.start_gib(self.env.settings.disk_gib) if self.filling else 0
         return self.disk_reserved + filling
 
-    async def disk_room_gib(self, *, reserve: bool = False) -> int | None:
-        """The device's last physical check of a new workgroup VM's disk, measured (owner order of 2026-12-19, #1855;
-        `agent_runner.vm.diskfit`): the measured free space of the VM volume's container (`VmEnv.disk_free_mib`: what
-        the host and every VM already wrote is out of it, so nothing of that is subtracted again) less what every disk
-        of the device is expected to take (`diskfit.Disk.expected_bytes`, ADR-2928: what it really holds decides, not
-        the size it could reach) - each workgroup VM row that is neither deleted nor stopped (a stopped VM cannot
-        grow; what it wrote is out of the free space, and its restart books its disk again, `_restart_disk`;
-        `diskfit.session_disks`), the other areas' VMs (`Usage.disk_gib`) and those in flight without
-        a row (the clones and restarts of `disk_reserved`, the pool VMs being filled) as starts are charged.
-        A device with work VMs reports the container's figures itself (`VmEnv.figures`, the work VM area's
-        `disk_container_free_mib` and `disk_container_expected_mib`, which hold every disk of the device and the disk
-        in flight): then exactly those, as the hub reads them. The same on every device class. The reserve is the
-        hub's rule, so a start the hub granted is never refused for it; `reserve` takes it out as well, for a VM the
-        hub did not ask for (`missing`). None: the free space is not known (the hub's judgement stands). Call it under
-        `slot_lock`."""
+    async def disk_room_mib(self) -> int | None:
+        """The device's last physical check of a workgroup VM's disk before it is cloned or started again: the hub's
+        rule with the hub's constants (ADR-2928, `agent_runner.vm.diskfit`), on what is measured now - the free space
+        of the VM volume's container less its reserve (`diskfit.reserve_mib`) less the VMs being started on the device
+        that the free space does not show yet, the workgroup VMs (`disk_in_flight`) and the other areas' VMs
+        (`Usage.disk_starting_gib`), each charged as a start (`diskfit.start_gib`). Never what running disks could
+        still take, never a number of VMs. A device with work VMs reports the container's figures itself
+        (`VmEnv.figures`): then exactly those, as the hub reads them. None: the free space is not known (the hub's
+        judgement stands). Call it under `slot_lock`."""
         measured = await self.env.figures()
-        if CONTAINER_FREE in measured and CONTAINER_GROWTH in measured:
-            used = measured.get(CONTAINER_EXPECTED, measured[CONTAINER_GROWTH])
-            kept = diskfit.reserve_mib(measured.get(CONTAINER_SIZE)) if reserve else 0
-            return (measured[CONTAINER_FREE] - used - kept) // 1024
-        free = self.env.disk_free_mib()
+        free = measured.get(CONTAINER_FREE)
+        if free is None:
+            free = self.env.disk_free_mib()
         if free is None:
             return None
-        found = await records.disks(self.env.db)
-        goldens = await records.golden_names(self.env.db)
-        disks = await asyncio.to_thread(diskfit.session_disks, found, goldens, self.env.allocated_of, GIB_BYTES)
-        rows = -(-sum(disk.expected_bytes for disk in disks) // GIB_BYTES)  # rounded up: no byte too many
-        other = (await self.env.other_usage()).disk_gib
-        kept = diskfit.reserve_mib(None) if reserve else 0
-        return (free - kept) // 1024 - (rows + other + self.disk_in_flight())
+        starting = self.disk_in_flight() + (await self.env.other_usage()).disk_starting_gib
+        return free - diskfit.reserve_mib(measured.get(CONTAINER_SIZE)) - 1024 * starting
 
     async def ready_disk_gib(self) -> int:
         """GiB of disk the ready pool VMs hold (state `pool`: unassigned, no workgroup and no session; a VM that boots
@@ -999,12 +990,12 @@ class Pool:
         waiting = sum(ticket.memory_mib for ticket in self.env.admission.reserving())
         room = capacity.slots_free_now - -(-waiting // vm_footprint_mib(self.env.settings.memory_mib))
         found = max(min(wanted, MAX_PARALLEL_FILLS - self.filling, room), 0)
-        disk = await self.disk_room_gib(reserve=True) if found else None
+        disk = await self.disk_room_mib() if found else None
         if disk is not None:
-            # a warm VM only where the reserve and one more start still fit beside it: what the space pass gives back
+            # a warm VM only where one more start still fits beside it and the reserve: what the space pass gives back
             # (`workvm.manager.WorkVms.space_pass`) is never filled again at once (ADR-2928)
-            clone = diskfit.start_gib(disk_gib or self.env.settings.disk_gib)
-            found = min(found, max(disk - diskfit.START_GIB, 0) // clone)
+            clone = 1024 * diskfit.start_gib(disk_gib or self.env.settings.disk_gib)
+            found = min(found, max(disk - 1024 * diskfit.START_GIB, 0) // clone)
         return found
 
     async def purge(self, golden: GoldenRef | None) -> int:
@@ -1134,6 +1125,7 @@ class Pool:
             row = await records.take_pool(env.db, golden.version, org_id, wg_id, env.now(), size=size, disk_gib=disk)
             if row is None:
                 return None
+            self._on_take(row.id)
             try:
                 if await env.operator_root_stale(row.lima_name):
                     # booted with the other operator-root value (ADR-465 addendum; the setting changed with the
