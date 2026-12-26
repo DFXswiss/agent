@@ -4,9 +4,9 @@
 // - "Net free over time" (`CapacityChart`): the hub's free device capacity in percent 0..100 per step - the total line,
 //   the hub's core-weighted average of the devices, and, for at most `DEVICE_LINES` devices, one line per device -, a
 //   step without a figure as a gap, with the range switch of "My subscriptions" (1 h to 90 days), the legend and the
-//   data table of the shared `Chart`, and the sentence that this is measured headroom, not schedulable capacity; when
-//   the hub has no total in the whole window although devices were measured (`total_missing.all`), one sentence from
-//   the hub's account says why - in place of "no data" when nothing is drawn, below the chart when device lines are;
+//   data table of the shared `Chart`, and the sentence that this is measured headroom, not schedulable capacity;
+//   without any total in the window although devices were measured (`total_missing.all`), one sentence from the hub's
+//   account says why: in place of "no data" when nothing is drawn, below the chart when device lines are;
 // - "Who used how much" (`RunnerUsage`): the runner capacity per person as the overview of "Who used how much" of the
 //   subscriptions shows its people - the figures of the hub's total, the ten people who used most, each with the hub's
 //   share as a bar and its core hours, and "Show all {n}" to the full list (`RunnerUsageScreen`), which keeps the range;
