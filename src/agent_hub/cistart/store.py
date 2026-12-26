@@ -130,9 +130,9 @@ TOTAL = (
     "SELECT count(*) FROM (SELECT 1 FROM hub.ci_start WHERE wg_id = %s AND repo = %s AND number = %s"
     " ORDER BY created_at DESC, id DESC LIMIT %s) AS c"
 )
-"""The starts of a pull request in the workgroup, counted up to the last parameter: at most so many entries of the index
-of its pages (`ci_start_newest`), in the index's order, so the planner takes no scan of the table that stops after so
-many matches."""
+"""The starts of a pull request in the workgroup, counted up to the last parameter: on a vacuumed table at most so many
+entries of the index of its pages (`ci_start_newest`), in the index's order; near that bound, on a table not yet
+vacuumed, the planner may scan and sort instead."""
 OPEN_OF_WGS = (
     f"SELECT {S_COLUMNS} FROM hub.ci_start s{CURRENT}"
     " WHERE s.wg_id = ANY(%s::uuid[]) AND s.state = 'open' AND s.created_at > %s ORDER BY s.created_at, s.id LIMIT %s"

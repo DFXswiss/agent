@@ -695,7 +695,8 @@ The limit and its measurement are those of [every hub API call answers within 10
 - Two reads sort rows after they read them: the findings of a record, at most 50, by position in PostgreSQL and with `order=class` by class in the hub, and the page of the earlier heads in its worst case (below).
   The measured plans of the other pages and of the totals read their index in its order ([P-PR2360](hub-call-inventory/P-PR2360.md), [P-PR2830](hub-call-inventory/P-PR2830.md)).
 - Two totals are counted when they are read: the records of a pull request ([P-PR2360](hub-call-inventory/P-PR2360.md)) and its starts of heavy checks ([P-PR2830](hub-call-inventory/P-PR2830.md)).
-  Each reads at most 10,001 entries of an index and stops there, so its cost does not grow with the data beyond that bound.
+  Each counts at most 10,001 rows, and on a vacuumed table it reads that many entries of an index and stops there, so its cost does not grow with the data beyond that bound.
+  Near the bound, on a table not yet vacuumed, PostgreSQL may scan and sort instead: a total took at most 47.7 ms at 50,000 records in the review of #2830.
 - The page of the earlier heads has at most 50 records, but it passes over the records of the current head in the range of the pull request, and no limit bounds how many these are.
   The worst case is a current head with very many records and fewer earlier ones than a page holds: PostgreSQL then reads the whole range of the pull request and sorts the few records it keeps.
   With 12,000 records at the current head, ten times the records of the busiest pull request of the timing test, the page and its total took at most 4.6 ms, and at most 47.8 ms after a restart with the page cache emptied.

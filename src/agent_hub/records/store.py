@@ -435,9 +435,10 @@ TOTAL_OUTSIDE: LiteralString = (
     "SELECT count(*) FROM (SELECT 1 FROM hub.pull_record WHERE pull_id = %(repo)s"
     " ORDER BY at DESC, id DESC LIMIT %(bound)s) AS c"
 )
-"""The records of a pull request, counted up to `bound` (`records_total`): at most `bound` entries of the index of its
-pages, in the index's order, so the planner takes no scan of the table that stops after `bound` matches. The statement
-names no organization, which the index does not hold; the caller has checked the row that owns the range (`_owns`)."""
+"""The records of a pull request, counted up to `bound` (`records_of_pull`): on a vacuumed table at most `bound` entries
+of the index of its pages, in the index's order; near the bound, on a table not yet vacuumed, the planner may scan and
+sort instead. The statement names no organization, which the index does not hold; the caller has checked the row that
+owns the range (`_owns`)."""
 TOTAL_EARLIER: LiteralString = (
     "SELECT count(*) FROM ((SELECT 1 FROM hub.pull_record WHERE repo_id = %(repo)s AND number = %(number)s"
     " AND head_sha < %(head)s ORDER BY head_sha, kind, at, id LIMIT %(bound)s) UNION ALL"
