@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 
 from agent_hub.contexts import watch as hub_watch
+from agent_hub.contexts import watch_text
 from agent_hub.features import AUTO_FIX_CONFLICTS, FEATURES, LOCAL, PR_OUTCOMES_BOOK, ROUNDS_FROM_HUB, Switches
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_watch import item, report, watched
@@ -22,11 +23,17 @@ __all__ = ["core_org"]
 
 def test_switched_off_the_item_is_as_before(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
     # off, the assignment runs the statement of before: `PULL_COLUMNS` alone, no column of ADR-2032; on, exactly the
-    # `END_COLUMNS` after them and nothing else
+    # `END_COLUMNS` and the hub's own judgement of the title and text after them
     assert "merged_at" not in hub_watch._ASSIGNED
     assert "GREATEST(cp.read_at" not in hub_watch._ASSIGNED
     assert hub_watch._assignment(hub_watch.PULL_COLUMNS) == hub_watch._ASSIGNED
-    assert hub_watch._ASSIGNED_ENDS.replace(f", {hub_watch.END_COLUMNS}", "", 1) == hub_watch._ASSIGNED
+    # what the hub's own judgement reads (`watch_text`, #3054) is in no part of the switched-off statement either
+    before = hub_watch._ASSIGNED_ENDS
+    for part in (f", {hub_watch.END_COLUMNS}", f", {watch_text.COLUMNS}", watch_text.JOIN, ", w.text_at"):
+        assert part not in hub_watch._ASSIGNED
+        assert before.count(part) == 1
+        before = before.replace(part, "")
+    assert before == hub_watch._ASSIGNED
     repo_id, updated = bound(checkpoints, core_org)
     (entry,) = watched(checkpoints)["items"]
     assert ("ended_at" in entry["pull"], "served_until" in entry["pull"]) == (False, False)

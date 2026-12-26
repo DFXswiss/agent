@@ -8,6 +8,7 @@ Amended by [ADR-1051](1051-github-budget-shared-across-the-executors.md) (2026-1
 across the central executors with floors the hub decides (writes never wait and are sent once at a closed gate; every
 request of a writing type is a write; the executor's own floors are 40 % and 15 % while it holds no view).
 Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper is gone, with its merge commit and its rounds; the background type `keeper` (§3) counts the reads of the conflict watch (and of the moved-target check until ADR-1316 P9b), and the watch skips a link for a round where the keeper skipped its round.
+Superseded in part by the last addendum of [ADR-370](370-github-quota.md) (2026-12-26, #3055): Git data travels over the Git protocol without the `git` binary, and what this decision says of `git` over HTTPS no longer holds.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-62](../KONZEPT.md#e-62); addendum 1 also [E-50](../KONZEPT.md#e-50), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no

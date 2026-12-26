@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner counts the accounts of its work VMs in VMs of four cores and holds back work VMs of one core that its RAM and CPU have room for"}
