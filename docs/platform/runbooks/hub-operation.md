@@ -145,6 +145,7 @@ Beside it the job `pulls.ready` builds the facts of the pull requests a merge wa
      `writer=yes` makes this installation the merge executor's token source where no shared provider is configured (ADR-1778 section 5); the read-only reader App of PRD gets `writer=no`.
      The record guards against a credential copied or configured by mistake; it is not signed, so whoever can set the hub's environment is trusted with it.
 5. Restart the hub; no line `agent-hub: github.credential_not_loaded` may appear, and the summary route `GET /v1/orgs/{org}/pulls/summary` names every core repository with its `read_at`, and an error per repository (`not_installed`, `forbidden`, `alias_unmapped`) says what is missing.
+   A repository whose entry of `core_repos.json` says `when: reached` (`21gifts/app`, `21gifts/api`) is missing there without an error until the App reaches it ([ADR-2869](../adr/2869-a-core-repository-of-a-second-organization-counts-once-the-app-reaches-it.md)).
 
 These settings are only for a hub without the one App of DFX Agent (ADR-1759): where `AGENT_HUB_DFX_APP_KEY_SOCKET` is set, the core pull reader, the glance and the central builds read through that App.
 The hub then refuses to start while any of `AGENT_HUB_GITHUB_APP_ID`, `AGENT_HUB_GITHUB_APP_INSTALLATION_ID` and `AGENT_HUB_GITHUB_APP_KEY` is set next to it (no parallel credentials).

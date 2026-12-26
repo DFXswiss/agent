@@ -2288,6 +2288,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Seit 2026-12-15 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Entscheid des Owners, wörtlich: „ja, entfernen, auch für docs“, auf die Frage, ob das Release-Gate aus `DFXswiss/packages` und auch aus `DFXswiss/docs` entfernt wird):
   Ein Kern-Repository ohne `staging` braucht für seinen Release-Pull-Request `develop` → `main` nur dessen eigene Prüfungen, kein Release-Review, kein Cloudflare-Security-Review und kein Release-Gate (Abschnitt 4).
   Für `staging` → `main` ändert sich nichts.
+  Seit 2026-12-26 (Abschnitt 12, Auftrag des Owners) gilt das nicht mehr für `DFXswiss/packages`: Es hat `staging` und ein Release-Gate wie `DFXswiss/agent`.
 - **Seit 2026-12-16 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Abschnitt 8, Entscheid des Owners, wörtlich: „das scheint mir ein fehler zu sein“ zu Suiten, die auf einen Start von Hand warten):
   In `DFXswiss/agent` startet das Release-Gate jede aufwendige Suite auf dem neuesten Head von `staging` selbst, einmal pro Head, auf GitHub Actions.
   Seit 2026-12-17 (Abschnitt 9) führt der Push nach `staging` die aufwendigen Suiten als aufgerufene Workflows eines Laufs von `release suites` aus, dessen Jobs in den Checks des Release-Pull-Requests stehen; der Start durch das Release-Gate bleibt der Rückfall.
@@ -3106,8 +3107,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   no new sessions while others have room.“
   Umgesetzt als achter Punkt der Ja-Nein-Frage vor der
   Reihenfolge (ADR-819 §5) ([ADR-910](adr/910-a-strained-device-takes-no-new-session-while-another-has-room.md)): ein Gerät, auf
-  dem VMs warten, das keinen freien VM-Platz hat oder dessen RAM knapp ist, ist kein Kandidat, solange ein anderes
-  aufnahmefähiges Gerät nichts davon hat.
+  dem VMs auf RAM warten oder dessen RAM oder Festplatte knapp ist, ist kein Kandidat, solange ein anderes
+  aufnahmefähiges Gerät nichts davon hat; die Zahl freier VM-Plätze entscheidet seit dem 2026-12-26 nichts mehr (E-84 Punkt 1, [ADR-2928](adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md)).
   Die Reihenfolge bleibt die Auslastung allein.
 - **Geändert am 2026-12-22 (Auftraggeber):** „die agent api muss doch wissen wie stark die runner frei sind, dafür braucht es doch diese zahl“ – gesagt über eine Zahl der freien Kapazität eines Geräts (1 ganz frei, 0 an der Grenze), die auch die Festplatte zählt.
   Seither hat jedes Gerät alle 15 Sekunden neben der Auslastung diese Zahl: den kleinsten der drei freien Anteile von CPU, RAM und Festplatte ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), D-2020-15).
@@ -3896,7 +3897,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Das ersetzt die frühere Fassung mit genau 12 Grössen von 1 bis 12 Kernen.
      Zu jedem Paket gehören gratis 15 GiB Festplatte: Eine VM mit N Paketen hat 15·N GiB.
      Die Festplatte folgt aus den Kernen, wird nie für sich gewählt und hat keinen eigenen Preis.
-     Auf Geräten der Klasse M6 wird sie nicht überbucht: Die Festplatten aller VMs, die ein solches Gerät vergibt, passen zusammen auf das Gerät (zur Klasse M5 Punkt 11).
+     **Es entscheidet, was wirklich frei ist, auf jeder Klasse gleich** (Entscheid des Auftraggebers vom 2026-12-26, intern#800, V1 und V2): Ein Gerät bekommt eine VM, wenn seine gemessene freie CPU, sein gemessener freier RAM und seine gemessene freie Festplatte sie halten.
+     Nie entscheidet eine Anzahl Plätze, Sitzungen oder VMs, und nie der schlimmste Fall, dass alle Festplatten zugleich voll werden.
+     Von der freien Festplatte bleibt eine feste Reserve frei, ein Zehntel und mindestens 20 GiB, und abgezogen wird, was seit der Messung zugesagt ist; eine neue VM zählt mit dem, was sie beim Start wirklich braucht, höchstens 16 GiB.
+     Die Summe der Nenngrössen darf damit grösser sein als das Gerät; an der Reserve kommt nichts Neues dazu, und das Gerät gibt Platz zurück ([ADR-2928](adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md)).
+     Das ersetzt den früheren Satz, dass die Festplatte auf der Klasse M6 nicht überbucht wird.
      Herleitung der 15 GiB (Messung auf dem Mac Mini M6 der Plattform, 2026-12-14): eine SSD von 256 GB gibt etwa 245 GB = 228 GiB; 12 × 15 = 180 GiB lassen 48 GiB (etwa 52 GB) für macOS, Images und den Runner.
      15 GiB ist die grösste ganze Zahl mit sicherer Reserve: 16 GiB liessen nur 36 GiB, ohne Platz für ein macOS-Update, und 20 GiB je Paket (240 GiB) passten nicht ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) D3).
   2. **Die einzige Grössenangabe sind die Kerne; ohne sie 1 Kern.**
@@ -3918,7 +3923,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Die Preisliste dafür gilt erst, wenn der Auftraggeber die Abrechnung einschaltet.
   6. **Noch kein Überbuchen.**
      Ein Gerät vergibt nicht mehr Pakete, als es hat; leichtes Überbuchen bei mehreren Kunden ist ausdrücklich noch nicht angeordnet.
-     Das ist entschieden, aber für die Kerne noch nicht gebaut: Die Zulassung eines Geräts zählt RAM (mit Reserve) und Festplatte, nicht die Kerne, und [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) ändert sie nicht; die VMs eines Geräts können zusammen mehr Kerne haben als das Gerät („What stays open“, Teil D).
+     Das ist entschieden, aber für die Kerne noch nicht gebaut: Die Zulassung eines Geräts prüft freie CPU, freien RAM und freie Festplatte (Punkt 1), nicht die Summe der vergebenen Kerne, und [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) ändert sie nicht; die VMs eines Geräts können zusammen mehr Kerne haben als das Gerät („What stays open“, Teil D).
   7. **Kein Überschuss im ersten Jahr.**
      Der Preis ist so kalkuliert, dass die Beschaffung eines Geräts plus der Strom eines Jahres gleich den Einnahmen eines Jahres bei 25 % Auslastung nach Abzug des Referrals sind; Steuern und alle übrigen Abgaben bleiben aussen vor.
      Herleitung: ein Mac Mini M6 (12 Kerne, 32 GB, 256 GB) kostet CHF 1'299 (Schweizer Listenpreis inkl. MWST) = USD 1'511.78 bei 1 CHF = 1.1638 USD (Kurs vom 2026-12-11).
@@ -3971,7 +3976,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
       Messung auf der laufenden Plattform am 2026-12-14 gegen 09:10 UTC: Session-VMs haben auf den beiden Mac Studio 12 vCPU und 8 GiB, auf dem Mac Mini M6 4 vCPU und 8 GiB; Arbeits-VMs meist 4 vCPU und 8 GiB, sonst 8/16 oder 16/32.
       Gleichzeitig liefen auf dem Mac Studio mit 256 GB 3 Session- und 18 Arbeits-VMs (etwa 152 vCPU auf 36 Kernen), auf dem mit 512 GB 6 und 41 (etwa 248 vCPU auf 36 Kernen), auf dem Mac Mini 2 und 4 (24 vCPU auf 12 Kernen).
       Über 1'392 Aufgaben seit dem 2026-12-02 waren 49'932 vCPU-Stunden und 71'039 GiB-Stunden reserviert, etwa 1,4 GiB je vCPU; mit 6 GiB je vCPU hätte der Mac Studio mit 512 GB nur etwa 81 vCPU gehalten, der mit 256 GB etwa 38.
-      Regel: Die Änderung darf nicht verringern, wie viele VMs die eigenen Geräte des Betreibers gleichzeitig halten; deshalb gilt die Prüfung der Festplattensumme (kein Überbuchen der Festplatte) nur für die Klasse M6.
+      Regel: Die Änderung darf nicht verringern, wie viele VMs die eigenen Geräte des Betreibers gleichzeitig halten; deshalb galt die Prüfung der Festplattensumme nur für die Klasse M6; seit dem 2026-12-26 gibt es sie auf keiner Klasse mehr (Punkt 1).
       Folgen: Session-VMs haben 4 Kerne und 8 GiB, also weniger vCPU als die 12, die sie heute auf den Mac Studio haben, bei gleichem RAM.
       Arbeits-VMs mit 16 Kernen gibt es weiter auf M5, auf M6 ist die grösste 12.
       Die Klasse M5 wird nie verrechnet, nie einer anderen Organisation angeboten, hat keinen Kundenpreis und steht nicht auf der Seite; sie bleibt dem DFX-Workspace.
@@ -4406,6 +4411,19 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Es prüft Signatur und Commit selbst; ohne gültige Freigabe passiert nichts.
      Dafür läuft ein weiterer Dienst, der nichts anderes tut ([ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) Abschnitt 14).
      Builds, Tests, Sessions und jede andere Arbeit bleiben ausgeschlossen, und es kommt kein SSH-Schlüssel dazu.
+- **Amendment of 2026-12-26 (owner):**
+  1. **One job.**
+     A runner device has exactly one job: to host Lima VMs.
+     The hub orders a VM, the device runs it, the work is done, the VM is ended.
+  2. **The same after every VM.**
+     After a VM ended the device is as it was before the VM started: its disk, directories, volumes, accounts and processes, and what the hub reserves on it.
+     A VM that ended leaves no disk, clone base, cache, log or record of its own on the device.
+  3. **A fixed base state.**
+     What must exist before a VM starts is the base state of the device: macOS, Lima, the one program of the platform, the service that updates it (point 5 of the rule above) and one current boot image per kind of VM.
+     It is listed with its size in [runner-host-inventory.md](runner-host-inventory.md), and it never grows with the number of VMs that ran.
+  4. **Only the packages of the job.**
+     Only the software that hosting a Lima VM needs is installed; everything else is uninstalled.
+  5. The target lies in points 1 to 4 and in the rule above; what an installation carries beyond it until its work package is an open deviation, named in [runner-host-inventory.md](runner-host-inventory.md), never a permission.
 - **Wortlaut:** „so ein hanger darf niemals passieren!“ – „die runner wie [a production runner device] dürfen auf dem macOS maximal eine ganz ganz kleine Software laufen haben die Lim VM Für Agent Hub startet und beendet bzw löscht. niemals mehr!“ –
   „die gesamte Agent Logik gehört wenn immer möglich in agent core in die Zentrale oder wenn nötig in die Lim VM hinein, nicht ins MacOS.“ –
   „Das ganze muss vollständig robust gebaut sein, so dass im schlimmsten Fall eine LIM VM Blockiert, aber eine Blockierung auf MacOS Ebene darf niemals passieren!“

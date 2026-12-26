@@ -72,6 +72,7 @@ The design also needed the workgroup keys on that device to seal names, titles a
 - The document names two repositories without their names (the private API repository, the organization's internal repository); the file names them by an alias (`api`, `internal`), and the hub's environment maps each alias to its `owner/name` (`AGENT_HUB_CORE_REPO_ALIASES`, for example `api=DFXswiss/<name>`), so no private name enters this public repository.
 - At start and every 10 minutes the hub writes the file's list into `hub.core_repo`: a new repository gets a row (`listed_at`), a repository no longer in the file gets `unlisted_at` and is no longer read, and its rows stay (E-66).
 - An alias without a mapping, or a repository the App cannot read, is kept with its error (`read_error`: `alias_unmapped`, `not_installed`, `forbidden`) and shown in every answer; it is never skipped silently.
+  Amended by [ADR-2869](2869-a-core-repository-of-a-second-organization-counts-once-the-app-reaches-it.md) (2026-12-26): an entry with `when: reached` is no core repository while the App does not reach it, so it has no listed row and no error until then.
 - The repositories belong to the organization the environment names (`AGENT_HUB_CORE_REPOS_ORG`, the DFX organization's ID in each environment); there is no manual watch, and the routes `repo-watches` of ADR-1035 are retired.
 
 ### 2. Who reads GitHub: the hub, with a read-only GitHub App of its own
