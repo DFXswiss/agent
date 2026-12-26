@@ -22,6 +22,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.subscriptions import history, jobs, steps, summary
 from agent_hub.subscriptions.store import store_reading
+from tests.platform.hub.models.steps_support import drained
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_quotas import _subscription
 from tests.platform.hub.models.test_subscription_history import _further
@@ -401,5 +402,13 @@ def test_two_readings_of_one_record_in_different_buckets_meet_on_the_callers_loc
     assert not thread.is_alive()
     assert errors == []
     found = _table(meter, record, writer.id)
-    assert found == _reference(meter, record, writer.id)
+    reference = _reference(meter, record, writer.id)
+    # the second reading saw the first: the steps near it before its own take the first (a reading that missed it
+    # writes no step before its own); the job writes the rest of the three hours between them
+    assert {key: found[key] for key in found} == {key: reference[key] for key in found}
+    size = 300_000
+    assert (300, summary.ms_of(second) // size * size - (steps.LIVE - 1) * size) in found
+    drained(keys.hub)
+    found = _table(meter, record, writer.id)
+    assert found == reference
     assert {at for at, _general, _fable in found.values()} == {summary.ms_of(first), summary.ms_of(second)}

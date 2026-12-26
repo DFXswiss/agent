@@ -20,7 +20,7 @@ import pytest
 
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import coursepages, stepcourse, summary
-from tests.platform.hub.models.steps_support import filled
+from tests.platform.hub.models.steps_support import drained, filled
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_subscription_step_course import _reference, _Scene, _window
 from tests.platform.hub.models.test_subscription_summary import _record, _use
@@ -143,6 +143,7 @@ def test_a_subscription_added_or_removed_between_pages_starts_the_course_again(
     assert first["history_page"]["next"] is not None
     if change == "added":
         _shared(scene)
+        drained(keys.hub)  # the steps its requests left after a gap, as the job subscriptions.fill_gaps writes them
     else:
         keys.bill.meter.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", scene.shared)
     countable = _countable(scene)

@@ -29,7 +29,7 @@ hub/attention,2026-12-25T19:24:08Z,87.408,2,pass,
 
 hub/audit,2026-12-25T14:14:16Z,100.456,2,pass,
 
-hub/auth,2026-12-25T10:09:00Z,104.020,2,pass,
+hub/auth,2026-12-26T10:15:06Z,128.827,2,pass,
 
 hub/autofix,2026-12-25T00:18:56Z,111.126,4,pass,
 
@@ -43,7 +43,7 @@ hub/automerge: decisions of the hub,2026-12-25T11:42:20Z,277.491,4,pass,
 
 hub/automerge: read reasons,2026-12-25T02:25:49Z,247.635,4,pass,
 
-hub/backup,2026-12-25T14:33:51Z,41.930,2,pass,
+hub/backup,2026-12-26T10:17:44Z,60.705,2,pass,
 
 hub/backup: restore,2026-12-25T08:38:53Z,375.253,2,pass,
 
@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-25T11:22:45Z,77.922,4,pass,
+hub/crypto and db,2026-12-26T10:26:50Z,120.593,2,pass,
 
 hub/dates and events,2026-12-25T18:35:10Z,217.419,2,pass,
 
@@ -145,7 +145,7 @@ hub/models: replay and refusals,2026-12-25T05:00:24Z,89.362,4,fail,
 
 hub/models: reviews,2026-12-25T05:16:01Z,416.384,4,fail,
 
-hub/models: subscriptions,2026-12-25T07:49:52Z,344.017,2,pass,
+hub/models: subscriptions,2026-12-26T10:07:56Z,410.950,2,pass,
 
 hub/monitor operations,2026-12-25T04:52:06Z,205.222,4,pass,
 
@@ -211,7 +211,7 @@ hub/stream,2026-12-25T03:51:51Z,177.564,4,pass,
 
 hub/stream: terminal,2026-12-25T03:53:59Z,15.366,4,pass,
 
-hub/subscriptions,2026-12-25T11:24:47Z,204.589,4,pass,
+hub/subscriptions,2026-12-26T10:22:32Z,259.357,2,pass,
 
 hub/supervision,2026-12-25T03:54:23Z,134.678,4,pass,
 

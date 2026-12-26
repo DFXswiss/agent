@@ -12,11 +12,16 @@ sample. What the rows do not hold is the same function, read by a probe of the s
   `min(until, now)`, its figure at `min(end, now)`, as develop evaluates it (`PROBE_*`);
 - a step after the step of a subscription's newest sample, which has no row: that newest sample, found by the same
   probe (nothing is newer before the probe's time), its figure at each step's end;
-- a step without a row after one with a row (a gap, which the write path leaves only where a record changed owners):
-  the sample of the row before it (`GAP_RECORD`, by its time). A token file has no owners: the write path writes a
-  device's steps of a file without a gap, in the transaction of the sample, up to the step of its newest sample, the
-  sample its probe gives (`steps.write_file`; the backfill is done before the read runs), so its rows leave no step to a
-  gap's sample.
+- a step without a row after one with a row (a gap, which the rows leave where a record changed owners): the sample of
+  the row before it (`GAP_RECORD`, by its time). A token file has no owners: its steps up to the step of its newest
+  sample, the sample its probe gives, have rows (`steps.write_file`; the backfill is done before the read runs), so its
+  rows leave no step to a gap's sample.
+
+After a stretch without samples longer than `steps.LIVE` steps the request writes only the steps near the new sample,
+and the job `subscriptions.fill_gaps` writes the rest within seconds (`steps.fill_gap`, every `jobs.GAP_SECONDS`).
+Until then such a step of a record takes the sample of the row before it as above, and a step of a token file, or a
+step before the first row of the span, has no figure; after a late sample a step beyond the ones near it keeps the row
+of the older sample. The read does not wait for the job: the course is the samples' again once its pass is done.
 
 Which samples count is develop's (`history.own_rows`, `history.shared_rows`, `history.operator_rows`):
 

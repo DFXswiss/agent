@@ -1144,6 +1144,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the same per device and token file; the samples are in operator_sample and row_history"
             " (subscriptions.steps, 20261224091001_subscription_step)",
         ),
+        "subscription_step_gap": (
+            "3c",
+            "the key of a record's sample whose steps a request wrote only near it, deleted when the job"
+            " subscriptions.fill_gaps has written the rest; the samples are in subscription_sample and row_history"
+            " (subscriptions.steps, 20261226092037_subscription_step_gap)",
+        ),
+        "operator_step_gap": (
+            "3c",
+            "the same per device's sample of a token file; the samples are in operator_sample and row_history"
+            " (subscriptions.steps, 20261226092037_subscription_step_gap)",
+        ),
         "runner_usage_entity": (
             "3c",
             "a session's or work VM's first and last measured 5-minute bucket and its person, widened only by the"

@@ -229,6 +229,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per device, token file, step length and step, kept as subscription_step"
             " (20261224091001_subscription_step)",
         ),
+        "subscription_step_gap": (
+            "retention",
+            "one row per record's sample whose steps a request wrote only near the sample; the job"
+            " subscriptions.fill_gaps writes the rest and deletes the row within seconds, and a pruned sample's row"
+            " goes with its next pass (20261226092037_subscription_step_gap)",
+        ),
+        "operator_step_gap": (
+            "retention",
+            "the same per device's sample of a token file (20261226092037_subscription_step_gap)",
+        ),
         "ceremony": (
             "retention",
             "passkey ceremonies live 300 s, purged after a day; kept in row_history without challenge and hub value",

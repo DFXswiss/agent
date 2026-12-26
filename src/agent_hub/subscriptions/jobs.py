@@ -5,7 +5,11 @@ their length no longer keeps, for the next bounded batch of records and devices 
 a subscription that is still measured loses them with its next sample already); `subscriptions.fill_steps` writes the
 steps of the samples kept before the write path existed, `FILL_STEPS` steps of `agent_hub.subscriptions.steps.fill`
 per pass, each in its own transaction with a pause after it (the job runs in the hub's process beside its requests),
-until its cursor is done - after that a pass reads only the cursor's row; `subscriptions.fill_usage_hours` sums the
+until its cursor is done - after that a pass reads only the cursor's row; `subscriptions.fill_gaps` writes, every
+`GAP_SECONDS`, the steps a request left to it after a gap (`agent_hub.subscriptions.steps.fill_gap`, migration
+`20261226092037_subscription_step_gap`), at most `GAP_STEPS` samples per pass, each in its own transaction with the
+pause of the backfill after it - with no gap left a pass is one transaction of two probes;
+`subscriptions.fill_usage_hours` sums the
 hours of the token use stored before its trigger existed (`agent_hub.subscriptions.usagehours`), one hour per
 transaction, at the first start of this release before the hub serves a request (`at_start`, as
 `orgs.fill_member_spans`: no request reads the five-minute rows of a whole week) - after that a pass reads only its row;
@@ -39,6 +43,11 @@ FILL_STEPS = 20
 """The steps of one pass of the backfill."""
 FILL_PAUSE_SECONDS = 0.05
 """The pause after each step of the backfill (as `agent_hub.tasks.kept.PAUSE_SECONDS`)."""
+GAP_SECONDS = 5.0
+"""The time between two passes of `subscriptions.fill_gaps`: how long at most a step a request left after a gap waits
+for its row while no pass is behind."""
+GAP_STEPS = 20
+"""The samples one pass of `subscriptions.fill_gaps` completes, each in its own transaction."""
 
 
 def prune_history(context: Any) -> int:
@@ -86,6 +95,20 @@ def fill_steps(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> 
     return written
 
 
+def fill_gaps(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
+    """One pass of `subscriptions.fill_gaps` (module docstring): steps of `steps.fill_gap` until no gap is left or
+    `GAP_STEPS`, each in its own transaction and followed by `sleep` of the pause; the number of rows written."""
+    written = 0
+    for _ in range(GAP_STEPS):
+        with transaction(context.pool) as connection:
+            found = steps.fill_gap(connection)
+        if found is None:
+            break
+        written += found
+        sleep(FILL_PAUSE_SECONDS)
+    return written
+
+
 def fill_usage_hours(context: Any) -> int:
     """One pass of the back-fill of the token use per hour (module docstring): its row when it is missing, then one hour
     after the other, each in its own transaction, until none is left (at most the hours of `usagehours.SPAN`) or one
@@ -123,6 +146,7 @@ JOBS = (
     Job("subscriptions.prune_history", float(SAMPLE_SECONDS), prune_history, initial_delay_seconds=60.0),
     Job("subscriptions.prune_steps", float(SAMPLE_SECONDS), StepSweep(), initial_delay_seconds=90.0),
     Job("subscriptions.fill_steps", FILL_SECONDS, fill_steps, initial_delay_seconds=120.0),
+    Job("subscriptions.fill_gaps", GAP_SECONDS, fill_gaps, initial_delay_seconds=GAP_SECONDS),
     Job("subscriptions.fill_usage_hours", FILL_SECONDS, fill_usage_hours, at_start=True),
     Job("subscriptions.warm_signatures", WARM_SECONDS, warm_signatures, initial_delay_seconds=0.0, at_start=True),
     Job("subscriptions.prune_rotations", float(SAMPLE_SECONDS), prune_rotations, initial_delay_seconds=150.0),
