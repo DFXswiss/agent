@@ -980,13 +980,11 @@ def test_the_lifecycle_writer_answers_the_head_github_marked_ready() -> None:
 
 def test_the_lifecycle_writer_takes_the_readers_node_id() -> None:
     """`live.GitHubWriter` writes the hub's Ready and its compensation with the node ID the write names (the central
-    reader's, E-93) and reads none of its own; a write without one reads it as before."""
+    reader's, E-93) and reads none of its own; a write without one is refused before any call."""
     calls: list[tuple[str, str, Any]] = []
 
     def call(method: str, path: str, body: Any) -> tuple[int, Any]:
         calls.append((method, path, body))
-        if method == "GET":
-            return 200, {"node_id": "PR_read"}
         return 200, {"data": {}}
 
     writer = live.GitHubWriter(call, {})
@@ -996,9 +994,9 @@ def test_the_lifecycle_writer_takes_the_readers_node_id() -> None:
     assert "markPullRequestReadyForReview" in calls[0][2]["query"]
     assert "convertPullRequestToDraft" in calls[1][2]["query"]
     calls.clear()
-    writer.write(live.Write(REPO, 7, "feature", HEAD, "ready", {}, org=ORG))
-    assert [method for method, _path, _body in calls] == ["GET", "POST"]
-    assert calls[1][2]["variables"]["id"] == "PR_read"
+    with pytest.raises(live.WriteRefused, match="no_node_id"):
+        writer.write(live.Write(REPO, 7, "feature", HEAD, "ready", {}, org=ORG))
+    assert calls == []
 
 
 # --- every path of the job (A38 rule 2) ---------------------------------------------------------------------------

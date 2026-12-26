@@ -16,6 +16,7 @@ import { at, record } from '../core/attention/rows';
 import { notification } from '../core/notifications/rows';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { explained } from './explained';
 
 afterEach(() => cleanup());
 
@@ -143,6 +144,8 @@ describe('every open step on the sub-page of the situations', () => {
     await waitFor(() => expect(screen.getAllByTestId('home.steps.open')).toHaveLength(12));
     expect(screen.getByTestId('home.steps.page.count')).toHaveAttribute('data-count', '12');
     expect(screen.getByTestId('home.steps.page.back')).toHaveAttribute('href', `/o/${t.org}`);
+    // how the list works stands behind the (i) of its heading, also that completing the task approves nothing
+    expect(explained('home.steps.info')).toMatch(/longest waiting first.*completing the task alone approves nothing/);
   });
 
   it('reads the next page of the hub on request', async () => {

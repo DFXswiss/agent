@@ -38,6 +38,7 @@ READ_TOOLS = frozenset(
         "get_task_messages",
         "get_whiteboard",
         "get_notifications",
+        "read_skill",
         "get_operation",
         "list_operations",
         "get_subagent_result",

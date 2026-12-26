@@ -47,7 +47,7 @@ async function counts(
   await openMoreTiles(page);
   for (const [name, count] of Object.entries(numbers))
     await expect(tile(page, name)).toHaveAttribute('data-count', String(count), wait);
-  for (const name of ['person', 'merge', 'decision', 'paused', 'todo'])
+  for (const name of ['person', 'merge', 'pull', 'decision', 'paused', 'todo'])
     await expect(tile(page, name)).toHaveAttribute('data-count', '0');
   await expect(tile(page, 'done')).toHaveAttribute('data-count', String(today), wait);
 }
@@ -130,7 +130,7 @@ test('the situations show one overview of all tasks, each counted once, a tile l
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/situation$`));
   await counts(page, { answer: 1, stuck: 1, result: 1, working: 1 }, 1);
   await expect(page.getByTestId('attention.counters')).toHaveCount(0);
-  await expect(page.getByTestId('overview.more.panel').locator('button[data-count]')).toHaveCount(10);
+  await expect(page.getByTestId('overview.more.panel').locator('button[data-count]')).toHaveCount(11);
   await expect(tile(page, 'answer')).toHaveAttribute('aria-pressed', 'true');
   await expect(titles(page, 'situation:answer')).toHaveText([ASK]);
   expect(await layoutProblems(page)).toEqual([]);

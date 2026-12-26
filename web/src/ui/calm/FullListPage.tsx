@@ -17,7 +17,7 @@
 import '../../core/i18n/lazy/calm';
 import { type ComponentType, type ReactNode, useCallback, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { type AddressChanges, SEARCH_KEY, searchMatches, SORT_KEY } from '../../core/calm/query';
+import { activeKeys, type AddressChanges, SEARCH_KEY, searchMatches, SORT_KEY } from '../../core/calm/query';
 import { formatNumber } from '../../core/i18n';
 import type { ListId } from '../../core/lists/ids';
 import { useI18n } from '../i18n';
@@ -55,6 +55,8 @@ export interface PageFilters extends CustomFilters {
 /** What every sub-page of this shell has. */
 interface ShellProps {
   readonly title: string;
+  /** The (i) of the heading (`calm/Info.tsx`), beside it: how the list works, never a sentence in `intro`. */
+  readonly info?: ReactNode;
   /** The landing page this list belongs to. */
   readonly back: { readonly to: string; readonly label: string };
   /** The accessible name of the search field (default "Search"). */
@@ -172,11 +174,16 @@ function useListBar(
   const addressed = useUrlFilters(keys);
   const { write } = addressed;
   const [typed, setTyped] = useState('');
-  const values = useMemo(
-    () => (local ? { ...addressed.values, [SEARCH_KEY]: typed } : addressed.values),
-    [local, addressed.values, typed],
-  );
-  const active = local && typed !== '' ? [SEARCH_KEY, ...addressed.active] : addressed.active;
+  // a filter whose "All" has a value of its own (`FilterDef.all`) is not set with it, no more than without a value
+  const values = useMemo(() => {
+    const unset = filters.filter((filter) => filter.all !== undefined && addressed.values[filter.key] === filter.all);
+    return {
+      ...addressed.values,
+      ...Object.fromEntries(unset.map((filter) => [filter.key, ''])),
+      ...(local && { [SEARCH_KEY]: typed }),
+    };
+  }, [local, addressed.values, typed, filters]);
+  const active = activeKeys(values, local ? [SEARCH_KEY, ...keys] : keys);
   const setAddressed = addressed.set;
   const set = useCallback(
     (key: string, value: string) => (local && key === SEARCH_KEY ? setTyped(value) : setAddressed(key, value)),
@@ -206,6 +213,16 @@ function useListBar(
   return { bar, values, query, filtered };
 }
 
+/** The heading of a list with its (i) beside it; whatever stands after it moves to the right. */
+function Titled({ heading, info }: { readonly heading: ReactNode; readonly info: ReactNode }) {
+  return (
+    <div className="mr-auto flex min-w-0 items-center gap-x-1">
+      {heading}
+      {info}
+    </div>
+  );
+}
+
 export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBodyProps) {
   const { title, back, filters = NO_FILTERS, custom, moreKey, testId = 'calm.list' } = props;
   const searched = 'body' in props ? props.search === true : props.text !== undefined;
@@ -218,9 +235,14 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
           belongs to as a quiet button named by that page at the right, wrapping below the heading where the row is
           too narrow */}
       <header className="flex min-w-0 flex-wrap items-center gap-4 md:-mb-2">
-        <h1 className={`${PAGE_TITLE} mr-auto`} data-testid={`${testId}.title`}>
-          {title}
-        </h1>
+        <Titled
+          heading={
+            <h1 className={PAGE_TITLE} data-testid={`${testId}.title`}>
+              {title}
+            </h1>
+          }
+          info={props.info}
+        />
         <Link className={BACK} to={back.to} data-testid={`${testId}.back`}>
           {back.label}
         </Link>
@@ -272,9 +294,14 @@ export function FullListSection<T>(props: FullListSectionProps<T>) {
   return (
     <section id={id} aria-labelledby={heading} className="flex min-w-0 scroll-mt-4 flex-col gap-4" data-testid={testId}>
       <header className="flex min-w-0 flex-wrap items-center gap-4">
-        <h2 id={heading} className="mr-auto min-w-0 text-lg font-bold text-gray-900" data-testid={`${testId}.title`}>
-          {title}
-        </h2>
+        <Titled
+          heading={
+            <h2 id={heading} className="min-w-0 text-lg font-bold text-gray-900" data-testid={`${testId}.title`}>
+              {title}
+            </h2>
+          }
+          info={props.info}
+        />
         {props.tools}
       </header>
       {props.intro !== undefined && (

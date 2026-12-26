@@ -193,7 +193,7 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
             Attention("needs_decision", "question", "operation", OP),
         ),
         (
-            _inputs("idle", main_state="idle", pulls_open=True, asked=_op("human.approval", "succeeded")),
+            _inputs("idle", main_state="idle", pull="merge", asked=_op("human.approval", "succeeded")),
             Attention("needs_decision", "approval", "operation", OP),
         ),
         (
@@ -203,7 +203,7 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
         # ADR-1490: an escalation of the hub's supervision comes before the merge, after an untold conflict and a
         # question, and never while the task works
         (
-            _inputs("idle", main_state="idle", pulls_open=True, pulls_unfinished=True),
+            _inputs("idle", main_state="idle", pull="pull_review_missing", pulls_unfinished=True),
             Attention("blocked", "pulls_unfinished", "session", MAIN),
         ),
         (
@@ -365,7 +365,7 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
         # it, before its own pull request and conflict; the used-up credit comes first, a session at work shows itself
         (_inputs("idle", main_id=None, step_of=PERSON), Attention("needs_decision", "assigned", "user", PERSON)),
         (
-            _inputs("idle", main_state="idle", step_of=PERSON, pulls_open=True, conflict_untold=True),
+            _inputs("idle", main_state="idle", step_of=PERSON, pull="merge", conflict_untold=True),
             Attention("needs_decision", "assigned", "user", PERSON),
         ),
         (
@@ -489,6 +489,7 @@ WORK_BY_SITUATION = {
     "decision": "waiting",
     "stuck": "noagent",
     "paused": "noagent",
+    "pull": "noagent",
     "result": "noagent",
     "todo": "noagent",
     "working": "working",

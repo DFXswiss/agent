@@ -13,6 +13,7 @@ import { loadOpenSteps, type OpenStep, type OpenSteps } from '../../../core/atte
 import { parseTime } from '../../../core/encoding/time';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { FullListPage } from '../../calm/FullListPage';
+import { Info } from '../../calm/Info';
 import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { TimeLabel } from '../../calm/TimeLabel';
@@ -157,12 +158,12 @@ export function OpenStepsPage({ org }: { readonly org: string }) {
       title={t('home.steps.title')}
       back={{ to: `/o/${encodeURIComponent(org)}`, label: t('home.nav') }}
       testId="home.steps.page"
-      intro={
-        <>
-          <p className="text-sm text-gray-700">{t('home.steps.hint')}</p>
-          <StaleFailure {...status} />
-        </>
+      info={
+        <Info topic={t('home.steps.title')} testId="home.steps.info">
+          {t('home.steps.hint')}
+        </Info>
       }
+      intro={<StaleFailure {...status} />}
       listId="attention.list"
       items={found?.steps ?? []}
       getKey={stepKey}

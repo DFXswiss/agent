@@ -52,7 +52,7 @@
   "availability.ahead": "+24 h",
   "availability.trend": "DFX Workspace over the last 24 hours, {percent} free now",
   "steps.title": "Open steps: only you can do this",
-  "steps.hint": "Across all your organizations, the most urgent and longest waiting first. A step stays here until you complete its task; the agent then goes on.",
+  "steps.hint": "Across all your organizations, the most urgent and longest waiting first. A step stays here until you complete its task; the agent then goes on. If it asks for your approval, write that on the task's whiteboard first: completing the task alone approves nothing.",
   "steps.untitled": "Step without a readable title",
   "steps.empty": "No open step waits for you.",
   "steps.failed": "The open steps could not be read: {reason}",
