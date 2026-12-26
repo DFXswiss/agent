@@ -222,7 +222,7 @@
   "program.name": "Your {program} subscription",
   "shared.title": "Used by your tasks, owned by others",
   "mine.link": "Your use of it and your tasks on it: Who used how much",
-  "shared.hint": "Subscriptions of an organization, shared with your organizations or of the operator's pool: your sessions may use them, and they count in “net free” and “usable now”. Each one shows the subscription's e-mail address where it is stored, encrypted for the members. Where it is still missing, the row says why, with the subscription's ID. You cannot change these subscriptions.",
+  "shared.hint": "Your sessions may use these subscriptions, and they count in “net free” and “usable now”. Where a subscription's e-mail address is missing, the row says why, with its ID. You cannot change these subscriptions.",
   "shared.group.org": "Shared with the organization",
   "shared.group.pool": "The operator's pool",
   "start.heading": "Subscriptions: net free",

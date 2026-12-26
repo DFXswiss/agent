@@ -1,6 +1,6 @@
 // The parts the pages of "Who used how much" share (ADR-103, calm pages ADR-796): the period switch (the running
 // 5-hour window, the running week or a chosen span, kept in the address by `useUsagePeriod`), the state of the read
-// (loading, a failure with "Reload", an invalid span), the explanations of the figures (closed until asked for) and
+// (loading, a failure with "Reload", an invalid span), the explanation of the figures behind the (i) of the list they stand in (`UsageInfo`) and
 // one subscription as a row – its name, the used share of its measured window as a bar, the time to its reset and the
 // people who used most of it. The row leads to the page of the subscription, where its people, their tokens and their
 // sessions are.
@@ -8,7 +8,7 @@ import { Link } from 'react-router-dom';
 import { formatPercent } from '../../core/monitoring/units';
 import { MAX_DAYS, PERIODS, type SubscriptionUsage } from '../../core/subscriptions/usage';
 import { barLevel, topPeople } from '../../core/subscriptions/usage-view';
-import { Disclosure } from '../calm/Disclosure';
+import { Info } from '../calm/Info';
 import { NameWithId } from '../calm/NameWithId';
 import { TimeLabel } from '../calm/TimeLabel';
 import type { Tone } from '../calm/tone';
@@ -100,22 +100,29 @@ export function UsageStatus({ usage }: { readonly usage: UsageState }) {
   return null;
 }
 
-/** What the figures mean, closed until asked for (`?explain=1` opens it): the share of the quota is an estimate (or,
- *  for a chosen span, that no quota is measured), what "tokens in total" adds up, why a subscription has no reading,
- *  and the command of the agent tool that lists the same figures. */
-export function UsageExplain({ range }: { readonly range: boolean }) {
+/** What the figures of a list mean, behind the (i) of its heading (`topic`): for the people (`people`) the unit of
+ *  their consumption, for the subscriptions that the share of the quota is an estimate – for a chosen span (`range`)
+ *  that no quota is measured –, what "tokens in total" adds up, why a subscription has no reading, and the command of
+ *  the agent tool that lists the same figures. */
+export function UsageInfo({
+  topic,
+  range,
+  people = false,
+}: {
+  readonly topic: string;
+  readonly range: boolean;
+  readonly people?: boolean;
+}) {
   const { t } = useTexts();
+  const share = people ? 'subusage.unit' : 'subusage.estimate.note';
+  const span = people ? 'subusage.unit.range' : 'subusage.measured.range';
   return (
-    <Disclosure summary={t('subusage.explain')} urlKey="explain" testId="subusage.explain">
-      <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-700">
-        <p role="note" data-testid="subusage.estimate-note">
-          {range ? t('subusage.measured.range') : t('subusage.estimate.note')}
-        </p>
-        <p data-testid="subusage.explain.total">{t('subusage.explain.total')}</p>
-        <p data-testid="subusage.explain.unmeasured">{t('subusage.measured.none')}</p>
-        <p data-testid="subusage.explain.tool">{t('subusage.explain.tool')}</p>
-      </div>
-    </Disclosure>
+    <Info topic={topic} testId="subusage.figures.info">
+      {t(range ? span : share)}
+      {t('subusage.explain.total')}
+      {t('subusage.measured.none')}
+      {t('subusage.explain.tool')}
+    </Info>
   );
 }
 

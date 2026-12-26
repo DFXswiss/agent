@@ -21,6 +21,7 @@ import {
 } from '../../../../core/costs/value';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { Disclosure } from '../../../calm/Disclosure';
+import { Info, InfoRow } from '../../../calm/Info';
 import { useI18n } from '../../../i18n';
 import { useReason } from '../../../settings/sections/github/reason';
 import { useAppEnv } from '../../../shell/context';
@@ -28,7 +29,7 @@ import { useOrgView } from '../../tasks/hooks';
 import { LINK, MAIN, PeriodBar, ReadState } from '../parts';
 import type { CostRead } from '../useCosts';
 import { useCostPeriod } from '../useCosts';
-import { Assumptions, methodAssumptions, NotCharged, PeriodAssumptions, QUIET, tierName, Tiers } from './parts';
+import { Assumptions, methodAssumptions, PeriodAssumptions, QUIET, tierName, Tiers, ValueInfo } from './parts';
 import { useStoredSettings, useValueRead, useValueView, valuePath, viewSearch } from './useValue';
 
 const BUTTON = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50';
@@ -97,7 +98,6 @@ function PriceEditor({
       }}
       data-testid="value.prices.form"
     >
-      <p className="text-sm text-gray-700">{t('value.prices.intro')}</p>
       <div className="grid min-w-0 grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
         {TIERS.map((tier) => (
           <label
@@ -169,11 +169,12 @@ export function ValueAssumptionsScreen() {
       <Link className={LINK} to={`${valuePath(org)}${search}`} data-testid="value.assumptions.back">
         {t('value.back')}
       </Link>
-      <header className="flex min-w-0 flex-col gap-1">
-        <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="value.assumptions.title">
-          {t('value.assumptions.title')}
-        </h1>
-        <NotCharged />
+      <header className="min-w-0">
+        <InfoRow info={<ValueInfo topic={t('value.assumptions.title')} />}>
+          <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="value.assumptions.title">
+            {t('value.assumptions.title')}
+          </h1>
+        </InfoRow>
       </header>
       <PeriodBar state={period} bucket={answer?.bucket ?? null} refused={read.refused} />
       {/* a failed re-read stands above the figures still shown */}
@@ -194,7 +195,17 @@ export function ValueAssumptionsScreen() {
             )}
           </section>
           <section className="flex min-w-0 flex-col gap-2" data-testid="value.prices">
-            <h2 className="font-semibold">{t('value.prices.title')}</h2>
+            <InfoRow
+              info={
+                admin && (
+                  <Info topic={t('value.prices.title')} testId="value.prices.info">
+                    {t('value.prices.intro')}
+                  </Info>
+                )
+              }
+            >
+              <h2 className="font-semibold">{t('value.prices.title')}</h2>
+            </InfoRow>
             {admin ? (
               stored.answer === null ? (
                 <ReadState read={stored} asked area="value.settings" />

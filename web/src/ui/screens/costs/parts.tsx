@@ -24,6 +24,7 @@ import { formatCompact, formatNumber } from '../../../core/i18n';
 import type { ChartData, Range } from '../../../core/monitoring/series';
 import { personName } from '../../names/names';
 import { Disclosure } from '../../calm/Disclosure';
+import { Info } from '../../calm/Info';
 import type { RowMenuItem } from '../../calm/RowMenu';
 import { ReadState as SharedReadState, StaleFailure as SharedStaleFailure } from '../../calm/ReadState';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
@@ -409,10 +410,18 @@ export function Headline({ view }: { readonly view: CostView }) {
   const realTitle = t('costs.real.title');
   const computedTitle = t('costs.computed.title');
   const without = totals.withoutTask;
+  const figures = t('costs.figures');
+  // the hours before the exact recording: how they are spread, behind the (i) of the figures
+  const spread =
+    view.recordedSince !== null && view.from < view.recordedSince ? (
+      <Info topic={figures} testId="costs.figures.info">
+        {t('costs.spread', { time: time(view.recordedSince) })}
+      </Info>
+    ) : undefined;
   return (
     // the prototype's card "Costs" with its figures as tiles: real and computed costs (never added), the tokens and the
     // tasks, each the hub's
-    <Card title={t('costs.figures')} testId="costs.headline">
+    <Card title={figures} info={spread} testId="costs.headline">
       <dl className={TILES}>
         <div className={TILE} data-testid="costs.real">
           <dt className="flex items-center gap-1 text-sm text-gray-700">
@@ -458,11 +467,6 @@ export function Headline({ view }: { readonly view: CostView }) {
           <dd className={TILE_VALUE}>{totals.tasks === null ? '–' : formatNumber(totals.tasks, locale)}</dd>
         </div>
       </dl>
-      {view.recordedSince !== null && view.from < view.recordedSince && (
-        <p className={`${QUIET} px-4 pb-4`} data-testid="costs.spread">
-          {t('costs.spread', { time: time(view.recordedSince) })}
-        </p>
-      )}
     </Card>
   );
 }

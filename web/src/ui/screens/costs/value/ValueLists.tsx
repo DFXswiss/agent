@@ -29,7 +29,6 @@ import {
   ModelRow,
   modelAttributes,
   modelKey,
-  NotCharged,
   type PersonItem,
   PersonRow,
   personAttributes,
@@ -39,6 +38,7 @@ import {
   taskAttributes,
   taskKey,
   useModelName,
+  ValueInfo,
   type ViewItem,
   ViewSwitch,
 } from './parts';
@@ -94,7 +94,6 @@ function Intro({
 }) {
   return (
     <>
-      <NotCharged />
       <PeriodBar state={list.period} bucket={list.read.answer?.bucket ?? null} refused={list.read.refused} />
       <ViewSwitch view={list.view} setView={list.setView} />
       {children}
@@ -128,6 +127,7 @@ export function ValueTasksScreen() {
   return (
     <FullListPage<TaskItem>
       title={t(`value.tasks.page.${list.view}`)}
+      info={<ValueInfo topic={t(`value.tasks.page.${list.view}`)} />}
       back={{ to: list.back, label: t('value.title') }}
       listId="value.tasks"
       items={items}
@@ -162,6 +162,7 @@ export function ValuePeopleScreen() {
   return (
     <FullListPage<PersonItem>
       title={t(`value.people.page.${list.view}`)}
+      info={<ValueInfo topic={t(`value.people.page.${list.view}`)} />}
       back={{ to: list.back, label: t('value.title') }}
       listId="value.people"
       items={items}
@@ -196,6 +197,7 @@ export function ValueModelsScreen() {
   return (
     <FullListPage<ViewItem<ValueModel>>
       title={t(`value.models.page.${list.view}`)}
+      info={<ValueInfo topic={t(`value.models.page.${list.view}`)} />}
       back={{ to: list.back, label: t('value.title') }}
       listId="value.models"
       items={items}

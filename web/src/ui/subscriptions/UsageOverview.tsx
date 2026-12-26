@@ -4,13 +4,14 @@
 // which subscription is a detail. So: the period switch (the running 5-hour window, the running week or a chosen span),
 // then the figures of the people (rule E-58: the hub's numbers) – how many people used something, how much they consumed
 // together in percent of one subscription's quota (the tokens for a chosen span, which measures no quota) and who
-// consumed most –, the one sentence that explains the unit, then the ten people who consumed most, one row each
+// consumed most –, then the ten people who consumed most, one row each
 // (`PersonOverallRow`: name, share of everybody's consumption as a bar, the consumption, tokens and sessions; the
 // subscriptions the person used closed until asked for). "Show all {n}" leads to the full list of the people
 // (`/subscriptions/usage/people`); the view per subscription stays one secondary link ("By subscription",
-// `/subscriptions/usage/all`), and so do the unused subscriptions (that list filtered by them). The explanations are
-// closed until asked for. Below, what the usage through DFX access is, with the link to the page "Credit and usage" of
-// the organization, where it is shown per person (ADR-083, ADR-642). Numbers only, no content.
+// `/subscriptions/usage/all`), and so do the unused subscriptions (that list filtered by them). What the
+// figures mean stands behind the (i) of the list (`UsageInfo`). Below, the usage through DFX access with the link to
+// the page "Credit and usage" of the organization, where it is shown per person (ADR-083, ADR-642). Numbers only, no
+// content.
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
@@ -25,7 +26,7 @@ import { type Figure, Overview, OverviewList } from '../calm/Overview';
 import { useStore } from '../hooks/useStore';
 import { useAppEnv } from '../shell/context';
 import { useTexts } from './texts';
-import { PeriodSwitch, UsageExplain, UsageStatus } from './UsageParts';
+import { PeriodSwitch, UsageInfo, UsageStatus } from './UsageParts';
 import {
   personItems,
   personOverallAttributes,
@@ -37,13 +38,20 @@ import { useUsage, useUsageNames, useUsagePeriod } from './useUsage';
 import '../../core/i18n/lazy/subusage';
 
 /** The usage through DFX access: one place only, "Credit and usage" of the organization (rule E-61, ADR-642) – here
- *  the sentence what it is and the link to it (until ADR-642 its table per person was repeated here). */
+ *  the link to it, what it is behind the (i) (until ADR-642 its table per person was repeated here). */
 function DfxAccess({ org }: { readonly org: string | null }) {
   const { t } = useTexts();
   return (
     <section className="flex min-w-0 flex-col gap-1" data-testid="subusage.dfx">
-      <h2 className="font-semibold">{t('subusage.dfx.title')}</h2>
-      <p className="text-sm text-gray-700">{t('subusage.dfx.intro')}</p>
+      <InfoRow
+        info={
+          <Info topic={t('subusage.dfx.title')} testId="subusage.dfx.info">
+            {t('subusage.dfx.intro')}
+          </Info>
+        }
+      >
+        <h2 className="font-semibold">{t('subusage.dfx.title')}</h2>
+      </InfoRow>
       {org === null ? (
         <p className="text-sm text-gray-700">{t('subusage.dfx.none')}</p>
       ) : (
@@ -80,16 +88,6 @@ export function UsageHeader() {
         </h1>
       </InfoRow>
     </header>
-  );
-}
-
-/** The one sentence that explains the unit of the people's consumption (for a chosen span: that it is tokens). */
-export function UnitNote({ range }: { readonly range: boolean }) {
-  const { t } = useTexts();
-  return (
-    <p className="text-sm text-gray-700" data-testid="subusage.unit">
-      {range ? t('subusage.unit.range') : t('subusage.unit')}
-    </p>
   );
 }
 
@@ -155,20 +153,18 @@ export function UsageOverview({ rows }: { readonly rows: readonly SubscriptionRo
             heading={2}
             defaultOpen
             lockId="subscriptions.usage.people"
+            aside={<UsageInfo topic={t('subusage.people.list')} range={range} people />}
             testId="subusage.people"
           >
-            <div className="flex min-w-0 flex-col gap-4">
-              <UnitNote range={range} />
-              <OverviewList
-                items={items}
-                getKey={personOverallKey}
-                Row={PersonOverallRow}
-                limit={PEOPLE_SHOWN}
-                label={t('subusage.people.list')}
-                rowAttributes={personOverallAttributes}
-                testId="subusage.list"
-              />
-            </div>
+            <OverviewList
+              items={items}
+              getKey={personOverallKey}
+              Row={PersonOverallRow}
+              limit={PEOPLE_SHOWN}
+              label={t('subusage.people.list')}
+              rowAttributes={personOverallAttributes}
+              testId="subusage.list"
+            />
           </Disclosure>
         </Overview>
       )}
@@ -190,7 +186,6 @@ export function UsageOverview({ rows }: { readonly rows: readonly SubscriptionRo
           )}
         </div>
       )}
-      <UsageExplain range={range} />
       <DfxAccess org={org} />
     </section>
   );

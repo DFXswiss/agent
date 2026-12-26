@@ -18,6 +18,7 @@ import {
 } from '../../core/credentials/subscriptions';
 import { EMAIL_RE, isLabel } from '../../core/requests/bodies';
 import { type PreparedRequest, requestErrorCode } from '../../core/requests/client';
+import { Info, InfoRow } from '../calm/Info';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { LoginRequest } from '../settings/sections/credentials/LoginFlow';
@@ -188,8 +189,15 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
   };
   return (
     <section className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" data-testid="subbatch">
-      <h3 className="font-semibold">{t('subscription-login.batch')}</h3>
-      <p>{t('subscription-login.batch.intro')}</p>
+      <InfoRow
+        info={
+          <Info topic={t('subscription-login.batch')} testId="subbatch.info">
+            {t('subscription-login.batch.intro')}
+          </Info>
+        }
+      >
+        <h3 className="font-semibold">{t('subscription-login.batch')}</h3>
+      </InfoRow>
       {phase.kind === 'form' && (
         <form className="flex flex-col gap-4" onSubmit={(event) => void start(event)} data-testid="subbatch.form">
           {rows.map((row, index) => (

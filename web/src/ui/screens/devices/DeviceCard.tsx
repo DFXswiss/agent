@@ -24,6 +24,7 @@ import { deviceSection } from '../../../core/calm/collapse';
 import { type MonitoredDevice, netRates } from '../../../core/monitoring/overview';
 import { capacityDetails, type DeviceRow, type HubDevice, runnerBelow } from '../../../core/org/devices';
 import { Disclosure } from '../../calm/Disclosure';
+import { Info } from '../../calm/Info';
 import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
 import type { RowAttributes } from '../../lists/WindowedList';
@@ -299,12 +300,15 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
           summary={t('device-card.values')}
           attention={cardNeedsAttention(card)}
           lockId={deviceSection(row.id, 'card.values')}
+          aside={
+            <Info topic={t('device-card.values')} testId="devices.item.values.info">
+              {t('device-card.host.source')}
+              {t('device-card.reserve.info')}
+            </Info>
+          }
           testId="devices.item.values"
         >
           <div className="flex min-w-0 flex-col gap-2">
-            <p className="text-sm text-gray-700" data-testid="devices.item.host-source">
-              {t('device-card.host.source')}
-            </p>
             {hub !== null && <CapacityBars hub={hub} />}
             {monitored !== null && <DiskBar device={monitored} stale={card.stale} />}
             <Facts card={card} pool={capacity.pool_ready} />

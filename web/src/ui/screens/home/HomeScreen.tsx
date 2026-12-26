@@ -30,6 +30,7 @@ import { formatNumber } from '../../../core/i18n';
 import { ownerRequests } from '../../../core/subscriptions/subscriptions';
 import { withFiles } from '../../../core/subscriptions/summary';
 import { writableWorkgroups } from '../../../core/tasks/send';
+import { Info } from '../../calm/Info';
 import { FullListPage } from '../../calm/FullListPage';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
@@ -43,7 +44,7 @@ import '../../../core/i18n/lazy/mainagent';
 import { AttentionGroup } from './AttentionGroup';
 import { DeployApprovalList } from './DeployApprovals';
 import { MilestoneLine } from './MilestoneLine';
-import { Overview, TileHint, tileScope, useAcross } from './Overview';
+import { Overview, tileHint, tileScope, useAcross } from './Overview';
 import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
 import { useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
 import { ModelAvailability, useAvailabilityRead } from './ModelAvailability';
@@ -361,6 +362,11 @@ export function HomeSituationScreen() {
   return (
     <FullListPage
       title={t(`attention.overview.list.${show}`)}
+      info={
+        <Info topic={t(`attention.overview.list.${show}`)} testId="home.situation.info">
+          {tileHint(t, show)}
+        </Info>
+      }
       back={{ to: `/o/${encodeURIComponent(org)}`, label: t('home.nav') }}
       intro={
         <>
@@ -375,7 +381,6 @@ export function HomeSituationScreen() {
             requests={requests}
             open
           />
-          <TileHint name={show} testId="home.situation.hint" />
           <SituationScope org={org} show={show} />
         </>
       }

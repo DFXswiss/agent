@@ -13,6 +13,7 @@ import { requestErrorCode } from '../../../core/requests/client';
 import { type Limit, LIMIT_KINDS, type LimitKind, loadLimits } from '../../../core/subscriptions/limits';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage } from '../../calm/FullListPage';
+import { Info } from '../../calm/Info';
 import { NameWithId } from '../../calm/NameWithId';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
@@ -289,6 +290,11 @@ function Limits({ id }: { readonly id: string }) {
   return (
     <FullListPage<LimitItem>
       title={row === null ? t('sublimits.title') : `${t('sublimits.title')}: ${fullName(row)}`}
+      info={
+        <Info topic={t('sublimits.title')} testId="sublimits.info">
+          {t('sublimits.intro')}
+        </Info>
+      }
       back={{ to: '/subscriptions/all', label: t('sublimits.back') }}
       listId="subscriptions.limits"
       items={items}
@@ -305,15 +311,8 @@ function Limits({ id }: { readonly id: string }) {
       hasMore={state.hasMore}
       loading={state.loading}
       onLoadMore={state.loadMore}
-      intro={
-        <>
-          <p className="text-sm text-gray-700" data-testid="sublimits.intro">
-            {t('sublimits.intro')}
-          </p>
-          {/* a further page that could not be read: the loaded limits stay, "Reload" reads them all again */}
-          {state.limits !== null && state.error !== null && <LimitsStatus state={state} />}
-        </>
-      }
+      // a further page that could not be read: the loaded limits stay, "Reload" reads them all again
+      {...(state.limits !== null && state.error !== null && { intro: <LimitsStatus state={state} /> })}
       empty={
         state.limits === null ? (
           <LimitsStatus state={state} />

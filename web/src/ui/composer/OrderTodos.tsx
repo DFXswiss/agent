@@ -7,6 +7,7 @@
 import { type KeyboardEvent, useId, useState } from 'react';
 import { TODO_MAX, todoValid } from '../../core/records/sealed';
 import { MAX_ORDER_TODOS } from '../../core/tasks/orderTodos';
+import { Info } from '../calm/Info';
 import { useI18n } from '../i18n';
 
 export function OrderTodos({
@@ -22,7 +23,7 @@ export function OrderTodos({
 }) {
   const { t } = useI18n();
   const field = useId();
-  const hint = useId();
+  const label = useId();
   const [text, setText] = useState('');
   const full = value.length >= MAX_ORDER_TODOS;
   // a text over the limit of a to-do (the field's `maxLength` counts UTF-16 units, the limit counts characters)
@@ -39,11 +40,13 @@ export function OrderTodos({
     add();
   };
   return (
-    <fieldset className="flex flex-col gap-2" disabled={disabled} aria-describedby={hint} data-testid={testId}>
-      <legend className="text-sm font-semibold">{t('home.todos.label')}</legend>
-      <p id={hint} className="text-xs text-gray-600" data-testid={`${testId}.hint`}>
-        {t('home.todos.hint', { max: MAX_ORDER_TODOS })}
-      </p>
+    <fieldset className="flex flex-col gap-2" disabled={disabled} aria-labelledby={label} data-testid={testId}>
+      <legend className="flex items-center gap-x-1 text-sm font-semibold">
+        <span id={label}>{t('home.todos.label')}</span>
+        <Info topic={t('home.todos.label')} testId={`${testId}.info`}>
+          {t('home.todos.hint', { max: MAX_ORDER_TODOS })}
+        </Info>
+      </legend>
       {value.length > 0 && (
         <ol className="flex list-decimal flex-col gap-1 pl-6" data-testid={`${testId}.list`}>
           {value.map((item, index) => (

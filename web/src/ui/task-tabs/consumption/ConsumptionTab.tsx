@@ -22,6 +22,7 @@
 // `ui/subscriptions/served.ts`). The real charges of the task (its total and per session) are on the tab "Costs" only
 // (rule E-61, ADR-642: until then this tab repeated them).
 import { Card } from '../../calm/Card';
+import { Info } from '../../calm/Info';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { RowMenu } from '../../calm/RowMenu';
 import { ShortId } from '../../calm/ShortId';
@@ -176,7 +177,8 @@ export function cpuText(t: Translate, locale: Locale, cpu: Cpu | null): string {
 }
 
 /** The USD equivalent at market prices with its parts per resource (ADR-477 section 7): what had no price is named and
- * left out of the total; it is a comparison value, never money spent. */
+ * left out of the total. That it is a comparison value, never money spent, and what the egress figure covers stand
+ * behind the (i) of the card. */
 export function equivalentText(t: Translate, locale: Locale, equivalent: Equivalent): string {
   const amount = (micro: number) => formatUsd(micro, locale);
   // a quantity of hours or months may be tiny: three significant digits, never rounded to 0
@@ -202,8 +204,6 @@ export function equivalentText(t: Translate, locale: Locale, equivalent: Equival
       parts.push(t('consumption.equivalent.unpriced', { ...named, quantity: quantity(item.unpricedQuantity) }));
   }
   if (equivalent.heldMs > 0) parts.push(t('consumption.equivalent.held', { held: formatRuntime(equivalent.heldMs) }));
-  // what the egress figure covers and what it does not (ADR-477 section 7): never a complete-looking 0
-  parts.push(t('consumption.equivalent.egress-scope'));
   return parts.join(' · ');
 }
 
@@ -544,10 +544,21 @@ function Summary({
   const total = found.total;
   const bases = total.valueBases.map((basis) => t(`consumption.basis.${basis}`)).join(', ');
   return (
-    <Card title={t('consumption.heading')} titleId={id} headBelow={8} tools={reload}>
+    <Card
+      title={t('consumption.heading')}
+      info={
+        <Info topic={t('consumption.heading')} testId="consumption.info">
+          {t('consumption.intro')}
+          {t('consumption.reserved.info')}
+          {/* what the egress figure covers and what it does not (ADR-477 section 7): never a complete-looking 0 */}
+          {t('consumption.equivalent.egress-scope')}
+        </Info>
+      }
+      titleId={id}
+      headBelow={8}
+      tools={reload}
+    >
       <div className={CARD_BODY}>
-        {/* the design has no sentence under a heading: the explanation is for a screen reader */}
-        <p className="sr-only">{t('consumption.intro')}</p>
         <dl className="flex min-w-0 flex-col" data-testid="consumption.summary">
           <Figure label={t('consumption.equivalent')} testId="consumption.equivalent">
             {equivalentText(t, locale, total.equivalent)}

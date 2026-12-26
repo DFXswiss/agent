@@ -1,5 +1,6 @@
 {
-  "reserve": "{installed} GiB eingebaut; der Balken zählt den Arbeitsspeicher über der Reserve, die das System für sich behält",
+  "reserve": "{installed} GiB eingebaut",
+  "reserve.info": "Der Balken des Arbeitsspeichers zählt nur, was über der Reserve liegt, die das System für sich behält.",
   "disk": "{used} von {total} Speicherplatz belegt",
   "network.rate": "Netzwerk: ↓ {rx} ↑ {tx}",
   "network.total": "Netzwerk: ↓ {rx} ↑ {tx} gesamt",
@@ -13,7 +14,7 @@
   "start-failing.detail": "{count} gescheiterte Starts in den letzten {minutes} Minuten – bekommt keine neuen Sessions, solange ein anderes Gerät sie übernehmen kann",
   "vms": "VMs Ihrer Workgroups ({count})",
   "values": "Messwerte",
-  "host.source": "Auf dem Host von seinem Runner gemessen: Auslastung, Arbeitsspeicher, Speicherplatz, Netzwerk und Laufzeit des physischen Geräts. Die VMs unten haben ihre eigenen Werte.",
+  "host.source": "Vom Runner auf dem physischen Gerät gemessen. Die VMs unten haben ihre eigenen Werte.",
   "host.pressure": "Speicherdruck von macOS: nicht gemessen",
   "host.swap": "Auslagerung des Hosts: nicht gemessen",
   "sessions-of": "Sessions ({count} von {limit})",

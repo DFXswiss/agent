@@ -55,6 +55,8 @@ export interface PageFilters extends CustomFilters {
 /** What every sub-page of this shell has. */
 interface ShellProps {
   readonly title: string;
+  /** The (i) of the heading (`calm/Info.tsx`), beside it: what the list holds and how to read it. */
+  readonly info?: ReactNode;
   /** The landing page this list belongs to. */
   readonly back: { readonly to: string; readonly label: string };
   /** The accessible name of the search field (default "Search"). */
@@ -218,9 +220,12 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
           belongs to as a quiet button named by that page at the right, wrapping below the heading where the row is
           too narrow */}
       <header className="flex min-w-0 flex-wrap items-center gap-4 md:-mb-2">
-        <h1 className={`${PAGE_TITLE} mr-auto`} data-testid={`${testId}.title`}>
-          {title}
-        </h1>
+        <div className="mr-auto flex min-w-0 items-center gap-x-1">
+          <h1 className={PAGE_TITLE} data-testid={`${testId}.title`}>
+            {title}
+          </h1>
+          {props.info}
+        </div>
         <Link className={BACK} to={back.to} data-testid={`${testId}.back`}>
           {back.label}
         </Link>
@@ -250,7 +255,7 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
   );
 }
 
-export interface FullListSectionProps<T> extends Omit<FullListPageProps<T>, 'back' | 'moreKey'> {
+export interface FullListSectionProps<T> extends Omit<FullListPageProps<T>, 'back' | 'info' | 'moreKey'> {
   /** The id of the section's element: the fragment of an address that leads to it (`#<id>`). */
   readonly id: string;
   /** Controls at the right of the section's heading. */
