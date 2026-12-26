@@ -3,9 +3,10 @@
 // proposes a request through the hub's device API, and the person opens `/deploy/<target>/<request ID>` on a phone-sized
 // viewport (360 px wide, nothing scrolls sideways):
 // - every line of the request as the device signed it, the full commit and base with the compare `base...commit`;
-// - the person sets up two approval passkeys right there, signs with the first (1 of 2 signatures on the platform, the
-//   key shown as signed and never offered again), and is offered the second at once (2 of 2); the mailbox holds two
-//   signatures of two distinct keys, each sealed to the device and the reader;
+// - the person signs with the passkey they sign in with, their only one (1 of 2 signatures on the platform, the key
+//   shown as signed and never offered again); the page asks for no second key. They choose to create a separate one
+//   right there, on a security key, and give the second signature with it (2 of 2); the mailbox holds two signatures
+//   of two distinct keys, each sealed to the device and the reader;
 // - a newer proposal supersedes the request, a status of the device naming the newer one as deployed refuses it too, a
 //   request the mailbox does not hold is refused, and a proposal whose signature is not the device's shows nothing of
 //   its text - each with its reason, and no signing is offered.
@@ -36,7 +37,7 @@ function approvalText(commit: string, base: string): string {
 
 const requestId = (text: string): string => createHash('sha256').update(text).digest('hex');
 
-test('a person reads a deploy request on a phone and signs it with two approval passkeys; superseded, deployed, unknown and forged requests are refused', async ({
+test('a person reads a deploy request on a phone and signs it with their sign-in passkey, then with a separate key; superseded, deployed, unknown and forged requests are refused', async ({
   page,
   baseURL,
 }) => {
@@ -100,10 +101,32 @@ test('a person reads a deploy request on a phone and signs it with two approval 
   await expect(page.getByTestId('deploy.refused')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 
-  // two approval passkeys right here: the first on this device, the second on a security key
-  const keys = page.getByTestId('release.keys');
-  await page.getByTestId('release.keys.create').click();
-  await expect(page.getByTestId('deploy.key')).toHaveCount(1, { timeout: 30_000 });
+  // the first signature with the only key, the sign-in passkey: 1 of 2, signed and never offered again
+  const keyRow = (credential: string) => page.locator(`[data-testid="deploy.key"][data-credential="${credential}"]`);
+  const signWith = (credential: string) =>
+    page.locator(`[data-testid="deploy.sign.key"][data-credential="${credential}"]`);
+  const listed = async () =>
+    (await api.request('GET', '/v1/me/approval-passkeys')) as {
+      approval_passkeys: { credential_id: string }[];
+      sign_in_passkeys: { credential_id: string }[];
+    };
+  const before = await listed();
+  expect([before.sign_in_passkeys.length, before.approval_passkeys.length]).toEqual([1, 0]);
+  const one = before.sign_in_passkeys[0]!.credential_id;
+  await expect(page.getByTestId('deploy.key')).toHaveCount(1);
+  await expect(page.getByTestId('deploy.keys.setup')).toHaveCount(0);
+  await signWith(one).click();
+  await expect(count).toHaveAttribute('data-count', '1', { timeout: 30_000 });
+  await expect(page.getByTestId('deploy.notice')).toHaveAttribute('data-kind', 'signed');
+  await expect(keyRow(one)).toHaveAttribute('data-state', 'signed');
+  await expect(page.getByTestId('deploy.sign.key')).toHaveCount(0);
+  // the second signature may come from another person: no key is asked for
+  await expect(page.getByTestId('deploy.sign.second')).toBeVisible();
+  await expect(page.getByTestId('deploy.keys.setup')).toHaveCount(0);
+
+  // the person chooses to give it too, with a separate key they create on a security key
+  await page.getByTestId('deploy.keys.details.toggle').click();
+  await page.getByTestId('release.keys.further').click();
   const roaming: { authenticator?: VirtualAuthenticator } = {};
   await page.route('**/v1/me/approval-passkeys/register/begin', async (route) => {
     roaming.authenticator ??= await addAuthenticator(page, { transport: 'usb', hasPrf: false });
@@ -112,7 +135,6 @@ test('a person reads a deploy request on a phone and signs it with two approval 
   await page.getByTestId('release.keys.create.other').click();
   await expect(page.getByTestId('deploy.key')).toHaveCount(2, { timeout: 30_000 });
   await page.unroute('**/v1/me/approval-passkeys/register/begin');
-  await expect(keys).toHaveCount(0);
   // Chromium's virtual environment reaches only the newest of several authenticators: the security key's credential
   // moves into the person's own authenticator, which then holds both
   const moved = await roaming.authenticator!.credentials();
@@ -126,23 +148,10 @@ test('a person reads a deploy request on a phone and signs it with two approval 
   await roaming.authenticator!.cdp.send('WebAuthn.removeVirtualAuthenticator', {
     authenticatorId: roaming.authenticator!.id,
   });
-  const listed = (await api.request('GET', '/v1/me/approval-passkeys')) as {
-    approval_passkeys: { credential_id: string }[];
-  };
-  const [one, two] = listed.approval_passkeys.map((key) => key.credential_id);
-  const keyRow = (credential: string) => page.locator(`[data-testid="deploy.key"][data-credential="${credential}"]`);
-  const signWith = (credential: string) =>
-    page.locator(`[data-testid="deploy.sign.key"][data-credential="${credential}"]`);
-
-  // the first signature: 1 of 2, that key signed and never offered again, the second offered at once
-  await signWith(one!).click();
-  await expect(count).toHaveAttribute('data-count', '1', { timeout: 30_000 });
-  await expect(page.getByTestId('deploy.notice')).toHaveAttribute('data-kind', 'signed');
-  await expect(keyRow(one!)).toHaveAttribute('data-state', 'signed');
-  await expect(signWith(one!)).toHaveCount(0);
-  await expect(page.getByTestId('deploy.sign.second')).toBeVisible();
   // the second signature with the other key: 2 of 2
-  await signWith(two!).click();
+  const two = (await listed()).approval_passkeys[0]!.credential_id;
+  await expect(signWith(one)).toHaveCount(0);
+  await signWith(two).click();
   await expect(count).toHaveAttribute('data-count', '2', { timeout: 30_000 });
   await expect(page.getByTestId('deploy.sign.key')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);

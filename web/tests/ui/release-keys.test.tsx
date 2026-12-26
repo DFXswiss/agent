@@ -1,15 +1,17 @@
-// The first use of the one-step production release in jsdom against the simulated hub (`ui/release`): the one
-// key step of a release and the two of a deploy request from zero, the reasons a step did not add a key (a cancelled
-// gesture, an authenticator that holds the other key, a refusal of the hub), a list that does not load and its retry,
-// the operator's details, and the card that shows only with a live release grant of DFXswiss/agent into
-// `main` while the hub serves merge requests.
+// The keys of the one-step production release in jsdom against the simulated hub (`ui/release`): the sign-in passkeys
+// that approve without any step, the reason when no key can approve, the dedicated key a person may create in
+// addition, the reasons a step did not add a key (a cancelled gesture, an authenticator that holds the other key, a
+// refusal of the hub), a list that does not load and its retry, the operator's details, and the card that shows
+// only with a live release grant of DFXswiss/agent into `main` while the hub serves merge requests.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { register } from '../../src/core/account/register';
 import { signIn } from '../../src/core/account/login';
 import type { PlatformConfig } from '../../src/core/config/check';
+import { b64uEncode } from '../../src/core/encoding/b64u';
 import { createI18n } from '../../src/core/i18n';
+import type { ApprovalKey } from '../../src/core/release/approvalKeys';
 import { setConfig } from '../../src/core/store/slices/config';
 import { I18nProvider } from '../../src/ui/i18n';
 import { ApprovalKeys } from '../../src/ui/release/ApprovalKeys';
@@ -48,92 +50,138 @@ function inApp(made: Awaited<ReturnType<typeof signedIn>>, children: ReactNode) 
 
 const keys = () => screen.getByTestId('release.keys');
 
-describe('the key steps', () => {
-  it('asks for one key where one is enough, and says when it is registered', async () => {
+/** A key as the hub's records hold it: its credential ID and a real P-256 point. */
+async function record(id: string): Promise<{ id: string; point: string }> {
+  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
+  const point = b64uEncode(new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)));
+  return { id: b64uEncode(new TextEncoder().encode(id)), point };
+}
+
+describe('the keys', () => {
+  it('needs no step with a sign-in passkey: it approves, and nothing asks for a separate key', async () => {
     const made = await signedIn();
-    const counts: number[] = [];
-    inApp(made, <ApprovalKeys needed={1} onCount={(count) => counts.push(count)} />);
-    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'only'));
-    expect(screen.getByTestId('release.keys.step')).toHaveTextContent('Create your approval key.');
-    expect(screen.getByTestId('release.keys.step')).not.toHaveTextContent('of 2');
-    fireEvent.click(screen.getByTestId('release.keys.create'));
+    const user = made.hub.users.get(made.userId)!;
+    user.signInKeys = [await record('sign-in')];
+    const read: ApprovalKey[][] = [];
+    const onKeys = (list: readonly ApprovalKey[]) => void read.push([...list]);
+    inApp(made, <ApprovalKeys onKeys={onKeys} />);
     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
+    expect(keys()).toHaveAttribute('data-count', '1');
     expect(screen.getByTestId('release.keys.ready')).toHaveTextContent(
-      'Your approval key is registered. It approves a release once an operator has allowlisted it',
+      'You approve with the passkey you sign in with, once an operator has allowlisted it',
     );
-    expect(screen.queryByTestId('release.keys.notice')).toBeNull();
+    expect(screen.queryByTestId('release.keys.step')).toBeNull();
     expect(screen.queryByTestId('release.keys.create')).toBeNull();
-    expect(counts).toEqual([0, 1]);
-    expect(made.hub.users.get(made.userId)!.approvalKeys).toHaveLength(1);
+    expect(read.map((list) => list.map((key) => key.kind))).toEqual([['sign-in']]);
+    // the operator's details name its kind
+    fireEvent.click(screen.getByTestId('release.keys.details.toggle'));
+    const row = screen.getByTestId('release.keys.list.item');
+    expect(row).toHaveTextContent('Key 1: sign-in passkey');
+    expect(row).toHaveAttribute('data-kind', 'sign-in');
+    expect(row).toHaveAttribute('data-credential', user.signInKeys[0]!.id);
   });
 
-  it('adds a further key once the needed one is registered', async () => {
+  it('names several keys, the sign-in passkeys first; the operator details hold every line and its kind', async () => {
     const made = await signedIn();
-    let added = 0;
-    inApp(made, <ApprovalKeys needed={1} onAdded={() => (added += 1)} />);
-    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'only'));
-    expect(screen.queryByTestId('release.keys.further')).toBeNull();
-    fireEvent.click(screen.getByTestId('release.keys.create'));
+    const user = made.hub.users.get(made.userId)!;
+    user.signInKeys = [await record('recent'), await record('older')];
+    user.approvalKeys = [await record('dedicated')];
+    inApp(made, <ApprovalKeys />);
     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
-    expect(added).toBe(0);
-    fireEvent.click(screen.getByTestId('release.keys.further'));
-    expect(keys()).toHaveAttribute('data-step', 'further');
-    expect(screen.getByTestId('release.keys.step')).toHaveTextContent('Create a further approval key');
-    fireEvent.click(screen.getByTestId('release.keys.create.other'));
-    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
-    expect(screen.getByTestId('release.keys.notice')).toHaveTextContent('Your further approval key is registered');
-    expect(added).toBe(1);
-    expect(made.hub.users.get(made.userId)!.approvalKeys).toHaveLength(2);
-  });
-
-  it('creates the first and the second key; the operator details hold their fingerprints', async () => {
-    const made = await signedIn();
-    const counts: number[] = [];
-    inApp(made, <ApprovalKeys needed={2} onCount={(count) => counts.push(count)} />);
-    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'first'));
-    expect(screen.queryByTestId('release.keys.details')).toBeNull();
-    expect(screen.getByTestId('release.keys.step')).toHaveTextContent('Step 1 of 2');
-    fireEvent.click(screen.getByTestId('release.keys.create'));
-    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'second'));
-    expect(screen.getByTestId('release.keys.notice')).toHaveTextContent('Your first approval key is registered');
-    expect(screen.getByTestId('release.keys.step')).toHaveTextContent('Step 2 of 2');
-    // the second key on a security key or another device
-    fireEvent.click(screen.getByTestId('release.keys.create.other'));
-    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
-    expect(made.auth.lastCreate!.authenticatorSelection!.authenticatorAttachment).toBe('cross-platform');
-    // one line says that both keys are registered (not allowlisted), no notice repeats it
-    expect(screen.getByTestId('release.keys.ready')).toHaveTextContent(
-      'Your two approval keys are registered. They approve a release once an operator has allowlisted them',
-    );
-    expect(screen.queryByTestId('release.keys.notice')).toBeNull();
-    expect(screen.queryByTestId('release.keys.create')).toBeNull();
+    expect(screen.getByTestId('release.keys.ready')).toHaveTextContent('You approve with one of your 3 keys');
     // the operator's details: closed until asked for
     const details = screen.getByTestId('release.keys.details');
     expect(details).toHaveAttribute('data-open', 'false');
     expect(screen.queryAllByTestId('release.keys.list.item')).toHaveLength(0);
     fireEvent.click(screen.getByTestId('release.keys.details.toggle'));
     expect(details).toHaveAttribute('data-open', 'true');
-    expect(details).toHaveTextContent('Creating a key does not allowlist it.');
-    // the shared list of the calm building blocks, one row per key with its number, fingerprint and line
+    expect(details).toHaveTextContent('An operator adds each line to the target');
+    expect(details).toHaveTextContent('When you remove a passkey, its line must also be removed from the allowlist');
+    // the shared list of the calm building blocks, one row per key with its number, kind, fingerprint and line
     const rows = screen.getAllByTestId('release.keys.list.item');
-    expect(rows).toHaveLength(2);
-    expect(rows[0]).toHaveTextContent('Approval key 1');
-    expect(rows[1]).toHaveTextContent('Approval key 2');
-    expect(new Set(rows.map((row) => row.getAttribute('data-fingerprint'))).size).toBe(2);
-    expect(rows[0]!.getAttribute('data-credential')).toBe(made.hub.users.get(made.userId)!.approvalKeys![0]!.id);
-    expect(counts).toEqual([0, 1, 2]);
-    expect(made.hub.users.get(made.userId)!.approvalKeys).toHaveLength(2);
+    expect(rows.map((row) => row.getAttribute('data-credential'))).toEqual(
+      [...user.signInKeys, ...user.approvalKeys].map((key) => key.id),
+    );
+    expect(rows[1]).toHaveTextContent('Key 2: sign-in passkey');
+    expect(rows[2]).toHaveTextContent('Key 3: only for approvals');
+    expect(new Set(rows.map((row) => row.getAttribute('data-fingerprint'))).size).toBe(3);
+    expect(screen.getAllByTestId('release.keys.line')).toHaveLength(3);
+  });
+
+  it('says in one sentence why no key can approve, and only then offers to create one', async () => {
+    const made = await signedIn();
+    const user = made.hub.users.get(made.userId)!;
+    const none = inApp(made, <ApprovalKeys />);
+    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'only'));
+    expect(screen.getByTestId('release.keys.step')).toHaveTextContent('You have no active passkey that can approve.');
+    expect(screen.queryByTestId('release.keys.ready')).toBeNull();
+    expect(screen.queryByTestId('release.keys.further')).toBeNull();
+    expect(screen.queryByTestId('release.keys.details')).toBeNull();
+    none.unmount();
+    user.signInUnusable = 1;
+    const counts: number[] = [];
+    const onKeys = (list: readonly ApprovalKey[]) => void counts.push(list.length);
+    inApp(made, <ApprovalKeys onKeys={onKeys} />);
+    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'only'));
+    expect(screen.getByTestId('release.keys.step')).toHaveTextContent(
+      'None of your sign-in passkeys can approve, because an approval needs a passkey of the type ES256.',
+    );
+    // the created key then approves; the page's own line says so, and no notice repeats it
+    fireEvent.click(screen.getByTestId('release.keys.create'));
+    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
+    expect(screen.getByTestId('release.keys.ready')).toHaveTextContent('You approve with your separate approval key');
+    expect(screen.queryByTestId('release.keys.notice')).toBeNull();
+    expect(counts).toEqual([0, 1]);
+    expect(user.approvalKeys).toHaveLength(1);
+  });
+
+  it('creates a separate key beside the sign-in passkey, on another device as well', async () => {
+    const made = await signedIn();
+    const user = made.hub.users.get(made.userId)!;
+    user.signInKeys = [await record('sign-in')];
+    let added = 0;
+    inApp(made, <ApprovalKeys onAdded={() => (added += 1)} />);
+    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
+    fireEvent.click(screen.getByTestId('release.keys.further'));
+    expect(keys()).toHaveAttribute('data-step', 'further');
+    expect(screen.getByTestId('release.keys.step')).toHaveTextContent('a passkey only for approvals');
+    fireEvent.click(screen.getByTestId('release.keys.create.other'));
+    await waitFor(() => expect(keys()).toHaveAttribute('data-count', '2'));
+    expect(keys()).toHaveAttribute('data-step', 'done');
+    expect(made.auth.lastCreate!.authenticatorSelection!.authenticatorAttachment).toBe('cross-platform');
+    expect(screen.getByTestId('release.keys.notice')).toHaveTextContent('Your separate approval key is registered');
+    expect(added).toBe(1);
+    expect(user.approvalKeys).toHaveLength(1);
+  });
+
+  it('offers no further key once the person has as many separate keys as the hub takes', async () => {
+    const made = await signedIn();
+    const user = made.hub.users.get(made.userId)!;
+    user.signInKeys = [await record('sign-in')];
+    user.approvalKeys = await Promise.all(Array.from({ length: 19 }, (_, index) => record(`key ${index}`)));
+    const view = inApp(made, <ApprovalKeys />);
+    // 20 keys in all, but only the separate ones count
+    await waitFor(() => expect(keys()).toHaveAttribute('data-count', '20'));
+    expect(screen.getByTestId('release.keys.further')).toBeInTheDocument();
+    view.unmount();
+    user.approvalKeys.push(await record('key 19'));
+    inApp(made, <ApprovalKeys />);
+    await waitFor(() => expect(keys()).toHaveAttribute('data-count', '21'));
+    expect(screen.queryByTestId('release.keys.further')).toBeNull();
+    // every key is a row of the operator's details
+    fireEvent.click(screen.getByTestId('release.keys.details.toggle'));
+    expect(screen.getAllByTestId('release.keys.list.item')).toHaveLength(21);
   });
 
   it('says why a step added no key, and reads the keys again after a failed read', async () => {
     const made = await signedIn();
     made.hub.override.set(LIST, new HubFailure(503, 'unavailable'));
-    inApp(made, <ApprovalKeys needed={2} />);
+    inApp(made, <ApprovalKeys />);
     await waitFor(() => expect(keys()).toHaveAttribute('data-status', 'failed'));
     expect(screen.getByTestId('release.keys.failed')).toHaveTextContent('Service unavailable');
     made.hub.override.delete(LIST);
     fireEvent.click(screen.getByText('Try again'));
-    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'first'));
+    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'only'));
     // the confirmation cancelled
     made.auth.refuse = 'NotAllowedError';
     fireEvent.click(screen.getByTestId('release.keys.create'));
@@ -141,19 +189,19 @@ describe('the key steps', () => {
       expect(screen.getByTestId('release.keys.notice')).toHaveTextContent('The passkey step was cancelled'),
     );
     // the authenticator holds the other approval key (the hub's excludeCredentials): only now the hint
-    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'first'));
+    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'only'));
     made.auth.refuse = 'InvalidStateError';
     fireEvent.click(screen.getByTestId('release.keys.create'));
     await waitFor(() =>
-      expect(screen.getByTestId('release.keys.notice')).toHaveTextContent('already holds your other approval key'),
+      expect(screen.getByTestId('release.keys.notice')).toHaveTextContent('already holds an approval key of yours'),
     );
     // a refusal of the hub
-    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'first'));
+    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'only'));
     made.hub.override.set(BEGIN, new HubFailure(503, 'unavailable'));
     fireEvent.click(screen.getByTestId('release.keys.create'));
     await waitFor(() => expect(screen.getByTestId('release.keys.notice')).toHaveTextContent('Service unavailable'));
     expect(made.hub.users.get(made.userId)!.approvalKeys ?? []).toHaveLength(0);
-    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'first'));
+    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'only'));
   });
 
   it('drops an answer that comes after the keys were left', async () => {
@@ -161,12 +209,14 @@ describe('the key steps', () => {
     let answer: ((value: unknown) => void) | null = null;
     let fail: ((reason: unknown) => void) | null = null;
     made.hub.override.set(LIST, () => new Promise((resolve) => (answer = resolve)));
-    const view = inApp(made, <ApprovalKeys needed={2} />);
+    const view = inApp(made, <ApprovalKeys />);
     await waitFor(() => expect(answer).not.toBeNull());
     view.unmount();
-    await act(async () => answer!({ rp_id: 'hub.example', approval_passkeys: [] }));
+    await act(async () =>
+      answer!({ rp_id: 'hub.example', approval_passkeys: [], sign_in_passkeys: [], sign_in_unusable: 0 }),
+    );
     made.hub.override.set(LIST, () => new Promise((_resolve, reject) => (fail = reject)));
-    const again = inApp(made, <ApprovalKeys needed={2} />);
+    const again = inApp(made, <ApprovalKeys />);
     await waitFor(() => expect(fail).not.toBeNull());
     again.unmount();
     await act(async () => fail!(new HubFailure(503, 'unavailable')));
@@ -218,14 +268,15 @@ describe('the card of the release flow', () => {
     expect(screen.queryByTestId('release.card')).toBeNull();
   });
 
-  it('shows the entry with a live release grant and opens the key step in a dialog', async () => {
+  it('shows the entry with a live release grant and opens the keys in a dialog', async () => {
     const made = await signedIn();
+    made.hub.users.get(made.userId)!.signInKeys = [await record('sign-in')];
     serve(made, [grant(made.userId)]);
     on(made);
     inApp(made, <ReleaseCard wg={WG} />);
-    expect(await screen.findByTestId('release.card')).toHaveTextContent('Production release');
+    expect(await screen.findByTestId('release.card')).toHaveTextContent('You approve a production release with your');
     fireEvent.click(screen.getByTestId('release.keys.open'));
-    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'only'));
+    await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
     fireEvent.click(screen.getByTestId('release.keys.close'));
     expect(screen.queryByTestId('release.keys.dialog')).toBeNull();
   });

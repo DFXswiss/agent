@@ -382,7 +382,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'task at a glance shows the waiting decision (TASK-GLANCE) - the same component and the same record, the ' +
       'next step at the two places where a person decides it',
   },
-  // ADR-1821 section 2: the person's approval key, set up inline where the release is approved
+  // ADR-1821 section 2: the keys the person approves with, shown inline where the release is approved
   ApprovalKeys: {
     modules: [
       'src/ui/release/ReleaseCard.tsx',
@@ -390,12 +390,11 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'src/ui/screens/deploy/DeployApprovalScreen.tsx',
     ],
     reason:
-      "the key step of the one-step release (no page to manage keys, the owner's order): in the dialog of the " +
+      "the approval keys of the one-step release (no page to manage keys, the owner's order): in the dialog of the " +
       "card on the workgroup's pull request page while no release pull request is open, and inline in the release " +
-      'action of the release pull request, open without a registered key and closed for a further one after that - ' +
-      'one component, the ' +
-      'same read of `GET /v1/me/approval-passkeys`, never both on one page; and inline on the approval page of a ' +
-      'production deploy request (ADR-849 section 7) while the person has fewer than two keys',
+      'action of the release pull request, open without a usable key and closed otherwise - one component, the ' +
+      'same read of `GET /v1/me/approval-passkeys`, never both on one page; and in the same way on the approval ' +
+      'page of a production deploy request (ADR-849 section 7)',
   },
   // the building blocks of calm pages (ADR-796, `ui/calm`): each shows what its caller gives it
   Overview: { modules: [], reason: 'the summary figures and the first rows of a landing page (ADR-796)' },

@@ -1,17 +1,17 @@
-// The release approval keys of the signed-in person (ADR-849 section 5, 03-api.md section 4.1b): the dedicated approval
-// passkeys whose signature releases production, enrolled inline in the release flow on the existing API
+// The keys the signed-in person can approve production with (ADR-849 section 5, 03-api.md section 4.1b): the passkeys
+// they sign in with, and the dedicated approval passkeys they may create in addition, on the API
 // `/v1/me/approval-passkeys`.
 //
-// - `loadApprovalKeys`: `GET /v1/me/approval-passkeys`, checked strictly; every key with its allowed-signers line and
+// - `loadApprovalKeys`: `GET /v1/me/approval-passkeys`, checked strictly; first the usable sign-in passkeys (most
+//   recently used first, the hub's order), then the dedicated ones. Every key with its allowed-signers line and
 //   its SHA-256 fingerprint as `ssh-keygen -l` prints it (`core/deploy/sshsig.ts`), for the operators who allowlist it
 //   by hand on the target after comparing the fingerprint with the person outside the platform.
-// - `enrollApprovalKey`: a fresh assertion of one of the person's sign-in passkeys (`me/recovery/begin`, KOR-01: a
-//   session alone adds no key), `register/begin {assertion}`, one `create()` with personal user verification and
-//   `register/finish`. The hub's creation options are checked before the authenticator is asked: ES256 only, a resident
-//   key and user verification required, no extension (an approval key never has PRF), the purpose as the user's name,
-//   a user handle of its own, this origin's RP ID.
-// - `releaseKeyCount`: how many distinct keys count towards the ones an approval page needs (a release one, a deploy
-//   request of ADR-849 two): distinct fingerprints, so the same key is never counted twice.
+// - `enrollApprovalKey`: creates a dedicated key, which nothing requires: a fresh assertion of one of the person's
+//   sign-in passkeys (`me/recovery/begin`, KOR-01: a session alone adds no key), `register/begin {assertion}`, one
+//   `create()` with personal user verification and `register/finish`. The hub's creation options are
+//   checked before the authenticator is asked: ES256 only, a resident key and user verification required, no
+//   extension (a dedicated key never has PRF), the purpose as the user's name, a user handle of its own, this
+//   origin's RP ID.
 //
 // Nothing here signs: an approval is a separate ceremony over the release request, never an enrollment or a sign-in.
 import { freshAssertion } from '../account/proof';
@@ -56,16 +56,20 @@ export function opensReleaseFlow(
     (grant.until === null || Date.parse(grant.until) > now)
   );
 }
-/** The name the hub gives every approval key (`agent_hub.auth.approval_passkeys.USER_NAME`). */
+/** The name the hub gives every dedicated approval key (`agent_hub.auth.approval_passkeys.USER_NAME`). */
 export const APPROVAL_USER_NAME = 'agent.dfx.swiss deploy approval';
-/** The most active approval keys of one person (`PER_USER` of the hub). */
+/** The most active dedicated keys of one person (`PER_USER` of the hub), and the most sign-in passkeys it names. */
 export const MAX_KEYS = 20;
 const CHALLENGE_BYTES = 32;
 const USER_HANDLE_BYTES = 16;
 const TRANSPORTS = ['usb', 'nfc', 'ble', 'smart-card', 'hybrid', 'internal'];
 
-/** One active approval key of the person. */
+/** What a key is: a passkey the person signs in with, or one created only for approvals. */
+export type ApprovalKeyKind = 'sign-in' | 'dedicated';
+
+/** One active key the person can approve with. */
 export interface ApprovalKey {
+  readonly kind: ApprovalKeyKind;
   /** b64u credential ID. */
   readonly credentialId: string;
   /** Unix ms. */
@@ -78,10 +82,13 @@ export interface ApprovalKey {
   readonly point: Uint8Array;
 }
 
-/** The person's approval keys and the RP ID they belong to. */
+/** The keys the person can approve with and the RP ID they belong to. */
 export interface ApprovalKeys {
   readonly rpId: string;
+  /** Sign-in passkeys first (most recently used first), then the dedicated keys. */
   readonly keys: readonly ApprovalKey[];
+  /** How many active sign-in passkeys cannot approve, because their key is not ES256. */
+  readonly signInUnusable: number;
 }
 
 /** Where `create()` should look for the new key: this device, or a security key or phone (hybrid). */
@@ -93,40 +100,46 @@ function ascii(value: unknown): string {
   return text;
 }
 
-/** The body of `GET /v1/me/approval-passkeys`, checked strictly: a malformed body is `header_invalid`, never a guess. */
+/** The body of `GET /v1/me/approval-passkeys`, checked strictly: a malformed body is `header_invalid`, never a guess.
+ *  A credential named twice is malformed, also once in each list: a key has exactly one kind. */
 export async function approvalKeysOf(json: unknown): Promise<ApprovalKeys> {
-  const body = F.requireKeys(json, ['rp_id', 'approval_passkeys']);
+  const body = F.requireKeys(json, ['rp_id', 'approval_passkeys', 'sign_in_passkeys', 'sign_in_unusable']);
   const rpId = ascii(body.rp_id);
-  const items = body.approval_passkeys;
-  if (!Array.isArray(items) || items.length > MAX_KEYS) fail('header_invalid');
+  const signInUnusable = body.sign_in_unusable;
+  if (typeof signInUnusable !== 'number' || !Number.isSafeInteger(signInUnusable) || signInUnusable < 0) {
+    fail('header_invalid');
+  }
   const keys: ApprovalKey[] = [];
   const seen = new Set<string>();
-  for (const item of items) {
-    const key = F.requireKeys(item, ['credential_id', 'public_key', 'created_at']);
-    const credentialId = F.text(key.credential_id);
-    const raw = b64uDecode(credentialId);
-    if (raw.length === 0 || raw.length > 1023 || seen.has(credentialId)) fail('header_invalid');
-    seen.add(credentialId);
-    const point = b64uDecode(key.public_key, 65);
-    keys.push({
-      credentialId,
-      createdAt: parseTime(key.created_at),
-      fingerprint: await fingerprint(skKeyBlob(point, rpId)),
-      line: allowedSignersLine(point, rpId),
-      point,
-    });
+  const lists: readonly (readonly [ApprovalKeyKind, unknown])[] = [
+    ['sign-in', body.sign_in_passkeys],
+    ['dedicated', body.approval_passkeys],
+  ];
+  for (const [kind, items] of lists) {
+    if (!Array.isArray(items) || items.length > MAX_KEYS) fail('header_invalid');
+    for (const item of items) {
+      const key = F.requireKeys(item, ['credential_id', 'public_key', 'created_at']);
+      const credentialId = F.text(key.credential_id);
+      const raw = b64uDecode(credentialId);
+      if (raw.length === 0 || raw.length > 1023 || seen.has(credentialId)) fail('header_invalid');
+      seen.add(credentialId);
+      const point = b64uDecode(key.public_key, 65);
+      keys.push({
+        kind,
+        credentialId,
+        createdAt: parseTime(key.created_at),
+        fingerprint: await fingerprint(skKeyBlob(point, rpId)),
+        line: allowedSignersLine(point, rpId),
+        point,
+      });
+    }
   }
-  return { rpId, keys };
+  return { rpId, keys, signInUnusable };
 }
 
 /** `GET /v1/me/approval-passkeys` (03-api.md section 4.1b). */
 export async function loadApprovalKeys(request: SignedRequest): Promise<ApprovalKeys> {
   return approvalKeysOf(await request('GET', '/v1/me/approval-passkeys'));
-}
-
-/** How many distinct keys count towards the `needed` ones (at most that number). */
-export function releaseKeyCount(keys: readonly ApprovalKey[], needed: number = REQUIRED_KEYS): number {
-  return Math.min(new Set(keys.map((key) => key.fingerprint)).size, needed);
 }
 
 function descriptor(value: unknown): PublicKeyCredentialDescriptor {
@@ -144,7 +157,7 @@ function descriptor(value: unknown): PublicKeyCredentialDescriptor {
 }
 
 /**
- * The creation options of an approval key from `options` of `POST /v1/me/approval-passkeys/register/begin`
+ * The creation options of a dedicated key from `options` of `POST /v1/me/approval-passkeys/register/begin`
  * (`agent_hub.auth.approval_passkeys.creation_options`), for the RP ID `rpId` of this origin. Every value the key's
  * safety rests on is checked and rebuilt, not passed through: ES256 only, user verification and a resident key
  * required, no `extensions` at all, the purpose as the user's name, a 16-byte user handle.
@@ -158,7 +171,7 @@ export function approvalCreationOptions(json: unknown, rpId: string): PublicKeyC
     !known.every((key) => keys.includes(key)) ||
     !keys.every((key) => known.includes(key) || optional.includes(key))
   ) {
-    // an `extensions` member (PRF or any other) is refused here: an approval key has none
+    // an `extensions` member (PRF or any other) is refused here: a dedicated key has none
     fail('header_invalid');
   }
   const rp = F.requireKeys(json.rp, ['id', 'name']);
@@ -210,10 +223,10 @@ export function keyPlaceOptions(
 }
 
 /**
- * Enrolls one approval key: the confirmation with one of the person's sign-in passkeys (`signIn`, their b64u IDs),
+ * Enrolls one dedicated key: the confirmation with one of the person's sign-in passkeys (`signIn`, their b64u IDs),
  * `register/begin`, the person's `create()` gesture with user verification on the authenticator at `place`, and
  * `register/finish`; returns the new key's b64u credential ID. A cancelled gesture rejects with `CeremonyCancelled`;
- * an authenticator that already holds an approval key of the person rejects with the browser's `InvalidStateError`.
+ * an authenticator that already holds a dedicated key of the person rejects with the browser's `InvalidStateError`.
  */
 export async function enrollApprovalKey(
   request: SignedRequest,

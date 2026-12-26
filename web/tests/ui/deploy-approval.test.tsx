@@ -2,8 +2,8 @@
 // `ui/screens/deploy/DeployApprovalScreen.tsx`) against the simulated deploy-target routes: a malformed address, a
 // failed read and "Reload", the request with its lines, compare or commit link and an image's digest, the device's
 // status, every refusal in words, two signatures with two keys, a gesture refused on a page read before the request
-// expired, the inline key steps, a cancelled gesture, a refused send, and a send whose answer was lost: found in the
-// mailbox, or kept and sent again with the same bytes.
+// expired, one signature with the one passkey the person signs in with, no usable key, a cancelled gesture, a
+// refused send, and a send whose answer was lost: found in the mailbox, or kept and sent again with the same bytes.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -41,7 +41,9 @@ const DIGEST = `sha256:${'a'.repeat(64)}`;
 
 afterEach(() => cleanup());
 
-async function setup(options: { keys?: number } = {}) {
+/** `keys`: how many keys the person has (2); the first `signIn` of them (none) are passkeys they sign in with, the
+ *  others dedicated keys. */
+async function setup(options: { keys?: number; signIn?: number; unusable?: number } = {}) {
   const t = await taskWorld();
   t.clock.now = NOW;
   setProfile(t.store, { orgs: [{ org_id: t.org, default_wg: t.wg, private: true }] });
@@ -60,16 +62,20 @@ async function setup(options: { keys?: number } = {}) {
   );
   const target = await storeTarget(t.context, t.org, t.wg, await sealTarget(t.context, t.org, t.wg, prepared));
   const auth = await approvalAuthenticator(RP, ORIGIN);
-  const keys: { id: string; point: string }[] = [];
-  for (let index = 0; index < (options.keys ?? 2); index += 1)
-    keys.push(await auth.add(new Uint8Array([index + 1, 7])));
+  const keys: { id: string; point: string; kind: ApprovalKey['kind'] }[] = [];
+  for (let index = 0; index < (options.keys ?? 2); index += 1) {
+    const kind = index < (options.signIn ?? 0) ? 'sign-in' : 'dedicated';
+    keys.push({ ...(await auth.add(new Uint8Array([index + 1, 7]))), kind });
+  }
+  const listed = (kind: ApprovalKey['kind']) =>
+    keys
+      .filter((key) => key.kind === kind)
+      .map((key) => ({ credential_id: key.id, public_key: key.point, created_at: '2026-12-19T08:00:00.000Z' }));
   t.client.on('GET /v1/me/approval-passkeys', () => ({
     rp_id: RP,
-    approval_passkeys: keys.map((key) => ({
-      credential_id: key.id,
-      public_key: key.point,
-      created_at: '2026-12-19T08:00:00.000Z',
-    })),
+    approval_passkeys: listed('dedicated'),
+    sign_in_passkeys: listed('sign-in'),
+    sign_in_unusable: options.unusable ?? 0,
   }));
   const propose = async (text = approvalText()) => {
     hub.append(target.id, await proposal(by, target.readerKem, text, { target: target.id }));
@@ -107,6 +113,7 @@ async function setup(options: { keys?: number } = {}) {
     const raw = keys[index]!;
     const point = b64uDecode(raw.point);
     const key: ApprovalKey = {
+      kind: raw.kind,
       credentialId: raw.id,
       createdAt: NOW,
       fingerprint: await fingerprint(skKeyBlob(point, RP)),
@@ -198,6 +205,7 @@ describe('the approval page', () => {
     fireEvent.click(screen.getByTestId('deploy.sign.key'));
     await waitFor(() => expect(count()).toHaveAttribute('data-count', '2'));
     expect(screen.queryByTestId('deploy.sign.key')).toBeNull();
+    expect(screen.queryByTestId('deploy.sign.second')).toBeNull();
     expect(made.hub.signatures).toHaveLength(2);
     expect(made.auth.state.gestures).toBe(2);
     // the device's status after "Read again"
@@ -317,7 +325,7 @@ describe('the approval page', () => {
     await ready();
     expect(screen.getAllByTestId('deploy.keys.item')).toHaveLength(2);
     expect(screen.getAllByTestId('deploy.key')[0]).toHaveAttribute('data-state', 'signed');
-    expect(screen.getAllByTestId('deploy.sign.key')[0]).toHaveTextContent('Sign with approval key 2');
+    expect(screen.getAllByTestId('deploy.sign.key')[0]).toHaveTextContent('Sign with key 2');
     const toggle = screen.getByTestId('deploy.keys.rest.toggle');
     expect(toggle).toHaveTextContent('8 more approval keys');
     // "Show all 12" stands beside the toggle, visible while the rest is closed (C3)
@@ -347,7 +355,7 @@ describe('the approval page', () => {
       expect(status.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
     const last = screen.getAllByTestId('deploy.sign.key').at(-1)!;
-    expect(last).toHaveTextContent('Sign with approval key 12');
+    expect(last).toHaveTextContent('Sign with key 12');
     fireEvent.click(last);
     await waitFor(() => expect(count()).toHaveAttribute('data-count', '2'));
     expect(made.hub.signatures).toHaveLength(1);
@@ -390,28 +398,64 @@ describe('the approval page', () => {
     cleanup();
     const none = await setup({ keys: 0 });
     none.open(`/deploy/${none.target.id}/${await none.propose()}/keys`);
-    expect(await screen.findByTestId('deploy.all.empty')).toHaveTextContent('You have no approval key.');
+    expect(await screen.findByTestId('deploy.all.empty')).toHaveTextContent('You have no key that can approve.');
   });
 
-  it('sets up approval passkeys inline with fewer than two, and reads the page again for a new one', async () => {
-    const none = await setup({ keys: 0 });
-    none.page(await none.propose());
+  it('takes one signature with the one passkey the person signs in with, and asks for no second key', async () => {
+    const made = await setup({ keys: 1, signIn: 1 });
+    made.page(await made.propose());
     await ready();
-    expect(screen.getByTestId('deploy.keys.setup')).toHaveTextContent('You have no approval passkey yet');
+    expect(screen.queryByTestId('deploy.keys.setup')).toBeNull();
+    expect(screen.queryByTestId('release.keys')).toBeNull();
+    expect(screen.queryByTestId('deploy.sign.second')).toBeNull();
+    expect(screen.getByTestId('deploy.key')).toHaveTextContent('Key 1, sign-in passkey: SHA256:');
+    expect(screen.getByTestId('deploy.sign.key')).toHaveTextContent('Sign with your passkey');
+    fireEvent.click(screen.getByTestId('deploy.sign.key'));
+    await waitFor(() => expect(count()).toHaveAttribute('data-count', '1'));
+    expect(notice()).toHaveAttribute('data-kind', 'signed');
+    expect(made.auth.state.gestures).toBe(1);
+    expect(made.hub.signatures).toHaveLength(1);
+    // the second signature may come from another person: the page says so and demands nothing
+    expect(screen.getByTestId('deploy.sign.second')).toHaveTextContent('from another person or from another key');
+    expect(screen.queryByTestId('deploy.sign.key')).toBeNull();
+    expect(screen.queryByTestId('deploy.keys.setup')).toBeNull();
+    // the keys stay closed in reach, with the quiet way to a separate one
+    expect(screen.getByTestId('deploy.keys.details')).toHaveAttribute('data-open', 'false');
+    fireEvent.click(screen.getByTestId('deploy.keys.details.toggle'));
+    await waitFor(() => expect(screen.getByTestId('release.keys')).toHaveAttribute('data-step', 'done'));
+    expect(screen.getByTestId('release.keys.further')).toBeVisible();
+  });
+
+  it('offers the sign-in passkeys before the dedicated keys and names the kind of each', async () => {
+    const made = await setup({ keys: 2, signIn: 1 });
+    made.page(await made.propose());
+    await ready();
+    const [first, second] = screen.getAllByTestId('deploy.key');
+    expect(first).toHaveTextContent('Key 1, sign-in passkey: SHA256:');
+    expect(second).toHaveTextContent('Key 2, only for approvals: SHA256:');
+  });
+
+  it('says why no key can approve, and offers a key the inline read finds without reading the page again', async () => {
+    const unusable = await setup({ keys: 0, unusable: 1 });
+    unusable.page(await unusable.propose());
+    await waitFor(() => expect(screen.getByTestId('deploy.keys.setup')).toHaveTextContent('passkey of the type ES256'));
+    expect(screen.queryByTestId('deploy.keys.details')).toBeNull();
     cleanup();
-    const made = await setup({ keys: 2 });
+    const made = await setup({ keys: 1 });
     const id = await made.propose();
-    // the page's first read finds one key, every later read both (a second key was just set up inline)
+    // the page's first read finds no key, every later read one (it was just created inline)
     const list = made.t.client.routes.get('GET /v1/me/approval-passkeys')!;
     let reads = 0;
     made.t.client.on('GET /v1/me/approval-passkeys', (body, target) => {
       reads += 1;
       const answer = list(body, target) as { approval_passkeys: unknown[] };
-      return reads === 1 ? { ...answer, approval_passkeys: answer.approval_passkeys.slice(0, 1) } : answer;
+      return reads === 1 ? { ...answer, approval_passkeys: [] } : answer;
     });
     made.page(id);
-    await waitFor(() => expect(screen.getAllByTestId('deploy.key')).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByTestId('deploy.sign.key')).toHaveLength(1));
     expect(screen.queryByTestId('deploy.keys.setup')).toBeNull();
+    expect(reads).toBe(2);
+    expect(made.t.client.of(`GET /v1/deploy-targets/${made.target.id}`)).toHaveLength(1);
   });
 
   it('says a cancelled gesture and a refused send', async () => {

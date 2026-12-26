@@ -128,6 +128,24 @@ describe('request options', () => {
     expect(await codeOf(() => requestOptions(LOGIN, challenge.slice(1)))).toBe('header_invalid');
     expect(await codeOf(() => requestOptions(LOGIN, challenge, new Uint8Array(0)))).toBe('header_invalid');
   });
+
+  it('never signs a challenge in the form of a production approval', async () => {
+    // 32 bytes that begin with the magic of an SSHSIG blob, and the blob's own length
+    const magic = [...'SSHSIG'].map((char) => char.charCodeAt(0));
+    const begins = new Uint8Array(32);
+    begins.set(magic);
+    expect(await codeOf(() => requestOptions(LOGIN, begins))).toBe('header_invalid');
+    const longer = new Uint8Array(118);
+    longer.set(magic);
+    expect(await codeOf(() => requestOptions(LOGIN, longer))).toBe('header_invalid');
+    // the magic elsewhere, or only its first bytes, is an ordinary digest
+    const later = new Uint8Array(32);
+    later.set(magic, 1);
+    expect(bytes((await requestOptions(LOGIN, later)).challenge)).toEqual(later);
+    const part = begins.slice();
+    part[5] = 0;
+    expect(bytes((await requestOptions(LOGIN, part)).challenge)).toEqual(part);
+  });
 });
 
 describe('results', () => {

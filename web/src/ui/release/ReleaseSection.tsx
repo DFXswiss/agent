@@ -4,7 +4,8 @@
 // invalid), and only to a person with a live release grant of `dfxswiss/agent` into `main` in that workgroup
 // (`useReleaseGrant`, `opensReleaseFlow`).
 //
-// - No registered approval key: the key step inline (`ApprovalKeys`), nothing else; no other page.
+// - The keys: the passkeys the person signs in with, then the dedicated keys they created. No usable key: why, and the
+//   way to create a dedicated one, inline (`ApprovalKeys`), nothing else; no other page.
 // - Then the workgroup's deploy target `agent-core/agent-hub`, the newest proposal its device signed for exactly this
 //   pull request (opened with the reader key, the device's signature checked, the text parsed strictly as
 //   `dfx-agent-release-v1`), every line of it, the compare `base...head`, and the approval as the hub counted it
@@ -12,8 +13,8 @@
 //   request, its expiry; ADR-1821 section 6) is shown void with the hub's reason and takes no approval, without a
 //   write to find it out; so is an expired one the hub has not voided yet. The device's next proposal is a new
 //   request, shown without an approval.
-// - One button: the gesture of one registered approval key that has not approved this request, over
-//   exactly the shown text; the signature goes to the device's mailbox and to the hub, which verifies it again. The
+// - One button: the gesture of one of those keys that has not approved this request, over exactly the shown text; the
+//   signature goes to the device's mailbox and to the hub, which verifies it again. The
 //   valid approval is the merge order: the card then says that the hub merges now, with the
 //   merge request's state. There is no second round for a request, with one exception (section 7): when its merge
 //   request was refused for want of the GitHub approval or because the head did not pass the merge assessment, the
@@ -21,8 +22,8 @@
 //   valid, under the same locks and with its own exception. The page never signs by itself, and a sign-in is never an
 //   approval. Before the click the section shows what the release brings, and a locked button names the one reason that
 //   holds it (`ReleaseOverview.tsx`, `core/release/overview.ts`, ADR-1821 section 12); the missing GitHub approval locks
-//   nothing, since the approval gives it. A key is "registered", never "ready", since nobody here confirms that it is
-//   allowlisted; a key the hub refused as not allowlisted gives way to the person's next registered key.
+//   nothing, since the approval gives it. The page never says that a key is allowlisted, since nobody here confirms it;
+//   a key the hub refused as not allowlisted gives way to the person's next key.
 // - An ordered request stays approved, whatever its key's state or the count is later: its sentence follows the merge
 //   request (merging, merged, ended without a merge), or says that the hub will not merge with an approval that counts
 //   no more.
@@ -36,7 +37,7 @@ import { listTargets } from '../../core/deploy/targets';
 import { mergeErrorReason } from '../../core/merges/api';
 import { isLive, reasonKey, reasonValues } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
-import { type ApprovalKey, loadApprovalKeys, releaseKeyCount, REQUIRED_KEYS } from '../../core/release/approvalKeys';
+import { type ApprovalKey, loadApprovalKeys, REQUIRED_KEYS } from '../../core/release/approvalKeys';
 import {
   againKey,
   type ApprovalRequest,
@@ -362,7 +363,7 @@ function Flow({
       const request = (method: string, target: string, options?: { body: unknown }) =>
         app.tasks.client.request(method, target, options);
       const keys = await loadApprovalKeys(request);
-      if (releaseKeyCount(keys.keys) < REQUIRED_KEYS) return { kind: 'keys' };
+      if (keys.keys.length < REQUIRED_KEYS) return { kind: 'keys' };
       const target = releaseTarget(await listTargets(app.tasks, org, wg));
       if (target === null) return { kind: 'no_target' };
       const finding = await findProposal(app.tasks, target, number);
@@ -378,16 +379,16 @@ function Flow({
       live = false;
     };
   }, [app, org, wg, number, attempt, refresh]);
-  // the key step reports its count after every read: a registered key opens the approval
-  const keyCount = useCallback(
-    (count: number) => {
-      if (count >= REQUIRED_KEYS) reread();
+  // the key block reports the keys after every read: a usable key opens the approval
+  const takeKeys = useCallback(
+    (keys: readonly ApprovalKey[]) => {
+      if (keys.length >= REQUIRED_KEYS) reread();
     },
     [reread],
   );
 
   // the keys passed over (credential IDs), the latest last: refused by the hub as not allowlisted, or set aside by the
-  // person with "Use another key"; the next registered key is offered before them
+  // person with "Use another key"; the person's next key is offered before them
   const [passed, setPassed] = useState<readonly string[]>([]);
   const passOver = useCallback((id: string) => setPassed((list) => [...list.filter((item) => item !== id), id]), []);
 
@@ -509,12 +510,7 @@ function Flow({
           </button>
         </div>
       )}
-      {view.kind === 'keys' && (
-        <>
-          <p className="m-0 text-sm text-gray-800">{t('release.approve.keys')}</p>
-          <ApprovalKeys needed={REQUIRED_KEYS} onCount={keyCount} />
-        </>
-      )}
+      {view.kind === 'keys' && <ApprovalKeys onKeys={takeKeys} />}
       {view.kind === 'no_target' && (
         <p className="m-0 text-sm text-gray-700" data-testid="release.approve.no_target">
           {t('release.approve.no_target')}
@@ -568,9 +564,9 @@ function Flow({
         refresh={`${attempt} ${view.kind === 'ready' ? (view.approval?.state ?? '') : ''}`}
       />
       {view.kind !== 'loading' && view.kind !== 'failed' && view.kind !== 'keys' && (
-        // the keys stay in reach once one is registered: a further key replaces a lost one
+        // the keys stay in reach: their operator details, and a dedicated key for a person who wants one
         <Disclosure summary={t('release.keys.title')} testId="release.approve.keys">
-          <ApprovalKeys needed={REQUIRED_KEYS} onAdded={refresh} />
+          <ApprovalKeys onAdded={refresh} />
         </Disclosure>
       )}
       {view.kind !== 'loading' && view.kind !== 'failed' && view.kind !== 'keys' && (
@@ -889,7 +885,9 @@ function Ready({
       {kept === null && offered && next !== undefined && usable.length > 1 && (
         // several keys: which one the button asks for, numbered as in the operator's details, and the way to another
         <div className="flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-gray-700">
-          <span data-testid="release.approve.key">{t('release.keys.item', { n: keys.indexOf(next) + 1 })}</span>
+          <span data-testid="release.approve.key">
+            {t(`release.keys.item.${next.kind}`, { n: keys.indexOf(next) + 1 })}
+          </span>
           <button
             type="button"
             className={QUIET}

@@ -11,12 +11,14 @@
 //   older ones, so a newest proposal of another kind or another pull request means none for this one.
 // - `listApprovals`, `approvalOf`: `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` and its strict form, with
 //   what the hub says of the canary tasks (`canaryOf`, ADR-1821 section 13; `canary.ts` creates one).
-// - `approve`: one approval, the person's gesture with one approval key that has not signed this request - the
-//   challenge is the SSHSIG signed-data blob of exactly the shown text (`signedData`), `allowCredentials` that one key,
+// - `approve`: one approval, the person's gesture with one of their keys (a passkey they sign in with, or a dedicated
+//   one) that has not signed this request, asked in the same way for both kinds - the challenge is
+//   the SSHSIG signed-data blob of exactly the shown text (`signedData`), `allowCredentials` that one key,
 //   `userVerification: "required"`, no extensions -, wrapped unchanged (`wrapAssertion`), sealed and stored for the
 //   device (`POST /v1/deploy-targets/{id}/signatures`), then given to the hub (`POST
 //   /v1/workgroups/{wg}/release-approvals`), which verifies everything again; the valid approval is the merge
-//   order. Nothing here signs by itself, and a sign-in is never an approval.
+//   order. Nothing here signs by itself, and a sign-in is never an approval: its challenge is 32 bytes and never begins
+//   with `SSHSIG` (`requestOptions` in `../passkey/options.ts`), while an approval's is the longer blob built here.
 import { getAssertion, type Credentials } from '../account/ceremony';
 import { b64uDecode } from '../encoding/b64u';
 import { bytesOf, equalBytes, utf8 } from '../encoding/bytes';

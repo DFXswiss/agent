@@ -1,12 +1,12 @@
-// The first-use entry of the one-step production release on a workgroup's pull request page, also while no release
-// pull request is open. Only within the release flow of DFXswiss/agent: it shows only to a person who holds a live
-// release grant of that repository into `main` in this workgroup (ADR-1660, `opensReleaseFlow`), and only while the hub
-// serves merge requests. Calm (ADR-796): one sentence and one control; the approval keys open in a dialog and are read
-// only then. Every read goes through the Agent API.
+// The person's approval keys for the one-step production release on a workgroup's pull request page, also while no
+// release pull request is open: an operator allowlists a key before it can approve. Only within the release flow of
+// DFXswiss/agent: it shows only to a person who holds a live release grant of that repository into `main`
+// in this workgroup (ADR-1660, `opensReleaseFlow`), and only while the hub serves merge requests.
+// Calm (ADR-796): one sentence and one control; the approval keys open in a dialog and are read only then. Every read goes through the Agent API.
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { listGrants } from '../../core/merges/api';
-import { opensReleaseFlow, REQUIRED_KEYS } from '../../core/release/approvalKeys';
+import { opensReleaseFlow } from '../../core/release/approvalKeys';
 import { mergeRequestsOn } from '../../core/work/features';
 import { Card } from '../calm/Card';
 import { useStore } from '../hooks/useStore';
@@ -69,7 +69,7 @@ export function ReleaseCard({ wg }: { readonly wg: string }) {
             dismiss={t('release.keys.close')}
             dismissTestId="release.keys.close"
           >
-            <ApprovalKeys needed={REQUIRED_KEYS} />
+            <ApprovalKeys />
           </Sheet>,
           document.body,
         )}
