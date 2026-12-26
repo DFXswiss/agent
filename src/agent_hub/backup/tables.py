@@ -1035,6 +1035,15 @@ EXCLUDED: Mapping[str, str] = {
         "the folded number of open sessions per workgroup and VM (migration 20261222182519_session_active_order),"
         " derived from hub.session: a restore inserts the sessions, and the triggers count them again"
     ),
+    "session_figure": (
+        "the usage, charges, runtime and operations of each session in one row (migration"
+        " 20261226123000_session_figures), derived from hub.session, hub.usage_counter, hub.charge and hub.operation:"
+        " a restore inserts their rows, and the triggers sum them again"
+    ),
+    "session_figure_delta": (
+        "the changes of the sessions' figures not folded yet (migration 20261226123000_session_figures), derived from"
+        " the same tables: a restore inserts their rows, and the triggers write them again"
+    ),
     "session_open_delta": (
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"
         " hub.session: a restore inserts the sessions, and the triggers count them again as delta rows"
