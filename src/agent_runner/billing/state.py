@@ -10,6 +10,8 @@
 - `bearers(desired)`: the hub takes `runtime` items of a bearer other than a session and with the device's class
   (`billing.api >= 3`, `BEARER_API`): a workgroup VM no session holds, a warm pool VM, a login VM, the device's class
   on every item.
+- `bookings(desired)`: the hub takes the booking of a dedicated Mac on its `runtime` items (`billing.api >= 4`,
+  `BOOKING_API`, ADR-1106).
 - `exhausted(desired, org_id)`: the organization's credit is used up (only while active; an org the hub does not list
   is not exhausted).
 - `origin(conn, session)`: whose model access a session uses (AUD-04 W10): `platform` (the platform key; also a
@@ -39,6 +41,9 @@ BEARER_API = 3
 an item of a bearer other than a session (`bearer_kind` `workgroup`, `device`, `mac`) and the device's class
 (`vm_class`, `contracts/outbox/objects.json` `body_runtime`); owner rule of 2026-12-14: every consumed capacity is
 recorded."""
+BOOKING_API = 4
+"""From this level the hub takes the booking of a dedicated Mac on its `runtime` items (`booking_id`, ADR-1106,
+contracts/changes/MAC-BOOKING-RUNTIME.md); an older hub refuses the field, so the runner names it to none."""
 
 
 def level(desired: Mapping[str, Any] | None) -> int:
@@ -58,6 +63,11 @@ def reservations(desired: Mapping[str, Any] | None) -> bool:
 def bearers(desired: Mapping[str, Any] | None) -> bool:
     """The hub takes `runtime` items without a session (`BEARER_API`)."""
     return level(desired) >= BEARER_API
+
+
+def bookings(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes `booking_id` on a `runtime` item of a dedicated Mac (`BOOKING_API`)."""
+    return level(desired) >= BOOKING_API
 
 
 def active(desired: Mapping[str, Any] | None) -> bool:

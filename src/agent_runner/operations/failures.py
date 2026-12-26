@@ -100,6 +100,18 @@ when the hub's answer says so (`register.Decision.review_ended`, contracts/chang
 code and the facts alone do not tell it from a merge signal of the wrong shape or a registration without facts."""
 
 
+MAC_REFUSALS = {
+    "pending": "The hub refused this mac.request for now: your workgroup's booked Mac still waits for the mac.request"
+    " that booked it, and nobody else takes it until that request ended. Ask again in a few minutes; nothing was done.",
+    "elsewhere": "The hub refused this mac.request: your workgroup's booked Mac is steered by another device than your"
+    " session's, so only a session on that device can work on it. Ask again later; if the refusal persists, tell the"
+    " person. Nothing was done.",
+}
+"""The sentence of each reason the hub names for its refusal `workvm_unavailable` of a `mac.request`
+(`mac_booking_refused` of the answer, `register.Decision.mac_refused`, contracts/changes/MAC-BOOKING-REFUSED.md);
+without it the neutral reason of the code."""
+
+
 OUTDATED_CODE = "runner_outdated"
 """The hub's refusal of a registration that needs the runner of the hub's release (`agent_hub.compat`)."""
 

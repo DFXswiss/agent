@@ -155,6 +155,7 @@ from agent_runner.model.orders import ChildModel, Order, parse_model
 from agent_runner.model.orders import parse as parse_order
 from agent_runner.operations import (
     contentfree,
+    failures,
     local_ci_record,
     notice_record,
     record_fields,
@@ -308,6 +309,10 @@ class Decision:
     pull_page: str | None = None
     """`github.create_pull_request` / `github.update_pull_request` (PR-2279): the address of the pull request's page
     without its number, which the executor puts first in the text it writes; None when the hub answers none."""
+    mac_refused: str | None = None
+    """A refusal `workvm_unavailable` of a `mac.request` by the hub's step 5c (`mac_booking_refused`,
+    contracts/changes/MAC-BOOKING-REFUSED.md): `pending` or `elsewhere`, whose sentence the session reads
+    (`failures.MAC_REFUSALS`); None without it, the neutral reason."""
 
 
 OUTDATED = "runner_outdated"
@@ -316,6 +321,9 @@ OUTDATED = "runner_outdated"
 REVIEW_ENDED = "review_ended"
 """The flag of a refusal by check H3b of a review comment the review record replaces (`Decision.review_ended`),
 answered only to a runner that announced `review.ended` (`agent_runner.sync.ws.FEATURES`)."""
+MAC_REFUSED = "mac_booking_refused"
+"""The reason of a refusal `workvm_unavailable` of a `mac.request` (`Decision.mac_refused`), answered only to a runner
+that announced `mac.refusal` (`agent_runner.sync.ws.FEATURES`)."""
 NEEDS_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 
@@ -798,9 +806,10 @@ DECISION_FIELDS = frozenset(
         pull_page.DATA,
         OUTDATED,
         REVIEW_ENDED,
+        MAC_REFUSED,
     }
 )
-ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original", OUTDATED, REVIEW_ENDED}
+ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original", OUTDATED, REVIEW_ENDED, MAC_REFUSED}
 """The fields of an accepted decision."""
 REFUSED_FIELDS = frozenset(
     {
@@ -815,6 +824,7 @@ REFUSED_FIELDS = frozenset(
         release_record.DATA,
         OUTDATED,
         REVIEW_ENDED,
+        MAC_REFUSED,
     }
 )
 """The fields of a rejected or denied decision; `local_ci_record` names the refusal of H3g while the record alone
@@ -932,6 +942,11 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
     ended = data.get(REVIEW_ENDED)
     if REVIEW_ENDED in data and (ended is not True or (state, code) != ("rejected", "params_invalid")):
         raise ValueError("decision")  # the contract: const true, only on a rejection params_invalid of check H3b
+    mac_refused = data.get(MAC_REFUSED)
+    if MAC_REFUSED in data and (
+        mac_refused not in failures.MAC_REFUSALS or (state, code) != ("rejected", "workvm_unavailable")
+    ):
+        raise ValueError("decision")  # the contract: pending or elsewhere, only on a rejection workvm_unavailable
     return Decision(
         str(state),
         error_code=known_code(code),
@@ -943,6 +958,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         notice_refused=notice_record.parse_refused(data.get(notice_record.DATA)),
         release_record=_refusal(release_record.parse_refused(data.get(release_record.DATA))),
         review_ended=ended is True,
+        mac_refused=None if mac_refused is None else str(mac_refused),
     )
 
 
