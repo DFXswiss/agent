@@ -11,6 +11,7 @@ import {
   loadSummary,
   OverviewError,
   pullParams,
+  summaryParams,
   unignorePull,
 } from '../../../src/core/repos/overview';
 import { countChange, frames } from '../../../src/core/store/slices/repos';
@@ -37,6 +38,9 @@ describe('the summary', () => {
     const found = await loadSummary(t.context, t.org);
     expect(found.blocked).toBe(1);
     expect(found.ignored).toBe(2);
+    expect(found.total).toBe(2);
+    expect(found.blockedNames).toEqual(['dfxswiss/backend']);
+    expect(found.reader).toEqual({ state: 'throttled', resetAt: AT });
     expect(found.totals).toEqual(COUNTS);
     expect(found.repos[0]).toEqual({
       id: REPO,
@@ -72,6 +76,9 @@ describe('the summary', () => {
       summary('x' as never),
       summary([summaryRepo()], { blocked: -1 }),
       summary([summaryRepo()], { ignored: undefined }),
+      summary([summaryRepo()], { repos_total: undefined }),
+      summary([summaryRepo()], { blocked_names: [7] }),
+      summary([summaryRepo()], { reader: { state: 'asleep' } }),
       summary([summaryRepo()], { totals: { ...COUNTS, open: 'x' } }),
       summary([summaryRepo({ id: 'nope' })]),
       summary([summaryRepo({ reader: { state: 'asleep' } })]),
@@ -85,6 +92,20 @@ describe('the summary', () => {
       answer = bad;
       await expect(loadSummary(t.context, t.org)).rejects.toBeInstanceOf(OverviewError);
     }
+  });
+});
+
+describe('the repositories a page asks for', () => {
+  it('sends the search, the filter, the order and the limit, and nothing it does not name', async () => {
+    expect(summaryParams({}).toString()).toBe('');
+    expect(summaryParams({ q: '  ', descending: true }).toString()).toBe('');
+    const view = { q: ' web ', show: 'blocked', sort: 'open', descending: true, limit: 10 } as const;
+    expect(summaryParams(view).toString()).toBe('q=web&show=blocked&sort=open&desc=1&limit=10');
+    expect(summaryParams({ q: 'x'.repeat(200) }).get('q')).toHaveLength(140);
+    const t = await taskWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/summary`, () => summary([summaryRepo()], { repos_total: 12 }));
+    expect((await loadSummary(t.context, t.org, { limit: 10 })).total).toBe(12);
+    expect(t.client.of(`GET /v1/orgs/${t.org}/pulls/summary`)[0]!.target).toMatch(/\/summary\?limit=10$/);
   });
 });
 
@@ -157,9 +178,10 @@ describe('the pull requests of a repository', () => {
       }).toString(),
     ).toBe('repo=a%2Fb&class=merge_ready&author=someone&task=none&release=1&ignored=1');
     expect(pullParams({ repo: 'a/b', cls: 'ready', author: '', withoutTask: false }).toString()).toBe('repo=a%2Fb');
+    expect(pullParams({ repo: 'a/b', limit: 50 }).toString()).toBe('repo=a%2Fb&limit=50');
   });
 
-  it('takes the contract fixture, a pull request without a task field, and refuses answers outside the form', async () => {
+  it('takes the contract fixture and a pull request without a task field, and refuses other answers', async () => {
     const t = await taskWorld();
     const { task: _task, ...older } = pullRow(1);
     let answer: unknown = pullsFixture;
@@ -167,6 +189,9 @@ describe('the pull requests of a repository', () => {
     await expect(loadPulls(t.context, t.org, { repo: 'a/b' })).resolves.toBeDefined();
     answer = { pulls: [older], more: false, next: null };
     expect((await loadPulls(t.context, t.org, { repo: 'a/b' })).pulls[0]!.task).toBeNull();
+    expect((await loadPulls(t.context, t.org, { repo: 'a/b' })).authors).toBeUndefined();
+    answer = { pulls: [older], more: false, next: null, authors: ['other', 'someone'] };
+    expect((await loadPulls(t.context, t.org, { repo: 'a/b', limit: 50 })).authors).toEqual(['other', 'someone']);
     // `more` without `next` ends the paging
     answer = { pulls: [], more: true, next: null };
     expect((await loadPulls(t.context, t.org, { repo: 'a/b' })).next).toBeNull();
@@ -175,6 +200,7 @@ describe('the pull requests of a repository', () => {
       { pulls: null, more: false, next: null },
       { pulls: [], next: null },
       { pulls: ['x'], more: false, next: null },
+      { pulls: [], more: false, next: null, authors: 'someone' },
       { pulls: [pullRow(1, { id: 'nope' })], more: false, next: null },
       { pulls: [pullRow(1, { class: 'ready' })], more: false, next: null },
       { pulls: [pullRow(1, { ci: 'blue' })], more: false, next: null },

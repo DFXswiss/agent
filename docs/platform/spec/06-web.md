@@ -3441,12 +3441,18 @@ read ("not configured" without the hub's GitHub App, "throttled until <time>" wh
 pull requests the user ignores (left out of every figure), and a table with one row per core repository - open,
 drafts, conflicts, red CI, ready to merge, open issues, CI of develop / staging / main, the age or the error of the
 newest read (a readable text per error code) or the reader's state - and the total row with the hub's totals, the one
-place of the column totals (no figure repeats them); at most ten rows, "Show all" leads to `/o/:org/repos/all`.
+place of the column totals (no figure repeats them); at most ten rows, which the hub chooses and orders
+(`q`, `show`, `sort`, `desc` and `limit=10` of the summary), "Show all {n}" with the hub's `repos_total` leads to
+`/o/:org/repos/all`, the list page of all of them. The search (`#q=`, in the fragment, so no address log holds it)
+and the chosen figure (`?show=blocked` or `superseded`) stand in the address and go with that link. Every figure stays
+that of all repositories. The note of the blocked repositories names at most ten (`blocked_names`) and leads to all
+of them (`/o/:org/repos/all?show=blocked`); the note of the reader is the hub's (`reader`).
 A row opens `/o/:org/repos/:owner/:name` (a repository the hub names only by its alias does not link): the repository's
 facts and its link to GitHub, and its pull requests of `GET /v1/orgs/{org}/pulls?repo=<owner/name>` (number and title
 linking to GitHub, author, head → base, class, CI, review, the age of the last change, the task linking to its page
 where the hub names one) with the filters class, author and "without task", which the page sends to the hub
 (`class`, `author`, `task=none`), and the switch to the release pull requests (`release=1`).
+The authors to choose from are the hub's (`authors`), of every open pull request the other filters hold.
 The page shows the first ten of them, and "Show all {n}" leads to their list page (§12.3c C3), which keeps the filters and reads the hub's pages after `next` while scrolling.
 The user's own ignore list (ADR-1035 amendment 1): "Ignore" and "Unignore" on each pull request
 (`POST /v1/orgs/{org}/pulls/ignores`, `POST .../ignores/{id}/remove`) and "Show ignored" (`ignored=1`), which lists only

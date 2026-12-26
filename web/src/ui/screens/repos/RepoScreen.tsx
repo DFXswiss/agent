@@ -4,9 +4,10 @@
 // mergeable, CI, review, the time of its last change and its task where the hub names one; filters by class, author
 // and "without task" as the route offers them (in the address, sent to the hub); the release pull requests only on
 // request (`?release=1`); pages of the hub after `next` as the list is scrolled. Every pull request links to GitHub and
-// its task to the task's page. The user's own ignore list (ADR-1035 amendment 1): "Ignore" and "Unignore" on each pull
-// request, "Show ignored" (`?ignored=1`) lists only the ignored ones. Live without a reload: every frame `pulls` of the
-// org reads the page again (`usePulls`, `useSummary`).
+// its task to the task's page. The authors of the filter are the hub's, of every pull request the other filters
+// hold. The user's own ignore list (ADR-1035 amendment 1): "Ignore" and "Unignore" on each pull request,
+// "Show ignored" (`?ignored=1`) lists only the ignored ones. Live without a reload: every frame `pulls` of the org
+// reads the page again (`usePulls`, `useSummary`).
 import '../../../core/i18n/lazy/repos';
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -23,7 +24,7 @@ import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { useStoredLabel } from '../../work/TaskName';
 import { usePulls, useSummary } from './hooks';
-import { BlockedNote, Branches, CiLabel, ReaderNote, ReadState, repoPath, Status } from './parts';
+import { BlockedNote, Branches, CiLabel, ReaderNote, ReadState, repoLabel, repoPath, Status } from './parts';
 import '../../../core/i18n/lazy/work';
 
 type Item = RepoPull & { readonly org: string };
@@ -155,7 +156,8 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
   const [taskParam] = useQueryParam('task');
   const release = releaseParam === '1';
   const ignored = ignoredParam === '1';
-  const summary = useSummary(org);
+  // only this repository's row of the summary
+  const summary = useSummary(org, { q: repo });
   const { status, loadMore } = usePulls(org, {
     repo,
     cls: cls === '' ? undefined : cls,
@@ -169,9 +171,10 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
       ? (summary.summary.repos.find((item) => item.repo?.toLowerCase() === repo.toLowerCase()) ?? null)
       : null;
   const pulls = useMemo(() => (status.kind === 'ready' ? status.pulls : []), [status]);
+  const named = status.kind === 'ready' ? status.authors : undefined;
   const authors = useMemo(
-    () => [...new Set([...pulls.map((item) => item.author), ...(author === '' ? [] : [author])])].sort(),
-    [pulls, author],
+    () => [...new Set([...(named ?? []), ...(author === '' ? [] : [author])])],
+    [named, author],
   );
   const filters: FilterDef[] = useMemo(
     () => [
@@ -215,8 +218,8 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
         <div className="flex flex-col gap-2">
           {row !== null && (
             <>
-              <ReaderNote repos={[row]} />
-              <BlockedNote repos={[row]} />
+              <ReaderNote reader={row.reader} />
+              <BlockedNote org={org} names={row.blocked ? [repoLabel(row)] : []} total={row.blocked ? 1 : 0} />
               <p className="flex flex-wrap gap-4 text-sm text-gray-700" data-testid="repos.repo.facts">
                 <a
                   className="text-blue-800 underline"

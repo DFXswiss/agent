@@ -17,7 +17,7 @@ import { routes } from '../../src/ui/screens/repos/routes';
 import { nav } from '../../src/ui/screens/repos/nav';
 import { ReaderLabel, repoLabel } from '../../src/ui/screens/repos/parts';
 import { AppEnvProvider } from '../../src/ui/shell/context';
-import { AT, pullRow, summary, summaryRepo, TASK, taskOf, ZERO } from '../core/repos/answers';
+import { AT, COUNTS, pullRow, summary, summaryRepo, TASK, taskOf, ZERO } from '../core/repos/answers';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 import { readOn } from './reach';
@@ -46,12 +46,41 @@ function mount(t: TaskWorld, path: string) {
   );
 }
 
+interface Answer {
+  readonly repos: readonly {
+    readonly repo: string | null;
+    readonly alias: string | null;
+    readonly blocked: boolean;
+    readonly counts: Readonly<Record<string, number | null>>;
+  }[];
+}
+
+/** The repositories the query of the summary asks for, as the hub chooses them (`agent_hub.pulls.read.View`). */
+function chosen(answer: Answer, query: URLSearchParams): Answer & { readonly repos_total: number } {
+  const q = (query.get('q') ?? '').toLowerCase();
+  const show = query.get('show');
+  const sort = query.get('sort');
+  const found = answer.repos.filter(
+    (row) =>
+      (row.repo ?? row.alias ?? '').includes(q) &&
+      (show !== 'blocked' || row.blocked) &&
+      (show !== 'superseded' || row.counts.superseded! > 0),
+  );
+  if (sort !== null && sort !== 'repo') {
+    const sign = query.get('desc') === '1' ? -1 : 1;
+    found.sort((a, b) => sign * (a.counts[sort]! - b.counts[sort]!));
+  }
+  return { ...answer, repos: found.slice(0, Number(query.get('limit') ?? 50)), repos_total: found.length };
+}
+
 function serveSummary(t: TaskWorld, answer: () => unknown = () => summary([summaryRepo()])) {
-  const state = { reads: 0, fail: false };
-  t.client.on(`GET /v1/orgs/${t.org}/pulls/summary`, () => {
+  const state = { reads: 0, fail: false, queries: [] as URLSearchParams[] };
+  t.client.on(`GET /v1/orgs/${t.org}/pulls/summary`, (_body, target) => {
     state.reads += 1;
+    const query = new URLSearchParams(target.split('?')[1] ?? '');
+    state.queries.push(query);
     if (state.fail) throw new HubError('unavailable', 503);
-    return answer();
+    return chosen(answer() as Answer, query);
   });
   return state;
 }
@@ -75,6 +104,7 @@ function servePulls(t: TaskWorld) {
       ],
       more: true,
       next: '0190f000-0000-7000-8000-0000000b0002',
+      authors: ['other', 'someone', 'third'],
     };
   });
   return queries;
@@ -122,13 +152,16 @@ describe('the repository overview', () => {
     // no repository has a superseded pull request
     fireEvent.click(screen.getByTestId('repos.filter.superseded'));
     expect(screen.getByTestId('repos.filter.blocked')).toHaveAttribute('aria-pressed', 'false');
-    expect(repos()).toEqual([]);
+    await waitFor(() => expect(repos()).toEqual([]));
+    // the figures stay those of every repository
+    expect(screen.getByTestId('repos.overview.figure.blocked')).toHaveTextContent('1');
     fireEvent.click(screen.getByTestId('repos.filter.clear'));
-    expect(repos()).toEqual(every);
+    await waitFor(() => expect(repos()).toEqual(every));
     fireEvent.change(screen.getByTestId('repos.filter.search'), { target: { value: 'nothing-matches' } });
-    expect(repos()).toEqual([]);
+    await waitFor(() => expect(repos()).toEqual([]));
     expect(screen.getByTestId('repos.table.empty')).toBeInTheDocument();
     fireEvent.change(screen.getByTestId('repos.filter.search'), { target: { value: '' } });
+    await waitFor(() => expect(repos()).toEqual(every));
     const before = state.reads;
     act(() => frames.pulls(t.store, { org_id: t.org }));
     await waitFor(() => expect(state.reads).toBe(before + 1));
@@ -137,6 +170,63 @@ describe('the repository overview', () => {
     const failed = await screen.findByTestId('repos.error');
     expect(failed).toHaveAttribute('data-code', 'unavailable');
     expect(failed).toHaveTextContent('The overview could not be read: Service unavailable');
+  });
+
+  it('reads ten repositories in the order of the hub and leads to all of them with search and tile', async () => {
+    const t = await taskWorld();
+    const many = Array.from({ length: 14 }, (_, index) =>
+      summaryRepo({
+        id: `0190f000-0000-7000-8000-0000000a1${String(index).padStart(3, '0')}`,
+        repo: `dfxswiss/r${index}`,
+        blocked: index < 12,
+        counts: { ...COUNTS, open: index },
+      }),
+    );
+    const names = many.slice(0, 10).map((row) => row.repo);
+    const state = serveSummary(t, () => summary(many, { blocked: 12, blocked_names: names }));
+    mount(t, `/o/${t.org}/repos`);
+    const rows = () => screen.queryAllByTestId('repos.row.link').map((row) => row.textContent);
+    await waitFor(() => expect(rows()).toHaveLength(10));
+    expect(state.queries.map(String)).toEqual(['limit=10']);
+    const all = screen.getByTestId('repos.overview.show-all');
+    expect(all).toHaveTextContent('Show all 14');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/repos/all`);
+    // the note names ten of the twelve blocked repositories and leads to the rest
+    expect(screen.getByTestId('repos.blocked')).toHaveTextContent('dfxswiss/r9');
+    expect(screen.getByTestId('repos.blocked')).not.toHaveTextContent('dfxswiss/r10');
+    const blocked = screen.getByTestId('repos.blocked.show-all');
+    expect(blocked).toHaveTextContent('Show all 12');
+    expect(blocked).toHaveAttribute('href', `/o/${t.org}/repos/all?show=blocked`);
+    // the order is the hub's, over all fourteen
+    const header = within(screen.getByTestId('repos.table')).getAllByRole('columnheader');
+    fireEvent.click(within(header.find((cell) => cell.dataset.column === 'open')!).getByRole('button'));
+    await waitFor(() => expect(rows()[0]).toBe('dfxswiss/r13'));
+    expect(state.queries.at(-1)!.toString()).toBe('sort=open&desc=1&limit=10');
+    fireEvent.click(screen.getByTestId('repos.filter.blocked'));
+    fireEvent.change(screen.getByTestId('repos.filter.search'), { target: { value: 'dfx' } });
+    await waitFor(() => expect(screen.getByTestId('repos.overview.show-all')).toHaveTextContent('Show all 12'));
+    expect(state.queries.at(-1)!.toString()).toBe('q=dfx&show=blocked&sort=open&desc=1&limit=10');
+    expect(screen.getByTestId('repos.overview.show-all')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/repos/all?show=blocked#q=dfx`,
+    );
+  });
+
+  it('keeps the tile of the landing page on the list page as a filter of the hub', async () => {
+    const t = await taskWorld();
+    const state = serveSummary(t, () =>
+      summary([
+        summaryRepo(),
+        summaryRepo({ id: '0190f000-0000-7000-8000-00000000a002', repo: 'dfxswiss/web', blocked: false }),
+      ]),
+    );
+    mount(t, `/o/${t.org}/repos/all?show=blocked`);
+    await waitFor(() => expect(screen.getAllByTestId('repos.all.row')).toHaveLength(1));
+    expect(state.queries.map(String)).toEqual(['show=blocked']);
+    fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'superseded' } });
+    expect(await screen.findByTestId('repos.empty')).toHaveTextContent('No repository matches');
+    fireEvent.change(screen.getByLabelText('Show'), { target: { value: '' } });
+    await waitFor(() => expect(screen.getAllByTestId('repos.all.row')).toHaveLength(2));
   });
 
   it('says in plain words that the reader is not configured', async () => {
@@ -180,7 +270,7 @@ describe('the repository overview', () => {
     expect(screen.queryByTestId('repos.reader.reset')).toBeNull();
   });
 
-  it('names why a read failed, a repository named only by its alias, one not read yet and the ignored ones', async () => {
+  it('names why a read failed, a repository known only by its alias, one not read yet and ignored ones', async () => {
     const t = await taskWorld();
     serveSummary(t, () =>
       summary(
@@ -258,7 +348,7 @@ describe('a repository', () => {
     mount(t, `/o/${t.org}/repos/DFXswiss/Backend`);
     const rows = await screen.findAllByTestId('repos.pull');
     expect(rows.map((row) => row.getAttribute('data-number'))).toEqual(['1', '2']);
-    expect(queries[0]!.toString()).toBe('repo=DFXswiss%2FBackend');
+    expect(queries[0]!.toString()).toBe('repo=DFXswiss%2FBackend&limit=50');
     expect(within(rows[0]!).getByRole('link', { name: /#1 Change 1/ })).toHaveAttribute(
       'href',
       'https://github.com/dfxswiss/backend/pull/1',
@@ -285,7 +375,10 @@ describe('a repository', () => {
     const queries = servePulls(t);
     mount(t, `/o/${t.org}/repos/dfxswiss/backend?class=draft&author=other&task=none`);
     await screen.findAllByTestId('repos.pull');
-    expect(queries[0]!.toString()).toBe('repo=dfxswiss%2Fbackend&class=draft&author=other&task=none');
+    expect(queries[0]!.toString()).toBe('repo=dfxswiss%2Fbackend&class=draft&author=other&task=none&limit=50');
+    // the authors to choose from are the hub's, also those of no loaded pull request
+    const authors = within(screen.getByLabelText('Author')).getAllByRole('option');
+    expect(authors.map((option) => option.getAttribute('value'))).toEqual(['', 'other', 'someone', 'third']);
     fireEvent.click(screen.getByTestId('repos.repo.release'));
     await waitFor(() =>
       expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.class)).toEqual(['release']),
@@ -351,7 +444,7 @@ describe('a repository', () => {
     expect(facts).toHaveTextContent('Issues –');
   });
 
-  it('keeps the pull requests when a further page fails, and drops the failure of a further page a new first page replaced', async () => {
+  it('keeps the pull requests when a further page fails, and drops that failure with a new first page', async () => {
     const t = await taskWorld();
     serveSummary(t);
     const held: { reject?: () => void } = {};

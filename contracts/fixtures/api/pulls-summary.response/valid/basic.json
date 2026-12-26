@@ -38,6 +38,7 @@
       "ignored": 0
     }
   ],
+  "repos_total": 1,
   "totals": {
     "open": 1,
     "draft": 0,
@@ -49,5 +50,7 @@
     "open_issues": 2
   },
   "blocked": 0,
+  "blocked_names": [],
+  "reader": null,
   "ignored": 0
 }

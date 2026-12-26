@@ -31,7 +31,15 @@ vi.mock('../../src/core/repos/overview', () => ({
     }),
 }));
 
-const EMPTY: RepoSummary = { repos: [], totals: {} as RepoSummary['totals'], blocked: 0, ignored: 0 };
+const EMPTY: RepoSummary = {
+  repos: [],
+  total: 0,
+  totals: {} as RepoSummary['totals'],
+  blocked: 0,
+  blockedNames: [],
+  reader: null,
+  ignored: 0,
+};
 const OLDER: RepoSummary = { ...EMPTY, blocked: 7 };
 const pull = (number: number) => ({ id: `p${number}`, number }) as unknown as RepoPull;
 
@@ -62,9 +70,9 @@ describe('the read of the summary', () => {
     act(() => frames.pulls(t.store, { org_id: t.org }));
     expect(summaries).toHaveLength(2);
     await settle(() => summaries[1]!.resolve(EMPTY));
-    expect(result.current).toEqual({ kind: 'ready', summary: EMPTY });
+    expect(result.current).toEqual({ kind: 'ready', summary: EMPTY, narrowed: false });
     await settle(() => finish(summaries[0]!));
-    expect(result.current).toEqual({ kind: 'ready', summary: EMPTY });
+    expect(result.current).toEqual({ kind: 'ready', summary: EMPTY, narrowed: false });
   });
 });
 
@@ -96,8 +104,31 @@ describe('the read of the pull requests', () => {
     act(() => frames.pulls(t.store, { org_id: t.org }));
     expect(pages).toHaveLength(3);
     expect(pages[2]!.query).not.toHaveProperty('after', 'p1');
+    expect(pages.map((page) => (page.query as { limit?: number }).limit)).toEqual([50, 50, 50]);
     await settle(() => pages[2]!.reject(new Error('unavailable')));
     expect(result.current.status).toMatchObject({ kind: 'error' });
+  });
+
+  it('reads as many as the list holds on a frame, and one page for another filter', async () => {
+    pages.length = 0;
+    const t = await taskWorld();
+    const many = (from: number, count: number) => Array.from({ length: count }, (_, index) => pull(from + index));
+    const { result, rerender } = renderHook(({ cls }) => usePulls(t.org, { repo: 'a/b', cls }), {
+      wrapper: wrapper(t),
+      initialProps: { cls: 'draft' },
+    });
+    await settle(() => pages[0]!.resolve({ pulls: many(1, 50), next: 'p50', authors: ['someone'] }));
+    act(() => result.current.loadMore());
+    await settle(() => pages[1]!.resolve({ pulls: many(51, 50), next: 'p100' }));
+    // the authors of the first page stay
+    expect(result.current.status).toMatchObject({ authors: ['someone'], next: 'p100' });
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    expect(pages[2]!.query).toMatchObject({ limit: 100 });
+    expect(pages[2]!.query).not.toHaveProperty('after', 'p100');
+    await settle(() => pages[2]!.resolve({ pulls: many(1, 100), next: 'p100', authors: ['other'] }));
+    expect(result.current.status).toMatchObject({ authors: ['other'] });
+    rerender({ cls: 'red' });
+    expect(pages[3]!.query).toMatchObject({ cls: 'red', limit: 50 });
   });
 
   it('keeps the pull requests when a further page fails, and reads that page again on request', async () => {

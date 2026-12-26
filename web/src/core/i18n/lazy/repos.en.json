@@ -42,6 +42,7 @@
   "repo.release": "Release pull requests",
   "repo.show-ignored": "Show ignored",
   "repo.empty": "No pull request matches.",
+  "filter.show": "Show",
   "filter.class": "Class",
   "filter.author": "Author",
   "filter.task": "Task",

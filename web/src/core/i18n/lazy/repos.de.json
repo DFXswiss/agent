@@ -42,6 +42,7 @@
   "repo.release": "Release-Pull-Requests",
   "repo.show-ignored": "Ignorierte zeigen",
   "repo.empty": "Kein Pull Request passt.",
+  "filter.show": "Anzeigen",
   "filter.class": "Klasse",
   "filter.author": "Autor",
   "filter.task": "Task",
