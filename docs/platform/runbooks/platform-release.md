@@ -425,7 +425,7 @@ the record wrong - remove its entry, and the next release builds it.
 After the images, `images` takes the host parts
 along (the release command calls it only on devices the plan changes, `all` the same; each part checks itself, so a
 call again after an exit 4 does what is left; they also run after a failed image build, which is reported after them)
-(`release.host workvm=<installed|current|not_installed> claude=<installed_<V>|current|absent> program=<installed_<V>|current|absent>`):
+(`release.host workvm=<installed|current|not_installed> claude=<installed_<V>|current|absent> program=<installed_<V>|current|absent|left>`):
 `workvm install --runner-account <account>` (no quota, #1855) as root with the
 daemon's settings and the command of `current`, when the device has work VMs (below) and the installation's
 own code (`workvm_host`, §1.1) changed since the release recorded in `<base>/.workvm-installed` (it keeps what exists
@@ -452,6 +452,7 @@ its build folders, [runner-installation.md §7](runner-installation.md#7-strip-a
 `/Library/Application Support/DFXAgentRunner/host/codex-<sha12>/codex` and linked as `host/bin/codex` (the runner's
 login command, an absolute path fixed in its code and no device setting), when that link does not point at the pin's build or it does not answer `--version` with
 the pin; an architecture without a pinned build is exit 4 (`program_architecture`, `program_not_pinned`).
+A device that updates itself (§2.4) leaves that program as it is (`program=left`): it gets nothing but its own release from GitHub ([E-93](../KONZEPT.md#e-93) point 11), and the next run of the release command brings the program to the pin.
 A changed `EXTRAS` takes effect with the next
 release that switches the runner.
 Exit 0 green, 1 red before the switch (the old release runs on, started again if the stop got that far), 2 red
@@ -668,6 +669,9 @@ The daily backup and the organization exports
 - Line: `reason=update_download` (phase `images`, exit 4)
   - Meaning: `self_update.py` of the release did not come from GitHub
   - Action: the new runner runs, the update service stays as it was; check the device's way to `raw.githubusercontent.com`, then release again
+- Line: `reason=update_checksum` (phase `images`, exit 4)
+  - Meaning: the downloaded `self_update.py` is not the file the release commit names, or the device's clone does not name it
+  - Action: the new runner runs, the update service stays as it was; do not copy the file by hand - find out what changed the download or the clone, then release again
 - Line: `reason=unexpected_<error>`
   - Meaning: a fault of the script or the device
   - Action: exit 1: nothing switched; exit 3 (during a switch): as exit 3 below; exit 4 (after a green switch, in `all` or in `images`/`cleanup` while `current` is the release): the new release runs - run `images` and `cleanup` again on their own

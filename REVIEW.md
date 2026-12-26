@@ -560,6 +560,8 @@ Each of these is a defect of a change:
 - The change cites an older text (ADR-695 section 3, ADR-1660, ADR-1316 D-7) as a permission for a read, or adds an exception the owner did not decide.
 
 Not a defect of a change: the gaps listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) that the change leaves as they are.
+Not a defect either: the owner's own exception of 2026-12-26 ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93) point 11, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14): a runner device of the platform downloads its own approved release directly from GitHub, checks its signature and checksum before it installs, and gets nothing else from GitHub.
+Anything wider is a defect.
 
 ## No work below the minimum runner version (E-89)
 

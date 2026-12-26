@@ -130,6 +130,12 @@ def program_pin(build: str) -> Any:
     return ru.ProgramPin(PROGRAM_VERSION, url, hashlib.sha256(data).hexdigest(), ru.program_member(url))
 
 
+def git_checksum(text: str) -> str:
+    """What Git itself names a file of this text (`git hash-object`)."""
+    argv = ["git", "hash-object", "--stdin", "--no-filters"]
+    return subprocess.run(argv, input=text, capture_output=True, text=True, check=True).stdout.strip()
+
+
 class FakeDevice:
     """The device as the script sees it (module docstring)."""
 
@@ -260,6 +266,8 @@ class FakeDevice:
         """The directory of the update service (`System.update_base`), with its LaunchDaemon beside it."""
         self.service_script = "# self_update.py\n"
         """`scripts/release/self_update.py` of every commit, at GitHub and in the device's clone."""
+        self.service_checksum: str | None = None
+        """The checksum the clone names for it: its own (None), another one, or none ("")."""
         self.service_loaded = False
         self.service_calls: list[str] = []
         """The `launchctl` actions on the update service that change something."""
@@ -438,6 +446,10 @@ class FakeDevice:
                 if self.pin_text == "":
                     return ru.Done(128, "", "path does not exist")
                 return ru.Done(0, self.pin_text if self.pin_text is not None else json.dumps({"claude_code": self.pin}))
+            elif sub == "rev-parse" and argv[-1].endswith(":" + ru.UPDATE_SCRIPT):
+                if self.service_checksum == "":
+                    return ru.Done(128, "", "path does not exist")
+                return ru.Done(0, (self.service_checksum or git_checksum(self.service_script)) + "\n")
             elif sub == "rev-parse":  # the checkout of the installation the legacy daemon runs from
                 return ru.Done(0, self.source_sha + "\n")
             elif sub == "status":
@@ -1188,6 +1200,24 @@ def test_the_host_gets_the_pinned_program_login_of_its_architecture(
     assert main(device, "images", "--commit", NEW) == 0
     assert "release.host workvm=not_installed claude=current program=current" in stripped(device)
     assert device.fetched == [PROGRAM_URLS[build]]
+
+
+def test_a_device_that_updates_itself_gets_no_other_program_from_github(device: FakeDevice) -> None:
+    """KONZEPT E-93 point 11: with `--exact` the second program's login program stays as it is, missing or older; the
+    release command brings it to the pin."""
+    with_workvms(device, "")
+    remove_program(device)
+    assert main(device, "all", "--commit", NEW, "--exact") == 0
+    assert current(device) == NEW
+    assert "program=left" in line(device, "release.host workvm=")
+    assert not program_link(device).exists()
+    assert device.fetched == []
+    device.lines.clear()
+    assert main(device, "plan", "--commit", NEW, "--exact") == 0
+    assert "host=keep" in line(device, "release.plan ")
+    assert main(device, "images", "--commit", NEW) == 0
+    assert device.fetched == [PROGRAM_URLS["darwin-arm64"]]
+    assert program_link(device).exists()
 
 
 def test_a_download_whose_digest_is_not_the_pin_is_refused(device: FakeDevice) -> None:
@@ -3513,6 +3543,14 @@ def _no_download(mac: FakeDevice) -> None:
     mac.fail["download"] = 1
 
 
+def _another_checksum(mac: FakeDevice) -> None:
+    mac.service_checksum = git_checksum("# another self_update.py\n")
+
+
+def _no_checksum(mac: FakeDevice) -> None:
+    mac.service_checksum = ""
+
+
 def _no_bootstrap(mac: FakeDevice) -> None:
     mac.fail["service_bootstrap"] = 1
 
@@ -3523,6 +3561,8 @@ def _no_bootstrap(mac: FakeDevice) -> None:
         (_python_of_the_runner, "update_python", False),
         (_no_device, "update_device_unknown", False),
         (_no_download, "update_download", False),
+        (_another_checksum, "update_checksum", False),
+        (_no_checksum, "update_checksum", False),
         (_no_bootstrap, "update_bootstrap", False),
     ],
 )
@@ -3534,6 +3574,7 @@ def test_a_service_that_cannot_be_installed_is_red_and_the_new_runner_stays(
     assert f"reason={reason}" in line(mac, "release.red ")
     assert current(mac) == NEW
     assert mac.service_loaded is loaded
+    assert (mac.service / "self_update.py").exists() is (reason == "update_bootstrap")  # nothing unproven is written
 
 
 RUNNER_UID, ADMIN_UID, OTHER_UID, OTHER_GID = 501, 502, 503, 20

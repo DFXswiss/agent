@@ -1873,11 +1873,17 @@ def replace_file(path: Path, content: bytes, mode: int) -> None:
     os.replace(fresh, path)
 
 
+def blob_id(content: bytes) -> str:
+    """The checksum by which a Git commit names a file of this content."""
+    return hashlib.sha1(b"blob %d\0" % len(content) + content, usedforsecurity=False).hexdigest()
+
+
 def update_service(device: Device, sha: str) -> str:
     """The update service of a Mac at the release (ADR-1821 section 14): `not_configured` until a release command names
     the approval keys (`RELEASE_APPROVERS`), `current` when nothing differs, else its script - downloaded as root at
-    exactly this commit -, its configuration and its LaunchDaemon are written and the service is loaded. A loaded one
-    is loaded again only when the release command names the keys: a run the service started would end itself. Its new
+    exactly this commit and refused unless its checksum is the one the commit names (`update_checksum`) -, its
+    configuration and its LaunchDaemon are written and the service is loaded. A loaded one is
+    loaded again only when the release command names the keys: a run the service started would end itself. Its new
     script counts from its next run on, a changed LaunchDaemon from the next start of the Mac. Red is exit 4."""
     if device.systemd:
         return "not_configured"
@@ -1893,6 +1899,9 @@ def update_service(device: Device, sha: str) -> str:
         script = device.system.fetch(UPDATE_URL.format(sha=sha), MAX_SCRIPT)
     except Red:
         raise Red("update_download", EXIT_IMAGES) from None
+    named = device.system.run(device.as_user(["git", "-C", str(device.repo), "rev-parse", f"{sha}:{UPDATE_SCRIPT}"]))
+    if named.returncode != 0 or named.stdout.strip() != blob_id(script):
+        raise Red("update_checksum", EXIT_IMAGES)
     base, plist = device.system.update_base, device.system.update_plist
     try:
         base.mkdir(mode=0o755, parents=True, exist_ok=True)
@@ -2102,8 +2111,9 @@ def program_found(device: Device) -> bool:
 
 def program_wanted(device: Device, sha: str) -> bool:
     """Whether `program_login` has something to do (an unreadable or missing pin counts: `host` reports it); a stripped
-    host without the program needs none, as for Claude Code (`claude_code`)."""
-    if not device.login_path and not program_found(device):
+    host without the program needs none, as for Claude Code (`claude_code`), and an update the device orders itself
+    leaves it (`program_login`)."""
+    if device.exact or (not device.login_path and not program_found(device)):
         return False
     try:
         pin = hub_host_pin(device, sha)
@@ -2167,8 +2177,10 @@ def program_login(device: Device, sha: str) -> str:
     (no login browser, `Device.login_path`: rule E-62, a device stripped per ADR-538 never gets a login part back) has
     none (`program_found`), `current` when the host has it (`host_program`), else downloaded, its SHA-256 checked
     against the pin (`program_digest` otherwise: nothing is installed), the member extracted and installed
-    (`install_program`), checked afterwards. So the login program follows the pin with every release, never by hand
-    (KONZEPT E-50), as the package installs it (`install/hosttools.py` `ensure_program`)."""
+    (`install_program`), checked afterwards. `left` with `--exact` when the host has another one: a device that updates
+    itself gets nothing but its own release from GitHub (KONZEPT E-93 point 11). So the login program follows
+    the pin with every run of the release command, never by hand (KONZEPT E-50), as the package installs it
+    (`install/hosttools.py` `ensure_program`)."""
     if not device.login_path and not program_found(device):
         return "absent"
     pin = hub_host_pin(device, sha)
@@ -2176,6 +2188,8 @@ def program_login(device: Device, sha: str) -> str:
         return "not_pinned"
     if host_program(device, pin):
         return "current"
+    if device.exact:
+        return "left"
     tarball = device.system.fetch(pin.url, MAX_TARBALL)
     if hashlib.sha256(tarball).hexdigest() != pin.sha256:
         raise Red("program_digest", EXIT_IMAGES)

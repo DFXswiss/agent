@@ -422,6 +422,7 @@ The owner's decision, binding: „doch, die runnergeräte sollen sich selbst upd
 It is one narrow exception of section 1 points 1 and 4, of section 5 and of D-2020-6.
 
 - A runner device of the platform fetches the approved, signed release by itself and installs it, without a person's command on the device ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 14).
+- It downloads that release directly from GitHub and gets nothing else from there: the owner's exception of 2026-12-26 to rule [E-93](../KONZEPT.md#e-93), point 11.
 - For that one more LaunchDaemon runs on macOS, `swiss.dfx.agent-runner.update`: once a minute, as root, it ends at once without an order.
 - It checks the signature and the commit itself before it installs; without a valid approval nothing happens.
 - The exception covers the update of the platform's own runner software and nothing else: no build, no test, no session and no other work on macOS, no further SSH key.

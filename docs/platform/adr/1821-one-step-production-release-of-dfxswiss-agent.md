@@ -439,6 +439,13 @@ Amended on 2026-12-25 by the owner's decision that the runner devices update the
 It is the pull [ADR-758](758-three-environments-each-follows-its-branch.md) section 6 asks for: no host holds a key to a device, and nobody runs a command on one.
 There is no feature switch.
 
+- **What the device reads from GitHub.**
+  The owner's exception of 2026-12-26 to rule [E-93](../KONZEPT.md#e-93) (point 11), granted with the words „mach alles vollständig!“ to the question whether the runner devices may fetch their approved update directly from GitHub, only for that:
+  a runner device of the platform downloads its own approved release directly from GitHub, checks its signature and checksum before it installs, and gets nothing else from GitHub.
+  - The release is the commit, fetched by its full hash: Git names every file by its checksum, and the signature of the approval covers the commit's parents and its file tree.
+  - The service's own script comes as one file of the same commit and is refused unless its checksum is the one the commit names (`update_checksum`).
+  - The second agent program's login program, which the release command keeps at its pin, stays as it is in such an update (`program=left`).
+  - A golden image still loads its two pinned archives of other projects inside its build VM (rows X-234 and X-235 of the [inventory](../github-request-inventory/other-components.md)), as before; the exception neither covers nor changes that.
 - **The order.**
   `agent-hub release update <device> <commit> <request>` on the hub's host orders the update of one device.
   It does so only when the request's merge made exactly this commit and exactly this request closed the device.
