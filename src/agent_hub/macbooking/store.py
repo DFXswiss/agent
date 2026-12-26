@@ -23,7 +23,9 @@
   (`session_ended`), when the holder's task closes (`task_closed`) and when the `mac.request` that took it fails or
   expires (`request_failed`); the booking goes on without a holder, as after a release.
 - **End** (`end`): a member ends the booking early, never before its minimum period passed (`MinimumNotPassed`); a
-  member's booking still waiting for its box is cancelled at once (`cancellable`: `void`, `ended_by`, nothing charged).
+  member's booking still waiting for its box is cancelled at once (`cancellable`: `void`, `ended_by`, nothing charged);
+  the device state names it cancelled for its minimum period (`cancelled_on_device`), so the runner releases a box it
+  booked for it meanwhile at once, and the runtime of that box is charged nothing (`agent_hub.billing.mac.cancelled`).
 - **Agents** (`agents`): the live sessions of the workgroup a member may give the Mac to, each with whether its device
   can carry a booking (it announced `mac.booking` and reports a stock of Macs) and whether it is the booking's device.
 
@@ -479,6 +481,24 @@ def _on_device(connection: Connection, device_id: UUID) -> list[tuple[Booking, H
         (Booking(*row[:width]), None if row[width] is None else Holder(*row[width:]))
         for row in connection.execute(_ON_DEVICE, (device_id,)).fetchall()
     ]
+
+
+CANCELLED_MAX = 100
+"""The most cancelled bookings the device state names to one device (`cancelled_on_device`), newest first."""
+
+
+def cancelled_on_device(connection: Connection, device_id: UUID, now: datetime) -> list[Booking]:
+    """The bookings a member cancelled on the device (`end` of a `cancellable` booking: `void` with `ended_by`) within
+    their minimum period from the cancel, newest first, at most `CANCELLED_MAX`: the runner may have booked a box for
+    one before the cancel reached it, and it would keep that box until its own minimum period passed; the device state
+    names them so the runner releases the box at once (`agent_hub.macbooking.device_state`). Served by the index
+    `mac_booking_device`."""
+    rows = connection.execute(
+        f"SELECT {COLUMNS} FROM hub.mac_booking WHERE device_id = %s AND state = 'void' AND ended_by IS NOT NULL"
+        " AND ended_at + make_interval(hours => minimum_hours) > %s ORDER BY ended_at DESC, id LIMIT %s",
+        (device_id, now, CANCELLED_MAX),
+    ).fetchall()
+    return [Booking(*row) for row in rows]
 
 
 def device_of_live(connection: Connection, wg_id: UUID | str, now: datetime) -> str | None:

@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "the runner reads cancelled of an entry of mac_bookings and releases at once the box it booked for a booking a member cancelled before it started, instead of keeping it until its minimum period passed, so nothing of a cancelled booking is held or charged"}

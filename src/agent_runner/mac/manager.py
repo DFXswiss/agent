@@ -103,6 +103,9 @@ PREPARE_FAILED_REASON = "prepare_failed"
 """The release reason of a Mac whose box could not be prepared (`_prepare`; its `mac.state` event says `failed`): it
 started nothing, so a replacement box of its booking takes over no minimum period from it
 (20261214200312_mac_prepare_failed)."""
+CANCELLED_REASON = "expired"
+"""The release reason of a Mac whose booking a member cancelled before it started (`Macs.cancel`): the booking ended
+at the cancel, so its Mac expired then (the events and the runner's records know no reason of their own for it)."""
 OTHER_WORKGROUP = "This dedicated Mac is booked by another workgroup; nothing changed."
 BOOKED = "workgroup"
 """The scope of a Mac that carries out a workgroup's booking (ADR-1106)."""
@@ -433,6 +436,15 @@ class Macs:
             # the reconcile step goes on with its other work
             with contextlib.suppress(OperationFailed):
                 await self._prepare(found[0], found[1], started)
+
+    async def cancel(self, booking_id: str, wg_id: str) -> None:
+        """A member cancelled the booking before it started (ADR-1106 section 2; reconcile step `mac`): the Mac this
+        device booked for it before the cancel reached it ends at once (`CANCELLED_REASON`), not at the end of its
+        minimum period - nothing of it is paid. Only a Mac of the booking's workgroup; nothing without one."""
+        found = await records.for_booking(self.deps.db, booking_id)
+        if found is None or found.wg_id != wg_id or found.state != "assigned":
+            return
+        await self.end(found, reason=CANCELLED_REASON)
 
     async def _take(
         self, session: LocalSession, mac_id: str, ends: datetime, started: datetime, seq: int

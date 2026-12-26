@@ -36,11 +36,48 @@ def test_a_member_cancels_a_booking_without_a_box(bill: Bill) -> None:
     assert charges(bill) == []
     [(detail,)] = bill.rows("SELECT detail FROM hub.audit WHERE action = 'mac_booking.end'")
     assert (detail["booking_id"], detail["cancelled"]) == (booking_id, True)
-    # the device books no box for it any more, and the workgroup books anew at once
-    assert bill.meter.state(bill.device)["mac_bookings"] == []
+    # the device books no box for it any more (it is named cancelled, without a holder: a box the device booked for
+    # it before the cancel reached it is released at once), and the workgroup books anew at once
+    [listed] = bill.meter.state(bill.device)["mac_bookings"]
+    assert (listed["booking_id"], listed["cancelled"], listed["holder_session_id"], listed["holder_seq"]) == (
+        booking_id,
+        True,
+        None,
+        None,
+    )
+    assert listed["ends_at"] == answer["ended_at"]
     assert writer.get(path).json()["booking"] is None
     again = writer.post(path, json={"session_id": session, "hours": 24})
     assert again.status_code == 200, again.text
+
+
+def test_the_device_state_names_a_cancelled_booking_for_its_minimum_period_only(bill: Bill) -> None:
+    """The cancelled booking is listed after the live ones while the runner could still keep a box of it (its minimum
+    period from the cancel), and only a member's cancel is listed: a booking void because its `mac.request` failed
+    is not (the runner's request that booked a box for it failed with it)."""
+    path, session, _task = member_scene(bill)
+    writer = bill.scene.writer.browser
+    booking_id = writer.post(path, json={"session_id": session, "hours": 24}).json()["booking"]["booking_id"]
+    assert writer.post(f"{path}/end", json={"booking_id": booking_id}).status_code == 200
+    # a new live booking of the workgroup comes first, the cancelled one after it
+    live = writer.post(path, json={"session_id": session, "hours": 24}).json()["booking"]["booking_id"]
+    listed = bill.meter.state(bill.device)["mac_bookings"]
+    assert [(entry["booking_id"], entry.get("cancelled")) for entry in listed] == [(live, None), (booking_id, True)]
+    with bill.hub.pool.connection() as connection:
+        found = store.cancelled_on_device(connection, UUID(bill.device.id), bill.hub.clock())
+    assert [booking.id for booking in found] == [UUID(booking_id)]
+    # once the minimum period from the cancel passed, no box of it can be left: it is listed no more
+    bill.hub.clock.advance(24 * 3600 + 1)
+    assert all(not entry.get("cancelled") for entry in bill.meter.state(bill.device)["mac_bookings"])
+
+
+def test_a_booking_void_by_its_failed_request_is_not_named_cancelled(bill: Bill, ops: Ops) -> None:
+    scene(bill)
+    _task, session = bill.meter.session()
+    operation, _answer = ask(ops, session)
+    ops.finish(operation, "failed")
+    assert bookings(bill)[0][0] == "void"
+    assert bill.meter.state(bill.device)["mac_bookings"] == []
 
 
 def test_a_booking_pending_on_its_request_is_not_cancelled(bill: Bill, ops: Ops) -> None:

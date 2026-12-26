@@ -117,6 +117,16 @@
       "holder_session_id": "0193000a-0000-7000-8000-0000000000c3",
       "minimum_hours": 48,
       "holder_seq": 3
+    },
+    {
+      "booking_id": "0193000a-0000-7000-8000-0000000000c7",
+      "wg_id": "0193000a-0000-7000-8000-0000000000c8",
+      "minimum_until": "2026-12-15T09:00:00.000Z",
+      "ends_at": "2026-12-14T09:10:00.000Z",
+      "holder_session_id": null,
+      "minimum_hours": 24,
+      "holder_seq": null,
+      "cancelled": true
     }
   ]
 }

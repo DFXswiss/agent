@@ -19,7 +19,16 @@ import pytest
 from agent_runner.errors import RunnerError
 from agent_runner.github import snapshot
 from agent_runner.mac import billing_vms, reconcile, records
-from agent_runner.mac.manager import OTHER_WORKGROUP, RELEASING, STALE, TIMEOUT, Macs, Plan, Settings
+from agent_runner.mac.manager import (
+    CANCELLED_REASON,
+    OTHER_WORKGROUP,
+    RELEASING,
+    STALE,
+    TIMEOUT,
+    Macs,
+    Plan,
+    Settings,
+)
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
@@ -786,3 +795,106 @@ def test_a_holder_with_a_running_job_on_an_unreachable_box_settles_it_lost(world
     world.run(body)
     assert any(line.startswith("runner.mac hand_over_kill_failed") for line in world.logs)
     assert rows(world)[0]["holder"] is None
+
+
+# -- a booking a member cancelled before it started (contracts/changes/MAC-BOOKING-CANCELLED.md) ----------------------
+
+
+async def _step(desired: Any) -> None:
+    await reconcile.step(cast(Any, SimpleNamespace(context=None, desired=desired)))
+
+
+def _use(macs: Macs, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(reconcile, "existing", lambda context: macs)
+
+
+def test_a_cancelled_booking_ends_its_box_at_once(world: MacWorld, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The device booked the box of a member's booking before the member's cancel reached it: the device state names
+    the booking `cancelled`, and the reconcile step ends the box at once (`expired`) and erases it, not at the end of its
+    own minimum period - the booking never started, and the hub charges its runtime nothing (ADR-1106 section 2)."""
+    world.add("mini-01")
+    world.session_row(SESSION, TASK)
+
+    async def body(macs: Macs) -> list[list[dict[str, Any]]]:
+        _use(macs, monkeypatch)
+        seen = []
+        await _step({"mac_bookings": [entry(SESSION, 1)]})  # the member's booking gets its box here
+        seen.append(rows(world))
+        world.now += timedelta(minutes=2)
+        cancelled = entry(None, None, ends_at=stamp(world.now), cancelled=True)
+        await _step({"mac_bookings": [cancelled]})
+        seen.append(rows(world))
+        await _step({"mac_bookings": [cancelled]})  # the same entry again changes nothing
+        seen.append(rows(world))
+        return seen
+
+    booked_rows, ended, again = world.run(body)
+    [row] = booked_rows
+    assert (row["state"], row["booking"], row["holder"]) == ("assigned", BOOKING, SESSION)
+    assert row["minimum_until"] == START + timedelta(hours=24)
+    [row] = ended
+    assert (row["state"], row["reason"]) == ("released", CANCELLED_REASON)
+    assert CANCELLED_REASON == "expired"
+    assert again == ended
+    assert world.erasers["mdm"].started == ["mini-01"]
+    assert [(state["state"], state["reason"]) for state in world.states()] == [
+        ("assigned", None),
+        ("released", "expired"),
+    ]
+
+
+def test_a_cancelled_entry_books_no_box(world: MacWorld, monkeypatch: pytest.MonkeyPatch) -> None:
+    world.add("mini-01")
+    world.session_row(SESSION, TASK)
+
+    async def body(macs: Macs) -> None:
+        _use(macs, monkeypatch)
+        # also with a holder named (the hub names none), a cancelled entry books nothing
+        await _step({"mac_bookings": [entry(SESSION, 1, cancelled=True)]})
+
+    world.run(body)
+    assert rows(world) == []
+    assert world.box_rows()["mini-01"]["state"] == "free"
+    assert reconcile.booking_ends({"mac_bookings": [entry(SESSION, 1, cancelled=True)]}) == {}
+
+
+def test_a_cancelled_entry_of_another_workgroup_ends_nothing(world: MacWorld, monkeypatch: pytest.MonkeyPatch) -> None:
+    world.add("mini-01")
+    world.session_row(SESSION, TASK)
+
+    async def body(macs: Macs) -> None:
+        _use(macs, monkeypatch)
+        await _step({"mac_bookings": [entry(SESSION, 1)]})
+        await _step({"mac_bookings": [entry(None, None, wg_id=OTHER_WG, cancelled=True)]})
+
+    world.run(body)
+    [row] = rows(world)
+    # no live entry names it now: kept until its minimum period passed, as for a booking the list no longer names
+    assert (row["state"], row["until"]) == ("assigned", START + timedelta(hours=24))
+    assert world.erasers["mdm"].started == []
+
+
+def test_a_hub_that_only_stops_listing_the_booking_keeps_the_box_for_its_minimum(
+    world: MacWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An older hub names no cancelled entry: the runner cannot tell a cancel from a booking pending on its request,
+    so the box is kept until its own minimum period passed, as before."""
+    world.add("mini-01")
+    world.session_row(SESSION, TASK)
+
+    async def body(macs: Macs) -> None:
+        _use(macs, monkeypatch)
+        await _step({"mac_bookings": [entry(SESSION, 1)]})
+        await _step({"mac_bookings": []})
+
+    world.run(body)
+    [row] = rows(world)
+    assert (row["state"], row["until"]) == ("assigned", START + timedelta(hours=24))
+    assert world.erasers["mdm"].started == []
+
+
+def test_only_a_true_cancelled_marks_an_entry() -> None:
+    assert reconcile.cancelled({"cancelled": True}) is True
+    for value in (False, None, "true", 1):
+        assert reconcile.cancelled({"cancelled": value}) is False
+    assert reconcile.cancelled({}) is False

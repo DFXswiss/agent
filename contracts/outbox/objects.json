@@ -1491,6 +1491,36 @@
         "to",
         "runtime_ms"
       ],
+      "anyOf": [
+        {
+          "description": "an item that names no booking: neither names_booking nor booking_id",
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "names_booking"
+                ]
+              },
+              {
+                "required": [
+                  "booking_id"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "description": "an item of a dedicated Mac metered towards a hub of billing api 4 or later: names_booking with vm_kind mac, and booking_id only together with names_booking",
+          "properties": {
+            "vm_kind": {
+              "const": "mac"
+            }
+          },
+          "required": [
+            "names_booking"
+          ]
+        }
+      ],
       "additionalProperties": false
     },
     "body_audit": {

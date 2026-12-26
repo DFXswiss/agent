@@ -131,6 +131,51 @@ def test_a_cancelled_booking_is_not_started_by_a_late_item(bill: Bill) -> None:
     assert all(not quantity.get("minimum") for _amount, quantity in mac_charges(bill))
 
 
+def test_the_box_of_a_cancelled_booking_is_charged_nothing(bill: Bill) -> None:
+    """The runner booked the box of a member's booking and metered it before the member's cancel reached it; its items
+    name the cancelled booking (`void` with `ended_by`). ADR-1106 section 2 promises that nothing is charged: neither
+    the minimum period nor the Mac hours of those items, also an hour metered after the cancel until the runner released
+    the box. Another Mac of the workgroup is still charged the Mac hour."""
+    session, booking_id = booked_by_member(bill)
+    bill.hub.clock.advance(300)
+    path = f"/v1/workgroups/{bill.meter.desk.wg}/mac-booking"
+    assert bill.scene.writer.browser.post(f"{path}/end", json={"booking_id": booking_id}).status_code == 200
+    # the items of the box, metered before and after the cancel, pushed after it
+    assert marked(bill, session, 300_000, booking_id) == ("ok", None)
+    bill.hub.clock.advance(3600)
+    assert marked(bill, session, 3_600_000, booking_id) == ("ok", None)
+    assert bookings(bill) == [("void", 24, False, False, UUID(bill.scene.writer.id))]
+    assert mac_charges(bill) == []
+    # a Mac of no booking of the same workgroup is charged as before
+    bill.hub.clock.advance(3600)
+    assert marked(bill, session, 3_600_000, vm_id=OTHER_MAC) == ("ok", None)
+    assert [amount for amount, _quantity in mac_charges(bill)] == [HOUR]
+
+
+def test_only_a_members_cancel_makes_the_items_free(bill: Bill, ops: Ops) -> None:
+    """A booking void because its `mac.request` failed was cancelled by no member: an item that still names it is no
+    booking's and is charged the Mac hour, as before (the runner's request that booked a box for it failed with it)."""
+    scene(bill)
+    _task, session = bill.meter.session()
+    operation, answer = ask(ops, session)
+    ops.finish(operation, "failed")
+    booking_id = answer["mac_booking"]["booking_id"]
+    now = bill.hub.clock()
+    wg, device = UUID(bill.meter.desk.wg), UUID(bill.device.id)
+    with bill.hub.pool.connection() as connection:
+        assert mac.cancelled(connection, UUID(booking_id), wg, device) is False
+        found = mac.uncovered_ms(
+            connection,
+            wg,
+            device,
+            start=now,
+            end=now + mac.MICROSECOND * 3_600_000_000,
+            runtime_ms=3_600_000,
+            named=(True, UUID(booking_id)),
+        )
+    assert found == (3_600_000, None)
+
+
 def test_a_booking_cancelled_between_the_two_reads_is_not_started(bill: Bill, monkeypatch: pytest.MonkeyPatch) -> None:
     """`outbox.mac_runtime` reads the booking without a lock, then takes the audit lock and reads it again with its row
     lock: a member who cancels it in between leaves the item nothing to start (the second read finds no pending
