@@ -39,7 +39,7 @@ hub/automerge,2026-12-26T12:14:53Z,427.694,4,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
-hub/automerge: decisions of the hub,2026-12-26T12:28:21Z,408.644,4,pass,
+hub/automerge: decisions of the hub,2026-12-26T14:34:54Z,255.257,1,pass,
 
 hub/automerge: read reasons,2026-12-25T02:25:49Z,247.635,4,pass,
 
@@ -51,7 +51,7 @@ hub/backup: split and memory,2026-12-25T06:03:04Z,276.078,4,fail,2027-01-24T00:0
 
 hub/basics,2026-12-25T20:23:00Z,250.007,2,pass,
 
-hub/billing and costs,2026-12-26T10:49:38Z,139.025,2,pass,
+hub/billing and costs,2026-12-26T14:33:18Z,152.389,2,pass,
 
 hub/boards,2026-12-25T00:43:00Z,93.559,4,pass,
 
@@ -239,7 +239,7 @@ hub/worklogs,2026-12-25T04:51:13Z,71.159,4,pass,
 
 legacy/a38,2026-12-24T15:57:26Z,99.591,4,pass,
 
-legacy/basics,0,0,,,2027-01-24T00:00:00Z
+legacy/basics,2026-12-26T14:05:06Z,379.223,4,pass,
 
 legacy/coordinator,2026-12-24T15:57:26Z,347.632,4,pass,
 
@@ -499,7 +499,7 @@ web ui/basics,2026-12-25T12:53:25Z,93.566,4,pass,
 
 web ui/calm pages and shell,2026-12-24T15:59:20Z,8.600,4,pass,
 
-web ui/costs and subscriptions,2026-12-26T11:50:15Z,43.190,2,pass,
+web ui/costs and subscriptions,2026-12-26T14:01:09Z,40.165,1,pass,
 
 web ui/monitoring and devices,2026-12-25T12:21:57Z,12.310,4,pass,
 
