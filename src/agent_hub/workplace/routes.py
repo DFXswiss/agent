@@ -7,10 +7,12 @@
 | `POST /v1/device/work-placements/cancel` | `device`: the source of the placement (`404 not_found` for any other) |
 
 The switch `work_vm_anywhere` gates only new placements (`agent_hub.capacity.starts.dispatch`), not these routes: a
-placement made while it was on is reported and ended after it went off as before, so the switch never strands a live
-placement; a placement that does not exist is `404 not_found`, and while the switch is off no new one is made. The
-work start itself is `POST /v1/device/work-start` (`agent_hub.capacity.starts`), and the target reads its orders from
-`work_placements` of its desired state (`agent_hub.workplace.device_state`).
+placement made while it was on is reported and ended after it went off as before. While the switch is off the job
+`workplace.switched_off` (`agent_hub.workplace.jobs`) ends every running placement, and an unstarted one whose source
+fell silent, as `cancelled` with the reason `switched_off`; the target's next report answers that state. So the switch
+never strands a live placement; a placement that does not exist is `404 not_found`, and while the switch is off no new
+one is made. The work start itself is `POST /v1/device/work-start` (`agent_hub.capacity.starts`), and the target reads
+its orders from `work_placements` of its desired state (`agent_hub.workplace.device_state`).
 
 No route carries a call or a file: the session's calls and the workspace pass between the two devices as sealed
 records (`agent_runner.workvm.remote`), never through a route of this module.
