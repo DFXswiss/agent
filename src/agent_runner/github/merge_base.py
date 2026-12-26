@@ -322,8 +322,8 @@ async def _compared(github: GitHubClient, repo: str, base: str, head: str) -> st
 
 async def commit_listing(github: GitHubClient, repo: str, commit: str, fmt: str) -> tuple[str, dict[str, Any]]:
     """The ID the answer names and the recursive listing of `commit`'s tree: from the commit's trees, which come over
-    the Git protocol and are kept (`gitdata.listings`), else `GET /repos/{r}/git/trees/{commit}?recursive=1`. Asked with a
-    commit, GitHub lists the commit's root tree and names the **commit** in the answer's `sha`, not the tree (seen on
+    the Git protocol and are kept (`gitdata.listings`), else `GET /repos/{r}/git/trees/{commit}?recursive=1`. Asked with
+    a commit, GitHub lists the commit's root tree and names the **commit** in the answer's `sha`, not the tree (seen on
     2026-12-24); the entries are the tree's. The answer is kept by the response cache like every answer of an object
     named by its SHA. An ID of another format than `fmt` is an invalid answer (`upstream_error`)."""
     await gitdata.listings(github, repo, [commit])

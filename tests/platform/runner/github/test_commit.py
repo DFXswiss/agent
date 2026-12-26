@@ -37,7 +37,7 @@ from agent_runner.sessions import records as session_records
 
 from ..sync.fakehub import CONTRACTS
 from .conftest import REPO, GitHub
-from .run10_kit import R10, MockDouble, known_user, no_pushes, refused, run10, world
+from .run10_kit import R10, MockDouble, NoGit, known_user, no_git, no_pushes, refused, run10, world, writes
 from .test_client import answering, mock_client
 
 SCHEMAS = SchemaSet(CONTRACTS)
@@ -49,6 +49,8 @@ SENT = [
     f"POST /{REPO}.git/git-receive-pack",
 ]
 """What a commit sends (`gitsend.held`): the objects under a temporary ref, the one counted request, the ref's end."""
+READ = [f"POST /{REPO}.git/git-upload-pack"] * 2
+"""What its check reads: the tip of the branch and the parent's trees, both over the Git protocol."""
 PERSON = {"name": "octo-user", "email": "101+octo-user@users.noreply.github.com"}
 UNSIGNED = {"author": PERSON, "committer": PERSON, "co_authors": [], "signing": "none", "signer": {}}
 
@@ -92,8 +94,7 @@ def test_commit_of_a_new_branch_then_push_then_a_second_commit(
         # ADR-798: the repository is still fresh from the checkout; the texts and the tree go in one push; ADR-2032:
         # the parent's tree and files come from one listing of the commit, no `GET /git/commits/{parent}` before it
         assert r.journal()[start:] == [
-            f"GET /repos/{REPO}/git/ref/heads/work",
-            f"GET /repos/{REPO}/git/trees/{main}",
+            *READ,
             *SENT,
         ]
         after = files_of(github, op.result["commit_sha"])
@@ -253,8 +254,7 @@ def test_a_commit_whose_parent_the_runner_has_no_tree_of_records_its_full_tree(
         made = await committed(r, sid, "topic", topic)
         # the parent's listing read again after the commit is the client's kept answer of the pre-check: no request
         assert r.journal()[start:] == [
-            f"GET /repos/{REPO}/git/ref/heads/topic",
-            f"GET /repos/{REPO}/git/trees/{topic}",
+            *READ,
             *SENT,
         ]
         assert holds("runner.github commit_base_unknown operation_id=", f"head={topic}")
@@ -358,7 +358,7 @@ def test_tree_mismatch_and_a_retried_5xx(
         start = len(r.journal())
         mended = await r.run(sid, "github.commit", params)
         assert mended.state == "succeeded", mended.answer
-        assert [line for line in r.journal()[start:] if line.startswith("POST")] == [
+        assert writes(r.journal()[start:]) == [
             f"POST /repos/{REPO}/git/trees",
             f"POST /repos/{REPO}/git/blobs",
             f"POST /repos/{REPO}/git/trees",
@@ -400,7 +400,7 @@ def test_files_that_are_no_text_or_beyond_the_inline_room_go_as_blobs(
         op = await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "Add files."})
         assert op.state == "succeeded", op.answer
         assert op.result is not None
-        posted = [line for line in r.journal()[start:] if line.startswith("POST")]
+        posted = writes(r.journal()[start:])
         assert posted.count(f"POST /repos/{REPO}/git/blobs") == 5  # b, c, dup (once), latin, nul
         line = f"runner.github commit_blobs operation_id={op.id} way=rest uploads=5 binary=3 large=2 fallback=0"
         assert line in r.ok.lines  # counts only, no path and no content
@@ -435,7 +435,7 @@ def test_the_blobs_after_a_different_inline_tree_are_the_contents_not_yet_posted
         op = await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "Add files."})
         assert op.state == "succeeded", op.answer
         assert op.result is not None
-        assert [line for line in r.journal()[start:] if line.startswith("POST")] == [
+        assert writes(r.journal()[start:]) == [
             f"POST /repos/{REPO}/git/blobs",  # c.txt
             f"POST /repos/{REPO}/git/trees",
             f"POST /repos/{REPO}/git/blobs",  # b.txt and d.txt once; a.txt not again
@@ -548,7 +548,7 @@ def test_a_secret_refuses_the_commit_before_registration(store_dsn: str, start_g
         start = len(r.journal())
         op = await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "M."})
         assert refused(op) == "secret_detected"
-        assert not any(line.startswith("POST") for line in r.journal()[start:])
+        assert writes(r.journal()[start:]) == []
         assert r.scratch() == []
 
     run10(store_dsn, github, tmp_path, body)
@@ -569,7 +569,7 @@ def test_a_commit_without_changes_is_refused_before_registration(
         assert refused(await r.run(sid, "github.commit", params)) == "no_changes"
         (root / "notes.txt").write_text("new\n")
         assert refused(await r.run(sid, "github.commit", {**params, "paths": [README]})) == "no_changes"
-        assert not any(line.startswith("POST") for line in r.journal()[start:])
+        assert writes(r.journal()[start:]) == []
         assert r.scratch() == []
 
     run10(store_dsn, github, tmp_path, body)
@@ -592,7 +592,7 @@ def test_an_allowed_empty_commit_keeps_the_parent_tree(store_dsn: str, start_git
         objects = repo(github).objects
         assert done.result["tree_sha"] == objects.commit(done.result["parent_sha"]).tree
         assert objects.commit(done.result["commit_sha"]).tree == done.result["tree_sha"]
-        posted = [line for line in r.journal()[start:] if line.startswith("POST")]
+        posted = writes(r.journal()[start:])
         assert not any("/git/trees" in line or "/git/blobs" in line for line in posted), posted
         assert any("/git/commits" in line for line in posted), posted
         assert files_of(github, done.result["commit_sha"]) == files_of(github, done.result["parent_sha"])
@@ -629,7 +629,7 @@ def test_a_listing_whose_sha_names_another_tree_writes_nothing(
         start = len(r.journal())
         params = {"repo": REPO, "branch": "work", "message": "M.", **({"allow_empty": True} if allow_empty else {})}
         assert refused(await r.run(sid, "github.commit", params)) == "upstream_error"
-        assert not any(line.startswith("POST") for line in r.journal()[start:])
+        assert writes(r.journal()[start:]) == []
         assert r.scratch() == []
 
     run10(store_dsn, github, tmp_path, body)
@@ -661,6 +661,7 @@ def test_precheck_refusals(store_dsn: str, start_github: Any, tmp_path: Path, mo
     async def body(r: R10) -> None:
         sid = await r.session()
         params = {"repo": REPO, "branch": "work", "message": "M."}
+        no_git(monkeypatch)
         assert refused(await r.run(sid, "github.commit", params)) == "not_found"  # no checkout, no branch
         on_topic = {**params, "branch": "topic"}
         assert refused(await r.run(sid, "github.commit", on_topic)) == "not_found"  # no workspace directory
@@ -672,6 +673,7 @@ def test_precheck_refusals(store_dsn: str, start_github: Any, tmp_path: Path, mo
         monkeypatch.setattr(snapshot, "MAX_EXPORT_BYTES", 100)
         assert refused(await r.run(sid, "github.commit", params)) == "size_exceeded"
         monkeypatch.undo()
+        no_git(monkeypatch)
         r.guest.fail["export_files"] = GuestUnreachable("files_export")
         assert refused(await r.run(sid, "github.commit", params)) == "upstream_error"
         del r.guest.fail["export_files"]
@@ -756,10 +758,10 @@ def entry_listing(**entry: object) -> dict[str, Any]:
     ],
 )
 def test_parent_answers_outside_the_git_format(store_dsn: str, tmp_path: Path, listing: dict[str, Any]) -> None:
-    methods: list[str] = []
+    sent: list[str] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
-        methods.append(request.method)
+        sent.append(f"{request.method} {request.url.path}")
         path = request.url.path
         if path.endswith("/git/ref/heads/work"):
             return httpx.Response(200, json={"object": {"sha": PARENT}})
@@ -772,7 +774,7 @@ def test_parent_answers_outside_the_git_format(store_dsn: str, tmp_path: Path, l
         sid = await r.session()
         op = await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": "M."})
         assert refused(op) == "upstream_error"
-        assert "POST" not in methods  # refused before anything is written
+        assert writes(sent) == []  # refused before anything is written
         # the log names why: the refusal itself says only that the repository could not be checked
         said = [line for line in r.ok.lines if "precheck_refused operation_id=" in line]
         assert said
@@ -782,7 +784,7 @@ def test_parent_answers_outside_the_git_format(store_dsn: str, tmp_path: Path, l
     run10(store_dsn, MockDouble(), tmp_path, body)
 
 
-class ParentListing:
+class ParentListing(NoGit):
     """A client whose every answer is `data`, the listing of the parent commit's tree."""
 
     def __init__(self, data: dict[str, Any]) -> None:
@@ -1385,7 +1387,7 @@ def evict(r: R10, commit_sha: str) -> None:
 
 
 def test_a_second_commit_reads_the_listing_again_once_it_left_the_cache(
-    store_dsn: str, start_github: Any, tmp_path: Path
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-2032, exactness first: without the kept listing of its parent the next commit reads it at GitHub as
     before, and commits all the same."""
@@ -1400,6 +1402,7 @@ def test_a_second_commit_reads_the_listing_again_once_it_left_the_cache(
         made = first.result["commit_sha"]
         await pushed(r, sid, "work", made)
         evict(r, made)
+        no_git(monkeypatch)
         (root / README).write_text("second\n")
         start = len(r.journal())
         second = await committed(r, sid, "work", made)

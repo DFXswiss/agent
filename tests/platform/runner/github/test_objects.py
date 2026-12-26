@@ -101,9 +101,10 @@ def test_one_file_changed_on_both_sides_brings_at_most_one_blob_per_side(
     asked: list[list[str]] = []
     real = gitwire.fetch_request
 
-    def request(wants: Any) -> bytes:
-        asked.append(list(wants))
-        return real(wants)
+    def request(wants: Any, **how: Any) -> bytes:
+        if not how.get("filtered"):  # the commits and the trees come without blobs
+            asked.append(list(wants))
+        return real(wants, **how)
 
     monkeypatch.setattr(gitwire, "fetch_request", request)
 
@@ -201,7 +202,8 @@ def test_a_commit_is_resolved_once() -> None:
     asked: list[str] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
-        asked.append(request.url.path)
+        if not request.url.path.endswith("/git-upload-pack"):
+            asked.append(request.url.path)
         return httpx.Response(200, json={"sha": A})
 
     async def main() -> None:

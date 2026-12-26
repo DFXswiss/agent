@@ -184,7 +184,7 @@ def repository(github: GitHub) -> Any:
 
 def sent_refs(github: GitHub) -> list[list[str]]:
     """The commands of every push the double took, in order."""
-    entries = github.control.get("/_double/journal")["entries"]
+    entries = github.double.journal.records()
     return [entry["refs"] for entry in entries if "refs" in entry]
 
 

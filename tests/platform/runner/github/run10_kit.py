@@ -378,3 +378,36 @@ def no_pushes(monkeypatch: pytest.MonkeyPatch) -> None:
         raise GitHubError("forbidden", status=403)
 
     monkeypatch.setattr(GitHubClient, "receive_pack_refs", refused_push)
+
+
+def no_git(monkeypatch: pytest.MonkeyPatch) -> None:
+    """GitHub answers nothing over the Git protocol: what the runner reads and writes then is the REST way."""
+
+    async def refused_fetch(*_args: Any) -> int:
+        raise GitHubError("forbidden", status=403)
+
+    no_pushes(monkeypatch)
+    monkeypatch.setattr(GitHubClient, "upload_pack", refused_fetch)
+
+
+class NoGit:
+    """Base of a test's client that answers `request` alone: it keeps nothing and gets nothing over the Git protocol."""
+
+    def holds(self, *_args: Any) -> bool:
+        return False
+
+    async def kept(self, *_args: Any) -> bytes | None:
+        return None
+
+    async def upload_pack(self, *_args: Any) -> int:
+        raise GitHubError("forbidden", status=403)
+
+
+def rest(lines: Sequence[str]) -> list[str]:
+    """The requests of a journal GitHub counts against the REST quota: every one but those of the Git protocol."""
+    return [line for line in lines if ".git/" not in line]
+
+
+def writes(lines: Sequence[str]) -> list[str]:
+    """The requests of a journal that write: neither a `GET` nor a fetch of the Git protocol, which is a `POST`."""
+    return [line for line in lines if not line.startswith("GET") and not line.endswith("/git-upload-pack")]

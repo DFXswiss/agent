@@ -23,7 +23,7 @@ from agent_runner.contexts import gittree
 from agent_runner.github import commit, gitobj
 
 from .conftest import REPO
-from .run10_kit import R10, refused, run10, world
+from .run10_kit import R10, refused, run10, world, writes
 from .test_commit import files_of, forgotten, logged, repo
 from .test_merge_base import advance
 from .test_merge_base import world as pull_world
@@ -66,7 +66,7 @@ async def moved(r: R10, sid: str, branch: str, *, paths: Sequence[str] | None = 
     params = {"repo": REPO, "branch": branch, "message": "M.", **({} if paths is None else {"paths": paths})}
     op = await r.run(sid, "github.commit", params)
     assert refused(op) == "non_fast_forward"
-    assert not any(line.startswith("POST") for line in r.journal()[start:])
+    assert writes(r.journal()[start:]) == []
     assert op.answer is not None
     message: str = op.answer["error"]["message"]
     return message

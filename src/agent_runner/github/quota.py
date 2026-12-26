@@ -950,8 +950,9 @@ class ResponseCache:
     """`GET` answers by token digest and URL (module docstring): those that may change (`entries`, at most `limit`
     bytes) and the objects named by their SHA (`objects`, at most `object_limit` bytes), the commits the daemon has seen
     by repository and SHA (`commits`, at most `COMMITS_KEPT`), the commit graphs (`graphs`, `graph`), the write
-    generation of every repository this daemon wrote to (`generations`, "Fresh answers"), the event generations of GitHub's webhooks (`events`, per repository and
-    per scope of `scope_of`) and the GitHub owners whose webhooks are live until a time (`live`, ADR-798 A1)."""
+    generation of every repository this daemon wrote to (`generations`, "Fresh answers"), the event generations of
+    GitHub's webhooks (`events`, per repository and per scope of `scope_of`) and the GitHub owners whose webhooks
+    are live until a time (`live`, ADR-798 A1)."""
 
     limit: int = CACHE_BYTES
     entries: OrderedDict[tuple[str, str], Cached] = field(default_factory=OrderedDict)
