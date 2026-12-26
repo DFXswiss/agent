@@ -553,20 +553,21 @@ written by a green switch) and start; what the new runner recorded since the swi
 In production a Mac installs the approved release by itself ([ADR-1821 section 14](../adr/1821-one-step-production-release-of-dfxswiss-agent.md#14-the-devices-install-the-approved-release)).
 For that it needs the LaunchDaemon `swiss.dfx.agent-runner.update` and the list of the approval keys it accepts.
 
-**Condition: nobody sets up the update service on any Mac until pull request #3016 is merged and live.**
+**Condition: nobody sets up the update service on any Mac until pull request #3053, the follow-up of #3016, is merged and live and its Review 2 is clean.**
 Live means that production runs a release that contains it.
-An earlier version of the service can start a stopped runner while a release command copies its store, and can end running work VMs when a lookup of their accounts fails.
+When Review 2 names a merge blocker after the merge, the step waits for the release that holds its repair as well.
+An earlier version of the service can start a stopped runner while a release command copies its store or leave it stopped after one, can end a process that is not its own, and can end running work VMs when a lookup of their accounts fails.
 Check it on the commit production runs, `<sha>`; without the line `ok`, leave `RELEASE_APPROVERS` empty and stop here:
 
 ```bash
-git show <sha>:scripts/release/self_update.py | grep -q '^def release_lock' && echo ok
+git show <sha>:scripts/release/self_update.py | grep -q '^def postponed' && echo ok
 ```
 
 One ordinary run of the release command of §1 sets up both on every Mac:
 
 1. Read the fingerprint of each approval passkey from the person who holds it, over a way outside the platform, and compare it with the one the hub's trust folder names.
    A fingerprint has the form `SHA256:` and 43 characters.
-2. Set `RELEASE_APPROVERS` in the settings of the release command, several keys separated by a comma without a space: `RELEASE_APPROVERS=SHA256:<43 characters>`.
+2. Set `RELEASE_APPROVERS` in the settings of the release command, several keys (at most 100) separated by a comma without a space: `RELEASE_APPROVERS=SHA256:<43 characters>`.
    A value of another form is `conf_invalid` before anything changes.
 3. Run the release command for the commit production runs, or with a later release, once the condition above holds.
    A Mac without the service, or with another list, plans `host=do`, also when nothing else changes; it is not drained and its runner is not restarted for this.
@@ -593,7 +594,8 @@ An empty `RELEASE_APPROVERS` names no key and changes nothing on a Mac: the serv
   The release page and the output of `agent-hub release update` name the reason.
   On the Mac `result.json` in the same directory holds the state, the reason and the exit code of the last order, and `/var/log/agent-runner-release.log` the lines of the update itself.
   `floor` beside it names the last release the release command of §1 started to install, and `floor` in `result.json` the last one the service did; the service takes no release older than either.
-  `/var/log/agent-runner-update.log` is the service's own log: one line per order, or why the service is not ready.
+  `/var/log/agent-runner-update.log` is the service's own log: one line per order, one per minute while it waits (`state=waiting`), or why the service is not ready.
+  `state=started` in `result.json` while no update runs and the release lock is held means that another release run is at work.
   A report can get lost, so after `not_started` the state in `result.json` counts.
 
 | Reason | What to do |
@@ -609,14 +611,18 @@ An empty `RELEASE_APPROVERS` names no key and changes nothing on a Mac: the serv
 | `older_than_installed` | a newer release runs on the Mac or was last started there: ignore an old request, else compare the commits |
 | `installed_unknown` | `current` names no release: §4, `not_switched_over` |
 | `already_run` | this Mac tried this request before: release again, or use the release command of §1 |
-| `fetch_failed` | the Mac did not reach GitHub: check its network, then use the release command of §1 |
+| `fetch_failed` | the Mac did not reach GitHub in several tries over six minutes: check its network, then use the release command of §1 |
+| `check_unanswered` | `git` or `ssh-keygen` hung for six minutes: check the Mac's load and disk, then use the release command of §1 |
+| `busy` | another release run held the Mac for 20 minutes: wait until it ended, then compare the commits |
 | `interrupted` | the Mac or the service ended during the update: look at the release log, then use the release command of §1 |
 | `update_timeout` | the update hung for two hours and was ended: check that the runner runs, see below |
 | another reason | a line of `runner_update.py`, see §4 (a `+` in it reads `_` here) |
 
 - After `service_not_ready`: read the service's log, then run the release command of this section with the commit production runs and the keys; it writes every file of the service anew.
 - After `update_timeout`, or exit code 3 in `result.json`: read the last lines of the release log, then `sudo launchctl print system/swiss.dfx.agent-runner`.
-  The service starts a stopped runner itself, except while `<base>/.switch-pending` exists: then act as §4 says for `switch_unfinished` before `sudo launchctl bootstrap system /Library/LaunchDaemons/swiss.dfx.agent-runner.plist`.
+  The service starts a stopped runner itself, also after another release run gave the release lock back.
+  It tries again every minute until that succeeds; until then the file `runner-owed` lies in the directory above.
+  It starts none while `<base>/.switch-pending` exists: then act as §4 says for `switch_unfinished` before `sudo launchctl bootstrap system /Library/LaunchDaemons/swiss.dfx.agent-runner.plist`.
 
 ## 3. The hub's side
 
@@ -698,10 +704,10 @@ The daily backup and the organization exports
   - Action: nothing changed; compare the two commits and release the newer one
 - Line: `reason=workvm_slots_busy` (phase `all`, exit 1 or 4)
   - Meaning: the settings on disk give the device fewer work VM slots than it serves now (for example a larger memory reserve without a restart), or one its boundary blocks, and a VM runs; an update the device started itself ends none for that (§2.4).
-    The line before it names the slot, or `unknown` when the processes could not be read, the installed slot wrapper names none of the slots of the settings or is an older one without their UIDs, or an account the wrapper names or the boundary blocks did not answer `id -u` with its UID
+    The line before it names the slot, or `unknown` when the processes could not be read, the installed slot wrapper names none of the slots of the settings or is an older one without their UIDs, that wrapper is gone while the boundary is installed, or an account the wrapper names or the boundary blocks did not answer `id -u` with its UID
   - Action: with exit 1 nothing changed: close the device, wait until its work VMs ended, then release again.
     With exit 4 the new runner runs and starts no work VM: end the VM of the named slot, then run `workvm install` by hand as root ([work-vms.md §3](work-vms.md)); the release command alone skips it when the installation's code did not change.
-    When the wrapper names none of the slots or has no UIDs, `workvm install` by hand is the way in both cases.
+    When the wrapper names none of the slots, has no UIDs or is gone, `workvm install` by hand is the way in both cases.
     When an account does not answer, release again once `id -u <account>` answers; for an account that was deleted, `workvm install` by hand
 - Line: `reason=workvm_slots_changed` (phase `all`, exit 1)
   - Meaning: the runner already runs the release, so it is not restarted, and the settings on disk give the device another number of work VM slots than are installed; the runner would not know the new boundary, end its work VMs and start none

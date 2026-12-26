@@ -324,6 +324,9 @@ def test_a_device_without_the_service_says_so(bench: Bench) -> None:
 def test_a_service_that_is_not_ready_is_named_unless_it_said_something_of_the_order(bench: Bench) -> None:
     (bench.courier.service / "not-ready").touch()
     bench.hub.update = UPDATE
+    bench.round()
+    assert bench.hub.posted == []  # it looks again in a minute
+    _aged(bench.courier.service / "not-ready", -release_order.NOT_READY_S)
     for _ in range(2):
         bench.round()
     assert [(body["state"], body["reason"]) for body in bench.hub.posted] == [("failed", "service_not_ready")]

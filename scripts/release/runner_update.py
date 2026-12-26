@@ -221,6 +221,8 @@ MAX_LINKS = 40
 MAX_SCRIPT = 1024 * 1024
 MAX_CONFIG = 256 * 1024
 """The largest configuration the update service reads (`self_update.py` `MAX_ORDER`)."""
+MAX_APPROVERS = 100
+"""The most approval keys a release command names, so the configuration it writes stays far below `MAX_CONFIG`."""
 UPDATE_FLOOR = "floor"
 """Below `UPDATE_BASE`: the last release a release command started to install (`self_update.py` `Place.floor`)."""
 UPDATE_NOT_READY, UPDATE_RESULT = "not-ready", "result.json"
@@ -634,7 +636,7 @@ def load_conf(settings: Sequence[str]) -> Conf:
         raise Red("conf_invalid")
     approvers = values.get("RELEASE_APPROVERS", "")  # empty as in the release command's default: it names no key
     keys = approvers.split(",") if approvers else []
-    if not all(APPROVER.fullmatch(key) for key in keys):
+    if len(keys) > MAX_APPROVERS or not all(APPROVER.fullmatch(key) for key in keys):
         raise Red("conf_invalid")
     return Conf(
         base=Path(values["RELEASE_BASE"]) if "RELEASE_BASE" in values else None,
@@ -2138,10 +2140,13 @@ def update_wanted(device: Device, sha: str) -> bool:
 
 
 def replace_file(path: Path, content: bytes, mode: int) -> None:
-    """A root-owned file in one step."""
+    """A root-owned file in one step, whole also after a power failure: the update service never repairs its own."""
     fresh = path.with_name(f".{path.name}.new")
     fresh.unlink(missing_ok=True)
-    fresh.write_bytes(content)
+    with fresh.open("wb") as opened:
+        opened.write(content)
+        opened.flush()
+        os.fsync(opened.fileno())
     fresh.chmod(mode)
     os.replace(fresh, path)
 

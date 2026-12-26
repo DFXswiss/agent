@@ -45,6 +45,8 @@ ASKED = Path("release/asked.json")
 MISSING = {"state": "failed", "reason": "service_missing", "exit": None, "runner": None}
 NOT_READY = {**MISSING, "reason": "service_not_ready"}
 """The service cannot trust or read its own files (`not-ready` beside them)."""
+NOT_READY_S = 180.0
+"""How long that must hold before it is reported: the service looks again every minute, and a report ends the update."""
 MAX_RESULT = 262_144
 UNREADABLE = hashlib.sha256(b"").hexdigest()
 """The `order` of a result about an order the service could not read (`self_update.confirmed`)."""
@@ -127,11 +129,19 @@ def said(service: Path, asked: Asked) -> Mapping[str, Any] | None:
     return None
 
 
+def not_ready(service: Path) -> bool:
+    """Whether the service says for `NOT_READY_S` that it is not ready; the time of its mark is when that began."""
+    try:
+        return time.time() - (service / "not-ready").stat().st_mtime >= NOT_READY_S
+    except OSError:
+        return False
+
+
 def result(service: Path, asked: Asked) -> Mapping[str, Any] | None:
     """What to report of the order the hub names: None while there is nothing to say yet."""
     if not (service / "config.json").exists():
         return MISSING
-    return said(service, asked) or (NOT_READY if (service / "not-ready").exists() else None)
+    return said(service, asked) or (NOT_READY if not_ready(service) else None)
 
 
 def left(service: Path, asked: Asked | None) -> tuple[str, Mapping[str, Any]] | None:
