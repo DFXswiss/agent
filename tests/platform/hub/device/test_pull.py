@@ -159,7 +159,8 @@ def test_cursors_kinds_and_pages(world: World, fleet: Fleet) -> None:
 
 def test_pulls_with_moving_cursors_are_one_read(world: World, fleet: Fleet) -> None:
     """ADR-063 section 3, addendum of 2026-12-14: the cursors are the device's position in its feed, not a new read -
-    two pulls are one row and a counted repeat; another `kinds` filter stays another read."""
+    two pulls are one row and a counted repeat. Another `kinds` filter is no new read either: the row never named it
+    (ADR-3022)."""
     scene = org_device_scene(world)
     fill(scene)
     client = fleet.client(scene.device)
@@ -171,7 +172,7 @@ def test_pulls_with_moving_cursors_are_one_read(world: World, fleet: Fleet) -> N
     profiles = client.get("/v1/device/pull", params={"cursor": f"{scene.org}:0", "kinds": "org.profile"})
     assert kinds(prompts.json()) == [(scene.wg, 1, "prompt")]
     assert kinds(profiles.json()) == [(scene.org, 1, "org.profile")]
-    assert feed_reads(world.hub, scene.device.id, "read.device.pull") == (3, [1])
+    assert feed_reads(world.hub, scene.device.id, "read.device.pull") == (2, [1, 1])
 
 
 def test_a_pull_is_bounded_in_bytes_over_its_scopes(
