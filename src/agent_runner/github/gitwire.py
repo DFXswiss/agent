@@ -1,11 +1,18 @@
-"""Git's wire format for `github.bundle` (HOT-58): a fetch over Git's smart HTTP protocol, version 2, read as an
-untrusted stream and written as a Git bundle, without the `git` binary and without parsing a single object.
+"""Git's wire format for the runner's Git traffic (HOT-58; ADR-370 addendum of 2026-12-26): a fetch over Git's smart
+HTTP protocol, version 2, read as an untrusted stream - written as a Git bundle for `github.bundle` without parsing a
+single object, or read object by object (`entries`) -, and the listing of refs, all without the `git` binary. What is
+sent (`git-receive-pack`) is `gitsend`.
 
 `fetch_request(wants)` is the body of `POST <web>/<owner>/<name>.git/git-upload-pack` (header `Git-Protocol:
 version=2`): `command=fetch`, `object-format=<format>`, a delimiter, `ofs-delta`, `no-progress`, one `want <sha>` per
 commit and `done` - the server answers with the whole history of the wanted commits as one pack, no negotiation. The
 format is the one of the wanted IDs (`gitobj.object_format`: `sha1` for 40 hex digits, `sha256` for 64; all wants of
-one request have one format), as git names it: a server refuses a request whose format is not the repository's.
+one request have one format), as git names it: a server refuses a request whose format is not the repository's. With
+`filtered` (`COMMITS_ONLY`, `NO_BLOBS`) the server leaves objects out that are not wanted by name, with `depth` it sends
+only that many commits of each history; a server without filters answers with every object.
+
+`refs_request(prefixes)` is the body of `command=ls-refs` (every ref whose name starts with a prefix, with the commit
+behind an annotated tag and the target of `HEAD`), `parse_refs(raw)` its answer.
 
 `Answer` reads the response piece by piece (`feed(chunk)`, then `close()`). It accepts exactly what a v2 fetch answer
 with `done` is: optional sections before `packfile` (`acknowledgments`, `shallow-info`, `wanted-refs`,
@@ -24,17 +31,21 @@ line) for SHA-256 IDs - git writes and reads SHA-256 bundles only as v3; the pac
 without prerequisites is a complete repository: `git clone x.bundle` makes a working tree with the modes of the commit
 (executable bits included).
 
-`blobs(pack, fmt, limit=)` reads the contents of a small pack of blobs (`objects.fetch`, which names single blobs as
-its wants): every object is unpacked within `limit` bytes over all of them, a delta (against an earlier object of the
-same pack, by offset or by ID) is applied, and each blob is returned under the ID its content has, so a content GitHub
-sent under another name is never taken for the wanted one.
+`entries(pack, fmt, limit=)` reads the objects of a pack one by one: every object is unpacked within `limit` bytes over
+all of them, a delta (against an earlier object of the same pack, by offset or by ID) is applied, and each object is
+given under the ID its content has, so a content GitHub sent under another name is never taken for the wanted one. The
+objects a later delta may need are kept up to `BASES_BYTES`; an older one is unpacked again. `blobs` is the same for a
+small pack of blobs (`objects.fetch`, which names single blobs as its wants).
 """
 
 from __future__ import annotations
 
 import re
 import zlib
-from collections.abc import Callable, Sequence
+from collections import OrderedDict
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass
+from typing import Protocol
 
 from agent_runner.github import gitobj
 
@@ -48,6 +59,12 @@ PACK_TRAILERS = {gitobj.SHA1: 20, gitobj.SHA256: 32}
 HEX4 = re.compile(rb"[0-9a-f]{4}")
 FLUSH = b"0000"
 DELIM = b"0001"
+COMMITS_ONLY = "tree:0"
+"""The filter of a fetch that leaves out every tree and blob: the commits alone."""
+NO_BLOBS = "blob:none"
+"""The filter of a fetch that leaves out every blob: the commits and their trees."""
+PREFIX_RE = re.compile(r"^[A-Za-z0-9._/@+#=,{}%!&()$'~-]{1,255}$")
+"""What a name of a listed ref may start with; any other name is asked over REST."""
 
 
 class WireInvalid(Exception):
@@ -67,9 +84,9 @@ def pkt(data: bytes) -> bytes:
     return b"%04x" % (len(data) + 4) + data
 
 
-def fetch_request(wants: Sequence[str]) -> bytes:
-    """The body of a v2 fetch of `wants` (full SHAs of one object format) with their whole history (module
-    docstring)."""
+def fetch_request(wants: Sequence[str], *, filtered: str | None = None, depth: int | None = None) -> bytes:
+    """The body of a v2 fetch of `wants` (full SHAs of one object format) with their whole history, or the last `depth`
+    commits of it, without the objects `filtered` leaves out (module docstring)."""
     if not wants or any(SHA_RE.fullmatch(want) is None for want in wants):
         raise ValueError("wants must be full lower-case SHAs")
     formats = {gitobj.object_format(want) for want in wants}
@@ -78,7 +95,64 @@ def fetch_request(wants: Sequence[str]) -> bytes:
     named = pkt(f"object-format={formats.pop()}\n".encode())
     lines = [pkt(b"command=fetch\n"), named, DELIM, pkt(b"ofs-delta\n"), pkt(b"no-progress\n")]
     lines += [pkt(f"want {want}\n".encode()) for want in dict.fromkeys(wants)]
+    lines += [] if depth is None else [pkt(f"deepen {depth}\n".encode())]
+    lines += [] if filtered is None else [pkt(f"filter {filtered}\n".encode())]
     return b"".join([*lines, pkt(b"done\n"), FLUSH])
+
+
+def refs_request(prefixes: Sequence[str], fmt: str = gitobj.SHA1) -> bytes:
+    """The body of a v2 `ls-refs` of the refs that start with one of `prefixes` (module docstring)."""
+    if not prefixes or any(PREFIX_RE.fullmatch(prefix) is None for prefix in prefixes):
+        raise ValueError("ref prefixes")
+    head = [pkt(b"command=ls-refs\n"), pkt(f"object-format={fmt}\n".encode()), DELIM]
+    named = [pkt(f"ref-prefix {prefix}\n".encode()) for prefix in dict.fromkeys(prefixes)]
+    return b"".join([*head, pkt(b"peel\n"), pkt(b"symrefs\n"), *named, FLUSH])
+
+
+@dataclass(frozen=True)
+class Ref:
+    """One listed ref: the object it names, the object behind it when that is an annotated tag (`peeled`), and the ref
+    a symbolic one (`HEAD`) stands for."""
+
+    sha: str
+    peeled: str | None = None
+    target: str | None = None
+
+
+def pkt_lines(raw: bytes) -> list[bytes]:
+    """The lines of a whole pkt-line answer that ends with a flush packet, without their line ends."""
+    found: list[bytes] = []
+    at = 0
+    while True:
+        head = raw[at : at + 4]
+        if HEX4.fullmatch(head) is None:
+            raise WireInvalid("pkt length is no hex")
+        length = int(head, 16)
+        if length == 0:
+            if at + 4 != len(raw):
+                raise WireInvalid("data after the end")
+            return found
+        if length < 4 or length > MAX_PKT or at + length > len(raw):
+            raise WireInvalid("pkt length out of range")
+        found.append(raw[at + 4 : at + length].removesuffix(b"\n"))
+        at += length
+
+
+def parse_refs(raw: bytes) -> dict[str, Ref]:
+    """The refs of an `ls-refs` answer by name (module docstring)."""
+    found: dict[str, Ref] = {}
+    for line in pkt_lines(raw):
+        if line.startswith(b"ERR "):
+            raise FetchRefused(printable(line[4:]))
+        sha, *rest = line.decode("utf-8", "replace").split(" ")
+        if not rest or SHA_RE.fullmatch(sha) is None:
+            raise WireInvalid("no line of a ref")
+        named = {key: value for key, _, value in (item.partition(":") for item in rest[1:])}
+        peeled = named.get("peeled")
+        if peeled is not None and SHA_RE.fullmatch(peeled) is None:
+            raise WireInvalid("no line of a ref")
+        found[rest[0]] = Ref(sha, peeled, named.get("symref-target"))
+    return found
 
 
 def bundle_header(refs: Sequence[tuple[str, str]]) -> bytes:
@@ -97,7 +171,7 @@ def bundle_header(refs: Sequence[tuple[str, str]]) -> bytes:
     return b"# v2 git bundle\n" + named + b"\n"
 
 
-def _printable(raw: bytes) -> str:
+def printable(raw: bytes) -> str:
     text = raw.decode("ascii", "replace").strip()
     return "".join(char if " " <= char <= "~" else "?" for char in text)[:200] or "refused"
 
@@ -182,13 +256,13 @@ class Answer:
         if self._state == "done":
             raise WireInvalid("data after the end")
         if data.startswith(b"ERR "):
-            raise FetchRefused(_printable(data[4:]))
+            raise FetchRefused(printable(data[4:]))
         if self._state == "packfile":
             band, payload = data[:1], data[1:]
             if band == b"\x01":
                 self.pack.feed(payload)
             elif band == b"\x03":
-                raise FetchRefused(_printable(payload))
+                raise FetchRefused(printable(payload))
             elif band != b"\x02":
                 raise WireInvalid("unknown side band")
             return
@@ -207,23 +281,38 @@ class Answer:
 
 
 PIECE = 64 * 1024
-BLOB, OFS_DELTA, REF_DELTA = 3, 6, 7
-"""The type codes of a pack's entries `blobs` reads; 1 (commit), 2 (tree) and 4 (tag) are passed over."""
+COMMIT, TREE, BLOB, TAG, OFS_DELTA, REF_DELTA = 1, 2, 3, 4, 6, 7
+KINDS = {COMMIT: "commit", TREE: "tree", BLOB: "blob", TAG: "tag"}
+"""The type codes of a pack's entries and the names of the objects."""
+BASES_BYTES = 64 * 1024 * 1024
+"""How much of a pack's objects is kept unpacked for the deltas that follow (`entries`)."""
+AGAIN = 4
+"""How many times the limit of a pack's objects may be unpacked again for deltas whose base was no longer kept."""
+
+
+class PackData(Protocol):
+    """The bytes of a pack by position: a `memoryview`, or a window over a file (`gitdata.Window`)."""
+
+    def __len__(self) -> int: ...
+
+    def __getitem__(self, place: slice, /) -> bytes | memoryview: ...
 
 
 class _Pack:
     """A cursor over the complete, checked pack `data` (`PackCheck`); every read beyond its end is `WireInvalid`."""
 
-    def __init__(self, data: bytes, limit: int) -> None:
-        self.data = memoryview(data)
+    def __init__(self, data: PackData, limit: int, end: int) -> None:
+        self.data = data
         self.at = 12
         self.left = limit
+        self.end = end
+        """Where the objects end: before the trailer."""
 
     def byte(self) -> int:
-        if self.at >= len(self.data):
+        if self.at >= self.end:
             raise WireInvalid("the pack ends inside an object")
         self.at += 1
-        return self.data[self.at - 1]
+        return self.data[self.at - 1 : self.at][0]
 
     def head(self) -> tuple[int, int]:
         """The type and the unpacked size of the next entry."""
@@ -257,7 +346,7 @@ class _Pack:
         self.take(size)
         engine, out = zlib.decompressobj(), bytearray()
         while not engine.eof:
-            piece = self.data[self.at : self.at + PIECE]
+            piece = self.data[self.at : min(self.at + PIECE, self.end)]
             if not piece:
                 raise WireInvalid("the pack ends inside an object")
             try:
@@ -318,28 +407,84 @@ def _delta(base: bytes, delta: bytes, pack: _Pack) -> bytes:
     return bytes(out)
 
 
-def blobs(pack: bytes, fmt: str = gitobj.SHA1, *, limit: int) -> dict[str, bytes]:
-    """The blobs of a pack `PackCheck` accepted, by ID (module docstring); `WireInvalid` for a malformed one."""
-    reader = _Pack(pack[: -PACK_TRAILERS[fmt]], limit)
-    contents: dict[int, tuple[int, bytes]] = {}
-    places: dict[str, int] = {}
-    for _ in range(int.from_bytes(pack[8:12], "big")):
+class _Bases:
+    """The unpacked objects of a pack by position (`entries`), the least recently used dropped beyond `BASES_BYTES`."""
+
+    def __init__(self, again: _Pack, trailer: int) -> None:
+        self.kept: OrderedDict[int, tuple[int, bytes]] = OrderedDict()
+        self.places: dict[str, int] = {}
+        self.size = 0
+        self._again = again
+        self._trailer = trailer
+
+    def keep(self, start: int, kind: int, data: bytes) -> None:
+        if start in self.kept:
+            return
+        self.kept[start] = (kind, data)
+        self.size += len(data)
+        while self.size > BASES_BYTES and len(self.kept) > 1:
+            self.size -= len(self.kept.popitem(last=False)[1][1])
+
+    def base(self, reader: _Pack, start: int, kind: int) -> int | None:
+        """The position of the base of the entry at `start` whose head `reader` just read; None for a whole object."""
+        if kind == OFS_DELTA:
+            found = start - reader.offset()
+        elif kind == REF_DELTA:
+            found = self.places.get(reader.oid(self._trailer), -1)
+        elif kind in KINDS:
+            return None
+        else:
+            raise WireInvalid("an entry of an unknown type")
+        if found < 12 or found >= start:
+            raise WireInvalid("a delta without its base")
+        return found
+
+    def at(self, start: int) -> tuple[int, bytes]:
+        """The object at `start`, an entry read before: kept, or unpacked again with the deltas that lead to it."""
+        reader, deltas = self._again, []
+        place = start
+        while place not in self.kept:
+            reader.at = place
+            kind, size = reader.head()
+            before = self.base(reader, place, kind)
+            data = reader.inflate(size)
+            if before is None:
+                self.keep(place, kind, data)
+                break
+            deltas.append((place, data))
+            place = before
+        kind, data = self.kept[place]
+        self.kept.move_to_end(place)
+        for made, delta in reversed(deltas):
+            data = _delta(data, delta, reader)
+            self.keep(made, kind, data)
+        return kind, data
+
+
+def entries(pack: PackData, fmt: str = gitobj.SHA1, *, limit: int) -> Iterator[tuple[str, str, bytes]]:
+    """`(sha, kind, content)` of every object of a pack `PackCheck` accepted, in its order (module docstring);
+    `WireInvalid` for a malformed one."""
+    trailer = PACK_TRAILERS[fmt]
+    end = len(pack) - trailer
+    reader = _Pack(pack, limit, end)
+    found = _Bases(_Pack(pack, AGAIN * limit, end), trailer)
+    for _ in range(int.from_bytes(bytes(pack[8:12]), "big")):
         start = reader.at
         kind, size = reader.head()
-        base: int | None = None
-        if kind == OFS_DELTA:
-            base = start - reader.offset()
-        elif kind == REF_DELTA:
-            base = places.get(reader.oid(PACK_TRAILERS[fmt]), -1)
+        base = found.base(reader, start, kind)
         data = reader.inflate(size)
         if base is not None:
-            if base not in contents:
-                raise WireInvalid("a delta without its base")
-            kind, before = contents[base]
+            kind, before = found.at(base)
             data = _delta(before, data, reader)
-        contents[start] = (kind, data)
-        if kind == BLOB:
-            places[gitobj.blob_sha(data, fmt)] = start
-    if reader.at != len(reader.data):
+        name = KINDS[kind]
+        sha = gitobj.object_sha(name, data, fmt)
+        found.keep(start, kind, data)
+        found.places[sha] = start
+        yield sha, name, data
+    if reader.at != end:
         raise WireInvalid("data after the last object")
-    return {sha: contents[start][1] for sha, start in places.items()}
+
+
+def blobs(pack: bytes, fmt: str = gitobj.SHA1, *, limit: int) -> dict[str, bytes]:
+    """The blobs of a pack `PackCheck` accepted, by ID (module docstring); `WireInvalid` for a malformed one."""
+    return {sha: data for sha, kind, data in entries(memoryview(pack), fmt, limit=limit) if kind == "blob"}

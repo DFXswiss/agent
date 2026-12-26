@@ -18,8 +18,11 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
 - Forks (HOT-33): ``GET``/``POST …/forks`` and ``POST …/merge-upstream`` as `agent_doubles.github.repos` describes
   them; a pull request's ``head`` may name a branch of another account's fork (``<owner>:<branch>``).
 - Git fetch (HOT-58): ``POST /{owner}/{repo}.git/git-upload-pack`` on the web host, Git's smart HTTP protocol
-  version 2 (``command=fetch`` with ``done``; `agent_doubles.github.gitpack` builds the pack from the object store),
-  HTTP Basic with the token as password for a private repository.
+  version 2 (``command=fetch`` with ``done``, also with a depth and a filter, and ``command=ls-refs``;
+  `agent_doubles.github.gitpack` builds the pack from the object store), HTTP Basic with the token as password for a
+  private repository. Git push (ADR-370 addendum of 2026-12-26): ``GET …/info/refs?service=git-receive-pack`` and
+  ``POST …/git-receive-pack`` with a token that may write the repository's contents. Neither counts against the
+  user's limit.
 - Renamed repositories (HOT-56): every repository route answers a former name with ``301``/``307`` and ``Location``
   (`agent_doubles.github.repos`, ``former_names``).
 - Git Data commits (KOR-47, ADR-078 "Pre-study"): ``POST …/git/commits`` takes ``author`` and ``committer``
@@ -369,6 +372,8 @@ ROUTES = (
     Route("POST", "/credentials/revoke", "revoke", "revoke_credentials"),
     Route("POST", "/graphql", "api", "graphql"),
     Route("POST", "/{owner}/{repo}.git/git-upload-pack", "git", "upload_pack"),
+    Route("GET", "/{owner}/{repo}.git/info/refs", "git", "receive_pack_refs"),
+    Route("POST", "/{owner}/{repo}.git/git-receive-pack", "git", "receive_pack"),
 )
 ROUTE_KEYS = frozenset(route.key for route in ROUTES)
 GET_PULL = next(route for route in ROUTES if route.name == "get_pull")
@@ -1642,8 +1647,17 @@ class _Handler(DoubleHandler):
                 raise not_found()
             if repo.private:
                 self._git_access(call, repo)
+            prefixes = gitpack.ref_prefixes(call.raw)
+            if prefixes is not None:
+                pulls = {f"refs/pull/{pull.number}/head": repo.head_of(pull) for pull in repo.pulls.values()}
+                refs = {**repo.refs, **{name: sha for name, sha in pulls.items() if sha is not None}}
+                data = gitpack.listed(refs, f"refs/heads/{repo.default_branch}", prefixes)
+                if gitpack.requested_format(call.raw) != repo.objects.object_format:
+                    data = gitpack.error("mismatched object format")
+                self._send(call.entry, 200, (data, "application/x-git-upload-pack-result"), [], raw=True)
+                return
             try:
-                wants = gitpack.parse_fetch(call.raw)
+                wants, kept = gitpack.parse_fetch(call.raw), gitpack.limits(call.raw)
             except gitpack.FetchError as error:
                 double.fail(f"git-upload-pack: {error}")
                 raise Reply(400, render.error_body(400, str(error))) from None
@@ -1652,17 +1666,82 @@ class _Handler(DoubleHandler):
             for head in heads:
                 if head is not None and head not in served:
                     served |= repo.ancestors(head)
-            missing = [want for want in wants if want not in served and repo.objects.kind(want) != "blob"]
+            named = {"blob", "tree"}
+            missing = [want for want in wants if want not in served and repo.objects.kind(want) not in named]
             if gitpack.requested_format(call.raw) != repo.objects.object_format:
                 data = gitpack.error("upload-pack: mismatched object format")
             elif missing:
                 data = gitpack.error(f"upload-pack: not our ref {missing[0]}")
             else:
-                data = gitpack.answer(gitpack.pack(repo.objects, wants))
+                cut = None if kept.depth is None else gitpack.shallow(repo.objects, wants, kept.depth)[1]
+                data = gitpack.answer(gitpack.pack(repo.objects, wants, kept), cut)
         self._send(call.entry, 200, (data, "application/x-git-upload-pack-result"), [], raw=True)
 
-    def _git_access(self, call: Call, repo: Repo) -> None:
-        """The token of a Git request (HTTP Basic, the password) must reach the private `repo`."""
+    def _r_receive_pack_refs(self, call: Call) -> None:
+        """What a push is offered: every ref of the repository with its object, and the capabilities."""
+        with self.double.world.lock:
+            repo = self._git_writes(call)
+            if call.query.get("service") != "git-receive-pack":
+                self.double.fail("info/refs for another service than git-receive-pack")
+            data = gitpack.offer(repo.refs, repo.objects.object_format)
+        self._send(call.entry, 200, (data, "application/x-git-receive-pack-advertisement"), [], raw=True)
+
+    def _r_receive_pack(self, call: Call) -> None:
+        """A push (`gitpack`): the pack's objects are stored, then each command is judged on its own as GitHub judges a
+        ref: ``old`` must be the ref's object, a branch moves forward only (but in a fork, as `_r_update_ref`), and the
+        rules of an App's workflow changes apply (`_workflow_gate`, `_default_branch_gate`)."""
+        double = self.double
+        with double.world.lock:
+            repo = self._git_writes(call)
+            try:
+                commands, data = gitpack.parse_push(call.raw)
+                if data:
+                    gitpack.unpack(repo.objects, data)
+            except (gitpack.FetchError, ObjectError) as error:
+                double.fail(f"git-receive-pack: {error}")
+                raise Reply(400, render.error_body(400, str(error))) from None
+            results = [(command.ref, self._pushed(call, repo, command)) for command in commands]
+            call.entry.extra["refs"] = [f"{command.old[:7]}..{command.new[:7]} {command.ref}" for command in commands]
+            raw = gitpack.report(results)
+        self._send(call.entry, 200, (raw, "application/x-git-receive-pack-result"), [], raw=True)
+
+    def _pushed(self, call: Call, repo: Repo, command: gitpack.Command) -> str | None:
+        """Carry one command out; None, or why it is refused (``ng``)."""
+        if repo.refs.get(command.ref) != (None if command.creates else command.old):
+            return "failed to update ref"
+        if command.deletes:
+            del repo.refs[command.ref]
+            return None
+        if repo.objects.kind(command.new) != "commit":
+            return "missing necessary objects"
+        moved = command.ref.startswith("refs/heads/") and not command.creates
+        if moved and repo.parent is None and command.old not in repo.ancestors(command.new):
+            return "non-fast-forward"
+        try:
+            self._workflow_gate(call, repo.branch(repo.default_branch) if command.creates else command.old, command.new)
+            self._default_branch_gate(call, command.new)
+        except Reply:
+            return "refusing to allow a GitHub App to create or update workflow without `workflows` permission"
+        repo.refs[command.ref] = command.new
+        repo.pushed = int(self.double.clock())
+        return None
+
+    def _git_writes(self, call: Call) -> Repo:
+        """The repository of a push; its token must reach it and write its contents."""
+        world = self.double.world
+        repo = world.repo(call.params["owner"], call.params["repo"])
+        if repo is None:
+            raise Reply(404, render.error_body(404, "Repository not found."))
+        call.token = self._git_access(call, repo)
+        call.user = world.user_for_token(call.token.token)
+        allowed = call.token.grants("contents") if call.token.kind == "installation" else self._can_push(call, repo)
+        if not allowed:
+            raise Reply(403, render.error_body(403, "Write access to repository not granted."))
+        call.repo = repo
+        return repo
+
+    def _git_access(self, call: Call, repo: Repo) -> Token:
+        """The token of a Git request (HTTP Basic, the password), which must reach `repo`."""
         world = self.double.world
         scheme, _, value = call.headers.get("authorization", "").partition(" ")
         token: str | None = None
@@ -1679,6 +1758,7 @@ class _Handler(DoubleHandler):
         reached = found.reaches(repo) if found.kind != "app" else world.installation_for(user, repo) is not None
         if not reached or (found.kind == "installation" and not found.reads("contents")):
             raise Reply(404, render.error_body(404, "Repository not found."))
+        return found
 
     # --- refs -----------------------------------------------------------------------------------------
 
