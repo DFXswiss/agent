@@ -173,8 +173,14 @@ async def _learn(github: GitHubClient, repo: str, known: Graph, wants: Iterable[
         known.update(await bulkio.run(_commits, raw, gitobj.object_format(named[0])))
     except gitwire.WireInvalid:
         return False
-    github.cache.trim_graph(repo)
+    learned(github, repo, {})
     return True
+
+
+def learned(github: GitHubClient, repo: str, commits: Graph) -> None:
+    """Add `commits` to the graph of `repo`, within the bound of all graphs."""
+    github.cache.graph(repo).update(commits)
+    github.cache.trim_graph(repo)
 
 
 async def _asked[T](github: GitHubClient, repo: str, heads: Sequence[str], question: Callable[[Graph], T]) -> T:
@@ -297,17 +303,41 @@ def _holds(github: GitHubClient, repo: str, commit: str) -> bool:
 def _listed(pack: bytes, fmt: str, wanted: Iterable[str]) -> tuple[Graph, dict[str, bytes]]:
     """The commits of a pack and the listing of each commit of `wanted` whose trees came with it (`listing_body`)."""
     commits: Graph = {}
-    trees: dict[str, bytes] = {gitobj.EMPTY_TREES[fmt]: b""}
+    trees = {gitobj.EMPTY_TREES[fmt]: b""}
     for sha, kind, content in gitwire.entries(memoryview(pack), fmt, limit=objects.CONTENT_LIMIT):
-        if kind == "tree":
-            trees[sha] = content
-        elif kind == "commit" and (commit := commit_of(content)) is not None:
-            commits[sha] = commit
+        _take(commits, trees, sha, kind, content)
     found: dict[str, bytes] = {}
     for sha in wanted:
         with suppress(KeyError, ValueError):
             found[sha] = listing_body(sha, _walk(trees, commits[sha].tree, fmt))
     return commits, found
+
+
+def _take(commits: Graph, trees: dict[str, bytes], sha: str, kind: str, content: bytes) -> None:
+    if kind == "tree":
+        trees[sha] = content
+    elif kind == "commit" and (commit := commit_of(content)) is not None:
+        commits[sha] = commit
+
+
+def laid_out(pack: memoryview, commit: str, *, limit: int) -> tuple[quota.Commit, list[dict[str, str]]]:
+    """The commit `commit` and the entries of its recursive listing (`_walk`) from a pack that holds its trees; read
+    up to the first blob when they come before the blobs, as `git` sends them. `gitwire.WireInvalid` when they are not
+    all there."""
+    fmt = gitobj.object_format(commit)
+    commits: Graph = {}
+    trees = {gitobj.EMPTY_TREES[fmt]: b""}
+    tried = False
+    for sha, kind, content in gitwire.entries(pack, fmt, limit=limit):
+        if kind == "blob" and not tried:
+            tried = True
+            with suppress(KeyError, ValueError):
+                return commits[commit], _walk(trees, commits[commit].tree, fmt)
+        _take(commits, trees, sha, kind, content)
+    try:
+        return commits[commit], _walk(trees, commits[commit].tree, fmt)
+    except (KeyError, ValueError):
+        raise gitwire.WireInvalid("the trees of the commit are not in the pack") from None
 
 
 async def listings(github: GitHubClient, repo: str, commits: Iterable[str]) -> None:
@@ -323,7 +353,6 @@ async def listings(github: GitHubClient, repo: str, commits: Iterable[str]) -> N
         graph, found = await bulkio.run(_listed, raw, gitobj.object_format(missing[0]), missing)
     except gitwire.WireInvalid:
         return
-    github.cache.graph(repo).update(graph)
-    github.cache.trim_graph(repo)
+    learned(github, repo, graph)
     for sha, body in found.items():
         await keep_listing(github, repo, sha, body)

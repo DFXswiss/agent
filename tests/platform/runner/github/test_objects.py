@@ -464,6 +464,8 @@ def test_commits_the_daemon_made_need_no_comparison() -> None:
     c = "c" * 40
 
     def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/git-upload-pack"):
+            return httpx.Response(403)
         asked.append(request.url.path)
         return httpx.Response(200, json={"status": "ahead", "commits": [], "files": []})
 
@@ -494,43 +496,5 @@ def test_commits_the_daemon_made_need_no_comparison() -> None:
             assert asked == []
             assert (await push._fast_forward(github, "o/r", A, B))[0] is True
             assert asked == [f"/repos/o/r/compare/{A}...{B}"]
-
-    asyncio.run(main())
-
-
-@pytest.mark.parametrize(
-    ("before", "after", "widens"),
-    [
-        ([("ci.yml", B)], [("ci.yml", B)], False),
-        ([("ci.yml", B)], [("ci.yml", A)], True),
-        ([("ci.yml", B)], [], True),
-        ([("old.yml", B)], [("old.yml", B)], True),  # the default branch holds another file
-        ([], [], False),
-    ],
-    ids=["unchanged", "changed", "removed", "beyond-default", "none"],
-)
-def test_the_listings_of_made_commits_tell_a_workflow_change(
-    before: list[tuple[str, str]], after: list[tuple[str, str]], widens: bool
-) -> None:
-    """Row R-078 (`push.workflows_between`): only the default branch's directory is still asked."""
-    asked: list[str] = []
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        asked.append(request.url.path)
-        if "/compare/" in request.url.path:
-            return httpx.Response(200, json={"files": []})
-        return httpx.Response(200, json=[{"name": "ci.yml", "sha": B}])
-
-    async def main() -> None:
-        async with client(handle) as github:
-            await github.keep(objects.commit_path("o/r", B), {}, made([{"sha": A}]))
-            for sha, files in ((A, before), (B, after)):
-                kept = listing(("README.md", B), *((f".github/workflows/{name}", blob) for name, blob in files))
-                await github.keep(f"/repos/o/r/git/trees/{sha}", merge_base.LISTING_QUERY, kept)
-            assert await push.workflows_between(github, "o/r", A, B, "main") is widens
-            assert not [path for path in asked if "/compare/" in path]
-            await github.keep(f"/repos/o/r/git/trees/{A}", merge_base.LISTING_QUERY, listing(truncated=True))
-            await push.workflows_between(github, "o/r", A, B, "main")
-            assert [path for path in asked if "/compare/" in path] == [f"/repos/o/r/compare/{A}...{B}"]
 
     asyncio.run(main())

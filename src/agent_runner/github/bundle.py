@@ -106,11 +106,8 @@ def build(answer: Path, named: list[tuple[str, str]], target: Path) -> tuple[int
     bundle = target.with_suffix(".bundle")
     with sealfile.open_write(bundle) as out:
         out.write(gitwire.bundle_header(named))
-        reader = gitwire.Answer(out.write, gitobj.object_format(named[0][0]))
         with sealfile.open_read(answer) as source:
-            while chunk := source.read(checkout.CHUNK):
-                reader.feed(chunk)
-        reader.close()
+            number = gitwire.unframed(source, out, gitobj.object_format(named[0][0]))
     answer.unlink()  # at most two copies in the scratch directory at a time
     size = sealfile.plain_size(bundle)
     with (
@@ -120,7 +117,7 @@ def build(answer: Path, named: list[tuple[str, str]], target: Path) -> tuple[int
     ):
         archive.addfile(tarsafe.member_info(FILE, "file", size), source)
     bundle.unlink()
-    return reader.pack.objects or 0, size
+    return number, size
 
 
 async def bundle(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:

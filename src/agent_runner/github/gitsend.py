@@ -10,6 +10,9 @@ offers it - `object-format`, and a pack of the objects (`pack`) - none when ever
 server compares `<old>` with the ref under its lock, so a ref that moved meanwhile is refused, never overwritten. Its
 report names every command `ok` or `ng` with a reason; anything but `ok` for each one is `Refused`.
 
+**The move of a branch** (`move`): one command and an empty pack, for a commit GitHub holds already. Whether the move
+may be made is the caller's to know: Git itself takes one that is no fast-forward.
+
 **Content for a commit** (`held`): GitHub signs a commit, or takes a signature, only at `POST /repos/{r}/git/commits`
 (`commit`), so that request stays; its tree must exist at GitHub before. The new blobs and trees therefore come with one
 push of a temporary ref, whose commit holds the tree, and the ref is deleted when the request is done, also when it
@@ -211,6 +214,29 @@ def _stale(found: Offer, now: float) -> list[str]:
     named = [(ref, ref.removeprefix(TRANSFER)) for ref in found.refs if ref.startswith(TRANSFER)]
     old = [ref for ref, name in named if ids.is_uuid7(name) and now - ids.uuid7_ms(name) / 1000 > STALE_S]
     return old[:STALE_MAX]
+
+
+async def move(github: GitHubClient, repo: str, branch: str, old: str | None, new: str) -> bool | None:
+    """Set `branch` of `repo` to the commit `new`, which GitHub holds, from the commit `old` (None: there is no such
+    branch yet). True when GitHub did it, False when it did not - the branch is elsewhere, a rule refuses it, no offer
+    came -, None when the push went out and its answer did not come: the branch is at either of the two then."""
+    from agent_runner.github.client import GitHubError, note_kept  # noqa: PLC0415 - the client imports `objects`
+
+    fmt, ref = gitobj.object_format(new), HEADS + branch
+    update = Update(ref, zero(fmt) if old is None else old, new)
+    sent = False
+    try:
+        with note_kept():
+            found = await offer(github, repo, ref)
+            if found.refs.get(ref) != old:
+                return False
+            sent = True
+            await send(github, repo, [update], [], offered=found, fmt=fmt)
+    except Refused:
+        return False
+    except (GitHubError, gitwire.WireInvalid):
+        return None if sent else False
+    return True
 
 
 @asynccontextmanager

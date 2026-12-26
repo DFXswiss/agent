@@ -6,13 +6,19 @@ Pre-check: `GET /repos/{r}` (access); its `html_url` is kept for the result URL.
 holds a file there that differs from the default branch's (`_workflows`): only then the executor's installation token
 asks for `workflows: write`.
 
-Executor: `GET /repos/{r}/git/ref/heads/{branch}`:
+Executor: the branch's commit now (`gitdata.tip`):
 
-- missing -> `POST /repos/{r}/git/refs {ref: refs/heads/<branch>, sha}`;
+- missing -> the branch is created at the commit;
 - already at the commit -> nothing to change (`identical`);
-- otherwise `GET /repos/{r}/compare/{head}...{sha}`: `ahead` -> `PATCH /repos/{r}/git/refs/heads/{branch}
-  {sha, force: false}`, `identical` -> nothing to change; `behind`, `diverged` or no common history (`404`) ->
-  `non_fast_forward`.
+- otherwise the commit graph tells whether the commit follows it (`gitdata.contains`; `_made` for commits this client
+  made): the branch is moved, else `non_fast_forward`.
+
+The branch is created and moved over the Git protocol, from exactly the commit read before (`gitsend.move`, ADR-370
+addendum of 2026-12-26), so none of these steps is a request GitHub counts against the REST quota. Where the protocol
+does not answer, the same goes over REST: `GET /repos/{r}/git/ref/heads/{branch}`, `POST /repos/{r}/git/refs {ref:
+refs/heads/<branch>, sha}`, `GET /repos/{r}/compare/{head}...{sha}` (`ahead` -> moved, `identical` -> nothing to change;
+`behind`, `diverged` or no common history (`404`) -> `non_fast_forward`) and `PATCH /repos/{r}/git/refs/heads/{branch}
+{sha, force: false}`, whose refusal names the reason.
 
 When GitHub refuses the creation or the update (`422`: the branch appeared or moved in between) the ref is read again:
 at the commit means an earlier attempt of this operation won (succeeded), anything else is `non_fast_forward`.
@@ -40,7 +46,7 @@ from urllib.parse import quote
 
 from agent_runner import bulkio
 from agent_runner.contexts import gittree
-from agent_runner.github import access, app, fork, gitdata, identity, merge_prep, objects, ops
+from agent_runner.github import access, app, fork, gitdata, gitsend, identity, merge_prep, objects, ops
 from agent_runner.github.client import GitHubClient, GitHubError, refused_here
 from agent_runner.operations import results
 from agent_runner.operations.extensions import OperationContext, OperationFailed, PrecheckRequest, PrecheckResult
@@ -97,8 +103,8 @@ async def _merge_here(request: PrecheckRequest, github: GitHubClient, repo: str,
 
 async def _workflows(github: GitHubClient, repo: str, params: Mapping[str, Any], info: Mapping[str, Any]) -> bool:
     """Whether the push of a company account's App needs `workflows: write` (ADR-681 section 2: only then its token asks
-    for it): `GET /repos/{r}/compare/{base}...{sha}` from the branch's head, or the default branch for a new branch, and
-    the workflow files of the commit against the default branch's (`workflows_between`)."""
+    for it): the workflow files the push changes from the branch's head, or the default branch for a new branch, and
+    those of the commit against the default branch's (`workflows_between`)."""
     default = _default_branch(info)
     base = await head(github, repo, str(params["branch"])) or default
     return await workflows_between(github, repo, base, str(params["commit_sha"]), default)
@@ -115,22 +121,22 @@ async def workflows_between(
     """Whether moving a ref of `repo` from `base` (a ref or SHA; None: nothing to compare with) to `target` needs
     `workflows: write` of an App's token (ADR-681 section 2). GitHub refuses the move without it in two cases:
 
-    - it brings a change below `.github/workflows/` (`GET /repos/{r}/compare/{base}...{target}`);
+    - it brings a change below `.github/workflows/` since the merge base of the two;
     - `target` holds a file there that the default branch (`default`) does not hold with the same content
       (`_beyond_default`), also when the move itself changes none: the branch is behind a workflow change of the
       default branch.
 
-    No base, a compare GitHub cannot answer, or one that lists `MAX_COMPARE_FILES` files (GitHub leaves the rest out)
-    counts as a change; a transient failure or a refused token is passed on. Every write of a ref by a company account's
-    App decides its widening with it (`github.push`, `github.create_branch`, `github.rebase`). The compare is not asked
-    when `target` follows `base` by commits this client made and keeps the listings of both (`_made`, ADR-370 addendum
-    of 2026-12-26)."""
+    Both are told by the trees of the three commits, which come over the Git protocol (`_changed`, ADR-370 addendum of
+    2026-12-26). Where it does not answer, GitHub's comparison (`GET /repos/{r}/compare/{base}...{target}`) and lists of
+    the directory are asked: a compare GitHub cannot answer, or one that lists `MAX_COMPARE_FILES` files (GitHub leaves
+    the rest out) counts as a change; a transient failure or a refused token is passed on. No base counts as a change.
+    Every write of a ref by a company account's App decides its widening with it (`github.push`, `github.create_branch`,
+    `github.rebase`)."""
     if base is None:
         return True
-    if await _made(github, repo, base, target) is not None:  # `target` follows `base`: both listings tell the change
-        before, after = await _kept_workflows(github, repo, base), await _kept_workflows(github, repo, target)
-        if before is not None and after is not None:
-            return before != after or await _beyond_default(github, repo, default, target)
+    changed = await _changed(github, repo, base, target, default)
+    if changed is not None:
+        return changed
     try:
         answer = await github.request("GET", f"/repos/{repo}/compare/{_ref(base)}...{target}")
     except GitHubError as error:
@@ -142,6 +148,29 @@ async def workflows_between(
         return True
     names = [str(item.get(key, "")) for item in files if isinstance(item, dict) for key in RENAMED]
     return any(name.startswith(app.WORKFLOWS) for name in names) or await _beyond_default(github, repo, default, target)
+
+
+async def _changed(github: GitHubClient, repo: str, base: str, target: str, default: str | None) -> bool | None:
+    """`workflows_between` from the commit graph and the listings of the merge base, `target` and the default branch's
+    tip; None when the Git protocol does not give them."""
+    named = [ref for ref in dict.fromkeys((base, default)) if ref is not None and ops.SHA_RE.fullmatch(ref) is None]
+    try:
+        refs = await gitdata.refs(github, repo, [gitsend.HEADS + ref for ref in named]) if named else {}
+        tips = {ref: found.sha for ref in named if (found := refs.get(gitsend.HEADS + ref)) is not None}
+        if len(tips) != len(named):
+            return None
+        common = await gitdata.merge_base(github, repo, tips.get(base, base), target)
+    except gitdata.Unavailable:
+        return None
+    if common is None:
+        return True
+    tip = None if default is None else tips.get(default, default)
+    await gitdata.listings(github, repo, [sha for sha in (common, target, tip) if sha is not None])
+    before, after = await _kept_workflows(github, repo, common), await _kept_workflows(github, repo, target)
+    theirs = frozenset[tuple[str, str]]() if tip is None else await _kept_workflows(github, repo, tip)
+    if before is None or after is None or theirs is None:
+        return None
+    return before != after or not after <= theirs
 
 
 async def _beyond_default(github: GitHubClient, repo: str, default: str | None, target: str) -> bool:
@@ -238,24 +267,42 @@ async def _made(github: GitHubClient, repo: str, old: str, sha: str) -> dict[str
     found: dict[str, Any] = {}
     current: object = sha
     while isinstance(current, str) and current != old and current not in found and len(found) < MAX_BROUGHT:
-        raw = await github.kept(objects.commit_path(repo, current), {})
-        made = None if raw is None else json.loads(raw)
-        parents = member(made, "parents")
-        checked = member(made, "verification")
-        if not isinstance(parents, list) or not parents or member(checked, "verified") is not True:
+        made = await _created(github, repo, current)
+        if made is None:
             return None
-        found[current] = {"sha": current, "commit": {"verification": checked}, "parents": parents}
-        current = member(parents[0], "sha")
+        found[current] = made
+        current = member(made["parents"][0], "sha")
     return found if current == old else None
 
 
+async def _created(github: GitHubClient, repo: str, sha: str) -> dict[str, Any] | None:
+    """GitHub's answer to the creation of the commit `sha` by this client, in the form `listed` gives it (`_made`)."""
+    raw = await github.kept(objects.commit_path(repo, sha), {})
+    made = None if raw is None else json.loads(raw)
+    parents, checked = member(made, "parents"), member(made, "verification")
+    if not isinstance(parents, list) or not parents or member(checked, "verified") is not True:
+        return None
+    return {"sha": sha, "commit": {"verification": checked}, "parents": parents}
+
+
 async def _fast_forward(github: GitHubClient, repo: str, current: str, sha: str) -> tuple[bool, dict[str, Any]]:
-    """Whether `sha` is ahead of `current` (False when they are identical), with the commits GitHub's compare lists
-    between them by SHA (`listed`, for `brought`); `non_fast_forward` otherwise. Commits this client made itself need no
-    comparison (`_made`)."""
+    """Whether `sha` is ahead of `current` (False when they are identical), with the commits known between them by SHA
+    (for `brought`); `non_fast_forward` otherwise. Told by the commits this client made itself (`_made`), else by the
+    commit graph (`gitdata.contains`), else by GitHub's compare (`listed`)."""
     made = await _made(github, repo, current, sha)
     if made is not None:
         return True, made
+    try:
+        follows = await gitdata.contains(github, repo, sha, current)
+    except gitdata.Unavailable:
+        return await _compared(github, repo, current, sha)
+    if not follows:
+        raise OperationFailed("non_fast_forward", message=NOT_FAST_FORWARD)
+    return True, {}
+
+
+async def _compared(github: GitHubClient, repo: str, current: str, sha: str) -> tuple[bool, dict[str, Any]]:
+    """`_fast_forward` from GitHub's compare."""
     try:
         answer = await github.request("GET", f"/repos/{repo}/compare/{current}...{sha}")
     except GitHubError as error:
@@ -302,14 +349,11 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     current = await head(github, repo, branch)
     compared: dict[str, Any] = {}  # the commits the fast-forward's compare lists, taken by `brought`
     try:
-        if current is None:
-            body: dict[str, Any] = {"ref": f"refs/heads/{branch}", "sha": sha}
-            await github.request("POST", f"/repos/{repo}/git/refs", body=body)
-        elif current != sha:
+        ahead = current is None
+        if current is not None and current != sha:
             ahead, compared = await _fast_forward(github, repo, current, sha)
-            if ahead:
-                body = {"sha": sha, "force": False}
-                await github.request("PATCH", f"/repos/{repo}/git/refs/heads/{_ref(branch)}", body=body)
+        if ahead and not await gitsend.move(github, repo, branch, current, sha):
+            await _set(github, repo, branch, current, sha)
     except GitHubError as error:
         if refused_here(error) or error.kind not in ("unprocessable", "conflict"):
             raise
@@ -327,6 +371,17 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         commits = await brought(github, repo, sha, current, mine, compared=compared)
     result = {"branch": branch, "sha": sha, "url": f"{url}/tree/{_ref(branch)}", "commits": commits}
     return result if forked is None else {**result, "fork": forked}
+
+
+async def _set(github: GitHubClient, repo: str, branch: str, current: str | None, sha: str) -> None:
+    """Create or move `branch` over REST: what a push did not do, or what it may have done although its answer did not
+    come - then the same again changes nothing, and the refusal of a second creation is settled as a lost race."""
+    if current is None:
+        body: dict[str, Any] = {"ref": f"{gitsend.HEADS}{branch}", "sha": sha}
+        await github.request("POST", f"/repos/{repo}/git/refs", body=body)
+        return
+    path = f"/repos/{repo}/git/refs/heads/{_ref(branch)}"
+    await github.request("PATCH", path, body={"sha": sha, "force": False})
 
 
 def member(value: object, name: str) -> object:
@@ -358,18 +413,36 @@ async def brought(
 ) -> list[dict[str, Any]]:
     """GitHub's verification of every commit the push brought onto the branch (FIX-03), newest first: `sha` and its
     first parents back to the branch's old head (`old`), as long as they are commits of the task (`mine`), at most
-    `MAX_BROUGHT`. A commit the push's compare listed (`compared`, `listed`: the same commit object GitHub answers for
-    its SHA, read seconds before in the same operation) is taken from it; every other one is read
-    (`GET /repos/{r}/commits/{sha}`; an answer by SHA is answered from the response cache once read)."""
+    `MAX_BROUGHT`. Whether GitHub calls a signature valid is no Git data, only its REST API tells it: with the answer to
+    the commit's creation, which this client keeps (`_created`), else once for all commits with the compare from `old`
+    (`compared` when the push asked it already), and what that does not list with `GET /repos/{r}/commits/{sha}` (kept
+    once read)."""
     out: list[dict[str, Any]] = []
+    known = dict(compared or {})
+    asked = bool(known) or old is None
     current: str | None = sha
     while current is not None and current != old and current in mine and len(out) < MAX_BROUGHT:
-        found = (compared or {}).get(current) or await _commit(github, repo, current)
+        found = known.get(current) or await _created(github, repo, current)
+        if found is None and not asked:
+            asked = True
+            known.update(await _between(github, repo, str(old), current))
+            found = known.get(current)
+        if found is None:
+            found = await _commit(github, repo, current)
         out.append({"sha": current, "verification": verification(found)})
         parents = found.get("parents")
         first = member(parents[0], "sha") if isinstance(parents, list) and parents else None
         current = first if isinstance(first, str) and ops.SHA_RE.fullmatch(first) else None
     return out
+
+
+async def _between(github: GitHubClient, repo: str, old: str, sha: str) -> dict[str, Any]:
+    """The commits GitHub's compare lists from `old` to `sha` (`listed`); none when it does not answer (`_commit`)."""
+    try:
+        answer = await github.request("GET", f"/repos/{repo}/compare/{old}...{sha}")
+    except GitHubError:
+        return {}
+    return listed(answer.data) if isinstance(answer.data, dict) else {}
 
 
 async def _commit(github: GitHubClient, repo: str, sha: str) -> dict[str, Any]:

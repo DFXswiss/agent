@@ -34,18 +34,21 @@ without prerequisites is a complete repository: `git clone x.bundle` makes a wor
 `entries(pack, fmt, limit=)` reads the objects of a pack one by one: every object is unpacked within `limit` bytes over
 all of them, a delta (against an earlier object of the same pack, by offset or by ID) is applied, and each object is
 given under the ID its content has, so a content GitHub sent under another name is never taken for the wanted one. The
-objects a later delta may need are kept up to `BASES_BYTES`; an older one is unpacked again. `blobs` is the same for a
+objects a later delta may need are kept up to `BASES_BYTES`; an older one is unpacked again. A pack in a file is read
+where it lies (`mapped`), never whole. `blobs` is the same for a
 small pack of blobs (`objects.fetch`, which names single blobs as its wants).
 """
 
 from __future__ import annotations
 
+import mmap
 import re
 import zlib
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from pathlib import Path
+from typing import BinaryIO
 
 from agent_runner.github import gitobj
 
@@ -280,6 +283,7 @@ class Answer:
 
 
 PIECE = 64 * 1024
+CHUNK = 1024 * 1024
 COMMIT, TREE, BLOB, TAG, OFS_DELTA, REF_DELTA = 1, 2, 3, 4, 6, 7
 KINDS = {COMMIT: "commit", TREE: "tree", BLOB: "blob", TAG: "tag"}
 """The type codes of a pack's entries and the names of the objects."""
@@ -289,18 +293,10 @@ AGAIN = 4
 """How many times the limit of a pack's objects may be unpacked again for deltas whose base was no longer kept."""
 
 
-class PackData(Protocol):
-    """The bytes of a pack by position: a `memoryview`, or a window over a file (`gitdata.Window`)."""
-
-    def __len__(self) -> int: ...
-
-    def __getitem__(self, place: slice, /) -> bytes | memoryview: ...
-
-
 class _Pack:
     """A cursor over the complete, checked pack `data` (`PackCheck`); every read beyond its end is `WireInvalid`."""
 
-    def __init__(self, data: PackData, limit: int, end: int) -> None:
+    def __init__(self, data: memoryview, limit: int, end: int) -> None:
         self.data = data
         self.at = 12
         self.left = limit
@@ -458,7 +454,7 @@ class _Bases:
         return kind, data
 
 
-def entries(pack: PackData, fmt: str = gitobj.SHA1, *, limit: int) -> Iterator[tuple[str, str, bytes]]:
+def entries(pack: memoryview, fmt: str = gitobj.SHA1, *, limit: int) -> Iterator[tuple[str, str, bytes]]:
     """`(sha, kind, content)` of every object of a pack `PackCheck` accepted, in its order (module docstring);
     `WireInvalid` for a malformed one."""
     trailer = PACK_TRAILERS[fmt]
@@ -480,6 +476,21 @@ def entries(pack: PackData, fmt: str = gitobj.SHA1, *, limit: int) -> Iterator[t
         yield sha, name, data
     if reader.at != end:
         raise WireInvalid("data after the last object")
+
+
+def unframed(answer: BinaryIO, target: BinaryIO, fmt: str = gitobj.SHA1) -> int:
+    """Write the pack of the fetch answer `answer` to `target`, checked (`Answer`); the number of its objects."""
+    reader = Answer(target.write, fmt)
+    while chunk := answer.read(CHUNK):
+        reader.feed(chunk)
+    reader.close()
+    return reader.pack.objects or 0
+
+
+def mapped(path: Path) -> memoryview:
+    """The pack in the file `path`, for `entries`; the file may be removed while it is read."""
+    with path.open("rb") as source:
+        return memoryview(mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ))
 
 
 def blobs(pack: bytes, fmt: str = gitobj.SHA1, *, limit: int) -> dict[str, bytes]:
