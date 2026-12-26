@@ -2827,7 +2827,8 @@
     ],
     "src/agent_platform/weblinks.py": [
       "tests/platform/tool/test_weblinks.py",
-      "tests/platform/tool/realhub/test_task_url_realhub.py"
+      "tests/platform/tool/realhub/test_task_url_realhub.py",
+      "tests/platform/tool/test_org_unique_name.py"
     ],
     "src/agent_platform/wsclient.py": [
       "tests/platform/tool/test_wsclient.py",
@@ -2996,7 +2997,8 @@
     ],
     "web/src/core/push/open.ts": [
       "web/tests/core/push/open.test.ts",
-      "web/tests/ui/push.test.tsx"
+      "web/tests/ui/push.test.tsx",
+      "web/tests/ui/org-address.test.tsx"
     ],
     "web/src/core/requests/bodies.ts": [
       "web/tests/core/requests/bodies.test.ts",
@@ -3026,7 +3028,11 @@
     ],
     "web/src/core/vmsize.ts": [
       "web/tests/core/vmsize.test.ts",
-      "web/tests/core/chat/resources.test.ts"
+      "web/tests/core/chat/resources.test.ts",
+      "web/tests/ui/org-address.test.tsx"
+    ],
+    "web/src/ui/history.ts": [
+      "web/tests/ui/history.test.ts"
     ]
   },
   "discovery": {

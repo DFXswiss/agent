@@ -32,7 +32,7 @@ Json = dict[str, Any]
 NO_CONTRACT = {"contract": False}
 """A deliberately invalid request is not validated against its schema by the test client."""
 CURRENT = "INSERT INTO hub.org_current_name (org_id, unique_name, set_by, set_at) VALUES (%s, %s, %s, %s)"
-UUID_TEXT = "01a20964-2442-7c23-b94c-42cbc7f9d1fe"
+UUID_TEXT = "01930001-0000-7000-8000-000000000001"
 
 
 def put(client: SignedClient, org: str, name: Any, status: int = 200) -> Json:
