@@ -12,6 +12,10 @@
 // - no "more" control, on every page and in every open dialog: no button brings further entries of a list ("Load
 //   more", "50 more entries – show"; `more-controls.ts`). The texts and the lists in dialogs still open
 //   (`tests/scripts/ten-entries/`) are let through until their areas are converted;
+// - no more than ten entries asked for: a landing page asks no endpoint of the hub for more than it may show
+//   (`limit=` of every request it made under its path, `instrumentation` of `budget.ts`), whatever module or variable
+//   the number comes from. What is still open stands in the same files (kind `asked`). The signed log of a
+//   scope is no list: the client reads it whole to verify it (`WHOLE`);
 // - C12 overflow: the document never scrolls sideways (`horizontalOverflow` of `helpers/layout-checks.ts`), and no box
 //   inside `main` holds more than it shows sideways, except `pre`, `.xterm`, Markdown and `[data-scroll-ok]`; a line cut
 //   with an ellipsis is a visible cut, not a hidden one, and does not count;
@@ -43,7 +47,16 @@ import {
   calmFailures,
   calmFile,
 } from './calm-allow.ts';
-import { AREAS, openDialogLists, openPlaces, openTexts, plain, saysMore } from './more-controls.ts';
+import {
+  AREAS,
+  openAsked,
+  openDialogLists,
+  openPlaces,
+  type OpenPlace,
+  openTexts,
+  plain,
+  saysMore,
+} from './more-controls.ts';
 
 /** The viewport of each size and its largest document height (C2). */
 export const CALM: Readonly<
@@ -75,6 +88,8 @@ export const C9_ACCEPTED: Readonly<Record<string, string>> = {
 };
 /** The most rows a list of a landing page shows (C3). */
 export const MAX_ROWS = 10;
+/** The endpoints that are no lists of entries: a signed log is read whole to be verified. */
+export const WHOLE: ReadonlySet<string> = new Set(['/v1/scopes/*/events']);
 /** Boxes that may scroll sideways (C12): code, the terminal, Markdown and what a screen marks on purpose. */
 const SCROLL_OK = 'pre, .xterm, [data-testid="markdown"], [data-scroll-ok]';
 /** What is a list by its markup (C3): its direct items are its rows. */
@@ -138,6 +153,8 @@ interface Raw {
   readonly states: string[];
   /** Every text with a UUID; `problemsOf` leaves out the accepted sentences. */
   readonly uuids: IdText[];
+  /** The most entries the page asked each endpoint of the hub for, where that is more than ten (`budget.ts`). */
+  readonly asked?: Readonly<Record<string, number>>;
 }
 
 /** Reads the page as it is now (runs in the page: no reference to anything outside). */
@@ -272,6 +289,9 @@ function read(input: {
     milliseconds: some(milliseconds),
     states: some(states),
     uuids,
+    asked:
+      (window as unknown as { __asked?: Record<string, Record<string, number>> }).__asked?.[window.location.pathname] ??
+      {},
   };
 }
 
@@ -307,7 +327,8 @@ function uuidProblems(texts: readonly IdText[]): string[] {
 
 /** The texts of the "more" controls and the lists in dialogs that may still be shown (see the head of this file). */
 const OPEN_TEXTS = openTexts(WEB_DIR);
-const OPEN_LISTS = openDialogLists(AREAS.flatMap((area) => openPlaces(WEB_DIR, area)));
+const OPEN_PLACES = AREAS.flatMap((area) => openPlaces(WEB_DIR, area));
+const OPEN_LISTS = openDialogLists(OPEN_PLACES);
 
 /** The findings about lists in dialogs and "more" controls, of every page whatever it is. */
 export function moreProblems(
@@ -323,6 +344,15 @@ export function moreProblems(
   ];
 }
 
+/** The findings about what the view `id` asked the hub for: every endpoint it asked for more entries than a landing
+ *  page shows, but the places still open. */
+export function askedProblems(raw: Pick<Raw, 'asked'>, id: string, open: readonly OpenPlace[] = OPEN_PLACES): string[] {
+  const allowed = openAsked(open, id);
+  return Object.entries(raw.asked ?? {})
+    .filter(([endpoint, limit]) => !WHOLE.has(endpoint) && limit > (allowed.get(endpoint) ?? MAX_ROWS))
+    .map(([endpoint, limit]) => `C3 asks ${endpoint} for ${limit} entries > ${MAX_ROWS}`);
+}
+
 /** The readable problems of what a page showed at `size` (`sideways`: the document's `horizontalOverflow`): C2, C3,
  *  C12, C7, C8 and C9 of a landing page (C2 not for the view `id` of `C2_ACCEPTED`); a full-list sub-page (C4) may be
  *  long and list every item, so only C12, C7, C8 and C9 of it. Lists in dialogs and "more" controls of both. */
@@ -333,6 +363,7 @@ export function problemsOf(size: CalmSize, raw: Raw, sideways: readonly string[]
       ? [`C2 height ${raw.height} px > ${max} at ${width} × ${height}`]
       : []),
     ...(raw.fullList ? [] : raw.long.map((item) => `C3 list ${item} > ${MAX_ROWS}`)),
+    ...(raw.fullList ? [] : askedProblems(raw, id)),
     ...moreProblems(raw),
     ...(sideways === null ? [] : [`C12 the document scrolls sideways at ${width} px: ${sideways.join(', ')}`]),
     ...raw.boxes.map((item) => `C12 box scrolls sideways: ${item}`),
@@ -388,13 +419,14 @@ async function figuresAt(
   page: Page,
   size: CalmSize,
   id: string,
-): Promise<CalmFigures & { readonly fullList: boolean }> {
+): Promise<CalmFigures & { readonly fullList: boolean; readonly asked: Readonly<Record<string, number>> }> {
   await page.setViewportSize({ width: CALM[size].width, height: CALM[size].height });
   await settled(page);
   const raw = await rawOf(page);
   const sideways = await horizontalOverflow(page);
   return {
     fullList: raw.fullList,
+    asked: raw.asked ?? {},
     height: raw.height,
     rows: raw.rows,
     list: raw.list,
@@ -418,9 +450,12 @@ export async function calmCheck(page: Page, info: Pick<TestInfo, 'project'>, id:
   // the page says what it is at each size (the marker is in both, or in neither); a view that could not be read
   // counts as a landing page
   let kind: CalmKind = 'landing';
+  let asked: Readonly<Record<string, number>> = {};
   const at = async (size: CalmSize) => {
-    const { fullList, ...figures } = await figuresAt(page, size, id);
+    const { fullList, asked: limits, ...figures } = await figuresAt(page, size, id);
     if (fullList) kind = 'full-list';
+    // counted since the view was opened, so the later size holds what the earlier one asked for
+    asked = limits;
     sizes[size] = figures;
   };
   const both = async () => {
@@ -451,6 +486,7 @@ export async function calmCheck(page: Page, info: Pick<TestInfo, 'project'>, id:
     kind,
     desktop: sizes.desktop ?? unread(failed ?? 'not checked'),
     phone: sizes.phone ?? unread(failed ?? 'not checked'),
+    asked,
     allowed: CALM_ALLOW[id]?.wp ?? null,
   };
   const file = calmFile(WEB_DIR);

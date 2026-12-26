@@ -26,7 +26,7 @@
 //
 // The table renders at most `MAX_ROWS` rows (ADR-086 section 1); the detail's card and the rows of its open VMs are one
 // `WindowedList` (at most `DEVICE_MAX_ROWS`), memoized on their content. The hub's list is read page by page (pages of 200, newest enrolment first): while older pages exist
-// the rows end with the last device the loaded pages name and "Load more" reads the next page (`listedRows`); the log
+// the rows end with the last device the loaded pages name and reading on brings the next page (`listedRows`); the log
 // change and the presence poll read the whole loaded range again (one request per loaded page), so every shown row has
 // current presence. A capped answer of an old hub says so.
 import '../../../core/i18n/lazy/devices';
@@ -98,7 +98,7 @@ const hubKey = (row: HubDevice) => row.device_id;
 
 /**
  * The hub's device list page by page (`usePagedList`, pages of 200), read again on every log change and every
- * `POLL_MS` while visible (module comment): a re-read covers the pages loaded so far, so "Load more" keeps the presence
+ * `POLL_MS` while visible (module comment): a re-read covers the pages loaded so far, so reading on keeps the presence
  * of the older devices current as well.
  */
 function useHubDevices(org: string, head: string | null): PagedList<HubDevice> {

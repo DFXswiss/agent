@@ -6,30 +6,42 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const ENTRIES = '(?:entries|items|rows|messages|agents)';
-const EINTRAEGE = '(?:einträge|zeilen|nachrichten|agenten)';
+// The words are matched with any noun ("Show more entries", "Weitere Agenten laden"), so a new control needs no new
+// pattern. What the patterns leave out by their form, without a list of texts:
+// - a link or button that shows all of a list ("Show all 137"): it names no further entries, it leads to the list;
+// - more of one text or one set of settings ("Show more text", "Show the other settings"): no entries of a list;
+// - a heading or a name without a verb ("Earlier agents", "More filters"): only the nouns of a list's entries count;
+// - a sentence: a control says one thing, so a German text, whose verb stands last, is read up to a colon or a full
+//   stop.
+const VERB = '(?:load|show|see|view|display|fetch|get|read)';
+const FURTHER = '(?:more|older|newer|earlier|later|further|additional|remaining|other|next|previous)';
+const NOUNS = '(?:entries|items|rows|results|records|messages|pages?|#)';
+const NO_LIST = '(?!.*\\b(?:text|characters|settings)\\b)';
+const WEITERE =
+  '(?:mehr|(?:weiter|zusätzlich|älter|neuer|früher|später|nächst|vorherig|vorig|restlich|übrig|ander)e[nrs]?)';
+const LADEN = '(?:(?:nach)?laden|(?:an)?zeigen|ansehen|einblenden|abrufen)';
+const NOMEN = '(?:einträge|zeilen|ergebnisse|treffer|nachrichten|seiten?|#)';
+const KEINE_LISTE = '(?!.*(?:text|zeichen|einstellungen)\\b)';
 const MORE: Readonly<Record<'en' | 'de', RegExp>> = {
   en: new RegExp(
     [
-      '^load (?:# )?(?:more|all)\\b',
-      `^(?:load|show) (?:older|newer|earlier) ${ENTRIES}`,
-      '^show (?:# )?more$',
-      '^# (?:more|newer|older|earlier)\\b.* – show$',
-      '^# more$',
-      '^(?:older|newer|earlier|previous|next) (?:entries|items|rows|messages|#)$',
-      '^search further$',
+      `^${NO_LIST}${VERB} (?:the )?(?:# )?${FURTHER}\\b`,
+      '^load (?:# )?(?:all|everything|the rest)\\b',
+      `^# ${FURTHER}\\b.* – show$`,
+      `^# ${FURTHER}(?: ${NOUNS})?$`,
+      `^${FURTHER} ${NOUNS}$`,
+      '^(?:search further|(?:continue|keep) searching)$',
     ].join('|'),
     'i',
   ),
   de: new RegExp(
     [
-      `^(?:mehr|alle|# weitere|weitere ${EINTRAEGE}) laden\\b`,
-      '^(?:mehr|# weitere) (?:an)?zeigen$',
-      `^(?:ältere|neuere|frühere) ${EINTRAEGE} (?:laden|(?:an)?zeigen)$`,
-      '^# (?:weitere|neuere|ältere|frühere)\\b.* – anzeigen$',
-      '^# weitere$',
-      '^(?:ältere|neuere|frühere|vorherige|nächste) (?:einträge|zeilen|nachrichten|#)$',
-      '^weiter suchen$',
+      `^${KEINE_LISTE}(?:die |# )?${WEITERE} (?:[^:.]* )?${LADEN}\\b`,
+      `^(?:alles?|den rest) (?:nach)?laden\\b`,
+      `^# ${WEITERE}\\b.* – anzeigen$`,
+      `^# ${WEITERE}(?: ${NOMEN})?$`,
+      `^${WEITERE} ${NOMEN}$`,
+      '^weiter ?suchen$',
     ].join('|'),
     'i',
   ),
@@ -70,12 +82,13 @@ export const moreKeys = (texts: ReadonlyMap<string, readonly string[]>): string[
 
 /** One place that does not keep the rule of ten entries yet (`tests/scripts/ten-entries/open-<area>.json`). */
 export interface OpenPlace {
-  /** The source file, from `web/`. */
+  /** The source file, from `web/`; for `asked` the view of the volume suite (`route:…`, `EVERY_VIEW` for all). */
   readonly file: string;
   /** What is open there (`tests/scripts/ten-entries/scan.ts` says how each is found). */
-  readonly kind: 'list' | 'limit' | 'request' | 'markup' | 'control' | 'text';
-  /** The component, the expression, the module or the text key that is found. */
+  readonly kind: 'list' | 'limit' | 'request' | 'markup' | 'control' | 'text' | 'asked';
+  /** The component, the expression, the module, the text key or (`asked`) the endpoint that is found. */
   readonly what: string;
+  /** How often it is found; for `asked` the most entries the page asks the endpoint for. */
   readonly count: number;
 }
 
@@ -84,6 +97,18 @@ export const AREAS = ['a', 'b', 'c'] as const;
 /** The open places of an area; each file only shrinks. */
 export const openPlaces = (webDir: string, area: (typeof AREAS)[number]): OpenPlace[] =>
   JSON.parse(readFileSync(join(webDir, `tests/scripts/ten-entries/open-${area}.json`), 'utf8')) as OpenPlace[];
+
+/** The `file` of an `asked` place that holds for every view: what the frame around the pages asks for. */
+export const EVERY_VIEW = 'route:*';
+
+/** The entries the view `id` may still ask each endpoint for beyond ten: the open places of kind `asked`. */
+export function openAsked(places: readonly OpenPlace[], id: string): ReadonlyMap<string, number> {
+  const found = new Map<string, number>();
+  for (const { kind, file, what, count } of places)
+    if (kind === 'asked' && (file === id || file === EVERY_VIEW))
+      found.set(what, Math.max(count, found.get(what) ?? 0));
+  return found;
+}
 
 /** The long lists in dialogs that are open places, by their test ID with the file that is open for them. */
 export const DIALOG_LISTS: Readonly<Record<string, string>> = {

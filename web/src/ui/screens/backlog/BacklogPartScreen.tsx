@@ -1,10 +1,10 @@
 // The full list of one part of a topic's backlog (ADR-906 sections 4 and 10; calm pages C3 and C4; work package WM-21):
 // routes `/o/:org/topics/:topic/backlog/sprints/:sprint` (a sprint) and `/o/:org/topics/:topic/backlog/tasks` (the
 // backlog proper), below the backlog, whose parts show their first tasks. Every task of the part the hub answers to this
-// reader - of the board of `?board=` -, in the hub's order (the rank), read in pages of 50 by its cursor ("Load more" on
-// request), each with its key and title as the link to the task, its ticket parts and its points, in the shared sub-page
-// shell: the way back to the backlog and a search over key and title (titles are sealed: D-906-11, case 1). A task is
-// planned on the backlog; this list shows the part as the hub orders it.
+// reader - of the board of `?board=` -, in the hub's order (the rank), read in pages of 50 by its cursor as it is
+// scrolled, each with its key and title as the link to the task, its ticket parts and its points, in the shared
+// sub-page shell: the way back to the backlog and a search over key and title (titles are sealed: D-906-11, case 1). A
+// task is planned on the backlog; this list shows the part as the hub orders it.
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import type { TaskRow } from '../../../core/store/slices/tasks';
@@ -139,7 +139,7 @@ function PartList({ sprint }: { readonly sprint: string | null }) {
           const held = new Set(was.ids);
           return { status: 'ready', ids: [...was.ids, ...page.ids.filter((id) => !held.has(id))], next: page.next };
         }),
-      // the cursor stays the one that failed: "Load more" (or "Try again" before the first page) reads it again
+      // the cursor stays the one that failed: "Try again" reads it again
       (failure: unknown) =>
         live && setRead((was) => ({ ...was, status: 'error', code: sendErrorCode(failure), next: cursor.at })),
     );

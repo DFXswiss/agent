@@ -10,7 +10,7 @@
 //
 // Many operations (ADR-086 section 1): the rows are a `WindowedList` (newest first, `WINDOW` rows at first, `PAGE` per
 // move, at most `MAX_ROWS`) whose window is the capped table (at most 480 px from `md`, its head in view, every row
-// reachable by scrolling), older pages from the hub by "Load more"; one selector builds the views of the task's
+// reachable by scrolling), older pages from the hub at its end; one selector builds the views of the task's
 // operations (memoized per row and per operation's events), so a change renders only the changed rows. The detail's
 // JSON is pretty-printed and clipped (`Clipped`, "Show more" and "Download"), built only while the detail is open.
 import { Card } from '../../calm/Card';

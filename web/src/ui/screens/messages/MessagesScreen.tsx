@@ -3,9 +3,9 @@
 // the main pane, as a conversation's own page does with its person; beside it the card "Conversations" with the hub's
 // counts (conversations, unread messages), "Show all {n}" to the full list and the control to write to another member
 // (the design's People column is a later step). The full list of conversations is
-// the sub-page `/o/:org/messages/all`, read page by page from the hub ("Load more"), with its search by name and its
-// order. A row is a link to the conversation (its name, the hub's unread count, the number of messages and the time of
-// the newest one).
+// the sub-page `/o/:org/messages/all`, read page by page from the hub as it is scrolled, with its search by name and
+// its order. A row is a link to the conversation (its name, the hub's unread count, the number of messages and the time
+// of the newest one).
 import '../../../core/i18n/lazy/direct';
 import '../../../core/i18n/lazy/names';
 import { useId, useMemo, useState } from 'react';
@@ -84,8 +84,8 @@ export function LoadState({ load, retry }: { readonly load: Load<unknown>; reado
   return <LoadError code={load.code} testId="direct.error" retry={retry} />;
 }
 
-/** A failed "Load more" of a full list, above the rows it keeps: the error catalog's title in an alert, as the paged
- *  lists of `usePagedList` show their `code` (members' invites, devices); "Load more" stays to try again. */
+/** A failed further page of a full list, above the rows it keeps: the error catalog's title in an alert, as the paged
+ *  lists of `usePagedList` show their `code` (members' invites, devices); the end of the list tries again. */
 export function MoreError({ code, testId }: { readonly code: string | null; readonly testId: string }) {
   const { error } = useI18n();
   if (code === null) return null;

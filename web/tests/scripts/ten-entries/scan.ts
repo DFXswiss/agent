@@ -2,12 +2,16 @@
 // more than ten entries of a list outside a list page, or offers a control for further entries. It reads the source as
 // text, so it finds what the source says; what only a running page shows is found by the volume suite (`calm.ts`).
 //
-// - `list`: the windowed list (`<WindowedList`), which shows as many rows as there are. It belongs to a list page only
-//   (`LIST_PAGES`).
-// - `limit`: a `<ResponsiveTable` or an `<OverviewList` whose `limit` is not a number of at most ten (the default of
-//   both is ten).
+// - `list`: the windowed list (`<WindowedList`) and the section around it (`<FullListSection`), which show as many rows
+//   as there are. They belong to a list page only (`LIST_PAGES`).
+// - `limit`: a `<ResponsiveTable` or an `<OverviewList` whose `limit` is not a number of at most ten, or that takes its
+//   attributes from a value the source does not spell out there (`{...props}`), which may hold a `limit`. Without a
+//   `limit` both show ten (their default, held by `ten-entries.test.ts`), so that is no place.
+// - Any of the four under another name (`import { WindowedList as Rows }`, `const Rows = WindowedList`) is a place of
+//   the same kind: under its new name nothing else here would find it.
 // - `request`: a module with a preview and no list page that asks the hub for more than ten entries, itself or through
-//   a module of `src/core/` it imports.
+//   a module of `src/core/` it imports. A number that comes from elsewhere is found where the page asks for it: the
+//   volume suite reads the `limit` of every request of every route (`calm.ts`, places of kind `asked`).
 // - `markup`: a list made by hand whose reason in `list-markup.test.ts` names a bound above ten.
 // - `control`: the use of a text that is that of a "more" control (`e2e/volume/more-controls.ts`), or of a component
 //   that is one (`CONTROLS`).
@@ -25,10 +29,16 @@ export const LIST_PAGES: Readonly<Record<string, string>> = {
 /** The components that are "more" controls. */
 const CONTROLS = ['WindowMoves'];
 
+/** The lists that show as many rows as there are, and the previews that show at most their `limit`. */
+const LONG = ['WindowedList', 'FullListSection'];
+const SHORT = ['ResponsiveTable', 'OverviewList'];
+
 type Sources = ReadonlyMap<string, string>;
 
-/** Every opening tag `<name …>` in `text` (generic arguments and nested braces included). */
-export function tags(text: string, name: string): string[] {
+/** Every opening tag `<name …>` in `source` (generic arguments and nested braces included, whole comment lines left
+ *  out). */
+export function tags(source: string, name: string): string[] {
+  const text = source.replace(/^\s*\/\/.*$/gm, '');
   return [...text.matchAll(new RegExp(`<${name}(?=[\\s<>/])`, 'g'))].map((found) => {
     const start = found.index;
     let depth = 0;
@@ -57,6 +67,60 @@ export function attribute(tag: string, name: string): string | null {
   for (; depth > 0 && at < tag.length; at += 1) depth += tag[at] === '{' ? 1 : tag[at] === '}' ? -1 : 0;
   const expression = tag.slice(start, at - 1);
   return expression.replace(/\s+/g, ' ').trim();
+}
+
+/** The attributes a tag names itself, and the expressions it spreads (`{...expression}`), at its own level only. */
+export function parts(tag: string): { readonly names: readonly string[]; readonly spreads: readonly string[] } {
+  const names: string[] = [];
+  const spreads: string[] = [];
+  // the attributes begin after the name and its generic argument
+  let at = /^<[\w.]+/.exec(tag)![0].length;
+  if (tag[at] === '<') {
+    let depth = 0;
+    do {
+      depth += tag[at] === '<' ? 1 : tag[at] === '>' ? -1 : 0;
+      at += 1;
+    } while (depth > 0 && at < tag.length);
+  }
+  while (at < tag.length) {
+    if (tag[at] === '{') {
+      const start = at + 1;
+      let depth = 0;
+      do {
+        depth += tag[at] === '{' ? 1 : tag[at] === '}' ? -1 : 0;
+        at += 1;
+      } while (depth > 0 && at < tag.length);
+      const inside = tag
+        .slice(start, depth > 0 ? at : at - 1)
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (inside.startsWith('...')) spreads.push(inside.slice(3).trim());
+    } else if (tag[at] === '"') {
+      at = tag.indexOf('"', at + 1) + 1 || tag.length;
+    } else {
+      const name = /^[A-Za-z][\w-]*/.exec(tag.slice(at))?.[0];
+      if (name !== undefined) names.push(name);
+      at += name?.length ?? 1;
+    }
+  }
+  return { names, spreads };
+}
+
+/** Whether a spread may hold a `limit`: it names one, or it is not an object the source spells out there (`{…}`, also
+ *  after a condition). */
+export function mayLimit(spread: string): boolean {
+  if (/\blimit\b/.test(spread) || spread.includes('...')) return true;
+  let plain = spread;
+  // the innermost braces first, so that an object that holds others becomes one mark
+  for (let before = ''; before !== plain; ) [before, plain] = [plain, plain.replace(/\{[^{}]*\}/g, '@')];
+  return !/^\(?(?:.*(?:&&|\?) ?)?@(?: ?: ?@)?\)?$/.test(plain);
+}
+
+/** The other names a file gives the component `name`, as the source says it. */
+export function aliases(text: string, name: string): string[] {
+  const imported = [...text.matchAll(new RegExp(`\\b(${name} as \\w+)\\b(?=[^;]*?\\} from )`, 'g'))];
+  const assigned = [...text.matchAll(new RegExp(`\\b(const \\w+ = (?:\\w+\\()?${name})\\b(?!\\.)`, 'g'))];
+  return [...imported, ...assigned].map(([, said]) => said!);
 }
 
 /** The numbers the constants of `texts` have, by name; a name with two values keeps the larger one. */
@@ -125,13 +189,20 @@ export function places(sources: Sources, table: string, more: readonly string[])
   };
   for (const [file, text] of sources) {
     if (file.startsWith('src/ui/')) {
-      if (!(file in LIST_PAGES)) add(file, 'list', 'WindowedList', tags(text, 'WindowedList').length);
+      if (!(file in LIST_PAGES))
+        for (const name of LONG) {
+          add(file, 'list', name, tags(text, name).length);
+          for (const alias of aliases(text, name)) add(file, 'list', alias, 1);
+        }
       const known = seen(text, all);
-      const limits = ['ResponsiveTable', 'OverviewList']
-        .flatMap((name) => tags(text, name))
+      const short = SHORT.flatMap((name) => tags(text, name));
+      const limits = short
         .map((tag) => attribute(tag, 'limit'))
         .filter((limit) => limit !== null)
         .filter((limit) => (valueOf(limit, known) ?? Infinity) > MOST);
+      const spreads = short.flatMap((tag) => parts(tag).spreads).filter(mayLimit);
+      limits.push(...spreads.map((spread) => `...${spread}`));
+      for (const name of SHORT) limits.push(...aliases(text, name));
       for (const limit of new Set(limits)) add(file, 'limit', limit, limits.filter((other) => other === limit).length);
       const preview = /<(?:CalmOverview|Overview|OverviewList)[\s<>]/.test(text);
       const page = /<(?:FullListPage|FullListSection|WindowedList)[\s<>]/.test(text);
@@ -150,5 +221,18 @@ export function places(sources: Sources, table: string, more: readonly string[])
   for (const file of markupBounds(table).keys()) add(file, 'markup', 'list-markup.test.ts', 1);
   return found.sort(
     (a, b) => a.file.localeCompare(b.file) || a.kind.localeCompare(b.kind) || a.what.localeCompare(b.what),
+  );
+}
+
+/** The tags of a list that reads further pages (`onLoadMore`) and does not say whether the last read failed (`failed`):
+ *  the list never guesses it, so such a list would ask again and again and never say why nothing comes. */
+export function silentReads(sources: Sources): string[] {
+  return [...sources].flatMap(([file, text]) =>
+    ['FullListPage', ...LONG].flatMap((name) =>
+      tags(text, name)
+        .map((tag) => [...parts(tag).names, ...parts(tag).spreads].join(' '))
+        .filter((said) => /\bonLoadMore\b/.test(said) && !/\bfailed\b/.test(said))
+        .map(() => `${file} | ${name}`),
+    ),
   );
 }

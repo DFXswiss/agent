@@ -2,7 +2,7 @@
 // page `/o/:org/messages/:member` is the card "Conversation with <name>" (the hub's unread count in its head), the
 // composer at its top and below it the newest `MESSAGES_SHOWN` messages, newest first as the design's feed, each with the sender's
 // initials beside its bubble, then "Show all {n}"; the whole conversation is the
-// sub-page `/o/:org/messages/:member/all`, newest first, with a search in the texts, the order and "Load more".
+// sub-page `/o/:org/messages/:member/all`, newest first, with a search in the texts and the order.
 //
 // A message shows who wrote it ("You", the other person's name, marked when an agent of the person signed it), "New"
 // while the signed-in person has not read it, its time (a chat shows the clock, the date in front when not today), the

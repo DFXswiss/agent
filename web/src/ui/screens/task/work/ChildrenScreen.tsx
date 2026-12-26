@@ -1,7 +1,7 @@
 // The full list of the children of a task (ADR-906 sections 2, 3 and 10; calm pages C4 and D-906-5; work package
 // WM-08): route `/o/:org/t/:task/children`, the sub-page of the task page, whose tab "Details" shows the first ten
 // children by rank and "Show all {n} children" to here (`TaskChildren.tsx`). Every child the hub answers to this reader,
-// in the hub's order (the rank), read in pages of 200 by the list's cursor ("Load more" on request), each as the row of
+// in the hub's order (the rank), read in pages of 200 by the list's cursor as it is scrolled, each as the row of
 // the task page (`ChildRow`), in the shared sub-page shell: the way back to the task, a search over key and title (the
 // text in the fragment `#q=`, titles are sealed: D-906-11, case 1), and the order - the rank (the hub's) or the status.
 // The route belongs to work management (`WORK_ROUTE`): while the hub has it off, the address shows the not-found page.
@@ -84,7 +84,7 @@ function ChildrenPage({ row }: { readonly row: TaskRow }) {
     let live = true;
     loadChildren(app.tasks, wg, taskId, asked.cursor, CHILDREN_PAGE).then(
       (page) => live && setRead((was) => ({ status: 'ready', ids: [...was.ids, ...page.ids], next: page.next })),
-      // the cursor stays the one that failed: "Load more" (or "Try again" before the first page) reads that page again
+      // the cursor stays the one that failed: "Try again" reads that page again
       (failure: unknown) =>
         live && setRead((was) => ({ ...was, status: 'error', code: sendErrorCode(failure), next: asked.cursor })),
     );
@@ -151,7 +151,7 @@ function ChildrenPage({ row }: { readonly row: TaskRow }) {
       onLoadMore={readOn}
       testId="task.children.page"
       rowAttributes={(child) => ({ 'data-testid': 'task.children.item', 'data-task': child.task_id })}
-      // a further page that failed: said above the list, "Load more" reads it again
+      // a further page that failed: said above the list, "Try again" at the end reads it again
       {...(read.status === 'error' &&
         !failedFirst && {
           intro: (

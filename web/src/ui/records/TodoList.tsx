@@ -11,7 +11,7 @@
 // - The list here is the compact overview (calm pages C3): the first page of the hub, at most ten rows of it, then
 //   "Show all {n}" - or "Show all to-dos" while the hub has a further page - to the task's full list, the sub-page
 //   `/o/:org/t/:task/todos` (`TodosScreen`, calm pages C4: the shared `FullListPage` with search, orders, the windowed
-//   list and "Load more" with the hub's cursor). The task's list is the canonical view; on the page of a pull request
+//   list and the hub's cursor). The task's list is the canonical view; on the page of a pull request
 //   the same list is presented with the to-dos that pull request left marked. Nothing loads by itself.
 // - The pages and writes are held by `useTodoPages`, which keeps a read that ends after a write from overwriting it.
 // - The cells of a row, the dialogs and the add form are shared with the sub-page (`TodoCells`, `TodoDialogs`,

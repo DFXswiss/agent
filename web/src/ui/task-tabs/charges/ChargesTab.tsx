@@ -1,7 +1,7 @@
 // Tab "Costs" of a task (12-billing.md sections 6 and 9, ADR-062 section 7): the charges of the task per session -
 // model tokens and VM runtime - the total and, when the hub sends it, the consumption per person (ADR-083)
 // (`GET /v1/tasks/{task}/charges`), read when the tab opens. The sessions
-// are a `WindowedList` (ADR-086 section 1) over the hub's list read page by page, newest first ("Load more",
+// are a `WindowedList` (ADR-086 section 1) over the hub's list read page by page, newest first (as it is scrolled,
 // `usePagedList`); a hub without paging answers the whole list and says when its cap cut it.
 import { Card } from '../../calm/Card';
 import { BUTTON, CARD_BODY } from '../../screens/task/look';

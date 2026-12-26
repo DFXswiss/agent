@@ -1,7 +1,7 @@
 // The full list of the timeline of a topic (ADR-906 sections 5 and 10; calm pages C3 and C4; work package WM-22):
 // route `/o/:org/topics/:topic/timeline/all`, below the timeline, whose landing page shows the first ten epics. Every
 // epic the hub answers to this reader - or with `?parent=<epic>` every child of that epic - in the hub's order (the
-// rank), read in pages of 100 by the timeline's cursor ("Load more" on request), each with its key and title as the link
+// rank), read in pages of 100 by the timeline's cursor as it is scrolled, each with its key and title as the link
 // to the task, its span in words and the hub's overdue state, in the shared sub-page shell: the way back to the
 // timeline, a search over key and title (the text in the fragment `#q=`, titles are sealed: D-906-11, case 1), and the
 // order - the rank (the hub's) or the start (once every page is read: an order of the pages read so far would look like
@@ -146,7 +146,7 @@ function TimelineAllList() {
           next: page.next,
           total: page.total,
         })),
-      // the cursor stays the one that failed: "Load more" (or "Try again" before the first page) reads it again
+      // the cursor stays the one that failed: "Try again" reads it again
       (failure: unknown) =>
         live && setRead((was) => ({ ...was, status: 'error', code: sendErrorCode(failure), next: cursor.at })),
     );

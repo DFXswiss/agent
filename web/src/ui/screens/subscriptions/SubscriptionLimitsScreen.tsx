@@ -5,7 +5,7 @@
 // status; the provider's own text is not stored), the model, the record version and the reason where there is one,
 // until when, what ended it and when, and the session with its task (a link where the user reads its workgroup) and
 // the device. Everything is the hub's answer (`core/subscriptions/limits.ts`), read when the page opens, 50 limits at a
-// time with "Load more"; the page computes no state. Search and the filters kind and state live in the address.
+// time as the list is scrolled; the page computes no state. Search and the filters kind and state live in the address.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import '../../../core/i18n/lazy/sublimits';
@@ -171,10 +171,10 @@ interface LimitsState {
   readonly reload: () => void;
 }
 
-/** The limits of the subscription `id`: the first page when the page opens (and again on "Reload"), the next ones on
- *  "Load more". The page mounts this anew for every subscription it shows (`key` of `Limits`), so one mount reads one
- *  subscription; within it every read has a number that only grows ("Reload" starts the next one), and every answer -
- *  a page or a failure - of a read that is no longer current is dropped and changes nothing. */
+/** The limits of the subscription `id`: the first page when the page opens (and again on "Reload"), the next ones as
+ *  the list is scrolled. The page mounts this anew for every subscription it shows (`key` of `Limits`), so one mount
+ *  reads one subscription; within it every read has a number that only grows ("Reload" starts the next one), and every
+ *  answer - a page or a failure - of a read that is no longer current is dropped and changes nothing. */
 function useLimits(id: string): LimitsState {
   const { app } = useAppEnv();
   // the number of the current read: it only grows, so a read's number never comes back within one mount
@@ -203,15 +203,15 @@ function useLimits(id: string): LimitsState {
   }, [app, id, read]);
   const current = found !== null && found.read === read ? found : null;
   const next = current?.next ?? null;
-  // called by "Load more" only, which the list shows while the hub has a further page and disables while one loads; a
-  // page that arrives clears the failure of an earlier "Load more"; an answer of a read that is no longer current is
+  // called by the end of the list only, while the hub has a further page and none loads; a
+  // page that arrives clears the failure of an earlier one; an answer of a read that is no longer current is
   // dropped, a failure as much as a page
   const loadMore = useCallback(() => {
     setLoadingRead(read);
     loadLimits(app.tasks, id, next).then(
       (page) => {
         if (currentRead.current !== read) return;
-        // "Load more" is shown only once a page of this read is there
+        // a further page is asked for only once a page of this read is there
         setFound((before) => ({ read, limits: [...before!.limits, ...page.limits], next: page.nextCursor }));
         setError(null);
         setLoadingRead(null);

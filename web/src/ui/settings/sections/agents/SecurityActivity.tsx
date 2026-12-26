@@ -1,6 +1,6 @@
 // "Security activity" of the connected-agents section (11-agent-access.md section 7): the user's account audit
 // (`GET /v1/me/audit`) newest first – time, action, result and who: "by you", "by agent <name>" (one of the user's
-// own agents, name from its sealed label) or "by agent"; "Load more" pages with the hub's cursor.
+// own agents, name from its sealed label) or "by agent"; older rows load with the hub's cursor as it is scrolled.
 //
 // Volume (ADR-086 section 1): the rows are a `WindowedList` (`WINDOW` rows at first, `PAGE` per move or loaded page,
 // at most `MAX_ROWS` rendered), memoized; the agent names of all rows come from one selector of the list.
@@ -88,7 +88,7 @@ export function SecurityActivity() {
           if (!live.current) return;
           setCode(null);
           setLoading(false);
-          // "load more" is only offered after a first page
+          // a further page is asked for only after a first page
           setRows((known) => (before === null ? page.rows : [...known!, ...page.rows]));
           setNext(page.next);
         },

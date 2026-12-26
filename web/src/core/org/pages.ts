@@ -4,10 +4,10 @@
 // and `limit` (at most `LIMIT_MAX`) and answer one page newest first with `next_before` (null at the end). Without the
 // parameters a hub answers the whole list up to its cap, with `truncated: true` when the cap cut it.
 //
-// The views read the first page and the next one on "Load more" – never every page in a loop. A view that reads its
-// list again (a change, a revocation, the presence poll of the device list) reads the range it has loaded so far: the
-// same number of pages from the newest one (`readPages`), so rows loaded by "Load more" stay current and a removed
-// row disappears.
+// The views read the first page and the next one as the reader reaches the end – never every page in a loop. A view
+// that reads its list again (a change, a revocation, the presence poll of the device list) reads the range it has
+// loaded so far: the same number of pages from the newest one (`readPages`), so rows of further pages stay current and
+// a removed row disappears.
 //
 // An old hub does not know the parameters and answers them with `400 request_invalid`. The client then repeats the
 // request once without them – the old whole answer (`next_before` absent: the end) – and remembers for this hub (per

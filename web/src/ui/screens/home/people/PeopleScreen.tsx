@@ -3,9 +3,9 @@
 // shell – the way back to the start page by person (to the tasks while the start page of net free is on, ADR-1189,
 // `useSituationBack`), a search over the names (sealed, so the browser searches the
 // loaded rows; `#q=`), the order (the user first and the others by name, or the people with the most open agents
-// first; `?sort=`) and the shared windowed list (`home.people`), whose "Load more" reads the hub's next page on
-// request. A row is the row of the start page (`PersonRow`): it opens the person's agents. While the start page of net
-// free is on its introduction names the other organizations with open tasks, as the start page's view by person did
+// first; `?sort=`) and the shared windowed list (`home.people`), whose end reads the hub's next page as it
+// is scrolled. A row is the row of the start page (`PersonRow`): it opens the person's agents. While the start page of
+// net free is on its introduction names the other organizations with open tasks, as the start page's view by person did
 // (`PeopleElsewhere`), each a link to this sub-page there.
 import '../../../../core/i18n/lazy/home';
 import { useMemo } from 'react';

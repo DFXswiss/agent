@@ -159,7 +159,7 @@ type Action<T> =
   | { readonly kind: 'start'; readonly generation: number; readonly target: string | null; readonly keep: boolean }
   /** The first page read `n` of `generation` (the first read of it, an automatic re-read). */
   | { readonly kind: 'first'; readonly generation: number; readonly n: number; readonly result: Result<T> }
-  /** "Load more": the further page `n` is asked for. */
+  /** The end of the list: the further page `n` is asked for. */
   | { readonly kind: 'ask'; readonly n: number }
   /** The further page `n`, as the change of the pages it brings. */
   | { readonly kind: 'more'; readonly n: number; readonly result: Result<(pages: T) => T> };
@@ -186,7 +186,7 @@ function reduce<T>(state: Reads<T>, action: Action<T>): Reads<T> {
         value: action.keep && action.target === state.target ? state.value : null,
       };
     case 'first':
-      // only the newest read of the current generation that is newer than the viewer's last "Load more" (an older one
+      // only the newest read of the current generation that is newer than the viewer's last further page (an older one
       // would replace the list the viewer asked to extend)
       if (action.generation !== state.generation || action.n <= state.applied || action.n <= state.asked) return state;
       return 'value' in action.result
@@ -201,7 +201,7 @@ function reduce<T>(state: Reads<T>, action: Action<T>): Reads<T> {
       // every success clears the failure it supersedes: a further page that arrives ends the failure of a former
       // further page and that of an earlier first-page read alike, as the list now holds current data of the hub
       return 'value' in action.result
-        ? // "Load more" is offered only once the first page was read
+        ? // a further page is asked for only once the first page was read
           { ...state, busy: null, paged: true, value: action.result.value(state.value!), error: null }
         : { ...state, busy: null, error: action.result.failure };
   }
@@ -286,9 +286,9 @@ interface Pages {
   readonly next: string | null;
 }
 
-/** One person's figures and tasks for `query`: the first page read as the overview is, further pages on request
- *  ("Load more" with the hub's cursor). While a further page is on its way or more than the first page is shown the
- *  page is not read again by itself (that would drop the pages the viewer asked for); a change of the period or
+/** One person's figures and tasks for `query`: the first page read as the overview is, further pages as the
+ *  list is scrolled (with the hub's cursor). While a further page is on its way or more than the first page is shown
+ *  the page is not read again by itself (that would drop the pages the viewer asked for); a change of the period or
  *  "Reload" starts at the first page. `modelsSort`: the hub's order of the person's models (the full list of the
  *  person's models). */
 export function useCostPerson(
@@ -312,7 +312,7 @@ export function useCostPerson(
     CREDIT_REFRESH_MS,
   );
   const before = state.value?.next ?? null;
-  // "Load more" is offered only while the hub names a further page of the period read (`hasMore`): `query` and the
+  // a further page is asked for only while the hub names a further page of the period read (`hasMore`): `query` and the
   // cursor are set then; the next page in the same order (a cursor belongs to the order it was read in)
   const loadMore = () => {
     const n = number();

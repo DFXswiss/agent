@@ -5,7 +5,7 @@
 //
 // Volume (ADR-086 section 1): the versions are a `WindowedList` (newest first, `WINDOW` rows at first, `PAGE` more per
 // move, at most `MAX_ROWS`) memoized on their content; the hub's history is read page by page, newest first, older
-// pages on demand ("Load more" when the window reaches the loaded end, `historyPaging`).
+// pages on demand (when the window reaches the loaded end, `historyPaging`).
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { historyPaging, loadHistory } from '../../core/whiteboards/actions';
 import type { BoardLocation } from '../../core/whiteboards/location';

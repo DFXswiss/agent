@@ -10,7 +10,8 @@
 // nothing shown). The people of a task come with its newest page.
 //
 // The charges of a task are read page by page (ADR-086 section 2, `core/org/pages.ts`): newest session first, the
-// next page on "Load more"; a hub without paging answers the whole list (cut at its cap with `truncated`).
+// next page as the reader reaches the end; a hub without paging answers the whole list (cut at its cap with
+// `truncated`).
 import { HubError } from '../net/signedFetch';
 import { LIMIT, type ListPage, readHubPage } from '../org/pages';
 import { isRecord } from '../registry';

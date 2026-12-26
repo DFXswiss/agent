@@ -49,6 +49,7 @@ export function instrumentation(): void {
     __gaps: number[];
     __events: number;
     __pending: number;
+    __asked: Record<string, Record<string, number>>;
   };
   w.__long = [];
   w.__gaps = [];
@@ -56,10 +57,22 @@ export function instrumentation(): void {
   // requests under way, the live channel apart (it never ends): the calm-page guard reads a view once its data is
   // there (`calm.ts`)
   w.__pending = 0;
+  // per path of the page: the most entries it asked each endpoint of the hub for, where that is more than ten
+  // (`calm.ts`)
+  w.__asked = {};
+  const note = (url: string) => {
+    const { pathname, searchParams } = new URL(url, window.location.href);
+    const limit = Number(searchParams.get('limit'));
+    if (!pathname.startsWith('/v1/') || !(limit > 10)) return;
+    const endpoint = pathname.replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, '*');
+    const asked = (w.__asked[window.location.pathname] ??= {});
+    asked[endpoint] = Math.max(limit, asked[endpoint] ?? 0);
+  };
   const nativeFetch = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     const live = url.includes('/v1/stream');
+    note(url);
     if (!live) w.__pending += 1;
     const response = await nativeFetch(input, init).finally(() => {
       if (!live) w.__pending -= 1;

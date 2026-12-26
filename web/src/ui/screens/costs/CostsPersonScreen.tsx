@@ -2,11 +2,11 @@
 // drill-down person -> tasks -> task consumption. The person's two headline figures (real and computed, never added),
 // the course open in its card (as the prototype's page of a person), the split by type (its tokens by model: the first
 // five, then the person's full list `.../models`) closed until asked for (C6; `?types=1`), then the person's tasks in
-// the hub's order, 50 per page with "Load more" (the
+// the hub's order, 50 per page as the list is scrolled (the
 // hub's cursor), each linking to the task's tab "Consumption" where the caller reads it. A person without costs in the
 // period answers zeros. The period is the overview's, kept in the address. The tasks in the hub's order (`sort`:
-// computed or real costs, the task's number; "Load more" asks the next page in the same order) and a search by number
-// in the rows the page holds (the hub reads no title).
+// computed or real costs, the task's number; the end of the list asks the next page in the same order) and a search by
+// number in the rows the page holds (the hub reads no title).
 import '../../../core/i18n/lazy/costs';
 import { useParams } from 'react-router-dom';
 import { TASK_SORTS, type TaskSort } from '../../../core/costs/costs';

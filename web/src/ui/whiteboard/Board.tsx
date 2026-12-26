@@ -8,7 +8,7 @@
 // Volume (ADR-086 section 1): the board selects only the whiteboard events of its scope (`select.ts`), so chat traffic
 // in a workgroup scope does not re-project it; the entries are a `WindowedList` (newest first, `WINDOW` rows at first,
 // `PAGE` more per move, at most `MAX_ROWS`: entries are heavy Markdown), memoized on their content; the hub's rows are
-// read page by page on demand ("Load more" when the window reaches the loaded end, `boardPaging`).
+// read page by page on demand (when the window reaches the loaded end, `boardPaging`).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { boardPaging, createEntry, deleteEntry, editEntry, loadBoard } from '../../core/whiteboards/actions';
 import { type BoardLocation, boardKey, boardScope, canWriteBoard } from '../../core/whiteboards/location';
