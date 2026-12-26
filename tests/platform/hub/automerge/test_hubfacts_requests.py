@@ -87,7 +87,9 @@ class GitHub:
         key = (path, str(sorted((params or {}).items())))
         try:
             try:
-                data = self.world.get(path, params)
+                data = self.world.answers[path] if path in self.world.answers else self.world.get(path, params)
+                if isinstance(data, Exception):
+                    raise data
             except parity.Missing:
                 listed = {path, parity._query(path, params)} & self.world.lists.keys()
                 if not listed and not path.endswith(("/comments", "/timeline", "/actions/runs", "/check-runs")):
@@ -117,7 +119,7 @@ def world(*runs: dict[str, Any], flows: tuple[dict[str, Any], ...] = ()) -> pari
         **{path.replace(f"/pulls/{parity.NUMBER}", f"/pulls/{NUMBER}"): value for path, value in found.answers.items()},
         PULL: draft(),
         f"/repos/{REPO}/commits/{BASE}": {"sha": BASE},
-        ROOT: [{"name": name} for name in (".github", "README.md", "src")],
+        ROOT: [{"name": name} for name in ("README.md", "src")],
         COMPARE: {"status": "ahead", "files": [{**FILE, "patch": "@@ -1 +1 @@"}]},
     }
     found.lists = {
@@ -307,7 +309,8 @@ def test_a_current_draft_s_checks_are_answered_from_the_hub_s_rows(stored: Desk)
         "UPDATE hub.core_pull SET ci_counts = '{\"success\": 2}' WHERE repo_id = %s",
         "UPDATE hub.core_pull SET head_sha = repeat('e', 40) WHERE repo_id = %s",
         "UPDATE hub.core_repo SET read_error = 'forbidden' WHERE id = %s",
-        "UPDATE hub.core_repo SET reader = 'throttled', reader_reset_at = now(), reconcile_seconds = NULL WHERE id = %s",
+        "UPDATE hub.core_repo SET reader = 'throttled', reader_reset_at = now(),"
+        " reconcile_seconds = NULL WHERE id = %s",
         "UPDATE hub.core_repo SET reconciled_at = NULL WHERE id = %s",
         "UPDATE hub.core_repo SET github_id = NULL WHERE id = %s",
         "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"

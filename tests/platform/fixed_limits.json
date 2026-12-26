@@ -2655,6 +2655,7 @@
    "NUMBERS_MAX": "size"
   },
   "src/agent_hub/automerge/hubfacts.py": {
+   "LISTING_MAX": "external",
    "MAX_AGE_S": "time",
    "MAX_APPROVALS": "external",
    "MAX_FILES": "external",

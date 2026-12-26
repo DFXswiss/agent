@@ -213,8 +213,14 @@ def test_reviews_are_complete_from_the_opening_delivery_on(scene: Scene) -> None
         " SELECT gen_random_uuid(), 'pull_review', id, owner, repository_id, 'tie', 1, now() FROM hub.gh_review"
     )
     assert scene.reason("reviews") == "not_current"
-    scene.write("DELETE FROM hub.gh_pull_event WHERE action = 'opened'")
-    assert scene.reason("reviews") == "incomplete"  # opened before the hook: an earlier review may be missing
+
+
+def test_reviews_of_a_pull_request_opened_before_the_hook(scene: Scene) -> None:
+    pull_row(scene.ops, scene.repo_id, 13, "the reader's title")
+    scene.reader(head_sha=HEAD, updated_at=scene.now)
+    scene.deliver(scene.pull("edited", number=13))
+    assert scene.reason("pull", number=13) is None
+    assert scene.reason("reviews", number=13) == "incomplete"  # an earlier review may be missing
 
 
 @pytest.mark.parametrize("kind", KINDS)

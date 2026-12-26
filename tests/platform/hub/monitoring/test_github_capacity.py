@@ -890,6 +890,7 @@ def test_the_meter_counts_no_request_and_takes_the_counted_ones_from_s0() -> Non
     calls.count(github_calls.INSTALLATION, minted, "ok")
     taken = {(item.identity, item.resource): dict(item.counted) for item in meter.drain()}
     assert taken == {
+        (HUB_APP, "core"): {},  # its `304` only, which the breakdown keeps (`Taken.calls`)
         ("app:9", "core"): {"read": 1},
         ("installation:31", "core"): {"write": 1},
         ("installation:31", "graphql"): {"read": 2},
