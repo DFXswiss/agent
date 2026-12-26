@@ -1539,6 +1539,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   The idle pass, the browser idle pass, the slot pass,
   the sweep, the pressure pass, the pool refill and the credit stop are held while the volume of the slot homes is
   away (13 §6.1, HOT-25).
+  The exception is a VM the hub placed on another device (ML-18, 13 §8), which has no disk on that volume: the credit stop and the browser idle pass still end it.
   A VM whose job list cannot be read is stopped only after a fresh look finds the volume in
   place and no look found it away since the list was asked for, and only when the job list asked again after that look
   names no running job - a list that fails again counts as none only when one more fresh look after it finds the

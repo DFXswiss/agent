@@ -169,6 +169,15 @@ def rows(world: World) -> list[tuple[Any, ...]]:
         ).fetchall()
 
 
+def move_browser_vm(world: World) -> None:
+    """The one VM of the store, a browser session's, as if the hub had placed it on another device."""
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        conn.execute(
+            "UPDATE runner.workvm SET slot = NULL, remote_placement = %s, remote_target = %s, remote_ticket = 'a'",
+            (PLACEMENT, B),
+        )
+
+
 def events(world: World) -> list[tuple[str, str | None]]:
     return [(body["state"], body["reason"]) for _, kind, body in world.events if kind == "workvm.state"]
 
@@ -556,11 +565,7 @@ def test_without_credit_a_browser_on_another_device_closes_while_the_volume_is_a
         world.exhausted.add(ORG)
         world.volume = False
         local = await browsers.credit_pass()
-        with psycopg.connect(world.dsn, autocommit=True) as conn:  # the same browser session, its VM placed
-            conn.execute(
-                "UPDATE runner.workvm SET slot = NULL, remote_placement = %s, remote_target = %s, remote_ticket = 'a'",
-                (PLACEMENT, B),
-            )
+        move_browser_vm(world)
         placed = await browsers.credit_pass()
         assert hub.cancelled == [(PLACEMENT, "stopped")]
         return local, placed
@@ -568,6 +573,47 @@ def test_without_credit_a_browser_on_another_device_closes_while_the_volume_is_a
     local, placed = world.run(body)
     assert (local, len(placed)) == ([], 1)
     assert rows(world) == [("deleted", "credit_exhausted", PLACEMENT, False)]
+
+
+def test_an_idle_browser_on_another_device_closes_while_the_volume_is_away(world: World) -> None:
+    async def body(vms: WorkVms) -> tuple[list[str], list[str]]:
+        browsers = await open_browser(vms)
+        hub = HubSide()
+        wire(world, vms, hub)
+        world.now += timedelta(seconds=61)
+        world.volume = False
+        local = await browsers.idle_pass()
+        move_browser_vm(world)
+        placed = await browsers.idle_pass()
+        assert hub.cancelled == [(PLACEMENT, "stopped")]
+        return local, placed
+
+    local, placed = world.run(body)
+    assert (local, len(placed)) == ([], 1)
+    assert rows(world) == [("deleted", "browser_idle", PLACEMENT, False)]
+
+
+def test_an_orphaned_browser_vm_on_another_device_goes_while_the_volume_is_away(world: World) -> None:
+    async def body(vms: WorkVms) -> tuple[list[str], list[str], str]:
+        browsers = await open_browser(vms)
+        hub = HubSide()
+        wire(world, vms, hub)
+        with psycopg.connect(world.dsn, autocommit=True) as conn:  # its VM is an orphan now
+            conn.execute(
+                "UPDATE runner.browser_session SET state = 'closed', closed_at = %s, close_reason = 'browser_idle'",
+                (world.now,),
+            )
+        [vm] = await records.live(vms.deps.db)
+        world.volume = False
+        local = await browsers.sweep()
+        move_browser_vm(world)
+        placed = await browsers.sweep()
+        assert hub.cancelled == [(PLACEMENT, "stopped")]
+        return local, placed, vm.id
+
+    local, placed, workvm_id = world.run(body)
+    assert (local, placed) == ([], [workvm_id])
+    assert rows(world) == [("deleted", "failed", PLACEMENT, False)]
 
 
 @pytest.mark.parametrize("refusal", [HubRefusal(503, "unavailable"), ConnectionError("no hub")])
@@ -801,13 +847,81 @@ def test_a_vm_gone_between_the_list_and_its_turn_is_skipped(world: World) -> Non
     async def body(vms: WorkVms) -> None:
         placed = wire(world, vms, HubSide())
         ended: list[str] = []
-        await placed._settle_one(vms, ID, ended)
-        await recorded(vms, state="deleted", remote_placement=OTHER)
-        await placed._settle_one(vms, ID, ended)
+        await placed._settle_one(vms, placed_vm(), ended)
+        await recorded(vms, state="deleted")
+        await placed._settle_one(vms, placed_vm(), ended)
         assert not await placed._again(vms, ID)
         assert ended == []
 
     world.run(body)
+
+
+@pytest.mark.parametrize("state", ["starting", "running"])
+def test_a_start_granted_to_this_device_between_the_list_and_its_turn_keeps_its_vm(
+    world: World, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    """An implicit start keeps its ID wherever it starts: the VM of this device under the listed ID is no placed one,
+    whether it still boots or runs already."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide()
+        placed = wire(world, vms, hub)
+        await recorded(vms, state="starting")
+        real_placed = records.placed
+
+        async def granted_after(db: Any, *states: str) -> list[WorkVm]:
+            found = await real_placed(db, *states)
+            await records.forget_placed(db, ID)
+            here = {"remote_placement": None, "remote_target": None, "remote_ticket": None}
+            await records.insert(db, placed_vm(state=state, slot=0, lima_name="wp-here", **here))
+            return found
+
+        monkeypatch.setattr(records, "placed", granted_after)
+        assert await placed.settle(vms) == []
+        assert placed.known == set()
+        return hub
+
+    hub = world.run(body)
+    assert (hub.asked, hub.cancelled) == ([], [])
+    assert rows(world) == [(state, None, None, False)]
+    assert not [line for line in world.logs if " step_failed " in line]
+
+
+def test_the_pass_leaves_an_implicit_start_alone_that_moves_here_while_it_reads_the_row(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pass read the placed row just before the start forgot it: its waiter names no placed VM any more, but the
+    start in flight still owns the ID, under which the VM of this device boots."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide(answer("placed"), "waiting", "grant")
+        placed = wire(world, vms, hub)
+        real_get, real_moved = records.get, placed.moved_here
+        ended: list[str] = []
+
+        async def moved(manager: WorkVms, waiter: Any) -> None:
+            [listed] = await records.placed(vms.deps.db)
+
+            async def stale(_db: Any, _workvm_id: str) -> WorkVm:
+                monkeypatch.setattr(records, "get", real_get)
+                await real_moved(manager, waiter)  # it goes while the pass waits for its read
+                return listed
+
+            monkeypatch.setattr(records, "get", stale)
+            await placed._settle_one(vms, listed, ended)
+            assert waiter.workvm_id is None
+
+        monkeypatch.setattr(placed, "moved_here", moved)
+        monkeypatch.setattr(vms, "delete", None)  # the pass gives up no VM here
+        arguments = {"cpus": 4, "command": "true", "sync": "none", "wait_seconds": 0}
+        await vms.call(None, session(), "workvm_exec", arguments)
+        while vms.starting:
+            await asyncio.sleep(0.01)
+        assert ended == []
+        return hub
+
+    assert world.run(body).cancelled == []
+    assert rows(world) == [("running", None, None, False)]
 
 
 # -- the calls -------------------------------------------------------------------------------------------------------

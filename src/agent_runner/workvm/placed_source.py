@@ -351,12 +351,15 @@ class PlacedSource:
         ended: list[str] = []
         for vm in await records.placed(self.db):
             if not vms.vm_lock(vm.id).locked():
-                await vms._step("placed_pass", f"workvm_id={vm.id}", self._settle_one(vms, vm.id, ended))
+                await vms._step("placed_pass", f"workvm_id={vm.id}", self._settle_one(vms, vm, ended))
         return ended
 
-    async def _settle_one(self, vms: WorkVms, workvm_id: str, ended: list[str]) -> None:
-        vm = await records.get(self.db, workvm_id)  # as it is now: an earlier VM of the round may have taken long
-        if vm is None or vm.state == "deleted":
+    async def _settle_one(self, vms: WorkVms, listed: WorkVm, ended: list[str]) -> None:
+        """The turn of a listed VM, as it is now: an earlier VM of the round may have taken long. Without the listed
+        placement it is left alone: the hub placed it again, or granted its start to this device, whose VM may have
+        taken the ID (`moved_here`)."""
+        vm = await records.get(self.db, listed.id)
+        if vm is None or vm.state == "deleted" or vm.remote_placement != listed.remote_placement:
             return
         if vm.state == "deleting":
             if await self._again(vms, vm.id):
@@ -365,6 +368,8 @@ class PlacedSource:
         if vm.state == "starting":
             if any(waiter.workvm_id == vm.id for waiter in vms.hub_calls.values()):
                 return  # its start polls the hub now
+            if any(start.vm.id == vm.id for start in vms.starting.values()):
+                return  # an implicit start keeps the ID, also of a VM that starts here since the row was read
             reason: str | None = "failed" if vm.id in self.known else "restart"
         else:
             reason = await self._over(vms, vm)
