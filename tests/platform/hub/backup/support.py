@@ -1734,6 +1734,13 @@ class Estate:
                 " VALUES (%s, 1800, '2026-11-21T12:00:00Z', %s, '2026-11-21T12:10:00Z', 42.5, NULL)",
                 (self.subscription, writer.id),
             ),
+            # and the figures of its newest sample (migration 20261224221700_subscription_newest)
+            (
+                "INSERT INTO hub.subscription_newest (credential_id, owner_id, at, starts, general, fable)"
+                " VALUES (%s, %s, '2026-11-21T12:10:00Z', '{2026-11-21T12:10:00Z,2026-11-21T14:00:00Z}',"
+                " '{42.5,100}', '{NULL,NULL}')",
+                (self.subscription, writer.id),
+            ),
             # the tokens of a person on it (KOR-75, ADR-103)
             (
                 "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot,"
@@ -1897,6 +1904,11 @@ class Estate:
             (
                 "INSERT INTO hub.operator_step (device_id, label, step, ts, at, read, general, fable)"
                 " VALUES (%s, 'seat-a', 300, '2026-11-21T12:00:00Z', '2026-11-21T12:01:00Z', true, 10.0, 0.0)",
+                (device.id,),
+            ),
+            (
+                "INSERT INTO hub.operator_newest (device_id, label, read, at, starts, general, fable)"
+                " VALUES (%s, 'seat-a', true, '2026-11-21T12:01:00Z', '{2026-11-21T12:01:00Z}', '{10}', '{0}')",
                 (device.id,),
             ),
             ("INSERT INTO hub.dfx_issuer (device_id, announced_at) VALUES (%s, %s)", (device.id, now)),
