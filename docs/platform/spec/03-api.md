@@ -5228,7 +5228,8 @@ A refused client waits the
 - Frame: `task`
   - Data: task row after a change
 - Frame: `session`
-  - Data: session row + newest transition; after a push with `usage` items also the session's counter (`usage`) and the task's new `task_usage` (§4.6), one frame per session and push after its commit, so no client reads the totals again; the frame of a newly created main session also carries `task_usage` (its context share is not known yet, so no client keeps the former main session's)
+  - Data: session row + newest transition; after a push with `usage` items also the session's counter (`usage`) and the task's new `task_usage` (§4.6), one frame per session and push after its commit and its answer (the hub's notification worker sends it), so no client reads the totals again;
+    the frame of a newly created main session also carries `task_usage` (its context share is not known yet, so no client keeps the former main session's)
 - Frame: `operation`
   - Data: operation row after a change
 - Frame: `log`
@@ -7368,7 +7369,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     clean Review 2 of the head with that model;
     a refusal is `rejected` `rights_denied` with `ready_target: {refused: <reason>}`, which the session reads as
     `ready_rule=<reason>` (`not_own`, `not_coordinated`, `not_open`, `stale_head`, `facts_unavailable`, `draft_hold`,
-    `review_unreadable`, `review1_missing`, `review2_defects`, `review2_missing`, `hub_writer_unavailable`,
+    `waits_for` - a label `waits-for:<login>` -, `earlier_open` - an earlier pull request the line `Merge order` of
+    the text names is still open (ADR-695, addendum of 2026-12-25) -, `review_unreadable`, `review1_missing`, `review2_defects`, `review2_missing`, `hub_writer_unavailable`,
     `replayed`); an accepted one records the hub's Ready intent, which the hub's writer carries out
     (`agent_hub.prflow.ready`), and the device writes nothing - the result still shows the draft;
     behind the switch `pull_records_outside_hub` a pull request outside the core repositories with a row of

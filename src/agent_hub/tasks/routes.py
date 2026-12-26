@@ -59,7 +59,7 @@ from agent_hub.auth.fields import ModelId
 from agent_hub.consumption import read as consumption
 from agent_hub.contexts.routes import MAX_EPOCH, Tag, Uuid7
 from agent_hub.crypto.ids import is_uuid7
-from agent_hub.device.access import device_view
+from agent_hub.device.access import device_view_read
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count, parse_uuid
@@ -857,7 +857,7 @@ def _outcomes(context: HubContext, device: UUID, items: list[completion.Item]) -
     scheduler_settings.bind(context.config)
     now, effects = context.clock(), Effects()
     with context.pool.connection() as connection, connection.transaction():
-        view = device_view(connection, device, context.config.platform_root_key)
+        view = device_view_read(connection, device, context.config.platform_root_key)
         body = completion.report(
             connection,
             view,

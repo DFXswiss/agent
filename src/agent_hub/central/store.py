@@ -69,7 +69,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -80,6 +80,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto import central as crypto
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.db import kept
 from agent_hub.device import row as device_row
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
@@ -160,6 +161,73 @@ def executors(connection: Connection, root_key: bytes) -> list[UUID]:
     return [device for device, seq, _certified in rows if device in since and since[device] <= seq]
 
 
+EXECUTOR_FACTS = (
+    "WITH held AS (SELECT s.device_id, array_agg(DISTINCT s.kind) AS kinds FROM hub.central_secret s"
+    " JOIN (SELECT id, max(version) AS version FROM hub.central_secret GROUP BY id) n"
+    " ON n.id = s.id AND n.version = s.version GROUP BY s.device_id)"
+    " SELECT c.device_id, c.seq, c.sig, d.certified_seq, d.features,"
+    f" {runner_version.meets_sql('d')}, p.last_heartbeat_at, held.kinds"
+    " FROM (SELECT DISTINCT ON (device_id) device_id, seq, sig FROM hub.central_certificate"
+    " ORDER BY device_id, seq DESC) c"
+    " LEFT JOIN hub.device d ON d.id = c.device_id AND d.kind = 'platform' AND d.state = 'active'"
+    " LEFT JOIN hub.device_presence p ON p.device_id = d.id AND p.disconnected_at IS NULL"
+    " LEFT JOIN held ON held.device_id = d.id ORDER BY c.device_id"
+)
+"""What the hub asks of the central executors, in one statement (`executor_facts`): `EXECUTORS` with the certificate's
+signature, what the device's runner announced and whether it meets the minimum version (`taking`), the last heartbeat
+of a live connection (`agent_hub.stream.presence.online_devices`) and the kinds of central secret whose newest version
+is sealed to it."""
+
+
+@dataclass(frozen=True)
+class Executor:
+    """A valid central executor with what decides which functions it takes now."""
+
+    device: UUID
+    seq: int
+    sig: bytes
+    features: frozenset[str]
+    current: bool
+    """Its runner meets the minimum runner version (`current`)."""
+    heartbeat: datetime | None
+    """The last heartbeat of its live connection, None without one."""
+    kinds: frozenset[str]
+    """The kinds of central secret it holds in their newest version."""
+
+    def takes(self, function: str) -> bool:
+        """It announced the feature of `function` and meets the minimum runner version (`serving`)."""
+        return self.current and FEATURES[function] in self.features
+
+    def online(self, now: datetime, online_seconds: int) -> bool:
+        """The rule of `online` for this executor."""
+        return self.current and self.heartbeat is not None and self.heartbeat > now - timedelta(seconds=online_seconds)
+
+
+def executor_facts(connection: Connection, root_key: bytes) -> dict[UUID, Executor]:
+    """The valid central executors by ID (the devices of `executors`), read once per snapshot of the device state
+    (`agent_hub.db.kept`): its sections asked for them about twenty times, and twice more per certificate (ADR-1191,
+    V1)."""
+
+    def read() -> dict[UUID, Executor]:
+        rows = connection.execute(EXECUTOR_FACTS).fetchall()
+        since = certified_seqs(connection, [(row[0], row[3]) for row in rows], root_key)
+        return {
+            row[0]: Executor(
+                device=row[0],
+                seq=int(row[1]),
+                sig=bytes(row[2]),
+                features=frozenset(row[4] or ()),
+                current=bool(row[5]),
+                heartbeat=row[6],
+                kinds=frozenset(row[7] or ()),
+            )
+            for row in rows
+            if row[0] in since and since[row[0]] <= int(row[1])
+        }
+
+    return kept.once(connection, (EXECUTOR_FACTS, root_key), read)
+
+
 def is_executor(connection: Connection, device: UUID, root_key: bytes) -> bool:
     """The device's newest central certificate is valid."""
     row = connection.execute(
@@ -227,18 +295,6 @@ def online(connection: Connection, devices: Iterable[UUID], *, now: datetime, on
     return [device for device in wanted if device in found]
 
 
-def holds_platform_keys(connection: Connection, device: UUID) -> bool:
-    """`device` holds the newest version of both the platform key and the management key in `hub.central_secret`
-    (metadata only: kind, version and recipient; the hub opens nothing)."""
-    rows = connection.execute(
-        "SELECT DISTINCT s.kind FROM hub.central_secret s"
-        " JOIN (SELECT id, max(version) AS version FROM hub.central_secret GROUP BY id) n"
-        " ON n.id = s.id AND n.version = s.version WHERE s.device_id = %s AND s.kind = ANY(%s)",
-        (device, list(PLATFORM_KEYS)),
-    ).fetchall()
-    return {row[0] for row in rows} == set(PLATFORM_KEYS)
-
-
 def measuring(connection: Connection, root_key: bytes | None) -> list[UUID]:
     """The valid central executors that take the measurement and renewal of subscriptions (ADR-538 step P2), by ID;
     none while the hub's root key is not bound yet (`agent_hub.usage.binding`)."""
@@ -257,23 +313,24 @@ def functions(
 ) -> list[str]:
     """The functions that run centrally for `device` (sorted): none for a device of an organization (D-538-1).
     `secrets` only while a valid central executor that announced `central.secrets` is online and holds the newest
-    version of both the platform key and the management key (`holds_platform_keys`): before the operator imported
+    version of both the platform key and the management key (`PLATFORM_KEYS` in `hub.central_secret`; metadata only:
+    kind, version and recipient, the hub opens nothing): before the operator imported
     them, the runner devices keep issuing DFX keys and measuring the spend with their own files (ADR-538 section 7
     item 4). `relay` only while a valid central executor that announced `central.relay` is online (`online`): when the
     only one crashed, the runners provision their sessions directly again (`agent_runner.model.relay`) instead of
     waiting for a grant nobody issues, and return to the relay once an executor is online again (ADR-538 section 3a)."""
     if not is_platform_device(connection, device):
         return []
-    valid = executors(connection, root_key)
+    valid = executor_facts(connection, root_key).values()
+    live = [item for item in valid if item.online(now, online_seconds)]
     found = {
         name
         for name, feature in FEATURES.items()
-        if name not in (SECRETS, RELAY) and _announced(connection, valid, feature)
+        if name not in (SECRETS, RELAY) and any(feature in item.features for item in valid)
     }
-    if online(connection, serving(connection, root_key, RELAY), now=now, online_seconds=online_seconds):
+    if any(item.takes(RELAY) for item in live):
         found.add(RELAY)
-    holders = online(connection, serving(connection, root_key, SECRETS), now=now, online_seconds=online_seconds)
-    if any(holds_platform_keys(connection, holder) for holder in holders):
+    if any(item.takes(SECRETS) and item.kinds.issuperset(PLATFORM_KEYS) for item in live):
         found.add(SECRETS)
     return sorted(found)
 
@@ -343,11 +400,7 @@ def root_view(connection: Connection, root_key: bytes) -> dict[str, Any]:
 def valid_certificates(connection: Connection, root_key: bytes) -> list[dict[str, object]]:
     """The newest central certificate of every device whose certificate is valid (by device), for every verifier to
     check them itself."""
-    return [
-        _certificate(device, seq, sig)
-        for device, seq, sig in _stored(connection)
-        if _valid(connection, device, seq, root_key)
-    ]
+    return [_certificate(item.device, item.seq, item.sig) for item in executor_facts(connection, root_key).values()]
 
 
 # -- routing of operations ------------------------------------------------------------------------------------------

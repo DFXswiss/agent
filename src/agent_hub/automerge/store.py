@@ -202,7 +202,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, held_within, hold
 from agent_hub.audit.recorder import unchanged
-from agent_hub.automerge import hubfacts, orders, reads, review_columns, selfmerge
+from agent_hub.automerge import holds, hubfacts, orders, reads, review_columns, selfmerge
 from agent_hub.automerge.conditions import (
     HAND_OVER,
     Conditions,
@@ -1604,8 +1604,9 @@ def _stopped(
 
 SETTLED: dict[Key, tuple[Any, ...]] = {}
 """The links of this process whose last decision was a wait of `HAND_OVER` (`_settle`), with what that decision rested
-on: the state row's `updated_at` and reason, the build time of the kept facts, the head, the person's merge order and
-whether the link is decided by its class. Memory only, no statement (ADR-1191); a miss decides the link in full."""
+on: the state row's `updated_at` and reason, the build time of the kept facts, the head, the person's merge order,
+whether the link is decided by its class and the two holds of `agent_hub.automerge.holds`. Memory only, no statement
+(ADR-1191); a miss decides the link in full."""
 SETTLED_MAX = 20_000
 """The memory bound of the hub process for the remembered waits of `_settled` (`tests/platform/fixed_limits.json`:
 `rate`, the protection of one process): at the bound the memory is emptied, and its links are decided in full again at
@@ -1615,7 +1616,8 @@ their next report (a miss only costs the full decision, never a wrong one)."""
 def _mark(link: Link, found: hubfacts.Kept) -> tuple[Any, ...]:
     """What a wait of `HAND_OVER` rests on besides the state row (`SETTLED`)."""
     head = hubfacts.head_key(found.repo_id, found.number, found.head_sha)
-    return (found.built_at, head, link.merge_order, link.by_class)
+    # the holds change without a new build: a label, or an earlier pull request that is merged, closed or reopened
+    return (found.built_at, head, link.merge_order, link.by_class, *holds.held(found.facts))
 
 
 def _settle(key: Key, state: State | None, stamp: datetime | None, link: Link, found: hubfacts.Kept | None) -> None:

@@ -74,7 +74,7 @@
   "act.capacity": "This would fill the sprint beyond 50 tasks, its sub-tasks counted. Nothing was changed.",
   "act.active": "The board already has an active sprint. Complete it first.",
   "act.state": "The sprint changed meanwhile. Close this dialog and look at the backlog again.",
-  "act.archived": "The sprint or its board was archived meanwhile. Nothing was started; close this dialog and look at the backlog again.",
+  "act.archived": "The sprint or its board was archived meanwhile. Nothing was changed; close this dialog and look at the backlog again.",
   "act.failed": "This could not be saved: {reason}",
   "done.created": "{sprint} was created.",
   "done.created-unnamed": "The sprint was created without a name.",

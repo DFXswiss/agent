@@ -16,7 +16,7 @@ from typing import Any, LiteralString
 
 import psycopg
 from psycopg import pq
-from psycopg_pool import ConnectionPool
+from psycopg_pool import ConnectionPool, PoolTimeout
 
 from agent_core.record.connection import ConnectionString
 from agent_hub.db.opener import Lane, Opener, ServedConnection
@@ -93,6 +93,24 @@ class HubPool(ConnectionPool[psycopg.Connection[Any]]):
             lender.putconn(conn)
             return
         super().putconn(conn)
+
+    @contextmanager
+    def lane(self, seconds: float) -> Iterator[list[psycopg.Connection[Any]]]:
+        """Every connection of this pool's own lane at once, for work that is done on each of them before the hub serves
+        (`agent_hub.device.rehearsal.prepare`): as many as it lends within `seconds`, whoever asks. All of them go back
+        to the pool at the end, a broken one to be replaced."""
+        ends = time.monotonic() + seconds
+        lent: list[psycopg.Connection[Any]] = []
+        try:
+            while len(lent) < self.max_size:
+                try:
+                    lent.append(super().getconn(max(0.0, ends - time.monotonic())))
+                except PoolTimeout:
+                    break
+            yield lent
+        finally:
+            for connection in lent:
+                self.putconn(connection)
 
     def close(self, timeout: float = 5.0) -> None:
         general, self.general = self.general, None
@@ -298,7 +316,7 @@ DEVICE_POOL_MAX = 10
 
 def open_served_pool(
     dsn: ConnectionString, *, timeout: float = 30.0, rehearse: Callable[[psycopg.Connection[Any]], None] | None = None
-) -> ConnectionPool[psycopg.Connection[Any]]:
+) -> HubPool:
     """The pools of the served hub (`agent_hub.app`): both lanes open all of their connections before the hub serves,
     each warmed (`configure_warm`). The device lane holds its `DEVICE_POOL_MAX` connections, so no device call waits for
     a connection to be opened or for a fresh backend's caches (V1, ADR-1191); the general lane - the browser's calls,
@@ -307,7 +325,8 @@ def open_served_pool(
     connections stays as it was: at most `DEVICE_POOL_MAX` and `GENERAL_POOL_MAX`. `rehearse` runs once, here, before
     the first connection is lent (`Rehearsed`). One thread opens the connections of both lanes, here and as long as the
     hub serves (`agent_hub.db.opener`): after a restart of the database it finds the broken ones itself and opens new
-    ones without the warm-up."""
+    ones without the warm-up. The statements of the device state are prepared on the device lane afterwards, once and
+    only at the start (`agent_hub.device.rehearsal.prepare`)."""
     opener = Opener(warm=configure_warm if rehearse is None else Rehearsed(rehearse), cold=configure)
     opener.start()
     try:

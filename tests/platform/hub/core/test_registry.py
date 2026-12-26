@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import sys
 import textwrap
 from collections.abc import Iterator
@@ -58,6 +59,7 @@ def make_package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[An
             if not init.exists():
                 init.write_text("")
             path.write_text(textwrap.dedent(text))
+        importlib.invalidate_caches()  # a package written within one tick of the file clock is not found otherwise
         created.append(name)
         return name
 

@@ -55,6 +55,8 @@ export type Verdict = (typeof VERDICTS)[number];
  *  same code means the same, so they are said in auto-merge's words (`pulls.auto-merge.reason.<code>`). */
 export const AUTO_MERGE_BLOCKERS = [
   'closed',
+  'waits_for',
+  'earlier_open',
   'draft',
   'fork',
   'release_base',
