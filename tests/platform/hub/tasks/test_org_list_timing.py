@@ -6,11 +6,13 @@ Volume (synthetic, written as the superuser without the triggers): `TASKS` tasks
 with its attention record, a main session and its title event, every third with a pull request link. One reader reads
 `READABLE` of the workgroups and owns every seventh task, the other reads only one small workgroup, whose tasks are
 assigned to that person where they have one: every filter but `NO_MATCH` leaves tasks for both, from one to tens of
-thousands.
+thousands. A third person reads the same `READABLE` workgroups and owns only `FEW_OWN` tasks, spread over them.
 
 Measured around the hub app's whole ASGI stack (`Timer`, ADR-1191 section 2): `CALLS` calls of the first page of 10 and
 of 200 tasks per filter, and of the second where the filter leaves one - of 10 tasks always for the reader of many
-workgroups -, every single one below 100 ms; the suite's statement guard holds every statement to the same bound. The
+workgroups -, every single one below 100 ms; the suite's statement guard holds every statement to the same bound. Two
+kinds of pages find few tasks in the whole volume: the own tasks of the third person (`FEW`), and the last page of the
+reader of many workgroups (`ENDS`), whose cursor leaves `LAST` tasks while the total still counts the whole list. The
 slowest tree of the query language found on this route is one of the filters; all the worst trees are in
 `test_query_cost.py`.
 """
@@ -23,6 +25,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.device.tasks import encode_cursor
 from agent_hub.http import limits
 from agent_hub.tasks import query, read
 from tests.platform.hub.auth.test_approval_passkeys_timing import BOUND_SECONDS, Bench, Timer, figures, ok
@@ -45,7 +48,8 @@ SELECT {WG.format(value="g")}, CASE WHEN g <= %(workgroups)s THEN %(org)s::uuid 
   false, 1
 FROM generate_series(1, %(workgroups)s + 1) g;
 INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq)
-SELECT {WG.format(value="g")}, %(writer)s, 'write', 1 FROM generate_series(1, %(readable)s) g;
+SELECT {WG.format(value="g")}, person, 'write', 1
+FROM generate_series(1, %(readable)s) g, unnest(ARRAY[%(writer)s, %(few)s]::uuid[]) person;
 INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) SELECT {WG.format(value="7")}, %(reader)s, 'read', 1;
 CREATE TEMP TABLE seed AS SELECT g, {TASK.format(value="g")} AS id, g <= %(tasks)s AS own, w,
   %(now)s::timestamptz - (g::bigint * 7919 %% (2 * %(tasks)s))
@@ -56,7 +60,8 @@ CREATE TEMP TABLE seed AS SELECT g, {TASK.format(value="g")} AS id, g <= %(tasks
 INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, closed_at, number,
   status, urgency, assignee_id, topic_id, status_at, rank)
 SELECT id, CASE WHEN own THEN %(org)s::uuid ELSE {WG.format(value="0")} END, {WG.format(value="w")},
-  CASE WHEN g %% 7 = 0 THEN %(writer)s::uuid ELSE {PERSON.format(value="g %% 1000")} END, state,
+  CASE WHEN own AND g %% 2999 = 1 THEN %(few)s::uuid WHEN g %% 7 = 0 THEN %(writer)s::uuid
+    ELSE {PERSON.format(value="g %% 1000")} END, state,
   at - interval '5 hours', at, at, CASE WHEN state = 'closed' THEN at END, 1000 + g,
   CASE state WHEN 'closed' THEN 'completed' WHEN 'scheduling' THEN 'todo' ELSE 'inProgress' END,
   (ARRAY['low', 'normal', 'high', 'urgent'])[1 + g %% 4],
@@ -90,6 +95,21 @@ SET session_replication_role = origin
 """
 BIG, SMALL = "0193c000-0000-7000-8000-000000000001", "0193c000-0000-7000-8000-000000000007"
 """The workgroup with half of the tasks, which only the reader of many reads, and the one the other reader reads."""
+FEW_OWN = 14
+FEW: dict[str, tuple[dict[str, Any], int]] = {
+    "mine": ({}, FEW_OWN),
+    "mine, done": ({"work_state": "done"}, 8),
+    "mine, in progress": ({"status": "inProgress"}, 3),
+    "mine, failed and urgent": ({"state": "failed", "urgency": "urgent"}, 0),
+}
+"""The lists of the person who owns `FEW_OWN` of the tasks, with how many tasks each leaves."""
+LAST = 5
+ENDS: dict[str, tuple[dict[str, Any], str]] = {
+    "all": ({}, "true"),
+    "mine": ({"mine": "1"}, "t.owner_id = w.user_id"),
+    "done": ({"work_state": "done"}, "t.state = 'closed'"),
+}
+"""The lists whose last page is measured, each with the condition of its tasks in the volume."""
 NO_MATCH = "no match"
 """The one filter that leaves nothing: a topic no task has."""
 SEEDED = (
@@ -137,6 +157,18 @@ def _filters(wg: str) -> dict[str, dict[str, Any]]:
     }
 
 
+def near_the_end(desk: Desk, condition: str) -> str:
+    """The cursor that leaves the `LAST` tasks with the oldest activity of a list of the reader of many workgroups."""
+    found = desk.rows(
+        "SELECT t.last_activity_at, t.id FROM hub.task t JOIN hub.wg_access w ON w.wg_id = t.wg_id"
+        f" AND w.user_id = %s WHERE t.org_id = %s AND {condition}"
+        f" ORDER BY t.last_activity_at, t.id LIMIT 1 OFFSET {LAST}",
+        desk.scene.writer.id,
+        desk.org,
+    )
+    return encode_cursor(*found[0])
+
+
 @pytest.mark.timing
 def test_every_page_of_the_organization_s_list_answers_within_100_ms(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, migrated_db: HubDatabase
@@ -148,6 +180,7 @@ def test_every_page_of_the_organization_s_list_answers_within_100_ms(
         "org": desk.org,
         "writer": writer.id,
         "reader": reader.id,
+        "few": desk.scene.admin.id,
         "now": desk.hub.clock(),
         "workgroups": WORKGROUPS,
         "readable": READABLE,
@@ -180,6 +213,17 @@ def test_every_page_of_the_organization_s_list_answers_within_100_ms(
                     assert (who, limit) != ("many", "10") or name == NO_MATCH, name
                 else:
                     bench.routes[f"{who}: {name}, {limit}, next page"] = call(actor, {**asked, "before": following})
+    for name, (params, left) in FEW.items():
+        few = call(desk.scene.admin, {**params, "mine": "1", "limit": "200"})
+        body = few()
+        assert (len(body["tasks"]), body["total"], body["next_before"]) == (left, left, None), name
+        bench.routes[f"few: {name}"] = few
+    for name, (params, condition) in ENDS.items():
+        end = call(writer, {**params, "limit": "10", "before": near_the_end(desk, condition)})
+        body = end()
+        assert (len(body["tasks"]), body["next_before"]) == (LAST, None), name
+        assert body["total"] == ok(writer.browser.get(path, params=params))["total"] > 1000, name  # the whole list
+        bench.routes[f"many: {name}, last page"] = end
     measured = {name: bench.measure(name, calls=CALLS, warm=WARM) for name in bench.routes}
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
