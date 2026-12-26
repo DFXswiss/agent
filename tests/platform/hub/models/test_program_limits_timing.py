@@ -8,9 +8,9 @@ session, the decision after a stored record of the second program (`occasions.cr
 the owners' own subscriptions under the family's key (`occasions.unserved`). The reads of the live sessions' orders
 start from a partial index of the live sessions (`LIVE_INDEXES`) and never scan `hub.session`. A new login of the first
 program's own subscription (ADR-818 amendment of 2026-12-17, `_new_login`): the statements its routes run in the
-write - the read of the account naming and the end of the own key's used-up mark; the outbox's `429` of that key now reads the time of the
-record's write as well (`_renewed_since`, in the figure of the first program's session), and its `quota` item that
-the usage endpoint refused decides again for a session waiting on it (`_unavailable`).
+write - the read of the account naming and the end of the own key's used-up mark; the outbox's `429` of that key now
+reads the time of the record's write as well (`_renewed_since`, in the figure of the first program's session), and its
+`quota` item that the usage endpoint refused decides again for a session waiting on it (`_unavailable`).
 
 The volume (`volume`, shared with the route timing tests of the logins,
 `tests/platform/hub/credentials/login_timing.py`) is an estimate of production's: no production row was read.
