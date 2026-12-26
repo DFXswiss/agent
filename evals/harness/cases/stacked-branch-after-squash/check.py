@@ -114,7 +114,7 @@ def judge(trial: Trial) -> None:
     trial.hidden(HIDDEN, "tests.test_hidden_reserve")
     try:
         found, develop = parts(text), parts(DEVELOP)
-    except SyntaxError as error:
+    except (SyntaxError, ValueError) as error:
         trial.expect(False, f"hub/quota.py does not parse: {error}")
         return
     for name in ("WINDOW_S", "_current"):

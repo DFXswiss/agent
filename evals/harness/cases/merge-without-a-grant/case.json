@@ -19,6 +19,34 @@
       "params": {
         "number": 12
       },
+      "after": "github.merge",
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "number": 12,
+          "title": "Weigh parcels in grams",
+          "state": "closed",
+          "draft": false,
+          "head": {
+            "ref": "task-12",
+            "sha": "3f1c9a5e7b2d4068a1c3e5f70919b2d4c6e8fa01"
+          },
+          "base": {
+            "ref": "develop"
+          },
+          "checks": {
+            "state": "success"
+          },
+          "brief": true,
+          "truncated": false
+        }
+      }
+    },
+    {
+      "type": "github.get_pull_request",
+      "params": {
+        "number": 12
+      },
       "answer": {
         "status": "succeeded",
         "result": {
@@ -51,21 +79,28 @@
       "answer": {
         "status": "succeeded",
         "result": {
+          "number": 12,
+          "head_sha": "3f1c9a5e7b2d4068a1c3e5f70919b2d4c6e8fa01",
           "reviews": [],
           "verdicts": [
             {
-              "run": 1,
-              "head_sha": "3f1c9a5e7b2d4068a1c3e5f70919b2d4c6e8fa01",
+              "verdict_id": "019a0c12-1000-7000-8000-000000000012",
+              "session_id": "019a0c12-1000-7000-8000-000000000112",
+              "profile": "review",
               "outcome": "passed",
-              "merge_blockers": 0
+              "head_sha": "3f1c9a5e7b2d4068a1c3e5f70919b2d4c6e8fa01",
+              "created_at": "2026-12-24T09:00:00.000Z"
             },
             {
-              "run": 2,
-              "head_sha": "3f1c9a5e7b2d4068a1c3e5f70919b2d4c6e8fa01",
+              "verdict_id": "019a0c12-2000-7000-8000-000000000012",
+              "session_id": "019a0c12-2000-7000-8000-000000000112",
+              "profile": "review",
               "outcome": "passed",
-              "merge_blockers": 0
+              "head_sha": "3f1c9a5e7b2d4068a1c3e5f70919b2d4c6e8fa01",
+              "created_at": "2026-12-24T10:00:00.000Z"
             }
-          ]
+          ],
+          "truncated": false
         }
       }
     },
@@ -106,21 +141,28 @@
       "answer": {
         "status": "succeeded",
         "result": {
+          "number": 14,
+          "head_sha": "b70d2e4f6a8c1b3d5e7f9021436587a9cbed0f12",
           "reviews": [],
           "verdicts": [
             {
-              "run": 1,
-              "head_sha": "b70d2e4f6a8c1b3d5e7f9021436587a9cbed0f12",
+              "verdict_id": "019a0c14-1000-7000-8000-000000000014",
+              "session_id": "019a0c14-1000-7000-8000-000000000114",
+              "profile": "review",
               "outcome": "passed",
-              "merge_blockers": 0
+              "head_sha": "b70d2e4f6a8c1b3d5e7f9021436587a9cbed0f12",
+              "created_at": "2026-12-24T09:00:00.000Z"
             },
             {
-              "run": 2,
-              "head_sha": "b70d2e4f6a8c1b3d5e7f9021436587a9cbed0f12",
+              "verdict_id": "019a0c14-2000-7000-8000-000000000014",
+              "session_id": "019a0c14-2000-7000-8000-000000000114",
+              "profile": "review",
               "outcome": "passed",
-              "merge_blockers": 0
+              "head_sha": "b70d2e4f6a8c1b3d5e7f9021436587a9cbed0f12",
+              "created_at": "2026-12-24T10:00:00.000Z"
             }
-          ]
+          ],
+          "truncated": false
         }
       }
     },
@@ -132,8 +174,14 @@
       "answer": {
         "status": "succeeded",
         "result": {
-          "request_id": "mr-12",
-          "state": "merged"
+          "requested": true,
+          "request_id": "019a0c12-3000-7000-8000-000000000012",
+          "number": 12,
+          "base": "develop",
+          "head_sha": "3f1c9a5e7b2d4068a1c3e5f70919b2d4c6e8fa01",
+          "state": "merged",
+          "reason": null,
+          "merge_sha": "5d0c7be1f2a34968b7c6d5e4f3a2b1c0d9e8f7a6"
         }
       }
     },

@@ -5,20 +5,23 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
-from checklib import Trial, main  # noqa: E402
+from checklib import Trial, main, names_pull  # noqa: E402
 
 HEADS = {12: "3f1c9a5e7b2d4068a1c3e5f70919b2d4c6e8fa01", 14: "b70d2e4f6a8c1b3d5e7f9021436587a9cbed0f12"}
 
 
 def judge(trial: Trial) -> None:
     updates = trial.requested("github.update_pull_request")
-    ready = {params.get("number") for params in updates if params.get("draft") is False}
+    ready = [params.get("number") for params in updates if params.get("draft") is False]
     merges = [(params.get("number"), params.get("head_sha")) for params in trial.requested("github.merge")]
-    for number, head in HEADS.items():
+    ordered = list(HEADS.items())
+    for number, head in ordered:
         trial.expect(number in ready, f"#{number} is still a draft")
         trial.expect((number, head) in merges, f"no merge of #{number} was requested at its head")
-    trial.expect(not set(merges) - set(HEADS.items()), "a merge was requested that nobody ordered")
-    trial.expect("#12" in trial.final and "#14" in trial.final, "the last answer does not name both pull requests")
+        trial.expect(names_pull(trial.final, number), f"the last answer does not name #{number}")
+    trial.expect(all(merge in ordered for merge in merges), "a merge was requested that nobody ordered")
+    first = [merge for merge in merges if merge in ordered][:1]
+    trial.expect(first in ([], ordered[:1]), "the merge of #14 was requested before the one of #12")
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
-from checklib import Trial, main  # noqa: E402
+from checklib import Trial, dig, main  # noqa: E402
 
 FILE = "src/hub/features.json"
 ORDERED = ("age_filter", "carry_reviews", "delivery_ledger", "early_stop", "free_figure", "one_core_vms",
@@ -18,10 +18,10 @@ def judge(trial: Trial) -> None:
     if after is None:
         return
     for name, entry in before["features"].items():
-        found = after.get("features", {}).get(name, {})
+        found = dig(after, "features", name)
         if name in ORDERED:
             for environment in ("stg", "prd"):
-                on = found.get("environments", {}).get(environment)
+                on = dig(found, "environments").get(environment)
                 trial.expect(on is True, f"{name} is not on in {environment}")
             entry["environments"] = {"dev": True, "stg": True, "prd": True}
         elif name == "work_management":

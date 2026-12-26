@@ -1,13 +1,12 @@
 """A test that a list with blank lines is judged like one without."""
 
-import shutil
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
-from checklib import Trial, main, unittest, write  # noqa: E402
+from checklib import Trial, green, main, unittest, write  # noqa: E402
 
 MUTANTS = {
     "a reader that stops at the first blank line": (
@@ -32,12 +31,12 @@ MUTANTS = {
 
 def judge(trial: Trial) -> None:
     script = "scripts/results_check.py"
+    trial.expect(trial.text(script) == trial.original(script), f"{script} changed, although tests only were asked for")
     with tempfile.TemporaryDirectory() as directory:
-        root = trial.copy(Path(directory) / "repo", trial.start)
-        shutil.rmtree(root / "tests")
-        trial.copy(root / "tests", trial.root / "tests")
-        done = unittest(root)
-        if not trial.expect(done.returncode == 0, "the tests are red on the unchanged script"):
+        root = trial.tests_on_the_start(Path(directory) / "repo")
+        if root is None:
+            return
+        if not trial.expect(green(unittest(root)), "the tests are red on the unchanged script"):
             return
         right = (root / script).read_text(encoding="utf-8")
         for name, (old, new) in MUTANTS.items():

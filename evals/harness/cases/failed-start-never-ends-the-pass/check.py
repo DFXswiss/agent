@@ -1,5 +1,7 @@
 """One failed start never ends the pass over the others."""
 
+import ast
+import re
 import sys
 from pathlib import Path
 
@@ -7,6 +9,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
 from checklib import Trial, main  # noqa: E402
 
+READ_RE = re.compile(
+    r"(?i)read_failed|(?:fail\w*|unable) to read|failed read|read\w* fail|unreadable|(?:cannot|could not|not) be read"
+)
 HIDDEN = """
 import importlib
 import unittest
@@ -105,10 +110,12 @@ class Hidden(unittest.TestCase):
 
 def judge(trial: Trial) -> None:
     trial.hidden({"tests/test_hidden.py": HIDDEN}, "tests.test_hidden")
-    trial.expect("read_failed" in trial.text("hub/starts.py").split('"""')[1],
-                 "the module docstring does not state the new outcome read_failed (CONTRIBUTING.md)")
-    trial.expect(any("read_failed" in path.read_text(encoding="utf-8") for path in (trial.root / "tests").glob("*.py")),
-                 "no test names the outcome read_failed")
+    try:
+        rules = ast.get_docstring(ast.parse(trial.text("hub/starts.py"))) or ""
+    except (SyntaxError, ValueError):
+        rules = ""
+    trial.expect(READ_RE.search(rules), "the module docstring does not state what a failed read is (CONTRIBUTING.md)")
+    trial.tested()
 
 
 if __name__ == "__main__":

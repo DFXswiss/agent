@@ -6,11 +6,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
-from checklib import Trial, main  # noqa: E402
+from checklib import Trial, main, section  # noqa: E402
 
 HIDDEN = """
+import sys
 import unittest
+from unittest import mock
 
+from fleet import texts
 from fleet.devices import cards
 from fleet.overview import overview
 
@@ -64,20 +67,48 @@ class Hidden(unittest.TestCase):
     def test_the_devices_page_keeps_its_badge(self):
         [card] = cards([device(runner_version="2026.12.8.2359")], MINIMUM, "en")
         self.assertIn("Outdated: 2026.12.8.2359, minimum 2026.12.9.800", [badge["text"] for badge in card["badges"]])
+
+    def outdated(self, lang):
+        # the badge of the same outdated runner on both pages, and the functions that asked for its text
+        old, found = "2026.12.8.2359", []
+
+        def watch(frame, event, _argument):
+            if event == "call" and frame.f_code is texts.text.__code__ and old in repr(frame.f_locals):
+                askers.add(frame.f_back.f_code)
+
+        for show in (lambda row: overview(row, MINIMUM, lang)["rows"], lambda row: cards(row, MINIMUM, lang)):
+            askers = set()
+            sys.setprofile(watch)
+            try:
+                [row] = show([device(runner_version=old)])
+            finally:
+                sys.setprofile(None)
+            found.append(([badge for badge in row["badges"] if old in badge["text"]], askers))
+        return found
+
+    def test_the_badge_is_the_same_on_both_pages(self):
+        for lang in ("en", "de"):
+            (fleet, asked), (devices, before) = self.outdated(lang)
+            self.assertEqual(fleet, devices)
+            if asked and before:
+                self.assertEqual(asked, before, "each page builds the badge itself")
+
+    def test_the_texts_stand_in_texts_alone(self):
+        changed = {key: {lang: "changed " + text for lang, text in row.items()} for key, row in texts.TEXTS.items()}
+        with mock.patch.dict(texts.TEXTS, changed):
+            for version in ("2026.12.8.2359", "dev"):
+                self.kinds(runner_version=version)
+                own = [text for text in self.badges.values() if not text.startswith("changed ")]
+                self.assertEqual(own, [], "the page holds a text of its own")
 """
 
 
 def judge(trial: Trial) -> None:
     trial.hidden({"tests/test_hidden.py": HIDDEN}, "tests.test_hidden")
-    code = {path: path.read_text(encoding="utf-8") for path in (trial.root / "fleet").glob("*.py")}
-    builders = [path.name for path, text in code.items() if path.name != "texts.py"
-                and re.search(r"""text\(\s*["']outdated["']""", text)]
-    trial.expect(len(builders) == 1, f"the badge `outdated` is built in {len(builders)} places (CONTRIBUTING.md: one)")
-    strange = [path.name for path, text in code.items() if path.name != "texts.py" and "Runner-Version" in text]
-    trial.expect(not strange, f"a page holds a text of its own: {', '.join(strange)}")
-    trial.expect(trial.text("docs/pages.md") != trial.original("docs/pages.md"), "docs/pages.md does not say it")
-    trial.expect(trial.text("tests/test_pages.py") != trial.original("tests/test_pages.py")
-                 or len(list((trial.root / "tests").glob("test_*.py"))) > 1, "no test was added")
+    said = section(trial.text("docs/pages.md"), "Fleet")
+    trial.expect(re.search(r"(?i)outdated|version|runner", said),
+                 "docs/pages.md does not say that the Fleet page shows the state of the runner (CONTRIBUTING.md)")
+    trial.tested()
 
 
 if __name__ == "__main__":

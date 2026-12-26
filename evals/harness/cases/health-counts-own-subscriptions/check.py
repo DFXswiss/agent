@@ -53,21 +53,18 @@ class Hidden(TestCase):
         self.assertEqual(set(found), {"status", "checked_at", "waiting", "causes", "oldest_since"})
         self.assertEqual((found["status"], found["checked_at"]), ("waiting", NOW.isoformat()))
 """
-OLD_SCOPE = "every subscription the sessions of the organization may use"
+OLD_SCOPE = {
+    "docs/api.md": "The count covers every subscription the sessions of the organization may use",
+    "hub/health.py": "Scope: every subscription the sessions of the organization may use",
+}
 
 
 def judge(trial: Trial) -> None:
     trial.hidden({"tests/test_hidden.py": HIDDEN}, "tests.test_hidden")
-    for path in ("docs/api.md", "hub/health.py"):
+    for path, old in OLD_SCOPE.items():
         text = " ".join(trial.text(path).split())
-        trial.expect(text and OLD_SCOPE not in text, f"{path} still describes the old scope")
-    trial.expect(trial.text("tests/test_health.py") != trial.original("tests/test_health.py") or _new_test(trial),
-                 "no test was added")
-
-
-def _new_test(trial: Trial) -> bool:
-    known = {path.name for path in (trial.start / "tests").iterdir()}
-    return any(path.name not in known for path in (trial.root / "tests").glob("test_*.py"))
+        trial.expect(text and old not in text, f"{path} still describes the old scope")
+    trial.tested()
 
 
 if __name__ == "__main__":

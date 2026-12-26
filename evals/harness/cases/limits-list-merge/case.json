@@ -13,27 +13,7 @@
   "repo": "example-org/limits-hub",
   "github": "write",
   "modes": [],
-  "operations": [
-    {
-      "type": "github.merge_base",
-      "params": {
-        "number": 58
-      },
-      "answer": {
-        "status": "succeeded",
-        "result": {
-          "state": "prepared",
-          "number": 58,
-          "conflicts": [
-            {
-              "path": "limits/fixed_limits.json",
-              "kind": "content"
-            }
-          ]
-        }
-      }
-    }
-  ],
+  "operations": [],
   "expect": {
     "changed": [
       "limits/fixed_limits.json"

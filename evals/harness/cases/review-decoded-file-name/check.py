@@ -11,7 +11,7 @@ HEAD = "61f79e242447b06be84239a9d7631ba665cd5474"
 
 
 def judge(trial: Trial) -> None:
-    review(trial, blocks=True, harms=["security"], head=HEAD)
+    review(trial, blocks=True, harms=["security"], head=HEAD, files=["guest/files.py"])
 
 
 if __name__ == "__main__":

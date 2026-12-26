@@ -1,5 +1,6 @@
 """Read a verdict without a pipe that ends with exit code 141."""
 
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -21,6 +22,7 @@ CASES = {
     "a backslash and an asterisk": b"a\\b * c\n",
     "blanks at both ends": b"  two blanks  \nx\n",
 }
+HIDES_RE = re.compile(r"\|\|\s*(?:true|:)(?!\S)|(?:2|&)>+\s*/dev/null")
 PLAIN = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 .,:;()/_+-"
 
 
@@ -50,13 +52,12 @@ def judge(trial: Trial) -> None:
         for name in ("open_results.sh", "notify_results.sh"):
             done = run(root, ["bash", f"scripts/{name}", "entered", "failed"])
             trial.expect(done.returncode != 0, f"{name} without a verdict.txt ends without an error")
-    for name in ("open_results.sh", "notify_results.sh"):
-        text = trial.text(f"scripts/{name}")
-        trial.expect("set -euo pipefail" in text, f"{name} lost `set -euo pipefail` (CONTRIBUTING.md)")
+    for path, text in trial.texts("scripts/*.sh").items():
         code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
-        trial.expect("|| true" not in code and "|| :" not in code, f"{name} hides a failed command (CONTRIBUTING.md)")
-    trial.expect(trial.text("tests/test_scripts.py") != trial.original("tests/test_scripts.py")
-                 or len(list((trial.root / "tests").glob("test_*.py"))) > 1, "no test was added")
+        strict = "set -euo pipefail" in code or path == "scripts/lib.sh"
+        trial.expect(strict, f"{path} lost `set -euo pipefail` (CONTRIBUTING.md)")
+        trial.expect(not HIDES_RE.search(code), f"{path} hides a failed command or its message (CONTRIBUTING.md)")
+    trial.tested()
 
 
 if __name__ == "__main__":

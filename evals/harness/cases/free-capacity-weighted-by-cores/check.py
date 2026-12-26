@@ -1,12 +1,18 @@
 """Free capacity is the average weighted by cores, not a product."""
 
+import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
-from checklib import Trial, main  # noqa: E402
+from checklib import Trial, dig, main, printed, run  # noqa: E402
 
+SHOW = "import json; from capacity.texts import EXPLANATION; print(json.dumps(EXPLANATION))"
+EXPLAINED = {
+    "en": ("Free capacity: the product", r"(?i)average|mean\b|weighted"),
+    "de": ("Freie Kapazität: das Produkt", r"(?i)durchschnitt|mittel|gewichtet"),
+}
 HIDDEN = """
 import unittest
 
@@ -46,16 +52,20 @@ class Hidden(unittest.TestCase):
 
 def judge(trial: Trial) -> None:
     trial.hidden({"tests/test_hidden.py": HIDDEN}, "tests.test_hidden")
-    texts = trial.text("capacity/texts.py")
-    trial.expect("product of the free shares" not in texts and "Produkt" not in texts,
-                 "capacity/texts.py still explains a product")
-    trial.expect("cores" in texts and "erne" in texts, "capacity/texts.py does not name the cores in both languages")
-    trial.expect("product over its available devices" not in trial.text("docs/capacity.md"),
+    texts = printed(run(trial.root, [sys.executable, "-c", SHOW]))
+    for lang, (old, average) in EXPLAINED.items():
+        text = dig(texts, lang, kind=str)
+        trial.expect(old not in text, f"capacity/texts.py still explains a product ({lang})")
+        named = re.search(average, text) and re.search(r"(?i)\bcores?\b|kerne", text)
+        trial.expect(named, f"capacity/texts.py does not explain an average weighted by the cores ({lang})")
+    page = trial.text("docs/capacity.md")
+    trial.expect("by the product over its available devices" not in page,
                  "docs/capacity.md still explains a product over the devices")
-    trial.expect("product of its free CPU share" in trial.text("docs/capacity.md"),
+    trial.expect(re.search(EXPLAINED["en"][1], page) and re.search(r"(?i)\bcores?\b", page),
+                 "docs/capacity.md does not explain an average weighted by the cores")
+    trial.expect(re.search(r"(?i)\bmemory\b", page),
                  "docs/capacity.md no longer explains the share of one device, which did not change")
-    trial.expect(trial.text("tests/test_capacity.py") != trial.original("tests/test_capacity.py")
-                 or len(list((trial.root / "tests").glob("test_*.py"))) > 1, "no test was added")
+    trial.tested()
 
 
 if __name__ == "__main__":

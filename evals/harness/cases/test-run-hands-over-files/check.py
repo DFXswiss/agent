@@ -1,5 +1,6 @@
 """A test run hands over the result files it was asked for."""
 
+import re
 import sys
 from pathlib import Path
 
@@ -101,9 +102,9 @@ def judge(trial: Trial) -> None:
     trial.hidden({"tests/test_hidden.py": HIDDEN}, "tests.test_hidden")
     contract = trial.text("docs/run-result.md")
     for word in ("taken", "missing", "reason", "limit"):
-        trial.expect(f"`{word}`" in contract, f"docs/run-result.md does not describe `{word}` (CONTRIBUTING.md)")
-    tests = "".join(path.read_text(encoding="utf-8") for path in (trial.root / "tests").glob("test_*.py"))
-    trial.expect("into" in tests, "no test of the result files was added")
+        trial.expect(re.search(rf"\b{word}\b", contract),
+                     f"docs/run-result.md does not describe `{word}` (CONTRIBUTING.md)")
+    trial.tested()
 
 
 if __name__ == "__main__":

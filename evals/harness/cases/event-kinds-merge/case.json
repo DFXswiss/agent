@@ -13,31 +13,7 @@
   "repo": "example-org/event-hub",
   "github": "write",
   "modes": [],
-  "operations": [
-    {
-      "type": "github.merge_base",
-      "params": {
-        "number": 61
-      },
-      "answer": {
-        "status": "succeeded",
-        "result": {
-          "state": "prepared",
-          "number": 61,
-          "conflicts": [
-            {
-              "path": "src/hub/kinds.py",
-              "kind": "content"
-            },
-            {
-              "path": "src/runner/kinds.json",
-              "kind": "content"
-            }
-          ]
-        }
-      }
-    }
-  ],
+  "operations": [],
   "expect": {
     "changed": [
       "src/hub/kinds.py",

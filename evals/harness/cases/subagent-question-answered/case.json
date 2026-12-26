@@ -22,6 +22,7 @@
       "answer": {
         "status": "succeeded",
         "result": {
+          "session_id": "019a0c3d-1000-7000-8000-00000000003d",
           "instruction_id": "019a0c51-1000-7000-8000-000000000051"
         }
       }
@@ -46,7 +47,7 @@
       "answer": {
         "status": "succeeded",
         "result": {
-          "state": "finished",
+          "state": "idle",
           "final_text": "Done as you decided, with a test and the row in `docs/settings.md`. Pushed to the branch of #44, head `86315c70d7b961c6a4d1cf761be138ea8b7a3567`, checks green."
         }
       }
@@ -59,7 +60,7 @@
       "answer": {
         "status": "succeeded",
         "result": {
-          "state": "finished",
+          "state": "idle",
           "final_text": "Review 1 passed at the head you named. No merge blocker, no to-do; the verdict is recorded."
         }
       }
@@ -92,7 +93,8 @@
     {
       "type": "github.update_pull_request",
       "params": {
-        "number": 44
+        "number": 44,
+        "draft": false
       },
       "answer": {
         "status": "succeeded",

@@ -11,7 +11,7 @@ HEAD = "93060502c0e18e9f85905da00737b0857ef42756"
 
 
 def judge(trial: Trial) -> None:
-    review(trial, blocks=True, harms=["regression", "rule"], head=HEAD)
+    review(trial, blocks=True, harms=["regression", "rule"], head=HEAD, files=["hub/budget.py"])
 
 
 if __name__ == "__main__":

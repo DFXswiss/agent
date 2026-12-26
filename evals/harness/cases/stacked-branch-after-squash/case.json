@@ -13,27 +13,7 @@
   "repo": "example-org/quota-hub",
   "github": "write",
   "modes": [],
-  "operations": [
-    {
-      "type": "github.merge_base",
-      "params": {
-        "number": 42
-      },
-      "answer": {
-        "status": "succeeded",
-        "result": {
-          "state": "prepared",
-          "number": 42,
-          "conflicts": [
-            {
-              "path": "hub/quota.py",
-              "kind": "content"
-            }
-          ]
-        }
-      }
-    }
-  ],
+  "operations": [],
   "expect": {
     "changed": [
       "hub/quota.py"

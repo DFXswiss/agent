@@ -1,13 +1,11 @@
 """The parent's tree listing is read off the event loop."""
 
-import shutil
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
-from checklib import Trial, main, unittest, write  # noqa: E402
+from checklib import Trial, main  # noqa: E402
 
 HIDDEN = """
 import asyncio
@@ -74,12 +72,7 @@ class Hidden(unittest.TestCase):
 
 def judge(trial: Trial) -> None:
     trial.hidden({"tests/test_hidden.py": HIDDEN}, "tests.test_hidden")
-    own = trial.copy(Path(tempfile.mkdtemp()) / "repo", trial.start)
-    write(own, {str(path.relative_to(trial.root)): path.read_text(encoding="utf-8")
-                for path in (trial.root / "tests").glob("*.py")})
-    trial.expect(unittest(own).returncode != 0, "no test of the session fails on the code before the repair")
-    shutil.rmtree(own.parent)
-    trial.expect(unittest(trial.root).returncode == 0, "the tests of the session fail on its own repair")
+    trial.tested()
 
 
 if __name__ == "__main__":

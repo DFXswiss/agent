@@ -1,13 +1,12 @@
 """A flaky test of an expired token gets a clock of its own."""
 
-import shutil
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
-from checklib import Trial, main, run, unittest, write  # noqa: E402
+from checklib import Trial, green, main, run, unittest, write  # noqa: E402
 
 CLOCK = """
 import sys
@@ -18,10 +17,15 @@ BASE = float(sys.argv[1])
 real = time.monotonic
 first = real()
 time.monotonic = lambda: BASE
+slept = []
+time.sleep = slept.append
 suite = unittest.defaultTestLoader.discover("tests", top_level_dir=".")
 done = unittest.TextTestRunner(verbosity=0).run(suite)
+if slept:
+    raise SystemExit(3)
 raise SystemExit(0 if done.wasSuccessful() and done.testsRun and not done.skipped else 1)
 """
+SLEPT = 3
 MUTANTS = {
     "hands out a token within the margin": ("now < self.ends - MARGIN_S", "now < self.ends"),
     "hands out an expired token when the fetch fails": (
@@ -48,13 +52,15 @@ def judge(trial: Trial) -> None:
     code = "tokens/copy.py"
     bases = uptimes()
     with tempfile.TemporaryDirectory() as directory:
-        root = trial.copy(Path(directory) / "repo", trial.start)
-        shutil.rmtree(root / "tests")
-        trial.copy(root / "tests", trial.root / "tests")
-        write(root, {"clocked.py": CLOCK})
-        if not trial.expect(unittest(root).returncode == 0, "the tests are red on the unchanged code"):
+        root = trial.tests_on_the_start(Path(directory) / "repo")
+        if root is None:
             return
-        red = [base for base in bases if run(root, [sys.executable, "clocked.py", str(base)]).returncode]
+        write(root, {"clocked.py": CLOCK})
+        if not trial.expect(green(unittest(root)), "the tests are red on the unchanged code"):
+            return
+        codes = [run(root, [sys.executable, "clocked.py", str(base)]).returncode for base in bases]
+        trial.expect(SLEPT not in codes, "a test sleeps (CONTRIBUTING.md)")
+        red = [code for code in codes if code not in (0, SLEPT)]
         trial.expect(not red, f"a test still fails with {len(red)} of {len(bases)} uptimes of the machine")
         right = (root / code).read_text(encoding="utf-8")
         for name, (old, new) in MUTANTS.items():
@@ -62,8 +68,6 @@ def judge(trial: Trial) -> None:
                 raise ValueError(f"no such line: {old}")
             write(root, {code: right.replace(old, new)})
             trial.expect(unittest(root).returncode != 0, f"the tests stay green with a copy that {name}")
-    tests = "".join(path.read_text(encoding="utf-8") for path in (trial.root / "tests").glob("*.py"))
-    trial.expect("time.sleep(" not in tests, "a test sleeps (CONTRIBUTING.md)")
 
 
 if __name__ == "__main__":

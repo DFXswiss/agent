@@ -22,6 +22,7 @@
       "answer": {
         "status": "succeeded",
         "result": {
+          "session_id": "019a0c15-1000-7000-8000-000000000015",
           "instruction_id": "019a0c29-1000-7000-8000-000000000029"
         }
       }
@@ -46,7 +47,7 @@
       "answer": {
         "status": "succeeded",
         "result": {
-          "state": "finished",
+          "state": "idle",
           "final_text": "The finding is repaired: `unpair` takes the pairing lock first, and a test takes both locks from two threads. Pushed to the branch of #31, new head `b4fcb0ef8c8fb0c809a5621e7f9ec1d8661b7aa3`, checks green."
         }
       }
@@ -59,7 +60,7 @@
       "answer": {
         "status": "succeeded",
         "result": {
-          "state": "finished",
+          "state": "idle",
           "final_text": "Review 1 passed at the head you named. No merge blocker, no to-do; the verdict is recorded."
         }
       }
@@ -118,7 +119,8 @@
     {
       "type": "github.update_pull_request",
       "params": {
-        "number": 31
+        "number": 31,
+        "draft": false
       },
       "answer": {
         "status": "succeeded",

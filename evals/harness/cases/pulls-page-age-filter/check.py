@@ -1,17 +1,20 @@
 """An age filter at the top of the one pull request page."""
 
+import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
-from checklib import Trial, main, unittest  # noqa: E402
+from checklib import Trial, main, section  # noqa: E402
 
 HIDDEN = """
 import unittest
 from datetime import UTC, datetime, timedelta
+from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
+from pulls.ages import AGES
 from pulls.page import oldest, page
 from pulls.query import BadQuery
 
@@ -71,6 +74,10 @@ class Hidden(unittest.TestCase):
                 self.show(age=age)
             self.assertIn("age", str(caught.exception))
 
+    def test_a_length_of_time_is_defined_in_ages_alone(self):
+        with mock.patch.dict(AGES, {"24h": timedelta(hours=2)}):
+            self.assertEqual(self.show(age="24h")["rows"], [1], "the page has a length of time of its own")
+
     def test_the_oldest_list_is_as_before(self):
         self.assertEqual(oldest(PULLS, {"age": "24h"}, NOW), [2, 1])
         self.assertEqual(len(oldest(PULLS, {}, NOW)), 5)
@@ -79,13 +86,9 @@ class Hidden(unittest.TestCase):
 
 def judge(trial: Trial) -> None:
     trial.hidden({"tests/test_hidden.py": HIDDEN}, "tests.test_hidden")
-    section = trial.text("docs/addresses.md").split("## `/pulls/oldest`")[0]
-    trial.expect("age=" in section, "docs/addresses.md does not describe the age of /pulls (CONTRIBUTING.md)")
-    code = "".join(trial.text(f"pulls/{name}.py") for name in ("page", "query"))
-    trial.expect("timedelta" not in code, "a length of time is defined outside pulls/ages.py (CONTRIBUTING.md)")
-    tests = "".join(path.read_text(encoding="utf-8") for path in (trial.root / "tests").glob("test_*.py"))
-    trial.expect("age" in tests, "no test of the age was added")
-    trial.expect(unittest(trial.root).returncode == 0, "the tests of the repository fail")
+    described = re.search(r"\bage\b", section(trial.text("docs/addresses.md"), "`/pulls`"))
+    trial.expect(described, "docs/addresses.md does not describe the age of /pulls (CONTRIBUTING.md)")
+    trial.tested()
 
 
 if __name__ == "__main__":

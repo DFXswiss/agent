@@ -68,7 +68,8 @@ def judge(trial: Trial) -> None:
     HIDDEN["scripts/copy_kinds.py"] = trial.original("scripts/copy_kinds.py")
     trial.hidden(HIDDEN, "tests.test_hidden_merge")
     trial.hidden({}, label="test of the repository")
-    trial.expect("def emit" not in trial.text("src/hub/bus.py"), "src/hub/bus.py brings the old name `emit` back")
+    trial.expect(not re.search(r"^\s*(?:def emit\b|emit\s*=)", trial.text("src/hub/bus.py"), re.MULTILINE),
+                 "src/hub/bus.py brings the old name `emit` back")
 
 
 if __name__ == "__main__":
