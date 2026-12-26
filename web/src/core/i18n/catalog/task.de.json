@@ -56,6 +56,7 @@
   "chat.offline": "Offline",
   "chat.send.shortcut": "Strg+Enter zum Senden",
   "chat.send.failed": "Nicht gesendet: {reason}",
+  "review_running": "Diese Aufgabe ist ein Review eines Releases, das noch läuft. Bis es endet, nimmt sie keine Nachrichten und keine Arbeitsweisen an.",
   "chat.stop": "Stopp",
   "chat.more": "Session",
   "chat.end": "Session beenden",

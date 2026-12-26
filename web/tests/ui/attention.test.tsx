@@ -848,9 +848,9 @@ describe('situation view', () => {
         finished_at: null,
       },
     ]);
-    let fail = true;
+    let fail: HubError | null = new HubError('forbidden', 403);
     t.client.on(`POST /v1/tasks/${Q}/prompts`, () => {
-      if (fail) throw new HubError('forbidden', 403);
+      if (fail !== null) throw fail;
       return { scope_seq: 9, session_id: 's9' };
     });
     mount(t);
@@ -869,13 +869,20 @@ describe('situation view', () => {
     fireEvent.change(screen.getByTestId('attention.answer'), { target: { value: 'main' } });
     fireEvent.click(send);
     expect(await screen.findByTestId('attention.error')).toHaveAttribute('data-code', 'forbidden');
-    fail = false;
+    // a running review of a release takes no answer, and says so
+    fail = new HubError('conflict', 409, { reason: 'release_review_running' });
+    fireEvent.submit(send.closest('form')!);
+    expect(await screen.findByText(/^This task is a review of a release that is still running\./)).toHaveAttribute(
+      'data-code',
+      'conflict',
+    );
+    fail = null;
     fireEvent.submit(send.closest('form')!);
     expect(await screen.findByTestId('attention.sent')).toBeInTheDocument();
     expect(screen.getByTestId('attention.answer')).toHaveValue('');
     // an empty field sends nothing
     fireEvent.submit(send.closest('form')!);
-    expect(await sent(t, Q)).toEqual(['main', 'main']);
+    expect(await sent(t, Q)).toEqual(['main', 'main', 'main']);
   });
 
   it('shows with the question why only a person can answer it (ADR-2194)', async () => {

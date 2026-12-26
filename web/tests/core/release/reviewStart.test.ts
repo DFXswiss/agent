@@ -50,11 +50,15 @@ describe('startTarget', () => {
   it("takes the hub's first workgroup and commit, and nothing the hub does not offer", async () => {
     const { t } = await world();
     const of = (given: ReleaseReviews) => startTarget(given, given.reviews[0]!);
-    expect(of(answer(t.wg, { start_in: [t.wg, TASK] }))).toEqual({ wg: t.wg, baseSha: BASE });
+    expect(of(answer(t.wg, { start_in: [t.wg, TASK] }))).toEqual({ wg: t.wg, baseSha: BASE, buildsOn: null });
     expect(of(answer(t.wg, {}, { can_start: false }))).toBeNull();
     expect(of(answer(t.wg, { start_in: [] }))).toBeNull();
     expect(of(answer(t.wg, { base_sha: null }))).toBeNull();
     expect(of(answer(t.wg, { open: false }))).toBeNull();
+    // the earlier run only with its task, which the start names to the hub
+    const adds = (task_id: string | null) => of(answer(t.wg, {}, { builds_on: { task_id, head_sha: OLD } }));
+    expect(adds(TASK)?.buildsOn).toEqual({ taskId: TASK, headSha: OLD });
+    expect(adds(null)).toBeNull();
   });
 });
 
@@ -64,6 +68,7 @@ describe('startReview', () => {
     await start();
     expect(bodies()).toHaveLength(1);
     const [body] = bodies();
+    // no `modes`, `todos` or `handling`: the hub refuses them beside `release_review`
     expect(Object.keys(body!).sort()).toEqual(['events', 'release_review', 'task_id', 'wg_id']);
     expect(body!.wg_id).toBe(t.wg);
     expect(body!.release_review).toEqual({
@@ -138,6 +143,7 @@ describe('startReview', () => {
     const refusals: [HubError, [string, string | null]][] = [
       [new HubError('forbidden', 403, { reason: 'no_grant' }), ['forbidden', 'no_grant']],
       [new HubError('conflict', 409, { reason: 'stale_head' }), ['conflict', 'stale_head']],
+      [new HubError('conflict', 409, { reason: 'stale_base' }), ['conflict', 'stale_base']],
       [new HubError('conflict', 409, { reason: 'not_open' }), ['conflict', 'not_open']],
       [new HubError('mode_needs_instruction', 403), ['mode_needs_instruction', null]],
     ];

@@ -18,6 +18,8 @@ const ADDED: OrderFacts = {
   fromSha: 'b'.repeat(40),
   buildsOn: { taskId: '0190f000-0000-7000-8000-000000000001', headSha: 'b'.repeat(40) },
 };
+/** Another core repository with `staging` -> `main`, which holds none of the platform's documents. */
+const OTHER: OrderFacts = { ...FULL, repo: 'dfxswiss/app', number: 1207 };
 const text = (name: string): string =>
   readFileSync(new URL(`./orders/${name}.txt`, import.meta.url), 'utf8').replace(/\n$/, '');
 
@@ -26,6 +28,11 @@ describe('reviewOrder', () => {
     expect(reviewOrder('release_review', FULL)).toBe(text('release-review'));
     expect(reviewOrder('security_review', FULL)).toBe(text('security-review'));
     expect(reviewOrder('security_review', ADDED)).toBe(text('security-review-added'));
+  });
+
+  it('gives orders that hold for a repository without the documents of the platform', () => {
+    expect(reviewOrder('release_review', OTHER)).toBe(text('release-review-other'));
+    expect(reviewOrder('security_review', OTHER)).toBe(text('security-review-other'));
   });
 
   it('adds to an earlier run only for a security review that names one with its head', () => {

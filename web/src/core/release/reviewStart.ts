@@ -32,14 +32,19 @@ export class ReviewFailed extends Error {
 export interface ReviewTarget {
   readonly wg: string;
   readonly baseSha: string;
+  /** The earlier run the review adds to. */
+  readonly buildsOn: OrderFacts['buildsOn'];
 }
 
-/** The target of a start the hub offers now, null when it offers none: the first workgroup it names, and the commit of
- *  `main` it knows. */
+/** The target of a start the hub offers now, null when it offers none: the first workgroup it names, the commit of
+ *  `main` it knows, and the earlier run with its task. */
 export function startTarget(answer: ReleaseReviews, review: ReleaseReview): ReviewTarget | null {
   const [wg] = answer.start_in;
   if (!answer.open || !review.can_start || wg === undefined || answer.base_sha === null) return null;
-  return { wg, baseSha: answer.base_sha };
+  const target = { wg, baseSha: answer.base_sha };
+  if (review.builds_on === null) return { ...target, buildsOn: null };
+  const { task_id: taskId, head_sha: headSha } = review.builds_on;
+  return taskId === null ? null : { ...target, buildsOn: { taskId, headSha } };
 }
 
 interface Start {
@@ -77,8 +82,7 @@ async function send(context: TasksContext, start: Start, input: ReviewInput): Pr
     baseSha: target.baseSha,
     headSha: answer.head_sha,
     fromSha: review.from_sha,
-    buildsOn:
-      review.builds_on === null ? null : { taskId: review.builds_on.task_id, headSha: review.builds_on.head_sha },
+    buildsOn: target.buildsOn,
   };
   // the hub names the task of a lost answer: it exists, so sending it again would start nothing new
   if (start.prepared !== null && start.prepared.taskId === review.task?.id) start.prepared = null;
@@ -96,7 +100,7 @@ async function send(context: TasksContext, start: Start, input: ReviewInput): Pr
         head_sha: answer.head_sha,
         base_sha: target.baseSha,
         from_sha: review.from_sha,
-        builds_on: review.builds_on?.task_id ?? null,
+        builds_on: target.buildsOn?.taskId ?? null,
       },
     });
     await sendTask(context, start.prepared, { onPosting: () => (posted = true) });

@@ -3,16 +3,19 @@
 // (`core/release/reviews.ts`) and, for a person with a live release grant, the button that starts it
 // (`core/release/reviewStart.ts`).
 //
-// - The page mounts it only for a pull request the hub's row names as `staging` -> `main` (`PullDeepLinkScreen`).
+// - The page of every pull request mounts it: a release opened by the automation has no task, so nothing the page reads
+//   before says what it is. The hub's answer does.
 // - It asks every organization of the person, whatever workgroup links the pull request and whether the hub merges by
 //   itself; an organization that keeps no such release answers `404`, shows nothing and is not asked again until the
 //   page is opened anew. Several that keep it are told apart by their name.
 // - It reads on mount, every `EVERY_MS` while the page is visible, on every reconnect and after a start. A failed read
-//   drops the older answer: the section says so and offers nothing until the next one.
+//   drops the older answer: the section says so and offers nothing until the next one. It says so only where the page
+//   knows that it is a release, from the hub's row (`release`) or from an earlier answer; else it shows nothing.
 // - A row shows the state in words, the number of blocking findings, the time, the older head of an outdated result, and
 //   the links to the task and the report. A finding itself is never shown.
 // - A start that failed says its reason beside the button, which tries again; `exists` is no failure (another person was
-//   faster), the read after it shows the running review.
+//   faster), the read after it shows the running review. A read that shows the review running, passed or a newer run of
+//   it answers the failure for good, for example after an answer that was lost.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { meOrgs } from '../../core/account/session';
@@ -54,24 +57,49 @@ const RING: Readonly<Record<ReviewState, RingKind>> = {
   outdated: 'wait',
 };
 /** The hub's refusals of a start with a sentence of their own; every other failure says its catalog text. */
-const REASONS: readonly string[] = ['no_grant', 'stale_head', 'not_open'];
+const REASONS: readonly string[] = ['no_grant', 'stale_head', 'stale_base', 'not_open'];
 
-/** The newest read of one organization; `answer` null after a failed one. */
+/** The newest read of one organization; `answer` null after a failed one, `kept` once one of its answers named the
+ *  release. */
 interface Read {
   readonly org: string;
   readonly answer: Answer | null;
+  readonly kept: boolean;
 }
 
-/** What this page did about one review: its start runs, or failed for a reason. */
+/** What this page did about one review: its start runs, or failed for a reason; `run` is the run shown at the click. */
 type Action =
-  { readonly kind: 'starting' } | { readonly kind: 'failed'; readonly code: string; readonly reason: string | null };
+  | { readonly kind: 'starting' }
+  | { readonly kind: 'failed'; readonly code: string; readonly reason: string | null; readonly run: string };
+type Actions = Readonly<Record<string, Action | undefined>>;
 
-/** The reads of the organizations `orgs` (their IDs in one text) that keep the pull request, and the read itself. */
+const actionKey = (org: string, review: ReleaseReview): string => `${org} ${review.type}`;
+
+/** The run a review shows: its time, and its task where the person reads that. */
+const runOf = ({ at, task }: ReleaseReview): string => `${at} ${task?.id}`;
+
+/** The actions without the failures that `reads` answer (module comment). */
+function unanswered(actions: Actions, reads: readonly Read[]): Actions {
+  const left = { ...actions };
+  for (const { org, answer } of reads)
+    for (const review of answer?.reviews ?? []) {
+      const key = actionKey(org, review);
+      const action = left[key];
+      if (action?.kind !== 'failed') continue;
+      if (review.state === 'running' || review.state === 'passed' || runOf(review) !== action.run) delete left[key];
+    }
+  return left;
+}
+
+/** The reads of the organizations `orgs` (their IDs in one text) that keep the pull request, the read itself, and what
+ *  this page did about the reviews. */
 function useReviews(pull: PullRef, orgs: string) {
   const { app } = useAppEnv();
   const [reads, setReads] = useState<readonly Read[]>([]);
-  // the organizations that answered `404` (module comment)
+  const [actions, setActions] = useState<Actions>({});
+  // the organizations that answered `404`, and those that named the release (module comment)
   const absent = useRef(new Set<string>());
+  const kept = useRef(new Set<string>());
   // the newest read alone counts: an older answer that arrives late never replaces a newer one
   const newest = useRef(0);
   const reload = useCallback(async () => {
@@ -84,14 +112,21 @@ function useReviews(pull: PullRef, orgs: string) {
         try {
           const answer = await loadReviews(app.tasks, org, pull);
           if (answer === null) absent.current.add(org);
-          else found.push({ org, answer });
+          else {
+            kept.current.add(org);
+            found.push({ org, answer, kept: true });
+          }
         } catch {
-          found.push({ org, answer: null });
+          found.push({ org, answer: null, kept: kept.current.has(org) });
         }
       }),
     );
-    // in the order of the organizations, whichever answered first
-    if (mine === newest.current) setReads(found.sort((a, b) => orgs.indexOf(a.org) - orgs.indexOf(b.org)));
+    if (mine === newest.current) {
+      // in the order of the organizations, whichever answered first
+      setReads(found.sort((a, b) => orgs.indexOf(a.org) - orgs.indexOf(b.org)));
+      setActions((old) => unanswered(old, found));
+    }
+    return found;
   }, [app, pull, orgs]);
   useEffect(() => {
     void reload();
@@ -100,11 +135,12 @@ function useReviews(pull: PullRef, orgs: string) {
     };
   }, [reload]);
   useFreshReload(app.store, () => void reload(), EVERY_MS);
-  return { reads, reload };
+  return { reads, reload, actions, setActions };
 }
 
-/** The section of the reviews (module comment); nothing for a pull request that is no open release. */
-export function ReleaseReviews({ pull }: { readonly pull: PullRef }) {
+/** The section of the reviews (module comment); nothing for a pull request that is no open release. `release` says that
+ *  the hub's row names the pull request as `staging` -> `main`. */
+export function ReleaseReviews({ pull, release }: { readonly pull: PullRef; readonly release: boolean }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const profile = useStore((state) => state.me.profile, app.store);
@@ -112,24 +148,23 @@ export function ReleaseReviews({ pull }: { readonly pull: PullRef }) {
   const orgs = meOrgs(profile)
     .map((item) => item.org_id)
     .join(' ');
-  const { reads, reload } = useReviews(pull, orgs);
-  const [actions, setActions] = useState<Readonly<Record<string, Action | undefined>>>({});
+  const { reads, reload, actions, setActions } = useReviews(pull, orgs);
   const start = async (org: string, answer: Answer, review: ReleaseReview, target: ReviewTarget) => {
-    const key = `${org} ${review.type}`;
-    const set = (action?: Action) => setActions((old) => ({ ...old, [key]: action }));
-    set({ kind: 'starting' });
+    const key = actionKey(org, review);
+    setActions((old) => ({ ...old, [key]: { kind: 'starting' } }));
     let failed: Action | undefined;
     try {
       await startReview(app.tasks, { org, answer, review, target });
     } catch (caught) {
       const { code, reason } = caught as ReviewFailed;
-      failed = { kind: 'failed', code, reason };
+      failed = { kind: 'failed', code, reason, run: runOf(review) };
     }
     // also after a refusal: it says that the hub knows more than the page shows
-    await reload();
-    set(failed);
+    const found = await reload();
+    setActions((old) => unanswered({ ...old, [key]: failed }, found));
   };
-  const unread = reads.some((read) => read.answer === null);
+  const known = release || reads.some((read) => read.kept);
+  const unread = known && reads.some((read) => read.answer === null);
   // a closed pull request has no reviews to start or to wait for; only a start that still runs or was refused is said,
   // so the section stays in place between the read after a refusal and its reason
   const shown = reads.flatMap(({ org, answer }) => {
@@ -141,7 +176,7 @@ export function ReleaseReviews({ pull }: { readonly pull: PullRef }) {
         pull,
         repo: answer.repo,
         review,
-        action: actions[`${org} ${review.type}`],
+        action: actions[actionKey(org, review)],
         onStart: target === null ? null : () => void start(org, answer, review, target),
       };
     });
@@ -211,8 +246,7 @@ function ReviewRow({ item }: RowProps<Row>) {
   const { type, state, findings, at, head_sha: head, task } = review;
   const name = t(`release.reviews.type.${type}`);
   const starting = action?.kind === 'starting';
-  // a review that runs answers a failed start: another one, or this one whose answer was lost, is there
-  const failed = action?.kind === 'failed' && state !== 'running' ? action : null;
+  const failed = action?.kind === 'failed' ? action : null;
   const label = starting ? 'starting' : failed === null ? 'start' : 'retry';
   return (
     <div

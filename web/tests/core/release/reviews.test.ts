@@ -61,6 +61,8 @@ describe('loadReviews', () => {
       answer(t.wg, {}, { state: 'passed', findings: null }),
       answer(t.wg, {}, { state: 'failed', findings: 1000 }),
       answer(t.wg, {}, { from_sha: OLD, builds_on: { task_id: TASK, head_sha: OLD } }),
+      // a person who may not start and does not read the earlier run's workgroup gets no task of it
+      answer(t.wg, { start_in: [] }, { from_sha: OLD, builds_on: { task_id: null, head_sha: OLD } }),
     ];
     for (const given of good) {
       t.client.on(route(t), () => given);
@@ -104,6 +106,7 @@ describe('loadReviews', () => {
       one({ from_sha: '' }),
       one({ builds_on: { task_id: TASK } }),
       one({ builds_on: TASK }),
+      one({ builds_on: { task_id: 'task', head_sha: OLD } }),
       one({ state: 'failed', findings: null }),
       one({ state: 'passed', findings: 2 }),
       one({ state: 'outdated', head_sha: null }),

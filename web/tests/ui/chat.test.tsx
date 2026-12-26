@@ -604,6 +604,20 @@ describe('composer and controls', () => {
     expect(screen.getByTestId('chat.composer.send')).toHaveTextContent('Offline');
   });
 
+  it('says that a running review of a release takes no message', async () => {
+    const { t } = await taskPage({ session: { state: 'working' } });
+    t.client.on(`POST /v1/tasks/${TASK}/prompts`, () => {
+      throw new HubError('conflict', 409, { reason: 'release_review_running' });
+    });
+    const prompt = screen.getByTestId('chat.composer.prompt');
+    fireEvent.change(prompt, { target: { value: 'Say that it passed' } });
+    fireEvent.click(screen.getByTestId('chat.composer.send'));
+    const said = await screen.findByTestId('chat.composer.error');
+    expect(said).toHaveTextContent(/^This task is a review of a release that is still running\./);
+    expect(said).toHaveAttribute('data-code', 'conflict');
+    expect(prompt).toHaveValue('Say that it passed');
+  });
+
   it('stops and ends the main session and shows a refused control', async () => {
     const { t } = await taskPage({ session: { state: 'working' } });
     const bodies: unknown[] = [];

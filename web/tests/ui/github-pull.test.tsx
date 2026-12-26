@@ -21,6 +21,7 @@ import { DEEP_LINK_ROUTE } from '../../src/core/pulls/deeplink';
 import { afterSignIn, loginTarget, needsUnlock } from '../../src/ui/shell/guard';
 import { idOf } from '../core/log/world';
 import { pullAnswer } from '../core/records/fixtures';
+import { answer } from '../core/release/reviews-hub';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import type { Responsible, ResponsibleTask } from '../../src/core/pulls/responsible';
@@ -193,8 +194,17 @@ describe('registration', () => {
 });
 
 describe('the reviews of a release', () => {
-  /** The page of the linked example, whose row the hub answers with `row`, and the calls for its release reviews. */
-  async function page(row: Record<string, unknown>, { records = true, linked = true } = {}) {
+  const UNLINKED = { linked: false } as const;
+  const RECORDS_OFF = { records: false } as const;
+  const RELEASE = { base: 'main', head: 'staging' };
+
+  /** The page of the example, whose row the hub answers with `row` and its release reviews with `reviews`, and the calls
+   *  for them. */
+  async function page(
+    row: Record<string, unknown>,
+    reviews: (t: TaskWorld) => unknown,
+    { records = true, linked = true } = {},
+  ) {
     const t = await taskWorld();
     profile(t);
     base(t, [t.wg]);
@@ -202,46 +212,62 @@ describe('the reviews of a release', () => {
     act(() => t.store.update('config', (config) => ({ ...config, config: { ...config.config, features } as never })));
     oneRead(t, linked ? [[t.wg, await linkIn(t, t.wg, TASK, EXAMPLE)]] : []);
     t.client.on(`GET ${pullPath(t.org, EXAMPLE)}`, () => pullAnswer({ number: EXAMPLE.number, ...row }));
-    const reviews = `GET /v1/orgs/${t.org}/release-reviews`;
-    t.client.on(reviews, () => {
-      throw new HubError('unavailable', 503);
-    });
+    const route = `GET /v1/orgs/${t.org}/release-reviews`;
+    t.client.on(route, () => reviews(t));
     mount(t, SCREEN, PATH);
-    return () => t.client.of(reviews);
+    return () => t.client.of(route);
   }
+  const kept = (t: TaskWorld) => answer(t.wg, { number: EXAMPLE.number });
+  const fails = (code: string, status: number) => () => {
+    throw new HubError(code, status);
+  };
 
-  it('are asked for on a pull request the hub names as staging -> main, and a failed read is said there', async () => {
-    const calls = await page({ base: 'main', head: 'staging' });
-    expect(await screen.findByTestId('release.reviews.unread')).toHaveTextContent(
-      'The reviews of this release could not be read.',
-    );
-    expect(calls()).toHaveLength(1);
+  it('stand with their buttons on a release no task links, and while the records are off', async () => {
+    for (const [options, shown] of [
+      [UNLINKED, 'deeplink.none'],
+      [RECORDS_OFF, 'deeplink.hit'],
+      [{}, 'deeplink.hit'],
+    ] as const) {
+      const calls = await page(RELEASE, kept, options);
+      expect(await screen.findAllByTestId('release.reviews.row')).toHaveLength(2);
+      expect(screen.getAllByTestId('release.reviews.start')).toHaveLength(2);
+      expect(screen.getByTestId(shown)).toBeInTheDocument();
+      expect(calls()).toHaveLength(1);
+      cleanup();
+    }
   });
 
-  it('cost and show nothing on every other pull request', async () => {
-    for (const row of [
-      { base: 'develop', head: 'fix-typo' },
-      { base: 'staging', head: 'develop' },
-      { base: 'main', head: 'hotfix' },
-      { base: 'main' },
-    ]) {
-      const calls = await page(row);
-      // the records have read the hub's row
-      await screen.findByTestId('records.unserved');
-      expect(calls(), JSON.stringify(row)).toHaveLength(0);
+  it('show nothing on every other pull request, which is asked for once', async () => {
+    for (const options of [{}, UNLINKED]) {
+      const calls = await page({ base: 'develop', head: 'fix-typo' }, fails('not_found', 404), options);
+      await waitFor(() => expect(calls()).toHaveLength(1));
+      act(() => void document.dispatchEvent(new Event('visibilitychange')));
+      await act(async () => undefined);
+      expect(calls()).toHaveLength(1);
       expect(screen.queryByTestId('release.reviews')).toBeNull();
       cleanup();
     }
-    // without a row of the hub nothing says that it is a release: no task links it, or the records are off
-    for (const [options, shown] of [
-      [{ linked: false }, 'deeplink.none'],
-      [{ records: false }, 'deeplink.hit'],
-    ] as const) {
-      const calls = await page({ base: 'main', head: 'staging' }, options);
-      await screen.findByTestId(shown);
-      expect(calls(), shown).toHaveLength(0);
+  });
+
+  it('say a failed read only where the hub names staging -> main', async () => {
+    await page(RELEASE, fails('unavailable', 503));
+    expect(await screen.findByTestId('release.reviews.unread')).toHaveTextContent(
+      'The reviews of this release could not be read.',
+    );
+    cleanup();
+    for (const row of [{ base: 'staging', head: 'develop' }, { base: 'main', head: 'hotfix' }, { base: 'main' }]) {
+      const calls = await page(row, fails('unavailable', 503));
+      // the records have read the hub's row
+      await screen.findByTestId('records.unserved');
+      await waitFor(() => expect(calls()).toHaveLength(1));
+      await act(async () => undefined);
+      expect(screen.queryByTestId('release.reviews'), JSON.stringify(row)).toBeNull();
       cleanup();
     }
+    const calls = await page(RELEASE, fails('unavailable', 503), UNLINKED);
+    await waitFor(() => expect(calls()).toHaveLength(1));
+    await act(async () => undefined);
+    expect(screen.queryByTestId('release.reviews')).toBeNull();
   });
 });
 

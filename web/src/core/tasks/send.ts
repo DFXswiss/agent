@@ -94,6 +94,14 @@ export function sendErrorCode(error: unknown): string {
   return 'unavailable';
 }
 
+/** Whether the hub refused to write into a task because it is a review of a release that still runs (`409 conflict`,
+ *  docs/platform/pull-request-records.md): the catalog text of the code says nothing of it. */
+export const isReviewRunning = (error: unknown): boolean =>
+  error instanceof HubError &&
+  error.code === 'conflict' &&
+  isRecord(error.detail) &&
+  error.detail.reason === 'release_review_running';
+
 /**
  * Whether a `POST /v1/tasks` that failed may have created its task - its answer was lost, so the request is kept and
  * sent again with the same task ID (WM-18). `posted` is false when the failure came before the request went out (its

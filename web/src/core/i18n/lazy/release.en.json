@@ -266,6 +266,7 @@
   "reviews.failed": "The review was not started.",
   "reviews.reason.no_grant": "You have no release grant for this repository right now.",
   "reviews.reason.stale_head": "The release has a new head. The states here are now the ones for it.",
+  "reviews.reason.stale_base": "The state of main or the earlier review this one adds to has changed. The values here are now the new ones.",
   "reviews.reason.not_open": "The pull request is no longer open.",
   "reviews.no_base": "The hub does not know the state of main yet; until then no review can start.",
   "reviews.gate": "The release gate does not count these results yet: after both reviews, a listed person still posts the two record comments on the pull request.",
