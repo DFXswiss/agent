@@ -5418,7 +5418,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `operations` for a central executor the accepted operations routed to it, `routed` for the device of the sessions its operations routed to a central executor that are open or ended recently, `renewals` for a central executor the pending renewals runner devices handed to it that nobody confirmed (`[{handover_id,device_id,subscription_id,owner_id,base_version,sealed,sig}]`, oldest first,
     at most 8), `platform_head` for a central executor the `seq` of the hub's stored platform-log head (it refuses a hand-over whose sender its copy shows decertified or whose signature fails only once its verified copy reached it).
     Since step P4 also `minted` for a central executor: the hashes of minted GitHub tokens runner devices handed to it that it did not confirm (`[{handover_id,device_id,owner_id,ref,sealed,sig}]`, oldest first, at most 8; 04-crypto.md §4.15h), and the function `revocation`; an older runner ignores both.
-    `relay?` for a central executor that announced `central.relay`: `{sessions}` (ADR-538 §3a, §4.16a).
+    `relay?` for a central executor that announced `central.relay`: `{sessions, runs}` (ADR-538 §3a, §4.16a; `runs` ADR-2970: the live test runs that asked for model access, at most 500, the oldest first).
     `builds?` for a central executor that announced `central.builds` (ADR-538 §4c point 2, `agent_hub.centralbuilds.store.executor_orders`): its running image builds `[{build_id,rule,head,state,step,attempt,device,placement,size,sha256}]`.
     In it `rule` is the rule's item of the build's version as the root signed it, `step` the step the build orders (`judge`, `fetch`, `publish`, null while the device builds) and `attempt` the retries so far.
     `build_rules?` next to `builds`: the newest signed item of every build rule, removed ones included (`executor_section`, at most 1000), which the executor verifies and judges a rule's conflict with the other rules against.
@@ -5720,6 +5720,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The kind `run` (a `test.run`, ADR-1776) adds `operation_id` and `declared` (the command's resource declaration `{cpus, memory_mib, disk_gib}` or null): `cpus` is a size some class offers, and the hub places the run by itself on the least loaded eligible device whose class's table holds the declaration, the session's own device judged like every other.
     Only while the feature `placed_test_runs` is on; off, a ticket of the kind `run` is `400 request_invalid` but its `close`, and no device state names `run_placements`, so runners run their test runs as before.
     Its answer is `{state: placed, placement_id, device_id, placement_state, duplicate, reason, outcome}` or `{state: unplaced, reason}` (`pending`, `turn`, `busy`, `disk`, `refused`, `ineligible`); it is never granted on its caller, and the run's order, workspace and result pass between the devices on their sockets (§6.2).
+    **ADR-2970**: a ticket of the kind `run` may name `model` `{models, max_tokens}` (at most 4 and 20,000,000).
+    The hub judges it with the first ticket against the current model access of the session, binds it to the operation (`hub.run_relay_ask`; another one later is `409 id_conflict`) and places the run on platform devices only.
+    An ask it refuses ends the ticket `{state: impossible, reason: model, message}`.
     `grant_yield` is a grant whose disk fits only with the device's ready agent pool VMs, which the runner then gives back.
     **ML-16** (contracts/changes/ML-16-WORK-START-HELD-BACK.md): the answer `waiting` of a judgement of the kinds `work` and `ci` adds `held_back` `{reason, short, disk: {need_mib, free_mib}, memory: {need_mib, free_mib}, cores: {need, device}, message}`.
     It names the ticket's reason, the figures of the caller's device the judgement read, the resources below the need and one sentence for the session; a poll before the retry time answers `waiting` without it, and an older runner ignores it.
@@ -5763,6 +5766,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     For an ended attempt the answer adds `keep_until`, until when the hub keeps its result open (`RESULT_KEEP` after the end); the target keeps its sealed copy that long.
     A live attempt whose source no longer holds it (its session ends, its task closed, its operation ended, or before the start its ticket's time, renewed for one attempt lease by every ask of the source also after the ticket gave its grant back at `accepted`, lapsed past the hub's grace) ends `cancelled` on this report and is answered so; the target stops.
     A report of an attempt that ended answers its state; an `accepted` of a running attempt renews nothing.
+    **ADR-2970**: an `alive` may name `run_key`, the public key the run's VM made; one per attempt (another one `409 id_conflict`), only for a run that asked for model access (else `400 request_invalid`).
+    The answer then adds `relay`: `{state: granted, grant_id, sealed}` once a central executor stored the run's grant, `{state: waiting}` while one that serves the relay is online, else `{state: unserved}` (`agent_hub.runplace.relay`).
     Stored in `hub.run_placement` (no audit row of its own: the generic `request.write`; its history in `hub.row_history`).
 - Endpoint: `POST /v1/device/run-placements/cancel` **(ADR-1776)**
   - Right: device, `device` (the attempt's source, else `404 not_found`); only while `placed_test_runs` is on
@@ -5908,6 +5913,11 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device:session
   - Request → Response: `{items:[{session_id,grant_id,boot_key,sealed}]}` (1-500) → `{stored:[grant_id], refused:[{grant_id,reason}]}`: the session grants a central executor issued for the central model relay, each sealed to the session's boot key (`04-crypto.md` §4.15d; the hub cannot open it).
     Stored (`hub.relay_grant`, appended) only from a valid central executor that announced `central.relay` (else `not_central`), for a session the hub lists to it in `central.relay` (else `not_listed`) and for the session's current boot key (else `stale_key`); the device of each session that got a grant receives the hint `reconcile {}` and finds it in `sessions[].relay` (`agent_hub.central.relay`)
+- Endpoint: `POST /v1/device/run-relay-grants` **(ADR-2970)**
+  - Right: device:session
+  - Request → Response: `{items:[{placement_id,grant_id,run_key,sealed}]}` (1-100) → `{stored:[grant_id], refused:[{grant_id,reason}]}`: the grants a central executor issued for the test runs the hub lists to it, each sealed to the key of the run's VM (`04-crypto.md` §4.15d).
+    Stored (`hub.run_relay_grant`, appended) only from an executor that serves the relay (else `not_central`), for a live attempt that named a key (else `not_listed`), for that key (else `stale_key`) and once per attempt (else `granted`; the same grant again counts as stored).
+    Audited `relay_grant.put {stored, refused}` like the grants of sessions; nobody is told, since the target asks every 3 seconds (`agent_hub.central.runs`).
 - Endpoint: `POST /v1/device/central-builds/steps` **(ADR-538 §4c)**
   - Right: device:session
   - Request → Response: `{build_id,step,outcome,reason?,digest?,tag?}` → `{state}`: the central executor's report of a step of an image build it was ordered in `central.builds`.
@@ -6341,6 +6351,11 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - Body: `{session_id,boot_key,at}` (`boot_key` b64u of 32 bytes, the public boot key the session's guest named in its newest start or resume answer; sent by a runner that announced `model.relay`)
   - Effect: for a session that runs on the reporting device (`device:session`; an unknown session `404 not_found`, one of another device `403 forbidden`, a malformed key `params_invalid`): appended to `hub.relay_key` with the device and `at` (no later than the hub's time), never changed or deleted (E-66); the newest row of a session counts (`agent_hub.central.relay.record_key`);
     a key that is new for the session (another device or another key than its newest row) hints `reconcile`, after the commit, to the online valid central executors that serve the relay (`executors_to_tell`), so they seal its grant at once (§4.16a)
+- `item_kind`: `run_usage` **(ADR-2970)**
+  - `body`: `{placement_id, model, delta, cost_basis, access_origin, at}` with the `delta` of `usage`: what a placed test run used through its own grant of the central model relay
+  - Effect: only from the executor that issued the run's grant, also after the run ended (an attempt without a grant `404 not_found`, any other device `403 forbidden`).
+    Booked to the session of the run: its counters and their split by model, the cost of the hour, the day of the organization for platform access, and the charge of the tokens, attributed to no person.
+    The session's context figures, provider and cost basis stay.
 - `item_kind`: `central_channel` **(ADR-538 §4b point 3, step P4)**
   - Body: `{url,at}` (the URL of the central executor's archive channel, its setting `ARCHIVE_URL`: `https`, printable ASCII, at most 2048 characters; sent by a central executor to a hub whose `central.api` is 3 or more, once per URL and daemon start, `agent_runner.central.channel`)
   - Effect: accepted only from a valid central executor (any other device `403 forbidden`): stored as routing metadata of that executor, appended and never changed or deleted (E-66); the newest row per executor counts and is named in `channel` of the answer of `POST /v1/device/central-checks/route` and of the entries of `central.transfers` (§4.16a)

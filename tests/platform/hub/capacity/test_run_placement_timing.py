@@ -22,6 +22,10 @@ Measured, `TRIES` calls each, at the hub (`HubTime`):
   its start (`_ending`);
 - `run admission, every target booked full`: every other device books a move that leaves it no room, so every one is
   weighed with its bookings (no cut after `starts.WEIGHED`) and the ticket waits `busy`;
+- the model access of a placed run (ADR-2970, `_model_access`), with an ask, a key and a grant for every attempt of the
+  estate: `run admission with model access` (the ask judged and bound), `run report alive, new key`, `run report alive,
+  granted` (the ciphertext read), `run grant stored`, `100 run grants stored` (the most one call takes), `20 run usage
+  items pushed` and `device state, executor` (the list of runs at its bound of 500);
 - `run admission, ineligible`: no device announced `run.placed`; the ticket waits `ineligible`;
 - `device state, caller` and `device state, target`: `GET /v1/device/state` with the section `run_placements`;
 - `occupancy counted, before` and `occupancy counted, after`: the work units of every device of the workgroup
@@ -34,16 +38,21 @@ with them.
 
 from __future__ import annotations
 
+import base64
 import threading
 import time
 import uuid
 from collections.abc import Callable
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
+from agent_hub.crypto import central as central_crypto
+from agent_hub.crypto.encoding import format_time
+from agent_hub.device.features import record_features
 from agent_hub.features import PLACED_TEST_RUNS, WORK_VM_ONE_CORE_ALL
 from agent_hub.runplace import jobs, store
 from agent_hub.runplace import stream as runstream
@@ -60,7 +69,7 @@ from tests.platform.hub.capacity.test_work_start_timing import (
     _estate,
     _mains,
 )
-from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.conftest import HubDatabase, root_private_key
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.orgs.support import World
@@ -71,6 +80,7 @@ from tests.platform.hub.tasks.support import Desk
 PATH = "/v1/device/work-start"
 REPORT = "/v1/device/run-placements/report"
 CANCEL = "/v1/device/run-placements/cancel"
+RUN_GRANTS = "/v1/device/run-relay-grants"
 TRIES = 20
 POLL_HOLD = 0.021
 """How long a poll's transaction holds a ticket's row while a report waits for it (`_meeting`): the slowest placing
@@ -415,6 +425,17 @@ def _measure(
         operations=operations,
         poll=poll,
     )
+    _model_access(
+        desk,
+        fleet=fleet,
+        caller=caller,
+        hub_time=hub_time,
+        devices=devices,
+        figures=figures,
+        answers=answers,
+        mains=mains,
+        operations=operations,
+    )
     with hub.pool.connection() as connection, connection.transaction():
         connection.execute(_PLATFORM)
 
@@ -686,6 +707,162 @@ def _held_report(hub: Any, target: Any, placement: str) -> list[Any]:
     assert len(responses) == 1
     assert responses[0].status_code == 200, responses[0].text
     return responses
+
+
+_RELAY_HISTORY = (
+    "INSERT INTO hub.run_relay_ask (operation_id, session_id, models, max_tokens, created_at)"
+    " SELECT operation_id, session_id, %(models)s, 1000000, created_at FROM hub.run_placement ON CONFLICT DO NOTHING",
+    "INSERT INTO hub.run_relay_key (placement_id, session_id, run_key, reported_at)"
+    " SELECT id, session_id, %(key)s, created_at FROM hub.run_placement",
+    "INSERT INTO hub.run_relay_grant (placement_id, grant_id, session_id, executor_id, sealed, created_at)"
+    " SELECT id, gen_random_uuid(), session_id, %(executor)s, decode(repeat('ab', 400), 'hex'), created_at"
+    " FROM hub.run_placement WHERE id <> ALL(%(open)s::uuid[])",
+    "INSERT INTO hub.session_access (session_id, seq, kind, cause, applied, decided_at)"
+    " SELECT DISTINCT session_id, 1, 'subscription', '{}'::jsonb, true, %(now)s FROM hub.run_placement"
+    " WHERE state = 'running' ON CONFLICT (session_id) DO NOTHING",
+    "INSERT INTO hub.session_access (session_id, seq, kind, cause, applied, decided_at)"
+    " SELECT id, 1, 'subscription', '{}'::jsonb, true, %(now)s FROM unnest(%(mains)s::uuid[]) AS m(id)"
+    " ON CONFLICT (session_id) DO UPDATE SET kind = 'subscription', source = NULL, key = NULL",
+    "UPDATE hub.session SET bound_family = 'claude', bound_model_id = NULL, model_access = 'subscription'"
+    " WHERE id = ANY(%(mains)s::uuid[]) OR id IN (SELECT session_id FROM hub.run_placement WHERE state = 'running')",
+    "ANALYZE hub.run_relay_ask, hub.run_relay_key, hub.run_relay_grant, hub.session_access, hub.run_placement",
+)
+"""The model access of every attempt of the estate (ADR-2970): an ask, a key and a grant each - but for the running
+attempts `open`, which wait for theirs - and the access of the sessions concerned."""
+OPEN = 200
+"""The running attempts of the estate without a grant: two calls of the 100 grants one call may carry."""
+MODEL = "claude-haiku-4-5"
+
+
+def _model_access(
+    desk: Desk,
+    *,
+    fleet: Fleet,
+    caller: Any,
+    hub_time: HubTime,
+    devices: dict[str, Any],
+    figures: dict[str, list[float]],
+    answers: dict[str, list[str]],
+    mains: list[str],
+    operations: dict[str, str],
+) -> None:
+    """The calls of a run's model access (module docstring), each measured whole at the hub."""
+    hub = desk.hub
+    central, _seq = fleet.platform_device()
+    certificate = central_crypto.make_certificate(
+        root_private_key(), device=central.id, seq=len(fleet.platform.entries) - 1
+    )
+    assert hub.root.post("/v1/platform/central", json={"certificate": certificate}).status_code == 200
+    key = base64.urlsafe_b64encode(bytes(32)).rstrip(b"=").decode()
+    sealed = base64.urlsafe_b64encode(b"\xab" * 400).rstrip(b"=").decode()
+    own = mains[6 * TRIES : 7 * TRIES]
+    with statement_budget.fixture_setup("model access"), hub.pool.connection() as connection, connection.transaction():
+        record_features(connection, central.id, ["central.relay"])
+        waiting = [
+            str(row[0])
+            for row in connection.execute(
+                "SELECT id FROM hub.run_placement WHERE state = 'running' ORDER BY created_at, id LIMIT %s", (OPEN,)
+            ).fetchall()
+        ]
+        values = {
+            "models": [MODEL],
+            "key": bytes(32),
+            "executor": central.id,
+            "open": waiting,
+            "mains": own,
+            "now": hub.clock(),
+        }
+        for statement in _RELAY_HISTORY:
+            connection.execute(statement, values)
+    executor = fleet.client(central)
+
+    def measured(name: str, send: Callable[[], Any], say: Callable[[Any], object]) -> Any:
+        before = len(hub_time.seconds)
+        response = send()
+        assert response.status_code == 200, response.text
+        assert len(hub_time.seconds) == before + 1
+        found = response.json()
+        figures.setdefault(name, []).append(hub_time.seconds[-1])
+        answers.setdefault(name, []).append(str(say(found)))
+        return found
+
+    def grant(placement: str) -> dict[str, str]:
+        return {"placement_id": placement, "grant_id": _uuid7(), "run_key": key, "sealed": sealed}
+
+    for index, main in enumerate(own):
+        hub.clock.advance(4)
+        for device in (*devices.values(), central):
+            desk.online(device, ROOMY)
+        ticket = {
+            "session_id": main,
+            "ticket": f"{9500 + index:016x}",
+            "cpus": 2,
+            "kind": "run",
+            "action": "poll",
+            "operation_id": operations[main],
+            "declared": None,
+            "model": {"models": [MODEL], "max_tokens": 1_000_000},
+        }
+        answer = measured(
+            "run admission with model access", partial(caller.post, PATH, json=ticket), lambda found: found["state"]
+        )
+        assert answer["state"] == "placed", answer
+        placement = answer["placement_id"]
+        target = fleet.client(devices[answer["device_id"]])
+        target.post(REPORT, json={"placement_id": placement, "event": "accepted"})
+        alive = partial(target.post, REPORT, json={"placement_id": placement, "event": "alive", "run_key": key})
+        measured("run report alive, new key", alive, lambda found: found["relay"]["state"])
+        post = partial(executor.post, RUN_GRANTS, json={"items": [grant(placement)]})
+        measured("run grant stored", post, lambda found: len(found["stored"]))
+        measured("run report alive, granted", alive, lambda found: found["relay"]["state"])
+        items = [
+            {
+                "origin_seq": index * TRIES + count + 1,
+                "item_kind": "run_usage",
+                "body": {
+                    "placement_id": placement,
+                    "model": MODEL,
+                    "delta": {
+                        "requests": 1,
+                        "input_tokens": 100,
+                        "output_tokens": 20,
+                        "cache_read_tokens": 0,
+                        "cache_write_tokens": 0,
+                        "thinking_tokens": 0,
+                        "cost_micro_usd": 50,
+                    },
+                    "cost_basis": "subscription_equivalent",
+                    "access_origin": "own",
+                    "at": format_time(hub.clock()),
+                },
+            }
+            for count in range(TRIES)
+        ]
+        measured(
+            "20 run usage items pushed",
+            partial(executor.post, "/v1/device/outbox", json={"items": items}),
+            lambda found: {result["status"] for result in found["results"]},
+        )
+        measured(
+            "device state, executor",
+            partial(executor.get, "/v1/device/state"),
+            lambda found: len(found["central"]["relay"]["runs"]),
+        )
+        caller.post(CANCEL, json={"placement_id": placement, "reason": "operation_ended"})
+    for first in range(0, OPEN, 100):
+        measured(
+            "100 run grants stored",
+            partial(executor.post, RUN_GRANTS, json={"items": [grant(found) for found in waiting[first : first + 100]]}),
+            lambda found: len(found["stored"]),
+        )
+    assert set(answers["run report alive, new key"]) == {"waiting"}, answers
+    assert set(answers["run report alive, granted"]) == {"granted"}, answers
+    assert set(answers["run grant stored"]) == {"1"}, answers
+    assert answers["100 run grants stored"] == ["100", "100"], answers
+    assert set(answers["20 run usage items pushed"]) == {"{'accepted'}"}, answers
+    assert set(answers["device state, executor"]) == {"500"}, answers
+    # the devices of the later phases are those of the earlier ones: the executor takes no part in them
+    desk.offline(central)
 
 
 def _occupancy(desk: Desk, *, figures: dict[str, list[float]], answers: dict[str, list[str]]) -> None:

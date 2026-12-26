@@ -52,9 +52,7 @@ KEYED = (
     " LEFT JOIN hub.run_relay_key k ON k.placement_id = p.id"
     " LEFT JOIN hub.run_relay_grant g ON g.placement_id = p.id WHERE p.id = %s"
 )
-KEY_INSERT = (
-    "INSERT INTO hub.run_relay_key (placement_id, session_id, run_key, reported_at) VALUES (%s, %s, %s, %s)"
-)
+KEY_INSERT = "INSERT INTO hub.run_relay_key (placement_id, session_id, run_key, reported_at) VALUES (%s, %s, %s, %s)"
 EXECUTOR = "SELECT executor_id FROM hub.run_relay_grant WHERE placement_id = %s"
 
 

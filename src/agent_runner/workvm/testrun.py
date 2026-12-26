@@ -184,7 +184,7 @@ MEASUREMENT = re.compile(r"\bmeasure[\w-]*\.(?:py|js|mjs|ts|sh)\b")
 NOWHERE = "nowhere"
 """`kept` of a log reference whose complete output nobody keeps (`log_reference`)."""
 MODEL_NOT_STARTED = "The command of the test run did not start: its VM could not start it with its model access."
-MODEL_UNPLACED ="model: only a test run the hub places gets model access, and this device's test runs are not placed."
+MODEL_UNPLACED = "model: only a test run the hub places gets model access, and this device's test runs are not placed."
 
 
 def new_run_id() -> str:

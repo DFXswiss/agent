@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["placement_id", "uuid"],
+    ["session_id", "uuid"],
+    ["run_key", "bytea"],
+    ["reported_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "notes": {
+    "columns": [
+      "the public key the VM of an attempt made for its grant, one per attempt",
+      "(ADR-2970, rule E-66, migration 20261226141210_run_relay)"
+    ]
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint of ADR-2970: the grants of the central model relay a central executor issued for placed test runs (03-api.md section 6.1).",
+  "rights": [
+    "device:session"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/device/run-relay-grants",
+      "rights": [
+        "device:session"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

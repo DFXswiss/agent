@@ -877,7 +877,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "workvm.release": ("scope", "released workvm_id in_use", "", None),
     # KOR-43 (ADR-080 section 1; 13-work-vm.md section 12)
     "test.run": (
-        "kind command cwd timeout_seconds cpus vault files files_from",
+        "kind command cwd timeout_seconds cpus vault files files_from model",
         "run_id state exit_code duration_ms ready_ms summary log tail reason resources lifetime files files_from",
         "",
         None,

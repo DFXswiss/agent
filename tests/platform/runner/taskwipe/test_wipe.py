@@ -210,6 +210,8 @@ COVERED = [
 ]
 """Every table the artefacts of `store_task` fill."""
 NOT_PER_TASK = {
+    "run_grant": "a central executor's grant of a placed run: the IDs of the grant and the attempt, a digest, a count and"
+    " times, no ID of a task or session (ADR-2970)",
     "merge_gate_fact": "what the merge gate reads of a wiped task: references and session tags, no ID of a task"
     " (ADR-776 section 4, `reviews.gate_facts`)",
     "child_params": "a parent's instruction to a child placed here, named by the parent's session and operation on"

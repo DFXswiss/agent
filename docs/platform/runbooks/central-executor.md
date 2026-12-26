@@ -741,6 +741,10 @@ With the platform key and the management key imported, the hub also names `secre
    DFX's sessions then have no access to the 77 subscriptions until the relay returns, because no runner device holds DFX's key.
    The runner stops announcing `central.secrets` as well, so the DFX key issuing and the spend measurement return to the runner devices.
 
+Test runs with model access ([ADR-2970](../adr/2970-a-test-run-gets-model-access-through-a-grant-of-its-own.md)) use the same relay and need no setting of their own: once this step is done and the hub places the test runs, a `test.run` may name `model`.
+Before that such a run ends with a sentence that says what is missing.
+Do not take this step for a test run alone: it changes the model access of every session, as said above.
+
 ### 13.9 Verify
 
 - §5, every row.

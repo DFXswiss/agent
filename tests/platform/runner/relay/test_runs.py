@@ -221,9 +221,7 @@ def test_a_run_gets_one_grant_beside_the_untouched_grant_of_its_session(store_ds
         assert found.run is made.placed.meters[PLACEMENT]
         # the next pass issues nothing more, also while the hub's list does not name the grant yet
         await made.relay.run_pass(state)
-        await made.relay.run_pass(
-            listing(run_entry(grant_id=item["grant_id"]), sessions=(entry(grant=session_grant),))
-        )
+        await made.relay.run_pass(listing(run_entry(grant_id=item["grant_id"]), sessions=(entry(grant=session_grant),)))
         assert len(made.hub.posted) == 1
         assert len(made.hub.sessions.posted) == 1
         # the run ended: its token is refused, the session's grant serves on

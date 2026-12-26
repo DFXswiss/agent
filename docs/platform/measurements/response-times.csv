@@ -527,6 +527,8 @@ POST /v1/device/run-placements/cancel,3.3,2026-12-26T09:24:57.497Z,
 
 POST /v1/device/run-placements/report,3.8,2026-12-26T09:30:13.928Z,
 
+POST /v1/device/run-relay-grants,0,0,
+
 POST /v1/device/sessions/{session}/browser/live,2.1,2026-12-26T11:10:32.219Z,
 
 GET /v1/device/sessions/{session}/orchestrator,3.7,2026-12-26T10:55:07.151Z,

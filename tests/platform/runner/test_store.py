@@ -809,6 +809,10 @@ TABLES = {
     ],
     # 20261212130515_relay_grant (ADR-538 section 3a): the session grants a central executor issued for the relay
     "relay_grant": ["grant_id", "session_id", "boot_key", "token_digest", "issued_at", "ended_at"],
+    # 20261226141211_run_grant (ADR-2970): the grants a central executor issued for placed test runs
+    "run_grant": [
+        *("grant_id", "placement_id", "run_key", "token_digest", "used_tokens", "issued_at", "ended_at"),
+    ],
     "schema_version": ["version", "name", "checksum", "applied_at"],
 }
 OUTBOX_KINDS = [

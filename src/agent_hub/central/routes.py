@@ -208,7 +208,7 @@ async def post_run_relay_grants(context: Context, principal: ActiveDevice, body:
     return await _run(context, lambda connection: runs.store_grants(connection, executor, root, items, online))
 
 
-SECRET_SIG_PATTERN =r"^[A-Za-z0-9_-]{85}[AQgw]$"
+SECRET_SIG_PATTERN = r"^[A-Za-z0-9_-]{85}[AQgw]$"
 TIME_PATTERN = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$"
 
 
