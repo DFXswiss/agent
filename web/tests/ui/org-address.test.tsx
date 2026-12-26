@@ -334,12 +334,28 @@ describe('a name the loaded profile does not know', () => {
   });
 
   it('is judged on the profile just read after the sign-in', async () => {
-    const { made } = await signedIn({ unique_name: 'dfx', former_names: [] }, { out: true });
-    open(made, '/o/nobody/workgroups');
-    fireEvent.click(await screen.findByTestId('login.submit'));
-    await screen.findByTestId('notfound.page', {}, { timeout: 5000 });
-    // the one read of the sign-in itself
-    expect(profileReads(made)).toBe(1);
+    /** Signs in on the way to `segment` and waits for `page`; the reads until the unlock are the sign-in's own. */
+    const signInTo = async (segment: string, page: string) => {
+      const { made } = await signedIn({ unique_name: 'dfx', former_names: [] }, { out: true });
+      const { store } = made.app;
+      const loadMe = vi.spyOn(made.app, 'loadMe');
+      const own: number[] = [];
+      store.subscribe(() => {
+        if (own.length === 0 && store.getState().session.phase === 'unlocked') own.push(profileReads(made));
+      });
+      open(made, `/o/${segment}/workgroups`);
+      fireEvent.click(await screen.findByTestId('login.submit'));
+      await screen.findByTestId(page, {}, { timeout: 5000 });
+      return { own: own[0]!, all: profileReads(made), loads: loadMe.mock.calls.length };
+    };
+    // the unlock reads the profile, and so does its job `credential-rewrap` (`core/credentials/rotation.ts`)
+    const known = await signInTo('dfx', 'workgroups.screen');
+    closeAll();
+    const unknown = await signInTo('nobody', 'notfound.page');
+    expect(known.own).toBeGreaterThan(0);
+    // the unknown name adds none to the reads of the same sign-in with a known one
+    expect(unknown.all).toBe(known.own);
+    expect(unknown.loads).toBe(1);
   });
 
   it('is "not found" when the profile cannot be read', async () => {
