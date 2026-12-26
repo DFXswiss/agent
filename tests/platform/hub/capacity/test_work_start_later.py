@@ -1,5 +1,5 @@
 """The judgement of a work start whose request met a held placement lock (`agent_hub.capacity.later`, ML-19, V23 of the
-hub call inventory), the try of that lock and its bounded wait (`agent_hub.capacity.turn`).
+hub call inventory), the try of that lock and its bounded wait (`agent_hub.scheduler.occupancy`).
 
 Another placement holds the placement lock while a request is sent: the request answers at once that its ticket waits,
 with `poll_after_ms`, and the hub's one worker judges the ticket once the lock is free. The next poll finds the
@@ -9,6 +9,8 @@ judgement.
 from __future__ import annotations
 
 import logging
+import math
+import threading
 import time
 import uuid
 from collections import OrderedDict
@@ -23,8 +25,18 @@ from typing import Any, cast
 
 import pytest
 
-from agent_hub.audit.chain import BRIEF_WAIT_MS
-from agent_hub.capacity import disk, later, starts, turn
+from agent_hub.audit.chain import (
+    AUDIT_LOCK,
+    BRIEF_WAIT_MS,
+    AuditHeld,
+    AuditNeeded,
+    AuditRow,
+    append_audit,
+    try_append_audits,
+    try_audit_lock,
+    without_audit_lock,
+)
+from agent_hub.capacity import disk, later, starts
 from agent_hub.runplace import store as runplace
 from agent_hub.scheduler import occupancy
 from agent_hub.sessions import taskstate
@@ -36,6 +48,7 @@ from tests.platform.hub.capacity.test_work_start import PATH, waits
 from tests.platform.hub.capacity.test_work_start_disk import sized
 from tests.platform.hub.capacity.test_work_start_placed import announced
 from tests.platform.hub.capacity.test_work_start_room_elsewhere import started_run
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.tasks.support import Desk
@@ -112,7 +125,7 @@ GRANTED = {"work": "grant", "run": "placed", "placed": "placed"}
 def held(scene: Moves) -> Iterator[Any]:
     """Another placement holds the placement lock until the block ends."""
     with scene.desk.hub.pool.connection() as writer, writer.transaction():
-        occupancy.lock(writer)
+        occupancy.lock_alone(writer)
         yield writer
 
 
@@ -128,23 +141,49 @@ def free(scene: Moves, key: int) -> bool:
         return other.execute(TRY, (key,)).fetchone() == (True,)
 
 
-def test_a_judgement_holds_the_placement_lock_and_bounds_its_other_waits(scene: Moves) -> None:
+def test_a_judgement_takes_the_placement_lock_alone_and_bounds_its_other_waits(scene: Moves) -> None:
     with scene.desk.hub.pool.connection() as db, db.transaction():
-        turn.within(db)
-        assert turn.taken(db)  # again at once by its holder
-        assert not free(scene, occupancy.LOCK)
-        assert db.execute("SELECT current_setting('lock_timeout')").fetchone() == (f"{turn.ROW_WAIT_MS}ms",)
+        occupancy.lock_alone(db)
+        assert occupancy.try_alone(db)  # again at once by its holder
+        assert (free(scene, occupancy.LOCK), free(scene, AUDIT_LOCK)) == (False, True)
+        assert db.execute("SELECT current_setting('lock_timeout')").fetchone() == (f"{occupancy.TRY_WAIT_MS}ms",)
+
+
+def test_every_other_placement_takes_both_locks(scene: Moves) -> None:
+    """So a judgement and any other placement never decide at once, and an audit row of a placement has its lock."""
+    for take in (occupancy.lock, occupancy.try_lock, occupancy.tried):
+        with scene.desk.hub.pool.connection() as db, db.transaction():
+            take(db)
+            assert (free(scene, occupancy.LOCK), free(scene, AUDIT_LOCK)) == (False, False)
 
 
 def test_a_held_placement_lock_is_only_tried_or_waited_for_briefly(scene: Moves) -> None:
     with held(scene), scene.desk.hub.pool.connection() as db:
         with db.transaction():
-            assert not turn.taken(db)
+            assert not occupancy.try_alone(db)
+            assert not occupancy.try_lock(db)
             assert db.execute("SELECT 1").fetchone() == (1,)
         begun = time.monotonic()
-        with pytest.raises(turn.Missed), db.transaction():
-            turn.within(db)
+        with pytest.raises(occupancy.PlacementHeld), db.transaction():
+            occupancy.lock_alone(db)
         assert time.monotonic() - begun >= BRIEF_WAIT_MS / 1000
+        with pytest.raises(AuditHeld), db.transaction():
+            occupancy.tried(db)
+
+
+def test_nothing_takes_the_audit_lock_inside_a_judgement_and_no_audit_row_is_lost_there(scene: Moves) -> None:
+    """`without_audit_lock`: the locks a judgement shares with other placements leave the audit lock alone. An append
+    raises, so the transaction that would write a row outside the chain's lock is rolled back; an append that may answer
+    that it did not happen says so."""
+    row = AuditRow(at=scene.now(), actor_kind="hub", action="read.me", result="ok")
+    with scene.desk.hub.pool.connection() as db, db.transaction(), without_audit_lock(db):
+        occupancy.lock(db)
+        occupancy.tried(db)
+        try_audit_lock(db)
+        assert free(scene, AUDIT_LOCK)
+        assert try_append_audits(db, [row]) is None
+        with pytest.raises(AuditNeeded):
+            append_audit(db, row)
 
 
 # --- the answer of the request ---------------------------------------------------------------------------------------
@@ -481,6 +520,92 @@ def test_a_wait_ends_although_every_poll_meets_the_held_lock(scene: Moves, kind:
     assert found.row("closed_at IS NOT NULL") == (True,)
 
 
+# --- a close beside a judgement --------------------------------------------------------------------------------------
+
+
+@contextmanager
+def judging(scene: Moves, monkeypatch: pytest.MonkeyPatch, found: Start) -> Iterator[None]:
+    """The worker judged the ticket of `found` and granted it, in its own transaction, which commits when the block
+    ends."""
+    decided, commits = threading.Event(), threading.Event()
+    original = later.judge
+
+    def judge(*args: Any, **rest: Any) -> Any:
+        answer = original(*args, **rest)
+        decided.set()
+        assert commits.wait(20)
+        return answer
+
+    with monkeypatch.context() as patched:
+        patched.setattr(later, "judge", judge)
+        with held(scene):
+            assert found.post().json() == left(found.kind)
+        try:
+            assert decided.wait(5)
+            yield
+        finally:
+            commits.set()
+        later.wait()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_close_beside_the_judgement_of_its_ticket_ends_what_that_one_granted(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The runner gives its start up while the worker places it: the `close` waited for the ticket's row, read the
+    placements as of before that wait and closed the ticket without the one just made, which stayed live. Now it
+    answers while the judgement is still open, and the ticket ends together with that placement."""
+    found = start(scene, kind)
+    with ThreadPoolExecutor(max_workers=1) as asks, judging(scene, monkeypatch, found):
+        assert asks.submit(found.post, "close").result(timeout=3).json() == left(kind)
+        assert found.row("target, closed_at") == (None, None)  # the judgement did not commit yet
+    assert found.row("target, closed_at") == (None, scene.now())
+    assert found.row("granted_at IS NOT NULL") == (kind == "work",)  # a placement has a row of its own
+    table, reason = ("run_placement", "operation_ended") if kind == "run" else ("work_placement", "released")
+    ended = [] if kind == "work" else [("cancelled", reason)]  # a grant on the caller's device has no placement
+    assert scene.desk.rows(f"SELECT state, reason FROM hub.{table}") == ended
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_close_beside_the_first_poll_of_its_ticket_ends_that_ticket(scene: Moves, kind: str) -> None:
+    """The first poll has not committed the ticket yet, so no row shows it: its opening lock does
+    (`starts._closing`)."""
+    found = start(scene, kind)
+    with ThreadPoolExecutor(max_workers=1) as asks, scene.desk.hub.pool.connection() as db, db.transaction():
+        opens(scene, db, found)
+        assert asks.submit(found.post, "close").result(timeout=3).json() == left(kind)
+    later.wait()
+    assert found.row("target, closed_at") == (None, scene.now())
+
+
+def test_a_close_with_another_operation_leaves_a_run_ticket_open(scene: Moves) -> None:
+    """The request cannot see the operation of a ticket that is not committed yet; the worker does."""
+    found = start(scene, "run")
+    other = operation(scene, found.session)
+    with ThreadPoolExecutor(max_workers=1) as asks, scene.desk.hub.pool.connection() as db, db.transaction():
+        opens(scene, db, found)
+        found.operation = other
+        assert asks.submit(found.post, "close").result(timeout=3).json() == left("run")
+    later.wait()
+    assert found.row("closed_at") == (None,)
+    assert found.post("close").status_code == 409
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_poll_of_an_ended_session_never_waits_for_its_held_ticket(scene: Moves, kind: str) -> None:
+    """It would close the ticket (`starts.over`): the worker does so once the row is free."""
+    found = start(scene, kind)
+    with held(scene) as writer:
+        with scene.desk.hub.pool.connection() as db, db.transaction():
+            opens(scene, db, found)
+        scene.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", found.session)
+        writer.execute("SELECT 1 FROM hub.work_start WHERE session_id = %s FOR UPDATE", (found.session,))
+        with ThreadPoolExecutor(max_workers=1) as asks:
+            assert asks.submit(found.post).result(timeout=3).json() == left(kind)
+    later.wait()
+    assert found.row("target, closed_at") == (None, scene.now())
+
+
 # --- the worker ------------------------------------------------------------------------------------------------------
 
 
@@ -610,7 +735,7 @@ def test_a_judgement_that_meets_a_held_row_is_tried_again(scene: Moves, monkeypa
 
     monkeypatch.setattr(later, "_judged", judged)
     with scene.desk.hub.pool.connection() as writer, writer.transaction():
-        writer.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (task,))
+        assert taskstate.lock_task(writer, task) is not None
         with held(scene):
             assert found.post().json() == LEFT
             deadline = time.monotonic() + 5
@@ -632,14 +757,14 @@ def test_each_try_of_the_worker_is_short_and_has_a_transaction_of_its_own(
     neither a statement nor a snapshot of it lasts as long as the hold."""
     found = start(scene, "work")
     began: list[Any] = []
-    within = turn.within
+    alone = occupancy.lock_alone
 
     def counted(db: Any) -> None:
         began.append(db.execute("SELECT transaction_timestamp()").fetchone()[0])
-        within(db)
+        alone(db)
 
     with held(scene):
-        monkeypatch.setattr(turn, "within", counted)
+        monkeypatch.setattr(occupancy, "lock_alone", counted)
         assert found.post().json() == LEFT
         deadline = time.monotonic() + 5
         while len(began) < 4 and time.monotonic() < deadline:
@@ -649,6 +774,57 @@ def test_each_try_of_the_worker_is_short_and_has_a_transaction_of_its_own(
     pause = timedelta(seconds=later.PAUSE_S)
     assert all(after - before >= pause for before, after in pairwise(began))
     assert found.post().json() == {"state": "grant"}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("writers_place", [False, True])
+def test_a_start_is_granted_while_writers_take_the_audit_lock_again_at_once(
+    scene: Moves, migrated_db: HubDatabase, kind: str, writers_place: bool
+) -> None:
+    """The scene of production: three writers hold the audit lock in turn and ask for it again right after each commit,
+    so it is never free and no try ever gets it. The start needs none: its own request grants it. While the writers
+    place as well (`occupancy.lock`), its place in the queue of the placement lock gets the worker its turn. The writers
+    go on all the time."""
+    found = start(scene, kind)
+    assert found.post("close").json() == {"state": "closed"}  # opens the window of the write log
+    ticket = Start(scene, kind, found.session, 2)
+    stop = threading.Event()
+    turns: list[int] = []
+
+    def writes(number: int) -> None:
+        with migrated_db.connect(migrated_db.writer_role, autocommit=True) as writer:
+            while not stop.is_set():
+                with writer.transaction():
+                    if writers_place:
+                        occupancy.lock(writer)
+                    else:
+                        writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+                    turns.append(number)
+                    time.sleep(0.01)
+
+    def until(done: Callable[[], bool]) -> bool:
+        deadline = time.monotonic() + 8
+        while not done() and time.monotonic() < deadline:
+            time.sleep(0.005)
+        return done()
+
+    with ThreadPoolExecutor(max_workers=3) as writers:
+        running = [writers.submit(writes, number) for number in range(3)]
+        try:
+            assert until(lambda: set(turns) == {0, 1, 2})
+            assert not any(free(scene, AUDIT_LOCK) for _ in range(5))
+            answer = ticket.post().json()
+            if not writers_place:
+                assert answer["state"] == GRANTED[kind]
+            assert until(lambda: ticket.row("target IS NOT NULL") == (True,))
+            before = len(turns)
+            assert until(lambda: len(turns) > before + 3)  # the writers never stopped
+        finally:
+            stop.set()
+        for one in running:
+            one.result(timeout=5)
+    later.wait()
+    assert ticket.post().json()["state"] == GRANTED[kind]
 
 
 def test_a_ticket_that_waits_for_its_first_judgement_is_asked_for_less_and_less_often(scene: Moves) -> None:
@@ -778,21 +954,21 @@ def test_a_try_after_the_end_of_its_entry_judges_nothing(
     found = start(scene, kind)
     until = time.monotonic() + (0.5 if in_the_lock else 0.0)
     taken: list[bool] = []
-    within = turn.within
+    alone = occupancy.lock_alone
 
     def outlasts(db: Any) -> None:
-        within(db)
+        alone(db)
         taken.append(True)
         time.sleep(max(until - time.monotonic(), 0.0))
 
-    monkeypatch.setattr(turn, "within", outlasts)
+    monkeypatch.setattr(occupancy, "lock_alone", outlasts)
     context = scene.desk.hub.app.state.hub
     assert later._judged(later.Entry(context, uuid.UUID(scene.short.id), found.request(), until)) == "late"
     assert taken == ([True] if in_the_lock else [])
     assert scene.desk.rows("SELECT count(*) FROM hub.work_start") == [(0,)]
 
 
-def asks_of_an_idle_worker(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], later.Key]:
+def asks_of_an_idle_worker(monkeypatch: pytest.MonkeyPatch) -> Callable[..., later.Key]:
     """The worker's own data emptied and its thread left out: the test runs `later._drained` itself. Returns a request
     of a ticket, which it queues, and its key."""
     context, device, session = cast(Any, None), uuid.uuid4(), uuid.uuid4()
@@ -801,8 +977,8 @@ def asks_of_an_idle_worker(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], l
     monkeypatch.setattr(later, "_drain", {"drain": Future()})
     monkeypatch.setattr(later, "PAUSE_S", 0.0)
 
-    def ask(ticket: str) -> later.Key:
-        asked = starts.Request(session_id=session, ticket=ticket * 16, cpus=1, kind="work", action="poll")
+    def ask(ticket: str, action: Any = "poll") -> later.Key:
+        asked = starts.Request(session_id=session, ticket=ticket * 16, cpus=1, kind="work", action=action)
         later.queue(context, device, asked)
         return later._key(device, asked)
 
@@ -871,6 +1047,26 @@ def test_a_held_lock_never_puts_a_younger_ticket_first_and_a_held_row_does(
     assert not later._waiting
 
 
+def test_a_close_goes_before_a_judgement_that_met_the_held_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """It needs no lock; one that met a held row lets the judgement have its turn."""
+    ask = asks_of_an_idle_worker(monkeypatch)
+    met = {1: "lock", 2: "row"}
+    tried: list[tuple[str, str]] = []
+
+    def judged(entry: later.Entry) -> str | None:
+        tried.append((entry.req.ticket[0], entry.req.action))
+        if len(tried) == 1:
+            ask("1", "close")
+        return met.get(len(tried))
+
+    monkeypatch.setattr(later, "_judged", judged)
+    ask("0")
+    ask("1")
+    later._drained()
+    assert tried == [("0", "poll"), ("1", "close")] * 2
+    assert not later._waiting
+
+
 def test_a_judgement_that_fails_never_stops_the_next(
     scene: Moves, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -932,6 +1128,10 @@ def test_a_ticket_is_queued_once_and_a_refusal_is_never_replaced_by_a_poll(monke
     later.queue(context, device, asked("refuse"))
     later.queue(context, device, asked("poll"))
     assert [(entry.req.ticket[0], entry.req.action) for entry in pending.values()] == [("0", "refuse"), ("1", "poll")]
+    for action in ("close", "poll", "refuse"):  # nobody wants the start any more: its `close` goes first and stays
+        later.queue(context, device, asked(action, "1" * 16))
+    assert [(entry.req.ticket[0], entry.req.action) for entry in pending.values()] == [("1", "close"), ("0", "refuse")]
+    assert next(iter(pending.values())).until == math.inf
 
 
 def test_a_start_judged_in_its_request_names_no_time(scene: Moves) -> None:

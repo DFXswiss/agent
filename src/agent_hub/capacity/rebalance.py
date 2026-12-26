@@ -5,7 +5,8 @@
   sessions of the open tasks on every short device (`room.is_short`) in turn - never asked first, then asked longest
   ago, then longest unused (the hub time of their newest transition; `candidates`) -, and asks at most
   `REBALANCE_PER_ROUND` of them per device and round (`consider`; the marks requested for the device within the last
-  `INTERVAL_SECONDS` are counted under the audit lock, so the bound holds across hub processes, `requested_lately`):
+  `INTERVAL_SECONDS` are counted under the placement lock, so the bound holds across hub processes,
+  `requested_lately`):
   - an `idle` or `suspended` one between its turns, unless its task moved within `marks.MOVE_COOLDOWN` (a move only,
     `task.moved_at`; never after `busy` or a timeout; a task with `move_after_turn` does not wait for it), is bound to
     its device or is busy (`marks.bound_to_device`, `marks.busy`);
@@ -45,7 +46,8 @@
   (`room.for_moves`); a device without it is never asked to release by this module, as before.
 - **No wait for the audit lock** (ADR-1191, rule E-87; ML-14 of ADR-2020): every step of the job takes the global
   audit lock only with a try that answers at once (`audit.chain.try_audit_lock`) - `_locked` (the releases of
-  ADR-631, ADR-953 and the balancing moves), `marks.expire`, the clearing of a stale flag (`stuck.clear_stale`) and the
+  ADR-631, ADR-953 and the balancing moves; it books, so it tries the placement lock after it, `occupancy.tried`),
+  `marks.expire`, the clearing of a stale flag (`stuck.clear_stale`) and the
   once-per-cooldown read of `stuck.record` - and every task and session row `SKIP LOCKED` after it. Every audited write
   of the hub holds that lock until its commit, so a waiting take lasted as long as the slowest holder (150 ms to 2.1 s
   in production on 2026-12-22). While another transaction holds it, the step is rolled back (`AuditHeld`) and tried
@@ -63,10 +65,10 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import try_audit_lock
 from agent_hub.capacity import marks, room
 from agent_hub.capacity.steps import Steps
 from agent_hub.db.pool import transaction
+from agent_hub.scheduler import occupancy
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import ROW_LOCK, TaskRow
 
@@ -120,7 +122,7 @@ def _locked(connection: Connection, device: room.Device, pair: tuple[UUID, UUID]
     lock is taken without waiting: `AuditHeld` while another transaction holds it (module docstring, "No wait for the
     audit lock")."""
     task_id, session_id = pair
-    try_audit_lock(connection)
+    occupancy.tried(connection)
     task = connection.execute(_TASK + f" {ROW_LOCK} SKIP LOCKED", (task_id,)).fetchone()
     session = connection.execute(
         f"SELECT s.state, s.device_id, {marks.OPEN_SQL}, t.moved_at, t.move_after_turn, {marks.QUEUE_FLAG_SQL}"
@@ -172,8 +174,9 @@ def refused_cut(connection: Connection, task_id: UUID | str, session_id: UUID | 
 
 def requested_lately(connection: Connection, device_id: str, now: datetime) -> int:
     """The release marks requested for main sessions on the device within the last `INTERVAL_SECONDS`, by any hub
-    process and on any path (read under the audit lock, which every writer of a mark holds): `REBALANCE_PER_ROUND`
-    counts per short device and round across hub processes, not per process."""
+    process and on any path: `REBALANCE_PER_ROUND` counts per short device and round across hub processes, not per
+    process. Read under the placement lock (`agent_hub.scheduler.occupancy`), which every writer of a mark holds: the
+    judgement of a work start alone, every other one after the audit lock."""
     row = connection.execute(
         "SELECT count(*) FROM hub.session WHERE device_id = %s AND release_requested_at > %s",
         (device_id, now - timedelta(seconds=INTERVAL_SECONDS)),

@@ -586,7 +586,7 @@ def unjudged(  # noqa: PLR0911 - a new, due, ended, answered and held ticket ans
             _task_id, state, task_state, _depth, _moved, _held = session
             # a suspended or resuming session keeps the ticket of its running `test.run`, as `starts.dispatch` does
             if task_state == "closed" or not starts._live(db, device, req, task_id, state):
-                return close(db, key, now)
+                return starts._close(db, key, now)
             return dispatch(db, device, req, now, 0, task=task, key=key, effects=None, judge=False)
     except starts._Judge:
         return None
@@ -597,27 +597,29 @@ def unjudged(  # noqa: PLR0911 - a new, due, ended, answered and held ticket ans
         return closed_answer(db, seq) or {"state": "closed" if closed else "waiting"}
 
 
-def close(db: Connection, key: tuple[Any, ...], now: datetime) -> dict[str, Any]:
-    """End the caller's own open ticket and its placement that has not started (the source gave the start up): the
-    target deletes the VM once its orders no longer list it. A placement that runs is ended by the VM's release
-    (`cancel`), never by the close of a ticket that closed at its start.
+def close(db: Connection, seq: int, now: datetime) -> None:
+    """End the caller's own ticket `seq`, when it is open, and its placement that has not started (the source gave the
+    start up): the target deletes the VM once its orders no longer list it. A placement that runs is ended by the VM's
+    release (`cancel`), never by the close of a ticket that closed at its start.
 
     Lock order: the ticket's row first, then its placement by `work_start`, as everywhere in this module (`_locked`,
-    `dispatch`, `withdraw`), so a close never deadlocks with a report or a cancel of the same placement. One statement
-    (`CLOSE_SQL`, which also tells whether an unstarted placement lives), and a second (`WITHDRAW_SQL`) only then."""
-    row = db.execute(CLOSE_SQL, (now, *key)).fetchone()
-    if row is not None and row[1]:
-        db.execute(WITHDRAW_SQL, ("released", now, row[0]))
-    return {"state": "closed"}
+    `dispatch`, `withdraw`), so a close never deadlocks with a report or a cancel of the same placement. The caller
+    holds the ticket's row already, taken by a statement of its own (`agent_hub.capacity.starts._close`): a statement
+    that waits for the row reads the placements as of its own start, so it would miss one the holder of the row has
+    just made. One statement here (`CLOSE_SQL`, which also tells whether an unstarted placement lives), and a second
+    (`WITHDRAW_SQL`) only then."""
+    row = db.execute(CLOSE_SQL, (now, seq)).fetchone()
+    if row is not None and row[0]:
+        db.execute(WITHDRAW_SQL, ("released", now, seq))
 
 
 CLOSE_SQL = (
-    "UPDATE hub.work_start SET closed_at = %s, target = NULL WHERE session_id = %s AND ticket = %s AND caller = %s"
-    " AND kind = %s AND closed_at IS NULL RETURNING seq, EXISTS (SELECT 1 FROM hub.work_placement p"
+    "UPDATE hub.work_start SET closed_at = %s, target = NULL WHERE seq = %s AND closed_at IS NULL"
+    " RETURNING EXISTS (SELECT 1 FROM hub.work_placement p"
     " WHERE p.work_start = seq AND p.state IN ('placed', 'accepted'))"
 )
-"""The close of the caller's open ticket by its unique key, locking its row first, and whether it has a placement that
-has not started (`work_placement_live`)."""
+"""The close of the open ticket whose row the caller holds, and whether it has a placement that has not started
+(`work_placement_live`)."""
 WITHDRAW_SQL = (
     "UPDATE hub.work_placement SET state = 'cancelled', reason = %s, ended_at = %s WHERE work_start = %s"
     " AND state IN ('placed', 'accepted')"

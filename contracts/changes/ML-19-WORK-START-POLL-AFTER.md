@@ -5,7 +5,8 @@ Spec: `docs/platform/spec/03-api.md` section 6.1, `docs/platform/spec/13-work-vm
 - `POST /v1/device/work-start` (`api/device-work-start.response.json`): the answers `waiting` and `unplaced` gain the optional added field `poll_after_ms`, an integer from 50 to 60,000.
   Every answer valid before stays valid, and nothing else is new.
 - The hub sends it when the request was to be judged while another transaction held the placement lock or a row of the start (its task, its session, its ticket).
-  The request waits for neither and answers no `503` for it: it answers that the ticket waits, and the hub judges the ticket after the answer (`agent_hub.capacity.later`), so a later poll finds the grant.
+  The request waits for neither and answers no `503` for it: it answers that the ticket waits, and the hub judges the ticket right after the answer (`agent_hub.capacity.later`), so the next poll finds the grant.
+- A `close` that meets its ticket's held row gets the same answer: the hub ends the ticket and its placement right after that transaction, and the runner, which reads no answer to its `close`, asks nothing more.
 - The answer `waiting` with `poll_after_ms` is no judgement: it carries the `held_back` (ML-16) of the ticket's last judgement when the hub made that one after an answer, so no answer gave it yet; else it carries none and the runner keeps the last one it got.
 - A final answer the hub found after an answer (`impossible`) comes with one of the next polls, in its form of before.
 - The hub decides the time (rule E-76): today 250 ms for a new ticket, then as long again as the ticket is old, and 2,000 ms from that age on and for every ticket that was judged and waits for room.

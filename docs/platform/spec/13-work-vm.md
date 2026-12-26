@@ -131,7 +131,8 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   A device without those figures holds one open grant at a time, since the hub could not count several grants against its disk.
   A move weighs the bookings of at most four targets (`starts.WEIGHED`), the least occupied first among those with room by their reported RAM; when none of them has room after its bookings, the start stays on the caller's device.
   Polls keep waiting tickets alive for thirty seconds, and every answer renews the lease.
-  A poll that meets the held placement lock or a held row of its start does not wait for it (ML-19): its ticket is judged after the answer, once the hub gets the lock and the rows; the answer names in `poll_after_ms` how soon the runner asks again (`agent_hub.capacity.later`).
+  A judgement takes the placement lock alone, never the global audit lock.
+  A poll that meets the held placement lock or a held row of its start does not wait for it (ML-19): its ticket is judged right after the answer, which names in `poll_after_ms` how soon the runner asks again (`agent_hub.capacity.later`).
   The disk decides like the RAM (WORK-DISK): a start whose disk does not fit the caller's device now gets no grant there, holds neither its grant nor its turn, and is weighed for a move to a device where it fits now.
   A start that no device the session may use can ever hold ends at once with `impossible` and a message that names the disk; a wait for the disk or for a move ends after 300 s with `impossible` and the reason `wait` (`starts.BACKSTOP`).
   While neither ML-19 (`placed_test_runs`) nor ML-18 (`work_vm_anywhere`, for a device that announced `work.placed`) is on, a test VM is bound to the device of its session: the message of a disk wait names that device and says when another device had room (`starts.waited`).

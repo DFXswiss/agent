@@ -99,7 +99,7 @@ The run's row and events stay on the session's device; the VM on the target belo
 ### 8. Timing (rule E-87, ADR-1191)
 
 Every new or changed request is a few indexed statements, measured whole at production volume (hub call inventory, entry V66).
-Only a judgement of a run ticket, which may place it, takes the placement lock; the poll of a closed run ticket, of one with a live attempt and of one before its retry time answers without it, as the report and the cancel do (`starts._unjudged_run`, as #1850's `_unjudged` for the other kinds).
+Only a judgement of a run ticket, which may place it, takes the placement lock (since #2805 alone, without the global audit lock); the poll of a closed run ticket, of one with a live attempt and of one before its retry time answers without it, as the report and the cancel do (`starts._unjudged_run`, as #1850's `_unjudged` for the other kinds).
 Since #2805 a judgement whose request meets that lock or a row of the start held is made right after the answer by the hub's worker (`agent_hub.capacity.later`), and the answer `unplaced` names in `poll_after_ms` when the source asks again.
 Over the bound and not explained, recorded there: one cancel of 111.2 ms, its `COMMIT` 107.9 ms (the violation V66), one `COMMIT` of 294.9 ms of a work start of kind `run` (V23), the caller's device state in 6 of 65 runs, at the code before and after (V1), and one first work start of kind `run` of 164.6 ms in the end-to-end scene while other jobs shared the work VM's one core.
 The caller's device state again on 2026-12-22 (V1): 143.3 ms on 12172df, 104.7 ms in one of eight runs, and, since the hint of f2d87cc, 128.5 ms and 103.4 ms in the end-to-end scene at abb0dbd.
