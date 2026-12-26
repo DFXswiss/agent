@@ -7,7 +7,8 @@ An additive contract change: one read of the tasks of every workgroup of an orga
   `wg` (repeated, 1 to 100) narrows the list to these workgroups, each readable by the caller (else `404 not_found`).
   There is no `order`: the list is by the latest activity, then the task ID, both descending, and a `query` with an order is refused (`400 request_invalid` `/query/order`).
 - `api/orgs-tasks.response.json`: `tasks`, `next_before` and, while `work_management` is on, `readers`, in the form of the list of one workgroup.
-  Required `total`: the tasks the filters leave in all listed workgroups, the same on every page and counted in the same statement as the rows.
+  Required `total`: the tasks the filters leave in all listed workgroups, not only on the page or after it, counted in the same statement as the rows.
+  Each page is a read of its own: a task with new activity since the page before stands at the start of the list, so the later pages do not hold it, and `total` may change.
   It is bounded: the hub counts at most 10001 tasks, so 10001 means more than 10000 (`maximum` 10001).
 - `audit/read.org.tasks.json` and `enums/audit-actions.json`: the read action of the route.
 

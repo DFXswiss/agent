@@ -189,6 +189,7 @@ def test_the_deploy_attention_reads_and_writes_stay_below_100_ms(
 
     def later_page() -> Any:
         first = ok(scene.reader.browser.get(f"/v1/orgs/{org}/deploy-attention", params={"limit": "50"}))
+        assert first["total"] == attention.MINE_TOTAL_MAX + 1  # the measured count runs to its bound
         state["cursor"] = first["next_before"]
 
     def entry_reset(kind: str) -> Any:

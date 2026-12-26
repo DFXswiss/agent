@@ -353,10 +353,13 @@ def list_org_tasks(
     joined: JoinedCondition = NO_JOINED_CONDITION,
 ) -> dict[str, Any]:
     """The tasks of the workgroups `wgs` of the organization in one list, by the latest activity, then the ID (both
-    descending), and `total`, the tasks the filters leave in all of them: the same on every page, counted up to
+    descending), and `total`, the tasks the filters leave in all of them, not only behind the cursor, counted up to
     `ORG_TOTAL_MAX` + 1. The caller checked that the user reads each of `wgs`. `joined` is the condition of a query's
     hub part with the derived sources the statement joins (`agent_hub.tasks.query.joined_condition`), as the counters
     read it.
+
+    Each page is a read of its own: a task with new activity since the page before stands at the start of the list, so
+    the later pages do not hold it, also when no page showed it yet, and `total` is counted again.
 
     One statement: the matching tasks are read once, as IDs with their activity, for the total and for the page, and
     only the tasks of the page get their columns (ADR-1191). It is planned for its own values (`prepare=False`): the

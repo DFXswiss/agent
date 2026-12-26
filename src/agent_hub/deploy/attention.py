@@ -188,8 +188,10 @@ def list_mine(
     (`since ASC, target_id ASC`, the order of `needs_decision`), at most `limit`, the cursor of the next page and the
     total of the list. A record whose request expired before the job ended it is left out.
 
-    The total is the same on every page and counts exactly the records the pages list: it is counted in the statement
-    of the page, under the same conditions without the cursor, and bounded (`MINE_TOTAL_MAX`)."""
+    The total counts the whole list, not only what follows the cursor: it is counted in the statement of the page, under
+    the same conditions without the cursor, and bounded (`MINE_TOTAL_MAX`). Each page is a read of its own: between two
+    of them the total may change, and a target with a newer request stands at the end of the list, so a later page may
+    name a target again that an earlier one named with the request before."""
     params: list[Any] = [user, org, list(wgs), now]
     after = "" if before is None else " AND (since, target_id) > (%s, %s)"
     rows = connection.execute(

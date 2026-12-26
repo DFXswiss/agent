@@ -68,7 +68,7 @@
       ]
     },
     "total": {
-      "description": "the caller's records of the list, counted by the hub in the same statement as the rows, the same on every page; counted up to 10001: 10001 means more than 10000; a reader names it and never counts the records it holds",
+      "description": "the caller's records of the list, not only on this page or after it, counted by the hub in the same statement as the rows, so it may change between two pages; counted up to 10001: 10001 means more than 10000; a reader names it and never counts the records it holds",
       "type": "integer",
       "minimum": 0,
       "maximum": 10001

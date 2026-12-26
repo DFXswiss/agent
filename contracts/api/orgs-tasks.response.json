@@ -28,7 +28,7 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 10001,
-      "description": "the tasks the filters leave in all listed workgroups, the same on every page and counted in the same statement as the rows; the hub counts at most 10001, so 10001 means more than 10000"
+      "description": "the tasks the filters leave in all listed workgroups, not only on this page or after it, counted in the same statement as the rows, so it may change between two pages; the hub counts at most 10001, so 10001 means more than 10000"
     }
   },
   "required": [

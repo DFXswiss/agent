@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from agent_hub.attention.derive import OVERVIEW, SITUATIONS, WORK_STATES, overview_of, situation_of, work_state_of
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.device.tasks import TASK_STATES, encode_cursor
 from agent_hub.tasks import read, routes
 from tests.platform.hub.conftest import switched_off
@@ -189,8 +190,8 @@ def test_the_later_pages_of_every_filter_go_on_where_the_page_before_ended(desk:
 
 
 def test_one_list_over_the_workgroups_by_the_latest_activity(desk: Desk) -> None:
-    """The tasks of both workgroups in one order, in pages that neither repeat nor leave out a task, every page with
-    the same total and with the rows and readers the list of a workgroup answers."""
+    """The tasks of both workgroups in one order; while none of them changes, the pages hold each once and name the same
+    total, with the rows and readers the list of a workgroup answers."""
     hidden, found = _two_workgroups(desk)
     admin = desk.scene.admin
     everything = [found[name] for name in ("third", "other secret", "second", "secret", "first")]
@@ -224,6 +225,23 @@ def test_one_list_over_the_workgroups_by_the_latest_activity(desk: Desk) -> None
     order = [row["task_id"] for row in _asked(desk, admin)["tasks"]]
     activity = dict(desk.rows("SELECT id::text, last_activity_at FROM hub.task WHERE org_id = %s", desk.org))
     assert order == sorted(order, key=lambda task: (activity[task], task), reverse=True)
+
+
+def test_a_task_with_new_activity_between_two_pages_is_on_no_later_page(desk: Desk) -> None:
+    """Each page is a read of its own: a task that moves to the start of the list after the first page is on no later
+    one, shown before or not, and a fresh first page starts with it; the total counts the list as it is then."""
+    writer = desk.scene.writer
+    tasks = [_capture(desk, writer) for _ in range(5)][::-1]
+    first = _asked(desk, writer, limit="2")
+    assert [row["task_id"] for row in first["tasks"]] == tasks[:2]
+    for moved in (tasks[0], tasks[3]):  # one the first page showed and one it did not
+        desk.hub.clock.advance(1)
+        desk.execute("UPDATE hub.task SET last_activity_at = %s WHERE id = %s", desk.hub.clock(), moved)
+    new = _capture(desk, writer)
+    later = _asked(desk, writer, before=first["next_before"])
+    assert ([row["task_id"] for row in later["tasks"]], later["next_before"]) == ([tasks[2], tasks[4]], None)
+    assert (first["total"], later["total"]) == (5, 6)
+    assert _listed(desk, writer) == ([new, tasks[3], tasks[0], tasks[1], tasks[2], tasks[4]], 6)
 
 
 def test_rows_and_total_are_only_those_of_the_workgroups_the_caller_reads(desk: Desk) -> None:
@@ -364,8 +382,14 @@ def test_a_value_outside_its_form_is_refused_with_its_pointer(desk: Desk) -> Non
         _refused(desk, f"/{name}", **{name: ""})
     for name in ("done_today", "mine", "wg", "query", "tz"):
         _refused(desk, f"/{name}", **{name: ""})
-    # a page size outside its bounds, and `order`: the list has one order, so it is no parameter
-    for params in ({"limit": "0"}, {"limit": ""}, {"limit": str(read.LIST_MAX + 1)}, {"order": "activity"}):
+    # cursors of the right shape whose time no date holds, the second longer than any cursor of the hub
+    for micros in (10**100, 10**400):
+        cursor = json.dumps({"at": micros, "id": new_id()}, separators=(",", ":"))
+        _refused(desk, "/before", before=b64u_encode(cursor.encode()))
+    # a page size outside its bounds, also with more digits than Python converts, and `order`: the list has one order,
+    # so it is no parameter
+    sizes = ("0", "", str(read.LIST_MAX + 1), "1" * 5000)
+    for params in (*({"limit": size} for size in sizes), {"order": "activity"}):
         response = desk.scene.writer.browser.get(f"/v1/orgs/{desk.org}/tasks", params=params, **NOT_CONTRACT)
         assert (response.status_code, response.json()["error"]) == (400, "request_invalid"), params
     assert desk.scene.writer.browser.get("/v1/orgs/x/tasks", **NOT_CONTRACT).status_code == 404

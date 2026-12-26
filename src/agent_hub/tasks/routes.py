@@ -737,6 +737,15 @@ def _chosen(wg: list[str] | None, excluded: set[UUID]) -> set[UUID] | None:
     return {body_id(value, "/wg") for value in wg}
 
 
+def _org_limit(text: str | None) -> int:
+    """The `limit` of the org's list (`parse_count`), with its length bounded first: a text longer than the largest
+    number it may name is `400 request_invalid` like any other number out of bounds, before the conversion, which does
+    not convert a text of thousands of digits."""
+    if text is not None and len(text) > len(str(read.LIST_MAX)):
+        raise HubError("request_invalid")
+    return parse_count(text, read.LIST_DEFAULT, 1, read.LIST_MAX)
+
+
 def _org_list(
     context: HubContext,
     user: UUID,
@@ -806,7 +815,7 @@ async def list_org_tasks(
         chosen=_chosen(wg, set()),
         state=state,
         before=before,
-        limit=parse_count(limit, read.LIST_DEFAULT, 1, read.LIST_MAX),
+        limit=_org_limit(limit),
         ticket=dataclasses.replace(ticket, closed_since=_done_today(done_today, now)),
         mine=_mine(mine),
         asked=_counting(_asked(query, tz)),

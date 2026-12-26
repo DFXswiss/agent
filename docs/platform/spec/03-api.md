@@ -1284,7 +1284,8 @@ Both routes take `people=1` (only while the feature `work_management` is on; any
 It lists the tasks of every workgroup of the organization the caller reads, or of the readable ones `wg` names (repeated, 1-100 IDs; an unreadable one `404`, more or a malformed ID `400 request_invalid` `/wg`).
 The order is the latest activity, then the task ID, both descending; it is the only one, so the route takes no `order`, and a `query` with an order is `400 request_invalid` `/query/order`.
 The filters, `limit` (1-200, default 50), `before`, the rows and `readers` are those of `GET /v1/workgroups/{wg}/tasks`; `query` and `tz` are parameters only while the feature `work_management` is on.
-`total` is the number of tasks the filters leave in all listed workgroups, the same on every page and from the statement of the rows; the hub counts at most 10001, so 10001 means more than 10000.
+`total` is the number of tasks the filters leave in all listed workgroups, not only on the page or after it, from the statement of the rows; the hub counts at most 10001, so 10001 means more than 10000.
+Each page is a read of its own: a task with new activity since the page before stands at the start of the list, so the later pages do not hold it, also when no page showed it yet; `total` may change between two pages, and a fresh first page shows the list as it is now.
 A task and its number appear only for a workgroup the caller reads; a caller who reads none gets an empty list with `total` 0.
 A client that shows the first tasks beside other content reads them here with a small `limit` and links to the whole list with `total`, instead of reading a page of every workgroup and merging them.
 
@@ -5216,7 +5217,8 @@ A record whose person no longer reads the workgroup is neither listed nor counte
   - Auth, right: browser, `org:member` (read resource `org.deploy_attention`)
   - Request → Response: → `{items:[{target, request, wg, category, reason, ref, link, since, not_after}], next_before, total}`, the caller's own records in the workgroups of the org the caller reads, longest waiting first (`since`, then `target`)
   - `limit` 1 to 100 (default 50), `before` the `next_before` of the previous page (null on the last); `link` the approval page `/deploy/<target>/<request ID>`
-  - `total` is the number of these records, the same on every page and counted by the hub in the statement of the page; it is counted up to 10001, so 10001 means more than 10000
+  - `total` is the number of these records, not only on the page or after it, counted by the hub in the statement of the page; it is counted up to 10001, so 10001 means more than 10000
+  - Each page is a read of its own: `total` may change between two pages, and a target with a newer request stands at the end of the list, so a later page may name it again with that request
 
 The link of a record and of its notification opens the web client's approval page `/deploy/<target>/<request ID>` (ADR-849 step 6).
 Not built yet (ADR-849 step 7): the agent tool's `deploy pending` and `deploy sign`.

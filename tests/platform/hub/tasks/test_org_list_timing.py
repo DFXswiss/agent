@@ -2,14 +2,17 @@
 within 100 ms in the hub's process, on a real PostgreSQL, at a volume above production's.
 
 Volume (synthetic, written as the superuser without the triggers): `TASKS` tasks of the measured organization in
-`WORKGROUPS` workgroups, half of them in one, and as many tasks of another organization; each task with its attention
-record, a main session and its title event, every third with a pull request link. One reader reads `READABLE` of the
-workgroups, the other only one small workgroup, so the filters leave from none to tens of thousands of tasks.
+`WORKGROUPS` workgroups, half of them in one and none in the last, and as many tasks of another organization; each task
+with its attention record, a main session and its title event, every third with a pull request link. One reader reads
+`READABLE` of the workgroups and owns every seventh task, the other reads only one small workgroup, whose tasks are
+assigned to that person where they have one: every filter but `NO_MATCH` leaves tasks for both, from one to tens of
+thousands.
 
-Measured around the hub app's whole ASGI stack (`Timer`, ADR-1191 section 2): `CALLS` calls of the first and the second
-page of 10 and of 200 tasks per filter, every single one below 100 ms; the suite's statement guard holds every statement
-to the same bound. The slowest tree of the query language found on this route is one of the filters; all the worst trees
-are in `test_query_cost.py`.
+Measured around the hub app's whole ASGI stack (`Timer`, ADR-1191 section 2): `CALLS` calls of the first page of 10 and
+of 200 tasks per filter, and of the second where the filter leaves one - of 10 tasks always for the reader of many
+workgroups -, every single one below 100 ms; the suite's statement guard holds every statement to the same bound. The
+slowest tree of the query language found on this route is one of the filters; all the worst trees are in
+`test_query_cost.py`.
 """
 
 from __future__ import annotations
@@ -44,19 +47,20 @@ FROM generate_series(1, %(workgroups)s + 1) g;
 INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq)
 SELECT {WG.format(value="g")}, %(writer)s, 'write', 1 FROM generate_series(1, %(readable)s) g;
 INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) SELECT {WG.format(value="7")}, %(reader)s, 'read', 1;
-CREATE TEMP TABLE seed AS SELECT g, {TASK.format(value="g")} AS id, g <= %(tasks)s AS own,
-  CASE WHEN g > %(tasks)s THEN %(workgroups)s + 1 WHEN g %% 2 = 0 THEN 1 ELSE 1 + (g / 2) %% %(workgroups)s END AS w,
-  %(now)s::timestamptz - (g::bigint * 7919 %% (2 * %(tasks)s)) * interval '97 seconds' AS at,
+CREATE TEMP TABLE seed AS SELECT g, {TASK.format(value="g")} AS id, g <= %(tasks)s AS own, w,
+  %(now)s::timestamptz - (g::bigint * 7919 %% (2 * %(tasks)s))
+    * CASE WHEN w = 7 THEN interval '1 second' ELSE interval '97 seconds' END AS at,
   (ARRAY['closed','closed','idle','working','closed','idle','failed','closed','scheduling','closed'])[1 + (g / 3) %% 10]
-  AS state FROM generate_series(1, 2 * %(tasks)s) g;
+  AS state FROM generate_series(1, 2 * %(tasks)s) g CROSS JOIN LATERAL (SELECT CASE WHEN g > %(tasks)s
+  THEN %(workgroups)s + 1 WHEN g %% 2 = 0 THEN 1 ELSE 1 + (g / 2) %% (%(workgroups)s - 1) END AS w) placed;
 INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, closed_at, number,
   status, urgency, assignee_id, topic_id, status_at, rank)
 SELECT id, CASE WHEN own THEN %(org)s::uuid ELSE {WG.format(value="0")} END, {WG.format(value="w")},
-  CASE WHEN g %% 40 = 0 THEN %(writer)s::uuid ELSE {PERSON.format(value="g %% 1000")} END, state,
+  CASE WHEN g %% 7 = 0 THEN %(writer)s::uuid ELSE {PERSON.format(value="g %% 1000")} END, state,
   at - interval '5 hours', at, at, CASE WHEN state = 'closed' THEN at END, 1000 + g,
   CASE state WHEN 'closed' THEN 'completed' WHEN 'scheduling' THEN 'todo' ELSE 'inProgress' END,
   (ARRAY['low', 'normal', 'high', 'urgent'])[1 + g %% 4],
-  CASE WHEN g %% 3 = 0 THEN NULL ELSE {PERSON.format(value="g * 7 %% 1000")} END,
+  CASE WHEN g %% 3 = 0 THEN NULL WHEN w = 7 THEN %(reader)s::uuid ELSE {PERSON.format(value="g * 7 %% 1000")} END,
   CASE WHEN g %% 4 = 0 THEN NULL ELSE {TOPIC.format(value="g %% 40")} END, at, lpad(g::text, 8, '0') || '1'
 FROM seed ORDER BY at;
 INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq, subagents_total,
@@ -64,8 +68,9 @@ INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reas
 SELECT t.id, t.org_id, t.wg_id, t.owner_id,
   CASE t.state WHEN 'closed' THEN 'done' WHEN 'working' THEN 'working' WHEN 'failed' THEN 'blocked' ELSE
     'needs_decision' END,
-  CASE t.state WHEN 'closed' THEN 'closed' WHEN 'working' THEN 'turn' WHEN 'failed' THEN 'session_failed' ELSE
-    (ARRAY['merge', 'question'])[1 + t.number %% 2] END,
+  CASE t.state WHEN 'closed' THEN 'closed' WHEN 'working' THEN 'working' WHEN 'failed' THEN
+    (ARRAY['session_failed', 'quota_wait'])[1 + (t.number / 2) %% 2] ELSE
+    (ARRAY['merge', 'question'])[1 + (t.number / 2) %% 2] END,
   t.state_at, 1, 0, 0, t.state_at FROM hub.task t JOIN seed s ON s.id = t.id;
 INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at, active_at, ended_at)
 SELECT {SESSION.format(value="s.g")}, t.id, t.org_id, t.wg_id, t.owner_id, 0, 'stopped', t.created_at, t.created_at,
@@ -85,6 +90,8 @@ SET session_replication_role = origin
 """
 BIG, SMALL = "0193c000-0000-7000-8000-000000000001", "0193c000-0000-7000-8000-000000000007"
 """The workgroup with half of the tasks, which only the reader of many reads, and the one the other reader reads."""
+NO_MATCH = "no match"
+"""The one filter that leaves nothing: a topic no task has."""
 SEEDED = (
     "hub.wg",
     "hub.wg_access",
@@ -124,7 +131,7 @@ def _filters(wg: str) -> dict[str, dict[str, Any]]:
         "todo and urgent": {"status": "todo", "urgency": "urgent"},
         "without a person": {"assignee": "none"},
         "a topic": {"topic": "0193c004-0000-7000-8000-000000000003"},
-        "no match": {"topic": "0193c004-0000-7000-8000-00000000ffff"},
+        NO_MATCH: {"topic": "0193c004-0000-7000-8000-00000000ffff"},
         "one workgroup": {"wg": [wg]},
         "the slowest tree": {"query": slowest},
     }
@@ -166,8 +173,12 @@ def test_every_page_of_the_organization_s_list_answers_within_100_ms(
             for limit in ("10", "200"):
                 asked = {**params, "limit": limit}
                 bench.routes[f"{who}: {name}, {limit}"] = call(actor, asked)
-                following = ok(actor.browser.get(path, params=asked))["next_before"]
-                if following is not None:
+                first = ok(actor.browser.get(path, params=asked))
+                following = first["next_before"]
+                assert (first["total"] == 0) == (name == NO_MATCH), (who, name)  # the filter reaches tasks
+                if following is None:
+                    assert (who, limit) != ("many", "10") or name == NO_MATCH, name
+                else:
                     bench.routes[f"{who}: {name}, {limit}, next page"] = call(actor, {**asked, "before": following})
     measured = {name: bench.measure(name, calls=CALLS, warm=WARM) for name in bench.routes}
     for name, durations in measured.items():

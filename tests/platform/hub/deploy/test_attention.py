@@ -20,6 +20,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.ids import uuid7
 from agent_hub.deploy import attention, jobs, mailbox
 from agent_hub.device.tasks import encode_cursor
@@ -262,12 +263,15 @@ def test_the_list_pages_and_refuses_strangers(bench: Bench) -> None:
     assert ([item["request"] for item in rest["items"]], rest["next_before"]) == (requests[2:], None)
     stranger = scene.stranger.browser.get(f"/v1/orgs/{org}/deploy-attention")
     assert stranger.status_code == 404
-    # an empty value is a value outside its form, never a parameter left out
-    for name in ("limit", "before"):
+    # an empty value is a value outside its form, never a parameter left out; a number with more digits than Python
+    # converts and a cursor whose time no date holds are refused as well, never a failure
+    far = [json.dumps({"at": at, "id": str(uuid7())}, separators=(",", ":")) for at in (10**100, 10**400)]
+    cursors = [("before", b64u_encode(text.encode())) for text in far]
+    for name, value in (("limit", ""), ("limit", "1" * 5000), ("before", ""), *cursors):
         refused = scene.reader.browser.get(
-            f"/v1/orgs/{org}/deploy-attention", params={name: ""}, extensions={"contract": False}
+            f"/v1/orgs/{org}/deploy-attention", params={name: value}, extensions={"contract": False}
         )
-        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid"), name
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid"), (name, len(value))
 
 
 def _total(bench: Bench, person: Actor, **params: str) -> tuple[int, int]:
