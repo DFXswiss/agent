@@ -35,6 +35,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from agent_hub.auth.gate import verify_enrollment
 from agent_hub.auth.keys import Principal, ed25519_verifier
 from agent_hub.capacity import starts
+from agent_hub.db.pool import prepared_at_first_use
 from agent_hub.device import ci, enroll, logs, pull, state, tasks, wraps
 from agent_hub.device.access import device_view
 from agent_hub.device.keys import ACTIVE, PENDING, ActiveDevice, AnyDevice, device_id, key_id_of
@@ -108,6 +109,20 @@ async def _read[T](context: HubContext, work: Callable[[Any], T], begin: str = S
             return work(connection)
 
     return await asyncio.to_thread(run)
+
+
+async def _read_state(context: HubContext, device: UUID, kind: str | None) -> dict[str, Any]:
+    """The state of an active device at the hub clock of now, in one transaction (`STATE_SNAPSHOT`). Its statements are
+    prepared at their first use (`agent_hub.db.pool.prepared_at_first_use`): a connection without them - the pool opened
+    it while the hub serves, or a transaction or savepoint on it rolled back - plans them in the first request that
+    reads the state on it, not in each of the first six (V1 of the hub call inventory, ADR-1191)."""
+    now = context.clock()
+
+    def work(connection: Any) -> dict[str, Any]:
+        with prepared_at_first_use(connection):
+            return state.active_state(connection, device, context.config, now, device_kind=kind)
+
+    return await _read(context, work, STATE_SNAPSHOT)
 
 
 async def _write[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -209,12 +224,7 @@ def _start(
 
     async def read() -> None:
         try:
-            now = context.clock()
-            found = await _read(
-                context,
-                lambda connection: state.active_state(connection, device, context.config, now, device_kind=kind),
-                STATE_SNAPSHOT,
-            )
+            found = await _read_state(context, device, kind)
         except Exception as error:  # every failure reaches the requests of the batch alike
             batch.answer.set_exception(error)
         except BaseException:  # the read was cancelled (the hub stops): its requests end cancelled too
