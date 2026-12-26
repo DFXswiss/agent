@@ -11,8 +11,8 @@ wrap and that the caller may create (W1/W2, `agent_hub.log.catchup`):
   devices by catch-up"); other users' `cred` scopes are never listed (only their owners and eligible devices hold them);
 - the org's own `cred` scope for a caller that reads it (an active admin or an admin's agent, KM-35 as amended by
   ADR-1892): every epoch the caller has a wrap of, for each of its readers without one, so an admin added later opens
-  every record of the organization. Newest epoch first, at most `ORG_CRED_MAX` per answer; the next catch-up gets the
-  rest.
+  every record of the organization. At most `ORG_CRED_MAX` per answer, the newest epochs when there are more; the next
+  catch-up gets the rest.
 
 For an own-identity agent (ADR-082) the caller is the agent and the `cred` scope is its user's (`owner`): the agent
 fills every slot its user may fill and the slots of its user's entitlement for itself (every epoch the user holds,
