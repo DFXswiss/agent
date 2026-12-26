@@ -52,7 +52,6 @@ const counts = (todo: number, progress: number, urgent: number) => ({
     decision: 0,
     stuck: 0,
     paused: 0,
-    pull: 0,
     result: 0,
     todo,
     working: progress,

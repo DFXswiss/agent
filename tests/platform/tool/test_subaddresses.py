@@ -39,8 +39,6 @@ MAILBOX = {
     "email": "team@example.com",
 }
 """A mailbox of `contracts/credentials/claude_subscription.json` (`$defs/mailbox`)."""
-UNREADABLE = "token_unreadable"
-"""The reason of `address_fallback` (`subaddresses.TOKEN_UNREADABLE`)."""
 
 
 class State:
@@ -240,91 +238,26 @@ def test_the_second_programs_address_from_its_token() -> None:
         assert subaddresses.token_address(token) is None, token
 
 
-@pytest.mark.parametrize("token", ["pasted-token", "a.b.c", jwt(["x"]), "a." + "x" * 16385 + ".c"])
-def test_the_stored_address_of_an_undecodable_token_names_its_reason(token: str) -> None:
-    # Review 2 of #2748: the address the record keeps replaces the one of a token that cannot be decoded, never silently
-    kept = {"token": token, "email": "kept@example.com"}
-    assert subaddresses.program_address(kept) == "kept@example.com"
-    assert subaddresses.address_fallback(kept) == UNREADABLE
-    # no address kept: there is no fallback, the row says why it shows none (`program`)
-    assert subaddresses.address_fallback({"token": token}) is None
-
-
-def test_a_decodable_token_and_a_logged_out_login_name_no_fallback() -> None:
-    readable = {"token": jwt({"email": "gpt@example.com"}), "email": "kept@example.com"}
-    assert subaddresses.program_address(readable) == "gpt@example.com"
-    assert subaddresses.address_fallback(readable) is None
-    logged_out = {"relogin": "logged_out", "email": "kept@example.com"}
-    assert subaddresses.program_address(logged_out) == "kept@example.com"
-    assert subaddresses.address_fallback(logged_out) is None
-
-
-@pytest.mark.parametrize("path", ["own", "org"])
-@pytest.mark.parametrize("refused", [False, True])
-@pytest.mark.parametrize("case", ["undecodable", "decodable", "logged_out"])
-def test_the_stored_address_of_an_undecodable_token_is_written_with_its_reason(
-    monkeypatch: pytest.MonkeyPatch, path: str, refused: bool, case: str
-) -> None:
-    # Review 2 of #2748: both writers name the reason beside what they stored or could not store, and nothing of the
-    # token or the address
-    bodies: dict[str, dict[str, Any]] = {
-        "undecodable": {"token": "pasted-token", "email": "kept@example.com"},
-        "decodable": {"token": jwt({"email": "kept@example.com"}), "email": "former@example.com"},
-        "logged_out": {"relogin": "logged_out", "email": "kept@example.com"},
-    }
-    due = [{"id": PROGRAM, "kind": "openai_subscription", "version": 1, "sealed": [], "due": [ORG]}]
-    record = {"header": {"id": PROGRAM, "owner": ORG, "kind": "openai_subscription"}, "sig": SIG}
-    account = Account(
-        {
-            "/v1/me/subscriptions": {"own_addresses": due},
-            f"/v1/orgs/{ORG}/subscriptions?records=sealed": {
-                "program_records": [{"kind": "openai_subscription", "record": record}],
-                "addresses": due,
-            },
-        }
-    )
-    account.stale = {PROGRAM} if refused else set()
-    monkeypatch.setattr(orgsubs, "_own_program_record", lambda _account: (PROGRAM, 1, SIG, dict(bodies[case])))
-    monkeypatch.setattr(orgsubs, "opened_org_record", lambda *_args: (1, dict(bodies[case])))
-    monkeypatch.setattr("agent_platform.reader.excluded", lambda _account, _log: frozenset())
-    monkeypatch.setattr("agent_runner.crypto.log.wraps.cred_readers", lambda _states, _org, _excluded: frozenset())
-    found = subaddresses.store(account, type("Args", (), {"org": None if path == "own" else ORG})(), None)
-    named = {"address_fallback": UNREADABLE} if case == "undecodable" else {}
-    if refused:
-        assert (found["written"], found["skipped"]) == ([], [skip(PROGRAM, "stale", orgs=[ORG], **named)])
-    else:
-        assert (found["written"], found["skipped"]) == ([{"id": PROGRAM, "orgs": [ORG], **named}], [])
-    [(_path, sent)] = puts(account)
-    assert _opened(account, PROGRAM, sent["addresses"][0]) == "kept@example.com"
-    assert "pasted-token" not in json.dumps(found)
-    assert "@example.com" not in json.dumps(found)
-
-
 def test_the_second_programs_own_login_is_titled_from_its_opened_record() -> None:
-    named = {"title": "gpt@example.com", "email": "gpt@example.com"}
-    assert subaddresses.program_title((PROGRAM, "gpt@example.com", None), PROGRAM) == named
-    assert subaddresses.program_title((PROGRAM, "gpt@example.com", UNREADABLE), PROGRAM) == {
-        **named,
-        "address_fallback": UNREADABLE,
+    assert subaddresses.program_title((PROGRAM, "gpt@example.com"), PROGRAM) == {
+        "title": "gpt@example.com",
+        "email": "gpt@example.com",
     }
-    assert subaddresses.program_title((PROGRAM, None, None), PROGRAM)["address_missing"] == "program"
+    assert subaddresses.program_title((PROGRAM, None), PROGRAM)["address_missing"] == "program"
     assert subaddresses.program_title("unopened", PROGRAM)["address_missing"] == "unopened"
     # another login (a newer one stored meanwhile) or none: not loaded
-    assert subaddresses.program_title((REC, "gpt@example.com", None), PROGRAM)["address_missing"] == "unloaded"
+    assert subaddresses.program_title((REC, "gpt@example.com"), PROGRAM)["address_missing"] == "unloaded"
     assert subaddresses.program_title(None, PROGRAM)["address_missing"] == "unloaded"
 
 
 def test_the_own_program_login_is_opened_and_its_body_cleared(monkeypatch: pytest.MonkeyPatch) -> None:
     body = {"token": jwt({"email": "gpt@example.com"}), "kind": "oauth_login"}
     monkeypatch.setattr(orgsubs, "_own_program_record", lambda _account: (PROGRAM, 2, SIG, body))
-    assert subaddresses.own_program(Account()) == (PROGRAM, "gpt@example.com", None)
-    assert body == {}
-    body.update(token="pasted-token", email="kept@example.com")
-    assert subaddresses.own_program(Account()) == (PROGRAM, "kept@example.com", UNREADABLE)
+    assert subaddresses.own_program(Account()) == (PROGRAM, "gpt@example.com")
     assert body == {}
     # the version of its verified header and its signature, which a write of its address names
     body.update(token=jwt({"email": "gpt@example.com"}), kind="oauth_login")
-    assert subaddresses._own_program_opened(Account()) == (PROGRAM, (2, SIG, "gpt@example.com", None))
+    assert subaddresses._own_program_opened(Account()) == (PROGRAM, (2, SIG, "gpt@example.com"))
     assert body == {}
     # Review 2 of #2355, finding 3: a body that does not pass its contract is never taken for one without an address
     malformed_bodies: list[dict[str, Any]] = [
@@ -344,16 +277,6 @@ def test_the_own_program_login_is_opened_and_its_body_cleared(monkeypatch: pytes
 
     monkeypatch.setattr(orgsubs, "_own_program_record", refused)
     assert subaddresses.own_program(Account()) == "unopened"
-
-
-def test_usage_and_the_session_name_the_own_program_login_with_the_reason(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Review 2 of #2748: `subscriptions usage`, `session show` and `task usage` name their rows by `OwnNames`
-    monkeypatch.setattr(subaddresses, "own_program", lambda _account: (PROGRAM, "kept@example.com", UNREADABLE))
-    listed: dict[str, Any] = {"subscriptions": [], "shared": []}
-    monkeypatch.setattr(subscriptions, "overview", lambda *_args, **_options: listed)
-    names = subscriptions.OwnNames(Account())  # type: ignore[arg-type]
-    row = names.named({"subscription_id": PROGRAM, "owner_id": USER, "primary": True})
-    assert (row["title"], row["address_fallback"]) == ("kept@example.com", UNREADABLE)
 
 
 def test_an_own_program_record_of_another_signed_kind_is_not_opened() -> None:
@@ -409,8 +332,7 @@ def test_the_owner_stores_what_is_due_and_what_no_longer_opens_to_its_record(mon
         ]
     }
     monkeypatch.setattr(subscriptions, "overview", overview(listed))
-    opened = (PROGRAM, (1, SIG, "gpt@example.com", None))
-    monkeypatch.setattr(subaddresses, "_own_program_opened", lambda _account: opened)
+    monkeypatch.setattr(subaddresses, "_own_program_opened", lambda _account: (PROGRAM, (1, SIG, "gpt@example.com")))
     found = subaddresses.store(account, type("Args", (), {"org": None})(), None)
     assert found == {
         "org_id": None,
@@ -655,7 +577,7 @@ def test_the_owners_write_names_the_opened_version_never_the_newer_one_of_the_li
     listed = {"subscriptions": [{"id": REC, "email": "former@example.com"}]}
     monkeypatch.setattr(subscriptions, "overview", overview(listed, {REC: 3}))
     monkeypatch.setattr(
-        subaddresses, "_own_program_opened", lambda _account: (PROGRAM, (2, SIG, "former-gpt@example.com", None))
+        subaddresses, "_own_program_opened", lambda _account: (PROGRAM, (2, SIG, "former-gpt@example.com"))
     )
     found = subaddresses.store(account, type("Args", (), {"org": None})(), None)
     assert found["written"] == []

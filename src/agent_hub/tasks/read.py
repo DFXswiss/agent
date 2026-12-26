@@ -14,8 +14,8 @@
   or memory never measured is null and orders last, as -1), and the cursor the figure.
   `overview` (`working`, `waiting`, `no_agent`) keeps the open tasks of one overview of the start page: their
   attention record (`agent_hub.attention.derive.OVERVIEW`, the one rule of the three numbers) belongs to it;
-  `situation` (HOT-53: `answer`, `person`, `merge`, `decision`, `stuck`, `paused`, `pull`, `result`, `todo`, `working`)
-  the open tasks of one situation (`agent_hub.attention.derive.SITUATIONS`, the start page's tiles); `closed_since` the
+  `situation` (HOT-53: `answer`, `person`, `merge`, `decision`, `stuck`, `paused`, `result`, `todo`, `working`) the
+  open tasks of one situation (`agent_hub.attention.derive.SITUATIONS`, the start page's tiles); `closed_since` the
   tasks closed at or after an instant (the route's `done_today`: the tasks `done_today` counts). Every row carries
   its `attention` (the `attention_row` with the state word, the overview, the situation and the next step; null while
   the backfill has not derived one), so a list never guesses a row's state from its filter.

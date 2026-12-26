@@ -352,7 +352,6 @@ def test_samples_older_than_the_retention_are_pruned(keys: Keys) -> None:
         "subscriptions.fill_usage_hours",
         "subscriptions.warm_signatures",
         "subscriptions.prune_rotations",
-        "subscriptions.check_newest",
     ]
     assert jobs.JOBS[0].interval_seconds == history.SAMPLE_SECONDS
     # the new samples came more than the retention after the old ones: their steps wait for the job

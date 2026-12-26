@@ -247,27 +247,17 @@ def _naming(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[st
 
 
 def naming_of(found: dict[str, Any]) -> dict[str, Any]:
-    """The naming of a title (`agent_platform.subaddresses`): `title` and `address_missing` or `address_fallback` when
-    it names a reason, so the reason reaches every row of the summary and of the history as a field of its own, never
-    only inside a text."""
+    """The naming of a title (`agent_platform.subaddresses`): `title` and `address_missing` when it names a reason, so
+    the reason reaches every row of the summary and of the history as a field of its own, never only inside a text."""
     naming = {"title": str(found["title"])}
-    for reason in ("address_missing", "address_fallback"):
-        if isinstance(found.get(reason), str):
-            naming[reason] = found[reason]
+    if isinstance(found.get("address_missing"), str):
+        naming["address_missing"] = found["address_missing"]
     return naming
-
-
-def _line_name(part: dict[str, Any]) -> str:
-    """The name of a subscription inside a line, with the reason of a stored address behind it: a line has no field for
-    it, and `subscriptions list` gives the lines alone."""
-    fallback = part.get("address_fallback")
-    return str(part["name"]) if fallback is None else f"{part['name']} [address_fallback: {fallback}]"
 
 
 def _named_fields(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """What a summary row says of its naming (11-agent-access.md, ADR-1892 section 6c): `title`, `address_missing` when
-    no address can be shown, `address_fallback` when it is the stored one of an undecodable token, and `name`,
-    the same text as `title`, which earlier answers carried."""
+    no address can be shown, and `name`, the same text as `title`, which earlier answers carried."""
     naming = naming_of(_naming(item, entries))
     return {"name": naming["title"], **naming}
 
@@ -434,7 +424,7 @@ def _owner_requests(
 def _asking_line(found: Json) -> str:
     """The line of the figure "Action needed": the hub's count and in brackets the names of the subscriptions behind
     it in the hub's order, e.g. "Action needed: 2 (seat-a, Team)"; "Action needed: 0" when none asks."""
-    names = ", ".join(_line_name(part) for part in found["subscriptions"])
+    names = ", ".join(part["name"] for part in found["subscriptions"])
     return f"{ASKING_TEXT}: {found['count']}" + (f" ({names})" if names else "")
 
 
@@ -443,7 +433,7 @@ def _held_text(item: dict[str, Any]) -> str:
     subscriptions behind it, e.g. "3 refused by the provider (a new login: Zeta, seat-b, shared-0000b0b0)"; a reason the
     tool does not know as the hub names it."""
     text, action = HELD_TEXTS.get(item["reason"], (item["reason"], None))
-    names = ", ".join(_line_name(part) for part in item.get("subscriptions", []))
+    names = ", ".join(part["name"] for part in item.get("subscriptions", []))
     details = [part for part in (action, names) if part]
     return f"{item['count']} {text}" + (f" ({': '.join(details)})" if details else "")
 

@@ -45,18 +45,6 @@ const PAIRS: Readonly<Record<string, Served>> = {
   'working/starting': served('starting', 'starting', 'working', 'working'),
   'working/quota_wait': served('paused', 'paused', 'working', 'working'),
   'done/closed': served('closed', 'done', null, null),
-  'done/pull_draft': served('pull', 'pull', 'no_agent', 'pull'),
-  'done/pull_conflict': served('pull', 'pull', 'no_agent', 'pull'),
-  'done/pull_checks_red': served('pull', 'pull', 'no_agent', 'pull'),
-  'done/pull_review_defects': served('pull', 'pull', 'no_agent', 'pull'),
-  'done/pull_review_missing': served('pull', 'pull', 'no_agent', 'pull'),
-  'done/pull_checks_missing': served('pull', 'pull', 'no_agent', 'pull'),
-  'done/pull_checks_running': served('pull', 'pull', 'no_agent', 'pull'),
-  'done/pull_person': served('pull', 'pull', 'no_agent', 'pull'),
-  'done/pull_held': served('pull', 'pull', 'no_agent', 'pull'),
-  'done/pull_undecided': served('pull', 'pull', 'no_agent', 'pull'),
-  'done/pull_unread': served('pull', 'pull', 'no_agent', 'pull'),
-  'done/pull_hub_merge': served('pull', 'pull', 'no_agent', 'pull'),
   'done/unstarted': served('none', 'none', 'no_agent', 'todo'),
 };
 

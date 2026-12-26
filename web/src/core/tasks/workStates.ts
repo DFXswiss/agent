@@ -5,7 +5,7 @@
 // rule E-58); this module reads both and derives and adds up nothing. A list of one state is the hub's filter
 // `work_state` (list key `work_state`, `withWorkState`), so its rows are exactly the tasks the counters count for it.
 import { isRecord } from '../registry';
-import { PULL_LACKS, WORK_STATES, type WorkState } from '../store/slices/attention';
+import { WORK_STATES, type WorkState } from '../store/slices/attention';
 import type { StoreState } from '../store/store';
 import { filterKey, parseFilter } from './filters';
 
@@ -68,15 +68,6 @@ export function workStateOf(key: string | null): WorkState | null {
  * contract (`viewColumns` of `./handling` leaves it out, as the handling's).
  */
 export const STATE_COLUMN = 'work_state';
-
-/**
- * The catalog key of a task's state word: the word of its state, or - for a task whose own pull request lacks something
- * else than a person's merge - what is missing, as the hub names it in the record's `reason`.
- */
-export const workStateKey = (state: WorkState, reason?: string): string =>
-  state === 'noagent' && reason !== undefined && PULL_LACKS.includes(reason)
-    ? `attention.reason.${reason}`
-    : `task.work-state.${state}`;
 
 /** The state of a task as the hub names it on its attention record; null while no record (or no state) is known. */
 export function selectWorkState(task: string): (state: StoreState) => WorkState | null {

@@ -363,3 +363,8 @@ def known_user(handle: Callable[[httpx.Request], httpx.Response | None]) -> http
         return found
 
     return httpx.MockTransport(route)
+
+
+async def no_fetch(*args: Any) -> int:
+    """A Git fetch that brings no blob (stands in for `objects.fetch`): GitHub refused it."""
+    return 0

@@ -143,7 +143,7 @@ def test_the_hosted_orchestrator_is_created_in_the_private_organization(world: W
     assert response.status_code == 200, response.text
     task = response.json()["task"]
     assert task["agent_profile"] == BUILTIN[ORCHESTRATOR].as_json()
-    assert task["agent_profile"]["operations"] == sorted(ORCHESTRATOR_OPERATIONS)  # ADR-912, ADR-2807
+    assert task["agent_profile"]["operations"] == sorted(ORCHESTRATOR_OPERATIONS)  # its read-only lookups, ADR-912
     assert rows(world.hub, "SELECT user_id::text, task_id::text FROM hub.hosted_orchestrator") == [
         (user.id, sent["task_id"])
     ]

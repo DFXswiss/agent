@@ -64,32 +64,28 @@ that an open question (rule 3a) comes before the record of every other rule but 
    session, if any); a task the hub's supervision escalated under the newest input of a person
    (`Inputs.pulls_unfinished`, ADR-1490: a pull request it changed for that input lacks a clean review of its head, and
    a wake of the session did not finish it) → `blocked/pulls_unfinished` (ref: the main session); a task with a pull
-   request of its own that is neither merged nor closed (HOT-53: `hub.pr_link` with a session and no `outcome`) → what
-   the pull request furthest from its merge lacks (`Inputs.pull`, `agent_hub.attention.pulls`): `needs_decision/merge`
-   only when every one of them fulfils its merge conditions at its head and a person's merge is all that is missing,
-   else `done/pull_*` (`PULL_LACKS`: nobody is asked, the task's agent, the hub or another person has the next step);
-   neither has a ref, the entry names its pull requests itself; a task that never had a main session (a captured task
-   nobody started) → `done/unstarted` (HOT-53: no agent ever worked on it, so no result is ready); otherwise
-   `done/idle`.
+   request of its own that is neither merged nor closed
+   (`Inputs.pulls_open`, HOT-53: `hub.pr_link` with a session and no `outcome`) → `needs_decision/merge` (no ref: the
+   entry names its pull requests itself); a task that never had a main session (a captured task nobody started) →
+   `done/unstarted` (HOT-53: no agent ever worked on it, so no result is ready); otherwise `done/idle`.
 
 The mappings are tables: a later package adds a reason by a row here and in `contracts/enums/attention.json` (the
 contract test compares `CATEGORIES` with the enum). Only `needs_decision` and `blocked` records carry a ref; a record
 of `working` or `done` names no object (a phase change inside `working` is no new occasion).
 
 The overview of the open tasks (`OVERVIEW`, `overview_of`) reads only these records: `working` is "In progress",
-`needs_decision` "Waiting for a person", `blocked`, `done/idle`, `done/pull_*` and `done/unstarted` "No agent";
-`done/closed` is not open.
+`needs_decision` "Waiting for a person", `blocked`, `done/idle` and `done/unstarted` "No agent"; `done/closed` is not
+open.
 
 The situation of an open task (`SITUATIONS`, `situation_of`; HOT-53, ADR-387 section 4) splits these overviews into what
 really is the matter, one situation per record: `answer` (a question or an approval waits for its person), `person` (a
-task assigned to a person who has not begun), `merge` (its pull requests are finished and wait for a person's merge),
-`decision` (another decision of a person: a connection, credit, a device, model quota), `stuck` (every other `blocked`
-record: somebody must push it), `paused` (`blocked/quota_wait`: it waits for model quota and continues by itself, the
-card's "Paused"; `blocked/urgency_hold`: the urgency rule holds it while its organization's free subscription quota is
-low, ADR-1148), `pull` (`done/pull_*`: its pull request lacks something other than a person's merge, which the reason
-names), `result` (`done/idle`: the agent ended its turn, nothing is open, nobody booked it done), `todo`
-(`done/unstarted`: nobody started an agent on it) and `working`. Each lies in exactly one overview, so the start page,
-the task overview and the tools count the same tasks.
+task assigned to a person who has not begun), `merge` (its pull request waits for the merge), `decision` (another
+decision of a person: a connection, credit, a device, model quota), `stuck` (every other `blocked` record: somebody must
+push it), `paused` (`blocked/quota_wait`: it waits for model quota and continues by itself, the card's "Paused";
+`blocked/urgency_hold`: the urgency rule holds it while its organization's free subscription quota is low, ADR-1148),
+`result` (`done/idle`: the agent ended its turn, nothing is open, nobody booked it done), `todo` (`done/unstarted`:
+nobody started an agent on it) and `working`. Each lies in exactly one overview, so the start page, the task overview
+and the tools count the same tasks.
 
 The task state of the web client's design DFX Work (`WORK_STATES`, `work_state_of`) joins both for every record:
 `merge` (the situation), `waiting`, `working` and `noagent` (the rest of each overview) and `done` (`done/closed`).
@@ -112,24 +108,6 @@ from uuid import UUID
 
 NEEDS_DECISION, BLOCKED, WORKING, DONE = "needs_decision", "blocked", "working", "done"
 ASCENDING, DESCENDING = "since_asc", "since_desc"
-PULL_LACKS = (
-    "pull_draft",
-    "pull_conflict",
-    "pull_checks_red",
-    "pull_review_defects",
-    "pull_review_missing",
-    "pull_checks_missing",
-    "pull_checks_running",
-    "pull_person",
-    "pull_held",
-    "pull_undecided",
-    "pull_unread",
-    "pull_hub_merge",
-)
-"""Rule 6: what an open pull request of an idle task lacks when it does not wait for a person's merge, the furthest
-from its merge first (`agent_hub.attention.pulls` finds the code): it is a draft, conflicts, has a failed check, a
-review with defects, a missing review, checks that did not run or still run, waits for a named person, is held by
-another condition, has no decision of the hub yet, is not read by the hub, or lacks nothing and the hub merges it."""
 CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
     {
         NEEDS_DECISION: (
@@ -168,7 +146,7 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
             DESCENDING,
             ("queued", "starting", "working", "operation", "subagents", "github_wait", "model_retry"),
         ),
-        DONE: (DESCENDING, ("idle", "closed", "unstarted", *PULL_LACKS)),
+        DONE: (DESCENDING, ("idle", "closed", "unstarted")),
     }
 )
 """Category → (list order, reasons): a copy of `contracts/enums/attention.json` (a test compares them)."""
@@ -259,13 +237,10 @@ BEFORE_ANSWER = frozenset({"credit_empty", "device_missing", "quota_choice"})
 question - credit, a device, model quota: without them the answer cannot run."""
 ASSIGNED: Outcome = (NEEDS_DECISION, "assigned")
 """Rule 6 (ADR-351): a task captured for another person waits for that person (ref kind `user`)."""
-IDLE = "idle"
-"""Rule 6: the agent ended its turn and nothing is open."""
 UNSTARTED = "unstarted"
 """Rule 6 (HOT-53): a task that never had a main session - nobody started an agent on it."""
 MERGE: Outcome = (NEEDS_DECISION, "merge")
-"""Rule 6 (HOT-53): every open pull request of an idle task fulfils its merge conditions at its head, and a person's
-merge is all that is missing."""
+"""Rule 6 (HOT-53): an idle task whose own pull request is neither merged nor closed waits for the merge."""
 CONFLICT_UNTOLD: Outcome = (BLOCKED, "conflict_untold")
 """Rule 6 (ADR-608 amendment of 2026-12-12): an idle task with a link in a stored conflict that no session was told of
 past the bound (`agent_hub.contexts.watch.tasks_untold`); the link names why. A link nobody read claims no conflict
@@ -311,7 +286,7 @@ OVERVIEW: Mapping[str, tuple[str, ...]] = MappingProxyType(
 falls into exactly one overview except `done/closed` (a closed task is not open); see `overview_of`."""
 SITUATION_ANSWER, SITUATION_PERSON, SITUATION_MERGE, SITUATION_DECISION = "answer", "person", "merge", "decision"
 SITUATION_STUCK, SITUATION_PAUSED = "stuck", "paused"
-SITUATION_PULL, SITUATION_RESULT, SITUATION_TODO, SITUATION_WORKING = "pull", "result", "todo", "working"
+SITUATION_RESULT, SITUATION_TODO, SITUATION_WORKING = "result", "todo", "working"
 SITUATIONS: Mapping[str, tuple[str, tuple[str, ...] | None]] = MappingProxyType(
     {
         # in the order of the start page: what a person must do first
@@ -321,7 +296,6 @@ SITUATIONS: Mapping[str, tuple[str, tuple[str, ...] | None]] = MappingProxyType(
         SITUATION_DECISION: (NEEDS_DECISION, None),
         SITUATION_STUCK: (BLOCKED, None),
         SITUATION_PAUSED: (BLOCKED, (QUOTA_WAIT[1], URGENCY_HOLD[1])),
-        SITUATION_PULL: (DONE, PULL_LACKS),
         SITUATION_RESULT: (DONE, None),
         SITUATION_TODO: (DONE, (UNSTARTED,)),
         SITUATION_WORKING: (WORKING, None),
@@ -337,7 +311,6 @@ SITUATION_OVERVIEW: Mapping[str, str] = MappingProxyType(
         SITUATION_DECISION: OVERVIEW_WAITING,
         SITUATION_STUCK: OVERVIEW_NO_AGENT,
         SITUATION_PAUSED: OVERVIEW_NO_AGENT,
-        SITUATION_PULL: OVERVIEW_NO_AGENT,
         SITUATION_RESULT: OVERVIEW_NO_AGENT,
         SITUATION_TODO: OVERVIEW_NO_AGENT,
         SITUATION_WORKING: OVERVIEW_WORKING,
@@ -347,7 +320,7 @@ SITUATION_OVERVIEW: Mapping[str, str] = MappingProxyType(
 WORK_MERGE, WORK_WAITING, WORK_WORKING, WORK_NO_AGENT, WORK_DONE = "merge", "waiting", "working", "noagent", "done"
 WORK_STATES = (WORK_MERGE, WORK_WAITING, WORK_WORKING, WORK_NO_AGENT, WORK_DONE)
 """The five task states of the web client's design DFX Work (06-web.md section 5.1a), in its order: `merge` (the
-situation `merge`: an idle task whose own pull requests wait for a person's merge), `waiting` (every other record of the
+situation `merge`: an idle task whose own pull request waits for its merge), `waiting` (every other record of the
 overview `waiting`: a person must answer, approve or decide), `working` (the overview `working`: an agent works or its
 start waits for a place), `noagent` (the overview `no_agent`: no agent works and nobody is asked, the task is not
 closed) and `done` (`done/closed`). Every record lies in exactly one of them (`work_state_of`)."""
@@ -361,9 +334,7 @@ AGENT_STATES: Mapping[str, Mapping[str, str]] = MappingProxyType(
     {
         NEEDS_DECISION: MappingProxyType({ASSIGNED[1]: "assigned", MERGE[1]: "merge", "": "question"}),
         BLOCKED: MappingProxyType({QUOTA_WAIT[1]: "paused", URGENCY_HOLD[1]: "paused", "": "failed"}),
-        DONE: MappingProxyType(
-            {CLOSED: "closed", UNSTARTED: "none", **dict.fromkeys(PULL_LACKS, "pull"), "": "result"}
-        ),
+        DONE: MappingProxyType({CLOSED: "closed", UNSTARTED: "none", "": "result"}),
         # `working/quota_wait`: a record stored before 2026-12-01 (ADR-081's move to `blocked`) is paused as well;
         # `working/model_retry`: the session stands still until the platform continues its turn (P1 of 2026-12-22: a
         # task refused with a `429` must not say `working` while nothing runs)
@@ -381,10 +352,9 @@ AGENT_STATES: Mapping[str, Mapping[str, str]] = MappingProxyType(
 """The one state word of a task (06-web.md section 4.0, "One state per card"): category → reason → state, `""` every
 other reason of the category. The words are `working` (an agent works, also while an action of it runs or waits for
 the GitHub quota, or its helpers work), `result` (the agent ended its turn), `question` (a person must answer, approve
-or decide), `merge` (its pull requests are finished and wait for a person's merge), `pull` (a pull request of it lacks
-something else, which the clients name by the reason), `assigned` (it waits for its person), `starting` (it waits for a
-computer or starts), `failed` (stuck), `paused` (it waits for model quota, the platform continues a turn a model refusal
-ended at a known time, or the urgency rule holds it), `closed` and `none` (nobody started an agent on it).
+or decide), `merge` (its pull request waits for the merge), `assigned` (it waits for its person), `starting` (it waits
+for a computer or starts), `failed` (stuck), `paused` (it waits for model quota, the platform continues a turn a model
+refusal ended at a known time, or the urgency rule holds it), `closed` and `none` (nobody started an agent on it).
 Every record of the hub derives the task's state at its write, so the word needs no other input."""
 SINCE_KINDS: Mapping[str, str] = MappingProxyType(
     {
@@ -392,7 +362,6 @@ SINCE_KINDS: Mapping[str, str] = MappingProxyType(
         "result": "done",
         "question": "needs_decision",
         "merge": "needs_decision",
-        "pull": "pull",
         "assigned": "needs_decision",
         "starting": "starting",
         "failed": "blocked",
@@ -592,10 +561,8 @@ class Inputs:
     retry_until: datetime | None = None
     """The earliest time the platform continues a turn of a live session of the task that a model rate limit, an
     overload or a server error ended (FIX-02 amendment 2026-12-11), else None."""
-    pull: str | None = None
-    """What the open pull request of the task that is furthest from its merge lacks (rule 6, read only for an idle
-    task): one of `PULL_LACKS`, `merge` when every one only waits for a person's merge, None without an open one
-    (`agent_hub.attention.pulls.lacks_sent`)."""
+    pulls_open: bool = False
+    """A pull request the task opened is neither merged nor closed (HOT-53, rule 6)."""
     conflict_untold: bool = False
     """A link the task watches is in a stored conflict that no session was told of past the bound (ADR-608 amendment
     of 2026-12-12, rule 6, `agent_hub.contexts.watch.tasks_untold`)."""
@@ -715,11 +682,11 @@ def _idle(inputs: Inputs) -> Attention:
     held = _held_pulls(inputs)
     if held is not None:
         return _session(held, inputs.main_id)
-    if inputs.pull is not None:
-        return Attention(*MERGE) if inputs.pull == MERGE[1] else Attention(DONE, inputs.pull)
+    if inputs.pulls_open:
+        return Attention(*MERGE)
     if inputs.main_id is None:
         return Attention(DONE, UNSTARTED)
-    return Attention(DONE, IDLE)
+    return Attention(DONE, "idle")
 
 
 def _by_state(inputs: Inputs) -> Attention:

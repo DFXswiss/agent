@@ -112,7 +112,6 @@ describe('the overview of the open tasks (ADR-108)', () => {
       'decision',
       'stuck',
       'paused',
-      'pull',
       'result',
       'todo',
       'working',

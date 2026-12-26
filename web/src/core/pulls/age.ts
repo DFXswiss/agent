@@ -4,8 +4,7 @@
 // query `age`; the hub filters and counts (rule E-58), the client only names the choice.
 //
 // The address of before named the old figure "Older than 24 h" as `age=stale`: such a link keeps working and means
-// "> 24h" (`ageOf`). "All" is `all` in the address, and any other value names no choice (`filters.ts`, which also holds
-// the default of the one page).
+// "> 24h" (`ageOf`). Any other value is no choice and shows "All".
 
 /** The key of the address that holds the chosen age, the key the list's former filter "Age" had as well. */
 export const AGE_KEY = 'age';
@@ -17,7 +16,7 @@ export type AgeChoice = (typeof AGE_CHOICES)[number];
 /** The former value of the address for "older than 24 hours" (the figure and the list filter of before). */
 export const FORMER_STALE = 'stale';
 
-/** The age a value of the address names, null for any other value. */
+/** The choice a value of the address names, null for "All" (also for any value that is no choice). */
 export function ageOf(value: string): AgeChoice | null {
   if (value === FORMER_STALE) return '24h';
   return (AGE_CHOICES as readonly string[]).includes(value) ? (value as AgeChoice) : null;

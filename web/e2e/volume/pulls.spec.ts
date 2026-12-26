@@ -26,8 +26,7 @@ export const COVERS = [
 test('route:/o/:org/w/:wg/pulls', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/w/:wg/pulls',
-    // every pull request: without the two filters the page starts with the reader's own older than 24 hours
-    path: orgPath(volume.data, `/w/${volume.data.wg}/pulls?person=all&age=all`),
+    path: orgPath(volume.data, `/w/${volume.data.wg}/pulls`),
     ready: (page) => page.getByTestId('pulls.item').first(),
     primary: (page) => page.getByTestId('pulls.link.open'),
   });
@@ -58,8 +57,8 @@ test('route:/o/:org/pulls/people', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/pulls/people',
     path: orgPath(volume.data, '/pulls/people'),
-    // every person with the hub's numbers below the chart of the one page, each a choice of its filter (the shared list
-    // `pulls.people`); the address names no filter, so the way there sets both to `all`
+    // every person as a choice of the filter at the top of the one page, with the hub's numbers (the shared list
+    // `pulls.people`)
     ready: (page) => page.getByTestId('pulls.one.person').first(),
     primary: (page) => page.getByTestId('pulls.one.title'),
     also: ['list:pulls.people'],

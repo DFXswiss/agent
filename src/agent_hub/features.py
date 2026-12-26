@@ -397,10 +397,8 @@ reports it (`POST /v1/device/work-placements/report`), the source ends it (`POST
 Off, no new placement is made: every start of the kind `work` is admitted as before (`agent_hub.capacity.starts`),
 also for a caller with the feature, and the admission reads nothing more for it. The switch gates only new placements:
 a placement made while it was on is settled after it went off - an unstarted one is withdrawn at its ticket's next
-poll or close, and the job `workplace.switched_off` ends every running one, whose VM no session can call any more, and
-an unstarted one whose source fell silent (`agent_hub.workplace.jobs`; on, it runs no statement); the reports, the
-cancel and the target's `work_placements` are served meanwhile - so switching off never strands a live placement. It
-stays off until the session's calls can reach a placed VM between two
+poll or close, a running one keeps its reports, its cancel and its target's `work_placements` until its VM ends - so
+switching off never strands a live placement. It stays off until the session's calls can reach a placed VM between two
 devices (the stream of #1776, the runner's wiring)."""
 GITHUB_HOOK_KINDS = "github_hook_kinds"
 """The kinds `owner` and `app` of a GitHub webhook (ADR-1937 W2, ADR-2032 S2, `agent_hub.webhooks`): on, the webhook

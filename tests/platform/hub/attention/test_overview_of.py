@@ -11,7 +11,6 @@ import pytest
 from agent_hub.attention.derive import (
     CATEGORIES,
     OVERVIEW,
-    PULL_LACKS,
     SITUATION_OVERVIEW,
     SITUATIONS,
     Attention,
@@ -90,17 +89,13 @@ def test_every_situation_lies_in_one_overview_and_covers_every_reason_once() -> 
     assert set(SITUATION_OVERVIEW) == set(SITUATIONS)
 
 
-def test_an_idle_task_waits_for_the_merge_only_when_nothing_else_is_missing() -> None:
+def test_an_idle_task_with_an_open_pull_request_waits_for_the_merge() -> None:
     idle = Inputs(task_state="idle", task_reason=None, main_id=UUID("0190f000-0000-7000-8000-0000000000b2"))
     assert derive(idle) == Attention("done", "idle")
-    assert derive(replace(idle, pull="merge")) == Attention("needs_decision", "merge")
-    # every other lack is named, waits for nobody and stands in its own situation
-    for lack in PULL_LACKS:
-        assert derive(replace(idle, pull=lack)) == Attention("done", lack)
-        assert (situation_of("done", lack), overview_of("done", lack)) == ("pull", "no_agent")
+    assert derive(replace(idle, pulls_open=True)) == Attention("needs_decision", "merge")
     # an assignment to a person who has not begun comes first
     person = UUID("0190f000-0000-7000-8000-0000000000a1")
-    assert derive(replace(idle, main_id=None, pull="merge", assigned_to=person)) == Attention(
+    assert derive(replace(idle, main_id=None, pulls_open=True, assigned_to=person)) == Attention(
         "needs_decision", "assigned", "user", person
     )
 

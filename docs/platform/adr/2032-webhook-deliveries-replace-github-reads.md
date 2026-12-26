@@ -297,6 +297,12 @@ Amended (#2326), a hardening of step 1 (#2442): a covered link whose title and t
 The query's answer is taken for that judgement only when GitHub had settled the merge state, the answer holds the title, the text and the changed file count, and the author is a user or a bot; every other answer is read with REST as before (note 16 of [runner-background.md](../github-request-inventory/runner-background.md)).
 It replaces no read by the mirror, so section 3.7 does not apply to it.
 
+Amended on 2026-12-26 (#3032), a slice of S11, step 4 of the order above, without a switch and without the mirror's tables S11 still waits for:
+
+- The outcome round asks the hub for a pull request of a core repository its conflict watch holds no state of, and takes open, merged or closed, GitHub's time, the merged head and the base from the reader's row (B-032, B-033).
+- The hub answers under the rules of the facts of a write (`agent_hub.pulls.device_pull`): a reader that is `ok`, a row at most 120 seconds old and no unread write of the task; every other answer is today's read at GitHub (section 3.5).
+- The conflict watch no longer reads a due title and text with REST because GitHub had not settled the merge state or because the link named itself after the round's first query (B-003, notes 17 and 18 of [runner-background.md](../github-request-inventory/runner-background.md)).
+
 ## 10. Open decisions of the owner
 
 Amended on 2026-12-23: O-2 and O-3 are decided, both as recommended.

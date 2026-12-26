@@ -521,7 +521,7 @@ def _jwt(claims: Json) -> str:
     return f"{part({'alg': 'RS256'})}.{part(claims)}.c2ln"
 
 
-@pytest.mark.parametrize("case", ["address", "no_address", "kept", "logged_out", "not_logged_in", "author", "epoch"])
+@pytest.mark.parametrize("case", ["address", "no_address", "not_logged_in", "author", "epoch"])
 def test_the_organizations_program_login_is_opened_and_titled_in_the_list(account: Account, case: str) -> None:
     # finding 7 of the second review of #2312: the same opener, token reader and naming as every other row; `bob` is a
     # member who reads no credential key of the organization
@@ -529,8 +529,6 @@ def test_the_organizations_program_login_is_opened_and_titled_in_the_list(accoun
     bodies = {
         "address": {"token": _jwt({"email": "org-gpt@example.com"}), "kind": "oauth_login"},
         "no_address": {"token": "pasted-token", "kind": "oauth_login"},
-        "kept": {"token": "pasted-token", "email": "kept@example.com"},
-        "logged_out": {"relogin": "logged_out", "email": "kept@example.com"},
         "not_logged_in": {"kind": "oauth_login"},
     }
     plain = body_json(bodies[case]) if case in bodies else None
@@ -549,14 +547,6 @@ def test_the_organizations_program_login_is_opened_and_titled_in_the_list(accoun
         expected.update(status="logged_in", title="org-gpt@example.com", email="org-gpt@example.com")
     elif case == "no_address":
         expected.update(status="logged_in", **subaddresses.missing("program", rid))
-    elif case in ("kept", "logged_out"):
-        # Review 2 of #2748: the stored address of an undecodable token names its reason, a logged-out login none
-        expected.update(title="kept@example.com", email="kept@example.com")
-        expected.update(
-            {"status": "logged_in", "address_fallback": "token_unreadable"}
-            if case == "kept"
-            else {"status": "not_logged_in"}
-        )
     elif case == "not_logged_in":
         expected.update(status="not_logged_in", **subaddresses.missing("program", rid))
     else:

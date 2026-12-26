@@ -255,7 +255,7 @@ export function RowState({ item, label }: { readonly item: TaskItemData; readonl
       data-agent={item.attention?.agent_state ?? ''}
       data-label={label}
     >
-      {state !== null && <WorkStateWord state={state} reason={item.attention?.reason} />}
+      {state !== null && <WorkStateWord state={state} />}
     </span>
   );
 }

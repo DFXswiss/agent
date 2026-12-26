@@ -19,10 +19,6 @@ Where no address can be shown the entry says exactly that with the subscription'
 reader - `unopened`, `unloaded`, `none`, `unverifiable`, `program`, `file`, `gone`) and carries `address_missing` with
 the reason. The steps name the tool's own command where the page names a visit of “My subscriptions”.
 
-A login of the second program whose token cannot be decoded is named by the address its record keeps; every answer that
-shows, stores or compares that address carries `address_fallback` with the reason (`token_unreadable`), never a part of
-the token. A logged-out login has no token, so its record is the only source and no fallback happens.
-
 `subscriptions addresses [--org <org_id>]` (`store`) stores the addresses that are due: without `--org` those of the
 caller's own records (`own_addresses` of `GET /v1/me/subscriptions`), opened with the caller's `CK`; with `--org` those
 of the organization's records (`addresses` and `records` of `GET /v1/orgs/{org}/subscriptions?records=sealed`), opened
@@ -126,9 +122,10 @@ def missing(reason: str, record_id: str, *, org: str | None = None, label: str |
     return {"title": text, "address_missing": reason}
 
 
-def _claims(token: object) -> dict[str, Any] | None:
-    """The claims in the payload of a JWT, only read; None for a token that is no JWT or whose payload cannot be
-    decoded."""
+def token_address(token: object) -> str | None:
+    """The address the access token of the second program's login names (`tokenAddress` of the web): the payload of a
+    JWT, only read - the record holding it was verified and opened before -, its `PROFILE_CLAIM`.`email`, else a plain
+    `email` claim; None for a token that is no JWT or names no address in the form of the record."""
     if not isinstance(token, str):
         return None
     parts = token.split(".")
@@ -139,15 +136,7 @@ def _claims(token: object) -> dict[str, Any] | None:
         claims = json.loads(payload.decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
         return None
-    return claims if isinstance(claims, dict) else None
-
-
-def token_address(token: object) -> str | None:
-    """The address the access token of the second program's login names (`tokenAddress` of the web): the payload of a
-    JWT, only read - the record holding it was verified and opened before -, its `PROFILE_CLAIM`.`email`, else a plain
-    `email` claim; None for a token that is no JWT or names no address in the form of the record."""
-    claims = _claims(token)
-    if claims is None:
+    if not isinstance(claims, dict):
         return None
     profile = claims.get(PROFILE_CLAIM)
     email = (
@@ -159,27 +148,9 @@ def token_address(token: object) -> str | None:
 def program_address(body: dict[str, Any]) -> str | None:
     """The address of an opened login of the second program: the one its access token names (`token_address`), else the
     `email` the record keeps, for a token that names no address as for a logged-out login without one (ADR-1882,
-    amendment of 2026-12-24); `address_fallback` names why for a token that cannot be decoded."""
+    amendment of 2026-12-24)."""
     kept = body.get("email")
     return token_address(body.get("token")) or (kept if is_address(kept) else None)
-
-
-TOKEN_UNREADABLE = "token_unreadable"
-"""The reason of `address_fallback`: the login holds a token whose payload cannot be decoded."""
-
-
-def address_fallback(body: dict[str, Any]) -> str | None:
-    """Why `program_address` takes the address the record keeps although the login holds a token: `TOKEN_UNREADABLE`;
-    None for a token that can be decoded, for a logged-out login (no token: the record is the only source) and for a
-    record that keeps no address. The reason holds nothing of the token."""
-    if not body.get("token") or _claims(body["token"]) is not None or not is_address(body.get("email")):
-        return None
-    return TOKEN_UNREADABLE
-
-
-def fallback_field(reason: str | None) -> dict[str, str]:
-    """The field that names the reason beside the address, none without a fallback."""
-    return {} if reason is None else {"address_fallback": reason}
 
 
 def hub_address(value: object) -> tuple[dict[str, Any] | None, str | None] | None:
@@ -263,36 +234,28 @@ def own_title(entry: dict[str, Any]) -> dict[str, Any]:
     return {"title": email} if is_address(email) else missing("none", record_id)
 
 
-Program = tuple[str, str | None, str | None]
-"""An opened login of the second program: its record ID, its address (`program_address`) and why that is the stored
-one (`address_fallback`)."""
-
-
-def program_title(found: Program | str | None, record_id: str) -> dict[str, Any]:
+def program_title(found: tuple[str, str | None] | str | None, record_id: str) -> dict[str, Any]:
     """The title of the own login of the second program (`programAddress` of the web) from `own_program`: its
-    address (`program_address`), with `address_fallback` when it names a reason, `program` for a record that names
-    none, `unopened` for a login that does not open, `unloaded` for another or no login."""
+    address (`program_address`), `program` for a record that names none, `unopened` for a login that does not open,
+    `unloaded` for another or no login."""
     if found == "unopened":
         return missing("unopened", record_id)
     if not isinstance(found, tuple) or found[0] != record_id:
         return missing("unloaded", record_id)
-    _id, email, fallback = found
-    if email is None:
-        return missing("program", record_id)
-    return {"title": email, "email": email, **fallback_field(fallback)}
+    return missing("program", record_id) if found[1] is None else {"title": found[1], "email": found[1]}
 
 
-def own_program(account: Any) -> Program | str | None:
-    """`(record ID, address, why it is the stored one)` of the caller's own login of the second program, opened with
-    its `CK` (`orgsubs._own_program`); None without one, `unopened` when it does not open."""
+def own_program(account: Any) -> tuple[str, str | None] | str | None:
+    """`(record ID, address)` of the caller's own login of the second program, opened with its `CK`
+    (`orgsubs._own_program`); None without one, `unopened` when it does not open."""
     found = _own_program_opened(account)
-    return found if not isinstance(found, tuple) else (found[0], found[1][2], found[1][3])
+    return found if not isinstance(found, tuple) else (found[0], found[1][2])
 
 
-def _own_program_opened(account: Any) -> tuple[str, tuple[int, str, str | None, str | None]] | str | None:
-    """`(record ID, (version of its verified header, its signature, address, why it is the stored one))` of the
-    caller's own login of the second program (`own_program`); None without one, `unopened` when it does not open or its
-    body does not pass `contracts/credentials/openai_subscription.json` (`valid_program_subscription`)."""
+def _own_program_opened(account: Any) -> tuple[str, tuple[int, str, str | None]] | str | None:
+    """`(record ID, (version of its verified header, its signature, address))` of the caller's own login of the second
+    program (`own_program`); None without one, `unopened` when it does not open or its body does not pass
+    `contracts/credentials/openai_subscription.json` (`valid_program_subscription`)."""
     from agent_platform import orgsubs, subscriptions  # noqa: PLC0415 - both name subscriptions by this module
     from agent_platform.credentials import valid_program_subscription  # noqa: PLC0415
 
@@ -306,7 +269,7 @@ def _own_program_opened(account: Any) -> tuple[str, tuple[int, str, str | None, 
     try:
         if not valid_program_subscription(body):
             return "unopened"
-        return record_id, (version, sig, program_address(body), address_fallback(body))
+        return record_id, (version, sig, program_address(body))
     finally:
         body.clear()
 
@@ -400,11 +363,10 @@ def _sealed(
     return found, unread
 
 
-Opened = dict[str, tuple[int, str, str | None, str | None]]
+Opened = dict[str, tuple[int, str, str | None]]
 """What the writer opened of its records, by record ID: the version of the verified header, the signature of that
-record (`sig`), the address the record names (None when it names none) and why that is the stored one of a login of the
-second program (`address_fallback`, None without a fallback and for the first program). A record that does not verify or
-open, or whose body does not pass its contract, is not named: nothing of it is written."""
+record (`sig`) and the address the record names (None when it names none). A record that does not verify or open, or
+whose body does not pass its contract, is not named: nothing of it is written."""
 
 
 def _own_emails(account: Any) -> tuple[list[dict[str, Any]], Opened]:
@@ -422,7 +384,7 @@ def _own_emails(account: Any) -> tuple[list[dict[str, Any]], Opened]:
             if item.get("status") == "unverifiable" or "unverifiable" in item or record_id not in versions:
                 continue
             email = item.get("email") if is_address(item.get("email")) else None
-            emails[record_id] = (*versions[record_id], email, None)
+            emails[record_id] = (*versions[record_id], email)
     if any(entry.get("kind") == PROGRAM_KIND for entry in entries):
         program = _own_program_opened(account)
         if isinstance(program, tuple):
@@ -458,7 +420,7 @@ def _org_records(account: Any, org: str, answer: dict[str, Any], keys: dict[int,
             continue
         # the version of the record this answer carried and the writer verified, never the `version` of `addresses`:
         # the hub reads the two in separate statements, so a login may store a new version in between
-        emails[record_id] = (int(str(header["version"])), str(record["sig"]), email, None)
+        emails[record_id] = (int(str(header["version"])), str(record["sig"]), email)
     return emails
 
 
@@ -480,8 +442,7 @@ def _org_program(log: Any, readers: frozenset[str], keys: dict[int, bytes], org:
     try:
         if not valid_program_subscription(body):
             return {}
-        opened = (version, str(record["sig"]), program_address(body), address_fallback(body))
-        return {str(header.get("id")): opened}
+        return {str(header.get("id")): (version, str(record["sig"]), program_address(body))}
     finally:
         body.clear()
 
@@ -559,9 +520,7 @@ def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
     Each write names the version and the signature of the record the command opened and verified, never the `version`
     of the entry beside it.
     A record due in more than `MAX_WRITE` organizations is written in several requests: when a later one is refused,
-    `written` names the organizations the earlier ones stored and `skipped` the refusal with the others (`orgs`).
-    An entry of either list whose address is the stored one because the login's token cannot be decoded carries
-    `address_fallback` with the reason."""
+    `written` names the organizations the earlier ones stored and `skipped` the refusal with the others (`orgs`)."""
     from agent_platform.eventio import uuid_argument  # noqa: PLC0415
 
     org = None if args.org is None else uuid_argument(args.org)
@@ -577,7 +536,7 @@ def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
             if entry["due"] or entry["sealed"]:
                 skipped.append(_skip(record_id, "unreadable"))
             continue
-        version, sig, email, _fallback = emails[record_id]
+        version, sig, email = emails[record_id]
         orgs = _targets(opener, entry, email)
         if not orgs:
             continue
@@ -599,7 +558,4 @@ def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
             written.append(done if email is not None else {**done, "ended": True})
         if refused is not None:
             skipped.append(refused)
-    for item in (*written, *skipped):
-        if item["id"] in emails:
-            item.update(fallback_field(emails[item["id"]][3]))
     return {"org_id": org, "written": written, "skipped": skipped}

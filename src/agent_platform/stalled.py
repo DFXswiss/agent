@@ -9,9 +9,8 @@ A task is `stalled` when all of these hold:
 
 1. its state is `idle` and its main session is `idle` or `suspended` (`IDLE_MAIN`; without a main session never);
 2. the hub's attention record names one of the situations `CANDIDATES` (`result`: the agent ended its turn and nothing
-   is open; `merge`: its pull requests wait for a person's merge; `pull`: one of them lacks something else) or there is
-   no record (an older hub) - never a question, an approval, a task assigned to a person, another decision, a quota
-   pause or work the platform continues by itself;
+   is open; `merge`: its pull request waits for the merge) or there is no record (an older hub) - never a question, an
+   approval, a task assigned to a person, another decision, a quota pause or work the platform continues by itself;
 3. nothing waits for a person: no `human.question`, `human.approval` or `person.request` of the task that is not final,
    no question or approval the hub keeps open (`tasks.asks_person`), and no task a `person.request` of the task
    captured (its verified `operation.result` names it, ADR-351) that is not closed yet;
@@ -50,7 +49,7 @@ from agent_runner.crypto.log.state import WG
 
 STALLED = "stalled"
 """The category of `task overview|list --overview stalled` and the field of a stalled row."""
-CANDIDATES = ("result", "merge", "pull")
+CANDIDATES = ("result", "merge")
 """The hub's situations of an idle task that may be stalled (module docstring, rule 2)."""
 IDLE_MAIN = ("idle", "suspended")
 ASKING = ("human.question", "human.approval", "person.request")

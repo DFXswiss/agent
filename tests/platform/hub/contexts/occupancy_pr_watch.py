@@ -19,7 +19,6 @@ import psycopg
 import pytest
 
 from agent_hub.crypto import context
-from agent_hub.scheduler import signals as scheduler_signals
 from tests.platform.hub.automerge.reasons_timing import SEEDED as WATCH_SEEDED
 from tests.platform.hub.automerge.reasons_timing import prepare
 from tests.platform.hub.conftest import HubDatabase
@@ -67,13 +66,11 @@ def conflict_started(
     central_images: Switched,
 ) -> None:
     """A reported conflict of each watched pull request, each after its task's main session failed (outside the
-    measure); each call starts a new main session. The hub places that session after the answer, on the scheduler's
-    worker (ADR-2431): it is done before the next call, which would else wait for the audit lock the placement holds."""
+    measure); each call starts a new main session."""
     desk, watched = checkpoints.outbox.desk, estate
     central_images.seed(migrated_db)
 
     def ended(index: int) -> None:  # the task's main session failed for a cause the platform restarts
-        scheduler_signals.wait()
         failed_session(desk, watched[index][1], "guest_unreachable")
         desk.hub.clock.advance(1)
 
@@ -91,6 +88,5 @@ def conflict_started(
         assert response.json()["items"][0].get("wake") == "started", response.text
 
     found = measured(desk.hub, monkeypatch, ended, reported)
-    scheduler_signals.wait()  # the last call's placement counts the occupancy as well (`central_images.check`)
     central_images.check()
     held("POST /v1/device/pr-watch (a conflict starts a new main session)", central_images, found)

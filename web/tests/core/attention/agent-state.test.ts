@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { AGENT_STATES, agentDetail, type AgentState } from '../../../src/core/attention/agent-state';
-import { PULL_LACKS, SINCE_KINDS } from '../../../src/core/store/slices/attention';
+import { SINCE_KINDS } from '../../../src/core/store/slices/attention';
 import { WEB_DIR } from '../../helpers';
 
 const catalog = (locale: string) =>
@@ -36,16 +36,6 @@ describe('the one state of a card', () => {
     expect(de['state.result']).toBe('Ergebnis liegt vor – wartet auf dich');
   });
 
-  it('has one text per thing a pull request lacks in both languages, and none says it waits for a merge', () => {
-    const texts = (words: Record<string, string>) => PULL_LACKS.map((reason) => words[`reason.${reason}`]);
-    for (const words of [de, en]) {
-      expect(texts(words)).not.toContain(undefined);
-      expect(new Set(texts(words)).size).toBe(PULL_LACKS.length);
-      expect(texts(words)).not.toContain(words['state.merge']);
-      expect(words['state.pull']).not.toBe(words['state.merge']);
-    }
-  });
-
   it('shows the reason beside the word only where it says more', () => {
     const detail = (category: string, reason: string, state: AgentState) =>
       agentDetail(record(category, reason), state);
@@ -53,7 +43,6 @@ describe('the one state of a card', () => {
     expect(detail('needs_decision', 'assigned', 'assigned')).toBe(false);
     expect(detail('needs_decision', 'merge', 'merge')).toBe(false);
     expect(detail('needs_decision', 'approval', 'question')).toBe(true);
-    expect(detail('done', 'pull_review_missing', 'pull')).toBe(true);
     expect(detail('needs_decision', 'connection_missing', 'question')).toBe(true);
     expect(detail('blocked', 'device_unreachable', 'failed')).toBe(true);
     expect(detail('working', 'queued', 'starting')).toBe(true);

@@ -5,11 +5,10 @@
 // - The open tiles, one per situation instead of the former collective tile "No agent" (2026-12-01, the owner: "dann
 //   muss es auch im system so gebucht und angezeigt werden"): "Waiting for an answer" (`open_answer`: a question or an
 //   approval waits for its person), "With a person" (`open_person`: a task assigned to a person who has not begun),
-//   "Waiting for the merge" (`open_merge`: its pull requests are ready and a person merges them), "Needs a decision"
-//   (`open_decision`: a connection, credit, a device or model quota), "Stuck" (`open_stuck`: somebody must push it),
-//   "Paused" (`open_paused`: it waits for model quota and continues by itself), "Pull request open" (`open_pull`:
-//   its pull request lacks something else), "Result ready" (`open_result`: the agent ended its turn and nobody booked the
-//   task done), "No agent started" (`open_todo`) and "Running" (`open_working`). Each tile's words are those of the card
+//   "Waiting for the merge" (`open_merge`: its pull request is ready), "Needs a decision" (`open_decision`: a
+//   connection, credit, a device or model quota), "Stuck" (`open_stuck`: somebody must push it), "Paused" (`open_paused`: it waits for model
+//   quota and continues by itself), "Result ready" (`open_result`: the agent ended its turn and nobody booked the task
+//   done), "No agent started" (`open_todo`) and "Running" (`open_working`). Each tile's words are those of the card
 //   state of its tasks (`core/attention/agent-state.ts`, #376), so tile, list heading, counter, filter and card agree. Every task that is not closed counts in
 //   exactly one of them, so their sum, the hub's `open_total`, is every open task – the same numbers as the task
 //   overview and `task overview`.
@@ -51,7 +50,6 @@ export const TILE_FIELD: Readonly<Record<Tile, keyof AttentionSummary>> = {
   decision: 'open_decision',
   stuck: 'open_stuck',
   paused: 'open_paused',
-  pull: 'open_pull',
   result: 'open_result',
   todo: 'open_todo',
   working: 'open_working',

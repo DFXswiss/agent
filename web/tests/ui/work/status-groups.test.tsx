@@ -34,18 +34,7 @@ function serve(t: WorkWorld) {
     by_status: { todo: 1, inProgress: 1, completed: 0 },
     by_urgency: { low: 0, normal: 2, high: 0, urgent: 0 },
     by_overview: { working: 0, waiting: 0, no_agent: 2 },
-    by_situation: {
-      answer: 0,
-      person: 0,
-      merge: 0,
-      decision: 0,
-      stuck: 0,
-      paused: 0,
-      pull: 0,
-      result: 0,
-      todo: 2,
-      working: 0,
-    },
+    by_situation: { answer: 0, person: 0, merge: 0, decision: 0, stuck: 0, paused: 0, result: 0, todo: 2, working: 0 },
     total: 2,
   }));
   t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));

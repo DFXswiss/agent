@@ -39,8 +39,6 @@ While the switch is off the hub answers exactly as before and the web client sho
 
 - The web client reads the switch from `GET /v1/config` and shows and sends the age only while `pulls_one_page` is on as well (`pullsAgeFilterActive`); with the one page off, the former pages send no `age`.
 - On, the filter "Age" (All, > 24h, > 3d, > 7d) stands beside "Responsible person" at the top of `/o/:org/pulls` (`web/src/ui/screens/open-pulls/age.tsx`); the choice stands in the address as `age`, and the former `age=stale` reads as `24h`.
-- Without an age in the address the one page starts with `24h`; "All" stands in the address as `age=all`, for which the client sends no `age` (ADR-1516 section 9, amendment of 2026-12-26).
-- The hub never gets `all`, and the page of one repository has no default.
 - Every read of the page sends it: the chart, the repositories, the figures, the numbers per person, the list of every open pull request with its totals, the workgroup's list and the merged pull requests, and the page of one repository.
 - The list of every open pull request then shows no age control of its own (`oage` of the address is ignored), so the page has one age filter.
 - The figure "Older than 24 h", the column of the old pull requests per person and the list's own filter "Age" leave the page.

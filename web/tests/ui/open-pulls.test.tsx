@@ -589,20 +589,6 @@ describe('the page "Open pull request overview"', () => {
     expect(screen.getByTestId('pull-overview.screen')).not.toHaveTextContent('keeps their counts current');
   });
 
-  it('leads to every pull request of the list: the link names both filters of the one page as all', async () => {
-    const t = await page();
-    act(() =>
-      t.store.update('config', (config) => ({
-        ...config,
-        config: { ...config.config, features: { pulls_one_page: true, pulls_age_filter: true } } as never,
-      })),
-    );
-    expect(await screen.findByTestId('pull-overview.page')).toHaveAttribute(
-      'href',
-      `/o/${t.org}/pulls?person=all&age=all`,
-    );
-  });
-
   it('names the lines the hub refuses', async () => {
     await page({
       save: () => {

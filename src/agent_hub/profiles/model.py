@@ -144,11 +144,11 @@ ROLE_CLASSES: Mapping[str, frozenset[str]] = MappingProxyType(
 ANALYSIS = "analysis"
 
 ORCHESTRATOR = "orchestrator"
-"""The built-in profile of the user's hosted orchestrator (ADR-320 section 3, ADR-912, ADR-2807): it captures tasks,
-manages other sessions through its agent tool and keeps their pull requests moving, and writes no code, documentation
-or review itself. Its own operations are exactly the types of `ORCHESTRATOR_OPERATIONS`."""
+"""The built-in profile of the user's hosted orchestrator (ADR-320 section 3, the owner's decision of 2026-12-01): it
+captures tasks and manages other sessions through its agent tool and does no work itself. Since the owner's decision of
+2026-12-10 (ADR-912) it may look things up itself, read only: exactly the types of `ORCHESTRATOR_OPERATIONS`."""
 
-ORCHESTRATOR_LOOKUPS = frozenset(
+ORCHESTRATOR_OPERATIONS = frozenset(
     {
         "browser.close",
         "browser.open",
@@ -164,29 +164,14 @@ ORCHESTRATOR_LOOKUPS = frozenset(
         "github.list_reviews",
     }
 )
-"""What the hosted orchestrator looks up itself, read only (ADR-912): the GitHub reads of code, pull requests, issues,
-commits, checks and reviews of the repositories the owner's GitHub connection may read, the checkout of a repository
-into its own workspace (read there with `Read`, `Grep`, `Glob`), and the platform browser to open and read pages -
-without the right `browser.input`, so runner and guest refuse it every browser tool that acts in a page (the contract's
-`tools` map)."""
-
-ORCHESTRATOR_WRITES = frozenset(
-    {
-        "github.comment",
-        "github.create_issue",
-        "github.update_issue",
-        "github.update_pull_request",
-    }
-)
-"""The coordinating GitHub writes of the hosted orchestrator's mission (ADR-2807 section 2): a comment that names a
-merge blocker, the labels and draft state of a pull request, and issues. None of them changes code or merges."""
-
-ORCHESTRATOR_OPERATIONS = ORCHESTRATOR_LOOKUPS | ORCHESTRATOR_WRITES
-"""The operation types of the built-in `orchestrator`. Every other type stays refused (ADR-2807 section 3): no commit,
-push, branch or pull request, no merge (it asks the hub with `pr merge`), no re-run or start of a workflow of a session,
-no review verdict, work VM, test run, scan, mail, `dfx.debug`, `loki.query`, `web.request` with a vault item, subagent,
-question as an operation, task title or working mode. `docs/platform/orchestrator-mission.md` names per duty of the
-mission what it needs, and a test holds the two together."""
+"""The operation types of the built-in `orchestrator` (ADR-912, the owner's decision of 2026-12-10: „Du musst zwingend
+auch selber code lesen können oder eine gezielte website aufrufen und lesen können"): the GitHub reads of the class
+`read` that read code, pull requests, issues, commits, checks and reviews of the repositories the owner's GitHub
+connection may read, the checkout of a repository into its own workspace (read there with `Read`, `Grep`, `Glob`), and
+the platform browser to open and read pages (`browser.open`, `browser.close`) - without the right `browser.input`, so
+runner and guest refuse it every browser tool that acts in a page (the contract's `tools` map). Every other type stays
+refused: no GitHub write, merge, review verdict, work VM, test run, scan, mail, `dfx.debug`, `loki.query`,
+`web.request` with a vault item, subagent, question as an operation, task title or working mode."""
 
 TASK_ORCHESTRATOR = "task_orchestrator"
 """The built-in profile of the main session of a task whose handling is `orchestrator` (ADR-1012 section 2): it

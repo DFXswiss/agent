@@ -3,7 +3,7 @@
 A main session that ends its turn normally while a pull request the task changed for the newest instruction of a person
 still lacks a clean Review 1 or Review 2 at its current head is woken once by the hub, with a text the hub writes; a
 session that stops again without progress, a wake that never reached it and a third case under the same instruction
-are shown to people as the attention record `blocked/pulls_unfinished` instead of what the pull request lacks.
+are shown to people as the attention record `blocked/pulls_unfinished` instead of "waiting for the merge".
 
 - `facts`: what the hub holds of a task, read from its own tables only (the task, its newest main session, the newest
   input of a person, the attention record it derives, ADR-1137's pull requests with their task links and reviews).

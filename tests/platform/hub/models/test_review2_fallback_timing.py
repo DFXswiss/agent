@@ -37,8 +37,6 @@ from agent_hub.automerge.rules import policy
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER
 from agent_hub.http import timing
 from agent_hub.models import limits
-from tests.platform.hub import statement_budget
-from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_pinned import _desk, _obeying, _pooled
 from tests.platform.hub.models.test_review_child_timing import (  # noqa: F401 - the fixtures of the volume
@@ -51,7 +49,6 @@ from tests.platform.hub.models.test_review_child_timing import (  # noqa: F401 -
     estate,
 )
 from tests.platform.hub.orgs.support import new_id
-from tests.platform.hub.quiet import quiet
 
 pytestmark = pytest.mark.timing
 
@@ -62,10 +59,10 @@ INSERT INTO hub.review2_fallback (id, task_id, program, preferred, model, reason
 SELECT gen_random_uuid(), t.task_id, 'codex-app-server', 'gpt-6.3-astra', 'claude-fable-5-2',
   (ARRAY['logs_read', 'credential', 'quota', 'start_failed', 'no_device'])[1 + k %% 5],
   %(now)s - k * interval '1 minute'
-FROM (SELECT DISTINCT task_id FROM hub.session ORDER BY task_id LIMIT %(count)s) t
+FROM (SELECT DISTINCT task_id FROM hub.session WHERE task_id <> %(task)s ORDER BY task_id LIMIT %(count)s) t
 CROSS JOIN generate_series(1, 2) k
 """
-"""The fallbacks of the volume's tasks: never the measured task, which the test creates afterwards (`fallbacks`)."""
+"""The fallbacks of the volume's other tasks: never the measured task (`task`), whose own history the test builds."""
 HUB_LINE = re.compile(
     r"hub\.request method=(GET|POST) route=(/v1/device/state|/v1/device/operations|/v1/device/outbox) kind=\w+"
     r" status=\d+"
@@ -74,15 +71,10 @@ HUB_LINE = re.compile(
 """The hub's line of one request (`agent_hub.http.timing.RequestClock`): its time at the hub (ADR-1191 section 2)."""
 
 
-@pytest.fixture
-def fallbacks(request: pytest.FixtureRequest, keys: Keys, migrated_db: HubDatabase) -> None:
-    """The volume of `estate` with the fallbacks of its tasks, loaded as the fixture's setup
-    (`statement_budget.fixture_setup`): the bulk load is test data, never a call of the hub."""
-    request.getfixturevalue("estate")
-    with statement_budget.fixture_setup("fallbacks"):
-        with keys.hub.pool.connection() as connection, connection.transaction():
-            connection.execute(_FALLBACK_ROWS, {"count": FALLBACKS, "now": keys.hub.clock()})
-        quiet(migrated_db, "hub.review2_fallback")
+def _seed(keys: Keys, task: str) -> None:
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(_FALLBACK_ROWS, {"count": FALLBACKS, "now": keys.hub.clock(), "task": task})
+    assert keys.rows("SELECT count(*) FROM hub.review2_fallback WHERE task_id = %s", task) == [(0,)]
 
 
 def _at_hub(caplog: pytest.LogCaptureFixture) -> dict[str, list[tuple[float, int, float]]]:
@@ -111,7 +103,7 @@ def _print(figures: dict[str, list[float]]) -> None:
     )
 
 
-@pytest.mark.usefixtures("fallbacks")
+@pytest.mark.usefixtures("estate")
 def test_a_reviewer_that_falls_back_and_the_device_state_answer_within_100_ms(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -125,7 +117,7 @@ def test_a_reviewer_that_falls_back_and_the_device_state_answer_within_100_ms(
     keys.bill.scene.sessions[session] = (task, desk.wg)
     _other_device(keys, MODEL_ACCESS_ORDER)
     now = keys.hub.clock()
-    assert keys.rows("SELECT count(*) FROM hub.review2_fallback WHERE task_id = %s", task) == [(0,)]
+    _seed(keys, task)
     ops = keys.bill.meter.ops
     review = {"child_model": "gpt-6.3-astra", "child_profile": "review"}
 

@@ -30,7 +30,6 @@ Its sections 2.1 and 2.5 page the course of the summary from the step table of #
 3. The pass lives in the hub's memory (exactly one hub process per database), keyed by the random part of the cursor, at most `coursepages.PASSES` passes, each `coursepages.KEPT_SECONDS` after its last page.
    It fixes the time of the course (its grid and probes) at its first page.
    A span asked for without `until` ends at that time on every page of the pass (#2897), so its pages come to an end while the clock moves on.
-   The limits of the span are checked against that end as well (#2958): a pass of the longest span or the most steps goes on after its first page.
    A pass restarts at page one (`restarted` true) for an unknown or expired cursor, another user, another span, variant or names, rows that changed since the first page (a subscription added or removed, another category, provider or name), or a cursor used twice; the answer then is page one of a new pass, never an error.
 4. `history_page` is a top-level field of the answer, so the course objects keep their form; without a span the answer has none.
    Before the backfill is done the course comes in pages as well, with `prepared` false (ADR-2721; before, it was one page of every subscription computed from the samples).

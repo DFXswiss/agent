@@ -203,7 +203,6 @@ describe('counters', () => {
     open_decision: 0,
     open_stuck: 0,
     open_paused: 0,
-    open_pull: 0,
     open_result: 1,
     open_todo: 0,
     open_total: 6,

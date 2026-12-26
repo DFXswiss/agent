@@ -2,7 +2,8 @@
 session workspace, without the `git` binary and without running anything of the repository.
 
 Pre-check (before the dedupe tag): `GET /repos/{r}` (access, and the default branch when `ref` is absent), then the
-ref - branch, tag or (short) SHA - is resolved with `GET /repos/{r}/commits/{ref}` (`404`/`422` -> `not_found`). The
+ref - branch, tag or (short) SHA - is resolved with `GET /repos/{r}/commits/{ref}` (`404`/`422` -> `not_found`), a
+full SHA GitHub named as a commit of the repository before without a request (`objects.commit_sha`). The
 resolved SHA is the dedupe field `ref` and the executor's commit. The data also notes whether the session's guest keeps
 file modes (`modes`, `guest_features.FILE_MODES`, HOT-62): only then does the imported directory hold git's modes.
 
@@ -32,11 +33,10 @@ import contextlib
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any, BinaryIO, cast
-from urllib.parse import quote
 
 from agent_runner import bulkio, sealfile
 from agent_runner.contexts import gittree
-from agent_runner.github import access, archives, gitobj, merge_prep, ops, snapshot, tarsafe
+from agent_runner.github import access, archives, gitobj, merge_prep, objects, ops, snapshot, tarsafe
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.operations.extensions import (
@@ -73,12 +73,11 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
             if not branch_valid(ref):
                 raise ops.invalid()
         try:
-            answer = await github.request("GET", f"/repos/{repo}/commits/{quote(str(ref), safe='/')}")
+            sha = await objects.commit_sha(github, repo, str(ref))
         except GitHubError as error:
             if error.kind in ("not_found", "unprocessable"):
                 raise CheckFailed("not_found", message="The ref does not exist in the repository.") from None
             raise
-        sha = ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
     modes = await keeps_modes(request)
     return PrecheckResult(dedupe={"ref": sha}, data={"commit_sha": sha, "modes": modes})
 

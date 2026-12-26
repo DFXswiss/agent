@@ -48,7 +48,6 @@ import {
   deepLinkRef,
   findPull,
 } from '../../../core/pulls/deeplink';
-import { everythingQuery } from '../../../core/pulls/filters';
 import { CARD, CARD_SECTION, CARD_TITLE } from '../../calm/Card';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Overview, OverviewList } from '../../calm/Overview';
@@ -117,12 +116,9 @@ function Invalid() {
   );
 }
 
-/** The organization and workgroup of a link, the workgroup's name a link to its pull requests: all of them, because the
- *  linked one may be of any person and age. */
+/** The organization and workgroup of a link, the workgroup's name a link to its pull requests. */
 function Place({ org, wg }: { readonly org: string; readonly wg: string }) {
   const { t } = useI18n();
-  const { app } = useAppEnv();
-  const all = useStore(everythingQuery, app.store);
   const directory = useDirectory(org, true);
   const place = t('pulls.deeplink.place', {
     org: directory.orgName ?? t('pulls.deeplink.org.unnamed'),
@@ -131,7 +127,7 @@ function Place({ org, wg }: { readonly org: string; readonly wg: string }) {
   return (
     <Link
       className={`${LINK} self-start text-sm [overflow-wrap:anywhere]`}
-      to={`/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}/pulls${all}`}
+      to={`/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}/pulls`}
       data-testid="deeplink.place"
       data-org={org}
       data-wg={wg}

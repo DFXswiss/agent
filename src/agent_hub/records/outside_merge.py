@@ -433,7 +433,8 @@ async def build_due(context: Any, app: Any, scope: Any, budget: outside_read.Bud
     now = context.clock()
     limit = min(PER_PASS, budget.room(now))
     rows = _build_due(context, scope, now, limit) if limit > 0 else []
-    read = hubfacts.AppRead(app, context.clock)
+    # the answers a SHA fixes are shared with the builds of the core list (ADR-370 addendum of 2026-12-26)
+    read = hubfacts.AppRead(app, context.clock, settled=hubfacts.SETTLED)
     for row in rows:
         built: hubfacts.Built | None = None
         failure: str | None = outside_read.OUT_OF_SCOPE

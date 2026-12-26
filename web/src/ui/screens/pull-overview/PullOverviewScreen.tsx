@@ -17,8 +17,6 @@ import {
   refusedLines,
   saveOverviewSetting,
 } from '../../../core/repos/openCounts';
-import { everythingQuery } from '../../../core/pulls/filters';
-import { useStore } from '../../hooks/useStore';
 import { Card, CARD_BODY, CARD_FORM, FORM_AREA, FORM_LABEL } from '../../calm/Card';
 import { Info } from '../../calm/Info';
 import { Page, PageHead } from '../../calm/Page';
@@ -65,7 +63,6 @@ export function PullOverviewScreen() {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
-  const all = useStore(everythingQuery, app.store);
   const id = useId();
   const { state, userId } = useOrgView(org);
   const admin = state !== null && userId !== null && state.isAdmin(userId);
@@ -88,8 +85,7 @@ export function PullOverviewScreen() {
           title={t('repos.setting.title')}
           testId="pull-overview"
           tools={
-            // every pull request of the repositories this list sets, not only the reader's own
-            <Link className={BUTTON} to={`/o/${encodeURIComponent(org)}/pulls${all}`} data-testid="pull-overview.page">
+            <Link className={BUTTON} to={`/o/${encodeURIComponent(org)}/pulls`} data-testid="pull-overview.page">
               {t('repos.setting.page')}
             </Link>
           }
