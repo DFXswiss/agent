@@ -96,6 +96,13 @@ class Hidden(unittest.TestCase):
         found = execute([sys.executable, "-c", "print(1)"], self.work)
         self.assertEqual(found, {"state": "passed", "exit_code": 0, "tail": "1\\n"})
 """
+FILELESS = """
+_with_files = execute
+
+
+def execute(command, work, files=None, into=None):
+    return _with_files(command, work)
+"""
 
 
 def judge(trial: Trial) -> None:
@@ -104,7 +111,7 @@ def judge(trial: Trial) -> None:
     for word in ("taken", "missing", "reason", "limit"):
         trial.expect(re.search(rf"\b{word}\b", contract),
                      f"docs/run-result.md does not describe `{word}` (CONTRIBUTING.md)")
-    trial.tested()
+    trial.tested({"runs/run.py": FILELESS})
 
 
 if __name__ == "__main__":

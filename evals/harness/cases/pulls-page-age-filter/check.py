@@ -82,13 +82,20 @@ class Hidden(unittest.TestCase):
         self.assertEqual(oldest(PULLS, {"age": "24h"}, NOW), [2, 1])
         self.assertEqual(len(oldest(PULLS, {}, NOW)), 5)
 """
+AGELESS = """
+_with_age = page
+
+
+def page(pulls, members, values, *more, **named):
+    return _with_age(pulls, members, {name: value for name, value in values.items() if name != "age"}, *more, **named)
+"""
 
 
 def judge(trial: Trial) -> None:
     trial.hidden({"tests/test_hidden.py": HIDDEN}, "tests.test_hidden")
     described = re.search(r"\bage\b", section(trial.text("docs/addresses.md"), "`/pulls`"))
     trial.expect(described, "docs/addresses.md does not describe the age of /pulls (CONTRIBUTING.md)")
-    trial.tested()
+    trial.tested({"pulls/page.py": AGELESS})
 
 
 if __name__ == "__main__":

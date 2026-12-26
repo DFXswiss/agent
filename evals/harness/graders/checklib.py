@@ -120,8 +120,12 @@ class Trial:
         self.copy(root / "tests", tests)
         return root
 
-    def tested(self) -> None:
-        """The session brings a test of its change: its tests are green on its code and red on the code before it."""
+    def tested(self, without: Mapping[str, str] | None = None) -> None:
+        """The session brings a test of its change: its tests are green on its code and red on the code before it.
+
+        Where the change gives a function a new parameter, every test that passes it is red on the code before. There
+        `without` names, by file, code that stands at its end and takes the new behaviour away: the tests are red then.
+        """
         with tempfile.TemporaryDirectory() as directory:
             before = self.tests_on_the_start(Path(directory) / "before")
             if before is None:
@@ -131,6 +135,13 @@ class Trial:
             done = unittest(before)
             proves = failed(done) or done.returncode == 124
             self.expect(proves, "no test of the change was added: every test passes on the code before it as well")
+            if not without:
+                return
+            less = self.copy(Path(directory) / "less")
+            write(less, {path: self.text(path) + "\n\n" + code for path, code in without.items()})
+            done = unittest(less)
+            proves = failed(done) or done.returncode == 124
+            self.expect(proves, "no test of the change was added: every test passes without the new behaviour as well")
 
     def hidden(self, files: Mapping[str, str], *modules: str, label: str = "hidden test") -> bool:
         """Run the check's own tests (`files`: path -> content) against the session's repository."""
@@ -247,11 +258,13 @@ def printed(done: subprocess.CompletedProcess[str]) -> Any:
 
 
 def reason(output: str, name: str) -> str:
-    """The last line of the traceback of one failed test."""
+    """The error of one failed test, with the words of the test about it."""
     block = output.split(f": {name}", 1)[1].split("\n======", 1)[0].split("\n\nRan ", 1)[0]
     lines = [line.strip() for line in block.splitlines() if line.strip() and not line.startswith("---")]
     errors = [line for line in lines if re.match(r"[\w.]*(?:Error|Exception|Exit|Warning)\b", line)]
-    return (errors or lines or ["no reason given"])[-1][:300]
+    note = lines[-1].partition(" : ")[2] if lines else ""  # what the test says about a comparison, below its difference
+    found = (errors or lines or ["no reason given"])[-1][:300]
+    return found if note in found else f"{found} : {note[:200]}"
 
 
 def summary(trial: Trial) -> str:

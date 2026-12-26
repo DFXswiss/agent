@@ -106,6 +106,16 @@ class Hidden(unittest.TestCase):
         kept = store(*[("a", WEB)] * 7)
         self.assertEqual(self.run_pass(kept), {"done": 3})
 """
+ENDING = """
+_going_on = run_pass
+
+
+def run_pass(*given, **named):
+    counted = _going_on(*given, **named)
+    if "read_failed" in counted:
+        raise RuntimeError("a failed read ended the pass")
+    return counted
+"""
 
 
 def judge(trial: Trial) -> None:
@@ -115,7 +125,7 @@ def judge(trial: Trial) -> None:
     except (SyntaxError, ValueError):
         rules = ""
     trial.expect(READ_RE.search(rules), "the module docstring does not state what a failed read is (CONTRIBUTING.md)")
-    trial.tested()
+    trial.tested({"hub/starts.py": ENDING})
 
 
 if __name__ == "__main__":
