@@ -229,6 +229,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per device, token file, step length and step, kept as subscription_step"
             " (20261224091001_subscription_step)",
         ),
+        "subscription_newest": (
+            "entity",
+            "one row per record and owner of its samples: the figures of the owner's newest sample; goes with the"
+            " record, a former owner's 90 days after its sample (subscriptions.prune_history,"
+            " 20261224221700_subscription_newest)",
+        ),
+        "operator_newest": (
+            "entity",
+            "at most two rows per device and token file: the figures of its newest sample read and never read; they go"
+            " with those samples (subscriptions.prune_history, 20261224221700_subscription_newest)",
+        ),
         "ceremony": (
             "retention",
             "passkey ceremonies live 300 s, purged after a day; kept in row_history without challenge and hub value",
@@ -289,7 +300,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "subscription_step_fill": (
             "latest",
-            "one row: how far the one-time backfill of the step tables reached (20261224093006_subscription_step_fill)",
+            "one row: how far the one-time backfill of the step tables and the newest figures reached"
+            " (20261224093006_subscription_step_fill, 20261224221700_subscription_newest)",
         ),
         "subscription_usage_hour_fill": (
             "latest",
@@ -545,6 +557,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_repo": ("entity", "one per core repository of docs/a38.md and organization, an unlisted one kept (E-66)"),
         "installation_reach": ("entity", "one per organization with an installation of the hub (ADR-1316 D-2)"),
         "core_branch": ("entity", "one per listed branch of a core repository, an unlisted one kept (E-66)"),
+        "core_list": ("entity", "at most four per core repository: two lists on two branches (ADR-2784)"),
+        "core_list_row": ("entity", "one per row of such a list, a vanished one kept (E-66, ADR-2784)"),
         "core_pull": ("entity", "one per pull request of a core repository, its current state (ADR-1137)"),
         "core_check": ("record", "one per check run or commit status of a head of a core repository (ADR-1137)"),
         "core_pull_facts": (
@@ -817,7 +831,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per ignored entry of a core repository's lists, at most 50 open ones per asking task (ADR-2778)",
         ),
+        "measuring_run": ("record", "one per core repository and night, and one per start by hand (ADR-2852)"),
+        "measuring_job": ("record", "one per VM of a measuring run: per test run or batch of endpoints (ADR-2852)"),
+        "measuring_row": ("record", "one per row of the two lists a measuring run renews (ADR-2852)"),
         "release_canary": ("entity", "at most one per release request: its canary task (ADR-1821 section 13)"),
+        "release_update": ("entity", "at most one per release request and platform device (ADR-1821 section 14)"),
         "release_overview": ("latest", "one per release pull request: what it brings, what GitHub requires (ADR-1821)"),
         "release_exception": (
             "record",
