@@ -305,7 +305,7 @@ GET /v1/community,35.0,2026-12-24T08:57:53.600Z,
 
 POST /v1/community/epochs,5.2,2026-12-24T19:10:49.635Z,
 
-POST /v1/community/join,526.9,2026-12-24T08:57:49.294Z,2027-01-24T00:00:00Z
+POST /v1/community/join,6.9,2026-12-26T10:19:38.601Z,
 
 GET /v1/community/messages,100.0,2026-12-24T08:57:49.662Z,
 
@@ -651,7 +651,7 @@ DELETE /v1/me/agents/{agent_id},6.0,2026-12-24T20:13:48.514Z,
 
 GET /v1/me/approval-passkeys,1.5,2026-12-24T20:19:51.004Z,
 
-POST /v1/me/approval-passkeys/register/begin,210.0,2026-12-18T16:23:37.236Z,2027-01-24T00:00:00Z
+POST /v1/me/approval-passkeys/register/begin,8.7,2026-12-26T10:19:45.045Z,
 
 POST /v1/me/approval-passkeys/register/finish,5.3,2026-12-24T18:25:47.691Z,
 
@@ -771,7 +771,7 @@ DELETE /v1/orgs/{org}/agent-profiles/{name},2.7,2026-12-26T09:29:48.471Z,
 
 PUT /v1/orgs/{org}/agent-profiles/{name},2.2,2026-12-26T09:29:48.460Z,
 
-GET /v1/orgs/{org}/attention,103.2,2026-12-24T08:56:46.561Z,2027-01-24T00:00:00Z
+GET /v1/orgs/{org}/attention,10.2,2026-12-26T10:20:18.157Z,
 
 GET /v1/orgs/{org}/attention/summary,35.7,2026-12-24T08:58:08.815Z,
 
@@ -933,7 +933,7 @@ GET /v1/orgs/{org}/pulls/{owner}/{name}/{number},50.6,2026-12-24T08:57:49.799Z,
 
 PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix,8.4,2026-12-24T19:45:39.984Z,
 
-GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records,101.6,2026-12-24T08:57:55.685Z,2027-01-24T00:00:00Z
+GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records,6.3,2026-12-26T10:20:24.791Z,
 
 GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos,3.2,2026-12-24T18:48:37.193Z,
 
@@ -1165,7 +1165,7 @@ DELETE /v1/subscriptions/{id},14.7,2026-12-25T05:15:29.860Z,
 
 GET /v1/subscriptions/{id},59.2,2026-12-24T08:58:08.394Z,
 
-PUT /v1/subscriptions/{id},120.2,2026-12-19T04:00:54.091Z,2027-01-24T00:00:00Z
+PUT /v1/subscriptions/{id},13.5,2026-12-26T10:20:34.226Z,
 
 PUT /v1/subscriptions/{id}/addresses,3.5,2026-12-25T09:15:46.910Z,
 
@@ -1245,7 +1245,7 @@ GET /v1/tasks/{task}/queue,29.6,2026-12-24T08:57:57.007Z,
 
 GET /v1/tasks/{task}/rule-runs,2.3,2026-12-24T19:16:06.431Z,
 
-GET /v1/tasks/{task}/todos,107.6,2026-12-24T08:57:49.662Z,2027-01-24T00:00:00Z
+GET /v1/tasks/{task}/todos,5.0,2026-12-26T10:20:50.984Z,
 
 POST /v1/tasks/{task}/todos,4.5,2026-12-24T21:01:37.771Z,
 
@@ -1355,7 +1355,7 @@ GET /v1/workgroups/{wg}/merge-grants,94.4,2026-12-24T08:57:49.650Z,
 
 POST /v1/workgroups/{wg}/merge-grants,2.6,2026-12-24T21:07:54.123Z,
 
-POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke,110.6,2026-12-18T23:15:36.070Z,2027-01-24T00:00:00Z
+POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke,9.4,2026-12-26T10:20:58.707Z,
 
 GET /v1/workgroups/{wg}/merge-orders,2.8,2026-12-24T20:41:22.495Z,
 
@@ -1367,7 +1367,7 @@ GET /v1/workgroups/{wg}/merge-requests,93.8,2026-12-24T08:57:49.650Z,
 
 POST /v1/workgroups/{wg}/merge-requests,3.8,2026-12-26T09:30:44.968Z,
 
-POST /v1/workgroups/{wg}/merge-requests/{request}/cancel,182.0,2026-12-18T23:15:36.070Z,2027-01-24T00:00:00Z
+POST /v1/workgroups/{wg}/merge-requests/{request}/cancel,9.1,2026-12-26T10:21:04.718Z,
 
 GET /v1/workgroups/{wg}/placement,2.8,2026-12-24T20:47:39.746Z,
 
