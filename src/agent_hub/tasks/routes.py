@@ -62,7 +62,7 @@ from agent_hub.crypto.ids import is_uuid7
 from agent_hub.device.access import device_view_read
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
-from agent_hub.events.routes import parse_count, parse_uuid
+from agent_hub.events.routes import MAX_SEQ, parse_count, parse_uuid
 from agent_hub.features import PR_OUTCOMES_BOOK, TASK_TODOS, URGENCY_QUOTA_PAUSE, WORK_MANAGEMENT, Switches
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
@@ -329,15 +329,27 @@ async def post_link(context: Context, principal: CurrentPrincipal, task: str, bo
     return await asyncio.to_thread(write, context, user, task_id)
 
 
-def _links(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:
+def _count(text: str | None, default: int, minimum: int, maximum: int) -> int:
+    """A count of a query (`agent_hub.events.routes.parse_count`), with its length bounded first: a text longer than the
+    largest number it may name is `400 request_invalid` like any other number out of bounds, before the conversion,
+    which does not convert a text of thousands of digits."""
+    if text is not None and len(text) > len(str(maximum)):
+        raise HubError("request_invalid")
+    return parse_count(text, default, minimum, maximum)
+
+
+def _links(context: HubContext, user: UUID, task: UUID, before: str | None, limit: int | None) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        return links.list_links(connection, user, task)
+        return links.list_links(connection, user, task, before=before, limit=limit)
 
 
 @router.get("/v1/tasks/{task}/links", auth="browser", right="task:read", read_resource="task.links")
-async def get_links(context: Context, principal: CurrentPrincipal, task: str) -> dict[str, Any]:
+async def get_links(
+    context: Context, principal: CurrentPrincipal, task: str, *, before: str | None = None, limit: str | None = None
+) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_links, context, user, path_id(task))
+    count = None if limit is None else _count(limit, links.PAGE_MAX, 1, links.PAGE_MAX)
+    return await asyncio.to_thread(_links, context, user, path_id(task), before, count)
 
 
 @router.delete("/v1/tasks/{task}/links/{link}", auth="browser", right=("task:read", "task:write"))
@@ -891,9 +903,14 @@ async def post_pr_outcomes(context: Context, principal: ActiveDevice, body: Outc
 
 
 @router.get("/v1/tasks/{task}/queue", auth="browser", right="task:read", read_resource="task.queue")
-async def get_queue(context: Context, principal: CurrentPrincipal, task: str) -> dict[str, Any]:
+async def get_queue(
+    context: Context, principal: CurrentPrincipal, task: str, *, after: str | None = None, limit: str | None = None
+) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(queue.read_queue, context, user, path_id(task))
+    behind = _count(after, 0, 0, MAX_SEQ)
+    count = None if limit is None else _count(limit, queue.PAGE_MAX, 1, queue.PAGE_MAX)
+    work = functools.partial(queue.read_queue, after=behind, limit=count)
+    return await asyncio.to_thread(work, context, user, path_id(task))
 
 
 @router.post("/v1/tasks/{task}/prompts/{event}/withdraw", auth="browser", right="task:write")

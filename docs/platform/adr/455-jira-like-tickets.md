@@ -242,6 +242,7 @@ created_at)` with `kind` one of `relates`, `blocks`, `duplicates`, one unique in
   a code of its own is added, `409 conflict` (an equal object exists; the clients show the existing link).
 - `GET /v1/tasks/{task}/links` (`task:read`) answers `{links: [{link_id, from_task_id, to_task_id, kind, created_by,
   created_at, direction}]}` – `direction` `out` or `in` seen from `task` – only links whose other task the caller reads, newest first like every list.
+  Since #2825 it also answers their number (`total`) and, for `limit` and `before`, one page with the cursor of the next (`next_before`); without a `limit` it answers all of them.
 - Audit `task.link` and `task.unlink`, one row on **each** of the two tasks (detail `{link_id, kind, other_task_id,
   direction}`), so both histories show it.
   A deleted task row deletes its links (`ON DELETE CASCADE`; since rule [E-66](../KONZEPT.md#e-66) the trigger

@@ -465,6 +465,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("measuring_run", ORG_ROWS),
     TableRule("measuring_job", ORG_ROWS),
     TableRule("measuring_row", ORG_ROWS),
+    TableRule("measuring_setting", ORG_ROWS),
     # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind
     # and result (defects and, for Review 2, blocks_merge and model; ADR-1145, migrations
     # 20261214181503_review_claims and 20261219191839_review_claim_model); a released claim stays
@@ -838,6 +839,10 @@ EXCLUDED: Mapping[str, str] = {
     "subscription_usage_hour": (
         "the sums of subscription_usage per UTC hour (migration 20261225031248_subscription_usage_hour), derived: the"
         " trigger of subscription_usage fills them again from the restored rows"
+    ),
+    "fleet_answer": (
+        "the newest answer of the platform overview the hub built (migration 20261226085904_fleet_answer), derived:"
+        " the restored hub builds it again for its first reader"
     ),
     "subscription_usage_hour_fill": (
         "the hub-wide mark of the back-fill of subscription_usage_hour (migration"

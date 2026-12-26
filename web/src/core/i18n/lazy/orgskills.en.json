@@ -1,5 +1,5 @@
 {
-  "intro": "The team's Claude Code skills for every session of the organization: a GitHub repository, a branch or commit and the path of its manifest. Every session gets the listed skills read-only, pinned to one commit at its start; a source that cannot be read stops the session and notifies the admins. Without a source no session gets skills.",
+  "intro": "The team's Claude Code skills for every session of the organization: a GitHub repository, a branch or commit and the path of its manifest. Every session gets the names and descriptions of the listed skills in its instructions, pinned to one commit at its start, and reads a skill when its work needs it, so a description should say when the skill applies; a source that cannot be read stops the session and notifies the admins. Without a source no session gets skills.",
   "loading": "Loading the organization…",
   "org": "Organization",
   "none": "No source",

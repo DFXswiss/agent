@@ -3,7 +3,7 @@
   "loading": "Loading the timeline …",
   "failed": "The timeline could not be read: {reason}",
   "retry": "Try again",
-  "empty": "This topic has no epics yet. Give a task of this topic the type Epic, and its dates, to see it here.",
+  "empty": "This topic has no epics yet: give a task the type Epic, and its dates, to see it here.",
   "summary.epics": "Open epics",
   "summary.due": "Due in this period",
   "summary.late": "Late dependencies",

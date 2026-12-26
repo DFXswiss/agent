@@ -66,7 +66,8 @@ _SETTINGS = (
 
 def _history(varied: Varied, database: HubDatabase) -> None:
     """Ended work of the scene's runner device beside its open sessions: copies of the scene's task and session, written
-    by the superuser without the hub's triggers (history, not new writes), then every table analyzed."""
+    by the superuser without the hub's triggers (history, not new writes) - but for the credentials, whose
+    `record_digest` only a trigger fills (ADR-1963) -, then every table analyzed."""
     with database.admin() as admin:
         admin.execute("SET session_replication_role = replica")
         place = {"id": _v7("'task' || i"), "number": "1000000 + i", "rank": "hub.rank_head(i)"}
@@ -82,6 +83,7 @@ def _history(varied: Varied, database: HubDatabase) -> None:
         clone(admin, "session", varied.session, SESSIONS, ended, tasks=TASKS, device=varied.runner.id)
         admin.execute(_STEPS)
         admin.execute(_AUDIT, {"rows": ROWS, "sessions": SESSIONS})
+        admin.execute("SET session_replication_role = origin")
         admin.execute(_CREDENTIALS, {"rows": ROWS})
         admin.execute("ANALYZE")
 

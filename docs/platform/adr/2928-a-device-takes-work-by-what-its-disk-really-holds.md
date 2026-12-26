@@ -39,8 +39,9 @@ It amends [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-mac
    A VM of the workgroup on the device neither helps nor hinders: it only gives the countdown estimate.
    Every promise counts for every workgroup alike, and so does a refusal of the device, until its next heartbeat.
 5. **No count.**
-   `vm_slots_free`, `vm_slots_total`, `pool_ready`, `sessions_per_vm`, `vms_max` and `vms_queued` decide no placement of a session, a work VM or a test run.
-   They may still be shown.
+   `vm_slots_free`, `vm_slots_total`, `pool_ready`, `sessions_per_vm`, `vms_max` and `vms_queued` decide no placement: not of a session, a work VM or a test run, and since DFXswiss/agent#3013 not of a central build or a placed CI check either.
+   The build of a VM image, the refill of the warm pool and the order of the devices to assign read RAM and disk as well.
+   The figures are still reported and shown; a later pull request of the same task takes them out of the contract, the storage, the metrics and the views.
 6. **A promise ends.**
    A placed session without a VM, or a stopped VM it restarts, reserves room for at most 120 seconds after its placement (`diskroom.PENDING_SECONDS`).
    After that the hub's watchdog gives the session to another device.
@@ -68,4 +69,9 @@ It amends [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-mac
 - The hub needs no new counter: the runners of today are judged by this rule as soon as the hub runs it (`contracts/changes/DISK-FREE.md`).
 - A figure a device does not report is not judged and never guessed.
 - A second session of a workgroup is asked for a whole new VM also where a VM of the workgroup could take it, because the hub asks every device the same.
-- The placement of central builds and of placed CI checks still asks for a free slot; a pull request of its own removes that.
+- A central build and a placed CI check are asked for their own size (`agent_hub.capacity.single`).
+  Before, both needed one free VM of the pool's size, so a device with room for a VM of one core but not for one of four refused it.
+- Three numbers stay, because none of them stands for RAM, CPU or disk.
+  The isolation accounts of the work VMs are one macOS account, SSH port and packet filter rule per VM; [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes them, and until then their number follows the smallest work VM (ADR-059 addendum 4).
+  macOS allows two macOS VMs per device by its licence.
+  At most two warm VMs are cloned at the same time, and one VM per core starts at the same time, because the start itself has a time limit.

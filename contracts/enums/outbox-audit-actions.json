@@ -43,6 +43,7 @@
     "session.stopped_early",
     "vault.ssh",
     "vault.telegram",
-    "mail.write"
+    "mail.write",
+    "read.session.read_skill"
   ]
 }
