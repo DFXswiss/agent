@@ -333,6 +333,9 @@ Removing a GitHub login from every team does not delete history; it only removes
 The website is the full-replica view (summaries first; thick logs on demand).
 Laptops stay selective.
 
+A page shows data, not its own manual: a text that explains how something works stands behind an i symbol beside it.
+The rule and what stays visible are criterion C15 of [06-web.md section 12.3c](docs/platform/spec/06-web.md#123c-calm-pages).
+
 ## 8. Local store (this repo)
 
 - Home: `$AGENT_HOME` if set and non-empty, otherwise `~/.local/share/agent`.
