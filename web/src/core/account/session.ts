@@ -697,7 +697,8 @@ export class AppSession {
     const saved = await this.client.request('PUT', '/v1/me/settings', { body });
     // an answer after a sign-out writes nothing into the next person's store
     if (this.store.generation !== generation) return;
-    setProfile(this.store, { ...profile, settings: isRecord(saved) ? saved : body });
+    // the settings alone change: a profile read meanwhile (a new unique name, ADR-2813) stays
+    setProfile(this.store, { ...this.store.getState().me.profile, settings: isRecord(saved) ? saved : body });
     setLocale(this.store, locale);
   }
 
@@ -718,7 +719,8 @@ export class AppSession {
     if (!isRecord(saved) || saved.theme !== theme) throw new HubError('unavailable', 200);
     // an answer after a sign-out writes nothing into the next person's store
     if (this.store.generation !== generation) return;
-    setProfile(this.store, { ...profile, settings: saved });
+    // the settings alone change, as in `saveLocale`
+    setProfile(this.store, { ...this.store.getState().me.profile, settings: saved });
     setLocale(this.store, locale);
     setTheme(this.store, theme);
   }

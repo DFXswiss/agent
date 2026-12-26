@@ -942,6 +942,22 @@ describe('AppSession', () => {
     expect(store.getState().session.theme).toBe('dark');
   });
 
+  it.each(['locale', 'theme'])('keeps a unique name read while the %s is being saved (ADR-2813)', async (setting) => {
+    const context = await setup();
+    const { app, hub, store } = context;
+    const { prepared } = await onboarded(context);
+    const saved = { model_access: 'auto', model_id: null, locale: 'de', theme: 'dark' };
+    hub.override.set('PUT /v1/me/settings', async () => {
+      hub.orgNames.set(prepared.org, { unique_name: 'dfx', former_names: [] });
+      await app.loadMe();
+      return saved;
+    });
+    await (setting === 'locale' ? app.saveLocale('de') : app.saveTheme('dark', 'de'));
+    const { profile } = store.getState().me;
+    expect(profile!.orgs).toMatchObject([{ org_id: prepared.org, unique_name: 'dfx' }]);
+    expect(profile!.settings).toEqual(saved);
+  });
+
   it('writes nothing of a GET /v1/me answer that arrives after a sign-out', async () => {
     const context = await setup();
     const { app, hub, store } = context;
