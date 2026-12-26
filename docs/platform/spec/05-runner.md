@@ -4598,6 +4598,7 @@ given up, the login or the browser session ended), `idle` (120 s without a recor
 `{step:"done", reason}`.
 The hub's remote screen channels, which wait up to 120 s for the other end of the tunnel (`unpaired`), are open calls under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
 The password and the key are never logged.
+As long as the screen of a session's platform browser is offered or connected, that browser stays open and its session does not act in it ([ADR-106](../adr/106-vnc-when-a-human-is-needed.md) section 4a, 13-work-vm.md §13.2).
 
 ### 11.3b `terminal.attach` – the person's terminal on a session's pane (ADR-544, KONZEPT E-56)
 

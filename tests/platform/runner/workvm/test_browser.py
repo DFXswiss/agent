@@ -1002,6 +1002,45 @@ def test_the_idle_pass_closes_a_browser_without_calls(world: World) -> None:
     assert all(vm["delete_reason"] == "browser_idle" for vm in vm_rows(world))
 
 
+def test_while_a_person_has_the_screen_the_browser_stays_open_and_the_session_waits(world: World) -> None:
+    """ADR-106 section 4a: no idle close, no action and no `browser.close` of the session meanwhile; an action that runs
+    ends first, a second connection keeps the hold, and the idle time starts again at the end."""
+
+    async def body(vms: WorkVms) -> None:
+        browsers = make(vms)
+        opened = await browsers.open(ctx({"idle_seconds": 60}))
+        async with browsers._lock(SESSION):  # an action runs
+            early = asyncio.ensure_future(browsers.person(SESSION).__aenter__())
+            await asyncio.sleep(0.01)
+            assert (early.done(), browsers.persons) == (False, {})
+        await early
+        async with browsers.person(SESSION):
+            assert browsers.persons == {SESSION: 2}
+        assert browsers.persons == {SESSION: 1}
+        del browsers.persons[SESSION]
+        async with browsers.person(SESSION):
+            world.now += timedelta(minutes=5)
+            assert await browsers.idle_pass() == []
+            sent = len(world.browser.requests)
+            refused = await browsers.call("env", session(), "browser_click", {"target": "e1"})
+            assert (refused["ok"], refused["error"]) == (False, browser.PERSON_ERROR)
+            navigated = await browsers.open(ctx({"url": "https://b.test/"}, OP_B))
+            assert (navigated["browser_id"], navigated["url"]) == (opened["browser_id"], "about:blank")
+            assert len(world.browser.requests) == sent  # nothing reached the page
+            with pytest.raises(OperationFailed, match="A person has taken over"):
+                await browsers.close(ctx({}, OP_B))
+            world.now += timedelta(minutes=5)
+        assert (browsers.persons, browsers.locks) == ({}, {})
+        assert await browsers.idle_pass() == []  # the idle time began again
+        assert (await browsers.call("env", session(), "browser_click", {"target": "e1"}))["ok"] is True
+        async with browsers.person(SESSION):
+            assert await browsers.session_ended(SESSION) == [opened["browser_id"]]  # the session's end closes it
+        assert browsers.persons == {}
+
+    world.run(body)
+    assert [body["error"] for body in events(world, "browser.action")] == [browser.PERSON_ERROR] * 2 + [None]
+
+
 def test_session_end_task_close_and_credit_close_the_browser(world: World) -> None:
     other = session(CHILD, task_id=TASK_B)
 
