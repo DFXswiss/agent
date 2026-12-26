@@ -19,18 +19,20 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast
 
 import pytest
 
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import hubfacts, selfmerge
 from agent_hub.pulls import metrics
 from tests.platform.hub.automerge import support
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import HEAD, Scene, scene
-from tests.platform.hub.automerge.test_merge_inputs_lifecycle import FINISHED, _kept, _many, _row
+from tests.platform.hub.automerge.test_merge_inputs_lifecycle import FINISHED, MANY, _kept, _many, _row
 from tests.platform.hub.conftest import FIXED_NOW
+from tests.platform.hub.seeding import seeding
 
 __all__ = ["scene"]
 
@@ -189,6 +191,228 @@ def test_every_change_comes_before_every_rebuild_of_facts_that_merely_aged(repla
     assert not changed & set(replay.started["after"])
     assert len(replay.started["after"]) == hubfacts.PER_PASS
     assert replay.most == {"urgent": min(len(changed), hubfacts.CONCURRENT), "after": hubfacts.CONCURRENT}
+
+
+def test_reviewed_pull_requests_keep_fresh_facts_while_the_changes_never_end(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The incident of 2026-12-26: about 88 pull requests changed again with every push to their base, one build at a
+    time (the client of the one App), 15 seconds each, and 13 reviewed ones whose facts were an hour old. After the ten
+    minutes a first round takes, the facts of all 13 are never older than `MAX_AGE_S` for half an hour, also those of
+    one with a red check, and the changes keep at least half of the builds. Red on the old order: the 12 finished ones
+    were never built."""
+    hubfacts.reset()
+    storm = 88
+    _many(scene, storm + 12)
+    clock = scene.desk.hub.clock
+    [(seeded,)] = scene.desk.rows("SELECT max(GREATEST(read_at, changed_at)) FROM hub.core_pull")
+    clock.advance(max(0.0, (seeded - clock()).total_seconds()) + 60)
+    start = clock()
+    reviewed = [support.NUMBER + n for n in range(13)]
+    for number in reviewed:
+        _row(scene, number, **{**FINISHED, "ci": "failure" if number == reviewed[-1] else "success"})
+        _kept(scene, number, built=start - timedelta(minutes=60), changed=False)
+    others = [support.NUMBER + n for n in range(13, storm + 13)]
+    for number in others:
+        _row(scene, number, draft=False, ci="success", mergeable="clean")
+        _kept(scene, number, built=start - timedelta(minutes=30), changed=True)
+    started: list[int] = []
+
+    async def build(_read: Any, _repo: str, number: int, **_named: Any) -> hubfacts.Built:
+        started.append(number)
+        clock.advance(15.0)
+        return hubfacts.Built(HEAD, "develop", {}, hubfacts.Checked(True))
+
+    monkeypatch.setattr(hubfacts, "build", build)
+    monkeypatch.setattr(hubfacts, "_monotonic", lambda: clock().timestamp())
+    setattr(cast(Any, scene.reader.app), "concurrent_reads", False)  # noqa: B010 - the stand-in's client
+    oldest = 0.0
+    while (clock() - start).total_seconds() < 2400:
+        scene.reader.loop.run_until_complete(scene.reader._pass(scene.context))
+        with seeding(scene.desk.hub.pool) as connection:  # the next push to the base, off the hub's timed pool
+            connection.execute(
+                "UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s AND number = ANY(%s)",
+                (clock(), str(scene.repo.id), others),
+            )
+        if (clock() - start).total_seconds() > hubfacts.MAX_AGE_S:
+            [(age,)] = scene.desk.rows(
+                "SELECT EXTRACT(EPOCH FROM %s - min(built_at)) FROM hub.core_pull_facts WHERE number = ANY(%s)",
+                clock(),
+                reviewed,
+            )
+            oldest = max(oldest, float(age))
+    assert set(reviewed) <= set(started)
+    assert 0 < oldest <= hubfacts.MAX_AGE_S, oldest
+    assert sum(number in others for number in started) * 2 >= len(started), started
+
+
+def test_neither_side_starves_while_a_moved_head_takes_every_other_build(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2864: builds of 31 seconds, so each call of `build_due` makes one, and a head that moved before
+    every pass takes the first. The one contested build of each pass goes in turns, kept across the calls, to one of
+    eight reviewed pull requests whose facts expired and to an ordinary one that changes again and again. Red when a
+    moved head uses up a turn: the ordinary one was never built."""
+    hubfacts.reset()
+    _many(scene, 9)
+    clock = scene.desk.hub.clock
+    [(seeded,)] = scene.desk.rows("SELECT max(GREATEST(read_at, changed_at)) FROM hub.core_pull")
+    clock.advance(max(0.0, (seeded - clock()).total_seconds()) + 60)
+    start = clock()
+    reviewed = [support.NUMBER + n for n in range(8)]
+    moving, ordinary = support.NUMBER + 8, support.NUMBER + 9
+    for number in reviewed:
+        _row(scene, number, **FINISHED)
+        _kept(scene, number, built=start - timedelta(minutes=60), changed=False)
+    for number in (moving, ordinary):
+        _row(scene, number, draft=False, ci="success", mergeable="clean")
+        _kept(scene, number, built=start - timedelta(minutes=1), changed=True)
+    started: list[int] = []
+    heads = {moving: HEAD}
+
+    async def build(_read: Any, _repo: str, number: int, **_named: Any) -> hubfacts.Built:
+        started.append(number)
+        clock.advance(31.0)
+        return hubfacts.Built(heads.get(number, HEAD), "develop", {}, hubfacts.Checked(True))
+
+    monkeypatch.setattr(hubfacts, "build", build)
+    monkeypatch.setattr(hubfacts, "_monotonic", lambda: clock().timestamp())
+    setattr(cast(Any, scene.reader.app), "concurrent_reads", False)  # noqa: B010 - the stand-in's client
+    passes = 12
+    for turn in range(1, passes + 1):
+        heads[moving] = f"{turn:040x}"
+        with seeding(scene.desk.hub.pool) as connection:  # the pushes before the pass, off the hub's timed pool
+            for number in (moving, ordinary):
+                connection.execute(
+                    "UPDATE hub.core_pull SET changed_at = %s, head_sha = %s WHERE repo_id = %s AND number = %s",
+                    (clock(), heads.get(number, HEAD), str(scene.repo.id), number),
+                )
+        scene.reader.loop.run_until_complete(scene.reader._pass(scene.context))
+    assert started[::2] == [moving] * passes, started
+    contested = started[1::2]
+    assert [number == ordinary for number in contested] == [True, False] * (passes // 2), started
+    renewed = [number for number in contested if number != ordinary]
+    assert len(set(renewed)) == passes // 2, started
+    assert set(renewed) <= set(reviewed), started
+
+
+def test_while_the_guard_is_slow_no_facts_are_renewed_also_on_their_turn(replay: Replay) -> None:
+    """The finished pull requests' facts are ten minutes old and it is their turn: while the guard is slow the pass
+    builds the changes alone; once it is not, the next pass renews."""
+    now = replay.scene.desk.hub.clock()
+    replay.scene.desk.execute(
+        "UPDATE hub.core_pull_facts SET built_at = %s WHERE number < %s",
+        now - timedelta(minutes=10),
+        support.NUMBER + FINISHED_OPEN,
+    )
+    hubfacts._RENEW_TURN["next"] = True
+    guard = cast(Any, replay.scene.reader.app).guard
+    usual = guard.reconcile_seconds
+    setattr(guard, "reconcile_seconds", lambda _at: 300)  # noqa: B010 - the stand-in's guard
+    changed = set(replay.changes)
+    replay.run()
+    assert (set(replay.started["urgent"]), replay.started["after"]) == (changed, [])
+    setattr(guard, "reconcile_seconds", usual)  # noqa: B010 - the stand-in's guard
+    replay.run()
+    renewed = replay.started["urgent"] + replay.started["after"]
+    assert renewed
+    assert not changed & set(renewed)
+
+
+def test_a_clean_review_1_alone_is_renewed_where_review_2_follows_the_merge(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2864: where Review 2 follows the merge (`selfmerge.REVIEW2_AFTER`, while its switch is on) a clean
+    Review 1 finishes the pull request, so its expiring facts are renewed before a mere change; for every other
+    repository or base, with the switch off or with a defect in Review 1 the change comes first."""
+    _many(scene, 1)
+    now = scene.desk.hub.clock()
+    expiring, changed = support.NUMBER, support.NUMBER + 1
+    _row(scene, expiring, **{**FINISHED, "review2_on_head": False, "review2_result": None})
+    _kept(scene, expiring, built=now - timedelta(minutes=8), changed=False)
+    _row(scene, changed, draft=False, ci="success", mergeable="clean")
+    _kept(scene, changed, built=now - timedelta(minutes=30), changed=True)
+
+    def order() -> list[int]:
+        with scene.desk.hub.pool.connection() as connection:
+            return [pull.number for pull in hubfacts.due(connection, now, 2, renew=True)]
+
+    renewed, waiting = [expiring, changed], [changed, expiring]
+    monkeypatch.setattr(selfmerge, "_BOUND", [True])
+    assert order() == waiting
+    monkeypatch.setattr(selfmerge, "REVIEW2_AFTER", frozenset({("invented-org/invented-core", "main")}))
+    assert order() == waiting
+    monkeypatch.setattr(selfmerge, "REVIEW2_AFTER", frozenset({("invented-org/invented-core", "develop")}))
+    assert order() == renewed
+    monkeypatch.setattr(selfmerge, "_BOUND", [False])
+    assert order() == waiting
+    monkeypatch.setattr(selfmerge, "_BOUND", [True])
+    _row(scene, expiring, review1_result="defects")
+    assert order() == waiting
+
+
+def test_changed_pull_requests_that_are_also_renewals_never_keep_the_turn(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2918: 16 reviewed pull requests with a red check change again and again; with builds of 31 seconds
+    one after another each returns after 496 seconds, so every one is a change and a renewal at once. A finished one
+    that did not change is renewed all the same. Red when a build passes the turn on by what it is instead of the order
+    it was taken in: the finished one was never built."""
+    hubfacts.reset()
+    _many(scene, 16)
+    clock = scene.desk.hub.clock
+    [(seeded,)] = scene.desk.rows("SELECT max(GREATEST(read_at, changed_at)) FROM hub.core_pull")
+    clock.advance(max(0.0, (seeded - clock()).total_seconds()) + 60)
+    start = clock()
+    finished, red = support.NUMBER, [support.NUMBER + n for n in range(1, 17)]
+    _row(scene, finished, **FINISHED)
+    _kept(scene, finished, built=start - timedelta(minutes=60), changed=False)
+    for number in red:
+        _row(scene, number, **{**FINISHED, "ci": "failure"})
+        _kept(scene, number, built=start - timedelta(minutes=30), changed=True)
+    started: list[int] = []
+
+    async def build(_read: Any, _repo: str, number: int, **_named: Any) -> hubfacts.Built:
+        started.append(number)
+        clock.advance(31.0)
+        return hubfacts.Built(HEAD, "develop", {}, hubfacts.Checked(True))
+
+    monkeypatch.setattr(hubfacts, "build", build)
+    monkeypatch.setattr(hubfacts, "_monotonic", lambda: clock().timestamp())
+    setattr(cast(Any, scene.reader.app), "concurrent_reads", False)  # noqa: B010 - the stand-in's client
+    for _ in range(24):
+        with seeding(scene.desk.hub.pool) as connection:  # the changes before the pass, off the hub's timed pool
+            connection.execute(
+                "UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s AND number = ANY(%s)",
+                (clock(), str(scene.repo.id), red),
+            )
+        scene.reader.loop.run_until_complete(scene.reader._pass(scene.context))
+    assert started[1] == finished, started
+    assert started.count(finished) >= 2, started
+    assert set(red) <= set(started), started
+
+
+def test_the_order_of_a_renewal_stays_within_100_ms_among_hundreds(scene: Scene) -> None:
+    """The take of a renewal (`due` with `renew`, as each call of a pass asks it) among 361 open pull requests: first
+    the head without facts, then the reviewed one whose facts expire, both before the changes of the others; each
+    statement within 100 ms."""
+    _many(scene)
+    now = scene.desk.hub.clock()
+    expiring, moved = support.NUMBER + 200, support.NUMBER
+    for number in range(support.NUMBER + 1, support.NUMBER + MANY + 1):
+        if number != expiring:
+            _kept(scene, number, built=now - timedelta(minutes=30), changed=True)
+    _row(scene, expiring, **FINISHED)
+    _kept(scene, expiring, built=now - timedelta(minutes=8), changed=False)
+    for urgent in (True, False):
+        with scene.desk.hub.pool.connection() as connection:
+            repos = [scene.repo.id]
+            hubfacts.due(connection, now, 2, repos=repos, urgent=urgent, renew=True)  # warm
+            began = time.perf_counter()
+            found = hubfacts.due(connection, now, 2, repos=repos, urgent=urgent, renew=True)
+            took = time.perf_counter() - began
+        assert [pull.number for pull in found] == [moved, expiring], urgent
+        assert took < 0.1, took
 
 
 def test_a_moved_head_never_waits_behind_a_push_to_the_base(replay: Replay) -> None:

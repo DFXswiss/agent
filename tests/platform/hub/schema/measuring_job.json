@@ -1,0 +1,34 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["run_id", "uuid"],
+    ["kind", "text"],
+    ["state", "text"],
+    ["attempts", "integer"],
+    ["cores", "integer"],
+    ["seconds", "double precision"],
+    ["device_id", "uuid"],
+    ["reason", "text"],
+    ["placed_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(run_id)",
+    "(seconds DESC, id) WHERE (state = 'waiting'::text)",
+    "(device_id) WHERE (state = 'placed'::text)"
+  ],
+  "closed": [
+    ["kind", ["test", "time", "enter"]],
+    ["state", ["waiting", "placed", "done", "unfinished"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "ADR-2852, migration 20261226105500_measuring_runs: one VM of a measuring run"
+    ],
+    "writer": [
+      "a job moves from state to state and is never deleted (E-66)"
+    ]
+  }
+}

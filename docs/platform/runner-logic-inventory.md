@@ -1900,9 +1900,9 @@ covers that.
 - ID: GA-06
   - Risk: medium
   - Verdict: moves
-  - Kind: local-state, threshold, schedule
-  - Where: `src/agent_runner/github/archives.py` `plain` (130), `trim` (111), `name_of` (67), constants (40-43)
-  - Decides: whether a commit's tarball is downloaded or taken from the device's kept copy, which kept files are evicted (LRU above 8 GiB), and the 512 MiB / 100 000 members refusal (`size_exceeded`).
+  - Kind: threshold
+  - Where: `src/agent_runner/github/archives.py` `plain`, constants
+  - Decides: the 512 MiB / 100 000 members refusal (`size_exceeded`); the cache on the device's disk is gone since 2026-12-26 (rule E-96).
   - Package: WP-27
 - ID: GA-07
   - Risk: medium
@@ -3894,7 +3894,7 @@ covers that.
   - Verdict: moves
   - Kind: schedule, choose
   - Where: `src/agent_runner/vm/golden_cleanup.py` `GoldenCleanup.run_pass` (61), `GoldenCleanup.unused` (80)
-  - Decides: every 10 min the retired goldens no VM uses are deleted, except the current and the previous one.
+  - Decides: every 10 min the retired goldens no VM uses are deleted, each once two passes found it so.
   - Package: WP-02
 - ID: VM-50
   - Risk: low
@@ -5368,6 +5368,18 @@ covers that.
   - Items: none - format (`KINDS` list)
 - Module: `src/agent_runner/crypto/dedupe.py`
   - Items: CR-58
+- Module: `src/agent_runner/crypto/deploy/__init__.py`
+  - Items: none - copy of the hub's deploy package marker (format)
+- Module: `src/agent_runner/crypto/deploy/approval.py`
+  - Items: none - copy of the hub's reader checks of a deploy mailbox, used by `deploy pending` and `deploy sign` (crypto, format)
+- Module: `src/agent_runner/crypto/deploy/gate.py`
+  - Items: none - copy of the hub's port of the deploy gate's request parser (format)
+- Module: `src/agent_runner/crypto/deploy/mailbox.py`
+  - Items: none - copy of the hub's deploy mailbox entry format (crypto, format)
+- Module: `src/agent_runner/crypto/deploy/record.py`
+  - Items: none - copy of the hub's sealed deploy target record format (crypto, format)
+- Module: `src/agent_runner/crypto/deploy/vectors.py`
+  - Items: none - test vectors only (copy of the hub's deploy mailbox vector section, crypto)
 - Module: `src/agent_runner/crypto/deploysig/__init__.py`
   - Items: none - empty
 - Module: `src/agent_runner/crypto/deploysig/sshsig.py`
@@ -5832,6 +5844,8 @@ covers that.
   - Items: EB-04, EB-06
 - Module: `src/agent_runner/loki/window.py`
   - Items: EB-05
+- Module: `src/agent_runner/loopselect.py`
+  - Items: none - the event loop's selector looks a file object up by its descriptor (process mechanics)
 - Module: `src/agent_runner/mac/__init__.py`
   - Items: none - docstring only
 - Module: `src/agent_runner/mac/billing_vms.py`

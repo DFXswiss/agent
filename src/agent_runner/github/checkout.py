@@ -6,9 +6,8 @@ ref - branch, tag or (short) SHA - is resolved with `GET /repos/{r}/commits/{ref
 resolved SHA is the dedupe field `ref` and the executor's commit. The data also notes whether the session's guest keeps
 file modes (`modes`, `guest_features.FILE_MODES`, HOT-62): only then does the imported directory hold git's modes.
 
-Executor: the plain tar of the commit from `archives.plain` (HOT-52: downloaded once per key of the kept answers - the
-token, or an App's installation, repository and permission set (ADR-809) -, repository and commit and kept on the
-runner's disk; a checkout of a commit read before costs no request): `GET /repos/{r}/tarball/{sha}` (one redirect to the
+Executor: the plain tar of the commit from `archives.plain` (into the operation's scratch directory, kept for no later
+operation): `GET /repos/{r}/tarball/{sha}` (one redirect to the
 codeload host, without the token) streamed to disk, at most `ARCHIVE_LIMIT` (512 MiB, `size_exceeded`, counted by the
 writer so the client's own bound never hides the code); `tarsafe.repack` reads it as an untrusted archive (regular files
 and directories only - links and devices are skipped, absolute, `..` and `.git` paths refuse the archive with
@@ -210,7 +209,7 @@ async def checkout(ctx: OperationContext, github: GitHubClient) -> dict[str, Any
         await gittree.record_checkout(conn, ctx.session.id, gittree.Base(target, repo, sha, branch, files))
     ctx.env.log(
         f"runner.github checkout operation_id={ctx.operation.id} files={found.stats.files}"
-        f" skipped={found.stats.skipped} cached={int(found.cached)}"
+        f" skipped={found.stats.skipped}"
     )
     return {"repo": repo, "commit_sha": sha, "dir": target, **imported}
 
@@ -220,9 +219,7 @@ async def _fetch_and_import(
 ) -> tuple[dict[str, Any], tuple[dict[str, str], frozenset[str]], archives.Archive]:
     """The plain tar of `sha` (`archives.plain`) imported (module docstring); the guest's counts, the files and their
     executable paths, the stats."""
-    found = await archives.plain(
-        ctx.context, github, repo, sha, snapshot.repository(scratch) / "import.tar", task_id=ctx.session.task_id
-    )
+    found = await archives.plain(github, repo, sha, snapshot.repository(scratch) / "import.tar")
     imported = await import_tar(ctx, directory(repo), found.path)
     # a whole-repository walk: in the growing pool (review of HOT-43); blobs in the format of the commit's ID
     files = await bulkio.run(listed, found.path, gitobj.object_format(sha))
