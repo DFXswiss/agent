@@ -84,10 +84,12 @@ ENTRY = f"SELECT {_COLUMNS} FROM hub.entry_repair r{_TARGETS} WHERE r.repo_id = 
 REPLAYED = (
     f"SELECT {_COLUMNS} FROM hub.core_repo c JOIN hub.entry_repair r ON r.repo_id = c.id{_TARGETS}"
     " WHERE c.org_id = %s AND c.full_name = %s AND r.list = %s AND r.entry = %s"
-    " ORDER BY r.operation_id = %s DESC, r.assigned_at DESC LIMIT 1"
+    " ORDER BY r.operation_id = %s DESC, (c.unlisted_at IS NULL AND c.coordinated) DESC, r.assigned_at DESC LIMIT 1"
 )
-"""The entry's row whether its repository is still listed or not, for a repetition (`replayed`). A repository listed
-again is a new row of `hub.core_repo`: the row the operation wrote comes first, else the newest."""
+"""The entry's row whether its repository is still listed or not, for a repetition (`replayed`). A name has a row of
+`hub.core_repo` for each alias it was listed under, and one listed again under an earlier alias gets that row back
+(`agent_hub.pulls.sync`): the row the operation wrote comes first, then the one a new request reads (`listed_repo`),
+else the newest."""
 OPEN_OF_TASK = (
     "SELECT count(*) FROM (SELECT * FROM hub.entry_repair WHERE asking_task_id = %s"
     f" ORDER BY assigned_at DESC LIMIT %s) r{_TARGETS}"

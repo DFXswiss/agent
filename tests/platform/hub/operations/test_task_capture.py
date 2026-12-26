@@ -1,9 +1,9 @@
 """U-HUB-operations: `task.capture` and its read (ADR-2778) - who repairs an ignored entry of a core repository's lists.
 The accepted registration assigns the entry to exactly one target: a task it captures, unassigned, for the owner of the
 asking task in that task's workgroup, or an open task or pull request of that workgroup it names. While the target is
-open - also for a registration of the same moment, or of another task - the answer names it and nothing is written; a
-closed task or a merged pull request gives way to the next one. `GET /v1/orgs/{org}/repairs/{owner}/{name}` answers the
-open assignments to a member of the organization."""
+open - also for a registration of the same moment, or of another task - the answer names it, no task is captured and
+nothing is assigned; a closed task or a merged pull request gives way to the next one.
+`GET /v1/orgs/{org}/repairs/{owner}/{name}` answers the open assignments to a member of the organization."""
 
 from __future__ import annotations
 
@@ -292,8 +292,8 @@ def test_a_target_that_closes_during_the_registration_gives_way_only_to_the_next
 
 def test_a_repetition_is_answered_after_the_repository_left_the_list(ops: Ops, repo: str) -> None:
     """Nothing is decided again, so the answers stay: of the operation that captured the task, of the one that assigned
-    a pull request and of the one that found it. Listed again the repository is a new row without entries: the
-    repetitions still find theirs, a new request assigns anew."""
+    a pull request and of the one that found it. Listed under another alias the repository is a new row without entries:
+    the repetitions still find theirs, a new request assigns anew."""
     asking, session = ops.session()
     _ours(ops, repo, asking)
     sent = [
@@ -315,6 +315,33 @@ def test_a_repetition_is_answered_after_the_repository_left_the_list(ops: Ops, r
     _sent, task, answer = _capture(ops, session, "b")
     assert answer == _accepted(_task(task))
     assert ops.register(sent[1][0]).json() == _accepted(PULL) | {"replayed": True}
+
+
+def test_a_repetition_names_the_target_of_the_listed_repository(ops: Ops, repo: str) -> None:
+    """A repository listed again under an earlier alias gets its earlier row back (`agent_hub.pulls.sync`), whose
+    assignment is older than the one made in between: a request and its repetition both name the older one."""
+    _asking, session = ops.session()
+    task = _capture(ops, session)[1]
+    between = new_id()
+    ops.desk.execute("UPDATE hub.core_repo SET unlisted_at = %s WHERE id = %s", ops.hub.clock(), repo)
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, unlisted_at) VALUES (%s, %s, %s, %s, %s)",
+        between,
+        ops.desk.org,
+        REPO,
+        ops.hub.clock(),
+        ops.hub.clock(),
+    )
+    _assigned(ops, between, RUN, ops.scene.new_task())
+    ops.desk.execute(
+        "UPDATE hub.entry_repair SET assigned_at = (SELECT max(assigned_at) FROM hub.entry_repair)"
+        " + interval '1 day' WHERE repo_id = %s",
+        between,
+    )
+    ops.desk.execute("UPDATE hub.core_repo SET unlisted_at = NULL WHERE id = %s", repo)
+    body, _new, answer = _capture(ops, session)
+    assert answer == _accepted(_task(task), existing=True)
+    assert ops.register(body).json() == answer | {"replayed": True}
 
 
 def test_a_repetition_for_another_entry_is_a_conflict(ops: Ops, repo: str) -> None:
