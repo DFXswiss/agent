@@ -32,12 +32,12 @@ a workgroup VM's start reads the room again and is refused when it is still shor
 workgroups' own warm pool VMs nobody uses give way the same way (`VmManager._make_room`), so the free RAM reported to
 the hub counts them as well (`measured_free_mib`, `memory_free_mib`, ADR-2928).
 
-The counters `vm_slots_total` and `vm_slots_free` of the heartbeat stay for the hub's placement (contract
-`common.json#/$defs/capacity`, no schema change): they now say how many VMs of the pool's size
-(`decisions.vm_size.cpus`) the RAM above the reserve holds and how many fit into `room_mib` now - derived from the
-bytes, no number of their own. `vm_memory_used_mib` is the measured use. `capacity_low` is the runner's warning (its
-metric and alert): less than 10 % of the RAM above the reserve is free for a new VM - by the real room (without a
-measurement also by the promise room, whichever is smaller).
+The counters `vm_slots_total` and `vm_slots_free` of the heartbeat decide nothing, on the device or at the hub
+(ADR-2928); they stay only until the contract drops them (`common.json#/$defs/capacity`) and say how many VMs of the
+pool's size (`decisions.vm_size.cpus`) the RAM above the reserve holds and how many fit into `room_mib` now - derived
+from the bytes, no number of their own. `vm_memory_used_mib` is the measured use. `capacity_low` is the runner's
+warning (its metric and alert): less than 10 % of the RAM above the reserve is free for a new VM - by the real
+room (without a measurement also by the promise room, whichever is smaller).
 The heartbeat names every input of that warning as optional counters
 (contracts/changes/CAPACITY-STATE.md, `vm.lifecycle.VmManager.report`): `memory_free_mib`
 (`Capacity.memory_free_mib`, the room - the figure `vm_slots_free` is derived from),
@@ -48,7 +48,7 @@ short (really free RAM, the promise or the queue) and the web and the agent tool
 no part of the capacity (ADR-819 section 8): the free slots say only what the RAM holds, and the device's CPU use and
 RAM use go to the hub as the load measurement of the heartbeat (`vm.hostload`), which the hub orders the devices by.
 
-`lru_victim(...)` picks the VM to stop when a session needs a slot and none is free: the least recently used
+`lru_victim(...)` picks the VM to stop when a session needs room and none is free: the least recently used
 running VM of *another* workgroup that has no active session and no suspended session younger than
 `decisions.idle.vm_s`.
 """
@@ -78,7 +78,8 @@ measured; with a measurement the real room alone decides (`compute`). Guests use
 (2026-12-01: 134 GiB of 512 GiB in use with 54 VMs admitted); the hard floor of really free memory and the pressure
 pass (`WorkVms.pressure_pass`) protect the host."""
 MIN_VM_MIB = 2048
-"""The smallest VM counted for the size of the daemon's own limits (`max_vms`; below every size the runner starts)."""
+"""The RAM of the smallest VM (1 core): the unit of the daemon's own limits (`max_vms`) and of the isolation accounts of
+the work VMs (`workvm.accounts.slot_count`)."""
 
 
 def max_vms(memory_mib: int) -> int:
@@ -140,9 +141,6 @@ class Capacity:
     pool_ready: int
     other_vms: int = 0
     """VMs of other runner areas (`work_vms_running`)."""
-    slots_yielding: int = 0
-    """Of `slots_free`, the VMs of the default size that fit only once other areas gave back what they yield (work VMs,
-    ADR-059 addendum 4): a workgroup VM may take them after `RECLAIM`; a speculative start uses `slots_free_now`."""
     room_mib: int = 0
     """RAM a new VM (its memory and host share) may take now, the yielding VMs given back (module docstring)."""
     room_now_mib: int = 0
@@ -164,11 +162,6 @@ class Capacity:
     promise_max_mib: int = 0
     """`MEMORY_OVERCOMMIT` x `budget_mib`: the bound of the promise, which limits the room only while the host is not
     measured; reported as a figure (the heartbeat's `memory_promise_max_mib`)."""
-
-    @property
-    def slots_free_now(self) -> int:
-        """VMs of the default size that fit without asking another area to give room back."""
-        return max(self.slots_free - self.slots_yielding, 0)
 
     @property
     def capacity_low(self) -> bool:
@@ -233,15 +226,13 @@ def compute(
     # what idle work VMs give back may count beyond what they really use: never more free than the RAM above the reserve
     memory_free = min(max(min(real, promise_room) + reclaimed, 0), budget)
     measured_free = min(max(real + reclaimed, 0), budget)
-    free, now = room // size, room_now // size
     return Capacity(
         budget_mib=budget,
         used_mib=used,
         slots_total=budget // size,
-        slots_free=free,
+        slots_free=room // size,
         pool_ready=pool_ready,
         other_vms=other.vms,
-        slots_yielding=free - now,
         room_mib=room,
         room_now_mib=room_now,
         balance_mib=balance,
