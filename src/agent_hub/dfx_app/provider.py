@@ -156,7 +156,7 @@ WRITES: Mapping[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     # `RELEASE_CONTEXTS` in the form of `_release_status`
     "status.release": (("POST", re.compile(r"statuses/[0-9a-f]{40}")),),
     "actions.dispatch": (("POST", re.compile(r"actions/workflows/[A-Za-z0-9._-]{1,100}/dispatches")),),
-    "actions.runs": (("POST", re.compile(r"actions/runs/[0-9]{1,20}/(?:cancel|rerun|rerun-failed-jobs)")),),
+    "actions.runs": (("POST", re.compile(r"actions/runs/[0-9]{1,20}/(?:cancel|rerun|rerun-failed-jobs|approve)")),),
     # a comment and, for the coordinator's label `ci` (owner decision of 2026-12-21, `agent_hub.coordinator.writes`), an
     # added label; add-only, never a replacement (`PUT`) or a removal (`DELETE`)
     "pull.comment": (
@@ -224,7 +224,9 @@ class DfxAppError(Exception):
     """A refusal of the provider or a failed call (module docstring): `code`, GitHub's `status` when there was one,
     `reset_at` (epoch seconds) of a rate limit and GitHub's `message`; never a body, header, key or token.
     `named_at` is the time GitHub's answer itself names (`Retry-After`, or the reset with no points
-    left), None when `reset_at` is the client's own hold of an answer that names none."""
+    left), None when `reset_at` is the client's own hold of an answer that names none.
+    `unsent`: the request the caller asked for provably never left the hub - the rate guard held it, its token could
+    not be had, or no connection was made; False says nothing (a timeout may come after GitHub took the request)."""
 
     def __init__(
         self,
@@ -234,8 +236,10 @@ class DfxAppError(Exception):
         reset_at: float | None = None,
         named_at: float | None = None,
         message: str | None = None,
+        unsent: bool = False,
     ) -> None:
         super().__init__(code if status is None else f"{code} ({status})")
+        self.unsent = unsent
         self.code = code
         self.status = status
         self.reset_at = reset_at
@@ -495,9 +499,16 @@ class DfxAppProvider:
         a refusal (a removed, missing or changed binding, another App or installation, a revoked key) it is False until
         a verification of the background job `dfx_app.verify` passes again, so the merge executor claims nothing
         meanwhile (`merging.github_writer.AppWriter.available`). A verification that has gone stale stays ready: the
-        next token verifies again first (`_fresh`) and refuses if the binding no longer holds."""
-        with self._lock:
-            return self._verified is not None and self._refusal is None
+        next token verifies again first (`_fresh`) and refuses if the binding no longer holds.
+        One read of one reference without the provider's lock, which `verify` and `_token` hold during their requests
+        to GitHub: a request path (`agent_hub.operations.readying.writes_for`) asks here, so it never waits for GitHub
+        (ADR-1191). `_refuse` clears `_verified`, so a refusal never stands beside a verification."""
+        return self._verified is not None
+
+    def paused(self) -> bool:
+        """Whether the rate guard holds every request now (a rate limit GitHub answered, or too few points left), from
+        memory only: a caller that can wait sends nothing meanwhile (`agent_hub.prflow.full_writer`)."""
+        return not self.guard.admits(self._clock())
 
     def kept_keys(self) -> frozenset[TokenKey]:
         """The keys of the tokens kept now (for the tests of isolation; never the tokens)."""
@@ -527,7 +538,7 @@ class DfxAppProvider:
         if not guard.admits(now):
             until = guard.paused_until(now)
             self.held(resource, until, now, app=app, installation=installation)
-            raise DfxAppError("throttled", reset_at=until)
+            raise DfxAppError("throttled", reset_at=until, unsent=True)
 
     def held(
         self, resource: str, until: float | None, now: float, *, app: bool = False, installation: int | None = None
@@ -606,8 +617,12 @@ class DfxAppProvider:
                 read = bytes(body)
                 github_echo.ECHO.read(answer, read)  # a write's answer, read, to the echo of ADR-2032 S1b; never raises
                 return answer.status_code, answer.headers, read
+        except (httpx.ConnectTimeout, httpx.PoolTimeout):  # no connection, so nothing was sent
+            raise DfxAppError("timeout", unsent=True) from None
         except httpx.TimeoutException:
             raise DfxAppError("timeout") from None
+        except httpx.ConnectError:
+            raise DfxAppError("unreachable", unsent=True) from None
         except httpx.TransportError:
             raise DfxAppError("unreachable") from None
         except httpx.HTTPError:  # a body that does not fit its content-encoding, and every other error of httpx
@@ -636,7 +651,7 @@ class DfxAppProvider:
         resource = hub_meter.GRAPHQL if path == "/graphql" else hub_meter.CORE
         self._admitted(resource, app=app, installation=installation)
         if ledger and self._ledger_hold > self._clock():
-            raise DfxAppError("throttled", reset_at=self._ledger_hold)
+            raise DfxAppError("throttled", reset_at=self._ledger_hold, unsent=True)
         headers = {"Authorization": authorization}
         if etag:
             headers["If-None-Match"] = etag
@@ -1428,7 +1443,11 @@ class ScopedClient:
         etag: str | None = None,
     ) -> Answer:
         provider = self._provider
-        token = provider._token(self._key, self.repo, self.operation.permissions)
+        try:
+            token = provider._token(self._key, self.repo, self.operation.permissions)
+        except DfxAppError as error:  # whatever happened to the mint, this request was not sent
+            error.unsent = True
+            raise
         status, headers, body = provider._send(
             method,
             path,

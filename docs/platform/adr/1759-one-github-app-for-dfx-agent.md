@@ -93,7 +93,7 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
     The reader App of ADR-1137 held it; the first catalogue of this operation left it out, so every private core repository read `forbidden` until #1820 restored it.
   - `merge.read` (writer, protected): metadata and pull requests at read, the merge writer's reads of a pull request and of the merge queue.
   - `merge` and `merge.workflows` (writer, protected): contents and pull requests at write, and workflows at write only for a merge that changes `.github/workflows/`.
-  - `status.hub`, `actions.dispatch`, `actions.runs`, `pull.comment` and `pull.lifecycle` (coordinator): exactly the writes of ADR-1661 - the status `agent/hub`, the dispatch of light workflows, cancel and re-run, a comment, and ready or draft.
+  - `status.hub`, `actions.dispatch`, `actions.runs`, `pull.comment` and `pull.lifecycle` (coordinator): exactly the writes of ADR-1661 - the status `agent/hub`, the dispatch of light workflows, cancel, re-run and (since #2801) the approval of a workflow run, a comment, and ready or draft.
     Since the owner's decision of 2026-12-21 (ADR-1316 D-1 as extended, [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 6) `pull.comment` also adds a label (`POST issues/{number}/labels`, never a replacement or a removal): the coordinator's comments and its label `ci`, written by `agent_hub.coordinator.writes`.
     Amended on 2026-12-26 (#2889): `status.release` (coordinator), metadata at read and statuses at write, writes the results of the two reviews of a release on its head and nothing else ([pull request records](../pull-request-records.md), "How a release gate learns the result").
     `provider.RELEASE_CONTEXTS` names the two statuses; the client refuses every other name, state or field (`body_refused`), and `status.hub` refuses these two names (`release_forgery`).
@@ -144,7 +144,8 @@ Nor of [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and
 Each consumer moves in its own pull request, behind its existing switch, and keeps its old path until parity is verified on that path:
 
 - The merge writer of #1682 (`agent_hub.merging.github_writer.AppWriter`, already on `develop`) takes its tokens from `context.github_tokens`, which this decision supplies (`HubTokens`, section 4) with the contract's own `merging.policy.TokenUnavailable`; no separate merge App is configured anywhere.
-- `agent_hub.prflow.live.GitHubWriter` takes its calls from the role `coordinator`: `status` through `status.hub`, `ready` and `draft_hold` through `pull.lifecycle`, `ci_cancel` and `ci_rerun` through `actions.runs`, `ci_dispatch` and `ci_recover` through `actions.dispatch`.
+- `agent_hub.prflow.live.GitHubWriter` takes its calls from the role `coordinator`: `status` through `status.hub`, `ready` and `draft_hold` through `pull.lifecycle`, `ci_cancel`, `ci_rerun` and `ci_approve` through `actions.runs`, `ci_dispatch` and `ci_recover` through `actions.dispatch`.
+  Since #2801 `agent_hub.prflow.full_writer` does so, registered by the hub's start while `hub_pr_live` is on; the path `actions/runs/<id>/approve` needs no permission `actions.runs` did not hold.
 - The approval gate of P10 writes `agent/approval` through the role `approval` when it moves into the hub process (ADR-1316 D-3).
 - The coordination part of the CI controller (P11a) moves to the hub and uses the role `coordinator`; its key copy on pool devices is then retired by the operator (ADR-538, rule E-62), never moved.
 - The reader of ADR-1137 moves to the role `reader` (#1765) and keeps its separate read-only App until then, on the production hub only.

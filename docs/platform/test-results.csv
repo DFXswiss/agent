@@ -35,7 +35,7 @@ hub/autofix,2026-12-26T17:39:46Z,204.916,4,fail,2027-01-10T00:00:00Z
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass,
 
-hub/automerge,2026-12-26T18:39:02Z,348.534,4,pass,
+hub/automerge,2026-12-26T19:15:34Z,343.847,4,fail,2027-01-10T00:00:00Z
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
@@ -113,7 +113,7 @@ hub/failover,2026-12-25T02:37:48Z,106.871,4,pass,
 
 hub/github,2026-12-26T13:32:56Z,201.892,4,fail,2027-01-10T00:00:00Z
 
-hub/github mirror,2026-12-25T04:27:07Z,176.139,4,pass,
+hub/github mirror,2026-12-26T19:07:23Z,256.141,4,pass,
 
 hub/guest link and host bridge,2026-12-26T14:03:05Z,177.726,2,fail,2027-01-09T00:00:00Z
 
@@ -147,7 +147,7 @@ hub/models: replay and refusals,2026-12-26T16:07:13Z,145.602,2,pass,
 
 hub/models: reviews,2026-12-25T05:16:01Z,416.384,4,fail,2027-01-24T00:00:00Z
 
-hub/models: subscriptions,2026-12-26T14:33:08Z,540.147,2,fail,2027-01-24T00:00:00Z
+hub/models: subscriptions,2026-12-26T19:16:43Z,472.545,4,fail,2027-01-24T00:00:00Z
 
 hub/monitor operations,2026-12-25T04:52:06Z,205.222,4,pass,
 
@@ -157,7 +157,7 @@ hub/monitoring: capacity and delivery,2026-12-26T16:34:49Z,407.550,2,fail,2027-0
 
 hub/monitoring: fleet and devices,2026-12-26T17:51:30Z,287.968,4,fail,2027-01-09T00:00:00Z
 
-hub/monitoring: github,2026-12-25T06:09:05Z,283.824,4,pass,
+hub/monitoring: github,2026-12-26T12:03:42Z,233.589,2,pass,
 
 hub/moved target,2026-12-24T18:01:54Z,113.140,8,pass,
 
@@ -181,9 +181,9 @@ hub/platform,2026-12-26T17:56:06Z,83.640,4,fail,2027-01-09T00:00:00Z
 
 hub/profiles and reports,2026-12-26T16:55:05Z,141.345,2,pass,
 
-hub/pull request flow,2026-12-26T17:37:55Z,116.285,4,pass,
+hub/pull request flow,2026-12-26T18:46:32Z,147.677,4,pass,
 
-hub/pulls,2026-12-26T18:24:40Z,313.601,4,pass,
+hub/pulls,2026-12-26T18:51:02Z,236.176,4,fail,2027-01-10T00:00:00Z
 
 hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
@@ -213,7 +213,7 @@ hub/stream,2026-12-26T18:12:29Z,165.177,4,fail,2027-01-10T00:00:00Z
 
 hub/stream: terminal,2026-12-25T03:53:59Z,15.366,4,pass,
 
-hub/subscriptions,2026-12-26T16:56:32Z,238.067,2,pass,
+hub/subscriptions,2026-12-26T19:07:28Z,402.794,4,fail,2027-01-02T00:00:00Z
 
 hub/supervision,2026-12-26T15:43:34Z,311.363,4,pass,
 
@@ -329,7 +329,7 @@ runner/logs and mail,2026-12-26T13:49:12Z,98.551,2,pass,
 
 runner/mac,2026-12-26T10:43:59Z,22.206,2,pass,
 
-runner/model,2026-12-24T21:11:46Z,191.826,1,pass,
+runner/model,2026-12-26T10:20:12Z,300.260,2,pass,
 
 runner/modes and profiles,2026-12-25T14:43:41Z,39.905,2,pass,
 
