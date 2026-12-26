@@ -10,7 +10,8 @@ receipt order `scope_seq`, is the agent's); that is recorded `inherited` with th
 the originating record.
 
 `choose`: switch on the modes a person route names (task creation with `modes`, `PUT /v1/tasks/{task}/modes/{mode}`)
-in the caller's transaction; modes named together satisfy each other's needs. `announce`: the `task` frame and
+in the caller's transaction; modes named together satisfy each other's needs. A running review of a release takes no
+mode (`agent_hub.release.review_runs`, `409 conflict`, `release_review_running`). `announce`: the `task` frame and
 `reconcile {}` to the devices of the task's live sessions after a change.
 """
 
@@ -27,6 +28,7 @@ from agent_hub.http.context import HubContext
 from agent_hub.modes import catalog, store
 from agent_hub.modes.catalog import Mode
 from agent_hub.modes.store import Choice
+from agent_hub.release import review_runs
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow
@@ -107,6 +109,7 @@ def choose(
     """Switch on the modes a person route names for a task (module docstring)."""
     now = context.clock()
     modes = [offered_mode(context, name) for name in names]
+    review_runs.require_none(connection, [task.id])  # a mode's driver writes prompts
     chosen = {mode.name for mode in modes}
     changed = False
     for mode in modes:

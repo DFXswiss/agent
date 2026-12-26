@@ -23,7 +23,7 @@ import {
 import { HubError } from '../../../core/net/signedFetch';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { Directory } from '../../../core/tasks/directory';
-import { sendErrorCode } from '../../../core/tasks/send';
+import { isReviewRunning, sendErrorCode } from '../../../core/tasks/send';
 import { Info, InfoField } from '../../calm/Info';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -36,6 +36,8 @@ import { BUTTON, PART, PART_HEAD, PART_TITLE, QUIET } from './look';
 interface Failure {
   readonly code: string;
   readonly forbidden: boolean;
+  /** The task is a running review of a release, which takes no mode. */
+  readonly review: boolean;
   /** The modes a `409 mode_needs` asks for. */
   readonly needs: readonly string[];
   /** The mode the failed step was about. */
@@ -89,6 +91,7 @@ export function TaskModes({
       setFailed({
         code: sendErrorCode(caught),
         forbidden: caught instanceof HubError && caught.status === 403,
+        review: isReviewRunning(caught),
         needs: neededModes(caught, catalogue, active, mode),
         mode,
       });
@@ -209,7 +212,9 @@ export function TaskModes({
               ? t('modes.error.needs', { modes: titles(failed.needs) })
               : failed.forbidden
                 ? t('modes.error.forbidden')
-                : t('modes.error.failed', { reason: error(failed.code).title })}
+                : failed.review
+                  ? t('task.review_running')
+                  : t('modes.error.failed', { reason: error(failed.code).title })}
           </span>
           {failed.needs.length > 0 && writer && (
             <button

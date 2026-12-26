@@ -41,6 +41,14 @@ class GitHubRead(Protocol):
         ...
 
 
+class FreshRead(GitHubRead, Protocol):
+    """A `GitHubRead` that can also ask GitHub whatever was read before."""
+
+    async def fresh(self, path: str, params: Params | None = None) -> Any:
+        """As `get`, but never an answer an earlier build of the same pass read."""
+        ...
+
+
 def is_holding(error: BaseException) -> bool:
     """Whether a failure is one a rule module re-raises (`HOLDING`)."""
     code = getattr(error, "code", None)
