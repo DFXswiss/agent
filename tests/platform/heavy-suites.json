@@ -2661,7 +2661,8 @@
     "src/agent_doubles/github/objects.py": [
       "tests/platform/doubles/github/test_objects.py",
       "tests/platform/runner/github/test_gitwire.py",
-      "tests/platform/runner/github/test_merge_reviews.py"
+      "tests/platform/runner/github/test_merge_reviews.py",
+      "tests/platform/runner/github/test_objects.py"
     ],
     "src/agent_doubles/mail/imap.py": [
       "tests/platform/doubles/mail/test_imap.py"
