@@ -236,6 +236,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     Nothing is shown for a session the hub never decided for.
     Below the head stands the card "Sessions" (`session.graph`, `SessionGraph.tsx`) with the number of the task's sessions; it starts collapsed: the path from the task's main session down to this one, each session above a plain link named as the task tab "Sessions" names them, with the handle where the task has a number (`sessionName` of `SessionsTab.tsx`), then this session with its state.
     Its head holds "Show all" and "Back to the task"; "Show all" expands the whole tree of the task's sessions - the one implementation of that tree, `TaskSessionTree` of `SessionsTab.tsx`, the body of the task tab "Sessions", with this session marked - and "Hide" collapses it again (E-61: one implementation, shown on the task tab and, collapsed, on the session page; `one-place.test.tsx`).
+    Target (§12.3c C3): the path shows at most ten sessions, and one link "Show all {n}" leads to the list page of the task's sessions, with this session marked, in place of expanding the tree here.
   - Right: task:read
 - Route: `/o/:org/whiteboard` and `/o/:org/w/:wg/whiteboard`
   - Screen: whiteboards (§6.1)
@@ -909,13 +910,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Die will ich
   sehen.
   Und irgendwelche Listen, die kannst du verstecken."
-  Below the charts, only when there are some, the
-  subscriptions that ask their owner for a login or a check – exactly the ones the figure "Action needed" counts
-  (`waiting`), a record with its button "Log in now" or "Check now", an unreadable token file of the operator
-  without one, as the operator replaces it on the device – under "Waiting for your login or check", the first three
-  in the hub's order in the open, so the action is not hunted for, the next ten of them behind its own closed line "Show
-  the other waiting ones (n)" (`?waiting=1`) and, when more ask, "Show all {n}" beside that line; a further subscription that holds no token yet is in the closed list,
-  with its "Log in now".
+  Below the charts, the subscriptions that ask their owner for a login or a check (`waiting`) are no list of their own: each says so in its row of the card table "Subscriptions".
+  Its row menu holds "Log in now" or "Check now"; an unreadable token file of the operator has neither, as the operator replaces it on the device.
+  While some wait, the link "Waiting for you: {n}" in the head of that card leads to the list page of exactly them, `/subscriptions/all?waiting=1` (§12.3c C3).
   While the switch `urgency_quota_pause` is on, one line right below the page's header and the state of the load, above the login and the figures (`SubscriptionsScreen`).
   It names how many tasks the urgency rule holds now in the workgroups the user reads, per organization that holds any there, and the thresholds ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §7, `urgency_holds` of the summary; `ui/subscriptions/UrgencyHolds.tsx`).
   The count matches the tile "Paused" it links to: a task of a workgroup the user does not read is in neither.
@@ -931,9 +928,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The page may exceed C2 (ADR-796 §8 point 6); to keep it
   short (ADR-796 §8 point 5) the table "When free again – without further use" below the course is
   folded behind its line, and the switch "Fable" stands in the head of the page, on the row of "Who used how much".
-  Then the list itself, closed behind one line "Show subscriptions (n)" ("Show the other
-  subscriptions (n)" below the ones that need an action; each row is shown once), the way to the full list and
-  "Add subscription" beside it on the same row, its open state in the address (`?list=1`); opened, at
+  Then the list itself, the card table "Subscriptions", in the open, with "Add subscription" in its head and the way to the full list: at
   most ten subscriptions, the least free first (the hub's order `least_free`), one line each: the name (another owner's
   subscription by its owner or "Shared subscription", its ID behind the copy control), one word about its use
   ("usable", "not usable", "view only", "not verifiable", what it needs, "no data", "not measured yet"), the share
@@ -946,9 +941,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   A record that asks its owner for a login or a check has that one action as a button ("Log in now", "Check now"), and so has a further record that holds no token ("Log in now"); a token file, another owner's subscription, a record that does not verify and the own subscription without a token have none.
   A further record's login or check opens on the page, the own subscription's in its credentials on the page "Model access" (`/subscriptions/access#settings-credentials`).
   The figure "Action needed" and the list "Waiting for your login or check" have one source, `owner_requests` of `GET /v1/me/subscriptions/summary`: the figure is the number of the page's rows whose key the hub names there,
-  and the list holds exactly those rows – three in the open, up to ten behind its closed line and, when more ask, all of them on the full list its link "Show all {n}" opens – so the browser adds none of its own.
+  and the list, a list page of its own that the link "Waiting for you: {n}" opens, holds exactly those rows, so the browser adds none of its own.
   The full list `/subscriptions/all` has the filter "Action needed" with the one choice "Waiting for your login or check" beside its search.
-  The list "Show all {n}" opens is `/subscriptions/all?waiting=1`, the full list with that filter set (a chip "Action needed: Waiting for your login or check" with "Reset", which leads to the whole full list): titled "Waiting for your login or check",
+  That list is `/subscriptions/all?waiting=1`, the full list with that filter set (a chip "Action needed: Waiting for your login or check" with "Reset", which leads to the whole full list): titled "Waiting for your login or check",
   it shows in place of the three levels the number of those rows (with a search "x of y entries") and the rows as a windowed list (`subscriptions.waiting`, §12.4), each with its button where it has one.
   Its search and "Sort by" are those of the full list and narrow and order only those rows; without a choice it orders them as the hub's order "least free first", the first choice of its "Sort by".
   It says "No subscription is waiting for your login or check." when none waits, and "No entry matches this selection." when the search finds none of them.
@@ -1048,6 +1043,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      third level with a link to "Who used how much",
      the one place of the user's own use of them and the user's sessions with their tasks (rule E-61) (every one, never
      cut, ADR-788 §2 l: each group a windowed list, `subscriptions.shared`, §12.4); refreshed every minute.
+     Target (§12.3c C3): each group shows its first ten here, and "Show all {n}" leads to the list page of the group, where every one can be reached.
      While the hub has `multi_agent` on, the summary also names the user's own subscription login of the second agent
      program (source `program`): the page shows it with the components of every other row (`programRow` from the
      summary, as a token file's row comes from its entry), named by its provider's name ("Your <provider> subscription",
@@ -3699,6 +3695,8 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - Lookup: per organization of the user, independent of the selected one, the one read of `GET /v1/me/pr-involvement` (ADR-930) names the pull request's tag under every held epoch of every workgroup the user reads (`core/pulls/deeplink.ts`).
 - An organization whose log is not verified yet is verified first; one that stays unverified, is blocked or whose read fails is counted in one line with "Try again", and the other organizations are still shown.
 - Every link of an answer is opened with the key of its epoch and counts only when its sealed body names exactly this repository and number; a link that does not open, has no body or names another pull request is counted as unverified and never shown.
+- While the hub has `merge_requests` on, the card "Merge by the hub" of each workgroup that links the pull request is the first card of the page, above the links.
+  What stands below loads meanwhile and is shown once these cards have their first answers, after 2 seconds at the latest, so it does not jump (`MergeSections`).
 - The page: the heading `Pull request <owner>/<name>#<n>` with "Open on GitHub", then the verified links newest first, each with its organization and workgroup and its one row of §5.6 (`PullRow`: state, merged or closed as the hub keeps it, conflict, linked task, responsible person, verdict, auto-merge, actions by the user's rights).
 - The overview shows the first ten links and then "Show all {n}" to the sub-page `/github/:owner/:repo/pull/:number/all`.
 - The sub-page lists every link in the shared sub-page shell (list `pulls.deeplink`), newest first or oldest first (`?sort=oldest`), with the same lines of what could not be searched; its way back leads to the overview, which has "Try again".
@@ -3890,12 +3888,13 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
   The rows are built once per change of their inputs (log, names, the hub's list) and re-render only
   when their content changed.
   A row's workgroup chips show the first 8 and one link "Show all {n}" to the list page of the row's workgroups.
-  The members come
-  complete with `GET /v1/orgs/{org}` (ADR-086 §2) and are not paged.
-- Hub paging (ADR-086 §2, `core/org/pages.ts`): the open invitations (§7.1, §7.3), the devices (§7.3), the platform
+  Present state: the members come complete with `GET /v1/orgs/{org}` (ADR-086 §2) and are not paged.
+  Target (§12.3c C3): a page that shows anything else as well reads at most ten members and the hub's total, and only the list page reads larger pages.
+- Hub paging (ADR-086 §2, `core/org/pages.ts`), present state: the open invitations (§7.1, §7.3), the devices (§7.3), the platform
   candidates (§7.3) and the platform invitations (§7.4) read the hub's list page by page (`before`/`limit`; 100 rows,
-  devices 200) – the first page, the next one only while scrolling (also when a page holds no row the
+  devices 200) – the first page, the next one only with the list's "Load more" (also when a page holds no row the
   verified log keeps open).
+  Target (§12.3c C3, C4): on a page that shows anything else as well each of these lists asks the hub for at most ten rows and the total; only its list page reads pages of 100 or 200 rows, the next one while scrolling.
   A re-read (log change, creation, revocation, the device presence poll) reads the loaded
   range again: the same number of pages from the newest one.
   An old hub that refuses the parameters
