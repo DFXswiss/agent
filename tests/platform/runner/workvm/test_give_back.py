@@ -22,13 +22,15 @@ import pytest
 from agent_runner.contexts import store as context_store
 from agent_runner.github import snapshot
 from agent_runner.store.migrate import migrate
-from agent_runner.workvm import records, sync, unsaved
+from agent_runner.workvm import reconcile, records, sync, unsaved
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.service import checkpointed_of
 
 from .kit import CHILD, ORG, SESSION, START, TASK, VM_ID, WG, World, pack_tar, session
+from .test_placed_source import HubSide, recorded, wire
+from .test_remote_calls_stream import PLACEMENT
 
 CLEAN = ShellResult(0, b"", False)
 FILES = {"a.txt": b"one", "run.sh": b"#!/bin/sh\n"}
@@ -395,6 +397,40 @@ def test_a_vm_the_hub_placed_here_ends_with_its_placement(world: World) -> None:
 
     world.run(body)
     assert any(line.endswith("reason=idle unsaved=owned") for line in world.logs)
+
+
+def test_unsaved_work_keeps_a_vm_of_this_device_beside_one_on_another_device(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without credit both stop in one pass (ML-18): the VM of this device is looked through and keeps its disk, the one
+    on another device ends without that look."""
+    hub = HubSide()
+    looked: list[str] = []
+
+    async def body(vms: WorkVms) -> None:
+        vm = await worked(world, vms)
+        wire(world, vms, hub)
+        placed = await recorded(vms, scope="session", session_id=SESSION)
+        look_through = vms._look_through
+
+        async def look(current: WorkVm) -> str | None:
+            looked.append(current.id)
+            return await look_through(current)
+
+        monkeypatch.setattr(vms, "_look_through", look)
+        _pack(FILES | {"a.txt": b"edited in the VM"})(world)
+        world.exhausted.add(ORG)
+        assert sorted(await reconcile.credit_pass(vms)) == sorted([vm.id, placed.id])
+        assert (looked, vms.nothing_unsaved) == ([vm.id], set())
+        [kept] = await records.live(vms.deps.db)
+        assert (kept.id, kept.state) == (vm.id, "stopped")
+        assert await records.delete_reason(vms.deps.db, placed.id) == "credit_exhausted"
+        state(world, "suspended")
+        assert await vms.give_back_pass() == []
+
+    world.run(body)
+    assert hub.cancelled == [(PLACEMENT, "stopped")]
+    assert any(line.endswith("reason=credit_exhausted unsaved=changed_files") for line in world.logs)
 
 
 def test_only_a_checkpoint_after_the_last_exchange_of_files_gives_the_vm_back(world: World) -> None:
