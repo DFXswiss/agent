@@ -360,7 +360,7 @@ def test_a_delta_whose_base_is_no_longer_kept_is_applied(monkeypatch: pytest.Mon
     parts.append(entry(3, contents[3]))
     parts.append(entry(6, delta(8, 8, COPY5, b"\x03 c\n"), base=bytes([len(parts[2]) + len(parts[3])])))
     parts.append(entry(6, delta(8, 8, COPY5, b"\x03 c\n"), base=bytes([sum(map(len, parts[2:]))])))
-    found = [data for _sha, _kind, data in gitwire.entries(pack_of(*parts), limit=LIMIT)]
+    found = [data for _sha, _kind, data in gitwire.entries(memoryview(pack_of(*parts)), limit=LIMIT)]
     assert found == [*contents, contents[4]]
 
 

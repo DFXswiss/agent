@@ -265,14 +265,11 @@ async def head(github: GitHubClient, repo: str, branch: str) -> str | None:
     return await gitdata.tip(github, repo, branch)
 
 
-async def _settled(
-    github: GitHubClient, repo: str, branch: str, current: str | None, sha: str, refused: GitHubError
-) -> bool:
+async def _settled(github: GitHubClient, repo: str, branch: str, current: str | None, sha: str) -> bool:
     """After a refused write: whether the branch is at the commit now all the same; `non_fast_forward` when it moved
-    from `current`, where it was before, or GitHub's refusal says so itself. False when it did not move: GitHub refused
-    for another reason, a rule of the branch, and its refusal is the answer."""
+    from `current`, where it was before. False when it did not move: GitHub's refusal is the answer."""
     now = await head(github, repo, branch)
-    if now != sha and (now != current or REFUSED_MOVE in refused.message.lower()):
+    if now not in (sha, current):
         raise OperationFailed("non_fast_forward", message=NOT_FAST_FORWARD)
     return now == sha
 
@@ -375,7 +372,9 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     except GitHubError as error:
         if refused_here(error) or error.kind not in ("unprocessable", "conflict"):
             raise
-        if not await _settled(github, repo, branch, current, sha, error):
+        if not await _settled(github, repo, branch, current, sha):
+            if REFUSED_MOVE in error.message.lower():
+                raise OperationFailed("non_fast_forward", message=NOT_FAST_FORWARD) from None
             raise
     async with store_session(ctx.context.pool) as conn:
         await merge_prep.pushed(conn, ctx.session.id, branch, sha)

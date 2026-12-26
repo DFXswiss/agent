@@ -66,7 +66,7 @@ def context_for(env: Env, params: dict[str, Any], **kw: Any) -> OperationContext
         params=params,
         data=kw.get("data", {}),
         attempt=kw.get("attempt", 1),
-        env=SimpleNamespace(log=lambda _line: None),  # type: ignore[arg-type]
+        env=SimpleNamespace(log=lambda _line: None),
     )
 
 

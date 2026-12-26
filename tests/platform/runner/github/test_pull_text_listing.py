@@ -108,7 +108,7 @@ async def always(*_: Any) -> bool:
 async def plain(client: GitHubClient, repo: str, path: str, ref: str | None) -> Any:
     """The read of a path as it was before a missing one was remembered (`absent.contents`)."""
     try:
-        return await client.request("GET", f"/repos/{repo}/contents/{path}", params={"ref": ref})
+        return await client.request("GET", f"/repos/{repo}/contents/{path}", params={"ref": str(ref)})
     except GitHubError as error:
         if error.kind != "not_found":
             raise

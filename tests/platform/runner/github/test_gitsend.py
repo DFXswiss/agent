@@ -26,7 +26,7 @@ from .run10_kit import R10, no_pushes, run10, world
 from .test_objects import client, counted
 
 ZERO = "0" * 40
-A, B, C = "a" * 40, "b" * 40, "c" * 40
+A, B, C, D = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 CAPS = b"report-status delete-refs ofs-delta object-format=sha1"
 
 
@@ -453,6 +453,29 @@ def test_without_the_parent_s_listing_nothing_is_sent(monkeypatch: pytest.Monkey
     assert asyncio.run(main(httpx.Response(404, json={}))) is None
     cut = {"sha": A, "tree": [], "truncated": True}
     assert asyncio.run(main(httpx.Response(200, json=cut))) is None
+
+
+def test_more_content_than_one_push_takes_is_not_read_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Three new files, of which two reach the limit: the third is not read, and the commit goes over REST."""
+    before = {"y": (gitobj.FILE_MODE, D)}
+    new = {"a": A, "b": B, "c": C}
+    entries = [{"path": name, "mode": gitobj.FILE_MODE, "type": "blob", "sha": sha} for name, sha in new.items()]
+    after = {**before, **{name: (gitobj.FILE_MODE, sha) for name, sha in new.items()}}
+    monkeypatch.setattr(gitsend, "CONTENT_LIMIT", 5)
+    asked: list[str] = []
+
+    async def read(sha: str) -> bytes:
+        asked.append(sha)
+        return b"four"
+
+    async def main() -> Any:
+        tree = {"sha": gitobj.tree_objects(before)[""][0], "tree": listing(before), "truncated": False}
+        async with client(lambda _request: httpx.Response(200, json=tree)) as github:
+            data = {"parent_sha": D, "tree_sha": gitobj.tree_objects(after)[""][0], "entries": entries}
+            return await commit._content(github, "o/r", data, read)
+
+    assert asyncio.run(main()) is None
+    assert asked == [A, B]
 
 
 def test_the_hidden_blobs_of_a_merge_go_in_one_push(

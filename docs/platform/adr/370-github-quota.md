@@ -411,7 +411,7 @@ Git data was 56 % of it; the rest are the states of pull requests, checks and lo
 | The rule of the pull request text, file at the root | 2 | 0 |
 | Whether a new pull request is Markdown-only | 1 | 0 |
 | The CI definition of a base | 1 | 0 |
-| The migration series of a base with their files | 4 | 0 |
+| The migration series of a base with their files | 3 | 0 |
 | The override of the approval rule | 1 | 0 |
 
 - **Questions to the commit graph work on a copy.**
