@@ -13,4 +13,4 @@ An additive contract change: one read of the tasks of every workgroup of an orga
 
 Rows and total hold only tasks of workgroups the caller reads.
 No existing route changes.
-An older hub answers this route `404`; the hub is released before the clients.
+The hub image contains the web build, so the route and the web client that reads it ship in one release: the web part merges after this one and needs no fallback.
