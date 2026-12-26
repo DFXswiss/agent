@@ -40,7 +40,7 @@ from collections.abc import Callable, Mapping, Sequence
 from xml.parsers.expat import ExpatError
 
 from agent_runner.errors import RunnerError
-from agent_runner.vm.capacity import MEMORY_OVERCOMMIT, host_reserve_mib, vm_footprint_mib
+from agent_runner.vm.capacity import MEMORY_OVERCOMMIT, MIN_VM_MIB, host_reserve_mib, vm_footprint_mib
 from agent_runner.workvm import firewall
 
 Run = Callable[[Sequence[str], float], "subprocess.CompletedProcess[str]"]
@@ -97,18 +97,19 @@ def _prefix(prefix: str) -> str:
     return prefix
 
 
-SMALLEST_VM_MIB = 8192
-"""The RAM per slot account: that of a work VM of 4 cores, the work VM pool's (`manager.POOL_CPUS`). It is the unit the
-slot accounts are counted in, unchanged by the sizes in cores (capacity and slots stay as they were)."""
+SMALLEST_VM_MIB = MIN_VM_MIB
+"""The RAM per slot account: that of the smallest VM (1 core), the size of every work VM (ADR-2054), so the accounts
+never run out before the RAM does (ADR-2928); until 2026-12-26 it was that of a VM of 4 cores."""
 
 
 def slot_count(physical_mib: int, reserve_mib: int | None) -> int:
-    """The number of slot accounts (ADR-059 addendum 4): as many work VMs of 4 cores with their host share as the RAM
+    """The number of slot accounts (ADR-059 addendum 4): as many work VMs of 1 core with their host share as the RAM
     above the host reserve (`reserve_mib`, None: the host's base need, `vm.capacity.host_reserve_mib`) times the
     overcommit (`vm.capacity.MEMORY_OVERCOMMIT`, ADR-364) holds - at least 1, at most `MAX_SLOTS` (the range of the
-    pinned ports and the store). There is no setting for it. A measured host admits by its real room (ADR-364 addendum
-    of 2026-12-15); the accounts - isolation units - allow twice as many work VMs of 4 cores as the RAM holds at their
-    full size, and smaller work VMs can meet this count before the RAM is used up. Before
+    pinned ports and the store). There is no setting for it. The accounts are isolation units and no capacity: a
+    measured host admits by its real room (ADR-364 addendum of 2026-12-15), and they allow twice as many of the smallest
+    VMs as the RAM holds at their full size. A device keeps the accounts it has until `workvm install` adds the others
+    (`service.installed_slots`). Before
     2026-12-03 the overcommit was left out: 61 accounts on a 512 GiB device whose admission held 123 VMs, the fixed
     bound behind the queue of up to six minutes after the restart of release 48."""
     room = (physical_mib - host_reserve_mib(reserve_mib)) * MEMORY_OVERCOMMIT

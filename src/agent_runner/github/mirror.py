@@ -77,7 +77,8 @@ async def ask(ctx: OperationContext, target: str, repo: str, **named: object) ->
         owner=quote(owner), name=quote(name), session=ctx.session.id, operation=ctx.operation.id, **named
     )
     asked = path
-    for delay in (*AGAIN, None):
+    delays = iter(AGAIN)
+    while True:
         try:
             answer = await sync.client.request("GET", asked)
         except HubTransportError:
@@ -92,13 +93,13 @@ async def ask(ctx: OperationContext, target: str, repo: str, **named: object) ->
             return answer
         if not isinstance(answer, Mapping) or answer.get("kept") is not False or answer.get("reason") not in REASONS:
             raise broken()
+        delay = next(delays, None)  # None after the last wait: this answer is the last one
         if answer["reason"] != PROJECTING or delay is None:
             return None
         if type(answer.get("through")) is not int:
             raise broken()
         asked = f"{path}&through={answer['through']}"
         await asyncio.sleep(delay)
-    raise AssertionError("the last question answers")  # pragma: no cover
 
 
 async def pull(ctx: OperationContext, repo: str, number: int) -> dict[str, Any] | None:
