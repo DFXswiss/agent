@@ -2,6 +2,7 @@
   "columns": [
     ["org_id", "uuid"],
     ["repo_id", "uuid"],
+    ["pull_id", "uuid"],
     ["number", "integer"],
     ["head_sha", "text"],
     ["run", "smallint"],
@@ -13,7 +14,11 @@
     ["new_base", "text"],
     ["at", "timestamp with time zone"]
   ],
-  "primary_key": ["repo_id", "number", "head_sha", "run"],
+  "primary_key": ["record_id", "head_sha"],
+  "unique": [
+    "repo_id, number, head_sha, run",
+    "pull_id, head_sha, run"
+  ],
   "closed": [
     ["proof", ["patch", "lists"]],
     ["reason", ["own_commit", "other_branch", "too_many", "own_change", "too_large", "unreadable"]]
@@ -26,6 +31,7 @@
   "append_only_sample": {
     "org_id": {"uuid": "new"},
     "repo_id": null,
+    "pull_id": null,
     "number": 1,
     "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "run": 1,
@@ -39,8 +45,8 @@
   },
   "notes": {
     "columns": [
-      "one comparison of a new head of a core pull request with the head a review record names, per run: what proved that",
-      "the new head only takes develop in, or why the review lapsed; SHAs and codes only, no file name and no content",
+      "one comparison of a new head of a pull request with the head a review record names, per run: what proved that the",
+      "new head only takes the base branch in (a pull request outside the core repositories by its row, `pull_id`), or why the review lapsed; SHAs and codes only, no file name and no content",
       "(ADR-2930, migration 20261226150000_review_carry)"
     ],
     "plaintext_allowed": [

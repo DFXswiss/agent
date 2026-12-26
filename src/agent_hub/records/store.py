@@ -252,9 +252,9 @@ INSERT_OUTSIDE_RECORD: LiteralString = (
 `hub.pull_record_pull`); nothing for a second review record of the run and head (`pull_record_outside_review`)."""
 INSERT_CARRIED: LiteralString = (
     "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
-    " passes, models, blockers, todos, hints, automerge_class, " + CARRIED_COLUMNS + ") SELECT %(id)s,"
+    " passes, models, blockers, todos, hints, automerge_class, pull_id, " + CARRIED_COLUMNS + ") SELECT %(id)s,"
     " r.org_id, r.wg_id, r.repo_id, r.number, 'carried_review', %(head)s, r.session_id, r.task_id,"
-    " %(now)s, r.run, r.passes, r.models, 0, 0, 0, r.automerge_class, r.id, r.head_sha, %(proof)s"
+    " %(now)s, r.run, r.passes, r.models, 0, 0, 0, r.automerge_class, r.pull_id, r.id, r.head_sha, %(proof)s"
     " FROM hub.pull_record r WHERE r.id = %(record)s"
     " AND r.org_id = %(org)s AND r.kind = 'review' AND r.blockers = 0 RETURNING " + READ_COLUMNS
 )
@@ -447,8 +447,7 @@ HEAD_RECORDS_OUTSIDE: LiteralString = (
     " AND (k.type = '' OR p.release_type = k.type) AND p.org_id = %(org)s ORDER BY p.at DESC, p.id DESC LIMIT 1) r"
 )
 """`HEAD_RECORDS` of a pull request outside the core repositories (`repo` is its row of `hub.pull_record_pull`), with
-the same slots but those of a carried review, which has a repository: at most eight rows, each the first of a range of
-`pull_record_outside_head`."""
+the same slots: at most ten rows, each the first of a range of `pull_record_outside_head`."""
 FINDINGS: LiteralString = (
     "SELECT " + FINDING_COLUMNS + " FROM hub.pull_finding WHERE record_id = %s AND org_id = %s ORDER BY position"
     " LIMIT %s"
@@ -1252,8 +1251,8 @@ def carry_record(connection: Any, org: UUID, record_id: UUID, *, head: str, proo
         if row is None:
             raise HubError("not_found")
         record = _record(row)
-        params = {"head": head, "opened": 0, "repo": record.repo, "number": record.number}
-        connection.execute(PULL_COUNTS, params)
+        params = {"head": head, "opened": 0, "repo": record.repo, "number": record.number, "now": now}
+        connection.execute(OUTSIDE_COUNTS if record.outside else PULL_COUNTS, params)
     return Stored(record, [])
 
 
@@ -1617,7 +1616,7 @@ def head_records(
         return []
     slots = [
         (kind, run, kind_type)
-        for kind in (lists.RECORD_KINDS if outside else lists.STORED_KINDS)
+        for kind in lists.STORED_KINDS
         for run in (lists.REVIEW_RUNS if kind in ("review", lists.CARRIED) else (0,))
         for kind_type in _types(kind)
     ]

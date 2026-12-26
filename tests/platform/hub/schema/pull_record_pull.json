@@ -44,7 +44,8 @@
     "(org_id, merge_built_at NULLS FIRST, id) WHERE ((state = 'open'::text) AND ((facts ->> 'draft'::text) = 'false'::text) AND ((facts ->> 'checks'::text) = 'success'::text) AND ((facts ->> 'mergeable'::text) = 'clean'::text))",
     "(merge_built_at, id) WHERE ((merge_head IS NOT NULL) AND (merge_failure IS NULL) AND (state = 'open'::text))",
     "(updated_at, id) WHERE (ready_outcome = ANY (ARRAY['claimed'::text, 'reverting'::text]))",
-    "(updated_at, id) WHERE (light_outcome = 'claimed'::text)"
+    "(updated_at, id) WHERE (light_outcome = 'claimed'::text)",
+    "(org_id, head_at)"
   ],
   "defaults": [
     ["open_blockers", "0"],

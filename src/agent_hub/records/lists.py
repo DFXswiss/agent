@@ -32,9 +32,14 @@ DECIDING: Final[LiteralString] = (
 head itself, else the record carried over to it - so at most one row per run and head, whatever their times (each kind
 has one: `pull_record_review`, `pull_record_carried`). The other review is a scalar probe of `pull_record_review`, never
 an `EXISTS`, which beside the `OR` could become a hashed subplan over every review record (ADR-1191)."""
+DECIDING_OUTSIDE: Final[LiteralString] = DECIDING.replace(
+    "o.repo_id = x.repo_id AND o.number = x.number", "o.pull_id = x.pull_id"
+)
+"""`DECIDING` of a pull request outside the core repositories (`pull_record_outside_review`,
+`pull_record_outside_carried`)."""
 CARRY_PROOFS: Final = ("patch", "lists")
-"""`hub.pull_record.carried_proof` and `hub.pull_record_comparison.proof`: every file has the same patch, or a list or
-Markdown file holds both sides as well."""
+"""`hub.pull_record.carried_proof` and `hub.pull_record_comparison.proof`: every file has the same patch, or a list of
+test runs or response times holds both sides as well."""
 CARRY_REASONS: Final = ("own_commit", "other_branch", "too_many", "own_change", "too_large", "unreadable")
 """`hub.pull_record_comparison.reason`: why the review does not stay valid (`agent_hub.pulls.review_carry`)."""
 

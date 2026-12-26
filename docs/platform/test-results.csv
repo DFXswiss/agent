@@ -71,9 +71,9 @@ hub/ci start,2026-12-26T13:46:05Z,279.720,2,fail,2027-01-24T00:00:00Z
 
 hub/community and invites,2026-12-26T16:52:48Z,55.358,2,pass,
 
-hub/contexts,2026-12-26T10:40:59Z,131.456,2,pass,
+hub/contexts,2026-12-26T20:02:15Z,173.844,4,pass,
 
-hub/contexts: core reads and reviews,2026-12-26T09:50:14Z,120.968,4,pass,
+hub/contexts: core reads and reviews,2026-12-26T20:04:10Z,175.727,4,pass,
 
 hub/contexts: device records and occupancy,2026-12-25T02:09:59Z,278.309,4,fail,2027-01-24T00:00:00Z
 
@@ -181,7 +181,7 @@ hub/platform,2026-12-26T17:56:06Z,83.640,4,fail,2027-01-09T00:00:00Z
 
 hub/profiles and reports,2026-12-26T16:55:05Z,141.345,2,pass,
 
-hub/pull request flow,2026-12-26T17:37:55Z,116.285,4,pass,
+hub/pull request flow,2026-12-26T19:52:16Z,167.319,4,pass,
 
 hub/pulls,2026-12-26T18:02:23Z,217.555,2,fail,2027-01-05T00:00:00Z
 
@@ -189,7 +189,7 @@ hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
 hub/pulls: routes,2026-12-26T14:10:40Z,247.860,2,pass,
 
-hub/records,2026-12-26T18:14:37Z,86.393,2,pass,
+hub/records,2026-12-26T19:59:54Z,151.616,4,pass,
 
 hub/requests,2026-12-25T08:04:42Z,84.630,2,pass,
 

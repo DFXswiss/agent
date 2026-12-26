@@ -1,6 +1,6 @@
 """`scripts/review_carry_proof.py` (ADR-2930): the hub's comparison of two heads, made in a clone. Each case is a
 history of its own: a pull request that renewed a row of a list, added a Markdown entry and changed a line of code, and
-a develop that did the same elsewhere, so a merge of it conflicts in both lists."""
+a develop that renewed another row and changed other lines of the code, so a merge of it conflicts in the list."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.pulls import lists, review_carry
+from agent_hub.pulls import review_carry
 from tests.platform.conftest import REPO_ROOT
 
 SCRIPT = REPO_ROOT / "scripts" / "review_carry_proof.py"
@@ -36,7 +36,7 @@ OWN = CODE.replace("line 5\n", "line 5 own\n")
 MERGED = {
     "code.py": "top\n" + OWN.replace("line 35\n", "line 35 base\n"),
     LIST: rows(10, 12),
-    SPEC: spec("base", "own"),
+    SPEC: spec("own"),
 }
 """What a merge of develop into the pull request makes of the files when it keeps both sides."""
 
@@ -51,7 +51,7 @@ class Clone:
         self.git("switch", "-q", "--detach", fork)
         self.git("switch", "-qC", "develop")
         base = "top\n" + CODE.replace("line 35\n", "line 35 base\n")
-        self.commit({"code.py": base, LIST: rows(1, 12), SPEC: spec("base")})
+        self.commit({"code.py": base, LIST: rows(1, 12)})
 
     def git(self, *arguments: str, check: bool = True) -> str:
         identity = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false")
@@ -94,7 +94,7 @@ def clone(tmp_path: Path) -> Clone:
 def test_a_merge_that_keeps_both_sides_keeps_the_review(clone: Clone) -> None:
     head = clone.merge(MERGED)
     code, found = clone.judge(head)
-    assert (code, found["valid"], found["proof"], found["kept"]) == (0, True, "lists", [SPEC, LIST])
+    assert (code, found["valid"], found["proof"], found["kept"]) == (0, True, "lists", [LIST])
     # a second take-in is compared with the reviewed head as well, and both sides may have renewed one row
     clone.git("switch", "-q", "develop")
     clone.commit({LIST: rows(20, 12), "new.py": "x\n"})
@@ -118,14 +118,59 @@ def test_a_merge_without_a_conflict_is_the_same_patch(clone: Clone) -> None:
         ({"extra.py": "x\n"}, "extra.py"),
         ({LIST: rows(10, 1)}, LIST),
         ({LIST: rows(1, 12)}, LIST),
-        ({SPEC: spec("own")}, SPEC),
-        ({SPEC: spec("base")}, SPEC),
-        ({SPEC: "# API\n- own\n\n- one\n- two\n- base\n"}, SPEC),
+        ({SPEC: spec()}, SPEC),
+        ({SPEC: "# API\n- own\n\n- one\n- two\n"}, SPEC),
     ],
 )
 def test_every_other_result_of_the_merge_voids_it(clone: Clone, files: dict[str, str], changed: str) -> None:
     code, found = clone.judge(clone.merge(MERGED | files))
     assert (code, found["reason"], found["files"]) == (1, "own_change", [changed])
+
+
+def test_a_markdown_conflict_that_keeps_both_sides_voids_it(clone: Clone) -> None:
+    clone.git("switch", "-q", "develop")
+    clone.commit({SPEC: spec("base")})
+    code, found = clone.judge(clone.merge(MERGED | {SPEC: spec("base", "own")}))
+    assert (code, found["reason"], found["files"]) == (1, "own_change", [SPEC])
+
+
+def test_a_change_with_two_places_voids_it(clone: Clone) -> None:
+    """Develop added a copy of the lines around the change: the same patch fits at both places."""
+    copy = "".join(CODE.splitlines(keepends=True)[1:9])
+    clone.git("switch", "-q", "develop")
+    clone.commit({"code.py": "top\n" + CODE + copy})
+    wrong = "top\n" + CODE + copy.replace("line 5\n", "line 5 own\n")
+    for text in ("top\n" + OWN + copy, wrong):
+        code, found = clone.judge(clone.merge(MERGED | {"code.py": text}))
+        assert (code, found["reason"], found["files"]) == (1, "own_change", ["code.py"])
+
+
+def renamed(clone: Clone) -> str:
+    """The reviewed head renames a binary; the merge of develop follows it."""
+    clone.git("switch", "-q", "--detach", clone.reviewed)
+    clone.commit({"old.bin": "\0" * 400})
+    clone.git("switch", "-q", "develop")
+    clone.git("merge", "-q", "-X", "ours", "--no-edit", "HEAD@{1}")
+    base = clone.git("rev-parse", "HEAD")
+    clone.git("switch", "-qc", "rename")
+    clone.git("mv", "old.bin", "new.bin")
+    clone.reviewed = clone.commit({})
+    clone.git("switch", "-q", "develop")
+    clone.commit({"develop.py": "x\n"})
+    assert base != clone.reviewed
+    return clone.merge()
+
+
+def test_a_renamed_binary_and_a_mode_are_compared_by_their_content(clone: Clone) -> None:
+    head = renamed(clone)
+    assert clone.judge(head)[1]["proof"] == "patch"
+    clone.git("switch", "-q", "--detach", clone.reviewed)
+    clone.git("merge", "-q", "--no-commit", "--no-ff", "develop", check=False)
+    assert clone.judge(clone.commit({"new.bin": "\0" * 399 + "1"}))[1]["files"] == ["new.bin"]
+    clone.git("switch", "-q", "--detach", clone.reviewed)
+    clone.git("merge", "-q", "--no-commit", "--no-ff", "develop", check=False)
+    (clone.root / "new.bin").chmod(0o755)
+    assert clone.judge(clone.commit({}))[1]["files"] == ["new.bin"]
 
 
 def own_commit(clone: Clone) -> str:
@@ -161,9 +206,7 @@ def test_an_argument_that_names_no_commit_is_refused(clone: Clone) -> None:
     assert "gone" in found["error"] or "single revision" in found["error"]
 
 
-def test_the_script_has_the_limits_and_lists_of_the_hub() -> None:
+def test_the_script_has_the_limits_of_the_hub() -> None:
     text = SCRIPT.read_text(encoding="utf-8")
     assert f"MAX_STEPS = {review_carry.MAX_STEPS}\n" in text
     assert f"MAX_FILES = {review_carry.MAX_FILES}\n" in text
-    named = {path for paths in (*lists.PATHS.values(), lists.DEFAULT) for path in paths.values()}
-    assert all(f'"{path}",\n' in text for path in named)

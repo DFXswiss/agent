@@ -71,7 +71,7 @@ row of `hub.pull_record_pull` by key (`store.outside_of`, after the one row of `
 range of `pull_record_outside_by_pull`; the first page (no `before`) adds the row as `pull` (`store.Outside.api`:
 repository, number, head, task, the counts `open_blockers` and `todos_left`, its times) and the records of the row's
 head as `head_records` (`store.head_records` with `outside`: the review record of each run and the newest record of
-every other kind, one statement of at most eight rows on `pull_record_outside_head`), so the page shows the reviews of
+every other kind, one statement of at most ten rows on `pull_record_outside_head`), so the page shows the reviews of
 the current head also when they lie beyond the first page. `findings` answers a record of such a pull request only
 while the switch is on and the organization does not list its repository at all (`_shown`: the record's row of
 `hub.pull_record_pull` by key and `outside.listed`, instead of `store.coordinated`), and the to-dos route reads the row

@@ -783,7 +783,7 @@ def _facts_of(
     # a private repository carries nothing (its suite needs a comment of the head); a later Review 1 is scoped there too
     carriable = found_runs if carry_on and not private else frozenset()
     comparing: frozenset[int] = frozenset()
-    if records and state == "open" and pull[19] == "ok" and pull[23] == review_carry.BASE:  # ADR-2930, every open one
+    if records and state == "open" and pull[19] == "ok":  # ADR-2930, every open one
         comparing = review_carry.pending(connection, repo_id, number, head) - reviews.keys()
     newest = newest_main(connection, task_id)
     session, device = (None, None) if newest is None else (newest[1], newest[2])

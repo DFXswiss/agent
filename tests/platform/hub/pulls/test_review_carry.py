@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import re
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import timedelta
@@ -20,12 +21,11 @@ import pytest
 from agent_hub import features
 from agent_hub.errors import HubError
 from agent_hub.mergepolicy import engine
-from agent_hub.pulls import lists as pull_lists
-from agent_hub.pulls import review_carry, signals
+from agent_hub.pulls import derive, own_change, review_carry, signals
 from agent_hub.pulls import store as pulls
-from agent_hub.pulls.github_app import GitHubAppError, RestAnswer
+from agent_hub.pulls.github_app import GitHubAppError, GraphQLAnswer, RestAnswer
 from agent_hub.pulls.review_carry import Due, Judged, Pace
-from agent_hub.records import lists, store
+from agent_hub.records import lists, outside_merge, store
 from agent_hub.records.store import Finding
 from tests.platform.hub.conftest import uuid7
 from tests.platform.hub.records.test_decide import columns, decide, reviews
@@ -36,7 +36,7 @@ OFF = features.Switches("local", frozenset())
 NAME = "dfxswiss/agent"
 MAIN, OLD_BASE, LATER = "d" * 40, "1" * 40, "f" * 40
 """The commit of develop `HEAD` took in (and so its merge base), the merge base of `OTHER`, a head after `HEAD`."""
-LIST = sorted(pull_lists.PATHS[NAME].values())[0]
+LIST = sorted(own_change.LISTS)[0]
 PATCH = "@@ -1,2 +1,2 @@\n a\n-b\n+c"
 LATER_ON = timedelta(minutes=5)
 
@@ -52,14 +52,46 @@ def _policy(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class App:
-    """GitHub's REST answers by path (a file's content by `path@ref`); an address it does not know is `not_found`."""
+    """GitHub's REST answers by path (a file's content by `path@ref`); an address it does not know is `not_found`. The
+    entry of a file at a commit is `entries`, else a plain file with one content for all commits."""
+
+    repo = NAME
 
     def __init__(self) -> None:
         self.answers: dict[str, Any] = {}
+        self.entries: dict[tuple[str, str], tuple[int, str] | None] = {}
         self.asked: list[str] = []
 
+    async def graphql(self, query: str, variables: Mapping[str, Any] | None = None) -> GraphQLAnswer:
+        """The entries `_query` asks for: every name and commit is a declared variable of it."""
+        found = dict(variables or {})
+        self.asked.append("entries")
+        assert "rateLimit { remaining resetAt }" in query
+        assert (found["owner"] + "/" + found["name"], query.count("{"), query.count("mode oid")) == (
+            self.repo,
+            query.count("}"),
+            query.count("file(path: $"),
+        )
+        repository: dict[str, Any] = {}
+        for at, part in enumerate(query.split("object(oid: ")[1:]):
+            asked = re.findall(r"f(\d+): file\(path: \$(\w+)\)", part)
+            repository[f"c{at}"] = {"__typename": "Commit"} | {
+                f"f{index}": self._entry(found[name], found[f"c{at}"]) for index, name in asked
+            }
+        assert all(f"${name}: " in query.split(")", 1)[0] for name in found)
+        return GraphQLAnswer({"repository": repository}, ())
+
+    def _entry(self, path: str, ref: str) -> dict[str, Any] | None:
+        entry = self.entries.get((path, ref), (0o100644, "9" * 40))
+        return None if entry is None else {"mode": entry[0], "oid": entry[1]}
+
+    def blobs(self, *entries: tuple[str, str, str], mode: int = 0o100644) -> None:
+        """Contents of files: path, commit and the digit its blob ID repeats."""
+        for path, ref, digit in entries:
+            self.entries[path, ref] = (mode, digit * 40)
+
     async def rest(self, path: str, params: Mapping[str, str] | None = None, *, keep: bool = True) -> RestAnswer:
-        key = path.removeprefix(f"/repos/{NAME}/") + (f"@{params['ref']}" if params else "")
+        key = path.removeprefix(f"/repos/{self.repo}/") + (f"@{params['ref']}" if params else "")
         self.asked.append(key)
         found = self.answers.get(key, GitHubAppError("not_found", 404))
         if isinstance(found, Exception):
@@ -97,6 +129,11 @@ def app() -> App:
     found.compared(OTHER, OLD_BASE, file())
     found.compared(HEAD, MAIN, file(patch=PATCH.replace("-1,2 +1,2", "-7,2 +8,2")))
     return found
+
+
+def moved(name: str = "b.png", previous: str = "a.png") -> dict[str, Any]:
+    """A renamed file as GitHub answers it when it is binary, whether its content changed or not."""
+    return file(name, None, "renamed", previous_filename=previous) | {"changes": 0}
 
 
 def item(scene: Scene | None = None, run: int = 1, record: UUID | None = None, head: str = HEAD) -> Due:
@@ -168,24 +205,65 @@ def test_a_list_counts_by_its_rows(app: App, head: str, proof: str | None) -> No
     assert (found.proof, found.reason) == (proof, None if proof else "own_change")
 
 
-def test_a_markdown_entry_beside_one_of_develop_is_the_same(app: App) -> None:
+def test_a_file_the_base_changed_too_needs_one_place_for_the_change(app: App) -> None:
+    app.blobs(("src/a.py", OLD_BASE, "1"), ("src/a.py", OTHER, "2"), ("src/a.py", MAIN, "3"), ("src/a.py", HEAD, "4"))
+    app.content("src/a.py", MAIN, "new\na\nb\nend\n")
+    assert judge(app).proof == "patch"
+    app.content("src/a.py", MAIN, "a\nb\nnew\na\nb\n")
+    assert judge(app).reason == "own_change"
+
+
+def test_a_markdown_conflict_that_keeps_both_sides_lapses(app: App) -> None:
     app.compared(OTHER, OLD_BASE, file("docs/a.md", "@@ -1,2 +1,3 @@\n - one\n+- own\n - end"))
     app.compared(HEAD, MAIN, file("docs/a.md", "@@ -1,3 +1,4 @@\n - one\n - theirs\n+- own\n - end"))
-    assert judge(app).proof == "lists"
+    assert judge(app).reason == "own_change"
 
 
 def test_a_file_without_a_patch_is_judged_by_its_blobs(app: App) -> None:
     app.compared(OTHER, OLD_BASE, file("logo.png", None))
     app.compared(HEAD, MAIN, file("logo.png", None))
-    for ref, text in ((OLD_BASE, "old"), (MAIN, "old"), (OTHER, "own"), (HEAD, "own")):
-        app.content("logo.png", ref, text)
+    app.blobs(("logo.png", OLD_BASE, "1"), ("logo.png", MAIN, "1"), ("logo.png", OTHER, "2"), ("logo.png", HEAD, "2"))
     assert judge(app).proof == "patch"
-    app.content("logo.png", MAIN, "develop's")
+    app.blobs(("logo.png", MAIN, "3"))  # develop changed it as well
     assert judge(app).reason == "own_change"
-    moved = file("b.py", None, "renamed", previous_filename="a.py", changes=0)
-    app.compared(OTHER, OLD_BASE, moved)
-    app.compared(HEAD, MAIN, moved)
+
+
+def test_a_renamed_file_is_the_same_only_with_the_same_content(app: App) -> None:
+    """GitHub names no patch and no changed line of a renamed binary, also when its content changed."""
+    app.compared(OTHER, OLD_BASE, moved())
+    app.compared(HEAD, MAIN, moved())
+    app.blobs(("a.png", OLD_BASE, "1"), ("a.png", MAIN, "1"), ("b.png", OTHER, "1"), ("b.png", HEAD, "1"))
     assert judge(app).proof == "patch"
+    app.blobs(("b.png", HEAD, "2"))
+    assert judge(app).reason == "own_change"
+    app.blobs(("b.png", HEAD, "1"), ("a.png", MAIN, "3"))  # develop changed the old path, the merge dropped it
+    assert judge(app).reason == "own_change"
+
+
+def test_a_changed_mode_is_another_own_change(app: App) -> None:
+    app.blobs(("src/a.py", HEAD, "9"), mode=0o100755)
+    assert judge(app).reason == "own_change"
+    app.blobs(("src/a.py", OTHER, "9"), mode=0o100755)
+    assert judge(app).proof == "patch"
+
+
+def test_a_file_is_asked_for_only_where_its_status_says_it_is(app: App) -> None:
+    many = [file(f"src/{number}.py") for number in range(review_carry.FILES_PER_QUERY)]
+    whole = [file("new.py", status="added"), file("old.py", status="removed"), *many]
+    for sha, base in ((OTHER, OLD_BASE), (HEAD, MAIN)):
+        app.compared(sha, base, *whole)
+        app.entries |= {("new.py", base): None, ("old.py", sha): None}
+    assert judge(app).proof == "patch"
+    assert app.asked.count("entries") == 2  # `FILES_PER_QUERY` files a query
+    app.entries["src/3.py", HEAD] = None  # GitHub does not find it: nothing is proven
+    assert judge(app) == Judged(reason="unreadable")
+
+
+def test_a_pull_request_that_ends_every_own_change_asks_for_no_entry(app: App) -> None:
+    app.compared(OTHER, OLD_BASE)
+    app.compared(HEAD, MAIN)
+    assert judge(app).proof == "patch"
+    assert "entries" not in app.asked
 
 
 def test_a_comparison_github_may_have_cut_proves_nothing(app: App) -> None:
@@ -248,6 +326,32 @@ def test_a_clean_review_of_an_earlier_head_is_due_once_per_run(writer: psycopg.C
     assert review_carry.due(writer, []) == []
 
 
+@pytest.mark.parametrize(
+    ("base", "counted", "wanted"),
+    [
+        ("develop", True, 1),
+        ("main", True, 1),  # the branch the repository's pull requests go to, where it has no develop
+        ("main", False, 0),
+        ("Staging", False, 0),
+        ("master", False, 0),
+        ("feature/long", False, 1),
+    ],
+)
+def test_the_base_branch_is_the_pull_requests_own_but_no_release_base(
+    writer: psycopg.Connection[Any], scene: Scene, base: str, counted: bool, wanted: int
+) -> None:
+    reviewed(writer, scene)
+    writer.execute("UPDATE hub.core_pull SET base = %s, counted = %s WHERE repo_id = %s", (base, counted, scene.repo))
+    assert [found.base for found in review_carry.due(writer, [scene.repo])] == [base] * wanted
+    assert len(review_carry.pending(writer, scene.repo, NUMBER, HEAD)) == wanted
+
+
+def test_the_release_bases_are_those_of_the_merge() -> None:
+    assert outside_merge.RELEASE_BASES == review_carry.RELEASE_BASES
+    assert all(f"'{base}'" in review_carry.ELIGIBLE for base in review_carry.RELEASE_BASES)
+    assert {"develop", "staging"} == derive.RELEASE_HEADS
+
+
 def test_a_review_with_a_merge_blocker_or_of_the_head_itself_is_not_due(
     writer: psycopg.Connection[Any], scene: Scene
 ) -> None:
@@ -257,10 +361,22 @@ def test_a_review_with_a_merge_blocker_or_of_the_head_itself_is_not_due(
     assert review_carry.pending(writer, scene.repo, NUMBER, HEAD) == frozenset()
 
 
+def test_a_merge_blocker_of_the_other_run_holds_both_until_a_later_review(
+    writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    """Into develop Review 1 alone decides, so carrying it would clear the blocker Review 2 named."""
+    reviewed(writer, scene)
+    decide(writer, review(scene, Finding("merge_blocker", "security"), run=2, head=OTHER, at=NOW + LATER_ON))
+    assert due(writer, scene) == []
+    assert review_carry.pending(writer, scene.repo, NUMBER, HEAD) == frozenset()
+    fixed, _decided = decide(writer, review(scene, head=LATER, at=NOW + 2 * LATER_ON))
+    assert due(writer, scene) == [(1, fixed.record.id, LATER)]
+
+
 @pytest.mark.parametrize(
     "change",
     [
-        "UPDATE hub.core_pull SET base = 'staging' WHERE repo_id = %s",
+        "UPDATE hub.core_pull SET base = 'staging', counted = false WHERE repo_id = %s",
         "UPDATE hub.core_pull SET release = true WHERE repo_id = %s",
         "UPDATE hub.core_pull SET state = 'closed', closed_at = created_at WHERE repo_id = %s",
         "UPDATE hub.core_repo SET coordinated = false WHERE id = %s",
@@ -400,11 +516,11 @@ def test_a_pass_compares_both_runs_at_once_and_carries_them(
     reviewed(writer, scene, run=2)
     hub, pace = Hub(writer), Pace()
     assert hub.judge(app, scene, pace) == {scene.org}
-    assert len(app.asked) == len(set(app.asked)) == 4  # one commit, the merged one, both own changes
+    assert len(app.asked) == len(set(app.asked)) == 5  # one commit, the merged one, both own changes and their files
     assert told == [(signals.RECORDED, NUMBER)] * 2
     assert [found.run for found in store.head_records(writer, scene.org, scene.repo, NUMBER, HEAD)] == [1, 2]
     assert hub.judge(app, scene, pace, review_carry.PASS_SECONDS) == set()
-    assert len(app.asked) == 4
+    assert len(app.asked) == 5
 
 
 def test_while_the_comments_decide_nothing_is_compared(
@@ -478,7 +594,7 @@ def test_the_statements_read_by_key_with_many_records(
     pull = {"repo": scene.repo, "number": 9, "head": HEAD}
     head = (scene.repo, 9, HEAD)
     for query, params in (
-        (review_carry.DUE, {"repos": [scene.repo], "base": "develop"}),
+        (review_carry.DUE, {"repos": [scene.repo]}),
         (review_carry.PENDING, pull),
         (review_carry.LOCK, head[:2]),
         (store.REVIEW_CARRIES, head),

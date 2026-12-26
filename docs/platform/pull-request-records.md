@@ -306,13 +306,15 @@ The kind `release` keeps what the platform's session prepared for a release pull
 
 ### A review carried over to a later head
 
-A review record stays valid at a head that only takes `develop` in and leaves the pull request's own change as it was reviewed ([ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)); that decision says what counts as the same change.
+A review record stays valid at a head that only takes the base branch in and leaves the pull request's own change as it was reviewed ([ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)); that decision says what counts as the same change.
 
-- `agent_hub.pulls.review_carry` compares the heads in the hub's reader, never in a request: every two seconds it takes at most five open pull requests into `develop` whose newest review record without a merge blocker names another head than theirs.
-  It runs while `records_decide` is on, for the listed, coordinated core repositories, and never for a release pull request.
+- `agent_hub.pulls.review_carry` compares the heads in the hub's reader, never in a request: every two seconds it takes at most five open pull requests whose newest review record without a merge blocker names another head than theirs, of the listed, coordinated core repositories and as many of the others.
+  It runs while `records_decide` is on, for every repository whose reviews are records, and never for a release pull request.
+  Outside the core repositories it needs `pull_records_all_repositories`, which gives such a pull request its row and its records, but not `pull_records_outside_hub`.
 - `hub.pull_record_comparison` keeps one row per head and run: the reviewed head, both merge bases, and the proof or the reason of the lapse.
   A read GitHub fails on for a while is tried again; three refusals of another kind are the reason `unreadable`.
 - A proven comparison adds a record of the kind `carried_review` in the same transaction, with the run, passes, models, session and auto-merge class of the review and without findings, and writes the row of `hub.core_review` and the review columns as a review of the head does.
+  Outside the core repositories there is neither; the record itself is what the answers and the hub's Ready and merge read.
   A review of the head itself goes before it.
 - The answer of the pull request names the origin of a carried review (`review.carried`) and the newest comparison of each run (`review_carry`); the page words both.
 - `scripts/review_carry_proof.py` makes the same comparison in a clone, for a person or an agent without the hub.
@@ -338,7 +340,7 @@ A review record stays valid at a head that only takes `develop` in and leaves th
 - The stored decision of the pull request is recomputed by the next cycle of the job that recomputes it today, which assesses every open pull request of a coordinated repository in every cycle; nothing is queued, because the job needs no queue, and the transaction of the record assesses nothing.
   Every assessment by the kept facts of a head, the stored decision, the merge executor's assessor, the hub's flow and auto-merge's decision of a task link, takes Review 1 and Review 2 from the review columns, never from the comments the facts were built from.
   The review columns count only a review of exactly the head, so the guard's carry of an earlier review to a head that only changed Markdown does not apply to a head the record decides: it waits for its own reviews.
-  They count a review the hub carried over to a head that only takes `develop` in, whose record is a row at that head (section "A review carried over to a later head").
+  They count a review the hub carried over to a head that only takes the base branch in, whose record is a row at that head (section "A review carried over to a later head").
   The one other carry they count is the carry of the visual baselines ([ADR-1525](adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)), by the visual review records (section "The visual review as a record").
   Nothing stands for a missing Review 2: the authors who need one review waive no Review 2 for a merge ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)), only for Ready.
   Like a parsed review comment, the record's review row makes the kept facts of the head stale until the reader reads the pull request again and builds them after that read; until then the decision names the missing facts.
@@ -647,7 +649,7 @@ Clear columns only; every text is a sealed event.
 | Table | One row is | Key and indexes |
 |---|---|---|
 | `hub.pull_record` | one record | ID; the unique index and the two indexes below |
-| `hub.pull_record_comparison` | one comparison of a head with the head a review names | repository, number, head and run |
+| `hub.pull_record_comparison` | one comparison of a head with the head a review names | record and head; per head and run one, with its repository and number or its row of `hub.pull_record_pull` |
 | `hub.pull_finding` | one finding of a review record | record and position; class, harm, the to-do it opened |
 | `hub.task_todo_item` | one to-do | ID; index on task and position; the two indexes of origin below |
 | `hub.core_review` | one review, as today | gets the record as a second possible source |

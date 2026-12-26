@@ -61,7 +61,8 @@
     "(pull_id, head_sha, run) WHERE (kind = 'review'::text)",
     "(pull_id, head_sha, kind, at, id) WHERE (pull_id IS NOT NULL)",
     "(pull_id, at, id) WHERE (pull_id IS NOT NULL)",
-    "(repo_id, number, head_sha, run) WHERE (kind = 'carried_review'::text)"
+    "(repo_id, number, head_sha, run) WHERE (kind = 'carried_review'::text)",
+    "(pull_id, head_sha, run) WHERE (kind = 'carried_review'::text)"
   ],
   "closed": [
     ["kind", ["review", "local_ci", "visual_review", "release", "closing", "notice", "carried_review"]],
@@ -140,7 +141,7 @@
       "`hub.pull_record_pull` (`pull_id`) instead of a repository (migration 20261223213000_pull_record_pull)",
       "the auto-merge class a review record confirms (bugfix, feature_off, tests), null for none and on every other kind",
       "(migration 20261224090002_pull_record_automerge_class)",
-      "a review record carried over to a head that only takes develop in names the record of the review, the reviewed head",
+      "a review record carried over to a head that only takes the base branch in names the record of the review, the reviewed head",
       "and what proved it (ADR-2930, migration 20261226150000_review_carry), null on every other kind"
     ],
     "unique": [

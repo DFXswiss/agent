@@ -5,11 +5,27 @@ from __future__ import annotations
 
 import pytest
 
-from agent_hub.pulls import own_change
-from agent_hub.pulls.own_change import File
+from agent_hub.pulls import lists, own_change
+from agent_hub.pulls.own_change import Difference, Entries, Entry, File
 
 HEADER = "test,last_run,duration_seconds,cpu_cores,result,ignored_until"
 CODE = "@@ -1,3 +1,3 @@ def one():\n a\n-b\n+c\n d"
+
+
+def places(old_base: str | None, reviewed: str | None, new_base: str | None, head: str | None) -> Entries:
+    """The entries of a file by its contents, each a plain file."""
+
+    def entry(content: str | None) -> Entry | None:
+        return None if content is None else ("100644", content)
+
+    return entry(old_base), entry(reviewed), entry(new_base), entry(head)
+
+
+SAME = places("1", "2", "1", "2")
+
+
+def difference(before: list[File], after: list[File], found: Entries = SAME) -> Difference:
+    return own_change.difference(before, after, {file.name: found for file in own_change.common(before, after)})
 
 
 def rows(*lines: str) -> str:
@@ -34,53 +50,87 @@ def code(
         (code(), code(CODE.replace("+c", "+ c")), ("src/a.py",)),  # whitespace counts
         (code(), code(CODE.replace(" d", " other")), ("src/a.py",)),  # the context changed
         (code(), code(status="added"), ("src/a.py",)),
-        (code("", status="renamed", previous="x"), code("", status="renamed", previous="y"), ("src/a.py",)),
-        (code("", status="renamed", previous="x"), code("", status="renamed", previous="x"), ()),
+        (code(None, status="renamed", previous="x"), code(None, status="renamed", previous="y"), ("src/a.py",)),
+        (code(None, status="renamed", previous="x"), code(None, status="renamed", previous="x"), ()),
     ],
 )
-def test_a_file_is_the_same_by_its_patch_alone(before: File, after: File, changed: tuple[str, ...]) -> None:
-    found = own_change.difference([before], [after])
-    assert (found.changed, found.unpatched, found.kept) == (changed, frozenset(), ())
+def test_a_file_is_the_same_by_its_patch(before: File, after: File, changed: tuple[str, ...]) -> None:
+    assert difference([before], [after]) == Difference(changed, (), ())
 
 
 def test_a_file_more_or_less_is_another_change() -> None:
     one, two = code(), code(name="src/b.py")
-    assert own_change.difference([one], [one, two]).changed == ("src/b.py",)
-    assert own_change.difference([one, two], [two]).changed == ("src/a.py",)
-    assert own_change.difference([one, two], [two, one]).changed == ()
+    assert difference([one], [one, two]).changed == ("src/b.py",)
+    assert difference([one, two], [two]).changed == ("src/a.py",)
+    assert difference([one, two], [two, one]).changed == ()
+    assert own_change.difference([one], [one], {}).changed == ("src/a.py",)  # nobody read what it holds
 
 
 def test_a_file_without_a_patch_is_the_same_only_by_its_contents() -> None:
-    found = own_change.difference([code(None)], [code(None)])
-    assert (found.changed, found.unpatched) == (("src/a.py",), frozenset({"src/a.py"}))
-    assert own_change.difference([code(None)], [code(None, status="added")]).unpatched == frozenset()
-    assert own_change.same_contents("1", "2", "1", "2")
-    assert own_change.same_contents(None, "2", None, "2")
-    assert not own_change.same_contents("1", "2", "1", "3")
-    assert not own_change.same_contents("1", "2", "3", "2")
-
-
-def markdown(*lines: str) -> File:
-    return code("\n".join(("@@ -1,2 +1,3 @@", *lines)), "docs/a.md")
+    for file in (code(None), code(None, status="renamed", previous="x")):
+        assert difference([file], [file]).changed == ()
+        assert difference([file], [file], places("1", "2", "1", "3")).changed == ("src/a.py",)
+        assert difference([file], [file], places("1", "2", "3", "2")).changed == ("src/a.py",)
+        assert difference([file], [code(None, status="added")]).changed == ("src/a.py",)
+    added = code(None, status="added")
+    assert difference([added], [added], places(None, "2", None, "2")).changed == ()
 
 
 @pytest.mark.parametrize(
-    ("after", "same"),
+    "modes", [("100644", "100644", "100644", "100755"), ("100644", "100644", "100755", "100644")], ids=["head", "base"]
+)
+def test_another_mode_is_another_change_although_the_patch_is_the_same(modes: tuple[str, ...]) -> None:
+    one, two, three, four = modes
+    found: Entries = ((one, "1"), (two, "2"), (three, "1"), (four, "2"))
+    assert difference([code()], [code()], found).changed == ("src/a.py",)
+    kept: Entries = (("100644", "1"), ("100755", "2"), ("100644", "3"), ("100755", "4"))
+    assert difference([code()], [code()], kept).changed == ()
+
+
+OLD, NEW = places("1", "2", "1", "2"), places("1", "2", "3", "4")
+"""The base branch did not change the file, and it did."""
+
+
+def test_where_the_base_changed_the_file_too_the_place_of_the_patch_is_left_to_judge() -> None:
+    moved = code(CODE.replace("@@ -1,3 +1,3 @@", "@@ -9,3 +9,3 @@"))
+    assert difference([code()], [moved], OLD) == Difference((), (), ())
+    assert difference([code()], [moved], NEW) == Difference((), (), (moved,))
+    # the lines of a conflict that keeps both sides are another change, in a Markdown file as in any other
+    for name in ("src/a.py", "docs/a.md"):
+        before = code("@@ -1,2 +1,3 @@\n - one\n+- own\n - end", name)
+        after = code("@@ -1,3 +1,4 @@\n - one\n - theirs\n+- own\n - end", name)
+        assert difference([before], [after], NEW).changed == (name,)
+
+
+@pytest.mark.parametrize(
+    ("base", "placed"),
     [
-        ((" - one", " - theirs", "+- own", " - end"), True),  # develop added an entry at the same place
-        ((" - one", "+- own", " - theirs"), True),
-        ((" - other", "+- own", " - another"), False),  # neither neighbour is the same: it moved
-        ((" - one", "+- own", "+- more", " - end"), False),
-        ((" - one", "+- changed", " - end"), False),
-        ((" - one", " - end"), False),
+        ("a\nb\nd\n", True),
+        ("x\na\nb\nd", True),
+        ("a\nb\nd\na\nb\nd\n", False),  # two places look the same: the merge may have taken the other one
+        ("a\nb\nother\nd\n", False),
+        ("", False),
     ],
 )
-def test_a_markdown_file_is_the_same_by_its_own_lines_in_their_place(after: tuple[str, ...], same: bool) -> None:
-    before = markdown(" - one", "+- own", " - end")
-    found = own_change.difference([before], [markdown(*after)])
-    assert (found.changed == (), found.kept == ("docs/a.md",)) == (same, same)
-    # the same lines in a code file are no list
-    assert own_change.difference([code(before.patch)], [code(markdown(*after).patch)]).changed == ("src/a.py",)
+def test_a_patch_has_a_place_only_where_its_old_lines_stand_once(base: str, placed: bool) -> None:
+    assert own_change.placed(code(), base) is placed
+
+
+def test_every_hunk_of_a_patch_needs_its_place() -> None:
+    two = code(CODE + "\n@@ -9,2 +9,3 @@\n x\n+new\n y\n\\ No newline at end of file")
+    assert own_change.placed(two, "a\nb\nd\nx\ny")
+    assert not own_change.placed(two, "a\nb\nd\nx\ny\nx\ny")
+    assert not own_change.placed(code("@@ -0,0 +1 @@\n+new"), "text")  # it names no line of the base
+    assert not own_change.placed(code(None), "a\nb\nd")
+
+
+def test_a_list_is_left_to_its_rows_in_every_repository() -> None:
+    assert {path for paths in (*lists.PATHS.values(), lists.DEFAULT) for path in paths.values()} == own_change.LISTS
+    for name in own_change.LISTS:
+        before, after = code(name=name), code(CODE.replace("+c", "+e"), name)
+        assert difference([before], [after]) == Difference((), (name,), ())
+        assert difference([before], []) == Difference((), (name,), ())  # the base brought every row
+        assert difference([before], [before]) == Difference((), (), ())
 
 
 BASE, OWN = rows(run("a", 1), run("b", 1)), rows(run("a", 10), run("b", 1))

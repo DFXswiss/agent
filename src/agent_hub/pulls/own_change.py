@@ -7,17 +7,18 @@ hand hands it the diffs of a clone (`scripts/review_carry_proof.py`), so both gi
 standard library, so the script runs without an installed hub.
 
 - **Any file**: the same status, the same earlier name and the same patch - every hunk with its context, without its
-  line numbers, whitespace included (`same_patch`). A patch that moved is the same, a patch whose text or context
-  changed is not.
-- **A file without a patch** (binary, a mode change, too large): the same content at both heads and at both merge bases
-  (`same_contents`).
-- **A Markdown file**: the same added and removed lines in the same order, each block of them beside at least one of
-  the same neighbours (`same_lines`), so where both sides added an entry at one place it counts as the same once both
-  stand there, and an entry moved to another place does not.
-- **A list of test runs or response times** (a CSV file, named by the caller): judged row by row over the four contents
-  (`rows_kept`). A row the pull request did not change is the base's; one only the pull request changed is its own; of
-  one both changed the newer run stands there.
-- Everything else, a conflict resolution in a code file included, is another change.
+  line numbers, whitespace included (`same_patch`) - and either the same content at both heads and at both merge bases
+  (`same_contents`) or, where the base branch changed the file as well, a place of every hunk nobody can mistake: its
+  lines of the base stand exactly once in the file at the new merge base (`placed`). A merge that put the same lines
+  beside another occurrence of their context has the same patch, so the patch alone does not say where they stand.
+- **A file without a patch** (binary, a rename, a mode change, too large): the same content by its blob IDs
+  (`same_contents`); at the merge bases under its earlier name. GitHub answers a renamed file whose content changed like
+  one whose content did not, so a missing patch alone never says that nothing changed.
+- **Every file**: the same mode at both heads and at both merge bases (`same_modes`); no patch names a mode.
+- **A list of test runs or response times** (`LISTS`, the same paths in every repository): judged row by row over the
+  four contents (`rows_kept`). A row the pull request did not change is the base's; one only the pull request changed is
+  its own; of one both changed the newer run stands there.
+- Everything else, a conflict resolution in any other file included, is another change.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ import csv
 import io
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
@@ -34,7 +35,21 @@ TIME_COLUMNS = ("last_run", "measured_at")
 """The column of a list that names the time of a row's run or measurement."""
 NEVER = datetime.min.replace(tzinfo=UTC)
 
+LISTS = frozenset(
+    {
+        "docs/test-results.csv",
+        "docs/response-times.csv",
+        "docs/platform/test-results.csv",
+        "docs/platform/measurements/response-times.csv",
+    }
+)
+"""The paths of a list of test runs or response times (`agent_hub.pulls.lists`), the same for every repository."""
+
 Row = tuple[str, ...]
+Entry = tuple[str, str]
+"""The mode and the blob ID of a file at a commit."""
+Entries = tuple[Entry | None, Entry | None, Entry | None, Entry | None]
+"""A file at the old merge base, the reviewed head, the new merge base and the new head; None where it is absent."""
 
 
 @dataclass(frozen=True)
@@ -46,25 +61,20 @@ class File:
     previous: str | None = None
     patch: str | None = None
 
-
-@dataclass(frozen=True)
-class Block:
-    """Added and removed lines that stand together, with the nearest unchanged line that is not blank on either side
-    (None at the edge of the hunk)."""
-
-    lines: tuple[str, ...]
-    above: str | None
-    below: str | None = None
+    @property
+    def base_name(self) -> str:
+        """The name of the file at the merge base."""
+        return self.name if self.previous is None else self.previous
 
 
 @dataclass(frozen=True)
 class Difference:
-    """What two own changes leave open (`difference`): the files whose patches differ, those among them that only lack
-    a patch, and the Markdown files that are the same by their lines."""
+    """What two own changes leave open (`difference`): the files that changed, the lists still to be judged by their
+    rows (`rows_kept`) and the files with the same patch whose place is still to be judged (`placed`)."""
 
     changed: tuple[str, ...]
-    unpatched: frozenset[str]
-    kept: tuple[str, ...]
+    lists: tuple[str, ...]
+    moved: tuple[File, ...]
 
 
 def hunks(patch: str) -> tuple[str, ...]:
@@ -72,27 +82,24 @@ def hunks(patch: str) -> tuple[str, ...]:
     return tuple("@@" if HUNK.match(line) else line for line in patch.split("\n"))
 
 
-def blocks(patch: str) -> list[Block]:
-    """The blocks of a patch in their order."""
-    found: list[Block] = []
-    above: str | None = None
-    own: list[str] = []
-    waiting = False  # the last block has no line below it yet
-    for line in [*patch.split("\n"), "@@ -0 +0 @@"]:  # a last header closes the last block
-        if line[:1] in ("+", "-"):
-            own.append(line)
-            continue
-        if line.startswith("\\"):  # "No newline at end of file"
-            continue
-        if own:
-            found.append(Block(tuple(own), above))
-            own, waiting = [], True
+def placed(file: File, base: str) -> bool:
+    """Whether each hunk of the file's patch has one place only: its unchanged and removed lines, together, stand
+    exactly once in `base`, the file's text at the merge base."""
+    parts: list[list[str]] = []
+    for line in (file.patch or "").split("\n"):
         if HUNK.match(line):
-            above, waiting = None, False
-        elif line.strip():
-            if waiting:
-                found[-1], waiting = replace(found[-1], below=line), False
-            above = line
+            parts.append([])
+        elif parts and line[:1] in (" ", "-"):
+            parts[-1].append(line[1:])
+    text = base.split("\n")
+    return bool(parts) and all(part and _count(text, part) == 1 for part in parts)
+
+
+def _count(text: Sequence[str], part: Sequence[str]) -> int:
+    """How often the lines `part` stand together in `text`."""
+    found = 0
+    for at in range(len(text) - len(part) + 1):
+        found += text[at] == part[0] and list(text[at : at + len(part)]) == list(part)
     return found
 
 
@@ -107,44 +114,50 @@ def same_patch(before: File, after: File) -> bool:
     return hunks(before.patch) == hunks(after.patch)
 
 
-def same_lines(before: File, after: File) -> bool:
-    """The same blocks in the same order and place (module docstring, "A Markdown file")."""
-    if not before.name.lower().endswith(".md") or not _alike(before, after):
-        return False
-    if before.patch is None or after.patch is None:
-        return False
-    old, new = blocks(before.patch), blocks(after.patch)
-    return len(old) == len(new) and all(
-        one.lines == other.lines and (one.above == other.above or one.below == other.below)
-        for one, other in zip(old, new, strict=True)
-    )
+def common(before: Sequence[File], after: Sequence[File]) -> tuple[File, ...]:
+    """The files both own changes have with the same status and earlier name, as the later one names them: those whose
+    `Entries` the caller reads for `difference`. A file of an added or removed status is absent at the merge bases or
+    at the heads."""
+    first = {file.name: file for file in before}
+    return tuple(file for file in after if file.name in first and _alike(first[file.name], file))
 
 
-def difference(before: Sequence[File], after: Sequence[File]) -> Difference:
-    """What the patches of two own changes leave open; nothing in `changed` means the same own change."""
+def difference(before: Sequence[File], after: Sequence[File], entries: Mapping[str, Entries]) -> Difference:
+    """What two own changes leave open, with the `entries` of the files they have in `common`; with nothing in
+    `changed`, `lists` and `moved` the own change is the same."""
     first = {file.name: file for file in before}
     second = {file.name: file for file in after}
+    shared = {file.name for file in common(before, after)} & entries.keys()
     changed: list[str] = []
-    unpatched: set[str] = set()
-    kept: list[str] = []
+    rows: list[str] = []
+    moved: list[File] = []
     for name in sorted(first.keys() | second.keys()):
-        old, new = first.get(name), second.get(name)
-        if old is None or new is None:
-            changed.append(name)
-        elif same_patch(old, new):
+        if name not in shared:
+            (rows if name in LISTS else changed).append(name)
             continue
-        elif same_lines(old, new):
-            kept.append(name)
+        old, new, found = first[name], second[name], entries[name]
+        if not same_modes(found):
+            changed.append(name)
+        elif same_contents(found) and (same_patch(old, new) or (old.patch is None and new.patch is None)):
+            continue
+        elif name in LISTS:
+            rows.append(name)
+        elif same_patch(old, new):
+            moved.append(new)
         else:
             changed.append(name)
-            if _alike(old, new) and (old.patch is None or new.patch is None):
-                unpatched.add(name)
-    return Difference(tuple(changed), frozenset(unpatched), tuple(kept))
+    return Difference(tuple(changed), tuple(rows), tuple(moved))
 
 
-def same_contents(old_base: str | None, reviewed: str | None, new_base: str | None, head: str | None) -> bool:
-    """Whether a file without a patch is the same at both heads and at both merge bases, by its blob IDs (None where
-    the file is absent)."""
+def same_modes(found: Entries) -> bool:
+    """Whether a file has the same mode at both heads and at both merge bases."""
+    old_base, reviewed, new_base, head = (None if entry is None else entry[0] for entry in found)
+    return reviewed == head and old_base == new_base
+
+
+def same_contents(found: Entries) -> bool:
+    """Whether a file has the same content at both heads and at both merge bases, by its blob IDs."""
+    old_base, reviewed, new_base, head = (None if entry is None else entry[1] for entry in found)
     return reviewed == head and old_base == new_base
 
 
@@ -209,8 +222,3 @@ def rows_kept(old_base: str, reviewed: str, new_base: str, head: str) -> bool:
         now.get(name) in _allowed(old.get(name), own.get(name), new.get(name), column)
         for name in old.keys() | own.keys() | new.keys() | now.keys()
     )
-
-
-def lists_of(repo: str, paths: Mapping[str, Mapping[str, str]], default: Mapping[str, str]) -> frozenset[str]:
-    """The paths of a repository's lists: its own ones of `paths` by the lower-case name, else the `default` ones."""
-    return frozenset(paths.get(repo.lower(), default).values())

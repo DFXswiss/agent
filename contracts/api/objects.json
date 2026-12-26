@@ -13183,7 +13183,7 @@
                   ]
                 },
                 "carried": {
-                  "description": "of a review the hub carried over to a head that only takes develop in: the record of the review, the head that was reviewed and what proved it (ADR-2930); null for a review of the head itself, absent from a hub before it",
+                  "description": "of a review the hub carried over to a head that only takes the base branch in: the record of the review, the head that was reviewed and what proved it (ADR-2930); null for a review of the head itself, absent from a hub before it",
                   "anyOf": [
                     {
                       "type": "object",

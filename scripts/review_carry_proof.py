@@ -2,12 +2,13 @@
 """Whether a review of one head of a pull request stays valid at a later head that only takes the base branch in
 (ADR-2930), judged in a clone with the comparison the hub uses (`agent_hub.pulls.own_change`):
 
-    git fetch origin develop pull/<number>/head
-    python3 scripts/review_carry_proof.py <reviewed head> <new head> [--base origin/develop]
+    git fetch origin <base branch> pull/<number>/head
+    python3 scripts/review_carry_proof.py <reviewed head> <new head> [--base origin/<base branch>]
 
-The reviewed head is the one the review names, never a head a review was carried over to. The script prints one JSON
-object and exits 0 when the review stays valid, 1 when it lapses and 2 when an argument does not read. It works in any
-clone (call it by its path from there), needs only Python and Git, and writes nothing.
+It judges a pull request of any repository the same way; without `--base` the base branch is `develop`. The reviewed
+head is the one the review names, never a head a review was carried over to. The script prints one JSON object and exits
+0 when the review stays valid, 1 when it lapses and 2 when an argument does not read. It works in any clone (call it by
+its path from there), needs only Python and Git, and writes nothing.
 """
 
 from __future__ import annotations
@@ -35,15 +36,6 @@ def comparison() -> ModuleType:
 
 
 own_change = comparison()
-LISTS = frozenset(
-    {
-        "docs/test-results.csv",
-        "docs/response-times.csv",
-        "docs/platform/test-results.csv",
-        "docs/platform/measurements/response-times.csv",
-    }
-)
-"""The lists of every core repository (`agent_hub.pulls.lists`)."""
 MAX_STEPS = 20
 MAX_FILES = 300
 """The limits of the hub (`agent_hub.pulls.review_carry`), so both refuse the same heads."""
@@ -70,10 +62,7 @@ def files(base: str, head: str) -> list[Any]:
         paths = [name] if previous is None else [previous, name]
         text = git("diff", "--no-ext-diff", "--no-color", "-M", "-U3", base, head, "--", *paths)
         start = text.find("\n@@ ")
-        patch = text[start + 1 :] if start >= 0 else None
-        if patch is None and "\nsimilarity index 100%\n" in text:
-            patch = ""  # a rename without a change
-        found.append(own_change.File(name, status, previous, patch))
+        found.append(own_change.File(name, status, previous, text[start + 1 :] if start >= 0 else None))
     return found
 
 
@@ -81,9 +70,19 @@ def content(revision: str, path: str) -> str:
     return git("show", f"{revision}:{path}") if holds("cat-file", "-e", f"{revision}:{path}") else ""
 
 
-def blob(revision: str, path: str) -> str | None:
-    name = f"{revision}:{path}"
-    return git("rev-parse", name).strip() if holds("cat-file", "-e", name) else None
+def entry(revision: str, path: str) -> tuple[str, str] | None:
+    """The mode and the blob ID of a file at a commit, None where it is absent."""
+    found = git("--literal-pathspecs", "ls-tree", "-z", revision, "--", path)
+    if not found:
+        return None
+    mode, _kind, blob = found.split("\t", 1)[0].split(" ")
+    return mode, blob
+
+
+def entries(file: Any, places: tuple[str, str, str, str]) -> tuple[Any, ...]:
+    """A file at the two merge bases, under its earlier name, and at the two heads."""
+    names = (file.base_name, file.name, file.base_name, file.name)
+    return tuple(entry(place, name) for place, name in zip(places, names, strict=True))
 
 
 def walk(reviewed: str, head: str, base: str) -> str | None:
@@ -110,15 +109,15 @@ def judge(reviewed: str, head: str, base: str) -> dict[str, Any]:
     before, after = files(places[0], reviewed), files(places[2], head)
     if max(len(before), len(after)) >= MAX_FILES:
         return {**answer, "reason": "too_large"}
-    found = own_change.difference(before, after)
-    kept, changed = list(found.kept), []
-    for name in found.changed:
-        if name in LISTS and own_change.rows_kept(*(content(place, name) for place in places)):
-            kept.append(name)
-        elif name not in found.unpatched or not own_change.same_contents(*(blob(place, name) for place in places)):
-            changed.append(name)
+    shared = {file.name: entries(file, places) for file in own_change.common(before, after)}
+    found = own_change.difference(before, after, shared)
+    kept: list[str] = []
+    changed = list(found.changed)
+    changed += [file.name for file in found.moved if not own_change.placed(file, content(places[2], file.base_name))]
+    for name in found.lists:
+        (kept if own_change.rows_kept(*(content(place, name) for place in places)) else changed).append(name)
     if changed:
-        return {**answer, "reason": "own_change", "files": changed}
+        return {**answer, "reason": "own_change", "files": sorted(changed)}
     return {**answer, "valid": True, "proof": "lists" if kept else "patch", "kept": sorted(kept)}
 
 

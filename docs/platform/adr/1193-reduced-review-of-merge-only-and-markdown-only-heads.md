@@ -5,7 +5,7 @@ Amends the A38 review rules of `docs/a38.md` ("Review completion", "Reduced revi
 Section 4 amended 2026-12-19 by the owner's correction (ADR-497, amendment of that day): the merge restriction it put into the harness is deleted.
 Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), WP-29c): `agent_runner.github.review_rule` is no longer the review rule of `github.merge`; the hub's merge executor judges the reviews of exactly the pinned head and refuses a head without its own Review 2 with its own reason (`review2`).
 The device code `review_rule=review_head_mismatch` of the addendum of 2026-12-15 remains only for the device's auto-merge attempt until #1938 (WP-29a) and for runners of version 6 or of version 7 before WP-29c.
-Amended on 2026-12-26 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): where the reviews are records, a head that only takes `develop` in keeps both of them without a reduced review once the hub proved the own change the same.
+Amended on 2026-12-26 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): where the reviews are records, a head that only takes the base branch in keeps both of them without a reduced review once the hub proved the own change the same.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no

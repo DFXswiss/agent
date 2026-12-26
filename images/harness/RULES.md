@@ -1081,7 +1081,7 @@ rule yet, it holds all the same.
   itself once it stored that record, on a draft as well, and the label `ci` starts nothing: never set it to start a
   check.
   There a later head gets its own Review 1 and Review 2 records in place of a reduced review.
-  A head that only takes `develop` in keeps the records of the earlier head (section "Where records decide").
+  A head that only takes the base branch in keeps the records of the earlier head (section "Where records decide").
 <!-- switch end -->
 <!-- switch: pull_records -->
 
@@ -1222,13 +1222,14 @@ Records decide only together with the switch `pull_records`, which the activatio
   is the `duplicate` of its first.
 - A record counts only for its head: in case (a) a later head, also one that only changed Markdown, gets its own Review
   1 and Review 2 records before Ready and the merge.
-  The one exception is a head that only takes `develop` in and leaves the pull request's own change as it was reviewed:
-  the hub proves that itself and carries both records over, so such a head needs no new review, only its green checks
+  The one exception holds for every repository whose reviews are records: a head that only takes the pull request's
+  base branch in and leaves its own change as it was reviewed.
+  The hub proves that itself and carries both records over, so such a head needs no new review, only its green checks
   (DFXswiss/agent ADR-2930).
-  A conflict resolution in a code file voids the records; one that keeps both sides in a list or a Markdown file does
-  not.
-  `review_carry` of the pull request's answer in the Agent API and its page say whether a review was carried over or why
-  it lapsed; order no review of a head before the hub compared it, which takes seconds.
+  A conflict resolution voids the records, except one that keeps the rows of both sides in a list of test runs or
+  response times; an open merge blocker of either run stays open.
+  The hub compares a new head within seconds; order no review of it before.
+  The pull request's page names a review that was carried over, and for a core repository why one lapsed.
 - A second record of the same run at the same head is refused (`review_recorded`), so a review is recorded once.
 <!-- switch end -->
 <!-- switch: hub_self_merge records_decide -->

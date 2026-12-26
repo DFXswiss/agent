@@ -121,7 +121,7 @@ export const MAX_RELEASE_FINDINGS = 1000;
 /** Blockers of a stored decision (the CHECK of `hub.core_pull_decision.blockers`). */
 export const MAX_BLOCKERS = 64;
 
-/** What proved that a head only takes `develop` in and changes nothing of the pull request's own change
+/** What proved that a head only takes the base branch in and changes nothing of the pull request's own change
  *  (`hub.pull_record_comparison.proof`, ADR-2930), and why a review lapsed at a new head (`.reason`). */
 export const CARRY_PROOFS = ['patch', 'lists'] as const;
 export type CarryProof = (typeof CARRY_PROOFS)[number];

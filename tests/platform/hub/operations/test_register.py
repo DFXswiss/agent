@@ -644,7 +644,8 @@ def test_no_pull_request_table(ops: Ops) -> None:
         ("pull_finding",),
         ("pull_record",),
         # the comparison of a new head with the head a review record names (ADR-2930, migration
-        # `20261226150000_review_carry`): SHAs and codes of a listed core repository's pull request
+        # `20261226150000_review_carry`): SHAs and codes of a pull request that is listed or a
+        # row of the last table below
         ("pull_record_comparison",),
         # the last step of docs/platform/pull-request-records.md (migration `20261223213000_pull_record_pull`): one row
         # per pull request outside the core repositories a task created, pushed to or rebased through the platform, with
