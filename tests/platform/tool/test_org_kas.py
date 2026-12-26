@@ -138,6 +138,8 @@ class Hub:
         that lands between the caller's read and its write."""
         self.company: dict[str, Json] = {}
         """The organization's company GitHub records (`PUT /v1/github-identities/{id}` with `key`)."""
+        self.unchecked: list[str] | None = None
+        """The subscriptions the list names in `unchecked`; None: the answer of an older hub."""
 
     @property
     def epoch(self) -> int:
@@ -183,6 +185,8 @@ class Hub:
             held = self.org_record is not None and not self.session
             records = [{"kind": "kas", "record": self.org_record}] if held else []
             listed: Json = {"subscriptions": rows, "program_records": records, "rotation_due": False}
+            if self.unchecked is not None:  # an older hub sends none
+                listed["unchecked"] = {"count": len(self.unchecked), "subscriptions": self.unchecked}
             if path.endswith("?records=sealed"):  # every record sealed as stored, in the same answer (ADR-1892 §6c)
                 listed.update(records=[{"id": rid, "record": self.subs[rid]} for rid in self.subs], addresses=[])
             return listed
@@ -744,6 +748,15 @@ def test_the_rotation_keeps_it_for_the_remaining_admins(hub: Hub) -> None:
     assert listed["program_subscriptions"] == []  # the KAS login is no subscription
     # ID and version only: no command is named, since `show-kas` is refused while the switch is off
     assert listed["kas"] == {"id": hub.org_record["header"]["id"], "version": 2}
+
+
+def test_the_list_names_the_signature_checks_the_hub_has_not_made_yet(hub: Hub) -> None:
+    alice, waiting = person(hub, "alice"), uuid7()
+    for unchecked, named in ((None, None), ([], None), ([waiting], [waiting])):
+        hub.unchecked = unchecked
+        listed = orgsubs.org_list(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
+        assert listed.get("unchecked") == named
+        assert ("unchecked" in listed) is (named is not None)
 
 
 def test_a_kas_login_whose_author_left_is_read_and_rotated_by_the_remaining_admin(hub: Hub) -> None:
