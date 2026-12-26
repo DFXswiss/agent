@@ -1029,8 +1029,7 @@ machine-id at first boot (cloud-init new instance-id).
   `restart` (the runner started and found a run, browser or login VM, a start or deletion the restart cut off, or a VM
   without instance; the work VMs of the sessions go on, HOT-42), `run_ended` (the VM of one test run, §12),
   `credit_exhausted` (a run VM whose run the credit ended), `browser_closed`, `browser_idle` and `vm_lost` (browser VMs,
-  §13.2), `session_paused` (before ADR-059 addendum 4: a stopped VM that stood `decisions.idle.workvm_s` or gave its
-  slot to a waiting request; no longer written), `resized` (the VM was smaller than the resource declaration of a
+  §13.2), `session_paused` (the stopped VM of a suspended session that held nothing unsaved, "Paused sessions" below), `resized` (the VM was smaller than the resource declaration of a
   job's script and was replaced by a larger one, §2.1), `placement_ended` (the hub's placement of the VM on this
   device ended, §12.2d).
   Runs still `running` at teardown are recorded with
@@ -1042,6 +1041,26 @@ machine-id at first boot (cloud-init new instance-id).
 - **Paused sessions** (KOR-43, ADR-080 §4): a session the guest reports `suspended` stops the VMs it works in
   (`limactl stop`, state `stopped`, `workvm.state` `stopped` with reason `session_paused`) – its session VM, and the
   task VM when no other session of the task is active – unless a job still runs in it.
+  Its disk is given back before the keep time (#2959): right before every stop of a task or session VM the runner looks
+  for unsaved work in it (`agent_runner.workvm.unsaved`), and the pass `give_back_pass` of the daemon task deletes
+  (reason `session_paused`) a stopped VM that held none, once every session that could still use it is suspended, its
+  session VM - where the workspace lies - is still the one of the last exchange of files, and its newest checkpoint is
+  complete and later than that exchange.
+  Unsaved is every file outside `/workspace` written since the VM got its task volume (also in `/tmp`; not hidden entries
+  nor the trees of the system, its packages and its services), every `.git` below `/workspace` (also in a git-ignored
+  directory), and every file there that `workvm_sync` would bring back and that differs from the workspace: changed or
+  new in the VM, or deleted there.
+  What `workvm_sync` never brings back goes with the VM: git-ignored files, protected names such as `AGENTS.md`, links,
+  special files, names the helper does not take and what lies deeper than 128 directories.
+  Any doubt keeps the VM as a stopped one: a job, a background process of a job, a container, a service or cron table of
+  the task, or a call that still runs, a look that fails or takes longer than 30 seconds, a VM that does not answer, a runner restart since the stop, a missing
+  or incomplete checkpoint, a session VM that is gone or was replaced since (the work VM may then hold the only copy), a
+  file that only the workspace of an ended session holds, a subagent's own VM (it has no checkpoint of its own).
+  A VM the hub placed here (§12.2d) is never given back this way: its placement ends it.
+  The log line `runner.workvm stopped` names the cause (`unsaved=none|in_use|git_directory|outside_workspace|changed_files|deleted_files|unreadable`).
+  After the resume the next call gets a new VM with the workspace; installed packages and the output of old jobs are
+  gone with the old one.
+  The VM of an idle session stays, since it may wait for a test run or a review.
   On a platform device the
   reconcile step `workvm` stops every running work VM of an organization whose credit is used up (reason
   `credit_exhausted`; not while the volume of the slot homes is away, §6.1).

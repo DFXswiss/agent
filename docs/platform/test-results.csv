@@ -295,7 +295,7 @@ runner/central,2026-12-25T05:32:24Z,46.821,2,pass,
 
 runner/ci,2026-12-24T21:50:06Z,80.644,4,pass,
 
-runner/contexts,2026-12-26T14:45:44Z,197.422,4,pass,
+runner/contexts,2026-12-26T18:39:25Z,149.701,4,pass,
 
 runner/credentials,2026-12-25T05:31:22Z,94.717,2,pass,
 
@@ -365,15 +365,15 @@ runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
 runner/vm: pool and placement,2026-12-24T13:45:26Z,97.112,4,pass,
 
-runner/workvm,2026-12-26T18:32:18Z,274.263,2,pass,
+runner/workvm,2026-12-26T18:52:26Z,336.598,4,pass,
 
 runner/workvm: browser,2026-12-26T18:50:49Z,56.358,4,pass,
 
-runner/workvm: manager and remote shell,2026-12-26T18:13:22Z,197.986,2,pass,
+runner/workvm: manager and remote shell,2026-12-26T18:36:31Z,148.297,4,pass,
 
 "runner/workvm: slots, sizing and start",2026-12-26T13:38:19Z,129.839,4,pass,
 
-runner/workvm: test runs and results,2026-12-24T21:44:54Z,66.979,4,pass,
+runner/workvm: test runs and results,2026-12-26T18:38:11Z,111.129,4,pass,
 
 tool/agents and models,2026-12-24T13:38:41Z,344.025,4,pass,
 
