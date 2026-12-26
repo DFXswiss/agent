@@ -99,13 +99,14 @@ export function ValueInfo({ topic, children }: { readonly topic: string; readonl
   );
 }
 
-/** How the hours before the exact recording are spread, null without such hours in the period. */
-export function useSpread(answer: ValueAnswer | null): string | null {
+/** How the hours before the exact recording are spread, for the (i) of a heading; nothing without such hours in the
+ *  period. */
+export function SpreadNote({ answer }: { readonly answer: ValueAnswer | null }) {
   const { t, locale } = useI18n();
   if (answer === null || answer.recordedSince === null) return null;
   if (!answer.assumptions.includes('spread_before_recorded_since')) return null;
   const time = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: answer.timeZone });
-  return t('value.spread', { time: time.format(answer.recordedSince) });
+  return <p>{t('value.spread', { time: time.format(answer.recordedSince) })}</p>;
 }
 
 /** The way to the page of the cost monitoring that shows the same figure (`to`), while the hub has the cost monitoring

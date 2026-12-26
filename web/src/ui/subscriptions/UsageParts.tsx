@@ -114,11 +114,11 @@ export function UsageInfo({
   readonly people?: boolean;
 }) {
   const { t } = useTexts();
-  const share = people ? 'subusage.unit' : 'subusage.estimate.note';
-  const span = people ? 'subusage.unit.range' : 'subusage.measured.range';
+  const estimated = people ? 'subusage.unit' : 'subusage.estimate.note';
+  const chosenSpan = people ? 'subusage.unit.range' : 'subusage.measured.range';
   return (
     <Info topic={topic} testId="subusage.figures.info">
-      {t(range ? span : share)}
+      {t(range ? chosenSpan : estimated)}
       {t('subusage.explain.total')}
       {t('subusage.measured.none')}
       {t('subusage.explain.tool')}

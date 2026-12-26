@@ -449,7 +449,9 @@ function Account({
           </span>
           {none !== null ? (
             <span className={NONE} data-testid="subscriptions.account.none">
-              {none === 'status' ? statusText(row) : t(`subscriptions.${none}`)}
+              {none === 'status'
+                ? statusText(row)
+                : t(none === 'no-data' ? 'subscriptions.no-data' : 'subscriptions.not-measured')}
             </span>
           ) : (
             <>
@@ -926,7 +928,7 @@ function SectionBlock({
         heading
         info={
           <Info topic={name} testId="subscriptions.section.info">
-            {t(`subscriptions.section.${section.category}.hint`)}
+            {t(view ? 'subscriptions.section.view.hint' : 'subscriptions.section.workspace.hint')}
           </Info>
         }
         totals={section}

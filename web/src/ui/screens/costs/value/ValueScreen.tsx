@@ -26,10 +26,10 @@ import {
   personAttributes,
   personKey,
   QUIET,
+  SpreadNote,
   TaskRow,
   taskAttributes,
   taskKey,
-  useSpread,
   ValueCourse,
   ValueHeadline,
   ValueInfo,
@@ -52,7 +52,6 @@ export function ValueScreen() {
   const { view, setView } = useValueView();
   const read = useValueRead(org, period.query, view);
   const answer = read.answer;
-  const spread = useSpread(answer);
   const name = usePersonName(org);
   const search = viewSearch(period.search, view);
   const base = valuePath(org);
@@ -67,7 +66,7 @@ export function ValueScreen() {
             info={
               <ValueInfo topic={t('value.title')}>
                 {t('value.intro')}
-                {spread}
+                <SpreadNote answer={answer} />
               </ValueInfo>
             }
           >

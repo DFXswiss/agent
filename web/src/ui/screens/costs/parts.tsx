@@ -174,7 +174,7 @@ function SpanField(props: {
   return (
     <span className="flex min-w-0 flex-col">
       <label className="flex min-h-11 items-center gap-2 text-sm">
-        {t(`costs.${field}`)}
+        {t(field === 'from' ? 'costs.from' : 'costs.to')}
         <input
           type="datetime-local"
           className={`${FIELD} ${refused ? 'border-red-700' : 'border-gray-300'}`}
