@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/measuring-runs.request.json",
+  "title": "GET /v1/orgs/{org}/measuring-runs request",
+  "description": "query parameters of GET /v1/orgs/{org}/measuring-runs (03-api.md section 4.22, ADR-2852): before is the next_before of the page before",
+  "type": "object",
+  "properties": {
+    "before": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [],
+  "additionalProperties": false
+}

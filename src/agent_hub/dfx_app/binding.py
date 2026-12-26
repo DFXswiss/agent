@@ -15,6 +15,10 @@ with its record. `org_bound(pool)` answers the check the provider makes at every
 - `Binding(installation_id, account_id)`: its choice; two records of the organization with different choices are
   `Binding(ambiguous=True)` - `installation_ambiguous`. The provider never picks one.
 
+`further_bound(pool)` answers the further installations of the same App the organization named on the same record for
+other GitHub accounts (ADR-2842, `FURTHER_BOUND`), through which the hub acts there as through its choice; they act only
+while the binding above holds and never change it.
+
 `head_read_bound(pool)` answers, in the same form, the organization's authorization of one more installation of the
 same App for the central builds' head read alone (ADR-1778 section 9, `HEAD_READ_BOUND`); it never changes the binding
 above.
@@ -78,6 +82,41 @@ def org_bound(pool: Any) -> Callable[[str, int], Binding | None]:
         with transaction(pool) as connection:
             rows = connection.execute(BOUND, (org_id, app_id)).fetchall()
         return binding_of(rows)
+
+    return bound
+
+
+MAX_FURTHER_CHOICES = 2
+"""The distinct lists of further installations read at most: enough to tell none, one and ambiguous apart."""
+FURTHER_BOUND = (
+    "SELECT DISTINCT a.further_installations FROM hub.credential c"
+    " JOIN hub.github_app a ON a.identity_id = c.id"
+    " JOIN hub.org o ON o.id = c.owner_id"
+    " WHERE c.owner_id = %s AND c.kind = 'github' AND c.owner_kind = 'org' AND a.app_id = %s AND NOT o.private"
+    " AND a.further_installations <> '[]'"
+    f" LIMIT {MAX_FURTHER_CHOICES}"
+)
+"""The organization's further installations of the same App on other GitHub accounts (ADR-2842, `PUT
+/v1/github-identities/{id}/installation` with `further`, the column `further_installations` of `hub.github_app`, stored
+sorted): the distinct lists of its company records with the App that name any. Keyed and indexed like `BOUND`."""
+
+
+def further_of(rows: list[tuple[Any, ...]]) -> tuple[Binding, ...]:
+    """The further installations the organization's rows of `FURTHER_BOUND` make: none, those of its one list, or one
+    `Binding(ambiguous=True)` for two different lists; the provider never picks one."""
+    if len(rows) > 1:
+        return (Binding(ambiguous=True),)
+    return tuple(Binding(int(item["installation_id"]), int(item["account_id"])) for row in rows for item in row[0])
+
+
+def further_bound(pool: Any) -> Callable[[str, int], tuple[Binding, ...]]:
+    """The further installations of `pool`'s database (`FURTHER_BOUND`), read in the hub's background jobs only, never
+    in an Agent API request (ADR-1191)."""
+
+    def bound(org_id: str, app_id: int) -> tuple[Binding, ...]:
+        with transaction(pool) as connection:
+            rows = connection.execute(FURTHER_BOUND, (org_id, app_id)).fetchall()
+        return further_of(rows)
 
     return bound
 

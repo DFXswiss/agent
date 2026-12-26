@@ -658,7 +658,7 @@ TELL_TEXTS: Mapping[str, str] = {
     "waiting": (
         "Pull request {repo}#{number} is finished at head {head} (Review 1 and Review 2 clean), but the hub cannot"
         " merge it: {reason}. Fix it with a new head, or, where only a person can give it, ask with human.question and"
-        " the reason that applies (missing_access or reserved_approval); the hub merges by itself once it holds."
+        " the reason that applies (missing_access or reserved_approval); the hub decides again once it holds."
     ),
     NO_WORKFLOW: (
         "The hub had the light checks of pull request {repo}#{number} at head {head} started, but the repository has"
@@ -680,6 +680,15 @@ TELL_TEXTS: Mapping[str, str] = {
     ),
 }
 """The notices of the hub's `tell` (module docstring, "Told"), written by the device: the hub never sees them."""
+NOT_ADMIN = "not_admin"
+NOT_ADMIN_TEXT = (
+    "Pull request {repo}#{number} is finished at head {head}, and nothing else holds it, but it comes from no admin of"
+    " the organization: the hub neither takes it out of draft nor merges it by itself (ADR-695, owner decision of"
+    " 2026-12-26). If it is still a draft, mark it ready yourself (github.update_pull_request with draft false). Then"
+    " name its merge in your last answer as open for a person: a person who may merge does it, or an admin sets a merge"
+    " order."
+)
+"""The `waiting` notice of a finished pull request of no admin: nothing of it is to be fixed."""
 NOT_READY_TEXTS: Mapping[str, str] = {
     "ready_reverted": (
         "Pull request {repo}#{number} was set back to draft at head {head}: the hub marked an earlier head ready for"
@@ -716,6 +725,7 @@ REASON_TEXTS: Mapping[str, str] = {
     "merge_criteria": "the workgroup's merge criteria or separate duties do not hold for the merge account",
     "protected_path": "it changes a protected path of ADR-695 section 4, so a person merges it",
     "merge_method": "GitHub allows neither a merge commit nor a squash on its base",
+    NOT_ADMIN: "it comes from no admin of the organization",
 }
 """The reasons of a `waiting` notice; `guard` names its source where the facts of the head named one
 (`GUARD_TEXTS`)."""
@@ -755,6 +765,8 @@ def tell_text(tell: object, repo: str, number: int) -> str | None:
         template = NOT_READY_TEXTS.get(str(reason), template)
     if template is None or (event == "waiting" and str(reason) not in REASON_TEXTS):
         return None
+    if event == "waiting" and reason == NOT_ADMIN:
+        template = NOT_ADMIN_TEXT
     words = REASON_TEXTS.get(str(reason), "")
     if reason == "guard":
         words = GUARD_TEXTS.get(str(guard_source), words)

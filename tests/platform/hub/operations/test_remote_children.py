@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import timedelta
@@ -23,14 +24,15 @@ import psycopg
 import pytest
 
 from agent_hub import config
-from agent_hub.audit.chain import AUDIT_LOCK, try_audit_lock
+from agent_hub.audit import chain
+from agent_hub.audit.chain import AUDIT_LOCK, brief_audit_lock, try_audit_lock
 from agent_hub.capacity import room as capacity_room
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.device.features import AGENT_CODEX, CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
 from agent_hub.operations import placement, remote
 from agent_hub.operations.register import CHILD_VERSION_REFUSAL, DEVICE_WAITING_REFUSAL, TASK_LIVE_REFUSAL
-from agent_hub.scheduler import jobs, load
+from agent_hub.scheduler import diskroom, jobs, load
 from agent_hub.scheduler import reschedule as scheduler_reschedule
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.core import Candidate, Capacity
@@ -81,6 +83,15 @@ def _queue(ops: Ops, device: Actor, *, waited: float, kind: str = "work") -> Non
         device.id,
         now,
         json.dumps([entry]),
+    )
+
+
+def _settled(ops: Ops) -> None:
+    """The sessions placed so far wait longer for their VM than its reservation holds (`diskroom.PENDING`), as if the
+    device's report held it: what the scene names as free RAM is free."""
+    ops.desk.execute(
+        "UPDATE hub.session SET placed_at = %s WHERE vm_id IS NULL AND device_id IS NOT NULL",
+        ops.hub.clock() - diskroom.PENDING - timedelta(seconds=1),
     )
 
 
@@ -141,8 +152,8 @@ def test_a_child_of_a_short_parent_device_always_starts_where_there_is_room(ops:
 
 
 def _strained(ops: Ops, device: Actor, *, queued: int, children: float = 3) -> None:
-    """The device has the RAM of `children` children and its capacity warning off, but `queued` work VMs wait in its
-    queue: strained by `queue` (`agent_hub.scheduler.core.Capacity.strain`), not short."""
+    """The device has the RAM of `children` children and its capacity warning off, but `queued` work VMs of 1 GiB wait
+    in its queue: strained by `queue` (`agent_hub.scheduler.core.Capacity.strain`), not short."""
     ops.desk.set_capacity(
         device,
         {
@@ -150,6 +161,7 @@ def _strained(ops: Ops, device: Actor, *, queued: int, children: float = 3) -> N
             "vm_memory_budget_mib": BUDGET,
             "memory_free_mib": int(children * placement.CHILD_MIB),
             "vms_queued": queued,
+            "memory_queued_mib": queued * 1024,
         },
     )
 
@@ -837,13 +849,13 @@ def test_a_device_chosen_for_the_task_binds_no_child(ops: Ops) -> None:
     assert _device_of(ops, answer["child_session_id"]) == ops.scene.other_device.id
 
 
-def test_short_and_room_are_the_terms_of_the_capacity_warning(ops: Ops) -> None:
-    """Short and `room` on their own (ADR-631 section 1 as ADR-819 amended it): short is the capacity warning while
-    a work start waits long; room is no capacity warning and the free RAM for a child beyond the bookings, so a short
-    device never has room. The load score is part of neither: it decides who is eligible and the order
+def test_short_and_room_are_the_terms_of_the_really_free_ram(ops: Ops) -> None:
+    """Short and `room` on their own (ADR-631 section 1 as ADR-2928 amended it): short is a really free RAM below a
+    tenth while a work start waits long; room is the really free RAM for a child beyond the bookings, whatever the
+    warning. The load score is part of neither: it decides who is eligible and the order
     (`agent_hub.capacity.room.eligible`)."""
     budget = {**CAPACITY, "vm_memory_budget_mib": BUDGET}
-    fits = {**budget, "memory_free_mib": 2 * placement.CHILD_MIB, "memory_measured_free_mib": BUDGET}
+    fits = {**budget, "memory_free_mib": BUDGET, "memory_measured_free_mib": 2 * placement.CHILD_MIB}
     warned = {**budget, "memory_free_mib": 1024, "memory_measured_free_mib": 1024}
     other = ops.scene.other_device
     now = ops.hub.clock()
@@ -861,13 +873,13 @@ def test_short_and_room_are_the_terms_of_the_capacity_warning(ops: Ops) -> None:
 
     slow = capacity_room.SLOW_QUEUE_SECONDS + 5
     assert short(warned, waited=slow) is True
-    assert short(warned, waited=None) is False  # the warning is on, but no work start waits
+    assert short(warned, waited=None) is False  # its RAM is short, but no work start waits
     assert short(warned, waited=capacity_room.SLOW_QUEUE_SECONDS - 5) is False  # nor long enough
     assert short(fits, waited=slow) is False  # a waiting start alone
     with ops.hub.pool.connection() as connection:
         assert placement.room(connection, candidate(fits), now) is True
         assert placement.room(connection, candidate(warned), now) is False
-        tight = {**fits, "memory_free_mib": placement.CHILD_MIB - 1}
+        tight = {**fits, "memory_measured_free_mib": placement.CHILD_MIB - 1}
         assert placement.room(connection, candidate(tight), now) is False
 
 
@@ -895,7 +907,7 @@ def test_the_bookings_of_a_childs_candidates_are_read_at_once(ops: Ops, setting:
     and 300 cost the same statements, and so do one task and six that a move books there (`capacity_room.need_many`);
     the outcome and its order are those of `capacity_room.booked_mib` per candidate, and a move booked on the scene's
     other device still leaves it no room."""
-    budget = {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_measured_free_mib": BUDGET}
+    budget = {**CAPACITY, "vm_memory_budget_mib": BUDGET}
     fits = Capacity.of({**budget, "memory_free_mib": 2 * placement.CHILD_MIB})
     warned = Capacity.of({**budget, "memory_free_mib": 1024})
     other = ops.scene.other_device
@@ -1018,6 +1030,7 @@ def test_children_spread_as_their_bookings_fill_the_devices(ops: Ops) -> None:
     assert (_device_of(ops, third), _device_of(ops, fourth)) == (ops.device.id, ops.device.id)
     # the device's next capacity report shows the child's VM: its booking ends
     ops.hub.clock.advance(1)
+    _settled(ops)
     ops.desk.online(
         other,
         {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_free_mib": int(1.5 * placement.CHILD_MIB)},
@@ -1458,19 +1471,21 @@ def test_the_booking_hook_counts_every_child_on_its_device_until_it_shows(ops: O
 
 
 def test_many_requests_on_a_parents_device_with_room_for_one_spread(ops: Ops) -> None:
-    """Review 2 of #675: the parent's device is not short and has room for one child (1.5), another device for five;
-    four requests in a row keep the first with its parent and send the next three to the other device, because the
-    first is booked on the parent's device until that device shows it."""
+    """Review 2 of #675: the parent's device is not short and has room for one child (1.5), another device for four;
+    five requests in a row keep the first with its parent and send the next four to the other device, because the
+    first is booked on the parent's device until that device shows it. Each child counts once there: its booking, not
+    also the reservation of a session without a VM (`diskroom.Reserved.booked_memory_mib`)."""
     _task, parent = ops.session()
     other = ops.scene.other_device
     _capacity(ops, ops.device, children=1.5)
-    _capacity(ops, other, children=5)
+    _capacity(ops, other, children=4)
     ops.occupy(other, 1)  # as occupied as the parent's device: the first child stays (ADR-1452)
-    children = [ops.decide(parent, SUBAGENT)[1]["child_session_id"] for _ in range(4)]
-    assert [_device_of(ops, child) for child in children] == [ops.device.id, other.id, other.id, other.id]
+    _settled(ops)
+    children = [ops.decide(parent, SUBAGENT)[1]["child_session_id"] for _ in range(5)]
+    assert [_device_of(ops, child) for child in children] == [ops.device.id, *[other.id] * 4]
     with ops.hub.pool.connection() as connection:
         assert placement.booked_mib(connection, ops.device.id) == placement.CHILD_MIB
-        assert placement.booked_mib(connection, other.id) == 3 * placement.CHILD_MIB
+        assert placement.booked_mib(connection, other.id) == 4 * placement.CHILD_MIB
 
 
 # --- the parent's device kept on the child (hub migration 20261224133000_session_parent_device_kept) -----------------
@@ -1612,7 +1627,7 @@ def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_sw
 def test_without_a_device_with_room_the_child_stays_with_its_parent_switch_off(ops: Ops) -> None:
     _task, parent = ops.session()
     _short(ops, ops.device)
-    _capacity(ops, ops.scene.other_device, children=4, low=True)  # its warning is on: no room whatever its RAM
+    _capacity(ops, ops.scene.other_device, children=0.5)  # its free RAM holds no child
     answer = ops.decide(parent, SUBAGENT)[1]
     assert "child_elsewhere" not in answer
     assert _device_of(ops, answer["child_session_id"]) == ops.device.id
@@ -1846,9 +1861,9 @@ def _turns(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     turned: list[str] = []
     real = scheduler_reschedule._turn
 
-    def spied(context: Any, task_id: Any, session_id: Any, act: Any, *, tried: bool = False) -> int:
+    def spied(context: Any, task_id: Any, session_id: Any, act: Any, **how: Any) -> int:
         turned.append(str(session_id))
-        return real(context, task_id, session_id, act, tried=tried)
+        return real(context, task_id, session_id, act, **how)
 
     monkeypatch.setattr(scheduler_reschedule, "_turn", spied)
     return turned
@@ -2502,7 +2517,8 @@ def test_the_sweep_never_waits_for_the_audit_lock_of_a_registration_that_waits_f
     (`taskstate.try_lock_task`), so it never holds the row while it comes to the lock. Here a registration of the
     child's task (the test's `holder`, with the same two calls) holds the audit lock and asks for the task row at the
     moment the sweep comes to the lock: it gets the row at once, the sweep only tries the lock
-    (`audit.chain.try_audit_lock`), rolls the child's transaction back, logs `reschedule.held` and leaves the child as
+    (`audit.chain.try_audit_lock`; on, it waits `BRIEF_WAIT_MS` for it, `brief_audit_lock`, ADR-2928), rolls the
+    child's transaction back, logs `reschedule.held` and leaves the child as
     it was, on (`reschedule.reschedule`) and off (`reschedule.end_leftovers`, whose position does not pass it). Every
     writer of an operation's state takes the lock first (`agent_hub.outbox.handlers_operation.handle`,
     `agent_hub.operations.jobs`): the holder ends the request and commits, and the next pass reads the ended request
@@ -2525,11 +2541,11 @@ def test_the_sweep_never_waits_for_the_audit_lock_of_a_registration_that_waits_f
 
     with psycopg.connect(migrated_db.writer_url) as holder:
         registering = threading.Thread(target=lambda: lock_task(holder, task))
-        real = try_audit_lock
+        real = brief_audit_lock if anywhere else try_audit_lock
 
         def tried(connection: Any) -> None:
             """The sweep comes to the audit lock: the registration asks for the task row and gets it, then the sweep
-            tries the lock."""
+            tries the lock, or waits its brief time for it."""
             registering.start()
             registering.join(timeout=30)
             assert not registering.is_alive(), "the sweep took the task row before the audit lock and holds it"
@@ -2538,12 +2554,14 @@ def test_the_sweep_never_waits_for_the_audit_lock_of_a_registration_that_waits_f
         with holder.transaction():
             holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
             # wherever the sweep comes to the lock first: before the rows, or after them as before #2562
-            for module in (taskstate, scheduler_reschedule):
-                monkeypatch.setattr(module, "try_audit_lock", tried)
+            name = "brief_audit_lock" if anywhere else "try_audit_lock"
+            modules = (scheduler_reschedule,) if anywhere else (taskstate, scheduler_reschedule)
+            for module in modules:
+                monkeypatch.setattr(module, name, tried)
             with caplog.at_level(logging.INFO, logger="agent_hub.scheduler"):
                 assert sweep() == 0
-            for module in (taskstate, scheduler_reschedule):
-                monkeypatch.setattr(module, "try_audit_lock", real)
+            for module in modules:
+                monkeypatch.setattr(module, name, real)
             registering.join(timeout=60)
             assert not registering.is_alive()
             assert _waiting(ops, child)[:3] == (None, "requested", "capacity_exhausted")
@@ -2554,6 +2572,41 @@ def test_the_sweep_never_waits_for_the_audit_lock_of_a_registration_that_waits_f
     assert ops.desk.rows("SELECT state, state_reason, device_id FROM hub.session WHERE id = %s", child) == [
         ("stopped", None, None)
     ]
+
+
+def test_a_waiting_child_queues_for_the_busy_audit_lock_and_is_placed_in_the_same_pass(
+    ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """ADR-2928: a waiting child whose turn finds the global audit lock held by another transaction waits in the lock's
+    queue (`audit.chain.brief_audit_lock`) and is placed once that transaction ends, in the same pass; before, a try
+    left it unjudged (`reschedule.held`) pass after pass while the hub was busy. The wait stays below the 100 ms of
+    every statement; the test lengthens it, so a slow machine does not end it."""
+    assert chain.BRIEF_WAIT_MS < 100
+    monkeypatch.setattr(chain, "BRIEF_WAIT_MS", 30_000)
+    [child] = _requested(ops, _leftover_parent(ops), 1, monkeypatch)
+    hub, other = ops.hub.app.state.hub, ops.scene.other_device
+    _capacity(ops, other, children=3)
+    placed: list[int] = []
+    queued = (
+        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
+        " AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+    )
+    with psycopg.connect(migrated_db.writer_url) as holder, caplog.at_level(logging.INFO, "agent_hub.scheduler"):
+        with holder.transaction():
+            holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            sweep = threading.Thread(
+                target=lambda: placed.append(scheduler_reschedule.reschedule(hub, [UUID(ops.desk.wg)]))
+            )
+            sweep.start()
+            end = time.monotonic() + 25
+            while ops.desk.rows(queued) == [(0,)] and time.monotonic() < end:
+                time.sleep(0.01)
+            assert ops.desk.rows(queued) == [(1,)]
+            assert placed == []
+        sweep.join(timeout=60)
+    assert placed == [1]
+    assert _waiting(ops, child)[0] == other.id
+    assert not [record for record in caplog.records if "reschedule.held" in record.getMessage()]
 
 
 @pytest.mark.usefixtures("child_anywhere_off")
@@ -2583,6 +2636,7 @@ def test_children_spread_as_their_bookings_fill_the_devices_switch_off(ops: Ops)
     assert (_device_of(ops, third), _device_of(ops, fourth)) == (ops.device.id, ops.device.id)
     # the device's next capacity report shows the child's VM: its booking ends
     ops.hub.clock.advance(1)
+    _settled(ops)
     ops.desk.online(
         other,
         {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_free_mib": int(1.5 * placement.CHILD_MIB)},

@@ -1,0 +1,32 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["session_id", "uuid"],
+    ["requests", "bigint"],
+    ["input_tokens", "bigint"],
+    ["output_tokens", "bigint"],
+    ["cache_read_tokens", "bigint"],
+    ["cache_write_tokens", "bigint"],
+    ["cost_micro_usd", "bigint"],
+    ["charged_micro_usd", "bigint"],
+    ["ended_ms", "bigint"],
+    ["operations", "bigint"],
+    ["failed_operations", "bigint"]
+  ],
+  "indexes": [
+    "(session_id)"
+  ],
+  "writer": ["SELECT"],
+  "owner_written": true,
+  "notes": {
+    "columns": [
+      "the changes of the sessions' figures the triggers insert, until the fold takes them (V54, migration",
+      "20261226123000_session_figures)"
+    ],
+    "owner_written": [
+      "[AO] tables only the owner role writes: the figures of the sessions only through the owner's trigger functions",
+      "`hub.session_figure_session`, `_usage`, `_charge` and `_operation` and the fold `hub.session_figure_fold`, migration",
+      "20261226123000_session_figures: the writer may read them, nothing else."
+    ]
+  }
+}

@@ -36,7 +36,9 @@ keys the source reads from its own verified logs) and have a known class. Every 
   `work.placed`; `withdraw`, called by `agent_hub.capacity.starts.dispatch`).
 
 The switch gates only new placements (`admit` runs only while it is on): `report`, `cancel` and `orders` serve every
-placement that exists, so a placement made while it was on is settled after it went off.
+placement that exists, so a placement made while it was on is settled after it went off. While it is off the job
+`workplace.switched_off` (`agent_hub.workplace.jobs`) ends every running placement, whose VM no session can call then,
+and an unstarted one whose source fell silent: `cancelled` with the reason `switched_off`.
 
 Only metadata is written: IDs, devices, the size, states, reasons and times. The session's calls, their input and output
 and the workspace pass between the two devices as sealed records (`agent_runner.workvm.remote`) and are kept nowhere
@@ -66,8 +68,7 @@ from agent_hub.features import WORK_VM_ANYWHERE, Switches
 from agent_hub.runplace import store as runplace
 from agent_hub.runplace.store import lapsed, served
 from agent_hub.scheduler import load, occupancy
-from agent_hub.scheduler.core import Candidate, order
-from agent_hub.scheduler.health import FAILING_THRESHOLD
+from agent_hub.scheduler.core import Candidate, order, passed_over
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.vm_size import CLASSES, memory_mib
 
@@ -156,16 +157,16 @@ def eligible(
 def ranked(candidates: Iterable[Candidate], now: datetime) -> list[Candidate]:
     """The targets of a placed work VM in the order of a decision (ADR-1452, `scheduler.core.order`): online, at the
     minimum runner version, not an unpaid platform device, with a fresh load score, and without repeated start failures
-    while another one has none (point 8 of `scheduler.core`). Never the points of a new session - its room, its
+    or a delayed runner while another one has neither (points 8 and 9 of `scheduler.core`, `passed_over`). Never the
+    points of a new session - its room, its
     subscription, model or keys - which a work VM does not need (ADR-1774 section 1)."""
     rows = [
         (item.load.score, item, item.fit())
         for item in candidates
         if item.online and not item.below_minimum and not item.unpaid and item.load is not None and item.load.fresh(now)
     ]
-    failing = {row[1].device_id for row in rows if row[1].start_failures >= FAILING_THRESHOLD}
-    if failing and len(failing) < len(rows):
-        rows = [row for row in rows if row[1].device_id not in failing]
+    left = passed_over(row[1] for row in rows)
+    rows = [row for row in rows if row[1].device_id not in left]
     weights = occupancy.weights({row[1].device_id: row[1].cores for row in rows})
     return [item for _score, item, _fit in order(rows, weights, strain=False)]
 
@@ -187,7 +188,7 @@ def admit(
 ) -> tuple[Verdict, dict[str, Any] | None]:
     """A start of kind `work` placed on any eligible device (module docstring): the same checks for every device, the
     caller's own among them, in the order of ADR-1452 (`ranked`) - it offers the size in its own class and may take a
-    grant beside its open ones (`starts._offering`, "Several grants per device"), is not strained, holds the disk of
+    grant beside its open ones (`starts._offering`, "Several grants per device"), has the CPU free, holds the disk of
     the size in its class now (`disk.judge` with every reservation of the hub, its own workgroup's pending session VMs
     included: a work VM is no session placement), and its reported RAM covers the size and everything booked on it
     (`room.has_room` with `booked`, read for every ranked device at once). The first device that passes gets the
@@ -195,7 +196,7 @@ def admit(
 
     Without a device now the ticket waits with its reason - `turn` (an older due ticket of the caller), `ineligible` (no
     device may take it: the feature, the keys, the class), `refused` (only a device held back after its refusal could),
-    `disk` (no eligible device holds the disk now), `busy` (one does, but its grant, strain or RAM holds it back) - and
+    `disk` (no eligible device holds the disk now), `busy` (one does, but its grant, CPU or RAM holds it back) - and
     is judged again after the retry time; `impossible` only when no eligible device can ever hold the disk. Nothing of
     this moves a session or a task."""
     from agent_hub.capacity import starts  # noqa: PLC0415 - starts calls this module from its dispatch
@@ -230,7 +231,7 @@ def admit(
         if disk.judge(item.capacity, target_disk, reserved=reserved.get(item.device_id, disk.NONE)) != disk.FITS:
             continue
         fits_somewhere = True
-        if item.device_id in offering and not item.capacity.strain():
+        if item.device_id in offering and not item.cpu_short(cpus):
             sizes[item.device_id] = (memory_mib(cpus, cls), target_disk)
     order_ = ranked([item for item in fresh if item.device_id in sizes], now)
     bookings = booked(db, [item.device_id for item in order_], now)
@@ -579,7 +580,8 @@ def unjudged(db: Connection, device: UUID, req: Any, now: datetime, *, task_id: 
         with db.transaction():
             task, session = starts._lock_owner(db, device, req, task_id)
             _task_id, state, task_state, _depth, _moved, _held = session
-            if state not in starts.LIVE or task_state == "closed":
+            # a suspended or resuming session keeps the ticket of its running `test.run`, as `starts.dispatch` does
+            if task_state == "closed" or not starts._live(db, device, req, task_id, state):
                 return close(db, key, now)
             return dispatch(db, device, req, now, 0, task=task, key=key, effects=None, judge=False)
     except starts._Judge:

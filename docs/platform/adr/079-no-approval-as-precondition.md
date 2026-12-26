@@ -6,7 +6,7 @@ branches no longer protect the operator's account on the platform side), ADR-075
 ADR-076 §5 and §8 (notifications, actions).
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): decision (c): the operator pool is served by the central executor from further subscriptions of the operator, not by a runner device from `OPERATOR_SUBSCRIPTION_DIR`, which a runner device of the platform refuses from P6; the root-signed list of organizations stays.
 Amended by [ADR-2431](2431-multi-session-routes-place-after-the-answer.md) (2026-12-24, ADR-1191), section 4 (g):
-the transaction that stores a model credential creates the attempts of at most five tasks, oldest failure first, each
+the transaction that stores a model credential creates the attempts of at most two tasks (five until #3004), oldest failure first, each
 waiting for the scheduler's worker, which places it right after the answer.
 When a further task waits, the transaction marks the write (table `model_retry_due`: the owner and the write's time);
 the worker creates the others right after the answer, and the job `scheduler.reschedule` creates within 15 s every one

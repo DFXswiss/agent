@@ -528,10 +528,11 @@ def test_a_waiting_build_another_transaction_holds_is_neither_waited_for_nor_mar
 
 
 def test_what_the_live_builds_hold_counts_in_the_next_pass_without_a_new_heartbeat(placing: Placing) -> None:
-    """Each device has one free slot: the first pass places one build on each, and the next pass - no heartbeat between
-    them, so the reported capacity still names the slot free - places none, as the live builds hold both slots."""
+    """Each device has the RAM of one build of four cores: the first pass places one on each, and the next pass - no
+    heartbeat between them, so the reported capacity still names the RAM free - places none, as the live builds hold
+    both."""
     for device in placing.devices:
-        placing.desk.online(device, {**MEASURED, "vm_slots_free": 1})
+        placing.desk.online(device, {**MEASURED, "vm_memory_used_mib": CAPACITY["vm_memory_budget_mib"] - 12000})
     builds = [_row(placing, store.WAITING, created=placing.hub.clock() - timedelta(seconds=3 - n)) for n in range(3)]
     assert placing.place() == 2
     assert {placing.row(build)[2] for build in builds[:2]} == {actor.id for actor in placing.devices}
@@ -540,9 +541,23 @@ def test_what_the_live_builds_hold_counts_in_the_next_pass_without_a_new_heartbe
     assert _checked(placing, builds[2])
 
 
+def test_the_cpu_decides_a_build_and_a_number_of_vms_never(placing: Placing) -> None:
+    """ADR-2928: a device whose free CPU holds fewer than the build's four cores takes none; with the CPU free it takes
+    the build although its report counts no free VM."""
+    for device in placing.devices:
+        placing.desk.online(device, {**MEASURED, "cpus": 8}, load=(60, 10))  # 3.2 cores free
+    build = _row(placing, store.WAITING)
+    assert placing.place() == 0
+    assert placing.row(build)[0] == "waiting"
+    for device in placing.devices:
+        placing.desk.online(device, {**MEASURED, "cpus": 8, "vm_slots_free": 0}, load=(10, 10))
+    assert placing.place() == 1
+    assert placing.row(build)[0] == "placed"
+
+
 def test_a_device_whose_class_offers_no_such_vm_or_whose_ram_is_short_takes_none(placing: Placing) -> None:
     """The size of the build counts against the class table of each device (`vm_size`): the class sold offers no VM of
-    16 cores, and a device whose free RAM is below the size's RAM takes no build of it, whatever its free slots."""
+    16 cores, and a device whose free RAM is below the size's RAM takes no build of it."""
     large = _row(placing, store.WAITING, cpus=16)
     assert placing.place() == 0
     assert placing.row(large)[0] == "waiting"
@@ -682,6 +697,9 @@ def test_an_image_build_is_placed_beside_an_open_grant_where_the_room_holds_both
     need = vm_size.memory_mib(4, "M6", CAPACITY["vm_memory_budget_mib"])
     _task, session = placing.desk.started()
     now = placing.hub.clock()
+    # the session waits longer for its VM than its reservation holds, so only the grant counts
+    waited = now - diskroom.PENDING - timedelta(seconds=1)
+    placing.world.rows("UPDATE hub.session SET placed_at = %s WHERE id = %s RETURNING id", waited, session)
     granted = HOST_FREE - need + over_mib
     placing.world.rows(GRANT, session, first.id, f"{1:016x}", granted, now, now + timedelta(minutes=2), now, first.id)
     build_id = _row(placing, store.WAITING, cpus=4)
@@ -695,9 +713,11 @@ def test_an_image_build_is_placed_beside_an_open_grant_where_the_room_holds_both
 
 
 def _figures(placing: Placing, free_mib: int) -> dict[str, Any]:
-    """The capacity of a heartbeat that measures `free_mib` free in the container and no growth at the hub's clock
-    (DISK-MEASURED.md), with the time of the measurement (`diskroom.MEASURED_AT`)."""
+    """The capacity of a heartbeat that measures `free_mib` free in the container above its reserve
+    (`diskroom.reserve_mib`, DISK-FREE.md) at the hub's clock, with the time of the measurement
+    (`diskroom.MEASURED_AT`)."""
     now = placing.hub.clock()
+    free_mib += diskroom.reserve_mib()
     measured = {disk.CONTAINER_FREE: free_mib, disk.CONTAINER_GROWTH: 0, diskroom.MEASURED_AT: int(now.timestamp())}
     return {**MEASURED, **measured}
 
@@ -869,7 +889,7 @@ def test_a_disk_promise_committed_between_plan_and_lock_is_never_overbooked(
 def test_the_second_build_of_a_pass_counts_the_disk_of_the_first_without_reading_the_reservations_again(
     placing: Placing, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The first device holds the disk of one and a half builds, the second none, and the first has the slots and the
+    """The first device holds the disk of one and a half builds, the second none, and the first has the CPU and the
     RAM of both. One pass ranks both builds under one hold of the placement's lock with one `diskroom.Reads`: the
     first build is placed on the first device, and its disk counts there for the second (`Reads.placed_image`, as a
     read again would count the build that has not started), so the second waits, marked tried - and the reservations
@@ -1055,7 +1075,7 @@ def test_a_device_without_measured_disk_figures_takes_no_build(
 
 def test_a_device_without_the_disk_of_the_build_takes_none(placing: Placing) -> None:
     """The disk of the build VM's clone in the device's class counts against the measured figures, as for a placed test
-    run (`capacity.disk.judge`): a device a MiB short takes no build, whatever its slots and RAM; one with exactly the
+    run (`capacity.disk.judge`): a device a MiB short takes no build, whatever its CPU and RAM; one with exactly the
     disk takes it and the build records that disk (`disk_mib`)."""
     need = disk.need_mib(4, "M6")
     first, second = placing.devices
@@ -1145,7 +1165,7 @@ def test_a_heartbeat_between_the_reads_of_the_figures_and_of_the_reservations_ad
         if armed:  # the device's next heartbeat: half a build free, measured after the start
             armed.clear()
             now_s = int(placing.hub.clock().timestamp())
-            changed = json.dumps({disk.CONTAINER_FREE: need // 2, diskroom.MEASURED_AT: now_s})
+            changed = json.dumps({disk.CONTAINER_FREE: diskroom.reserve_mib() + need // 2, diskroom.MEASURED_AT: now_s})
             placing.world.rows(HEARTBEAT, changed, placing.hub.clock(), first.id)
         return real(connection, devices, now, **values)
 
@@ -1199,7 +1219,7 @@ def test_a_heartbeat_without_the_time_of_its_measurement_never_ends_a_started_bu
     first, second = placing.devices
     found = _beat(placing, 1, 0)
     unstamped = {key: value for key, value in found[0].items() if key != diskroom.MEASURED_AT}
-    unstamped[disk.CONTAINER_FREE] = need + need // 2
+    unstamped[disk.CONTAINER_FREE] = diskroom.reserve_mib() + need + need // 2
     placing.desk.online(first, unstamped)
     builds = [_row(placing, store.WAITING, created=placing.hub.clock() - timedelta(seconds=2 - n)) for n in range(2)]
     assert placing.place() == 1
@@ -1222,8 +1242,9 @@ def test_a_heartbeat_without_the_time_of_its_measurement_never_ends_a_started_bu
 def test_a_build_records_a_disk_beyond_the_range_of_a_four_byte_integer(placing: Placing) -> None:
     """The clone of a build takes at least the clone base a device reports (`capacity.disk.clone_mib`), which the
     scheduler reads up to the largest `count` (2^53 - 1 MiB, `counters.count`): `disk_mib` is a `bigint`, so a device
-    that reports that base and that much free disk takes the build and the build records exactly that disk."""
-    largest = 2**53 - 1
+    that reports the largest free disk and all of it above its reserve as that base takes the build, and the build
+    records exactly that disk."""
+    largest = 2**53 - 1 - diskroom.reserve_mib()
     first = placing.devices[0]
     _beat(placing, 1, 0)
     placing.desk.online(first, {**_figures(placing, largest), disk.BASE: largest})
@@ -1276,21 +1297,20 @@ def test_the_reason_of_a_waiting_build_is_written_once_kept_for_a_refusal_and_cl
 
 
 def test_the_build_is_judged_by_its_own_size_beside_its_workgroups_pending_session_vm(placing: Placing) -> None:
-    """The workgroup's session VM has 12 cores, the build 4: the build is judged by its own disk, and the disk promised
-    to the workgroup's own placed session whose VM does not exist yet - a VM of the session size - stays promised, as
-    for a placed test run (`load.candidates` with `run`, whose reservations stay whole); a session placement would
-    count that VM itself and leave it out (`Reserved.without`)."""
-    placing.world.rows("UPDATE hub.wg SET session_vm_cpus = 12 WHERE id = %s RETURNING id", placing.desk.wg)
+    """The workgroup's session VM has 8 cores, the build 4: the build is judged by its own disk, and the disk promised
+    to the workgroup's own placed session whose VM does not exist yet - a VM of the session size - stays promised with
+    what it takes at its start, as for every placement (ADR-2928)."""
+    placing.world.rows("UPDATE hub.wg SET session_vm_cpus = 8 WHERE id = %s RETURNING id", placing.desk.wg)
     _task, session = placing.desk.started()
     found = placing.world.rows("SELECT device_id::text FROM hub.session WHERE id = %s AND vm_id IS NULL", session)
     holder = next(actor for actor in placing.devices if actor.id == found[0][0])
     other = next(actor for actor in placing.devices if actor.id != holder.id)
-    build, pending = disk.need_mib(4, "M6"), disk.need_mib(12, "M6")
+    build, pending = disk.need_mib(4, "M6"), diskroom.start_mib(disk.need_mib(8, "M6"))
     _disk(placing, holder, build + pending - 1)
     _disk(placing, other, 0)
     placing.hub.clock.advance(1)
     build_id = _row(placing, store.WAITING, cpus=4)
-    assert placing.place() == 0  # the session VM of 12 cores keeps its disk: a MiB short for the build
+    assert placing.place() == 0  # the session VM of 8 cores keeps its start: a MiB short for the build
     assert placing.row(build_id)[0] == "waiting"
     _disk(placing, holder, build + pending)
     placing.hub.clock.advance(1)
@@ -1299,10 +1319,10 @@ def test_the_build_is_judged_by_its_own_size_beside_its_workgroups_pending_sessi
 
 
 def test_no_device_gets_more_than_its_visible_builds(placing: Placing) -> None:
-    """A device that carries out `DEVICE_BUILDS` live builds takes no further one, though its slots and RAM would: the
+    """A device that carries out `DEVICE_BUILDS` live builds takes no further one, though its CPU and RAM would: the
     build's only other device refused it, so it waits."""
     first, second = placing.devices
-    roomy = {**MEASURED, "vm_slots_total": 32, "vm_slots_free": 32, "vm_memory_used_mib": 0}
+    roomy = {**MEASURED, "vm_memory_used_mib": 0}
     for device in placing.devices:
         placing.desk.online(device, roomy)
     other = str(uuid.UUID(uuid7()))  # an executor that ended: its builds still hold the device
@@ -1320,7 +1340,7 @@ def test_no_device_gets_more_than_its_visible_builds(placing: Placing) -> None:
 
 
 def test_no_executor_keeps_more_than_its_visible_builds_and_the_one_with_the_fewest_is_taken(placing: Placing) -> None:
-    roomy = {**MEASURED, "vm_slots_total": 32, "vm_slots_free": 32, "vm_memory_used_mib": 0}
+    roomy = {**MEASURED, "vm_memory_used_mib": 0}
     for device in placing.devices:
         placing.desk.online(device, roomy)
     gone = str(uuid.UUID(uuid7()))  # a device elsewhere: its builds count only for their executor

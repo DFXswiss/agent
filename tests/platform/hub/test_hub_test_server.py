@@ -4,6 +4,7 @@ migrations at once overflowed the shared lock table of the CI server (`out of sh
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 import threading
 import time
@@ -12,6 +13,7 @@ from types import ModuleType
 
 import pytest
 
+from agent_hub.registry import JOBS, concat_sequences
 from tests.platform.hub.conftest import admin_params
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -57,6 +59,22 @@ def test_a_lane_that_fails_while_it_migrates_lets_the_next_one_go() -> None:
     with module.one_migration_at_a_time(params):
         pass
     assert time.monotonic() - started < 5
+
+
+def test_the_test_hub_runs_every_job_but_the_pull_reader() -> None:
+    """The pull reader without a GitHub App would write each seeded repository back to `not_configured`."""
+    start = "runpy.run_module('agent_hub', run_name='__main__', alter_sys=True)\n"
+    launch: str = server().LAUNCH
+    assert launch.endswith(start)
+    names = (
+        "from agent_hub.registry import JOBS, concat_sequences\nprint(*(job.name for job in concat_sequences(JOBS)))\n"
+    )
+    program = launch.removesuffix(start) + names
+    printed = subprocess.run(
+        [sys.executable, "-c", program, "1", "1", "1"], capture_output=True, text=True, check=True
+    ).stdout.split()
+    assert printed == [job.name for job in concat_sequences(JOBS) if job.name != "pulls.read"]
+    assert "pulls.sync_repos" in printed
 
 
 INHERITED = {

@@ -206,13 +206,13 @@ def test_a_vm_whose_session_returns_during_the_sweep_stays(harness: Harness, sha
     harness.now += LATER
 
     async def body(manager: VmManager) -> list[str]:
-        original = manager.lock
+        original = manager.claims.lock
 
         def lock(wg_id: str) -> Any:
             harness.sql("UPDATE runner.session SET state = 'suspended' WHERE id = %s", (session,))
             return original(wg_id)
 
-        manager.lock = lock  # type: ignore[method-assign]
+        manager.claims.lock = lock  # type: ignore[method-assign]
         return await manager.dedicated_pass()
 
     assert harness.run(body) == []

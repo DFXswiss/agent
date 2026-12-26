@@ -20,12 +20,14 @@
 import { meOrgs } from '../account/session';
 import { openCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
+import { isUuid7 } from '../encoding/ids';
 import { parseJson } from '../encoding/json';
 import { isProgramSubscriptionBody, type ProgramSubscriptionBody } from '../credentials/records';
 import { isMailbox, openSubscription, type Program } from '../credentials/subscriptions';
 import { adminLog, orgAuthorKey, type OrgKey, orgKeys } from '../credentials/orgkeys';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
+import { keysAre } from '../requests/bodies';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
 import type { StoreState } from '../store';
 import type { TasksContext } from '../tasks/pull';
@@ -119,9 +121,21 @@ function askingOf(body: Record<string, unknown>): string[] | null {
   return found.subscriptions.filter((item): item is string => typeof item === 'string');
 }
 
-function uncheckedOf(body: Record<string, unknown>): number {
+/** The most records `unchecked` names (`contracts/api/org-subscriptions.response.json`): the limits of both programs. */
+const MAX_UNCHECKED = 401;
+
+/** The records whose signature the hub has not checked yet (`unchecked`), none from an older hub, which sends no such
+ *  field; one that breaks the contract, also one without `owner_requests` beside it, is refused like every malformed
+ *  answer of this route. */
+function uncheckedOf(body: Record<string, unknown>): ReadonlySet<string> {
   const found = body.unchecked;
-  return isRecord(found) && Array.isArray(found.subscriptions) ? found.subscriptions.length : 0;
+  if (found === undefined) return new Set();
+  if (!isRecord(found) || !keysAre(found, ['count', 'subscriptions']) || askingOf(body) === null)
+    throw new HubError('unavailable', 200);
+  const { count, subscriptions: named } = found;
+  if (!Array.isArray(named) || named.length > MAX_UNCHECKED || !named.every(isUuid7) || count !== named.length)
+    throw new HubError('unavailable', 200);
+  return new Set(named);
 }
 
 /** The records of the second program that ask an admin (`named`: `owner_requests`), checked as `listedItems` checks the
@@ -138,7 +152,10 @@ function programItems(body: Record<string, unknown>, named: ReadonlySet<string>)
 export async function loadOrgSubscriptions(context: RequestsContext, org: string): Promise<OrgSubscriptions> {
   const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/subscriptions?records=sealed`);
   if (!isRecord(body) || typeof body.rotation_due !== 'boolean') throw new HubError('unavailable', 200);
-  const asking = askingOf(body);
+  const unchecked = uncheckedOf(body);
+  // whether a record with an open check waits is not known yet: it is never listed as waiting, whatever else the answer
+  // names
+  const asking = askingOf(body)?.filter((id) => !unchecked.has(id)) ?? null;
   // only the records that wait for an admin are opened (the section shows no other); from an older hub that names none,
   // the ones whose need names a blocker
   const named = asking === null ? null : new Set(asking);
@@ -207,7 +224,7 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
     }
   }
   const addresses = { entries, sealed, keys, opened: versions };
-  return { org, rows, asking, unchecked: uncheckedOf(body), rotationDue: body.rotation_due, addresses };
+  return { org, rows, asking, unchecked: unchecked.size, rotationDue: body.rotation_due, addresses };
 }
 
 /** The address an opened record names, null when it names none in the form of the record. */

@@ -39,23 +39,37 @@ def row(records: bool, alias: str = "v") -> str:
     return f"{alias}.record_id IS NOT NULL" if records else f"{alias}.record_id IS NULL"
 
 
+HEAD_ROWS = "FROM hub.core_review v WHERE v.repo_id = p.repo_id AND v.number = p.number AND v.head_sha = p.head_sha"
+"""The review rows `v` of the head of `p`, by the index `core_review_number`."""
+
+
+def _holds(run: int, records: bool) -> str:
+    """Whether the row `v` of the head of `p` (`HEAD_ROWS`) is of the counted source and has the result of run `run`."""
+    return f"v.run = {run} AND v.result = p.review{run}_result AND {row(records)}"
+
+
 def held(run: int, records: bool) -> str:
     """Whether run `run` of the review columns of `p` stands on a counted row of exactly the head (module docstring),
     by the index `core_review_number`."""
-    return (
-        f"(p.review{run}_head_sha = p.head_sha AND EXISTS (SELECT 1 FROM hub.core_review v WHERE v.repo_id = p.repo_id"
-        f" AND v.number = p.number AND v.head_sha = p.head_sha AND v.run = {run} AND v.result = p.review{run}_result"
-        f" AND {row(records)}))"
-    )
+    return f"(p.review{run}_head_sha = p.head_sha AND EXISTS (SELECT 1 {HEAD_ROWS} AND {_holds(run, records)}))"
 
 
-def stale(records: bool) -> str:
+def held_columns(records: bool) -> str:
+    """Whether a row of the head (`HEAD_ROWS`) holds each run, as `held1` and `held2` of a statement that aggregates
+    those rows once per row of `p`; `stale` reads them."""
+    return ", ".join(f"coalesce(bool_or({_holds(run, records)}), false) AS held{run}" for run in (1, 2))
+
+
+def stale(rows: str) -> str:
     """Whether a run of the review columns of `p` with a result at the head rests on the other source (module
-    docstring): a column without a result, or of another head, is no such run."""
-    runs = (
-        f"(p.review{run}_result IS NOT NULL AND p.review{run}_head_sha = p.head_sha AND NOT {held(run, records)})"
-        for run in (1, 2)
-    )
+    docstring): a column without a result, or of another head, is no such run. `rows` is the alias of the aggregate
+    with `held_columns`: a statement over every pull request of a repository looks its reviews up once each, and never
+    as an `EXISTS` per run, for which the planner reads the reviews of every repository into a hash (ADR-1191).
+    `at_head` stands in both places, as in `held`: a result without a head of its own is unknown (NULL) either way."""
+    runs = []
+    for run in (1, 2):
+        at_head = f"p.review{run}_head_sha = p.head_sha"
+        runs.append(f"(p.review{run}_result IS NOT NULL AND {at_head} AND NOT ({at_head} AND {rows}.held{run}))")
     return "(" + " OR ".join(runs) + ")"
 
 

@@ -91,8 +91,8 @@ def refused(
             extra["confirmation_id"] = ident
         if isinstance(expires, str) and TIME.fullmatch(expires):
             extra["expires_at"] = expires
-    if code == "forbidden" and found.get("reason") == "confirmation_declined":
-        extra["reason"] = "confirmation_declined"
+    if code == "forbidden" and found.get("reason") in ("confirmation_declined", "human_only"):
+        extra["reason"] = found["reason"]
     error = PlatformError("hub_refused", hub_error=code, status=status, **extra)
     error.detail = dict(found)
     return error

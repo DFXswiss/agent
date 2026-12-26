@@ -5,10 +5,18 @@ Other areas receive the events the inbox pulled **after** they passed verificati
 sequence of `Consumer(name, kinds, handle)`; areas are discovered in sorted order (`registry.discover`), names are
 unique and every kind must be an event kind of `crypto.log.events.KIND_RULES`.
 
-`handle(context, conn, event)` runs inside the transaction that also advances the scope's cursor, so a consumer's own
-writes and the cursor commit together (at-least-once; a consumer must tolerate a repeat after a crash before the
-commit). A consumer that raises rolls the transaction back: the cursor stays and the scope is retried at the next
-pull, later events of that scope wait (strict order per scope).
+`handle(context, conn, event)` runs inside the transaction that keeps the event's position. An event reaches it on one
+of two ways, and a consumer cannot tell them apart:
+
+- the pull hands over a scope's events in their order and advances the cursor in the same transaction, so a
+  consumer's own writes and the cursor commit together. A consumer that raises rolls it back: the cursor stays, the
+  scope is retried at the next pull and its later events wait;
+- a named fetch (`inbox.pull`, `Inbox.fetch`) hands over one event ahead of the cursor, or one below the position the
+  scope was begun at, and leaves the cursor where it is. A consumer that raises fails that fetch alone.
+
+So the order per scope holds within the pull only: a consumer may get a later event before an earlier one, and never
+takes the last arrival for the latest event (it compares the signed header). One daemon hands an event over once; after
+a restart it may come again, so every consumer keys its effects on the event's ID (at-least-once).
 
 An event that passed E1-E5 but is sealed with an epoch this device holds no key of and will never get (`key_missing`),
 or whose body opens to something other than an object (else refused `header_invalid`), is skipped, unless a consumer

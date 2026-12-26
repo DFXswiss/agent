@@ -107,10 +107,12 @@ def core(
     linked_by: str | None = None,
     read: bool = True,
     reader: tuple[str, int | None, datetime | None] = ("ok", 60, None),
+    admin: bool = True,
 ) -> pulls.Repo:
     """The link's pull request in a listed core repository: an involvement row of the link with its task link of
     `hub.core_pull_task` under the same ID (as `contexts.involvement.register` writes them), the repository with the
-    reader's state, and - `read` - the pull request as the reader stored it."""
+    reader's state, and - `read` - the pull request as the reader stored it. The task created it, and its owner is an
+    admin of the organization (`by_admin`), so the hub merges it by itself, unless `admin` is false."""
     desk = checkpoints.outbox.desk
     repo = uuid7()
     desk.execute(
@@ -121,8 +123,8 @@ def core(
         *reader,
     )
     involvement = uuid7()
-    # a session's row `pushed`; a person's link (no session) is the row `asked` of its person
-    role, user = ("pushed", None) if session is not None else ("asked", linked_by)
+    # a session's row `created`; a person's link (no session) is the row `asked` of its person
+    role, user = ("created", None) if session is not None else ("asked", linked_by)
     desk.execute(
         "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, user_id, role, sealed, at,"
         " created_at) VALUES (%s, %s, 1, %s, %s, %s, %s, %s, %s, now(), now())",
@@ -147,6 +149,10 @@ def core(
         involvement,
         role,
     )
+    if admin:
+        by_admin(checkpoints, task)
+        if session is None:
+            creation(checkpoints, repo, task)
     if read:
         desk.execute(
             "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
@@ -162,6 +168,35 @@ def core(
     with desk.hub.pool.connection() as connection:
         [row] = [found for found in pulls.listed(connection) if str(found.id) == repo]
     return row
+
+
+def by_admin(checkpoints: Checkpoints, task: str, *, admin: bool = True) -> None:
+    """The owner of `task` is an admin of the organization, or - `admin` false - a member: the hub's verified membership
+    (`hub.org_member`), which `agent_hub.automerge.admins` reads."""
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.org_member SET role = %s WHERE org_id = %s AND kind = 'user'"
+        " AND principal_id = (SELECT owner_id FROM hub.task WHERE id = %s)",
+        "admin" if admin else "member",
+        checkpoints.outbox.desk.org,
+        task,
+    )
+
+
+def creation(checkpoints: Checkpoints, repo: str, task: str, *, number: int = NUMBER, role: str = "created") -> None:
+    """A session of `task` created the pull request `number` of `repo` (or touched it in another `role`): the row a
+    device's involvement writes (`contexts.involvement.register`)."""
+    operation = uuid7()
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, 'operation', now())",
+        operation,
+        checkpoints.outbox.desk.org,
+        repo,
+        number,
+        task,
+        operation,
+        role,
+    )
 
 
 def _mapped(checkpoints: Checkpoints, tag: str) -> str:

@@ -17,10 +17,13 @@ ROUND = [
     "volume_pass",
     "guard_pass",
     "browser_idle_pass",
+    "run_sessions_pass",
     "idle_pass",
+    "give_back_pass",
     "pressure_pass",
     "slot_pass",
     "sweep",
+    "space_pass",
     "pool_pass",
     "run_files_pass",
 ]
@@ -67,6 +70,10 @@ class FakeWorkVms:
         self.calls.append("idle_pass")
         return []
 
+    async def give_back_pass(self) -> list[str]:
+        self.calls.append("give_back_pass")
+        return []
+
     async def pressure_pass(self) -> int:
         self.calls.append("pressure_pass")
         return 0
@@ -77,6 +84,10 @@ class FakeWorkVms:
 
     async def sweep(self) -> int:
         self.calls.append("sweep")
+        return 0
+
+    async def space_pass(self) -> int:
+        self.calls.append("space_pass")
         return 0
 
     async def pool_pass(self) -> int:
@@ -93,6 +104,10 @@ class FakeRuns:
     async def reconcile(self) -> int:
         self.workvms.calls.append("runs")
         return 0
+
+    async def ended_pass(self) -> list[str]:
+        self.workvms.calls.append("run_sessions_pass")
+        return []
 
     async def files_pass(self) -> int:
         self.workvms.calls.append("run_files_pass")
@@ -119,6 +134,7 @@ def test_task_is_registered() -> None:
         TaskSpec("workvm", tasks.run_workvm),
         TaskSpec("workvm_health", tasks.run_workvm_health),
         TaskSpec("workvm_disk", tasks.run_workvm_disk),
+        TaskSpec("workvm_placed", tasks.run_workvm_placed),
     ] == tasks.TASKS
 
 
@@ -128,6 +144,41 @@ def test_without_work_vms_the_task_ends_at_once(monkeypatch: pytest.MonkeyPatch)
     assert asyncio.run(tasks.run_workvm(context)) is None
     assert asyncio.run(tasks.run_workvm_health(context)) is None
     assert asyncio.run(tasks.run_workvm_disk(context)) is None
+    assert asyncio.run(tasks.run_workvm_placed(context)) is None
+    # work VMs without the hub's placements (a standalone harness): nothing to hold against its word
+    monkeypatch.setattr(tasks, "workvms_for", lambda context: SimpleNamespace(deps=SimpleNamespace(placed=None)))
+    assert asyncio.run(tasks.run_workvm_placed(context)) is None
+
+
+def test_the_task_of_the_placed_vms_settles_them_every_interval(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ML-18: a task of its own, so another device never delays the passes of this device's VMs; a failing round is
+    logged and the next one runs."""
+    monkeypatch.setattr(tasks, "INTERVAL", 0.01)
+    lines: list[str] = []
+
+    async def run() -> int:
+        stopping = asyncio.Event()
+        rounds: list[Any] = []
+
+        class Placed:
+            async def settle(self, workvms: Any) -> list[str]:
+                rounds.append(workvms)
+                if len(rounds) == 3:
+                    stopping.set()
+                if len(rounds) == 1:
+                    raise OSError("the first round fails")
+                return []
+
+        workvms = SimpleNamespace(
+            deps=SimpleNamespace(log=lines.append, placed=Placed()), alarm=PassAlarm(lines.append, "workvm")
+        )
+        monkeypatch.setattr(tasks, "workvms_for", lambda context: workvms)
+        await asyncio.wait_for(tasks.run_workvm_placed(SimpleNamespace(stopping=stopping)), 5)
+        assert rounds == [workvms] * 3
+        return len(rounds)
+
+    assert asyncio.run(run()) == 3
+    assert any("placed_pass" in line for line in lines)
 
 
 def test_the_health_task_asks_every_interval_until_stopping(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -296,15 +347,7 @@ def test_a_stop_during_the_wait_ends_the_task_without_another_pass(monkeypatch: 
         "left_over",
         "runs",
         "reconcile",
-        "volume_pass",
-        "guard_pass",
-        "browser_idle_pass",
-        "idle_pass",
-        "pressure_pass",
-        "slot_pass",
-        "sweep",
-        "pool_pass",
-        "run_files_pass",
+        *ROUND,
     ]
 
 

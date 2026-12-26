@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -13,6 +13,7 @@ import psycopg
 import pytest
 
 from agent_hub.automerge import hubfacts, review_columns
+from agent_hub.automerge.rules import draft_hold
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.operations import readying
@@ -63,6 +64,17 @@ def test_an_unread_timeline_is_no_hold_and_sends_nothing_back_to_draft() -> None
         assert (found.holds, found.merge_allowed) == ((), False)
 
 
+def test_a_members_head_is_neither_merged_nor_taken_out_of_draft_unattended() -> None:
+    """The owner's decision of 2026-12-26."""
+    found = facts.assessment_of(replace(CLASSED, from_admin=False), NOW)
+    assert (found.merge_allowed, found.ready_allowed, found.explanation) == (False, False, "not_admin")
+    draft = facts.assessment_of(replace(CLASSED, from_admin=False, draft=True), NOW)
+    assert (draft.merge_allowed, draft.ready_allowed) == (False, False)
+    # what its session does before that stays the hub's: the reviews and checks read as before
+    red = facts.assessment_of(replace(CLASSED, from_admin=False, checks="failure", red_checks=True), NOW)
+    assert (red.review1, red.review2, red.light) == ("clean", "clean", "failed")
+
+
 def test_a_head_in_no_class_is_not_merged_unattended() -> None:
     found = facts.assessment_of(replace(CLASSED, change_class="none"), NOW)
     assert (found.merge_allowed, found.explanation) == (False, "not_eligible")
@@ -75,6 +87,7 @@ ALLOWING = {
     "public_ci": True,
     "ci_unchanged": True,
     "enforced": True,
+    "reviews_on_head": True,
 }
 """The fact `fork_approval` of a fork's head whose held runs may be approved (`hubfacts.FORK_APPROVAL`)."""
 
@@ -86,9 +99,21 @@ def _approval(found: Any = ALLOWING, **changes: Any) -> bool:
 
 def test_the_held_runs_of_a_fork_may_be_approved_on_the_hub_s_own_facts() -> None:
     assert _approval() is True
-    # the one-review waiver of the trusted file stands for Review 2, never for Review 1
-    assert _approval({**ALLOWING, "one_review_author": True}, review2="missing") is True
-    assert _approval({**ALLOWING, "one_review_author": True}, review1="missing") is False
+
+
+def test_an_approval_needs_both_reviews_of_exactly_the_head_for_every_fork() -> None:
+    listed = {**ALLOWING, "one_review_author": True}
+    assert _approval(listed) is True
+    assert _approval(listed, review2="missing") is False  # the one-review waiver of the trusted file stands for none
+    assert _approval(listed, review1="missing") is False
+    carried = [{"base": "b" * 40, "record": "invented"}]
+    kept: dict[str, Any] = {hubfacts.FORK_APPROVAL: ALLOWING, "visual_carried": carried}
+    assert facts.assessment_of(FORK, NOW, kept).fork_approval_allowed is False  # a carried review names another head
+    # while the switch `records_decide` is off the carry is one of the comments, which only the build's flag names
+    assert _approval({**listed, "reviews_on_head": False}) is False
+    kept["visual_carried"] = []
+    after = facts.assessment_of(replace(FORK, review2="missing"), NOW, kept, review2_after=True)
+    assert after.fork_approval_allowed is False  # where Review 2 follows the merge as well
 
 
 def test_each_condition_of_the_fork_approval_fails_closed() -> None:
@@ -97,7 +122,7 @@ def test_each_condition_of_the_fork_approval_fails_closed() -> None:
     assert _approval(review1="defects") is False
     assert _approval(review2="missing") is False
     assert _approval(review2="waived") is False
-    for name in ("workflow_approval", "public_ci", "ci_unchanged", "enforced"):
+    for name in ("workflow_approval", "public_ci", "ci_unchanged", "enforced", "reviews_on_head"):
         assert _approval({**ALLOWING, name: False}) is False
         assert _approval({key: value for key, value in ALLOWING.items() if key != name}) is False
         assert _approval({**ALLOWING, name: "true"}) is False
@@ -117,6 +142,7 @@ def _kept_facts() -> dict[str, Any]:
 
 
 def _seed(owner: psycopg.Connection[Any], *, built_ago: timedelta, built_head: str = HEAD) -> store.Pull:
+    """A pull request the task of an admin created (`agent_hub.automerge.admins`), with its kept facts."""
     repo = UUID(str(uuid7()))
     owner.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
@@ -129,6 +155,21 @@ def _seed(owner: psycopg.Connection[Any], *, built_ago: timedelta, built_head: s
         " 'Invented change', 'dev-one', false, 'open', 'develop', 'feature', %s, now() - interval '1 day',"
         " now() - interval '1 day', 'waiting', true, false, false, now() - interval '1 day', 'reconcile')",
         (uuid7(), ORG, repo, HEAD),
+    )
+    task, admin = uuid7(), uuid7()
+    owner.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user', 'admin', 0)",
+        (ORG, admin),
+    )
+    owner.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " VALUES (%s, %s, %s, %s, 'idle', now(), now(), now())",
+        (task, ORG, uuid7(), admin),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+        " VALUES (%s, %s, %s, 7, %s, %s, 'created', 'operation', now())",
+        (uuid7(), ORG, repo, task, uuid7()),
     )
     owner.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
@@ -414,10 +455,10 @@ def _record_only(owner: psycopg.Connection[Any]) -> tuple[store.Pull, store.Pull
 def test_the_switch_off_reads_the_statements_from_before_the_switch() -> None:
     """Review 2 of #2296, defect 4: with the switch off every assessor reads exactly its statement from before the
     switch; only with it on the same statement with the review columns (`review_columns.COLUMNS`, `NAMED`)."""
-    columns, rest = facts._FACTS.split(" FROM hub.", 1)
+    columns, rest = facts._FACTS.split(" FROM hub.core_pull p ", 1)
     assert "review" not in columns
     scope = ", (r.unlisted_at IS NULL AND r.coordinated)"
-    assert columns + ", " + review_columns.COLUMNS + scope + " FROM hub." + rest == facts._FACTS_RECORDED
+    assert columns + ", " + review_columns.COLUMNS + scope + " FROM hub.core_pull p " + rest == facts._FACTS_RECORDED
     off, on = hubfacts._KEPT_MANY, hubfacts._KEPT_MANY_RECORDED
     assert "review" not in off.split(" FROM ", 1)[0]
     assert (
@@ -485,11 +526,15 @@ def test_the_live_re_check_of_a_dispatch_follows_the_switch(
     decides, as before."""
     comment_only, record_only = _record_only(owner)
     # the light checks of the head have not run: the dispatch is wanted while Review 1 is clean
-    _facts_set(owner, [comment_only.repo_id, record_only.repo_id], {"checks": "pending", "light_missing": True})
+    named = {"config": {"lifecycle": {"light_workflows": [".github/workflows/pr-check.yml"]}}}
+    changed = {"checks": "pending", "light_missing": True, "merge_policy": named}
+    _facts_set(owner, [comment_only.repo_id, record_only.repo_id], changed)
+
+    planned = datetime(2026, 11, 21, 12, tzinfo=UTC)
 
     def outcome(pull: store.Pull) -> str:
-        row: tuple[Any, ...] = (ORG, pull.repo_id, 7, HEAD, "ci_dispatch", f"key-{pull.repo_id}", {})
-        found = live._revalidated(owner, row, jobs.ASSESSOR[0])
+        row: tuple[Any, ...] = (ORG, pull.repo_id, 7, HEAD, "ci_dispatch", f"key-{pull.repo_id}", {}, planned)
+        found = live._revalidated(owner, row, jobs.ASSESSOR[0], planned + timedelta(seconds=live.GATE_SECONDS))
         return found if isinstance(found, str) else found.kind
 
     monkeypatch.setattr(review_columns, "_BOUND", [False])
@@ -639,6 +684,113 @@ def test_a_pull_request_the_reader_no_longer_keeps_is_no_assessment(owner: psyco
     pull = _seed(owner, built_ago=timedelta(seconds=1))
     gone = replace(pull, repo_id=UUID(int=1))
     assert facts.FactsAssessor().assess(owner, gone) is None
+
+
+PERSON, SESSION = 5, 4242
+"""The GitHub accounts of a person and of a session, both users of GitHub."""
+READY_AT = datetime(2026, 12, 18, 10, tzinfo=UTC)
+
+
+def _draft(account: int, minute: int) -> dict[str, Any]:
+    """The timeline's event of `account` setting the pull request to draft, `minute` minutes after `READY_AT`."""
+    actor = {"type": "User", "login": f"user-{account}", "id": account}
+    at = format_time(READY_AT + timedelta(minutes=minute))
+    return {"event": "convert_to_draft", "actor": actor, "created_at": at, "id": 1}
+
+
+def _out(by: str, minute: int = 0) -> dict[str, Any]:
+    """The timeline's event of a Ready of the hub's App, a person or another bot."""
+    event = _draft(PERSON, minute) | {"event": "ready_for_review"}
+    if by != "person":
+        event["actor"] = {"type": "Bot", "login": "dfx-agent[bot]" if by == "hub" else "other[bot]", "id": 9}
+    return event
+
+
+@pytest.mark.parametrize(
+    ("events", "expected"),
+    [
+        ([_out("other"), _draft(PERSON, -5)], True),
+        ([_out("person"), _draft(PERSON, -5)], False),  # a person's Ready ends every older hold
+        ([_out("hub"), _draft(PERSON, -5)], None),  # the hub's records say it, not the facts
+        # the pull request is out of draft, but the newest event is a draft: the Ready after it is missing
+        ([_draft(PERSON, 60), _out("hub")], None),
+        ([_draft(PERSON, 60), _out("other")], None),
+        ([_draft(PERSON, 60), _out("person")], None),
+        ([_draft(PERSON, 60)], None),
+        (None, None),
+    ],
+)
+def test_only_a_bot_s_ready_newer_than_the_hold_is_undone_by_the_facts_alone(events: Any, expected: Any) -> None:
+    """Review 1 of 6b57e260: GitHub's timeline may lag the webhook. The hub's Ready at 09:00, a person's draft at 10:00
+    and Ready at 10:30: while the timeline misses the last one, the newest it names is the draft, and the hub never
+    takes a person's Ready back for it - whoever the newest Ready it knows is from."""
+    kept = {hubfacts.READY_HOLD: draft_hold.ready_hold(events)}
+    found = replace(CLASSED, draft=False, draft_hold="held")
+    held = facts.assessment_of(found, NOW, kept)
+    assert (held.holds, held.send_back) == (("draft_hold:held",), expected)
+    assert facts.assessment_of(replace(found, draft_hold="none"), NOW, kept).send_back is False
+    older = {name: value for name, value in kept[hubfacts.READY_HOLD].items() if name != "newest"}
+    before = facts.assessment_of(found, NOW, {hubfacts.READY_HOLD: older}).send_back
+    assert before is (False if expected is False else None)  # facts built before the key
+    assert facts.assessment_of(found, NOW, {}).send_back is None
+
+
+def _hub_ready(owner: psycopg.Connection[Any], pull: store.Pull, seconds: int, outcome: str, **detail: Any) -> None:
+    """A Ready of the hub (`readying.record`) of another head of the pull request, run `seconds` after `READY_AT`."""
+    key, at = UUID(str(uuid7())).hex * 2, READY_AT + timedelta(seconds=seconds)
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " VALUES (%s, %s, %s, 7, %s, 'ready', %s, 'hub', %s, %s)",
+        (uuid7(), ORG, pull.repo_id, "b" * 40, key, json.dumps(detail), at - timedelta(minutes=1)),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
+        (uuid7(), ORG, key, outcome, at),
+    )
+
+
+@pytest.mark.parametrize(
+    ("events", "readies", "expected"),
+    [
+        # auto-merge's Ready names no account: it passes over no hold it reads, so it had not seen this one
+        ([_out("hub"), _draft(PERSON, -5)], [(-1, "claimed", {})], True),
+        ([_out("hub"), _draft(PERSON, -5)], [(-1, "claimed", {"actor": SESSION})], True),
+        # the session's own draft, which the Ready rule let pass (ADR-1905 section 1)
+        ([_out("hub"), _draft(SESSION, -5)], [(-1, "claimed", {"actor": SESSION})], False),
+        ([_out("hub"), _draft(SESSION, -5), _draft(PERSON, -9)], [(-1, "claimed", {"actor": SESSION})], True),
+        ([_out("hub"), _draft(SESSION, -5)], [(-1, "claimed", {})], True),
+        # the newest claim at or before GitHub's time decides, five seconds of two clocks allowed
+        ([_out("hub"), _draft(SESSION, -5)], [(-90, "claimed", {}), (3, "claimed", {"actor": SESSION})], False),
+        ([_out("hub"), _draft(SESSION, -5)], [(-90, "claimed", {}), (6, "claimed", {"actor": SESSION})], True),
+        # the hub's records name no Ready that ran
+        ([_out("hub"), _draft(PERSON, -5)], [], None),
+        ([_out("hub"), _draft(PERSON, -5)], [(-1, "stale", {})], None),
+        ([_out("hub"), _draft(PERSON, -5)], [(-3 * 3600, "claimed", {})], None),
+        # the timeline misses the Ready after the draft, whatever the hub recorded
+        ([_draft(PERSON, 60), _out("hub")], [(-1, "claimed", {})], None),
+    ],
+)
+def test_the_hub_s_own_ready_is_undone_only_for_a_hold_its_request_had_not_judged(
+    owner: psycopg.Connection[Any], events: Any, readies: Any, *, expected: bool | None
+) -> None:
+    """The one hold the hub writes over its own Ready, decided from its own records (`facts._judged`), and what the
+    planner makes of it: a `draft_hold` for exactly that case."""
+    pull = _seed(owner, built_ago=timedelta(seconds=1))
+    _facts_set(owner, [pull.repo_id], {"draft_hold": "held", hubfacts.READY_HOLD: draft_hold.ready_hold(events)})
+    for seconds, outcome, detail in readies:
+        _hub_ready(owner, pull, seconds, outcome, **detail)
+    found = facts.FactsAssessor().assess(owner, pull)
+    assert found is not None
+    assert (found.holds, found.send_back) == (("draft_hold:held",), expected)
+    now = owner.execute("SELECT now()").fetchone()[0]  # type: ignore[index]
+    known = {pull.full_name.lower(): Chain.of(["develop", "main"])}
+    jobs.decide(
+        owner, pull.repo_id, 7, now=now, known=known, budget=10, assessor=facts.FactsAssessor(), mode=store.LIVE
+    )
+    rows = owner.execute(
+        "SELECT count(*) FROM hub.core_pull_intent WHERE repo_id = %s AND kind = 'draft_hold'", (pull.repo_id,)
+    ).fetchone()
+    assert rows == (1 if expected is True else 0,)
 
 
 def test_the_assessment_carries_the_holds_of_the_ready_rule() -> None:
