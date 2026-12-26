@@ -59,10 +59,11 @@ HEADERS: Mapping[str, tuple[str, ...]] = MappingProxyType(
 """The columns of each list; a file or a row from before the last one is read as well (ADR-2777 point 1)."""
 MAX_ROWS = 5000
 """The rows of a file the hub takes; a longer file is refused as `too_large`."""
-MAX_ENTRY_BYTES = 1024
+MAX_ENTRY_BYTES = 200
+"""The longest name of a row, no longer than a repair may name (`hub.entry_repair`, ADR-2778)."""
 MAX_DURATION = 1e12
 MAX_CORES = 100_000
-BATCH = 250
+BATCH = 100
 """The rows one statement writes or marks as gone, so that each stays far below 100 ms: the history keeps every one."""
 RUN, NEVER, UNREADABLE = "run", "never", "unreadable"
 NO_TIME = frozenset({"", "0"})
