@@ -262,6 +262,12 @@ def test_the_list_pages_and_refuses_strangers(bench: Bench) -> None:
     assert ([item["request"] for item in rest["items"]], rest["next_before"]) == (requests[2:], None)
     stranger = scene.stranger.browser.get(f"/v1/orgs/{org}/deploy-attention")
     assert stranger.status_code == 404
+    # an empty value is a value outside its form, never a parameter left out
+    for name in ("limit", "before"):
+        refused = scene.reader.browser.get(
+            f"/v1/orgs/{org}/deploy-attention", params={name: ""}, extensions={"contract": False}
+        )
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid"), name
 
 
 def _total(bench: Bench, person: Actor, **params: str) -> tuple[int, int]:

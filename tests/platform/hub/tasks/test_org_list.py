@@ -9,16 +9,30 @@ from typing import Any
 
 import pytest
 
-from agent_hub.attention.derive import OVERVIEW, SITUATIONS, WORK_STATES
-from agent_hub.device.tasks import encode_cursor
+from agent_hub.attention.derive import OVERVIEW, SITUATIONS, WORK_STATES, overview_of, situation_of, work_state_of
+from agent_hub.device.tasks import TASK_STATES, encode_cursor
 from agent_hub.tasks import read, routes
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk
-from tests.platform.hub.tasks.test_captured import _dashboard
+from tests.platform.hub.tasks.test_captured import _topic
 from tests.platform.hub.tasks.test_my_tasks import _capture, _hidden_wg
 
 NOT_CONTRACT: dict[str, Any] = {"extensions": {"contract": False}}
+KINDS = (
+    ("needs_decision", "question", "idle"),
+    ("needs_decision", "assigned", "idle"),
+    ("needs_decision", "merge", "idle"),
+    ("needs_decision", "credit_empty", "scheduling"),
+    ("blocked", "session_failed", "failed"),
+    ("blocked", "quota_wait", "idle"),
+    ("done", "idle", "idle"),
+    ("done", "unstarted", "idle"),
+    ("working", "working", "working"),
+    ("working", "starting", "starting"),
+    ("done", "closed", "closed"),
+)
+"""The attention record and the state of the tasks `_many` writes: every situation, task state and state has one."""
 
 
 def _asked(desk: Desk, actor: Actor, **params: Any) -> dict[str, Any]:
@@ -52,6 +66,126 @@ def _two_workgroups(desk: Desk) -> tuple[str, dict[str, str]]:
         "other secret": _capture(desk, admin, wg=hidden),
         "third": _capture(desk, writer),
     }
+
+
+def _dashboard(desk: Desk) -> dict[str, str]:
+    """Four tasks a second apart: a captured urgent task without a person, a captured normal one of the reader, a
+    completed captured one and an agent task (inProgress)."""
+    writer = desk.scene.writer
+    found = {
+        "urgent": _capture(desk, writer, urgency="urgent"),
+        "mine": _capture(desk, writer, assignee_id=desk.scene.reader.id),
+        "done": _capture(desk, writer),
+    }
+    desk.hub.clock.advance(1)
+    found["agent"], _ = desk.started()
+    desk.hub.clock.advance(1)
+    response = writer.browser.put(f"/v1/tasks/{found['done']}/fields", json={"status": "completed"})
+    assert response.status_code == 200, response.text
+    return found
+
+
+def _many(desk: Desk, hidden: str, topic: str) -> list[dict[str, Any]]:
+    """Three tasks of each of `KINDS`, newest first, in turn in the desk's workgroup and in `hidden`, with every
+    urgency, two persons or none, and `topic` or none."""
+    admin, writer, reader = desk.scene.admin, desk.scene.writer, desk.scene.reader
+    made: list[dict[str, Any]] = []
+    for index in range(3 * len(KINDS)):
+        category, reason, state = KINDS[index % len(KINDS)]
+        wg, owner = (desk.wg, writer) if index % 2 == 0 else (hidden, admin)
+        fields = {
+            "urgency": read.URGENCY_KEYS[index % 4],
+            "assignee_id": (reader.id, admin.id, None)[index % 3],
+            "topic_id": (topic, None)[index // 2 % 2],
+        }
+        task = _capture(desk, owner, wg=wg, **{name: value for name, value in fields.items() if value is not None})
+        status = {"closed": "completed", "assigned": "todo", "unstarted": "todo"}.get(reason, "inProgress")
+        now = desk.hub.clock()
+        desk.execute(
+            "UPDATE hub.task SET state = %s, status = %s, closed_at = %s WHERE id = %s",
+            state,
+            status,
+            now if state == "closed" else None,
+            task,
+        )
+        desk.execute(
+            "UPDATE hub.task_attention SET category = %s, reason = %s, ref_kind = NULL, ref_id = NULL, since = %s"
+            " WHERE task_id = %s",
+            category,
+            reason,
+            now,
+            task,
+        )
+        made.append(
+            {
+                **fields,
+                "id": task,
+                "wg": wg,
+                "state": state,
+                "status": status,
+                "overview": overview_of(category, reason),
+                "situation": situation_of(category, reason),
+                "work_state": work_state_of(category, reason),
+                "open": state != "closed",
+                "admin's": admin.id in (owner.id, fields["assignee_id"]),
+            }
+        )
+    return made[::-1]
+
+
+def _walked(desk: Desk, actor: Actor, **params: Any) -> tuple[list[str], int]:
+    """The IDs of every page of two tasks and the total, the same on each page."""
+    asked = {**params, "limit": "2"}
+    body = _asked(desk, actor, **asked)
+    total = body["total"]
+    seen = [row["task_id"] for row in body["tasks"]]
+    while body["next_before"] is not None:
+        assert len(body["tasks"]) == 2, params
+        body = _asked(desk, actor, **asked, before=body["next_before"])
+        assert (body["total"], bool(body["tasks"])) == (total, True), params
+        seen += [row["task_id"] for row in body["tasks"]]
+    return seen, total
+
+
+def test_the_later_pages_of_every_filter_go_on_where_the_page_before_ended(desk: Desk) -> None:
+    """Every value of every filter, alone and together, over two workgroups: the pages hold each task the filter
+    leaves once and in the list's order, and every page names their number."""
+    hidden, topic = _hidden_wg(desk), _topic(desk)
+    tasks = _many(desk, hidden, topic)
+    admin, reader = desk.scene.admin, desk.scene.reader
+    waiting = {"field": "overview", "op": "=", "value": "waiting"}
+    still_open = {"field": "status", "op": "in", "values": ["todo", "inProgress"]}
+
+    codes: dict[str, Any] = {
+        "overview": OVERVIEW,
+        "situation": SITUATIONS,
+        "work_state": WORK_STATES,
+        "state": sorted(TASK_STATES),
+        "status": read.STATUS_KEYS,
+        "urgency": read.URGENCY_KEYS,
+    }
+    # a request's parameters and what the tasks it leaves have in common
+    asked: list[tuple[dict[str, Any], dict[str, Any]]] = [
+        ({}, {}),
+        *(({name: value}, {name: value}) for name, values in codes.items() for value in values),
+        ({"assignee": reader.id}, {"assignee_id": reader.id}),
+        ({"assignee": "none"}, {"assignee_id": None}),
+        ({"topic": topic}, {"topic_id": topic}),
+        ({"topic": "none"}, {"topic_id": None}),
+        ({"mine": "0"}, {}),
+        ({"mine": "1"}, {"admin's": True}),
+        ({"wg": [hidden]}, {"wg": hidden}),
+        ({"wg": [desk.wg, hidden]}, {}),
+        ({"done_today": "UTC"}, {"state": "closed"}),
+        ({"query": json.dumps({"where": still_open})}, {"open": True}),
+        ({"query": json.dumps({"where": waiting})}, {"overview": "waiting"}),
+        ({"mine": "1", "overview": "waiting"}, {"admin's": True, "overview": "waiting"}),
+        ({"status": "inProgress", "urgency": "urgent"}, {"status": "inProgress", "urgency": "urgent"}),
+    ]
+    for params, common in asked:
+        wanted = [task["id"] for task in tasks if common.items() <= task.items()]
+        assert len(wanted) > 2, params  # more than one page
+        assert _walked(desk, admin, **params) == (wanted, len(wanted)), params
 
 
 def test_one_list_over_the_workgroups_by_the_latest_activity(desk: Desk) -> None:
@@ -225,8 +359,13 @@ def test_a_value_outside_its_form_is_refused_with_its_pointer(desk: Desk) -> Non
         ("wg", [new_id() for _ in range(routes.WG_MAX + 1)]),
     ):
         _refused(desk, f"/{name}", **{name: value})
+    # an empty value is a value outside its form, never a parameter left out
+    for name in ("state", "before", "status", "urgency", "assignee", "topic", "overview", "situation", "work_state"):
+        _refused(desk, f"/{name}", **{name: ""})
+    for name in ("done_today", "mine", "wg", "query", "tz"):
+        _refused(desk, f"/{name}", **{name: ""})
     # a page size outside its bounds, and `order`: the list has one order, so it is no parameter
-    for params in ({"limit": "0"}, {"limit": str(read.LIST_MAX + 1)}, {"order": "activity"}):
+    for params in ({"limit": "0"}, {"limit": ""}, {"limit": str(read.LIST_MAX + 1)}, {"order": "activity"}):
         response = desk.scene.writer.browser.get(f"/v1/orgs/{desk.org}/tasks", params=params, **NOT_CONTRACT)
         assert (response.status_code, response.json()["error"]) == (400, "request_invalid"), params
     assert desk.scene.writer.browser.get("/v1/orgs/x/tasks", **NOT_CONTRACT).status_code == 404
