@@ -63,7 +63,7 @@
   "boards.stale": "The boards could not be read again. The section shows the earlier read.",
   "boards.reload": "Reload",
   "boards.computed": "This topic has no board of its own yet.",
-  "boards.computed.info": "Until it has one, the topic shows the default board with one column per status. With a board of its own, its columns can be chosen.",
+  "boards.computed.info": "Without a board of its own, the topic shows the default board with one column per status. With one, its columns can be chosen.",
   "boards.count": "Live boards: {live}. Archived boards: {archived}.",
   "boards.default": "Default board",
   "boards.locked": "Name not readable here",

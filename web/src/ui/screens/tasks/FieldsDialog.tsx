@@ -316,10 +316,11 @@ export function FieldsDialog({
         ))}
       </ul>
       <div className="flex flex-wrap items-end gap-2" data-testid="fields.new">
-        <div className="min-w-40 flex-1">
+        {/* the (i) reaches 12 px beyond its place (`Explain`): the padding keeps it off the type beside it */}
+        <div className="min-w-52 flex-1 pr-3">
           <InfoField
             info={
-              <Info topic={t('ticketing.fields.new.name')} testId="fields.info">
+              <Info topic={t('ticketing.fields.heading', { topic: topicName })} testId="fields.info">
                 {t('ticketing.fields.new.info')}
               </Info>
             }

@@ -63,7 +63,7 @@
   "boards.stale": "Die Boards konnten nicht erneut gelesen werden. Der Abschnitt zeigt den früheren Stand.",
   "boards.reload": "Neu laden",
   "boards.computed": "Dieses Thema hat noch kein eigenes Board.",
-  "boards.computed.info": "Bis dahin zeigt das Thema das Standard-Board mit einer Spalte je Status. Mit einem eigenen Board lassen sich die Spalten wählen.",
+  "boards.computed.info": "Ohne eigenes Board zeigt das Thema das Standard-Board mit einer Spalte je Status. Mit einem eigenen lassen sich die Spalten wählen.",
   "boards.count": "Aktive Boards: {live}. Archivierte Boards: {archived}.",
   "boards.default": "Standard-Board",
   "boards.locked": "Name hier nicht lesbar",

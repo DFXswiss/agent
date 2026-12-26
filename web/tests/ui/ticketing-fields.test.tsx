@@ -567,6 +567,8 @@ describe('fields of this topic', () => {
     // a new field: its type can still change - a choice another choice (options kept), an integer, a text
     expect(screen.getByTestId('fields.new.add')).toBeDisabled();
     expect(explained('fields.info')).toContain('Every task of the topic offers these fields.');
+    // it explains the fields of the topic, so it is named after them and not after the field it stands beside
+    expect(screen.getByTestId('fields.info')).toHaveAccessibleName(/Billing/);
     fireEvent.change(screen.getByTestId('fields.new.name'), { target: { value: ' Area ' } });
     fireEvent.change(screen.getByTestId('fields.new.type'), { target: { value: 'multi' } });
     fireEvent.click(screen.getByTestId('fields.new.add'));
