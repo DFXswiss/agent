@@ -893,7 +893,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   first two levels).
   While the feature `start_net_free` is on, the start page shows no such link, and the navigation entry "My subscriptions" leads there (ADR-1189 §1).
   By the owner's order of 2026-12-14 its figure "Net free (DFX Workspace)" and its chart "Net free over time" also stand on the start page of net free while the feature `start_net_free` is on, as the same components from the same reads (ADR-1189 §2 and §7).
-  By the owner's order of 2026-12-26 its chart "Token use per hour" stands there too, directly below that chart (ADR-1189 §11).
+  Its chart "Token use per hour" stands there too, directly below that chart (ADR-1189 §11).
   **A calm page with its full list** ([ADR-796](../adr/796-calm-pages.md), §12.3c).
   The navigation entry and the
   heading have one name, "My subscriptions" ("Meine Abos"; the entry said "Overview" before).
@@ -904,7 +904,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Directly
   below the figures, open without a click or a parameter, the two charts described below with their range switch
   (the visible label "Time range") and the switch "Preview" in one row above both, one below the other in the full
-  width and on one time axis (owner, 2026-12-11, ADR-796 §8 point 6), below 861 px as a drawing over the full content width of each card with the names and values below it (owner, 2026-12-26, ADR-1189 §11).
+  width and on one time axis (ADR-796 §8 point 6), below 861 px as a drawing over the full content width of each card with the names and values below it (ADR-1189 §11).
   The owner,
   2026-12-11, on the page as it was (charts closed below the list): „Die Diagramme sind ja das Spannende.
   Die müssen nach oben.
@@ -1107,7 +1107,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      when shown, when
      the range changes and every minute; only the user reads it.
      **Token use per hour** (SUB-HOURS, 2026-12-07: "ein Diagramm mit dem Tokenverbrauch pro Stunde als Balken"): directly
-     below the course of "net free" at every width of the page, each chart over the full width (the owner, 2026-12-26, ADR-1189 §11), on its time axis – both plots begin and end at the same x – and with its line "now", a bar chart (`HoursChart`): one bar per hour of the range of that chart's switch –
+     below the course of "net free" at every width of the page, each chart over the full width (ADR-1189 §11), on its time axis – both plots begin and end at the same x – and with its line "now", a bar chart (`HoursChart`): one bar per hour of the range of that chart's switch –
      from the start of the hour that holds now minus the range up to now, so 24 h has 25 bars –, its height the tokens of
      that hour as the hub sums them (`GET /v1/me/subscriptions/usage/hours`; the browser sums nothing), an hour without
      use an empty slot.
@@ -6740,7 +6740,7 @@ The former exception "another page may show the same information in its own cont
 withdrawn.
 One exception stands by the owner's order of 2026-12-14: while the feature `start_net_free` is on, the figure "Net free (DFX Workspace)" and the chart "Net free over time" of "My subscriptions" also stand on the start page, as the same components from the same reads ([ADR-1189](../adr/1189-start-page-net-free.md) §7).
 The exception is recorded in KONZEPT at [E-61](../KONZEPT.md#e-61) ("Ausnahme (2026-12-14)"); everything else of the subscriptions stays at its one place.
-By the owner's order of 2026-12-26 ("Ausnahme (2026-12-26)", ADR-1189 §11) the chart "Token use per hour" stands on the start page as well, and both charts do so whatever `start_net_free`.
+The chart "Token use per hour" stands on the start page as well ("Exception of 2026-12-26" there, ADR-1189 §11), and both charts do so whatever `start_net_free`.
 A second exception stands by the owner's order of 2026-12-18 (the DFX Work design): the tree of a task's sessions has one implementation (`TaskSessionTree`), shown on the task tab "Sessions" and, collapsed until "Show all", in the card "Sessions" of the session page (§1, the route `/o/:org/s/:session`).
 `web/tests/ui/one-place.test.tsx` checks it.
 Reviews check this rule for every change of the web client: a
@@ -6801,7 +6801,7 @@ A **list page** is a sub-page whose single purpose is one list.
 - #: C2
   - Criterion: The height of a landing page, `document.documentElement.scrollHeight` right after the page is ready and with nothing expanded, is at most 1385 px on the desktop size (1.5 screens) and at most 2532 px on the phone size (3 screens).
     Exception by the owner's decision of 2026-12-11: "My subscriptions" (`/subscriptions`) may be higher, its two charts stand one below the other in the full width (ADR-796 §8 point 6).
-    The start page `/o/:org` may be higher for the same two charts, by the owner's order of 2026-12-26 (ADR-1189 §11).
+    The start page `/o/:org` may be higher for the same two charts (ADR-1189 §11).
     While the feature `pulls_one_page` is on, `/o/:org/pulls` may be higher as well, because it holds every view of the pull requests (ADR-1516 section 12); C3 holds for each of its lists.
 - #: C3
   - Criterion: A list on a page that shows anything else as well has at most 10 items (the direct items of `ul`, `ol`, `tbody`, `[role=list]`, `[role=rowgroup]` inside `main`), and no more than these are loaded from the Agent API.
@@ -6821,7 +6821,7 @@ A **list page** is a sub-page whose single purpose is one list.
   - Criterion: Detail is collapsed by default behind a disclosure: charts, explanations, per-item breakdowns, technical IDs.
     Deep links keep working (`?tab=`, `?show=`, `?situation=`, `?login=`), and an address that names a disclosure opens it.
     Exception by the owner's decision of 2026-12-11: on "My subscriptions" (`/subscriptions`) the two charts are the page's main content and stand open at the top; its list is closed instead (§4.0 "My subscriptions", ADR-796 §2 C6).
-    The same exception holds for the chart "Net free over time" on the start page of net free while the feature `start_net_free` is on (§4.0, ADR-1189 §1), and, by the owner's order of 2026-12-26, for both charts of the subscriptions on the start page whatever that feature (ADR-1189 §11).
+    The same exception holds for the chart "Net free over time" on the start page of net free while the feature `start_net_free` is on (§4.0, ADR-1189 §1), and for both charts of the subscriptions on the start page whatever that feature (ADR-1189 §11).
     It holds as well, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" at the top of the open pull request overview (ADR-796 §10, ADR-1516 §8).
 - #: C7
   - Criterion: Time for people never shows milliseconds.

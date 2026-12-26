@@ -1,7 +1,7 @@
 # ADR-896: Every member of a workspace sees the whole use of the workspace's subscriptions
 
 Status: Accepted (2026-12-10)
-Amended 2026-12-26 by the owner's order in [ADR-1189](1189-start-page-net-free.md) section 11: the chart "Token use per hour" (§6, §8) also stands on the start page, from the same reads and component.
+Amended 2026-12-26 by [ADR-1189](1189-start-page-net-free.md) section 11: the chart "Token use per hour" (§6, §8) also stands on the start page, from the same reads and component.
 
 - [KONZEPT](../KONZEPT.md): [E-75](../KONZEPT.md#e-75), [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no

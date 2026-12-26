@@ -5,8 +5,9 @@
 // the label is each line's value at now (`nowValues`; none where it has no figure now), named as now, and the caption
 // of the preview. A bar chart (`ChartProps.bars`) draws a rectangle per bar instead of a line, several series stacked
 // (`stacked`), on the time axis of the chart above when it shares one (`ChartAxis`). In its form over the full width
-// (`ChartProps.fullSpark`: the two charts of the subscriptions, owner 2026-12-26) the drawing spans the content width of
-// its card and the names with their values stand below it, each beside its colour.
+// (`ChartProps.fullSpark`: the two charts of the subscriptions, ADR-1189 section 11) the drawing spans the content width
+// of its card, its lines stand on the shared time axis with and without a preview, and the names with their values stand
+// below it, each beside its colour.
 import '../../core/i18n/lazy/monitoring';
 import { Fragment } from 'react';
 import { type ChartData, lastValue } from '../../core/monitoring/series';
@@ -33,10 +34,21 @@ const PAD = 8;
 export const sparkMax = (series: readonly (readonly (number | null)[])[]): number =>
   Math.max(0, ...series.flatMap((values) => values.map((value) => value ?? 0))) || 1;
 
+/** The x of an index when `count` points stand evenly over `width`, the first at its start and the last at its end. */
+const evenly =
+  (count: number, width: number) =>
+  (index: number): number =>
+    count > 1 ? (index * width) / (count - 1) : 0;
+
 /** SVG path segments of `values` scaled into the sparkline box (top `max`, default their own largest value); a null
- *  value starts a new segment. */
-export function sparkPath(values: readonly (number | null)[], max = sparkMax([values]), box = SMALL): string {
-  const step = values.length > 1 ? box.width / (values.length - 1) : 0;
+ *  value starts a new segment. `place`: the x of an index on a shared time axis (`axisPlace`); absent, the points
+ *  stand evenly over the whole width. */
+export function sparkPath(
+  values: readonly (number | null)[],
+  max = sparkMax([values]),
+  box = SMALL,
+  place: (index: number) => number = evenly(values.length, box.width),
+): string {
   let path = '';
   let open = false;
   values.forEach((value, index) => {
@@ -44,7 +56,7 @@ export function sparkPath(values: readonly (number | null)[], max = sparkMax([va
       open = false;
       return;
     }
-    const x = (index * step).toFixed(1);
+    const x = place(index).toFixed(1);
     const y = (box.height - (value / max) * box.height).toFixed(1);
     path += `${open ? 'L' : 'M'}${x} ${y} `;
     open = true;
@@ -196,10 +208,17 @@ export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
       );
     }
     if (props.preview === undefined) {
+      // over the full width the points stand on the shared time axis (`ChartAxis`), so a time has the same x as in the
+      // chart that shares it; the small drawing spreads them over its width, whatever its axis
+      const { axis } = props;
+      const place =
+        full && axis !== undefined
+          ? (index: number) => axisPlace(props.data.x[index]!, axis.span, box.width)
+          : evenly(props.data.x.length, box.width);
       return series.flatMap((item, index) => [
         <path
           key={item.metric}
-          d={sparkPath(item.values, max, box)}
+          d={sparkPath(item.values, max, box, place)}
           fill="none"
           stroke={seriesColor(colors, index)}
           strokeWidth="2"
@@ -211,7 +230,7 @@ export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
               <Dot
                 key={`${item.metric}:${at}`}
                 full={full}
-                x={(item.values.length > 1 ? (at * box.width) / (item.values.length - 1) : 0).toFixed(1)}
+                x={place(at).toFixed(1)}
                 y={(box.height - (item.values[at]! / max) * box.height).toFixed(1)}
                 r={2}
                 fill={seriesColor(colors, index)}

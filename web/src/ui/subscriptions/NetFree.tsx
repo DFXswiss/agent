@@ -70,7 +70,7 @@ export function useSubscriptionsRead(rangeId: string | null, fable: boolean) {
 }
 
 /** The course of net free over time and, below it at every width, the token use per hour on the same time axis, each over
- *  the full width, both below the one row with the range and the preview (owner, 2026-12-26). Each chart is a region
+ *  the full width, both below the one row with the range and the preview (ADR-1189 §11). Each chart is a region
  *  named by its own title; the section of both is named `label` (not headed twice). `ready`: the summary holds the
  *  course of the range `rangeId`; the token use loads, fails and reloads on its own. */
 export function NetFreeChart({

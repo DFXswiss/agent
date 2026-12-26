@@ -1,6 +1,6 @@
 // The two charts of the subscriptions (`NetFreeChart`: "Net free over time" and "Token use per hour") as the browser lays
 // them out: one below the other over the full width of their section and, where uPlot draws them, with plot areas that
-// begin and end at the same x, so one time stands at one place in both (owner, 2026-12-26). Below 861 px the drawing
+// begin and end at the same x, so one time stands at one place in both (ADR-1189 §11). Below 861 px the drawing
 // itself is as wide as the content of its card, on a phone and on a tablet, and "now" stands at the same x in both.
 import { expect, type Locator, type Page } from '@playwright/test';
 
@@ -32,7 +32,9 @@ export async function expectStacked(section: Locator): Promise<void> {
       expect(Math.abs(found.left - found.content.left)).toBeLessThanOrEqual(1);
       expect(Math.abs(found.right - found.content.right)).toBeLessThanOrEqual(1);
     }
-    expect(Math.abs(first!.now! - second!.now!)).toBeLessThanOrEqual(1);
+    // without the preview neither has a line "now"
+    expect(first!.now === null).toBe(second!.now === null);
+    expect(Math.abs((first!.now ?? 0) - (second!.now ?? 0))).toBeLessThanOrEqual(1);
   }).toPass();
 }
 

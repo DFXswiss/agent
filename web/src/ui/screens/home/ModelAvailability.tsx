@@ -1,7 +1,7 @@
 // "Model availability" of Home in the DFX Work design, on both start pages: a card with the heading, the time the
 // figures stand for (the hub's `at` of the summary, `dayClock`) and "AI subscriptions" in its head, then one compact
 // summary row - the free share of "DFX Workspace" in bold with its share bar, how many of its subscriptions are usable
-// now and when the next one frees up - and, by the owner's order of 2026-12-26, the two charts of "My subscriptions" one
+// now and when the next one frees up - and (ADR-1189 §11) the two charts of "My subscriptions" one
 // below the other over the full width (`NetFreeChart` in its compact form): "Net free over time" and "Token use per
 // hour", with one switch of the range and one time axis for both, first the last 24 hours.
 //

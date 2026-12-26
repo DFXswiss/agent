@@ -346,7 +346,7 @@ describe('the start page of net free', () => {
     const free = await within(card).findByTestId('home.availability.free');
     expect(free).toHaveTextContent(/^8,1\s%\sfrei$/);
     expect(within(card).getByTestId('home.availability.usable')).toHaveTextContent(/^1 von 3 Abos nutzbar$/);
-    // and the two charts of "My subscriptions" (owner, 2026-12-26), first the last 24 hours: the hub's course of the
+    // and the two charts of "My subscriptions" (ADR-1189 §11), first the last 24 hours: the hub's course of the
     // range `24h` and its token use per hour
     const charts = within(card).getByTestId('home.availability.charts');
     expect(charts).toHaveAccessibleName('Netto frei im Verlauf und Tokenverbrauch pro Stunde');
@@ -893,7 +893,7 @@ const viewport = (width: number) =>
     removeEventListener: () => undefined,
   }));
 
-describe('the two charts of the subscriptions (owner, 2026-12-26)', () => {
+describe('the two charts of the subscriptions (ADR-1189 §11)', () => {
   const PLACES = [
     { page: 'the start page', path: (t: CredWorld) => `/o/${t.org}`, charts: 'home.availability.charts' },
     { page: '"My subscriptions"', path: () => '/subscriptions', charts: 'subscriptions.charts' },
@@ -931,6 +931,31 @@ describe('the two charts of the subscriptions (owner, 2026-12-26)', () => {
       for (const drawing of drawings) expect(drawing).toHaveClass('block', 'w-full');
       const now = drawings.map((drawing) => drawing.querySelector('[data-part="now"]')?.getAttribute('x1'));
       expect(now).toEqual(['600', '600']);
+    },
+  );
+
+  it.each(PLACES)(
+    'keep one time axis below 861 px on $page with the preview switched off',
+    async ({ path, charts }) => {
+      viewport(390);
+      const t = await world();
+      mount(t, PAGES, path(t));
+      const section = await screen.findByTestId(charts);
+      await waitFor(() => expect(within(section).getAllByTestId('monitoring.chart.sparkline')).toHaveLength(2));
+      fireEvent.click(within(section).getByTestId('subscriptions.preview.switch'));
+      const drawings = () => within(section).getAllByRole('img');
+      await waitFor(() => expect(section.querySelector('[data-part="now"]')).toBeNull());
+      const [course, hours] = drawings();
+      // 24 hours in 288 steps of 5 minutes: the axis ends with the last step, so the newest two points of the course
+      // stand two steps and one step before the right edge, the bar of the newest hour ends at that edge
+      const xs = [
+        ...course!
+          .querySelector('path')!
+          .getAttribute('d')!
+          .matchAll(/[ML]([\d.]+) /g),
+      ].map(([, x]) => x);
+      expect(xs).toEqual([(1200 * 286) / 288, (1200 * 287) / 288].map((x) => x.toFixed(1)));
+      expect(hours!.querySelector('[data-part="bars"]')!.getAttribute('d')).toMatch(/ H1200\.0 V320 Z$/);
     },
   );
 

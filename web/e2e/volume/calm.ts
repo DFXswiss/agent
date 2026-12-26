@@ -61,7 +61,7 @@ export const C2_ACCEPTED: Readonly<Record<string, string>> = {
   // the same page with `start_net_free` off (`HomeScreen`, without the devices): the card "Model availability" shows the
   // same two charts
   'route:/o/:org':
-    "ADR-1189 section 11: by the owner's order of 2026-12-26 the start page shows the two charts of the subscriptions open, one below the other in the full width",
+    'ADR-1189 section 11: the start page shows the two charts of the subscriptions open, one below the other in the full width',
 };
 /** The sentences that may show one full UUID (C9), each with the decision that accepts it; a key is the start of their
  *  message keys in the catalogs. The exception reaches the whole sentence only (`acceptedSentence`), on every page and

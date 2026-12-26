@@ -8,7 +8,7 @@
 //   next release, one row per category (`SectionList`), then, open (owner, 2026-12-11: "Die Diagramme sind ja das
 //   Spannende."), below one row with the range and the preview the course of "net x% free" over time (`FreeChart`,
 //   ADR-091 section 3c: one line per category and provider, with the preview, ADR-091 section 3d) and below it, at
-//   every width, the token use per hour on the same time axis (owner, 2026-12-26; `TokenUseChart`: the whole workspace with `workspace_usage`,
+//   every width, the token use per hour on the same time axis (ADR-1189 §11; `TokenUseChart`: the whole workspace with `workspace_usage`,
 //   ADR-896 section 8; else `HoursChart`, SUB-HOURS), both in one collapsible monitoring section with its lock
 //   (`calm/Disclosure.tsx`), opened again by itself while the figures need attention (`countsNeedAttention`). Below it
 //   the card table "Subscriptions" (`useOverviewColumns`): every subscription once, the least free first (the hub's
@@ -464,7 +464,7 @@ function Rows({
 /** The two charts, open at the top of the landing page (owner, 2026-12-11: "Die Diagramme sind ja das Spannende. Die
  *  müssen nach oben."): below one row with the range and the preview, "net free" per category and provider over time
  *  (ADR-091 section 3c) and, below it on the same time axis, the token use per hour (SUB-HOURS), each in the full
- *  width at every width of the page (owner, 2026-12-11 and 2026-12-26, ADR-796 section 8). */
+ *  width at every width of the page (ADR-796 section 8, ADR-1189 §11). */
 function Charts({
   state,
   variant,

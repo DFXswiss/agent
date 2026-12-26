@@ -225,14 +225,13 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'on the page of a pull request the same list of each task that links it, presented with the to-dos that pull ' +
       'request left marked; both show the first ten and lead to the one full list, the sub-page /o/:org/t/:task/todos',
   },
-  // the two charts of the subscriptions on the start page (ADR-1189 section 11): by the owner's orders of 2026-12-14 and
-  // 2026-12-26 ("das zweite diagramm [...] dort soll es ebenfalls angezeigt werden") the course of net free and, below
-  // it, the token use per hour stand on the start page as well
+  // the two charts of the subscriptions on the start page (ADR-1189 sections 7 and 11): the course of net free and,
+  // below it, the token use per hour stand on the start page as well
   NetFreeChart: {
     modules: ['src/ui/screens/home/ModelAvailability.tsx', 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx'],
     reason:
-      'the course of net free and the token use per hour one below the other on "My subscriptions" and, by the ' +
-      'owner\'s orders of 2026-12-14 and 2026-12-26, in the card "Model availability" of the start page (ADR-1189): ' +
+      'the course of net free and the token use per hour one below the other on "My subscriptions" and (ADR-1189 ' +
+      'sections 7 and 11) in the card "Model availability" of the start page: ' +
       'one component with the same reads, the same range switch and one time axis',
   },
   TokenUseSection: {

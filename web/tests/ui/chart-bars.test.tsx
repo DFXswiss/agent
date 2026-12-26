@@ -385,6 +385,24 @@ describe('the sparkline of a bar chart', () => {
     expect(part('ahead')).toBeNull();
   });
 
+  it('places a line on the shared time axis with `fullSpark`, and spreads the small drawing over its width', () => {
+    // three points of an hour each on an axis that ends one hour after the last: thirds of the box, as the bars
+    const line = props({ bars: undefined, isolated: true, axis: { span: [0, 10_800] } });
+    const gap: ChartData = { x: DATA.x, series: [{ metric: 'tokens', values: [100, null, 50] }] };
+    const view = render(<Sparkline {...line} emptyLabel="–" fullSpark />);
+    const path = () => view.container.querySelector('path[stroke-width="2"]');
+    expect(path()?.getAttribute('d')).toMatch(/^M0\.0 0\.0 L400\.0 320\.0 L800\.0 /);
+    // a point between two gaps stands on the axis as well
+    view.rerender(<Sparkline {...line} data={gap} emptyLabel="–" fullSpark />);
+    const dots = [...view.container.querySelectorAll('[data-part="isolated"]')];
+    expect(dots.map((dot) => dot.getAttribute('d'))).toEqual(['M0.0 0.0 h0.01', 'M800.0 160.0 h0.01']);
+    // without an axis, and in the small drawing whatever its axis, the last point stands at the right end
+    view.rerender(<Sparkline {...line} axis={undefined} emptyLabel="–" fullSpark />);
+    expect(path()?.getAttribute('d')).toMatch(/^M0\.0 0\.0 L600\.0 320\.0 L1200\.0 /);
+    view.rerender(<Sparkline {...line} emptyLabel="–" />);
+    expect(path()?.getAttribute('d')).toMatch(/^M0\.0 0\.0 L60\.0 32\.0 L120\.0 /);
+  });
+
   it('spans the content width with `fullSpark`, the names with their values and colours below it', () => {
     const axis = { span: [0, 21_600] as const, ahead: { from: 10_800, now: 'now' } };
     const view = render(<Sparkline {...two()} axis={axis} emptyLabel="–" fullSpark />);

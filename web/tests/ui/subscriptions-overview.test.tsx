@@ -236,7 +236,7 @@ describe('My subscriptions: the landing page', () => {
     expect(within(charts).getByTestId('subscriptions.history')).toBeVisible();
     expect(within(charts).getByTestId('subscriptions.hours')).toBeVisible();
     // one row above both with the range and the preview (owner, 2026-12-11), then the two charts one below the
-    // other at every width (owner, 2026-12-26): children of one column, no grid and no breakpoint that sets them apart
+    // other at every width (ADR-1189 §11): children of one column, no grid and no breakpoint that sets them apart
     const controls = within(charts).getByTestId('subscriptions.charts.controls');
     expect(within(controls).getByRole('radiogroup', { name: 'Time range' })).toBeVisible();
     expect(within(controls).getByTestId('subscriptions.preview.switch')).toBeVisible();

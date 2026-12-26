@@ -6,7 +6,7 @@
 // - the organization card with the five task states as its tiles (`OrgCard.tsx`), the page's one summary (C14: five
 //   figures);
 // - "Model availability", the compact workspace figure and, one below the other, the two charts of "My subscriptions"
-//   (`ModelAvailability.tsx`; owner, 2026-12-26);
+//   (`ModelAvailability.tsx`; ADR-1189 §11);
 // - the open deploy requests that wait for the reader (`DeployApprovalList`, ADR-849 section 7);
 // - "Waiting for you" and "My tasks" (`HomeCards.tsx`);
 // - one quiet line with "Situations", the way to the hub's situations of the open tasks at their sub-page

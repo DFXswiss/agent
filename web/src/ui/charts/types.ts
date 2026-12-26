@@ -35,7 +35,7 @@ export interface ChartProps {
   readonly isolated?: boolean | undefined;
   /** Below the breakpoint of the wide screens the drawing spans the content width of the card, with the names and
    *  values below it, so two charts one below the other begin and end at the same x there too (the two charts of the
-   *  subscriptions; owner, 2026-12-26); absent, the small sparkline beside its label. */
+   *  subscriptions; ADR-1189 §11); absent, the small sparkline beside its label. */
   readonly fullSpark?: boolean | undefined;
 }
 
