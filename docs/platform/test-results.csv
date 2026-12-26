@@ -367,7 +367,7 @@ runner/vm: pool and placement,2026-12-24T13:45:26Z,97.112,4,pass,
 
 runner/workvm,2026-12-26T18:10:25Z,331.393,2,pass,
 
-runner/workvm: browser,2026-12-26T14:48:24Z,31.062,4,pass,
+runner/workvm: browser,2026-12-26T18:50:49Z,56.358,4,pass,
 
 runner/workvm: manager and remote shell,2026-12-26T18:13:22Z,197.986,2,pass,
 

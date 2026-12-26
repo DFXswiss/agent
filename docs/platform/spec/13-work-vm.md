@@ -1773,7 +1773,9 @@ The work VM and its free browser (`workvm_browse`) stay as they are and unwatche
   other tool answers `ok:false` with that notice and the blank page.
   `seq` continues; idle still closes such a
   session after `idle_seconds`.
-- **A person on the screen** (ADR-106 section 4a): from the offer of the screen until the connection ended, the idle pass leaves the browser open and its idle time starts again at the end, every action of the session answers `ok:false` with a sentence that a person has the screen (the record keeps the attempt), and `browser.close` is `failed upstream_error` with that sentence.
+- **A person on the screen** (ADR-106 section 4a): from the offer of the screen until the connection ended, the idle pass leaves the browser open and its idle time starts again at the end.
+  Every action of the session meanwhile answers `ok:false` with a sentence that a person has the screen (the record keeps the attempt), and `browser.close` and a `browser.open` with a `url` are `failed upstream_error` with that sentence.
+  A refused action never goes to the browser VM, so it counts neither as in flight nor as an effect of the task (ADR-631 section 6).
   An action that already runs ends first.
   The end of the session, of its task and of the credit still close the browser session.
 - Log lines `runner.browser opened browser_id= ready_ms= workvm_id=`, `runner.browser restarted browser_id=`,
@@ -1871,6 +1873,7 @@ search is not switched on: open a search page with url, like a person."
   `"••••"` for a password field), url (≤ 8192), title (≤ 1024), tab, ok, error (≤ 2048 or null), notice (≤ 1024 or
   null), at, duration_ms}` – text only, no other field: the entry carries no picture of the page (the hub stores no
   pictures, [ADR-085](../adr/085-browser-as-platform-operation.md) amendment of 2026-12-12).
+  The text of a `browser_type` that did not succeed is `"••••"` as well, because nobody can say then whether the field was a password field.
   The body is sealed under
   the workgroup key: the hub cannot read it, so the runner, which writes it, holds the rule.
   **Readers** (the web
