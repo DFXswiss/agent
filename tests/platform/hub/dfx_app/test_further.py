@@ -1,0 +1,398 @@
+"""U-HUB-dfx-app (ADR-2842): further installations of the one GitHub App on other GitHub accounts.
+
+Synthetic data only: the inert double of `support.py` for the provider's own installation, and one double per further
+account behind one mock transport that routes every request as GitHub would, by the installation of the path and by the
+token. Covered: reads and writes of the further account through its own installation, token and permissions; what the
+hub reaches with it, also at the first answer after a start; every definite refusal ends that installation alone; no
+answer of GitHub keeps it until its verification is stale; a rate limit of either account holds that account alone, for
+the reader as well; two further accounts apart from each other; an ambiguous list; and the organization's own binding,
+whose refusal ends them all.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass, field
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+from agent_hub.dfx_app import identity as identity_file
+from agent_hub.dfx_app import jobs as verify_jobs
+from agent_hub.dfx_app import shared
+from agent_hub.dfx_app.binding import Binding
+from agent_hub.dfx_app.provider import VERIFY_SECONDS, DfxAppCredentials, DfxAppError, DfxAppProvider, Further
+from agent_hub.dfx_app.reader_app import ReaderApp
+from agent_hub.dfx_app.tokens import HubTokens
+from agent_hub.github_budgets import hub_meter
+from agent_hub.pulls.github_app import GitHubAppError
+from tests.platform.hub.dfx_app.support import (
+    ACCOUNT_ID,
+    APP_ID,
+    FULL,
+    INSTALLATION,
+    PRD,
+    REPOS,
+    TENANT,
+    Bindings,
+    GitHub,
+    installation_of,
+)
+from tests.platform.hub.dfx_app.test_head_read import Second
+
+GIFTS = Binding(7373, 3003)
+"""The further installation the organization named, on the account `gift-org`."""
+THIRD = Binding(8484, 4004)
+GIFT = "gift-org/shop"
+QUERY = (
+    "query($owner: String!, $name: String!)"
+    " { rateLimit { remaining resetAt } repository(owner: $owner, name: $name) { id } }"
+)
+READ = {"metadata": "read"}
+
+
+def _account(chosen: Binding, login: str, mark: str, *repos: str) -> Second:
+    assert chosen.installation_id is not None
+    assert chosen.account_id is not None
+    found = Second(
+        installation=installation_of(chosen.installation_id, login, chosen.account_id, FULL),
+        selected=frozenset(repos),
+        mark=mark,
+    )
+    found.installation_id = chosen.installation_id
+    return found
+
+
+@dataclass
+class World:
+    """The accounts behind one transport and what the organization named (module docstring)."""
+
+    own: GitHub = field(default_factory=GitHub)
+    gifts: Second = field(default_factory=lambda: _account(GIFTS, "gift-org", "ghs_gifts", "shop", "shop-api"))
+    third: Second = field(default_factory=lambda: _account(THIRD, "third-org", "ghs_third", "site"))
+    named: tuple[Binding, ...] = (GIFTS,)
+    failing: list[str] = field(default_factory=list)
+    """`database`: the list cannot be read; `gifts`: GitHub does not answer for the further installation."""
+
+    def further(self, org_id: str, app_id: int) -> tuple[Binding, ...]:
+        if "database" in self.failing:
+            raise RuntimeError("database gone")
+        return self.named if (org_id, app_id) == (TENANT, APP_ID) else ()
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        authorization = request.headers.get("authorization", "")
+        for double in (self.gifts, self.third):
+            of_app = request.url.path.startswith(f"/app/installations/{double.installation_id}")
+            if of_app or double.mark in authorization:
+                if double is self.gifts and "gifts" in self.failing:
+                    raise httpx.ConnectError("down")
+                return double.handler(request)
+        return self.own.handler(request)
+
+
+@pytest.fixture(scope="module")
+def key() -> rsa.RSAPrivateKey:
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+@pytest.fixture
+def world() -> World:
+    return World()
+
+
+def _provider(world: World, key: rsa.RSAPrivateKey, binding: Bindings | None = None) -> DfxAppProvider:
+    return DfxAppProvider(
+        DfxAppCredentials(INSTALLATION, key),
+        identity_file.load(),
+        tenant=TENANT,
+        origin=PRD,
+        binding=binding or Bindings(),
+        further=world.further,
+        transport=httpx.MockTransport(world.handler),
+        clock=lambda: world.own.clock[0],
+    )
+
+
+def _verified(world: World, key: rsa.RSAPrivateKey, binding: Bindings | None = None) -> DfxAppProvider:
+    made = _provider(world, key, binding)
+    made.verify()
+    assert all(isinstance(found, Further) for found in made.verify_further().values())
+    return made
+
+
+def _reader(world: World, provider: DfxAppProvider) -> ReaderApp:
+    return ReaderApp(provider, clock=lambda: world.own.clock[0])
+
+
+def _rest(app: ReaderApp, repo: str) -> Any:
+    return asyncio.run(app.rest(f"/repos/{repo}/pulls"))
+
+
+def _refused(app: ReaderApp, repo: str) -> GitHubAppError:
+    with pytest.raises(GitHubAppError) as raised:
+        _rest(app, repo)
+    return raised.value
+
+
+def _code(provider: DfxAppProvider, repo: str = GIFT) -> str:
+    with pytest.raises(DfxAppError) as raised:
+        provider.role("reader").client("pulls.read", repo, tenant=TENANT)
+    return raised.value.code
+
+
+def _own_works(world: World, provider: DfxAppProvider) -> None:
+    """The organization's own installation reads as before."""
+    assert _rest(_reader(world, provider), "DFXswiss/agent").data == {}
+
+
+# --- through the further installation ----------------------------------------------------------------------------------
+
+
+def test_the_further_account_is_read_and_written_through_its_own_installation(
+    world: World, key: rsa.RSAPrivateKey
+) -> None:
+    made = _verified(world, key)
+    assert _rest(_reader(world, made), "Gift-Org/Shop").data == {}
+    [read] = world.gifts.requests()[-1:]
+    assert (read.path, read.authorization[:16]) == (f"/repos/{'Gift-Org/Shop'}/pulls", "Bearer ghs_gifts")
+    operation = made.identity.operations["pulls.read"]
+    assert world.gifts.mints()[-1].body == {"repositories": ["shop"], "permissions": dict(operation.permissions)}
+    # the merge writer's token as well, for exactly the one repository
+    merge = made.identity.operations["merge"].permissions
+    assert HubTokens(lambda: made).token(GIFT, merge, org=TENANT).startswith("ghs_gifts")
+    assert world.gifts.mints()[-1].body == {"repositories": ["shop"], "permissions": dict(merge)}
+    assert all("shop" not in str(call.body) for call in world.own.calls)
+    _own_works(world, made)
+
+
+def test_the_merge_writers_refused_token_is_forgotten_there_too(world: World, key: rsa.RSAPrivateKey) -> None:
+    made = _verified(world, key)
+    tokens, merge = HubTokens(lambda: made), made.identity.operations["merge"].permissions
+    first = tokens.token(GIFT, merge, org=TENANT)
+    assert tokens.token(GIFT, merge, org=TENANT) == first
+    tokens.drop(GIFT, merge, first, org=TENANT)
+    assert tokens.token(GIFT, merge, org=TENANT) != first
+
+
+def test_the_permissions_are_those_of_the_installation_of_the_repository(world: World, key: rsa.RSAPrivateKey) -> None:
+    world.gifts.installation["permissions"]["contents"] = "read"
+    made = _verified(world, key)
+    with pytest.raises(DfxAppError, match="permission_missing"):
+        made.writer_token("merge", GIFT, tenant=TENANT)
+    made.writer_token("merge", "DFXswiss/agent", tenant=TENANT)
+
+
+def test_a_repository_of_no_named_account_and_another_organization_stay_refused(
+    world: World, key: rsa.RSAPrivateKey
+) -> None:
+    made = _verified(world, key)
+    assert _code(made, "third-org/site") == "repo_outside_account"
+    with pytest.raises(DfxAppError, match="cross_tenant"):
+        made.role("reader").client("pulls.read", GIFT, tenant="01a20964-2442-7c23-b94c-000000000002")
+
+
+def test_what_the_hub_reaches_holds_the_further_repositories_from_the_first_answer_on(
+    world: World, key: rsa.RSAPrivateKey
+) -> None:
+    own = frozenset(repo.lower() for repo in REPOS)
+    made = _provider(world, key)  # no job ran yet
+    assert made.installed_repositories() == own | {"gift-org/shop", "gift-org/shop-api"}
+    asked = len(world.gifts.calls)
+    assert made.installed_repositories() == own | {"gift-org/shop", "gift-org/shop-api"}
+    assert len(world.gifts.calls) == asked  # from memory: the job asks again, not each scope
+    world.gifts.selected = frozenset({"shop"})
+    made.verify_further()
+    assert made.installed_repositories() == own | {"gift-org/shop"}
+
+
+def test_without_a_further_installation_nothing_is_asked(world: World, key: rsa.RSAPrivateKey) -> None:
+    world.named = ()
+    made = _verified(world, key)
+    assert made.installed_repositories() == frozenset(repo.lower() for repo in REPOS)
+    assert world.gifts.calls == []
+    assert _code(made) == "repo_outside_account"
+
+
+# --- its faults are its own --------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"suspended_at": "2026-12-26T00:00:00Z"}, "further_suspended"),
+        ({"account": {"id": 9999, "login": "gift-org", "type": "Organization"}}, "further_mismatch"),
+        ({"account": {"id": GIFTS.account_id, "login": "gift-org", "type": "User"}}, "further_mismatch"),
+        ({"app_id": APP_ID + 1}, "further_mismatch"),
+        ({"id": 1}, "further_mismatch"),
+    ],
+)
+def test_a_definite_refusal_ends_that_installation_and_no_other(
+    world: World, key: rsa.RSAPrivateKey, change: dict[str, Any], code: str
+) -> None:
+    world.named = (GIFTS, THIRD)
+    made = _verified(world, key)
+    client = made.role("reader").client("pulls.read", GIFT, tenant=TENANT)
+    world.gifts.installation.update(change)
+    outcome = made.verify_further()
+    assert outcome[7373] == code
+    assert isinstance(outcome[8484], Further)
+    assert _code(made) == "repo_outside_account"
+    with pytest.raises(DfxAppError):  # also a client made before
+        client.request("GET", f"/repos/{GIFT}/pulls")
+    assert not [kept for kept in made.kept_keys() if kept.installation_id == 7373]
+    assert _rest(_reader(world, made), "third-org/site").data == {}
+    _own_works(world, made)
+
+
+def test_a_removed_installation_and_a_withdrawn_name_end_it(world: World, key: rsa.RSAPrivateKey) -> None:
+    made = _verified(world, key)
+    world.gifts.installation_status = 404
+    assert made.verify_further() == {7373: "further_installation_missing"}
+    assert _code(made) == "repo_outside_account"
+    world.gifts.installation_status = 200
+    made.verify_further()
+    made.role("reader").client("pulls.read", GIFT, tenant=TENANT)
+    world.named = ()
+    assert made.verify_further() == {}
+    assert _code(made) == "repo_outside_account"
+    _own_works(world, made)
+
+
+def test_the_providers_own_installation_or_account_is_never_a_further_one(world: World, key: rsa.RSAPrivateKey) -> None:
+    world.named = (Binding(INSTALLATION, 3003), Binding(7373, ACCOUNT_ID))
+    made = _provider(world, key)
+    made.verify()
+    assert set(made.verify_further().values()) == {"further_same_as_primary"}
+
+
+def test_two_different_lists_end_every_further_installation(world: World, key: rsa.RSAPrivateKey) -> None:
+    made = _verified(world, key)
+    world.named = (Binding(ambiguous=True),)
+    with pytest.raises(DfxAppError, match="further_ambiguous"):
+        made.verify_further()
+    assert _code(made) == "repo_outside_account"
+    _own_works(world, made)
+
+
+@pytest.mark.parametrize("failing", ["gifts", "database"])
+def test_no_answer_keeps_it_until_its_verification_is_stale(
+    world: World, key: rsa.RSAPrivateKey, failing: str
+) -> None:
+    made = _verified(world, key)
+    reader = _reader(world, made)
+    _rest(reader, GIFT)
+    world.failing.append(failing)
+    if failing == "gifts":
+        assert made.verify_further() == {7373: "unreachable"}
+    else:
+        with pytest.raises(DfxAppError, match="binding_unavailable"):
+            made.verify_further()
+    made.role("reader").client("pulls.read", GIFT, tenant=TENANT)  # the kept token
+    world.own.clock[0] += VERIFY_SECONDS + 1
+    refused = _refused(reader, GIFT)
+    assert (refused.code, refused.message) == ("unavailable", None)
+    installed = made.installed_repositories()
+    assert installed is not None
+    assert GIFT in installed  # it stays in the scope, so nothing takes it off the page
+    _own_works(world, made)
+    world.failing.clear()
+    made.verify_further()
+    assert _rest(reader, GIFT).data == {}
+
+
+def test_a_refusal_of_the_organizations_binding_ends_them_all_and_they_come_back_with_it(
+    world: World, key: rsa.RSAPrivateKey
+) -> None:
+    bindings = Bindings()
+    made = _verified(world, key, bindings)
+    kept = bindings.bound.pop((TENANT, APP_ID))
+    with pytest.raises(DfxAppError, match="org_not_bound"):
+        made.verify()
+    assert _code(made) == "org_not_bound"
+    assert made.kept_keys() == frozenset()
+    bindings.bound[(TENANT, APP_ID)] = kept
+    made.verify()
+    installed = made.installed_repositories()
+    assert installed is not None
+    assert GIFT in installed
+
+
+# --- its rate limit is its own ----------------------------------------------------------------------------------------
+
+
+def test_a_rate_limit_of_the_further_account_holds_it_alone(
+    world: World, key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+    made = _verified(world, key)
+    reader = _reader(world, made)
+    world.gifts.answers[("GET", f"/repos/{GIFT}/pulls")] = (403, {"message": "limit"}, {"retry-after": "120"})
+    first = _refused(reader, GIFT)
+    # never `rate_limited` or `throttled`, which end the reader's pass over every repository
+    assert (first.code, first.message) == ("unavailable", "dfx_app rate_limited")
+    sent = len(world.gifts.calls)
+    assert _refused(reader, GIFT).message == "dfx_app throttled"
+    assert len(world.gifts.calls) == sent  # held before any request
+    assert made.guard.paused_until(world.own.clock[0]) is None
+    _own_works(world, made)
+    held = {item.identity: dict(item.held) for item in meter.drain() if item.held}
+    assert set(held) == {hub_meter.identity_of(7373)}
+    world.own.clock[0] += 121
+    world.gifts.answers.clear()
+    assert _rest(reader, GIFT).data == {}
+
+
+def test_a_graphql_limit_and_reading_of_the_further_account_go_to_its_own_guard(
+    world: World, key: rsa.RSAPrivateKey
+) -> None:
+    made = _verified(world, key)
+    reader = _reader(world, made)
+    rate = {"remaining": 321, "resetAt": "2027-01-15T09:00:00Z"}
+    world.gifts.answers[("POST", "/graphql")] = (200, {"data": {"rateLimit": rate, "repository": {"id": "R"}}}, {})
+    asyncio.run(reader.graphql(QUERY, {"owner": "gift-org", "name": "shop"}))
+    assert (made.guard_of(7373).remaining, made.guard.remaining) == (321, None)
+    world.gifts.answers[("POST", "/graphql")] = (200, {"errors": [{"type": "RATE_LIMITED", "message": "limit"}]}, {})
+    with pytest.raises(GitHubAppError) as raised:
+        asyncio.run(reader.graphql(QUERY, {"owner": "gift-org", "name": "shop"}))
+    assert (raised.value.code, raised.value.message) == ("unavailable", "dfx_app rate_limited")
+    assert made.guard.paused_until(world.own.clock[0]) is None
+    _own_works(world, made)
+
+
+def test_a_rate_limit_of_the_own_account_does_not_hold_the_further_one(world: World, key: rsa.RSAPrivateKey) -> None:
+    made = _verified(world, key)
+    reader = _reader(world, made)
+    world.own.answers[("GET", "/repos/DFXswiss/agent/pulls")] = (403, {"message": "limit"}, {"retry-after": "120"})
+    assert _refused(reader, "DFXswiss/agent").code == "rate_limited"
+    assert _refused(reader, "DFXswiss/agent").code == "throttled"
+    assert _rest(reader, GIFT).data == {}
+
+
+# --- the job ----------------------------------------------------------------------------------------------------------
+
+
+def test_the_job_verifies_them_after_the_own_installation_and_names_each_result(
+    world: World, key: rsa.RSAPrivateKey, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.named = (GIFTS, THIRD)
+    world.third.installation_status = 404
+    shared.configure(_provider(world, key))
+    context: Any = SimpleNamespace(config=SimpleNamespace(), pool=None)
+    try:
+        with caplog.at_level(logging.INFO, logger="agent_hub.dfx_app"):
+            assert verify_jobs.verify(context) == 1
+            world.named = (Binding(ambiguous=True),)
+            assert verify_jobs.verify(context) == 1  # the own installation's result does not change
+    finally:
+        shared.configure(None)
+    lines = [record.getMessage() for record in caplog.records if ".further" in record.getMessage()]
+    assert lines == [
+        "dfx_app.further ok installation_id=7373 account_id=3003 repositories=2",
+        "dfx_app.further refused installation_id=8484 code=further_installation_missing",
+        "dfx_app.further refused code=further_ambiguous",
+    ]

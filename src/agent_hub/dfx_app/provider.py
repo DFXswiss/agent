@@ -69,6 +69,17 @@ the merge writer, the coordination writes and the approval check - takes its tok
   verification is at most `VERIFY_SECONDS` old (`head_read_stale`). Any refusal - also a removed authorization or a
   refusal of the provider's own binding - ends it and drops its tokens at once; no other operation, role or writer
   ever reaches it.
+- **Further installations** (ADR-2842): the organization may name, on the same company record, further installations of
+  the same App on other GitHub accounts, through which every operation above reaches the repositories of those accounts
+  (`binding.FURTHER_BOUND`). The installation of a repository is the one on its owner's account; its permissions, its
+  tokens and its rate guard are its own (`guard_of`). `verify_further` checks each of them in the job `dfx_app.verify`
+  after the provider's own verification, and once before the first answer of `installed_repositories`: with the App JWT
+  GitHub must name it as an installation of this App on exactly the named account (by its ID, of type Organization), not
+  suspended, and the repositories its account's owners selected are read. A definite refusal, and a name the
+  organization took off, end that installation alone and drop its tokens; an answer GitHub did not give
+  (`TRANSIENT`) keeps the last verification, whose tokens are refused (`unavailable`) once it is older than
+  `VERIFY_SECONDS`. Nothing of a further installation refuses or holds the provider's own one, and a refusal of the
+  provider's own binding ends them all.
 - **The App's own webhook** (ADR-2032 S1a): `hook_page` lists the deliveries of the App's webhook with the App's JWT,
   which needs no permission and mints no token, under the same rate guard and bounds; its answers make the ledger's own
   reading of the App's JWT limit (`hook_budget`) and never the guard's. Only the job `deliveryledger.compare` calls it,
@@ -84,6 +95,7 @@ key or token. Nothing runs inside an Agent API request: the provider is used by 
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import re
 import threading
@@ -299,6 +311,18 @@ class HeadRead:
     at: float
 
 
+class Further(HeadRead):
+    """A passed verification of a further installation (module docstring, "Further installations"), with the same facts
+    as the head read installation's."""
+
+
+TRANSIENT = frozenset(
+    {"throttled", "rate_limited", "timeout", "unreachable", "unavailable", "invalid_answer", "binding_unavailable"}
+)
+"""The failures of a check of a further installation that are no answer of GitHub about it: its last verification stays
+(module docstring, "Further installations")."""
+
+
 @dataclass(frozen=True)
 class Answer:
     """A REST or GraphQL answer the client passes on: the status, the JSON and GitHub's message (`_rest_message`);
@@ -361,6 +385,7 @@ class DfxAppProvider:
         origin: str,
         binding: Callable[[str, int], Binding | None],
         head_read: Callable[[str, int], Binding | None] | None = None,
+        further: Callable[[str, int], tuple[Binding, ...]] | None = None,
         transport: httpx.BaseTransport | None = None,
         clock: Callable[[], float] = time.time,
         api_url: str = API_URL,
@@ -377,9 +402,16 @@ class DfxAppProvider:
         self._head_binding = head_read
         self._head: HeadRead | None = None
         self._head_refusal: str | None = None
+        self._further_binding = further
+        self._further: dict[int, Further] = {}
+        """The verified further installations by their ID (module docstring, "Further installations")."""
+        self._further_asked = False
+        """Whether `verify_further` ran since the provider's own binding was last refused (`installed_repositories`)."""
+        self._guards: dict[int, RateGuard] = {}
+        """The rate guard of each further installation (`guard_of`), kept over its verifications."""
         self._refusals = 0
-        """How often the provider's own binding was refused (`_refuse`): a head read check that saw it change is
-        dropped (`verify_head_read`)."""
+        """How often the provider's own binding was refused (`_refuse`): a check of another installation that saw it
+        change is dropped (`verify_head_read`, `verify_further`)."""
         self._account: Account | None = None
         self._clock = clock
         self._http = github_calls.counted(  # every request counted (ADR-2032 S0); the client is as before
@@ -463,10 +495,16 @@ class DfxAppProvider:
             return self.meter_identity
         return hub_meter.identity_of(installation)
 
+    def guard_of(self, installation: int | None) -> RateGuard:
+        """The rate guard of a request for `installation`, also of the App's JWT for it: a further installation's own,
+        so its hold never holds the provider's own one, else the provider's (`guard`)."""
+        return self.guard if installation is None else self._guards.get(installation, self.guard)
+
     def _admitted(self, resource: str = hub_meter.CORE, *, app: bool = False, installation: int | None = None) -> None:
         now = self._clock()
-        if not self.guard.admits(now):
-            until = self.guard.paused_until(now)
+        guard = self.guard_of(installation)
+        if not guard.admits(now):
+            until = guard.paused_until(now)
             self.held(resource, until, now, app=app, installation=installation)
             raise DfxAppError("throttled", reset_at=until)
 
@@ -497,11 +535,12 @@ class DfxAppProvider:
             return int(value) if value is not None and value.isdigit() and len(value) <= 15 else None
 
         remaining, reset = number("x-ratelimit-remaining"), number("x-ratelimit-reset")
-        self.guard.limit = number("x-ratelimit-limit") or self.guard.limit
+        guard = self.guard_of(installation)
+        guard.limit = number("x-ratelimit-limit") or guard.limit
         if remaining is not None and reset is not None:
             # at most `MAX_WAIT_SECONDS` ahead, as the reader App's client takes it: an absurd reset never reaches
             # a reader's state (`iso`, `datetime.fromtimestamp`)
-            self.guard.observe(remaining, _bounded(float(reset), self._clock()))
+            guard.observe(remaining, _bounded(float(reset), self._clock()))
 
     def _exchange(
         self,
@@ -568,7 +607,7 @@ class DfxAppProvider:
         verified: bool = False,
     ) -> tuple[int, httpx.Headers, bytes]:
         """One request; `app` marks one with the App's JWT, whose answer the meter takes as the App's own bucket, and
-        `installation` the installation whose token it carries when that is not the provider's own (`_meter_of`). A
+        `installation` the installation it is for when that is not the provider's own (`_meter_of`, `guard_of`). A
         request of the ledger (`ledger`, `hook_page`) waits also for the ledger's own hold; its answer goes to the meter
         and to the ledger's own reading of the App's JWT limit (`_ledger_reading`), never to the guard, and a rate limit
         answer to it holds only the ledger (`_ledger_hold`) (ADR-2032 S1a, the App's budget). A request of `verified`
@@ -597,7 +636,7 @@ class DfxAppProvider:
             if ledger:
                 self._ledger_hold = max(self._ledger_hold, until)
             else:
-                self.guard.hold(until)
+                self.guard_of(installation).hold(until)
                 self.held(resource, until, now, app=app, installation=installation)
             named = ledger_listing.answered(status, answer_headers, now).retry_at
             raise DfxAppError("rate_limited", status, reset_at=until, named_at=named, message=_rest_message(body))
@@ -620,8 +659,10 @@ class DfxAppProvider:
         finally:
             self._lock.release()
 
-    def _app_get(self, path: str) -> tuple[int, Any]:
-        status, _headers, body = self._send("GET", path, f"Bearer {app_jwt(self._app, self._clock())}", app=True)
+    def _app_get(self, path: str, installation: int | None = None) -> tuple[int, Any]:
+        status, _headers, body = self._send(
+            "GET", path, f"Bearer {app_jwt(self._app, self._clock())}", app=True, installation=installation
+        )
         return status, _json(body)
 
     # --- the identity ----------------------------------------------------------------------------------------------
@@ -632,8 +673,10 @@ class DfxAppProvider:
             self._refusal = code
             self._refusals += 1
             self._tokens.clear()
-            # the head read installation acts only under the organization's binding of the App: it ends with it
+            # the other installations act only under the organization's binding of the App: they end with it
             self._head, self._head_refusal = None, code
+            self._further.clear()
+            self._further_asked = False
         return DfxAppError(code, status)
 
     def verify(self) -> Verified:
@@ -738,22 +781,34 @@ class DfxAppProvider:
         if tenant != self.tenant:
             raise DfxAppError("cross_tenant")
         owner, repo_name = _repo_parts(repo)
+        _installation, login = self._installation_on(owner)
+        return operation, f"{login}/{repo_name.lower()}"  # GitHub's names ignore case
+
+    def _installation_on(self, owner: str) -> tuple[int, str]:
+        """The installation on the account `owner` and that account's login as GitHub names it: the provider's own or a
+        verified further one, else `repo_outside_account`."""
         account = self._account
         if account is None:
             raise DfxAppError("unverified")
-        if owner.lower() != account.login.lower():
+        if owner.lower() == account.login.lower():
+            return self._app.installation_id, account.login
+        found = self.further_on(owner)
+        if found is None:
             raise DfxAppError("repo_outside_account")
-        return operation, f"{account.login}/{repo_name.lower()}"  # GitHub's names ignore case
+        return found.installation_id, found.account.login
 
     def _grant(self, operation: Operation, canonical: str, tenant: str) -> TokenKey:
-        verified = self._fresh()
+        permissions = self._fresh().permissions
+        installation_id, _login = self._installation_on(canonical.partition("/")[0])
+        if installation_id != self._app.installation_id:
+            permissions = self._current_further(installation_id).permissions
         for permission, level in operation.permissions.items():
-            if LEVELS.get(verified.permissions.get(permission, ""), 0) < LEVELS[level]:
+            if LEVELS.get(permissions.get(permission, ""), 0) < LEVELS[level]:
                 raise DfxAppError("permission_missing", message=permission)
         key = TokenKey(
             self._app.app_id,
             operation.role,
-            self._app.installation_id,
+            installation_id,
             tenant,
             canonical.lower(),
             tuple(sorted(operation.permissions.items())),
@@ -767,9 +822,11 @@ class DfxAppProvider:
         with self._lock:
             if self._refusal is not None:
                 raise DfxAppError(self._refusal)
-            # a token of the head read installation, also of a client made before: only while its verification holds,
-            # is fresh and names this very installation (module docstring, "Head read installation")
-            if (
+            # a token of another installation, also of a client made before: only while the verification of this very
+            # installation holds and is fresh (module docstring, "Further installations", "Head read installation")
+            if key.installation_id in self._further:
+                self._current_further(key.installation_id)
+            elif (
                 key.installation_id != self._app.installation_id
                 and self._current_head().installation_id != key.installation_id
             ):
@@ -786,6 +843,7 @@ class DfxAppProvider:
                 f"Bearer {app_jwt(self._app, self._clock())}",
                 json={"repositories": [name], "permissions": dict(permissions)},
                 app=True,
+                installation=key.installation_id,
             )
             if status == 401:
                 raise DfxAppError("unauthorized", status)
@@ -827,16 +885,26 @@ class DfxAppProvider:
         It is used for this read alone and is never kept or handed out. Only a repository of the installation's account
         counts. None when the provider is refused or not verified,
         or GitHub gives no complete answer (the scope keeps its last answer and asks again). Used by the hub's jobs
-        only, never in a request (ADR-1191)."""
+        only, never in a request (ADR-1191).
+        With them, the repositories of the verified further installations as their last verification read them; the first
+        answer after a start or a refusal asks for these first (`verify_further`), so it does not leave them out. A
+        failure of theirs never takes away this answer (module docstring, "Further installations")."""
         try:
             self._fresh()
             with self._lock:
                 account = self._account
                 if self._refusal is not None or account is None:
                     return None
-            return self._installed(self._app.installation_id, account.login)
+            own = self._installed(self._app.installation_id, account.login)
         except DfxAppError:
             return None
+        if own is None:
+            return None
+        if not self._further_asked:
+            with contextlib.suppress(DfxAppError):
+                self.verify_further()
+        with self._lock:
+            return own.union(*(found.repos for found in self._further.values()))
 
     def _installed(self, installation_id: int, login: str) -> frozenset[str] | None:
         """What installation `installation_id` reaches of the repositories of account `login`, as GitHub reports it
@@ -848,6 +916,7 @@ class DfxAppProvider:
             f"Bearer {app_jwt(self._app, self._clock())}",
             json={"permissions": {"metadata": "read"}},
             app=True,
+            installation=installation_id,
         )
         minted = _json(body) if status == 201 else None
         if not isinstance(minted, dict):
@@ -957,6 +1026,79 @@ class DfxAppProvider:
             return None
         return reading[0]
 
+    # --- the further installations ---------------------------------------------------------------------------------
+
+    def further_on(self, owner: str) -> Further | None:
+        """The verified further installation on the GitHub account `owner` (its login, any case), from memory."""
+        with self._lock:
+            wanted = owner.lower()
+            return next((found for found in self._further.values() if found.account.login.lower() == wanted), None)
+
+    def _current_further(self, installation_id: int) -> Further:
+        """The verified further installation, while its verification is at most `VERIFY_SECONDS` old; an older one is
+        `unavailable`, as GitHub did not confirm it since."""
+        with self._lock:
+            found = self._further.get(installation_id)
+            if found is None:
+                raise DfxAppError("repo_outside_account")
+            if self._clock() - found.at > VERIFY_SECONDS:
+                raise DfxAppError("unavailable", message="further_stale")
+            return found
+
+    def _end_further(self, installation_id: int) -> None:
+        """End one further installation and drop its tokens; every other installation stays as it is."""
+        with self._lock:
+            self._further.pop(installation_id, None)
+            for key in [key for key in self._tokens if key.installation_id == installation_id]:
+                del self._tokens[key]
+
+    def verify_further(self) -> dict[int, Further | str]:
+        """Verify the further installations the organization named (module docstring, "Further installations"), each on
+        its own, outside the provider's lock while GitHub is asked: by its ID the verification that passed or the code
+        of its failure. `further_ambiguous` ends all of them; a list that could not be read (`binding_unavailable`)
+        changes nothing. Used by the hub's jobs only, never in a request (ADR-1191)."""
+        if self._further_binding is None:
+            self._further_asked = True
+            return {}
+        try:
+            chosen = self._further_binding(self.tenant, self.identity.app_id)
+        except Exception:  # nothing of a failed read is named
+            raise DfxAppError("binding_unavailable") from None
+        ambiguous = any(item.ambiguous for item in chosen)
+        wanted = {
+            item.installation_id: item.account_id
+            for item in chosen
+            if not ambiguous and item.installation_id is not None and item.account_id is not None
+        }
+        with self._lock:
+            refusals = self._refusals
+            for kept in list(self._further.values()):
+                if wanted.get(kept.installation_id) != kept.account.id:
+                    self._end_further(kept.installation_id)
+            for installation_id in wanted:
+                self._guards.setdefault(installation_id, RateGuard())
+        if ambiguous:
+            raise DfxAppError("further_ambiguous")
+        outcome: dict[int, Further | str] = {}
+        for installation_id, account_id in wanted.items():
+            try:
+                account, granted = self._named("further", installation_id, account_id)
+                repos = self._installed(installation_id, account.login)
+                if repos is None:
+                    raise DfxAppError("invalid_answer")
+            except DfxAppError as error:
+                if error.code not in TRANSIENT:
+                    self._end_further(installation_id)
+                outcome[installation_id] = error.code
+                continue
+            with self._lock:  # no `_refuse` falls between the check and the store (as `verify_head_read`)
+                if self._refusals != refusals or self._refusal is not None or self._verified is None:
+                    raise DfxAppError(self._refusal or "unverified")
+                found = Further(installation_id, account, granted, repos, self._clock())
+                self._further[installation_id] = outcome[installation_id] = found
+        self._further_asked = True
+        return outcome
+
     # --- the head read installation --------------------------------------------------------------------------------
 
     def _refuse_head(self, code: str, status: int | None = None) -> DfxAppError:
@@ -1019,6 +1161,21 @@ class DfxAppProvider:
     def _head_checked(self, installation_id: int, account_id: int) -> HeadRead:
         """The checks of `verify_head_read` at GitHub (module docstring, "Head read installation"); any failure is the
         `DfxAppError` of its code, which the caller turns into the refusal of the head read installation."""
+        other, granted = self._named("head_read", installation_id, account_id)
+        operation = self.identity.operations.get(HEAD_OPERATION)
+        if operation is None:
+            raise DfxAppError("unknown_operation")
+        if any(LEVELS.get(granted.get(name, ""), 0) < LEVELS[level] for name, level in operation.permissions.items()):
+            raise DfxAppError("permission_missing", 200)
+        repos = self._installed(installation_id, other.login)
+        if repos is None:
+            raise DfxAppError("invalid_answer")
+        return HeadRead(installation_id, other, granted, repos, self._clock())
+
+    def _named(self, use: str, installation_id: int, account_id: int) -> tuple[Account, dict[str, str]]:
+        """The account and the permissions of another installation of the App than the provider's own, as GitHub names
+        them: of this App, on exactly the account `account_id` of type Organization, not suspended; any failure is the
+        `DfxAppError` of its code, a refusal named after its `use` (`head_read`, `further`)."""
         identity = self.identity
         self._fresh()  # the organization's binding of the App and its own installation hold first
         with self._lock:
@@ -1027,10 +1184,10 @@ class DfxAppProvider:
             raise DfxAppError("unverified")
         if installation_id == self._app.installation_id or account_id == account.id:
             # never a second way to the provider's own installation or account: they stay bound as they are
-            raise DfxAppError("head_read_same_as_primary")
-        status, found = self._app_get(f"/app/installations/{installation_id}")
+            raise DfxAppError(f"{use}_same_as_primary")
+        status, found = self._app_get(f"/app/installations/{installation_id}", installation_id)
         if status == 404:
-            raise DfxAppError("head_read_installation_missing", status)
+            raise DfxAppError(f"{use}_installation_missing", status)
         if status != 200 or not isinstance(found, dict):
             raise DfxAppError("unavailable" if status >= 500 else "invalid_answer", status)
         other = _account(found.get("account"))
@@ -1043,19 +1200,10 @@ class DfxAppProvider:
             or found.get("target_type") != "Organization"
             or not isinstance(permissions, dict)
         ):
-            raise DfxAppError("head_read_mismatch", status)
+            raise DfxAppError(f"{use}_mismatch", status)
         if found.get("suspended_at") is not None:
-            raise DfxAppError("head_read_suspended", status)
-        granted = {str(k): str(v) for k, v in permissions.items()}
-        operation = identity.operations.get(HEAD_OPERATION)
-        if operation is None:
-            raise DfxAppError("unknown_operation")
-        if any(LEVELS.get(granted.get(name, ""), 0) < LEVELS[level] for name, level in operation.permissions.items()):
-            raise DfxAppError("permission_missing", status)
-        repos = self._installed(installation_id, other.login)
-        if repos is None:
-            raise DfxAppError("invalid_answer")
-        return HeadRead(installation_id, other, granted, repos, self._clock())
+            raise DfxAppError(f"{use}_suspended", status)
+        return other, {str(k): str(v) for k, v in permissions.items()}
 
     def head_read_installation(self) -> tuple[int, int] | None:
         """The verified head read installation and the ID of its account, from memory; None without a fresh one. A

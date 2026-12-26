@@ -3675,11 +3675,15 @@
   },
   "contracts/api/github-installation-put.request.json": {
    "/properties/account_id/oneOf/0/maximum": "integer",
+   "/properties/further/items/properties/account_id/maximum": "integer",
+   "/properties/further/items/properties/installation_id/maximum": "integer",
    "/properties/installation_id/oneOf/0/maximum": "integer"
   },
   "contracts/api/github-installation-put.response.json": {
    "/properties/account_id/oneOf/0/maximum": "integer",
    "/properties/app_id/maximum": "integer",
+   "/properties/further/items/properties/account_id/maximum": "integer",
+   "/properties/further/items/properties/installation_id/maximum": "integer",
    "/properties/installation_id/oneOf/0/maximum": "integer"
   },
   "contracts/audit/github.installation.json": {

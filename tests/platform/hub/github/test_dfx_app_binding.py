@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import Any
 
 from agent_hub.device.features import GITHUB_APP, GITHUB_ENABLEMENT, GITHUB_IDENTITIES
-from agent_hub.dfx_app.binding import Binding, org_bound
+from agent_hub.dfx_app.binding import MAX_FURTHER, Binding, further_bound, org_bound
 from agent_hub.dfx_app.identity import load
 from tests.platform.hub.github.support import Studio
 
@@ -78,14 +78,14 @@ def test_only_the_organizations_own_choice_binds_the_installation(studio: Studio
     record_id = _company_with_app(studio)
     assert bound(studio.org, APP_ID) == Binding()  # the App, but no installation chosen yet: unbound
     response = _choose(studio, record_id, CHOICE)
-    assert (response.status_code, response.json()) == (200, {"app_id": APP_ID, **CHOICE})
+    assert (response.status_code, response.json()) == (200, {"app_id": APP_ID, **CHOICE, "further": []})
     assert bound(studio.org, APP_ID) == Binding(4242, 1001)
     assert bound(studio.org, APP_ID + 1) is None  # another App
     assert bound(other, APP_ID) is None  # another organization never rides on this one's choice
     [(_kind, _actor, _device, target_kind, target_id, detail)] = studio.audit("github.installation")
     assert (target_kind, target_id, detail) == ("credential", record_id, {"app_id": APP_ID, **CHOICE})
     # an identical repeat changes nothing and records nothing
-    assert _choose(studio, record_id, CHOICE).json() == {"app_id": APP_ID, **CHOICE}
+    assert _choose(studio, record_id, CHOICE).json() == {"app_id": APP_ID, **CHOICE, "further": []}
     assert len(studio.audit("github.installation")) == 1
     # the other organization chooses for itself; each binding holds for its own organization only
     _raw_app(studio, other, choice=(5353, 2002))
@@ -96,7 +96,7 @@ def test_only_the_organizations_own_choice_binds_the_installation(studio: Studio
     assert bound(other, APP_ID) is None
     # clearing the choice unbinds; the record's removal ends the binding
     cleared = _choose(studio, record_id, {"installation_id": None, "account_id": None})
-    assert cleared.json() == {"app_id": APP_ID, "installation_id": None, "account_id": None}
+    assert cleared.json() == {"app_id": APP_ID, "installation_id": None, "account_id": None, "further": []}
     assert bound(studio.org, APP_ID) == Binding()
     assert _choose(studio, record_id, CHOICE).status_code == 200
     response = studio.scene.admin.browser.delete(f"/v1/github-identities/{record_id}")
@@ -163,3 +163,85 @@ def test_only_the_organizations_admin_chooses_and_only_for_its_record_with_an_ap
     studio.execute("UPDATE hub.org SET private = false WHERE id = %s", studio.org)
     assert studio.audit("github.installation") == []
     assert org_bound(studio.hub.pool)(studio.org, APP_ID) == Binding()
+
+
+def _item(installation_id: int, account_id: int) -> dict[str, int]:
+    return {"installation_id": installation_id, "account_id": account_id}
+
+
+def test_the_admin_names_further_installations_on_other_accounts(studio: Studio) -> None:
+    """ADR-2842: the whole list with the choice; kept without `further`, emptied with the choice and by another App."""
+    further = further_bound(studio.hub.pool)
+    record_id = _company_with_app(studio)
+    assert _choose(studio, record_id, CHOICE).status_code == 200
+    assert further(studio.org, APP_ID) == ()
+    named = [_item(7373, 3003), _item(5353, 2002)]
+    response = _choose(studio, record_id, {**CHOICE, "further": named})
+    stored = [_item(5353, 2002), _item(7373, 3003)]
+    assert (response.status_code, response.json()) == (200, {"app_id": APP_ID, **CHOICE, "further": stored})
+    assert further(studio.org, APP_ID) == (Binding(5353, 2002), Binding(7373, 3003))
+    assert org_bound(studio.hub.pool)(studio.org, APP_ID) == Binding(4242, 1001)
+    # the same list in another order and a request without the list change nothing
+    assert _choose(studio, record_id, {**CHOICE, "further": stored}).json()["further"] == stored
+    assert _choose(studio, record_id, CHOICE).json()["further"] == stored
+    # only the organization itself and only for this App
+    assert further(_org_of(studio, studio.scene.stranger.id), APP_ID) == ()
+    assert further(studio.org, APP_ID + 1) == ()
+    # a new version with the same App keeps the list
+    _put(studio, studio.company(record_id=record_id, version=2), 1, APP)
+    assert len(further(studio.org, APP_ID)) == 2
+    assert _choose(studio, record_id, {**CHOICE, "further": []}).json()["further"] == []
+    assert further(studio.org, APP_ID) == ()
+    assert _choose(studio, record_id, {**CHOICE, "further": named}).status_code == 200
+    cleared = _choose(studio, record_id, {"installation_id": None, "account_id": None})
+    assert cleared.json()["further"] == []
+    details = [row[-1] for row in studio.audit("github.installation")]
+    both = "5353:2002,7373:3003"
+    assert details == [
+        {"app_id": APP_ID, **CHOICE},
+        {"app_id": APP_ID, **CHOICE, "further": both},
+        {"app_id": APP_ID, **CHOICE, "further": ""},
+        {"app_id": APP_ID, **CHOICE, "further": both},
+        {"app_id": APP_ID, "installation_id": None, "account_id": None, "further": ""},
+    ]
+    # another App on the record empties the list with the choice
+    assert _choose(studio, record_id, {**CHOICE, "further": named}).status_code == 200
+    _put(studio, studio.company(record_id=record_id, version=3), 2, {"app_id": APP_ID + 1, "slug": "other-app"})
+    assert further(studio.org, APP_ID + 1) == ()
+
+
+def test_a_list_that_names_an_installation_twice_or_the_choice_again_is_refused(studio: Studio) -> None:
+    record_id = _company_with_app(studio)
+    kept = [_item(7373, 3003)]
+    assert _choose(studio, record_id, {**CHOICE, "further": kept}).status_code == 200
+    unbound = {"installation_id": None, "account_id": None}
+    refused: list[dict[str, Any]] = [
+        {**CHOICE, "further": [_item(4242, 3003)]},
+        {**CHOICE, "further": [_item(7373, 1001)]},
+        {**CHOICE, "further": [_item(7373, 3003), _item(7373, 5005)]},
+        {**CHOICE, "further": [_item(7373, 3003), _item(8484, 3003)]},
+        {**CHOICE, "further": [_item(100 + n, 200 + n) for n in range(MAX_FURTHER + 1)]},
+        {**CHOICE, "further": None},
+        {**unbound, "further": kept},
+        {"installation_id": 7373, "account_id": 1001},  # the new choice is on the kept list
+    ]
+    for body in refused:
+        response = _choose(studio, record_id, body)
+        assert (response.status_code, response.json()["error"]) == (400, "request_invalid"), body
+    # a member who is no admin names none
+    response = _choose(studio, record_id, {**CHOICE, "further": []}, caller=studio.scene.writer)
+    assert (response.status_code, response.json()["error"]) == (403, "forbidden")
+    assert further_bound(studio.hub.pool)(studio.org, APP_ID) == (Binding(7373, 3003),)
+    assert len(studio.audit("github.installation")) == 1
+
+
+def test_two_records_with_different_lists_are_ambiguous(studio: Studio) -> None:
+    further = further_bound(studio.hub.pool)
+    records = [_raw_app(studio, studio.org, choice=(4242, 1001)) for _ in range(3)]
+    fill = "UPDATE hub.github_app SET further_installations = %s::jsonb WHERE identity_id = %s"
+    one = '[{"installation_id": 7373, "account_id": 3003}]'
+    studio.execute(fill, one, records[0])
+    studio.execute(fill, one, records[1])
+    assert further(studio.org, APP_ID) == (Binding(7373, 3003),)  # the same list twice, and a record without one
+    studio.execute(fill, '[{"installation_id": 8484, "account_id": 4004}]', records[1])
+    assert further(studio.org, APP_ID) == (Binding(ambiguous=True),)
