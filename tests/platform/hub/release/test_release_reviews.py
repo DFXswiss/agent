@@ -38,6 +38,7 @@ from tests.platform.hub.merging.support import (
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.release.support import BASE, HEAD, NUMBER, release_pull
+from tests.platform.hub.scheduler_hold import held
 from tests.platform.hub.tasks.support import audit_rows
 
 RELEASE, SECURITY = "release_review", "security_review"
@@ -258,6 +259,22 @@ def test_a_review_runs_and_passes_with_the_record_of_its_session(page: Page) -> 
     )
     assert passed["at"] > running["at"]  # when it got its result, not when it was started
     assert page.states() == ("passed", "not_started")
+
+
+def test_a_review_runs_from_the_click_on_also_before_it_has_a_device(page: Page) -> None:
+    """The request leaves the placement for the scheduler's worker, so the page may read the review before it: it
+    runs already and takes no second start, also while no device is there for it."""
+    asked = page.asked()
+    for device in (page.desk.scene.device, page.desk.scene.other_device):
+        page.desk.offline(device)
+    with held():
+        status, made = page.post(page.body(asked))
+        assert status == 200, made
+        assert made["session"]["device_id"] is None
+        assert (page.shown()["state"], page.shown()["can_start"]) == ("running", False)
+        assert error(page.writer.browser.post("/v1/tasks", json=page.body(asked))) == conflict("exists")
+    page.desk.hub.clock.advance(20 * MINUTE)
+    assert (page.shown()["state"], page.shown()["task"]["id"]) == ("running", made["task"]["task_id"])
 
 
 def test_a_failed_review_may_run_again_at_the_same_head_and_the_newest_decides(page: Page) -> None:
