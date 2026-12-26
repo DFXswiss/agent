@@ -239,7 +239,7 @@ def test_the_object_quota(checkpoints: Checkpoints, limits: Limits) -> None:
     refused = checkpoints.put(sealed.object_id, 1, session, second)
     assert error(refused) == (413, {"error": "quota_exceeded", "detail": {"quota": quota}})
     # the refusal is audited although its transaction was rolled back (review 1 decision 6)
-    detail = {**quota, "reason": "quota_exceeded", "requested": len(second)}
+    detail = {**quota, "reason": "quota_exceeded", "requested": len(second), "piece": 1}
     assert refusals(checkpoints) == [("denied", session, "context", sealed.object_id, detail)]
     # the refusal deletes nothing: the chunk stored before stays
     assert stored(checkpoints) == [sealed.object_id]
@@ -286,7 +286,7 @@ def test_a_declared_size_above_the_limit_stores_nothing(checkpoints: Checkpoints
     assert stored(checkpoints) == []
     assert desk.rows("SELECT count(*) FROM hub.context_chunk") == [(0,)]
     # the audit row names the declared size, so the refusal is explained although `used` is below the limit
-    detail = {**quota, "reason": "quota_exceeded", "requested": len(first), "declared": total}
+    detail = {**quota, "reason": "quota_exceeded", "requested": len(first), "piece": 0, "declared": total}
     assert refusals(checkpoints) == [("denied", session, "context", sealed.object_id, detail)]
     # a declared size within the limit, or none, is stored and committed as before
     limits(context_max_object_bytes=total)
@@ -321,7 +321,7 @@ def test_the_organisation_quota_counts_every_object_of_the_org(checkpoints: Chec
     assert error(refused) == (413, {"error": "quota_exceeded", "detail": {"quota": quota}})
     # the refusal leaves no object behind and the older checkpoint untouched, but an audit row
     assert stored(checkpoints) == [saved.object_id]
-    detail = {**quota, "reason": "quota_exceeded", "requested": len(sealed.chunks[0])}
+    detail = {**quota, "reason": "quota_exceeded", "requested": len(sealed.chunks[0]), "piece": 0}
     assert refusals(checkpoints) == [("denied", other_session, "context", sealed.object_id, detail)]
     # a chunk that declares its object's size names it in the refusal of the organisation quota as well
     declared = len(sealed.chunks[0])
