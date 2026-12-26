@@ -11,8 +11,8 @@ kind (of `hub.token_usage`), per subscription and organization, per person, subs
 **Who writes them.** The job `subscriptions.sum_usage_days` alone (`step`), one finished UTC hour per transaction, of
 the past `BACK_HOURS` at once, so no push waits for another one's sum. One row per source (`hub.usage_day_fill`) names
 the summed hours: every slot from `folded_from` to `folded_to`. The job moves `folded_to` forward as hours end and
-`folded_from` backward to the oldest stored slot (`fill_to`), the latter once, before the hub that enters the row serves
-a request.
+`folded_from` backward to the oldest stored slot (`fill_to`), the latter once. Before a hub serves a request, the job sums
+what is not summed yet, for a bounded time (`agent_hub.subscriptions.jobs.start_usage_days`).
 
 **A late row.** A write of a slot that is summed already adds only its difference as a row of `hub.token_usage_late` or
 `hub.subscription_usage_late` (a trigger, for every writer; an insert, so it waits for no other push). The job moves
@@ -176,17 +176,16 @@ def hour_of(at: datetime) -> datetime:
     return at.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
 
 
-def enter(connection: Connection, source: Source, now: datetime) -> bool:
+def enter(connection: Connection, source: Source, now: datetime) -> None:
     """Write the source's mark when it is missing: no hour is summed, the hour of now is where both directions begin,
-    and the hour of the oldest stored slot is where the past ends. Whether it was missing."""
+    and the hour of the oldest stored slot is where the past ends."""
     if connection.execute(STATE, {"source": source.name}).fetchone() is not None:
-        return False
+        return
     start = hour_of(now)
     row = connection.execute(source.first).fetchone()
     first = None if row is None else row[0]
     goal = start if first is None else min(start, hour_of(first))
     connection.execute(ENTER, {"source": source.name, "start": start, "goal": goal})
-    return True
 
 
 def _held(connection: Connection, statement: str | None, params: Mapping[str, Any]) -> list[UUID] | None:

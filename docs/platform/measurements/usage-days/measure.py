@@ -10,7 +10,9 @@ process of its own that sends requests signed beforehand, so it takes neither th
 Every figure is the hub's own (`agent_hub.http.timing`), the largest of its case, never an average.
 
 In this order: the migration on the stored rows beside a writer; both routes without a day row (no request meets this
-state: it is the comparison); the job's first pass, which runs before the hub serves; both routes after it, with late
+state: it is the comparison); a first pass that is cut off after `CUT_SECONDS`, as `DAY_START_SECONDS` cuts it at more
+rows: both routes then, and while the passes beside the requests sum the rest, and the next start after such a pass; the
+job's whole first pass, which runs before the hub serves, and every job of a start; both routes after it, with late
 rows, and beside the job's passes and a writer of late rows, for 24 hours, 7, 30 and 90 days with one reader and with six
 at once; the same answers byte for byte without and with the day rows; a push with and without the triggers, one and
 eight writers at once; the deletion of a subscription.
@@ -78,6 +80,8 @@ from agent_hub.cli import SWITCH_INTERVAL_S  # noqa: E402
 from agent_hub.crypto.encoding import format_time  # noqa: E402
 from agent_hub.db.pool import open_served_pool, transaction  # noqa: E402
 from agent_hub.http import timing  # noqa: E402
+from agent_hub.jobs import check_jobs  # noqa: E402
+from agent_hub.registry import JOBS, concat_sequences  # noqa: E402
 from agent_hub.subscriptions import jobs, tokens, usagedays  # noqa: E402
 from agent_hub.subscriptions.outbox import slot_of  # noqa: E402
 from tests.platform.hub.quiet import quiet  # noqa: E402
@@ -93,6 +97,8 @@ MIGRATION = Path(usagedays.__file__).parents[1] / "db" / "migrations" / "2026122
 ROUTES = {"workspace": test_usage_days_timing.ORG_ROUTE, "caller": test_usage_days_timing.ME_ROUTE}
 KEY_REQUESTS = 500
 """The requests of one browser session; the hub allows 600 a minute (`agent_hub.http.limits`)."""
+CUT_SECONDS = 2.0
+"""When the first pass of `cut_off` ends: 90 days take it longer at either volume."""
 LINES: list[str] = []
 
 
@@ -255,13 +261,69 @@ def fill(bench: Bench) -> None:
     """The job's first pass, by its own function: nothing runs beside it, as before the hub serves."""
     timing.TIMINGS = figures = timing.Timings()
     begun = time.perf_counter()
-    steps = jobs.sum_usage_days(bench.live.app.state.hub)
+    steps = jobs.start_usage_days(bench.live.app.state.hub)
     took = time.perf_counter() - begun
     slowest = max(figures.snapshot().statements, key=lambda kept: kept.largest)
     say(
         f"first pass: {took:.1f} s, {steps} steps, slowest statement {slowest.largest * 1000:.1f} ms: {slowest.shape.text[:60]}"
     )
     say(f"the past is summed: {'yes' if all(done for _source, done, _at in bench.marks()) else 'NO'}")
+
+
+def cut(bench: Bench) -> None:
+    """The state right after a first pass that ended after `CUT_SECONDS`."""
+    with bench.database.admin() as admin:
+        admin.execute(f"TRUNCATE {', '.join((*NEW, MARK))}")
+    whole, jobs.DAY_START_SECONDS = jobs.DAY_START_SECONDS, CUT_SECONDS
+    begun = time.perf_counter()
+    steps = jobs.start_usage_days(bench.live.app.state.hub)
+    jobs.DAY_START_SECONDS = whole
+    left = bench.meter.rows(f"SELECT source, (folded_from - fill_to)::text FROM {MARK} ORDER BY 1")
+    say(f"a first pass cut off: {time.perf_counter() - begun:.1f} s, {steps} steps; not summed: {left}")
+
+
+def cut_off(bench: Bench) -> None:
+    """Requests while the past is only partly summed, and how long that lasts: beside the passes of the hub, and with
+    the hub's next start."""
+    cut(bench)
+    bench.cases("cut off", 3, 1)
+    hub, begun = bench.live.app.state.hub, time.perf_counter()
+
+    def job() -> None:
+        while jobs.sum_usage_days(hub):
+            time.sleep(jobs.DAY_SECONDS)
+
+    thread = threading.Thread(target=job)
+    thread.start()
+    over, slowest = 0.0, 0.0
+    while thread.is_alive():
+        for route in ROUTES:
+            request, statement, _count = bench.read(route, "90 d", 1, 1)
+            slowest = max(slowest, request, statement)
+            if max(request, statement) > 100:
+                over = time.perf_counter() - begun
+    thread.join()
+    say(
+        f"beside the requests: summed after {time.perf_counter() - begun:.1f} s; 90 days with one reader at most"
+        f" {slowest:.1f} ms, the last one over 100 ms after {over:.1f} s"
+    )
+    cut(bench)
+    begun = time.perf_counter()
+    steps = jobs.start_usage_days(hub)
+    say(f"the next start: {time.perf_counter() - begun:.1f} s, {steps} steps")
+    say(f"the past is summed: {'yes' if all(done for _source, done, _at in bench.marks()) else 'NO'}")
+    with bench.database.admin() as admin:
+        admin.execute(f"TRUNCATE {', '.join((*NEW, MARK))}")
+
+
+def starts(bench: Bench) -> None:
+    """Every job of a start once more: what a later start of the hub waits for."""
+    for job in check_jobs(concat_sequences(JOBS)):
+        if job.at_start:
+            run = jobs.start_usage_days if job.name == "subscriptions.sum_usage_days" else job.run
+            begun = time.perf_counter()
+            run(bench.live.app.state.hub)
+            say(f"at a later start, {job.name}: {(time.perf_counter() - begun) * 1000:.1f} ms")
 
 
 def beside(bench: Bench) -> None:
@@ -421,7 +483,9 @@ def main() -> None:
             for route in ROUTES:  # the warm-up of the hub, not measured
                 bench.read(route, "24 h", 6, 5)
             bench.cases("no day rows", 3, 1)
+            cut_off(bench)
             fill(bench)
+            starts(bench)
             quiet(bench.database, *OLD, *NEW)
             bench.cases("after", 30, 10)
             for table in (*OLD[:2], *NEW):

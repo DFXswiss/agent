@@ -6,6 +6,7 @@ begin at, with late rows and corrections -; a push waits for no other push and f
 
 from __future__ import annotations
 
+import itertools
 import json
 import random
 import secrets
@@ -628,8 +629,8 @@ def test_one_hub_process_sums_at_a_time(meter: Meter, use: Use) -> None:
 def test_the_pass_before_the_hub_serves_sums_the_whole_past(
     meter: Meter, use: Use, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The pass that enters the marks makes no pause and knows no number of steps, so no request reads the five-minute
-    rows of a long span; every later pass ends after its steps, each followed by a pause."""
+    """The first pass of a hub makes no pause and knows no number of steps, so no request reads the five-minute rows of
+    a long span; every later pass ends after its steps, each followed by a pause."""
     use.write(50)
     monkeypatch.setattr(jobs, "DAY_STEPS", 3)
     pauses: list[float] = []
@@ -638,30 +639,46 @@ def test_the_pass_before_the_hub_serves_sums_the_whole_past(
         for table in ("token_usage", "subscription_usage")
         for (first,) in meter.rows(f"SELECT min(slot) FROM hub.{table}")
     ]
-    assert jobs.sum_usage_days(_context(meter), sleep=pauses.append) == sum(past) > 2 * jobs.DAY_STEPS
+    monkeypatch.setattr(jobs, "sum_usage_days", partial(jobs.sum_usage_days, sleep=pauses.append))
+    run, hub = jobs.DaySums(), _context(meter)
+    assert run(hub) == sum(past) > 2 * jobs.DAY_STEPS
     for source in usagedays.SOURCES:
         [(folded_from, _folded_to, fill_to)] = meter.rows(MARK, source.name)
         assert folded_from == fill_to
     assert pauses == []
-    assert jobs.sum_usage_days(_context(meter, NOW + 5 * HOUR), sleep=pauses.append) == 6
+    hub.clock = lambda: NOW + 5 * HOUR
+    assert run(hub) == 6
     assert pauses == [jobs.DAY_PAUSE_SECONDS] * 6
+    # the next start of the hub: all the hours that ended meanwhile, again without a pause
+    assert run(_context(meter, NOW + 12 * HOUR)) == 18
+    assert len(pauses) == 6
     [job] = [job for job in jobs.JOBS if job.name == "subscriptions.sum_usage_days"]
-    assert (job.at_start, job.interval_seconds, job.run) == (True, jobs.DAY_SECONDS, jobs.sum_usage_days)
+    assert (job.at_start, job.interval_seconds, type(job.run)) == (True, jobs.DAY_SECONDS, jobs.DaySums)
 
 
 def test_the_first_pass_does_not_hold_up_the_start_for_long(
     meter: Meter, use: Use, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """After `DAY_START_SECONDS` the hub serves: the answers are the same, and the later passes sum what is left."""
+    """After `DAY_START_SECONDS` the hub serves with the newest hours of both sources summed: the answers are the same,
+    and the passes beside the requests or the next start sum what is left."""
     use.write(50)
-    monkeypatch.setattr(jobs, "DAY_START_SECONDS", 0.0)
-    assert jobs.sum_usage_days(_context(meter)) == 0
+    seconds = itertools.count()  # each look at the time is one second later
+    with monkeypatch.context() as patch:
+        patch.setattr(jobs, "time", SimpleNamespace(monotonic=lambda: next(seconds)))
+        patch.setattr(jobs, "DAY_START_SECONDS", 5)
+        assert jobs.start_usage_days(_context(meter)) == 4
     for source in usagedays.SOURCES:
-        [(folded_from, _folded_to, fill_to)] = meter.rows(MARK, source.name)
+        [(folded_from, folded_to, fill_to)] = meter.rows(MARK, source.name)
+        assert folded_to - folded_from == 2 * usagedays.BACK_HOURS * HOUR
         assert folded_from > fill_to
     use.equal()
-    assert _all(meter) > 0
+    use.steps(1)
+    assert jobs.start_usage_days(_context(meter)) > 2
+    for source in usagedays.SOURCES:
+        [(folded_from, _folded_to, fill_to)] = meter.rows(MARK, source.name)
+        assert folded_from == fill_to
     use.equal()
+    assert _all(meter) == 0
 
 
 def test_a_restore_takes_no_lock_per_hour(meter: Meter, use: Use) -> None:
