@@ -2,7 +2,7 @@
 
 | Route | Right |
 |---|---|
-| `GET /v1/workgroups/{wg}/agent-profiles` | `wg:read`: every profile usable in the workgroup, the type classes |
+| `GET /v1/workgroups/{wg}/agent-profiles` | `wg:read`: the usable profiles (`limit`: the first), the type classes |
 | `PUT /v1/workgroups/{wg}/agent-profiles/{name}` | `wg:write`: create or change an own profile of the workgroup |
 | `DELETE /v1/workgroups/{wg}/agent-profiles/{name}` | `wg:write` |
 | `PUT /v1/orgs/{org}/agent-profiles/{name}` | `org:admin`: create or change an own profile of the organization |
@@ -44,6 +44,9 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.credentials.eligibility import org_device_ids
 from agent_hub.device.features import AGENT_PROFILES, outdated_devices
 from agent_hub.errors import HubError
+from agent_hub.events import totals
+from agent_hub.events.paging import LIST_MAX
+from agent_hub.events.routes import parse_count
 from agent_hub.features import TASK_HANDLING
 from agent_hub.github.identities import MAX_DETAIL_DEVICES
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -175,8 +178,12 @@ def _reconcile_org(context: HubContext, connection: Any, org: UUID) -> list[UUID
 @router.get(
     "/v1/workgroups/{wg}/agent-profiles", auth="browser", right="wg:read", read_resource="workgroup.agent_profiles"
 )
-async def list_profiles(context: Context, principal: CurrentPrincipal, wg: str) -> dict[str, Any]:
+async def list_profiles(
+    context: Context, principal: CurrentPrincipal, wg: str, limit: str | None = None
+) -> dict[str, Any]:
     user, wg_id = user_id(principal), path_id(wg)
+    # `limit` (1 to 200): the first profiles by name with the `total` of them all; without it every profile, no total
+    first = None if limit is None else parse_count(totals.bounded_limit(limit), LIST_MAX, 1, LIST_MAX)
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.WG_READ, wg_id=wg_id)
@@ -184,7 +191,9 @@ async def list_profiles(context: Context, principal: CurrentPrincipal, wg: str) 
         if not context.config.features.enabled(TASK_HANDLING):
             # the feature off: its built-in profile is shown nowhere (ADR-1012 section 6)
             listing = [item for item in listing if item["name"] != model.TASK_ORCHESTRATOR]
-        return {"profiles": listing, "classes": {**CLASSES, **RIGHTS}}  # the rights are chosen like types (ADR-912)
+        total = {} if first is None else {"total": min(len(listing), totals.TOTAL_MAX + 1)}
+        # the rights are chosen like types (ADR-912)
+        return {"profiles": listing[:first], "classes": {**CLASSES, **RIGHTS}, **total}
 
     return await _in_transaction(context, work)
 

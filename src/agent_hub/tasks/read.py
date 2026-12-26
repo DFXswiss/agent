@@ -125,8 +125,7 @@ MINE_SQL = (
 )
 """A task of one person ("My tasks", the query `mine=1`; parameters: the user four times): the person created it or is
 assigned to it - the task's owner or its person is that user or an agent account of that user (ADR-082: an agent acts
-for its user). The agents are read once into an array (as `agent_hub.audit.query.ACCOUNT_ROWS` does), never per task
-row."""
+for its user). The agents are read once into an array, never per task row."""
 
 
 @dataclass(frozen=True)

@@ -38,6 +38,23 @@ def test_malformed_cursors_are_request_invalid(text: str) -> None:
     assert (caught.value.code, caught.value.detail) == ("request_invalid", {"pointers": ["/before"]})
 
 
+def test_a_cursor_too_long_or_nested_too_deep_is_request_invalid(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A cursor longer than the contract admits is refused before anything is decoded; JSON nested deeper than the
+    parser reads (a `RecursionError`, reached here only without the length bound) is refused as well."""
+    longest = paging.encode_cursor(AT, "a" * 161)
+    assert len(longest) == paging.CURSOR_MAX
+    assert paging.decode_cursor(longest) == (AT, "a" * 161)
+    deep = b64u_encode(b"[" * 12000)
+    for text in (deep, paging.encode_cursor(AT, "a" * 162)):
+        with pytest.raises(HubError) as caught:
+            paging.window(text, None, 7)
+        assert (caught.value.code, caught.value.detail) == ("request_invalid", {"pointers": ["/before"]})
+    monkeypatch.setattr(paging, "CURSOR_MAX", len(deep))
+    with pytest.raises(HubError) as caught:
+        paging.decode_cursor(deep)
+    assert caught.value.detail == {"pointers": ["/before"]}
+
+
 def test_a_key_the_list_cannot_use_is_request_invalid() -> None:
     with pytest.raises(HubError):
         paging.decode_cursor(paging.encode_cursor(AT, "not-a-uuid"), UUID)

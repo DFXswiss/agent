@@ -1,0 +1,29 @@
+{
+  "rows": [
+    {
+      "seq": 120,
+      "at": "2026-11-21T12:00:00.000Z",
+      "actor_id": null,
+      "actor_kind": "hub",
+      "action": "pr.merge_request",
+      "result": "ok",
+      "org_id": "01930001-0000-7000-8000-000000000001",
+      "wg_id": "01930002-0000-7000-8000-000000000002",
+      "task_id": null,
+      "session_id": null,
+      "device_id": null,
+      "target_kind": "merge_request",
+      "target_id": "01930021-0000-7000-8000-000000000021",
+      "detail": {
+        "event": "queued",
+        "origin": "auto_merge",
+        "state": "queued",
+        "reason": null,
+        "attempts": 0
+      },
+      "event_id": null
+    }
+  ],
+  "next_before": null,
+  "total": 1
+}

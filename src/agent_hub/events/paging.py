@@ -30,6 +30,8 @@ LIST_DEFAULT = 50
 LIST_MAX = 200
 CAP_LARGE = 10000
 """The cap of the device lists, the whiteboard history and the embedded platform log."""
+CURSOR_MAX = 256
+"""The longest text taken as a cursor (`contracts/common.json#/$defs/q_before`); one the hub writes is far shorter."""
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
@@ -40,15 +42,18 @@ def encode_cursor(at: datetime, key: str) -> str:
 
 
 def decode_cursor(text: str, parse_key: Callable[[str], Any] = str) -> tuple[datetime, Any]:
-    """`(at, key)` of a cursor, the key converted by `parse_key`; anything else is `400 request_invalid`."""
+    """`(at, key)` of a cursor, the key converted by `parse_key`; anything else is `400 request_invalid`: longer than
+    `CURSOR_MAX` before anything is decoded, and also JSON nested too deep to read."""
     try:
+        if len(text) > CURSOR_MAX:
+            raise ValueError("cursor too long")
         data = json.loads(b64u_decode(text))
         at = EPOCH + timedelta(microseconds=data["at"])
         key = data["id"]
         if not isinstance(key, str) or encode_cursor(at, key) != text:
             raise ValueError("not a cursor")
         return at, parse_key(key)
-    except (CryptoError, ValueError, TypeError, KeyError, OverflowError):
+    except (CryptoError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
         raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
 
 

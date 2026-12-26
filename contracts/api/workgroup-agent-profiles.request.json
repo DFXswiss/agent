@@ -2,8 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-agent-profiles.request.json",
   "title": "GET /v1/workgroups/{wg}/agent-profiles request",
-  "description": "query parameters",
+  "description": "query parameters; `limit`: only the first profiles by name, with the `total` of them all",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
+    }
+  },
   "additionalProperties": false
 }

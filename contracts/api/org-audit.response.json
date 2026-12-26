@@ -198,6 +198,12 @@
       "additionalProperties": {
         "$ref": "objects.json#/$defs/audit_agent"
       }
+    },
+    "total": {
+      "description": "only for a page (`before` or `limit`) of the rows `pr.merge_request` of one `target`, filtered by nothing else than `wg`, `from` and `to`: every such row the reader may read; counted in the statement of the rows and bounded: 1001 means more than 1000; absent when the history has more than 5000 rows and the newest 5000 hold fewer than 1001 such rows; it does not depend on the cursor, but may change between two requests",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1001
     }
   },
   "required": [

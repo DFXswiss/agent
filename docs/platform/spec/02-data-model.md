@@ -2674,6 +2674,11 @@ may only read and insert; 08-monitoring.md section 4.1).
     All three are built concurrently (migration `20261214164819_routing_indexes`).
     The partial index `audit_org_target_newest` (`org_id`, `target_id`, `(- seq)`) WHERE both are set and `seq > 0` serves the list's filter `target` (ADR-1660 amendment of 2026-12-18), which reads at most a window of the target's newest rows per request in the order `(- seq)` that only this index and the next return (`agent_hub.audit.query.target_window_statement`).
     The partial index `audit_org_target_action_newest` (`org_id`, `target_id`, `action`, `(- seq)`) WHERE both are set and `action IS NOT NULL` narrows that window to one action without dotted children; migration `20261218203702_audit_target_action` builds both concurrently and drops `audit_org_target` of migration `20261218190123_audit_target`.
+    The partial index `audit_merge_history` (`org_id`, `target_id`, `(- seq)`, including `seq`, `at`, `wg_id` and `actor_id`) WHERE both are set, `action = 'pr.merge_request'` and `seq > 0` counts the decision history of a merge request (`agent_hub.audit.query.history_count`; migration `20261226195748_audit_merge_history`).
+    The partial indexes `audit_account_own` and `audit_account_own_month` (`actor_id`, the UTC day or the first day of the UTC month of `at`, `(- seq)`) hold the rows outside any organization that no device wrote.
+    `audit_account_agent` and `audit_account_agent_month` (`agent_id`, the same day or month, `(- seq)`) hold the rows of agents.
+    All four include `at` and `seq` and leave out the spread rows of moves, which no list answers; the account audit finds its page and its total from them alone (`agent_hub.audit.query.account_statement`).
+    Migration `20261226104000_audit_account_total` builds them concurrently and drops `audit_agent_at` of migration `0084_audit_time_window`.
     `seq` is gapless as written; after `agent-hub audit prune-reads --apply` (ADR-063 §6) the rows up to the anchor of `audit_anchor` have gaps where the legacy read rows went, and from the anchor on `seq` is gapless again.
 - Table: `audit_checkpoint` [AO]
   - Columns: (`hub_key_id`,`seq`) PK, `hash`, `published_at`, `signature`

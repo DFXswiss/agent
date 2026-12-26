@@ -19,8 +19,9 @@ import pytest
 from agent_core.signing import b64url_decode
 from agent_hub.config import LIMITS
 from agent_hub.crypto import invite as invite_format
-from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.crypto.encoding import b64u_encode, format_time, parse_time
 from agent_hub.db.migrate import compose, load_migrations
+from agent_hub.events import paging, totals
 from agent_hub.invites import orgs as invite_orgs
 from agent_hub.orgs.append import append_batch
 from agent_hub.orgs.projections import rebuild_org
@@ -435,6 +436,7 @@ def test_list_pages_with_a_stable_order(world: World, monkeypatch: pytest.Monkey
         [same[2], older.invite_id],
         True,
     )
+    assert (first["total"], second["total"]) == (4, 4)  # every page names the hub's total of the list
     whole = draft.founder.browser.get(url).json()
     assert [item["invite_id"] for item in whole["invites"]] == [*same, older.invite_id]
     assert set(whole) == {"invites"}
@@ -445,12 +447,97 @@ def test_list_pages_with_a_stable_order(world: World, monkeypatch: pytest.Monkey
     assert empty.founder.browser.get(f"/v1/orgs/{empty.id}/invites", params={"limit": "5"}).json() == {
         "invites": [],
         "next_before": None,
+        "total": 0,
     }
-    for before in ("x", "eyJhdCI6MSwiaWQiOjF9"):
+    for before in ("", "x", "eyJhdCI6MSwiaWQiOjF9"):
         response = draft.founder.browser.get(url, params={"before": before}, extensions={"contract": False})
         assert (response.status_code, response.json()) == (
             400,
             {"error": "request_invalid", "detail": {"pointers": ["/before"]}},
+        )
+
+
+def test_a_malformed_page_is_refused(world: World) -> None:
+    """Also a `limit` of more digits than Python converts and a cursor nested deeper than the JSON reader goes."""
+    draft = world.public_org()
+    refused = [("limit", value) for value in ("", "0", "201", "x", "1" * 4301)]
+    refused += [("before", value) for value in ("", "x", b64u_encode(b"[" * 12000))]
+    for name, value in refused:
+        url = f"/v1/orgs/{draft.id}/invites"
+        response = draft.founder.browser.get(url, params={name: value}, extensions=NO_CONTRACT)
+        assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+
+
+def test_the_filters_keep_rows_and_total_alike(
+    world: World, browser: FakeBrowser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`kind` and `state` (03-api.md section 4.2): `open` is the row's state, `current` also a used invitation until its
+    expiry; both with and without a page, and the total counts the rows the filters keep."""
+    draft = world.public_org()
+    url = f"/v1/orgs/{draft.id}/invites"
+    revoked = create_invitation(draft)
+    assert revoke_invitation(draft, revoked).status_code == 200
+    short = create_invitation(draft, seconds=HOUR)
+    world.hub.clock.advance(1)
+    device = create_invitation(draft, kind="device").invite_id
+    world.hub.clock.advance(1)
+    used = create_invitation(draft)
+    actor, _account = registered_actor(browser, used.invite_id)
+    assert accept(draft, actor, used).status_code == 200
+    world.hub.clock.advance(1)
+    person = create_invitation(draft).invite_id
+    world.hub.clock.advance(HOUR)  # `short` has expired
+
+    def kept(**query: str) -> list[str]:
+        whole = draft.founder.browser.get(url, params=query).json()
+        page = draft.founder.browser.get(url, params={**query, "limit": "1"}).json()
+        found = [item["invite_id"] for item in whole["invites"]]
+        assert "total" not in whole
+        assert ([item["invite_id"] for item in page["invites"]], page["total"]) == (found[:1], len(found))
+        return found
+
+    assert kept() == [person, used.invite_id, device, *sorted((revoked.invite_id, short.invite_id), reverse=True)]
+    assert kept(state="current") == [person, used.invite_id, device]
+    assert kept(state="open") == [person, device]
+    assert kept(kind="device") == [device]
+    assert kept(kind="user", state="open") == [person]
+    assert kept(kind="device", state="current") == [device]
+    second = draft.founder.browser.get(url, params={"state": "open", "limit": "1"}).json()
+    rest = draft.founder.browser.get(url, params={"state": "open", "before": second["next_before"]}).json()
+    assert ([item["invite_id"] for item in rest["invites"]], rest["total"], rest["next_before"]) == ([device], 2, None)
+    monkeypatch.setattr(totals, "TOTAL_MAX", 1)
+    assert draft.founder.browser.get(url, params={"limit": "1"}).json()["total"] == 2  # more than the bound
+
+
+def test_the_longest_invitation_still_stands_in_the_filtered_list(world: World) -> None:
+    """`_STANDS_WITHIN` bounds the read by the creation time: it never drops an invitation that still stands."""
+    draft = world.public_org()
+    invitation = create_invitation(draft, seconds=LIMITS["invite_max_seconds"])
+    assert invitation.response.status_code == 200
+    world.hub.clock.advance(LIMITS["invite_max_seconds"] - 1)
+    now = world.hub.clock()
+    for state in invite_orgs.STATES:
+        with world.hub.pool.connection() as connection:
+            found = invite_orgs.listing(
+                connection,
+                org_id=UUID(draft.id),
+                user=UUID(draft.founder.id),
+                now=now,
+                window=paging.window(None, "10", 1000),
+                only=invite_orgs.Filter(state=state),
+            )
+        assert ([item["invite_id"] for item in found["invites"]], found["total"]) == ([invitation.invite_id], 1)
+
+
+def test_an_unknown_filter_is_refused(world: World) -> None:
+    draft = world.public_org()
+    refused = [("kind", "agent"), ("kind", ""), ("state", "expired"), ("state", "")]
+    for name, value in refused:
+        url = f"/v1/orgs/{draft.id}/invites"
+        response = draft.founder.browser.get(url, params={name: value}, extensions=NO_CONTRACT)
+        assert (response.status_code, response.json()) == (
+            400,
+            {"error": "request_invalid", "detail": {"pointers": [f"/{name}"]}},
         )
 
 

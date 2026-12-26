@@ -8,6 +8,8 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.crypto.encoding import b64u_encode
+from agent_hub.events import totals
 from agent_hub.loki import release
 from tests.platform.hub.loki.support import QUERY, Logs
 from tests.platform.hub.operations.support import Ops
@@ -123,7 +125,26 @@ def test_the_record_of_the_log_queries_newest_first_and_paged(logs: Logs) -> Non
     assert [row["operation_id"] for row in page["queries"]] == [second]
     status, rest = view(logs, limit="1", before=page["next_before"])
     assert ([row["operation_id"] for row in rest["queries"]], rest["next_before"]) == ([first], None)
+    # every page names the hub's total of the workgroup's queries, the answer without a page none
+    assert (page["total"], rest["total"], "total" in body) == (2, 2, False)
     assert view(logs, before="not-a-cursor")[0] == 400
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("before", ""),
+        pytest.param("before", b64u_encode(b"[" * 12000), id="nested deeper than the JSON reader goes"),
+        ("limit", ""),
+        ("limit", "0"),
+        ("limit", "201"),
+        pytest.param("limit", "1" * 4301, id="more digits than Python converts"),
+    ],
+)
+def test_a_malformed_page_of_the_record_is_refused(logs: Logs, name: str, value: str) -> None:
+    url = f"/v1/workgroups/{logs.scene.wg}/logs"
+    response = logs.scene.reader.browser.get(url, params={name: value}, extensions={"contract": False})
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
 
 
 def test_the_capped_answer_says_when_it_was_cut(logs: Logs, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -134,6 +155,18 @@ def test_the_capped_answer_says_when_it_was_cut(logs: Logs, monkeypatch: pytest.
     monkeypatch.setattr(release, "QUERIES_CAP", 1)
     status, body = view(logs)
     assert (status, len(body["queries"]), body["truncated"]) == (200, 1, True)
+
+
+def test_the_total_counts_the_queries_of_the_workgroup_alone(logs: Logs, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert view(logs, limit="1")[1]["total"] == 0
+    logs.earlier(owner=logs.scene.writer.id, task=new_id(), count=4, finished=True)
+    logs.desk.execute(
+        "UPDATE hub.log_query SET wg_id = %s WHERE operation_id = (SELECT operation_id FROM hub.log_query LIMIT 1)",
+        new_id(),
+    )
+    assert view(logs, limit="1")[1]["total"] == 3
+    monkeypatch.setattr(totals, "TOTAL_MAX", 1)
+    assert view(logs, limit="1")[1]["total"] == 2  # more than the bound
 
 
 def test_a_query_still_running_has_no_outcome_yet(logs: Logs) -> None:

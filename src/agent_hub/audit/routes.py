@@ -19,6 +19,7 @@ from uuid import UUID
 from fastapi import Query
 
 from agent_hub.audit import query, verification
+from agent_hub.events import totals
 from agent_hub.events.routes import parse_count
 from agent_hub.features import MERGE_REQUESTS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -38,9 +39,12 @@ def _list(
     window: query.Window,
     before: str | None,
     limit: int,
+    paged: bool,
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        return query.list_audit(connection, org, user, filters=filters, before=before, limit=limit, window=window)
+        return query.list_audit(
+            connection, org, user, filters=filters, before=before, limit=limit, window=window, paged=paged
+        )
 
 
 def _verify(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
@@ -88,9 +92,12 @@ async def get_audit(
         }
     )
     window = query.parse_window(start, end)
+    paged = before is not None or limit is not None  # only a request for a page names the total of a history
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(
-        functools.partial(_list, context, user, org_id, filters=filters, window=window, before=before, limit=count)
+        functools.partial(
+            _list, context, user, org_id, filters=filters, window=window, before=before, limit=count, paged=paged
+        )
     )
 
 
@@ -100,9 +107,11 @@ async def get_audit_verify(context: Context, principal: CurrentPrincipal, org: s
     return await asyncio.to_thread(_verify, context, user, path_id(org))
 
 
-def _account(context: HubContext, user: UUID, before: str | None, limit: int, window: query.Window) -> dict[str, Any]:
+def _account(
+    context: HubContext, user: UUID, *, before: str | None, limit: int, window: query.Window, counted: bool
+) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        return query.list_account_audit(connection, user, before=before, limit=limit, window=window)
+        return query.list_account_audit(connection, user, before=before, limit=limit, window=window, counted=counted)
 
 
 @router.get("/v1/me/audit", auth="browser", right="user", read_resource="me.audit")
@@ -116,6 +125,10 @@ async def get_account_audit(
     end: str | None = Query(default=None, alias="to"),
 ) -> dict[str, Any]:
     """The caller's account audit (`agent_hub.audit.query.list_account_audit`, KOR-24)."""
-    count = parse_count(limit, query.LIST_DEFAULT, 1, query.LIST_MAX)
+    count = parse_count(totals.bounded_limit(limit), query.LIST_DEFAULT, 1, query.LIST_MAX)
     window = query.parse_window(start, end)
-    return await asyncio.to_thread(_account, context, cast(UUID, principal.principal_id), before, count, window)
+    counted = before is not None or limit is not None  # a request for a page names the total, one without none
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(
+        functools.partial(_account, context, user, before=before, limit=count, window=window, counted=counted)
+    )

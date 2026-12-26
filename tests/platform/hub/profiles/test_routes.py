@@ -7,9 +7,11 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.device.features import AGENT_PROFILES
+from agent_hub.events import totals
 from agent_hub.features import TASK_HANDLING
 from agent_hub.profiles.model import BUILTIN, CLASSES, ORCHESTRATOR, RIGHTS, TASK_ORCHESTRATOR
 from agent_hub.stream.publish import MemoryPublisher
@@ -37,8 +39,8 @@ def _org(ops: Ops, actor: Actor, name: str, body: dict[str, Any] | None = READER
     return actor.browser.put(path, json=body, **options)
 
 
-def _listing(ops: Ops, actor: Actor) -> Any:
-    return actor.browser.get(f"/v1/workgroups/{ops.desk.wg}/agent-profiles")
+def _listing(ops: Ops, actor: Actor, **options: Any) -> Any:
+    return actor.browser.get(f"/v1/workgroups/{ops.desk.wg}/agent-profiles", **options)
 
 
 def _announce(ops: Ops, *features: str) -> None:
@@ -61,6 +63,28 @@ def test_the_listing_names_the_roles_and_the_classes(ops: Ops) -> None:
     assert _listing(ops, ops.scene.stranger).status_code == 404
 
 
+def test_the_total_of_the_profiles_is_bounded_as_every_total(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """More profiles than `TOTAL_MAX` are named as one more than it (`agent_hub.events.totals`), never counted on."""
+    every = len(BUILTIN)
+    for bound, total in ((every, every), (every - 1, every), (every - 2, every - 1)):
+        monkeypatch.setattr(totals, "TOTAL_MAX", bound)
+        assert _listing(ops, ops.scene.reader, params={"limit": "1"}).json()["total"] == total
+
+
+def test_a_limit_names_the_first_profiles_and_the_total_of_all(ops: Ops) -> None:
+    assert _wg(ops, ops.scene.writer, "aa-reader").status_code == 200
+    whole = _listing(ops, ops.scene.reader).json()
+    assert "total" not in whole
+    names = [item["name"] for item in whole["profiles"]]
+    assert names == sorted([*BUILTIN, "aa-reader"])
+    for limit in (1, 2, 200):
+        first = _listing(ops, ops.scene.reader, params={"limit": str(limit)}).json()
+        assert first == {**whole, "profiles": whole["profiles"][:limit], "total": len(names)}
+    for refused in ("", "0", "201", "x", "1" * 4301):  # the last one has more digits than Python converts
+        response = _listing(ops, ops.scene.reader, params={"limit": refused}, extensions={"contract": False})
+        assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+
+
 @switched_off
 def test_with_task_handling_off_the_listing_leaves_out_the_orchestrator_session_profile(ops: Ops) -> None:
     """ADR-1012 section 6: while the feature is off nothing of it is shown, also not its built-in profile."""
@@ -70,6 +94,8 @@ def test_with_task_handling_off_the_listing_leaves_out_the_orchestrator_session_
     names = [item["name"] for item in response.json()["profiles"]]
     assert names == sorted(set(BUILTIN) - {TASK_ORCHESTRATOR})
     assert ORCHESTRATOR in names
+    # a total never counts what the listing leaves out
+    assert _listing(ops, ops.scene.reader, params={"limit": "1"}).json()["total"] == len(names)
 
 
 def test_a_writer_defines_a_workgroup_profile(ops: Ops, published: MemoryPublisher) -> None:

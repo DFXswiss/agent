@@ -8,9 +8,10 @@
   (`unchanged`).
 - **View** (`view`, `wg:read`): whether the workgroup is released (by whom, since when), whether the hub holds a login
   at the log store at all (`configured`), and the record of its log queries, newest first and paged (ADR-086 section
-  2, key `(started_at, operation_id/attempt)`): task, session, task owner, the person of the turn, the LogQL text, the
-  time range, limit and direction, the outcome and the number of entries - never a log line. The readers of the
-  workgroup see the same queries in the history of its tasks already; this is their one list.
+  2, key `(started_at, operation_id/attempt)`; every page with the bounded `total`, `agent_hub.events.totals`): task,
+  session, task owner, the person of the turn, the LogQL text, the time range, limit and direction, the outcome and the
+  number of entries - never a log line. The readers of the workgroup see the same queries in the history of its tasks
+  already; this is their one list.
 """
 
 from __future__ import annotations
@@ -24,12 +25,17 @@ import psycopg
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.errors import HubError
-from agent_hub.events import paging
+from agent_hub.events import paging, totals
 from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
 QUERIES_CAP = 200
 """The rows of the capped answer of an old client (no `before`, no `limit`)."""
+_LISTED = (
+    "operation_id, attempt, task_id, session_id, owner_id, triggered_by, logql, range_start, range_end, row_limit,"
+    " direction, outcome, entries, started_at, finished_at"
+)
+"""The columns of a log query as `_query` reads them."""
 
 
 def _time(moment: datetime | None) -> str | None:
@@ -84,27 +90,28 @@ def _query(row: tuple[Any, ...]) -> dict[str, Any]:
 
 def view(connection: Connection, wg: UUID, *, configured: bool, page: paging.Window) -> dict[str, Any]:
     """The answer of `GET /v1/workgroups/{wg}/logs` (module docstring); the caller checked `wg:read`."""
-    params: dict[str, Any] = {"wg": wg, "limit": page.limit + 1}
+    params: dict[str, Any] = {"wg": wg}
     keyset = ""
     if page.before is not None:
         params["at"], (params["id"], params["attempt"]) = page.before
         keyset = " AND (started_at, operation_id, attempt) < (%(at)s, %(id)s, %(attempt)s)"
-    rows, more = paging.cut(
-        connection.execute(
-            "SELECT operation_id, attempt, task_id, session_id, owner_id, triggered_by, logql, range_start, range_end,"
-            " row_limit, direction, outcome, entries, started_at, finished_at FROM hub.log_query"
-            f" WHERE wg_id = %(wg)s{keyset} ORDER BY started_at DESC, operation_id DESC, attempt DESC"
-            " LIMIT %(limit)s",
-            params,
-        ).fetchall(),
-        page.limit,
+    found = totals.read(
+        connection,
+        page,
+        params,
+        count="SELECT 1 FROM hub.log_query WHERE wg_id = %(wg)s",
+        rows=f"SELECT {_LISTED} FROM hub.log_query"
+        f" WHERE wg_id = %(wg)s{keyset} ORDER BY started_at DESC, operation_id DESC, attempt DESC LIMIT %(limit)s",
+        columns=_LISTED,
+        order="r.started_at DESC, r.operation_id DESC, r.attempt DESC",
     )
-    last = rows[-1] if more else None
+    last = found.rows[-1] if found.more else None
     return {
         **_release(connection, wg),
         "configured": configured,
-        "queries": [_query(row) for row in rows],
+        "queries": [_query(row) for row in found.rows],
         **page.extra(None if last is None else (last[13], f"{last[0]}/{last[1]}")),
+        **found.fields,
     }
 
 
