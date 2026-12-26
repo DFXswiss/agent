@@ -597,10 +597,7 @@ def check(place: Place, config: Config, content: bytes, last: Mapping[str, Any])
     release = parse_release(order.text)
     in_time(place, release)
     check_signatures(place, config, order)
-    script = check_commit(place, config, order, release, last.get("floor"))
-    if place.now() >= release.not_after:  # it may have expired while the commit was fetched
-        raise Refused("approval_expired")
-    return order, script
+    return order, check_commit(place, config, order, release, last.get("floor"))
 
 
 def install(place: Place, commit: str, script: bytes) -> None:

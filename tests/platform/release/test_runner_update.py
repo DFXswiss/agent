@@ -35,6 +35,7 @@ answers of `agent-runner` per release. Every command the script runs goes throug
 from __future__ import annotations
 
 import dataclasses
+import errno
 import gzip
 import hashlib
 import importlib.util
@@ -238,6 +239,12 @@ class FakeDevice:
         """Every `workvm install` (as root)."""
         self.sources: list[list[str]] = []
         """Every checkout of the update service's own clone (as root)."""
+        self.source_tries: list[int] = []
+        """The return codes of the next checkouts, before `fail` counts."""
+        self.asked: list[str] = []
+        """What root asked the update service's own clone about files of the release."""
+        self.clone_lies = False
+        """The runner account changed its clone: it names another version, script and checksum."""
         self.workvm_rc = 0
         self.accounts = {"HOME": "/var/runner-home", "USER": "runner", "LOGNAME": "runner", "SHELL": "/bin/zsh"}
         """What launchd sets for the runner account (`System.account`)."""
@@ -376,12 +383,15 @@ class FakeDevice:
         if argv[:2] == ["/usr/bin/env", "-i"]:  # `workvm install` as root with the daemon's settings
             if "read-tree" in argv:  # the source a device that updates itself installs from
                 self.sources.append(argv)
-                return ru.Done(self.fail.get("read-tree", 0))
+                return ru.Done(self.source_tries.pop(0) if self.source_tries else self.fail.get("read-tree", 0))
+            if ru.GIT in argv:
+                own = argv.index("--git-dir") + 1
+                assert argv[own] == str(self.service / "repo.git")
+                self.asked.append(argv[-1])
+                return self.as_user(["git", "-C", *argv[own:]])
             assert f"AGENT_RUNNER_HOME={self.home}" in argv
-            if ru.INSTALL_BOOT in argv:
-                self.installs.append(argv[argv.index(sys.executable) :])
-                return ru.Done(self.workvm_rc)
-            self.installs.append(argv[argv.index("agent_runner") + 1 :])
+            own = ru.INSTALL_BOOT in argv
+            self.installs.append(argv[argv.index(sys.executable) if own else argv.index("agent_runner") + 1 :])
             return ru.Done(self.workvm_rc)
         assert argv[0] == "launchctl"
         return self.launchctl(argv[1:])
@@ -435,6 +445,8 @@ class FakeDevice:
             return ru.Done(failed)
         if word == "git":
             sub = argv[3] if argv[1] == "-C" else argv[1]
+            if self.clone_lies and argv[2] == str(self.base / "repo.git") and ":" in argv[-1] and sub != "fetch":
+                return ru.Done(0, json.dumps({"claude_code": "9.9.9"}))
             if sub in ("clone", "init"):
                 Path(argv[-1]).mkdir(parents=True)
             elif sub == "worktree" and argv[4] == "add":  # a release of this change: it has the drain
@@ -775,6 +787,7 @@ def test_a_release_touches_only_what_it_changes(
 
 def test_an_exact_release_switches_a_runner_it_does_not_change(device: FakeDevice) -> None:
     """The device's own update service: afterwards the runner names the release commit itself."""
+    device.service.mkdir(exist_ok=True)
     device.changes = {"runner": False, "golden": False, "workvm": False}
     assert main(device, "all", "--commit", NEW, "--exact") == 0
     assert current(device) == NEW
@@ -1257,6 +1270,75 @@ def test_a_device_that_updates_itself_runs_no_file_of_the_runner_account_as_root
     assert not any(str(device.base) in word for word in [*source, *install])
     assert not Path(folder).exists()
     assert "workvm=installed" in line(device, "release.host workvm=")
+
+
+def test_the_clone_of_the_runner_account_decides_nothing_root_does(mac: FakeDevice) -> None:
+    """A device that updates itself takes the version of Claude Code and the service's checksum from root's own clone,
+    and installs the work VM part whatever the runner account's plan and record say (ADR-1821 section 14)."""
+    with_workvms(mac)
+    assert main(mac, "all", "--commit", NEW) == 0
+    mac.installs.clear()
+    mac.asked.clear()
+    mac.claude = "2.0.9"
+    mac.service_script = "# self_update.py of the next release\n"
+    mac.changes = {"runner": True}
+    mac.clone_lies = True
+    assert main(mac, "all", "--commit", OTHER, "--exact") == 0
+    assert mac.claude == mac.pin
+    assert (mac.service / "self_update.py").read_text(encoding="utf-8") == mac.service_script
+    assert len(mac.installs) == 1
+    files = ("images/versions.json", ru.PROGRAM_LOCK, ru.UPDATE_SCRIPT)
+    assert set(mac.asked) == {f"{OTHER}:{file}" for file in files}
+
+
+def test_a_script_of_the_service_root_cannot_read_is_red_and_never_left_out(mac: FakeDevice) -> None:
+    assert main(mac, "all", "--commit", NEW) == 0
+    run = mac.run
+
+    def unreadable(argv: Sequence[str]) -> Any:
+        return ru.Done(128) if ru.GIT in argv and argv[-1].endswith(ru.UPDATE_SCRIPT) else run(argv)
+
+    mac.run = unreadable  # type: ignore[method-assign]
+    assert main(mac, "all", "--commit", OTHER, "--exact") == 4
+    assert "reason=update_checksum" in line(mac, "release.red ")
+    assert current(mac) == OTHER
+
+
+def test_a_source_that_does_not_come_at_once_is_asked_for_again(device: FakeDevice) -> None:
+    with_workvms(device)
+    device.service.mkdir(exist_ok=True)
+    device.source_tries = [128, 128]
+    assert main(device, "all", "--commit", NEW, "--exact") == 0
+    assert len(device.sources) == ru.OWN_TRIES
+    assert len(device.installs) == 1
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_a_source_that_cannot_be_removed_does_not_change_the_result(
+    device: FakeDevice, monkeypatch: pytest.MonkeyPatch, installed: bool
+) -> None:
+    """The installation's own result counts; the next run removes what is left."""
+    with_workvms(device)
+    device.service.mkdir(exist_ok=True)
+    device.workvm_rc = 0 if installed else 1
+    rmdir = os.rmdir
+
+    def busy(path: Any, *args: Any, **kwargs: Any) -> None:
+        if ".source." in str(path) or str(path) == "src":
+            raise OSError(errno.EBUSY, "busy")
+        rmdir(path, *args, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "rmdir", busy)
+        assert main(device, "all", "--commit", NEW, "--exact") == (0 if installed else 4)
+    if installed:
+        assert "workvm=installed" in line(device, "release.host workvm=")
+    else:
+        assert device.lines[-1] == "release.red phase=all reason=workvm_install exit=4"
+    assert list(device.service.glob(".source.*"))
+    device.workvm_rc = 0
+    assert main(device, "all", "--commit", OTHER, "--exact") == 0
+    assert not list(device.service.glob(".source.*"))
 
 
 @pytest.mark.parametrize("trouble", ["git", "directory"])

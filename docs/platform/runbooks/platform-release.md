@@ -427,7 +427,7 @@ along (the release command calls it only on devices the plan changes, `all` the 
 call again after an exit 4 does what is left; they also run after a failed image build, which is reported after them)
 (`release.host workvm=<installed|current|not_installed> claude=<installed_<V>|current|absent> program=<installed_<V>|current|absent|left>`):
 `workvm install --runner-account <account>` (no quota, #1855) as root with the
-daemon's settings and the command of `current`, when the device has work VMs (below) and the installation's
+daemon's settings and the command of `current` (with `--exact` the source of root's own clone, §2.4), when the device has work VMs (below) and the installation's
 own code (`workvm_host`, §1.1) changed since the release recorded in `<base>/.workvm-installed` (it keeps what exists
 and adds what the release needs; its pf reload
 pauses the work VMs' internet for seconds, work-vms.md §3), and `npm install -g @anthropic-ai/claude-code@<V>` as
@@ -453,7 +453,8 @@ its build folders, [runner-installation.md §7](runner-installation.md#7-strip-a
 login command, an absolute path fixed in its code and no device setting), when that link does not point at the pin's build or it does not answer `--version` with
 the pin; an architecture without a pinned build is exit 4 (`program_architecture`, `program_not_pinned`).
 A device that updates itself (§2.4) leaves that program as it is (`program=left`): it gets nothing but its own release from GitHub ([E-93](../KONZEPT.md#e-93) point 11), and the next run of the release command brings the program to the pin.
-It runs `workvm install` from the update service's own clone of the approved commit, never from the release's directory, which belongs to the runner account (`workvm_source`: that source could not be read; exit 4).
+It runs `workvm install` with every update, from the update service's own clone of the approved commit, never from the release's directory, which belongs to the runner account (`workvm_source`: that source could not be read; exit 4).
+The version of Claude Code and the checksum of the service's script come from that clone too, so nothing the runner account can write chooses them.
 A changed `EXTRAS` takes effect with the next
 release that switches the runner.
 Exit 0 green, 1 red before the switch (the old release runs on, started again if the stop got that far), 2 red
@@ -681,9 +682,9 @@ The daily backup and the organization exports
 - Line: `reason=update_checksum` (phase `images`, exit 4)
   - Meaning: the downloaded `self_update.py` is not the file the release commit names, or the device's clone does not name it
   - Action: the new runner runs, the update service stays as it was; do not copy the file by hand - find out what changed the download or the clone, then release again
-- Line: `reason=workvm_source` (phase `images`, exit 4)
-  - Meaning: a device that updates itself could not take the source of `workvm install` from the update service's own clone (§2.4)
-  - Action: the new runner runs, the work VM part stays as it was; check the device's way to GitHub and its free disk, then run the release command for this device
+- Line: `reason=workvm_source` (phase `all`, exit 4)
+  - Meaning: a device that updates itself could not take the source of `workvm install` from the update service's own clone (§2.4), also not in three tries
+  - Action: the new runner runs, the work VM part stays as it was, because its installation did not start; check the device's way to GitHub and its free disk, then run the release command for this device
 - Line: `reason=unexpected_<error>`
   - Meaning: a fault of the script or the device
   - Action: exit 1: nothing switched; exit 3 (during a switch): as exit 3 below; exit 4 (after a green switch, in `all` or in `images`/`cleanup` while `current` is the release): the new release runs - run `images` and `cleanup` again on their own

@@ -224,16 +224,23 @@ def _expire(connection: Connection, asked: Request, device: UUID, now: datetime,
     return Outcome(False, failure(reason, None))
 
 
+def _overdue(found: Update, now: datetime) -> str | None:
+    """Which of the command's time limits the update is over, the same for the command and for a report."""
+    if found.state == "ordered" and now >= found.ordered_at + START_MAX:
+        return "not_started"
+    if found.state == "started" and now >= found.updated_at + END_MAX:
+        return "not_ended"
+    return None
+
+
 def _state(
     connection: Connection, asked: Request, found: Update, device: UUID, *, now: datetime, online: int
 ) -> Outcome:
     """What became of an update that was ordered before."""
     if found.state == "ordered" and _taken(connection, device):
         return TAKEN
-    if found.state == "ordered" and now >= found.ordered_at + START_MAX:
-        return _expire(connection, asked, device, now, "not_started")
-    if found.state == "started" and now >= found.updated_at + END_MAX:
-        return _expire(connection, asked, device, now, "not_ended")
+    if (late := _overdue(found, now)) is not None:
+        return _expire(connection, asked, device, now, late)
     if found.state == "failed":
         return Outcome(False, failure(str(found.reason), found.exit_code))
     if found.state == "done":
@@ -305,7 +312,8 @@ def report(
     now: datetime,
 ) -> None:
     """Store the device's word on its update; `404 not_found` for a request it has no update of. A repeated report and
-    one after the end change nothing."""
+    one after the end change nothing; one after a time limit ends the update by that limit, also when the command did
+    not ask since."""
     if not platform_device(connection, device):
         raise HubError("forbidden")
     asked = _request(connection, request)
@@ -314,6 +322,9 @@ def report(
         raise HubError("not_found")
     if state not in NEXT.get(found.state, ()):
         unchanged()
+        return
+    if (late := _overdue(found, now)) is not None:
+        _expire(connection, asked, device, now, late)
         return
     values = {"release": asked.release, "device": device, "now": now, "runner": runner, "exit": exit_code}
     connection.execute(_REPORTED, {**values, "state": state, "reason": reason})

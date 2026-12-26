@@ -64,8 +64,9 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   plan changes, and the release command
   calls `images` only on those): `workvm install` as root with the daemon's settings when the device has work VMs
   (`WORKVM_QUOTA` set, or the volume of the slot homes mounted at `WORKVM_HOME`) and the installation's own code
-  (`workvm_host`) changed since the release it last ran with - without any quota: the work volume has none any more
-  (#1855), and an existing volume with one is moved to a volume without it by `workvm unquota` -, and Claude Code
+  (`workvm_host`) changed since the release it last ran with (`--exact`: always) - without any quota: the work volume
+  has none any more (#1855), and an existing volume with one is moved to a volume without it by `workvm unquota` -,
+  and Claude Code
   on the host (`npm install -g` as the administrator `sudo` names) when its version is not the release's pin or, on a
   device of the legacy path (its login browser exists), when it is missing; a stripped host without it gets none (rule
   E-62, a device stripped per ADR-538 has none); and the login program of the second agent program (`program_login`,
@@ -263,7 +264,11 @@ GIT_ENV = (
     "GIT_TERMINAL_PROMPT=0",
     "GIT_NO_REPLACE_OBJECTS=1",
 )
-"""Git as root in the update service's own clone (`workvm_install`), as the service itself runs it."""
+"""Git as root in the update service's own clone (`own_git`), as the service itself runs it."""
+GIT_SETTINGS = ("core.hooksPath=/dev/null", "http.lowSpeedLimit=1000", "http.lowSpeedTime=60")
+"""No hook, and a transfer from GitHub that stalls for a minute ends."""
+OWN_TRIES = 3
+OWN_PAUSE_S = 20
 INSTALL_BOOT = (
     "import sys; sys.path.insert(0, sys.argv[1]); "
     "from agent_runner.workvm.cli import main; sys.exit(main(sys.argv[2:]))"
@@ -1117,6 +1122,29 @@ def fetch(device: Device, sha: str) -> None:
         device.must(device.as_user([*git, "cat-file", "-e", f"{sha}^{{commit}}"]), "commit_unknown")
 
 
+def own_git(device: Device, *args: str, env: Sequence[str] = ()) -> Done:
+    """Git as root in the update service's own clone, which holds the commit the service proved. That clone loads a
+    file from GitHub only when it is asked for, so a failed call is tried again (`OWN_TRIES`)."""
+    settings = [word for setting in GIT_SETTINGS for word in ("-c", setting)]
+    argv = ["/usr/bin/env", "-i", *GIT_ENV, *env, GIT, *settings]
+    argv += ["--git-dir", str(device.system.update_base / "repo.git"), *args]
+    done = device.system.run(argv)
+    for _ in range(OWN_TRIES - 1):
+        if done.returncode == 0:
+            break
+        device.system.sleep(OWN_PAUSE_S)
+        done = device.system.run(argv)
+    return done
+
+
+def release_git(device: Device, *args: str) -> Done:
+    """Git about a file of the release that decides what root does. A device that updates itself asks root's own clone
+    (`own_git`): the runner account's could name another version or checksum."""
+    if device.exact:
+        return own_git(device, *args)
+    return device.system.run(device.as_user(["git", "-C", str(device.repo), *args]))
+
+
 def built_from(device: Device) -> dict[str, str]:
     """The commit each image was last built from (`BUILT`); unreadable or missing entries are unknown."""
     try:
@@ -1153,7 +1181,8 @@ class Plan:
     migrated the store, and the previous release cannot run on it."""
     workvm_host: bool = False
     """On a device with work VMs: the installation's own code (`workvm_host` of `components.py`) changed since the
-    release it last ran with (`WORKVM_INSTALLED`)."""
+    release it last ran with (`WORKVM_INSTALLED`). Always with `--exact`: the runner account answers that question and
+    keeps that record, and root does not let it leave the part out."""
     host: bool = False
     """A host part differs (`host_wanted`): the release runs `images` (which runs `host`) on the device, also when
     nothing else changes there - a release again after an exit 4 of a host part finishes it."""
@@ -1215,7 +1244,7 @@ def plan(device: Device, sha: str, *, say: bool = False) -> Plan:
                 or (device.exact and base != sha),
                 images={name: bool(found[name]["change"]) for name in device.images},
                 store=bool(found["runner_migrations"]["change"]),
-                workvm_host=device.workvms and bool(found["workvm_host"]["change"]),
+                workvm_host=device.workvms and (device.exact or bool(found["workvm_host"]["change"])),
             )
             for name in named:
                 paths, base_of = list(found[name]["paths"]), str(found[name]["base"] or "unknown")
@@ -1795,7 +1824,8 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
     """The host parts that follow the runner and the golden (no step by hand, KONZEPT E-50), each only when it differs:
     the work VM installation (`workvm install`, work-vms.md §3) on a device with work VMs (`Device.workvms`) when its
     own code changed since the release it last ran with (`Plan.workvm_host`, `WORKVM_INSTALLED`), with the command of
-    `current` and without any quota (#1855: the work volume has none; `workvm unquota` moves an older one), and
+    `current` (on a device that updates itself always, from a source of root's own, `workvm_install`)
+    and without any quota (#1855: the work volume has none; `workvm unquota` moves an older one), and
     Claude Code on the host (runner-installation.md §1) when its version is not the golden's pin of the release or,
     on a device of the legacy path (`Device.login_path`), when it is missing; a stripped host without it
     gets none (`claude_code`); and the second agent program's login program by the same rule when it is not the
@@ -1842,16 +1872,20 @@ def workvm_install(device: Device, sha: str) -> None:
         return
     base = device.system.update_base
     try:
-        with tempfile.TemporaryDirectory(dir=base, prefix=".source.") as folder:
-            source = Path(folder) / "src"
-            source.mkdir()
-            git = [*env, *GIT_ENV, f"GIT_INDEX_FILE={folder}/index", GIT, "-c", "core.hooksPath=/dev/null"]
-            git += ["--git-dir", str(base / "repo.git"), "--work-tree", str(source)]
-            device.must([*git, "read-tree", "-u", "--reset", f"{sha}:src"], "workvm_source", EXIT_IMAGES)
-            argv = [sys.executable, "-I", "-c", INSTALL_BOOT, str(source)]
-            device.must([*env, *assignments, *argv, *account], "workvm_install", EXIT_IMAGES)
+        for left in base.glob(".source.*"):  # a run that was killed or could not remove it
+            shutil.rmtree(left, ignore_errors=True)
+        # one that cannot be removed says nothing about the installation; the next run tries again
+        folder = tempfile.TemporaryDirectory(dir=base, prefix=".source.", ignore_cleanup_errors=True)
+        source = Path(folder.name) / "src"
+        source.mkdir()
     except OSError:
         raise Red("workvm_source", EXIT_IMAGES) from None
+    with folder:
+        tree = ["--work-tree", str(source), "read-tree", "-u", "--reset", f"{sha}:src"]
+        if own_git(device, *tree, env=[f"GIT_INDEX_FILE={folder.name}/index"]).returncode != 0:
+            raise Red("workvm_source", EXIT_IMAGES)
+        argv = [sys.executable, "-I", "-c", INSTALL_BOOT, str(source)]
+        device.must([*env, *assignments, *argv, *account], "workvm_install", EXIT_IMAGES)
 
 
 def host_wanted(device: Device, sha: str, workvm_host: bool) -> bool:
@@ -1933,9 +1967,10 @@ def same(path: Path, content: bytes) -> bool:
 
 
 def update_wanted(device: Device, sha: str) -> bool:
-    """Whether `update_service` has something to do. The release's script is compared in the device's clone, which the
-    runner account owns: a false answer there only leaves the installed script as it is, and what is installed never
-    comes from it."""
+    """Whether `update_service` has something to do. The release command compares the script in the device's clone,
+    which the runner account owns: a false answer there only leaves the installed script as it is, and what is
+    installed never comes from it. A device that updates itself compares it in root's own clone (`release_git`), and
+    one it cannot read there counts: `update_service` reports it."""
     if device.systemd:
         return False
     try:
@@ -1945,8 +1980,9 @@ def update_wanted(device: Device, sha: str) -> bool:
     if config is None:
         return False
     base = device.system.update_base
-    shown = device.system.run(device.as_user(["git", "-C", str(device.repo), "show", f"{sha}:{UPDATE_SCRIPT}"]))
-    script = shown.returncode == 0 and not same(base / "self_update.py", shown.stdout.encode("utf-8"))
+    shown = release_git(device, "show", f"{sha}:{UPDATE_SCRIPT}")
+    known = shown.returncode == 0
+    script = not same(base / "self_update.py", shown.stdout.encode("utf-8")) if known else device.exact
     return (
         script
         or not same(base / "config.json", config)
@@ -2005,7 +2041,7 @@ def update_service(device: Device, sha: str) -> str:
         script = device.system.fetch(UPDATE_URL.format(sha=sha), MAX_SCRIPT)
     except Red:
         raise Red("update_download", EXIT_IMAGES) from None
-    named = device.system.run(device.as_user(["git", "-C", str(device.repo), "rev-parse", f"{sha}:{UPDATE_SCRIPT}"]))
+    named = release_git(device, "rev-parse", f"{sha}:{UPDATE_SCRIPT}")
     if named.returncode != 0 or named.stdout.strip() != blob_id(script):
         raise Red("update_checksum", EXIT_IMAGES)
     base, plist = device.system.update_base, device.system.update_plist
@@ -2026,8 +2062,8 @@ def update_service(device: Device, sha: str) -> str:
 
 
 def claude_pin(device: Device, sha: str) -> str:
-    """`claude_code` of `images/versions.json` of the release commit (the golden's pin), read from the device's clone:
-    a device whose runner and images the release keeps has no release directory of it."""
+    """`claude_code` of `images/versions.json` of the release commit (the golden's pin), read from a clone
+    (`release_git`): a device whose runner and images the release keeps has no release directory of it."""
     pin = image_pins(device, sha).get("claude_code")
     if not isinstance(pin, str) or not VERSION.fullmatch(pin):
         raise Red("claude_pin_unreadable", EXIT_IMAGES)
@@ -2035,9 +2071,8 @@ def claude_pin(device: Device, sha: str) -> str:
 
 
 def image_pins(device: Device, sha: str) -> dict[str, object]:
-    """`images/versions.json` of the release commit from the device's clone; empty when it cannot be read."""
-    git = ["git", "-C", str(device.repo), "show", f"{sha}:images/versions.json"]
-    done = device.system.run(device.as_user(git))
+    """`images/versions.json` of the release commit (`release_git`); empty when it cannot be read."""
+    done = release_git(device, "show", f"{sha}:images/versions.json")
     try:
         found = json.loads(done.stdout) if done.returncode == 0 else None
     except ValueError:
@@ -2162,13 +2197,13 @@ def program_member(url: str) -> str | None:
 
 
 def program_pin(device: Device, sha: str) -> ProgramPin:
-    """The second agent program's build for this device in `PROGRAM_LOCK` of the release commit, read from the
-    device's clone like `claude_pin`. Red (exit 4): `program_architecture` for an architecture no release is built
+    """The second agent program's build for this device in `PROGRAM_LOCK` of the release commit, read from a clone
+    like `claude_pin`. Red (exit 4): `program_architecture` for an architecture no release is built
     for, `program_not_pinned` when the release has no build for it, `program_pin_unreadable` for a malformed lock."""
     build = program_build(device)
     if build is None:
         raise Red("program_architecture", EXIT_IMAGES)
-    done = device.system.run(device.as_user(["git", "-C", str(device.repo), "show", f"{sha}:{PROGRAM_LOCK}"]))
+    done = release_git(device, "show", f"{sha}:{PROGRAM_LOCK}")
     try:
         program = json.loads(done.stdout)[PROGRAM] if done.returncode == 0 else None
     except (ValueError, KeyError, TypeError):

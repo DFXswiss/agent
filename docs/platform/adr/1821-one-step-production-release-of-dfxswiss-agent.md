@@ -477,6 +477,8 @@ There is no feature switch.
 - **What runs as root.**
   Only files root fetched itself.
   The work VM part of the host (`workvm install`) runs from the service's own clone of the proven commit, in a directory of root's, with the service's Python and without the packages of the release's environment, which belongs to the runner account (`workvm_source` when it cannot be read).
+  Every update installs that part, because only the runner account's plan could say that nothing changed.
+  The version of Claude Code and the checksum of the service's own script come from the same clone.
   The release command, which an operator runs, takes it from the release's directory as before.
 - **The result.**
   The service writes `started`, then `done` or `failed`, bound to the digest of the order and, once it started, to the request; the runner posts it to `POST /v1/device/release-update/report`.
@@ -487,6 +489,7 @@ There is no feature switch.
   An order the device does not start within 15 minutes fails as `not_started`, and so does the rollout.
   The hub names it for 13 minutes, and the service starts only an order the runner confirmed with the hub within the last minute, so none starts after it failed.
   An update that does not report its end within 70 minutes after its start fails as `not_ended`: its state is unknown, and the rollout stops.
+  A report after one of these limits ends the update by the limit, also when the command did not ask since.
   A run that was cut off ends as `interrupted` and is never resumed.
   The service ends an update that still runs after two hours with every process it started (`update_timeout`), so it takes the next order.
 - **The first device.**
@@ -497,7 +500,7 @@ There is no feature switch.
 - **Speed.**
   Both routes read or write rows by their key, wait for no lock of the audit log and answer within 100 ms.
 - **Limits, stated plainly:**
-  - the update runs as root and starts programs of the runner's environment, as the operator's command always did; the service adds no new reach, it only starts the same script without a person;
+  - the update runs as root and starts programs of the runner's environment as the runner account, as the operator's command always did; what the runner account says about itself (which Claude Code it finds, whether it has a login browser) still decides whether the approved version is installed there; the service adds no new reach, it only starts the same script without a person;
   - a changed LaunchDaemon of the service counts from the next start of the Mac, because the service cannot replace the process it runs in;
   - an operator who takes a device over in the minute after it fetched its order may still see that update run;
   - the exception covers the runner's own software alone: no build, test or session runs on macOS because of it, and the CI controller of one device is not part of it.
