@@ -46,9 +46,17 @@ USER_ROWS = (
     # and may have read the user's samples, so the deletion waits for that step (one step, a few ms) and then sees
     # its rows; later steps skip while the deletion holds the row and find no samples of the user afterwards
     "SELECT 1 FROM hub.subscription_step_fill WHERE id = 1 FOR UPDATE",
-    # the steps of the user's samples (the user's own records lose theirs with the record): found through the
-    # samples' owner index, as the steps' only index leads with the record (20261224091001_subscription_step)
+    # the gap rows of the user's samples (20261226092037_subscription_step_gap): a step of the job
+    # subscriptions.fill_gaps holds its row until it commits and reads only the samples of that row's owner, so the
+    # deletion waits for a step on one of the user's samples and then sees its rows; a later step skips the deleted rows
+    "DELETE FROM hub.subscription_step_gap g USING hub.subscription_sample s WHERE s.owner_id = %(user)s"
+    " AND g.credential_id = s.credential_id AND g.bucket = s.bucket",
+    # the steps and the newest rows of the user's samples (the user's own records lose theirs with the record): found
+    # through the samples' owner index, as the steps' only index leads with the record
+    # (20261224091001_subscription_step)
     "DELETE FROM hub.subscription_step WHERE owner_id = %(user)s AND credential_id IN"
+    " (SELECT s.credential_id FROM hub.subscription_sample s WHERE s.owner_id = %(user)s)",
+    "DELETE FROM hub.subscription_newest WHERE owner_id = %(user)s AND credential_id IN"
     " (SELECT s.credential_id FROM hub.subscription_sample s WHERE s.owner_id = %(user)s)",
     "DELETE FROM hub.subscription_sample WHERE owner_id = %(user)s",
     # the hours of the user's five-minute rows (20261225031248_subscription_usage_hour) lose what these rows added,

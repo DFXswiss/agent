@@ -93,6 +93,7 @@ def test_capacity_changes_the_reason_and_then_places(desk: Desk, published: Memo
         "vm_slots_total": 8,
         "vm_slots_free": 0,
         "pool_ready": 0,
+        "memory_measured_free_mib": 0,
     }
     task, session = waiting(desk)
     scheduler_signals.bind(desk.hub.app.state.hub)
@@ -106,7 +107,7 @@ def test_capacity_changes_the_reason_and_then_places(desk: Desk, published: Memo
     signals.emit("device.capacity", device_id=UUID(desk.scene.device.id))
     scheduler_signals.wait()
     assert desk.rows("SELECT count(*) FROM hub.task_transition WHERE task_id = %s", task) == transitions
-    desk.set_capacity(desk.scene.device, {**full, "vm_slots_free": 2})
+    desk.set_capacity(desk.scene.device, {**full, "memory_measured_free_mib": 8192})
     signals.emit("device.capacity", device_id=UUID(desk.scene.device.id))
     scheduler_signals.wait()
     assert desk.session(session)["device_id"] == desk.scene.device.id
@@ -119,7 +120,9 @@ def test_an_assignment_in_the_log_places_waiting_sessions(world: World) -> None:
     desk.execute("UPDATE hub.wg_device SET unassigned_seq = 99 WHERE wg_id = %s", desk.wg)
     response = desk.create(desk.scene.writer)
     assert response.status_code == 200
-    assert response.json()["task"]["state_reason"] == "no_device"
+    # the answer names the session waiting ("queued"); the worker right after it finds no device (ADR-2431 decision 9)
+    assert response.json()["task"]["state_reason"] is None
+    assert desk.task(response.json()["task"]["task_id"])["state_reason"] == "no_device"
     # a task that waits because its devices went away after it was created
     desk.execute("UPDATE hub.wg_device SET unassigned_seq = NULL WHERE wg_id = %s", desk.wg)
     desk.offline(desk.scene.device)
@@ -169,6 +172,7 @@ def test_without_assigned_devices_the_reason_is_no_device(desk: Desk) -> None:
         "vm_slots_total": 8,
         "vm_slots_free": 0,
         "pool_ready": 0,
+        "memory_measured_free_mib": 0,
     }
     desk.online(desk.scene.device, full)
     desk.online(desk.scene.other_device, full)
@@ -384,16 +388,16 @@ def test_a_waiting_session_goes_to_the_device_that_keeps_the_parked_orchestrator
 
 
 def test_placements_are_booked_on_the_candidates(desk: Desk) -> None:
-    """Three waiting sessions and two devices with one free slot each, one session per VM: every placement books the
-    pending session and the slot its new VM takes, so the device with the lowest score gets one session, the other
+    """Three waiting sessions and two devices with free RAM for one session VM each: every placement promises the
+    RAM of its new VM, so the device with the lowest score gets one session, the other
     device the next one, and the third waits. That is room (eligibility), not order."""
     one = {
-        "vm_memory_budget_mib": 8,
+        "vm_memory_budget_mib": 8192,
         "vm_memory_used_mib": 0,
         "vm_slots_total": 8,
         "vm_slots_free": 1,
         "pool_ready": 0,
-        "sessions_per_vm": 1,
+        "memory_measured_free_mib": 8192,
     }
     found = sorted(waiting(desk) for _ in range(3))  # same creation time: placed in session ID order
     sessions = sorted(session for _task, session in found)
@@ -412,8 +416,8 @@ def test_a_round_spreads_over_the_devices_by_their_occupancy(desk: Desk, caplog:
     lower score, the second to the other device (fewer units), the third to the lower score again (equal units)."""
     sessions = sorted(waiting(desk)[1] for _ in range(3))  # same creation time: placed in ID order
     cool, warm = desk.scene.other_device, desk.scene.device
-    desk.online(cool, {**CAPACITY, "cpus": 4}, load=(50, 30))
-    desk.online(warm, {**CAPACITY, "cpus": 4}, load=(30, 70))
+    desk.online(cool, {**CAPACITY, "cpus": 16}, load=(50, 30))
+    desk.online(warm, {**CAPACITY, "cpus": 16}, load=(30, 70))
     assert desk.load(cool) is not None
     assert desk.load(warm) is not None
     caplog.set_level(logging.INFO, logger="agent_hub.scheduler")
@@ -427,11 +431,11 @@ def test_a_round_spreads_over_the_devices_by_their_occupancy(desk: Desk, caplog:
     # the third is a pending session of the workgroup with room in the VM the first one needs
     assert placed == [
         f"scheduler.placed session={sessions[0]} device={cool.id} score=50 new_vm=yes pinned=no"
-        f" candidates={cool.id}:50,{warm.id}:70 occupied={cool.id}:0/4,{warm.id}:0/4 not_eligible=-",
+        f" candidates={cool.id}:50,{warm.id}:70 occupied={cool.id}:0/16,{warm.id}:0/16 not_eligible=-",
         f"scheduler.placed session={sessions[1]} device={warm.id} score=70 new_vm=yes pinned=no"
-        f" candidates={warm.id}:70,{cool.id}:50 occupied={warm.id}:0/4,{cool.id}:1/4 not_eligible=-",
+        f" candidates={warm.id}:70,{cool.id}:50 occupied={warm.id}:0/16,{cool.id}:1/16 not_eligible=-",
         f"scheduler.placed session={sessions[2]} device={cool.id} score=50 new_vm=no pinned=no"
-        f" candidates={cool.id}:50,{warm.id}:70 occupied={cool.id}:1/4,{warm.id}:1/4 not_eligible=-",
+        f" candidates={cool.id}:50,{warm.id}:70 occupied={cool.id}:1/16,{warm.id}:1/16 not_eligible=-",
     ]
     # nothing was added to the stored score
     stored = desk.load(cool)
