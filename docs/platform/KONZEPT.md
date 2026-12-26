@@ -3106,8 +3106,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   no new sessions while others have room.“
   Umgesetzt als achter Punkt der Ja-Nein-Frage vor der
   Reihenfolge (ADR-819 §5) ([ADR-910](adr/910-a-strained-device-takes-no-new-session-while-another-has-room.md)): ein Gerät, auf
-  dem VMs warten, das keinen freien VM-Platz hat oder dessen RAM knapp ist, ist kein Kandidat, solange ein anderes
-  aufnahmefähiges Gerät nichts davon hat.
+  dem VMs auf RAM warten oder dessen RAM oder Festplatte knapp ist, ist kein Kandidat, solange ein anderes
+  aufnahmefähiges Gerät nichts davon hat; die Zahl freier VM-Plätze entscheidet seit dem 2026-12-26 nichts mehr (E-84 Punkt 1, [ADR-2928](adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md)).
   Die Reihenfolge bleibt die Auslastung allein.
 - **Geändert am 2026-12-22 (Auftraggeber):** „die agent api muss doch wissen wie stark die runner frei sind, dafür braucht es doch diese zahl“ – gesagt über eine Zahl der freien Kapazität eines Geräts (1 ganz frei, 0 an der Grenze), die auch die Festplatte zählt.
   Seither hat jedes Gerät alle 15 Sekunden neben der Auslastung diese Zahl: den kleinsten der drei freien Anteile von CPU, RAM und Festplatte ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), D-2020-15).
