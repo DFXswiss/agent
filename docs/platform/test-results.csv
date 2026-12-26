@@ -365,11 +365,11 @@ runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
 runner/vm: pool and placement,2026-12-24T13:45:26Z,97.112,4,pass,
 
-runner/workvm,2026-12-26T17:31:20Z,298.097,2,pass,
+runner/workvm,2026-12-26T18:10:25Z,331.393,2,pass,
 
 runner/workvm: browser,2026-12-26T14:48:24Z,31.062,4,pass,
 
-runner/workvm: manager and remote shell,2026-12-26T16:28:13Z,200.511,2,pass,
+runner/workvm: manager and remote shell,2026-12-26T18:13:22Z,197.986,2,pass,
 
 "runner/workvm: slots, sizing and start",2026-12-24T13:53:44Z,113.655,4,pass,2026-12-28T00:00:00Z
 
