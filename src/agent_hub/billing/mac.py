@@ -19,6 +19,13 @@ organization - for the runtime handler (`agent_hub.billing.outbox.book_runtime`)
 booking is priced here and every other VM there. The part inside is still recorded for the USD equivalent
 (`agent_hub.consumption.outbox`), so the consumption shows the time the Mac was held.
 
+Which booking an item belongs to (`booking_of`), decided per item: an item the runner metered towards a hub of
+`billing.api >= 4` says so (`names_booking`) and names the booking of a booked Mac (`booking_id`), so only the item of
+that booking's Mac is covered, never another Mac of the workgroup on the device (a Mac of a task or a session, ADR-325),
+which is charged as every Mac. An item metered before - by an older runner, or by an updated one before it read
+`billing.api` 4, also when it is pushed later - names neither: it is matched by workgroup and device as before, so its
+booking is neither charged twice nor left uncharged.
+
 So a booking ended after one hour costs the minimum period, and one held 30 hours the minimum period plus six hours.
 Nothing is charged on an organization's own device or while no price list is in force (the gating of every charge).
 """
@@ -66,18 +73,51 @@ def mac_charge(price_list: Any, runtime_ms: int) -> int:
     return int(exact.quantize(Decimal(1), rounding=ROUND_HALF_EVEN))
 
 
+def booking_of(body: RuntimeBody) -> tuple[bool, UUID | None]:
+    """Which booking a Mac runtime item may belong to (ADR-1106 section 4), decided by the item itself, never by what
+    its device announces at the push: `(True, id)` for an item the runner metered towards a hub of `billing.api >= 4`
+    (`names_booking`), which names its booking (`id`) or none (a Mac of no booking, `None`: it starts and is covered by
+    no booking); `(False, None)` for an item metered before - by an older runner, or by this one before it read
+    `billing.api` 4, also when it is pushed after the runner's update -, which is matched by workgroup and device as
+    before."""
+    if body.names_booking is None:
+        return False, None
+    return True, None if body.booking_id is None else UUID(body.booking_id)
+
+
+_OVERLAP = (
+    " AND state IN ('pending', 'active', 'ended') AND created_at < %s AND ends_at > %s ORDER BY created_at DESC LIMIT 1"
+)
+
+
 def uncovered_ms(
-    connection: Connection, wg_id: UUID, device_id: UUID, *, start: datetime, end: datetime, runtime_ms: int
+    connection: Connection,
+    wg_id: UUID,
+    device_id: UUID,
+    *,
+    start: datetime,
+    end: datetime,
+    runtime_ms: int,
+    named: tuple[bool, UUID | None] = (False, None),
 ) -> tuple[int, UUID | None]:
     """The part of a Mac runtime item of `[start, end)` outside the minimum period of the workgroup's booking on the
     device (rounded in favour of the customer), and that booking; `(runtime_ms, None)` when no booking overlaps the
-    item: then it is charged as before."""
-    row = connection.execute(
-        "SELECT id, created_at, minimum_until FROM hub.mac_booking WHERE wg_id = %s AND device_id = %s"
-        " AND state IN ('pending', 'active', 'ended') AND created_at < %s AND ends_at > %s"
-        " ORDER BY created_at DESC LIMIT 1",
-        (wg_id, device_id, end, start),
-    ).fetchone()
+    item: then it is charged as before. With `named` (`booking_of`) of an item the runner marked, only the named booking
+    counts, and an item that names none is no booking's."""
+    strict, booking_id = named
+    if strict and booking_id is None:
+        return runtime_ms, None
+    if strict:
+        row = connection.execute(
+            "SELECT id, created_at, minimum_until FROM hub.mac_booking WHERE id = %s AND wg_id = %s AND device_id = %s"
+            + _OVERLAP,
+            (booking_id, wg_id, device_id, end, start),
+        ).fetchone()
+    else:
+        row = connection.execute(
+            "SELECT id, created_at, minimum_until FROM hub.mac_booking WHERE wg_id = %s AND device_id = %s" + _OVERLAP,
+            (wg_id, device_id, end, start),
+        ).fetchone()
     if row is None:
         return runtime_ms, None
     booking_id, created, minimum_until = row
@@ -97,7 +137,13 @@ def charged_as_booking(item: ItemContext, ids: tuple[UUID, UUID, UUID, UUID], bo
 
     start, end = parse_time(body.from_), parse_time(body.to)
     runtime_ms, booking = uncovered_ms(
-        item.connection, ids[1], item.device, start=start, end=end, runtime_ms=body.runtime_ms
+        item.connection,
+        ids[1],
+        item.device,
+        start=start,
+        end=end,
+        runtime_ms=body.runtime_ms,
+        named=booking_of(body),
     )
     if booking is None:
         return False

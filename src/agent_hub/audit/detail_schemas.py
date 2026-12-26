@@ -1404,6 +1404,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     ),
                 }
             ],
+            "cancelled": [{"type": "boolean"}],
         },
         "required": ["booking_id", "minimum_until"],
     },
