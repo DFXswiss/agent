@@ -6,8 +6,8 @@ One pass, outside of any request:
    another device, one whose device went offline or that stayed silent is lost.
 2. `store.give_up` ends the jobs no device had room for, and `store.settle` moves the runs on whose jobs have ended.
 3. `_place` puts the waiting jobs on devices, each in a transaction of its own under the placement lock, which it only
-   tries (`occupancy.tried`, after the audit lock), so no statement waits for another transaction. A held lock leaves the rest to
-   the next pass.
+   tries (`occupancy.tried`, after the audit lock), so no statement waits for another transaction. A held lock leaves
+   the rest to the next pass.
 
 A device is chosen as for every VM without a session (`agent_hub.centralbuilds.store.ranked_device`) among the
 platform's runner devices that serve the workgroup of the organization's task (`agent_hub.measuring.settings`), never

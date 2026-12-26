@@ -48,9 +48,9 @@ Two kinds of transaction take it:
 
 1. A writer of the audit chain that books work as well - a new session's request, a registration
    (`agent_hub.operations.register`), a refused start and its next attempt, a work start (`agent_hub.capacity.starts`),
-   a move, a central or an image build, a placed CI check. Its order is: the audit lock, then the rows of the task and
-   the session (`agent_hub.sessions.taskstate`) and the placement lock in the order its own area names, always the audit
-   lock before the placement lock (`lock` and `try_lock` take both in that order), then the access lock
+   a move, a central or an image build, a placed CI check, a VM of a measuring run. Its order is: the audit lock, then
+   the rows of the task and the session (`agent_hub.sessions.taskstate`) and the placement lock in the order its own
+   area names, always the audit lock before the placement lock (`lock` and `try_lock` take both in that order), then the access lock
    (`agent_hub.models.access.ACCESS_LOCK`). It may wait for the placement lock while it holds rows.
 2. The placement of a waiting session (`agent_hub.scheduler.reschedule`), inside
    `agent_hub.audit.chain.without_audit_lock`. Its order is: the placement lock (`lock_alone`), the task row, the

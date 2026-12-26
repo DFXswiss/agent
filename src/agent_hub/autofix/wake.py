@@ -16,9 +16,9 @@ no task row while the placement reads. The placement's reads run without the aud
 before it chooses, `load.decide` counts the devices' work (`load.refreshed` -> `scheduler.occupancy.counts`, whose
 `lock` takes the global audit lock and then the placement lock), and that count waits for both - while the sweep holds
 the pull request's rows (`detect._held`). So the wake of the sweep is the one step of the sweep that may wait for the
-audit lock; from there it holds it to its commit, and the task's prompt lock and row after it are only tried. A prompt of a person may
-start the task's session until then, so the newest main session is read again under the task's row: when it is no longer
-the same ended one, no second session starts and the next pass looks again.
+audit lock; from there it holds it to its commit, and the task's prompt lock and row after it are only tried. A prompt
+of a person may start the task's session until then, so the newest main session is read again under the task's row: when
+it is no longer the same ended one, no second session starts and the next pass looks again.
 """
 
 from __future__ import annotations
