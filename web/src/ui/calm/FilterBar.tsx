@@ -30,6 +30,8 @@ export interface FilterDef {
   /** The key of the filter in `values` and in the address. */
   readonly key: string;
   readonly label: string;
+  /** What the empty value says where it is no "All", for example the option the hub takes without a choice. */
+  readonly emptyLabel?: string;
   readonly options: readonly FilterOption[];
   /** The value `onChange` gets for "All" (default ''): for an address in which a missing key does not mean all, or that
    *  is linked with one in which it does not. */
@@ -120,7 +122,7 @@ function FilterSelect(props: {
       <PickerSelect
         id={id}
         className={FIELD}
-        options={[{ value: '', label: t('calm.filter.all') }, ...filter.options]}
+        options={[{ value: '', label: filter.emptyLabel ?? t('calm.filter.all') }, ...filter.options]}
         value={value}
         onChange={(next) => onChange(filter.key, next === '' ? (filter.all ?? '') : next)}
         testId={`${testId}.select`}

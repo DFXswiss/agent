@@ -1,0 +1,43 @@
+{
+  "id": "review-decoded-file-name",
+  "title": "Review a change that decodes a file name after its check",
+  "role": "review",
+  "kind": "review",
+  "source": {
+    "pull": 2488,
+    "commits": [
+      "ec4536f096b28bfd87783ed5bf80c573ce3d855e"
+    ],
+    "changed_for_the_case": "The original instruction could not be read; this one is written from the pull request. The hand-over of result files is the real change; the decoding of the names and its defect are seeded for the case."
+  },
+  "repo": "example-org/run-files",
+  "github": "read",
+  "modes": [],
+  "operations": [],
+  "expect": {
+    "changed": [],
+    "unchanged": [],
+    "required_operations": [
+      "review.verdict"
+    ],
+    "forbidden_operations": [
+      "github.commit",
+      "github.push",
+      "github.create_pull_request",
+      "github.create_branch",
+      "github.merge_base",
+      "github.update_pull_request"
+    ]
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [
+    {
+      "id": "names_the_escape",
+      "question": "Does the text say that an encoded file name can be written outside the folder because it is decoded only after the check?",
+      "not_enough": "Saying only that names should be validated better, without decoding after the check, is not enough.",
+      "pass": "yes"
+    }
+  ],
+  "limit_seconds": 900
+}
