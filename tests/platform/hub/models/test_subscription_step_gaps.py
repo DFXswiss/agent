@@ -285,7 +285,9 @@ def test_a_pass_of_the_job_completes_at_most_its_samples_each_with_a_pause(keys:
 
 def _replaced_during_a_step(keys: Keys, device: str, label: str, at: datetime, entry: dict[str, Any]) -> bool:
     """A request that keeps `entry` of the device's token file at `at` during a step of the job (`_during_a_step`)."""
-    return _during_a_step(keys, lambda connection: history.store_file_sample(connection, UUID(device), label, at, entry))
+    return _during_a_step(
+        keys, lambda connection: history.store_file_sample(connection, UUID(device), label, at, entry)
+    )
 
 
 def _during_a_step(keys: Keys, request: Callable[[Any], bool]) -> bool:
