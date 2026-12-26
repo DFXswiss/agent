@@ -115,7 +115,7 @@
   "page.children.loading": "Loading the children …",
   "page.children.failed": "The children could not be read: {reason}",
   "page.children.retry": "Read the children again",
-  "page.children.empty": "No children yet. To add one, open a task one level below and choose this task as its parent.",
+  "page.children.empty": "No children yet: open a task one level below and choose this task as its parent.",
   "page.children.all": "Show all {count} children",
   "page.children.follow-running": "The sub-tasks are being moved to this task's topic: {count} of {total} still to go.",
   "page.children.follow-failed": "{count} sub-tasks could not be moved to this task's topic: {reason} Moving the task again tries once more.",

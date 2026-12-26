@@ -90,6 +90,72 @@ def test_memory_in_use_counts_only_vms_that_hold_ram(dsn: str) -> None:
     assert run(dsn, body) == [0, 8192, 0]
 
 
+PLACED = dataclasses.replace(
+    ROW,
+    slot=records.NO_SLOT,
+    image="",
+    remote_placement="0193002d-0000-7000-8000-0000000000d1",
+    remote_target="0193002d-0000-7000-8000-0000000000b1",
+    remote_ticket="a" * 16,
+)
+"""A work VM the hub placed on another device (ML-18)."""
+
+
+def test_a_placed_vm_is_found_for_its_session_and_holds_nothing_of_this_device(dsn: str) -> None:
+    async def body(db: Any) -> None:
+        assert await records.insert(db, PLACED, remote_key=b"sealed") == PLACED
+        here = dataclasses.replace(ROW, id="wvm-0000000b", lima_name="b", task_id=TASK_B, slot=1)
+        await records.insert(db, here)
+        assert await records.for_session(db, task_id=TASK, session_id=TASK) == PLACED
+        assert [vm.id for vm in await records.live(db)] == ["wvm-0000000b"]
+        assert await records.placed(db) == [PLACED]
+        assert await records.placed(db, "starting") == []
+        assert [vm.id for vm in await records.every(db, "running")] == ["wvm-0000000a", "wvm-0000000b"]
+        assert (await records.used_slots(db), await records.vm_slots(db)) == ({1}, {1})
+        assert (await records.memory_in_use(db), await records.disk_in_use(db, 0)) == (8192, 50)
+        assert [row["lima_name"] for row in await records.disks(db)] == ["b"]
+        assert await records.remote_key(db, PLACED.id) == b"sealed"
+        assert await records.remote_key(db, "wvm-0000000b") is None
+        await records.update(db, PLACED.id, state="stopped")
+        assert await records.parked(db) == {}
+        await records.update(db, PLACED.id, state="deleted", deleted_at=START.replace(hour=11), remote_key=None)
+        assert await records.ended_since(db, START) == ([], None)
+        assert await records.remote_key(db, PLACED.id) is None
+
+    run(dsn, body)
+
+
+def test_only_a_placed_vm_that_never_started_is_forgotten(dsn: str) -> None:
+    async def body(db: Any) -> None:
+        await records.insert(db, ROW)
+        await records.forget_placed(db, ROW.id)  # a VM of this device stays
+        await records.update(db, ROW.id, state="deleted")
+        await records.insert(db, dataclasses.replace(PLACED, id="wvm-0000000b", lima_name="b"))
+        await records.forget_placed(db, "wvm-0000000b")  # it runs
+        assert await records.get(db, "wvm-0000000b") is not None
+        await records.update(db, "wvm-0000000b", state="starting")
+        await records.forget_placed(db, "wvm-0000000b")
+        assert await records.get(db, "wvm-0000000b") is None
+        assert await records.get(db, ROW.id) is not None
+
+    run(dsn, body)
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["slot = 1", "remote_target = NULL", "remote_ticket = NULL", "remote_placement = NULL, slot = 1"],
+)
+def test_the_store_refuses_a_half_placed_vm(dsn: str, change: str) -> None:
+    async def body(db: Any) -> None:
+        await records.insert(db, PLACED, remote_key=b"sealed")
+        async with db.connection() as conn:
+            with pytest.raises(psycopg.errors.CheckViolation):
+                await conn.execute(f"UPDATE runner.workvm SET {change}")
+            await conn.rollback()
+
+    run(dsn, body)
+
+
 def test_images_newest_ready_wins(dsn: str) -> None:
     async def body(db: Any) -> list[str | None]:
         found = [await records.ready_image(db)]

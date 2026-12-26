@@ -19,9 +19,15 @@ from agent_runner.github.op_prechecks import PRECHECKS
 
 from ..sync.fakehub import CONTRACTS
 from .conftest import PUBLIC, REPO, GitHub
-from .run10_kit import R10, MockDouble, known_user, refused, run10, world
+from .run10_kit import R10, MockDouble, known_user, refused, rest, run10, world
 
 SCHEMAS = SchemaSet(CONTRACTS)
+
+
+TIP = f"POST /{REPO}.git/git-upload-pack"
+"""The one request a push reads the tip of its branch with (`gitdata.tip`)."""
+MOVED = [f"GET /{REPO}.git/info/refs", f"POST /{REPO}.git/git-receive-pack"]
+"""How a push creates or moves its branch (`gitsend.move`): GitHub counts neither request."""
 
 
 def refs(github: GitHub) -> dict[str, str]:
@@ -62,9 +68,8 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
         # the repository's answer the checkout read is still fresh: the commit's writes are writes of content (#2272,
         # `quota.CONTENT_WRITES`), so no push of this test reads `GET /repos/{r}` again
         assert r.journal()[start:] == [
-            f"GET /repos/{REPO}/git/ref/heads/work",
-            f"POST /repos/{REPO}/git/refs",
-            f"GET /repos/{REPO}/commits/{first}",
+            TIP,
+            *MOVED,
         ]
         assert refs(github)["refs/heads/work"] == first
         second = await committed(r, sid, "work", "two\n", checkout=False)
@@ -72,10 +77,10 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
         forward = await r.run(sid, "github.push", {"repo": REPO, "branch": "refs/heads/work", "commit_sha": second})
         assert forward.state == "succeeded", forward.answer
         assert r.journal()[start:] == [
-            f"GET /repos/{REPO}/git/ref/heads/work",
-            f"GET /repos/{REPO}/compare/{first}...{second}",
-            f"PATCH /repos/{REPO}/git/refs/heads/work",
-            # no `GET .../commits/{second}`: the compare listed the new commit with its verification
+            TIP,
+            *MOVED,
+            # no compare and no read of the commit: GitHub named its parent and its verification when the daemon
+            # made it (`push._made`, ADR-370 addendum of 2026-12-26)
         ]
         assert forward.result is not None
         assert forward.result["commits"] == [{"sha": second, "verification": valid}]
@@ -91,20 +96,17 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
             {"sha": fourth, "verification": valid},
             {"sha": third, "verification": valid},
         ]
-        # two brought commits, one compare and no read of a commit: before, each commit was read once more
-        assert [line for line in r.journal()[start:] if line.startswith("GET")] == [
-            f"GET /repos/{REPO}/git/ref/heads/work",
-            f"GET /repos/{REPO}/compare/{second}...{fourth}",
-        ]
+        # two brought commits of this daemon: no compare and no read of a commit
+        assert r.journal()[start:] == [TIP, *MOVED]
         second = fourth
         start = len(r.journal())
         same = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": second})
         assert same.state == "succeeded"
-        assert r.journal()[start:] == [f"GET /repos/{REPO}/git/ref/heads/work"]
+        assert r.journal()[start:] == [TIP]
         start = len(r.journal())
         back = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": first})
         assert (back.state, back.error_code) == ("failed", "non_fast_forward")
-        assert r.journal()[start:][-1] == f"GET /repos/{REPO}/compare/{second}...{first}"
+        assert rest(r.journal()[start:]) == []  # whether the one contains the other is told by the commits themselves
         assert refs(github)["refs/heads/work"] == second
 
     run10(store_dsn, github, tmp_path, body)
