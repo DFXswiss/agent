@@ -757,9 +757,10 @@ const SHOWN = '/o/:org?show=';
 
 /** The sub-pages of the calm pages (ADR-796, rule E-70): the one place of a full list, or of the items of one thing,
  *  is a route below its landing page, rendered by one module – with the shared sub-page shell (`FullListPage`) unless
- *  `own` names why the page keeps a presentation of its own. */
+ *  `own` names why the page keeps a presentation of its own. `view` names the module of a second full list at the same
+ *  address, chosen by the query and rendered by `module`, in the shared shell as well. */
 const SUB_PAGES: Readonly<
-  Record<string, { readonly landing: string; readonly module: string; readonly own?: string }>
+  Record<string, { readonly landing: string; readonly module: string; readonly own?: string; readonly view?: string }>
 > = {
   '/subscriptions/all': {
     landing: '/subscriptions',
@@ -951,6 +952,7 @@ const SUB_PAGES: Readonly<
     // way back leads there as well (decided in `HomeSituationScreen`; `LINKS` names every place that links it). With
     // `?show=steps` it is the full list of the reader's open steps (ADR-2911)
     module: 'src/ui/screens/home/HomeScreen.tsx',
+    view: 'src/ui/screens/home/OpenSteps.tsx',
   },
   '/o/:org/deploys': {
     landing: '/o/:org',
@@ -1155,7 +1157,7 @@ describe('the navigation tree', () => {
     );
     const modules = Object.values(SUB_PAGES)
       .filter((page) => page.own === undefined)
-      .map((page) => page.module);
+      .flatMap((page) => (page.view === undefined ? [page.module] : [page.module, page.view]));
     expect(shells.sort()).toEqual([...new Set(modules)].sort());
   });
 
