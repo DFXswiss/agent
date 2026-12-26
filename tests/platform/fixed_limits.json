@@ -514,6 +514,9 @@
   "src/agent_hub/audit/eventbatch.py": {
    "MAX_SCOPES": "answer"
   },
+  "src/agent_hub/audit/pieces.py": {
+   "MAX_PARTS": "answer"
+  },
   "src/agent_hub/audit/query.py": {
    "LIST_MAX": "page",
    "MAX_ACTION": "size",
@@ -982,6 +985,9 @@
   },
   "src/agent_hub/subscriptions/history.py": {
    "MAX_POINTS": "page"
+  },
+  "src/agent_hub/subscriptions/rehearsal.py": {
+   "LIMIT_SECONDS": "time"
   },
   "src/agent_hub/subscriptions/routes.py": {
    "MAX_SAFE_INTEGER": "integer"
@@ -3223,9 +3229,6 @@
   },
   "src/agent_hub/subscriptions/steps.py": {
    "LIMIT 2": "integer"
-  },
-  "src/agent_hub/subscriptions/stepcourse.py": {
-   "LIMIT 2": "integer"
   }
  },
  "contracts": {
@@ -4486,6 +4489,8 @@
    "/properties/status/maximum": "integer"
   },
   "contracts/audit/request.write.json": {
+   "/properties/pieces/maximum": "integer",
+   "/properties/requests/maximum": "integer",
    "/properties/status/maximum": "integer"
   },
   "contracts/audit/runner.alert.json": {
@@ -4497,6 +4502,7 @@
   "contracts/audit/session.context_refused.json": {
    "/properties/declared/maximum": "integer",
    "/properties/limit/maximum": "integer",
+   "/properties/piece/maximum": "integer",
    "/properties/requested/maximum": "integer",
    "/properties/used/maximum": "integer"
   },
@@ -5020,10 +5026,14 @@
    "/$defs/body_metrics/properties/samples/maxItems": "answer",
    "/$defs/body_operator_quota/properties/subscriptions/maxItems": "answer",
    "/$defs/body_quota/anyOf/0/properties/windows/maxItems": "answer",
-   "/$defs/body_runtime/properties/cpus/maximum": "integer",
-   "/$defs/body_runtime/properties/disk_gib/maximum": "integer",
-   "/$defs/body_runtime/properties/memory_mib/maximum": "integer",
-   "/$defs/body_runtime/properties/runtime_ms/maximum": "time",
+   "/$defs/body_runtime/oneOf/0/properties/cpus/maximum": "integer",
+   "/$defs/body_runtime/oneOf/0/properties/disk_gib/maximum": "integer",
+   "/$defs/body_runtime/oneOf/0/properties/memory_mib/maximum": "integer",
+   "/$defs/body_runtime/oneOf/0/properties/runtime_ms/maximum": "time",
+   "/$defs/body_runtime/oneOf/1/properties/cpus/maximum": "integer",
+   "/$defs/body_runtime/oneOf/1/properties/disk_gib/maximum": "integer",
+   "/$defs/body_runtime/oneOf/1/properties/memory_mib/maximum": "integer",
+   "/$defs/body_runtime/oneOf/1/properties/runtime_ms/maximum": "time",
    "/$defs/body_vm_state/properties/cpus/maximum": "integer",
    "/$defs/job_memory_point/items/anyOf/0/maximum": "integer",
    "/$defs/job_memory_point/maxItems": "answer",

@@ -1638,8 +1638,12 @@ workgroup uploads nothing again and re-sends the identical prompt.
 
 ### 4.4 Countdown panel
 
-- Starts at `min(estimate_ms, 10000)` from the `POST /v1/tasks` response, counting down in whole seconds (tenths
-  below 3 s), rendered as large digits with a progress ring.
+- Starts at `min(estimate_ms, 10000)`, counting down in whole seconds (tenths below 3 s), rendered as large digits
+  with a progress ring.
+  The `POST /v1/tasks` response names the main session waiting without an estimate, because the scheduler's worker
+  places it right after the answer (`03-api.md` §4.6.1, ADR-2431 decision 9 as amended): the countdown starts from
+  the moment the session's `estimate_ms` arrives (SSE `session` frame, `GET /v1/sessions/{id}`; `estimatedAt` in
+  the store), or from the response when it already names one; until then the panel shows the waiting state below.
   **No spinner** anywhere in this panel.
 - Below: **status step list** built from `session_transition` rows (SSE `session` frames, `GET /v1/sessions/{id}`):
   `requested`, `vm_assigning`, `vm_ready`, `sandbox_ready`, `agent_starting`, `prompt_delivering`, `working`, each

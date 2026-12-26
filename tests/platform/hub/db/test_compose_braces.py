@@ -117,6 +117,9 @@ OTHER_BRACES = {
     "20261221150000_deploy_attention": "`GET /v1/orgs/{org}/deploy-attention`",
     # the route whose pages the two indexes serve, named in their comment (ADR-1191, #2704)
     "20261224191918_event_kind_order": "`GET /v1/scopes/{scope_id}/events`",
+    # the check of the waiting audit rows widened again for the routes of a sealed piece (ADR-1191, #2770)
+    "20261225094600_audit_wait_pieces": "'/v1/device/contexts/{object}/chunks/{index}'",
+    "20261225101500_audit_piece_window": "`PUT /v1/device/contexts/{object}/chunks/{index}`",
     # the quantifiers of the event and the linked commits of a mirrored workflow run and of a branch's newest pushed
     # commit (ADR-1661, #2801)
     "20261226095416_github_mirror_run_origin": "'^[a-z][a-z0-9_]{0,63}$'",
