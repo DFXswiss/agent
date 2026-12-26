@@ -171,7 +171,11 @@ def request_operation(call: ToolCall) -> Any:
     error = local_check(call.schemas, body["type"], body["params"])
     if error is not None:
         _forward.forward(call, "operation", {**body, "local_check": "rejected", "local_error": error})
-        return {"operation_id": operation_id, "status": "rejected", "error": explained(call.schemas, body["type"], error)}
+        return {
+            "operation_id": operation_id,
+            "status": "rejected",
+            "error": explained(call.schemas, body["type"], error),
+        }
     answer = ask(call, body)
     if answer is None:
         result: dict[str, Any] = {"operation_id": operation_id, "status": "pending"}

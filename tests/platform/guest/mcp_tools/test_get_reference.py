@@ -17,6 +17,7 @@ import pytest
 from agent_guest import harness, reference, sessions
 from agent_guest import mcp as mcp_core
 from agent_guest.api_routes import mcp as mcp_routes
+from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.control import ControlContext
 from agent_guest.mcp_tools import request_operation
 from agent_guest.schema import SchemaSet
@@ -293,9 +294,7 @@ def test_an_unreadable_reference_or_an_unknown_session_is_unavailable(
 
 
 @pytest.mark.parametrize("args", [{}, {"session_id": 1}, {"session_id": SESSION_ID, "more": 1}])
-def test_the_control_op_checks_its_arguments(api_client: Any, start: Meta, args: dict[str, Any]) -> None:
-    from agent_guest.apisock import ApiSockError
-
+def test_the_control_op_checks_its_arguments(api_client: ApiClient, start: Meta, args: dict[str, Any]) -> None:
     with pytest.raises(ApiSockError):
         api_client.call("reference.reader", args)
     found = api_client.call("reference.reader", {"session_id": SESSION_ID})
@@ -303,7 +302,7 @@ def test_the_control_op_checks_its_arguments(api_client: Any, start: Meta, args:
 
 
 def test_the_switches_of_a_start_before_the_guest_kept_them_are_none(
-    api_client: Any, session: Session, monkeypatch: pytest.MonkeyPatch
+    api_client: ApiClient, session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(sessions.SessionManager, "_meta", lambda self, session_id: {"identity": {"depth": 1}})
     found = api_client.call("reference.reader", {"session_id": SESSION_ID})
@@ -378,7 +377,7 @@ def test_without_the_files_the_refusal_still_says_what_to_do(monkeypatch: pytest
     )
 
 
-# ---------------------------------------------------------------------------------------------------------- the answer time
+# ------------------------------------------------------------------------------------------------------ the answer time
 
 
 @pytest.mark.timing
@@ -396,7 +395,8 @@ def test_every_answer_comes_within_100_ms(
         taken.append(time.perf_counter() - started)
         assert result["isError"] is False
     taken.sort()
-    figures = f"{largest}: median {taken[250] * 1000:.2f} ms, 99th {taken[495] * 1000:.2f} ms, most {taken[-1] * 1000:.2f} ms"
+    median, high, most = (f"{taken[place] * 1000:.2f} ms" for place in (250, 495, -1))
+    figures = f"{largest}: median {median}, 99th percentile {high}, most {most} of {len(taken)} calls"
     record_property("get_reference", figures)
     print(figures)
     assert taken[-1] < 0.1, figures

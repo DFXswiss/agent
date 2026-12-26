@@ -1,0 +1,82 @@
+# ADR-2944: The rules of a session are a core per role, and the rest is read on demand
+
+Status: Accepted (2026-12-26).
+
+- [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87)
+- Deviates from DESIGN.md: no
+- Summary: `RULES.md` becomes a small core that names what holds for the reading session, and everything a session needs only for one kind of work stands in a reference it reads with the platform tool `get_reference`.
+  This step builds the mechanism, moves the entries of the operation types into the reference word for word and stops the growth with a test.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+- Every session got the whole `images/harness/RULES.md` in its system prompt: 153 KB, whatever its role and its rights.
+- A third of it were the entries of 77 operation types, of which a session requests a few.
+  Three sections hold for one role each and were read by every other one as well.
+- A model follows a short set of instructions better than a long one, and each request of a session carries the whole prompt.
+- Every new rule went into the same file, because there was no other place for it, and nothing held its size.
+
+## Decision
+
+1. **Core and reference.**
+   The core (`RULES.md`) holds what a session must know before it acts.
+   The reference holds what it needs for one kind of work: `images/harness/topics/<topic>.md` and `images/harness/operations/<operation type>.md`.
+   The end state is a core of at most 200 lines and 24 000 bytes per role; later pull requests move and shorten the content.
+2. **One file per operation type and per topic**, so parallel changes do not meet in one file.
+   Its first line `<!-- when: … -->` says when to read it and is the line an unknown name is answered with.
+   The entries moved without a change of wording; entries that described several types together were split, and each part keeps the text they shared.
+3. **Marks for some sessions only.**
+   The lines between `<!-- for: <terms> -->` and `<!-- for end -->` reach the sessions for which every term holds, and `!` negates a term.
+   That is a conjunction like the switch blocks beside it; an alternative is a second block.
+   A `for` block may hold switch blocks and never the other way round, and blocks of one kind do not nest.
+   Anything malformed makes no rules, and no session starts.
+4. **Terms come from the start request alone.**
+   `main`, `subagent`, `hosted`, `orchestrator` and `analysis` are the roles the guest already gives a brief.
+   `op:<operation type>` and `tool:<name>` name what a session can do and are preferred: the guest knows no profile of the hub by its name (rule E-76), and a new profile then reads what fits it without a change here.
+   `op:` holds without a profile, like every right.
+5. **A working mode hides nothing.**
+   The modes `monitor` and `coordinator` reach the guest as a line of the context, a person or the hub switches them while the session runs, and a resumed conversation keeps its first prompt.
+   So a block that names one is read either way.
+6. **The tool `get_reference`** takes exactly one of `operation` and `topic`; another kind of reference is one more optional argument.
+   The guest answers it alone, filtered with the terms and the switches of the session's start.
+   For an operation the answer also says whether the session may request the type and lists the parameters from its contract, so they cannot drift from what the platform checks.
+   What a caller sends is looked up in the index the guest loaded: it never becomes part of a path and is never repeated.
+7. **No record and no audit row.**
+   The answer is text of the image, the same for every session of its kind, and holds no platform data.
+   So a runner or a hub without this change meets nothing new.
+   The tool has a read limit of its own, so reading rules never costs a session its platform reads.
+8. **A refused request says how to do it right.**
+   `request_operation` answers `params_invalid` with the example of the type and `unknown_type` with the closest known types, each with the next step.
+   Only the session's copy says more; the runner and the hub receive the plain error as before.
+9. **The version covers everything.**
+   `harness_version` is the SHA-256 over the rules and every file of the reference, and an image without one of the directories starts no session.
+10. **The size only goes down.**
+    `tests/platform/images/test_harness_reference.py` renders every role with every built-in rights profile in every combination of the switches and holds the most lines and bytes of each role: rules, context, tool list and brief.
+    Text above it belongs into a topic or an entry, and a number follows a text that shrank by more than 1500 bytes.
+    The personal rules and the organization's skills are not counted: they are not the platform's text.
+
+The sizes of this step, the most of any combination of the switches, in lines / bytes:
+
+| Role | Before | After |
+| --- | --- | --- |
+| `main` | 1891 / 154941 | 1235 / 94804 |
+| `subagent` | 1891 / 154986 | 1235 / 94849 |
+| `analysis` | 1895 / 155154 | 1268 / 96472 |
+| `hosted` | 1895 / 156332 | 1338 / 104807 |
+| `orchestrator` | 1895 / 155544 | 1275 / 98116 |
+
+## Consequences
+
+- A session reads the entry of a type before it requests it for the first time; one more call, answered without the runner and the hub.
+- A pinned sentence may stand in the core or in the reference: the tests of the wording read both (`tests/platform/harness_text.py`).
+- A pull request that adds text to the core fails the size test and has to put it into the reference.
+- The change is active in every environment with the next image of the guest; there is no switch.
+
+## Alternatives considered
+
+- **One file per role**: a rule for two roles would stand twice, and the copies drift.
+- **Profile names as terms**: the guest would need the hub's list of profiles, against rule E-76.
+- **Files in the workspace a session opens with `Read`**: a session could change them, they would not be filtered for it, and a profile could lack the tool.
+- **A list of the terms that hold, joined by "or"**: the same line would mean "and" in a switch block and "or" in a block beside it.
+- **A journal record for every call like the other reads**: an older runner refuses a record of a tool it does not know, and there is no platform data to account for.

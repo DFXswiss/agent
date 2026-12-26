@@ -1,15 +1,12 @@
 {
   "summary": "The platform tool get_reference returns the rules of an operation type or of a topic, answered inside the guest from the files beside RULES.md; it is neither journaled nor audited, so a runner without the change meets nothing new. harness_version covers those files (ADR-2944).",
   "parts": [
-    "contracts/guest/journal/record.json#/$defs/body_platform_refused",
+    "contracts/guest/journal/record.json",
     "contracts/mcp/INDEX.json",
-    "contracts/mcp/objects.json#/$defs/input_get_reference",
-    "contracts/mcp/objects.json#/$defs/output_get_reference",
-    "contracts/mcp/objects.json#/$defs/tool_result",
+    "contracts/mcp/objects.json",
     "contracts/mcp/tools-call.params.json",
     "contracts/mcp/tools-list.result.json",
     "contracts/mcp/tools/get_reference.input.json",
-    "contracts/mcp/tools/get_reference.output.json",
-    "contracts/ops/classes.json"
+    "contracts/mcp/tools/get_reference.output.json"
   ]
 }

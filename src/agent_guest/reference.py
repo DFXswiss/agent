@@ -155,7 +155,7 @@ def example(entry: harness.Entry) -> dict[str, Any] | None:
 
 
 def _read_entry(op_type: str) -> str:
-    return f'get_reference {json.dumps({"operation": op_type})}'
+    return f"get_reference {json.dumps({'operation': op_type})}"
 
 
 def unknown_type(kind: str, known: Iterable[str]) -> str:

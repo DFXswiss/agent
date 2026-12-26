@@ -2076,6 +2076,11 @@
   "src/agent_guest/run_timeout.py": {
    "MAX_SECONDS": "time"
   },
+  "src/agent_guest/reference.py": {
+   "MAX_DESCRIPTION": "size",
+   "MAX_MESSAGE": "size",
+   "MAX_VALUES": "answer"
+  },
   "src/agent_runner/workvm/lifetime.py": {
    "limit": "time"
   },
@@ -4827,6 +4832,8 @@
    "/$defs/output_get_task/properties/sessions/maxItems": "answer",
    "/$defs/output_get_task_messages/properties/messages/maxItems": "answer",
    "/$defs/output_get_usage/properties/rows/maxItems": "page",
+   "/$defs/output_get_reference/oneOf/0/properties/parameters/maxItems": "answer",
+   "/$defs/output_get_reference/oneOf/1/properties/entries/maxItems": "answer",
    "/$defs/output_get_whiteboard/properties/entries/maxItems": "answer",
    "/$defs/output_list_audit/anyOf/0/properties/rows/maxItems": "page",
    "/$defs/output_list_audit/anyOf/1/properties/groups/maxItems": "page",

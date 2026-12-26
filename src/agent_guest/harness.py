@@ -4,8 +4,8 @@ The control process renders ``/run/agent-guest/harness/<session_id>.md`` (root, 
 rules ``/opt/agent-guest/harness/RULES.md`` + the context of this session; Claude Code gets it through
 ``--append-system-prompt-file``. Beside ``RULES.md`` lies the reference (ADR-2944), the rules a session reads on demand
 with the tool ``get_reference`` (``reference.py``): ``topics/<topic>.md`` and ``operations/<operation type>.md``, each
-starting with the line ``<!-- when: <when to read it> -->``. ``harness_version`` is the SHA-256 hex over ``RULES.md`` and
-every file of the reference (journaled in ``session.state``).
+starting with the line ``<!-- when: <when to read it> -->``. ``harness_version`` is the SHA-256 hex over ``RULES.md``
+and every file of the reference (journaled in ``session.state``).
 
 The file reaches the model only when a conversation starts. Claude Code (2.1.330) keeps the system prompt of a
 conversation in its transcript and reuses it on ``--resume``, ignoring a new ``--append-system-prompt-file``: a
@@ -56,9 +56,9 @@ Interface:
 * ``load_rules(path=RULES_FILE) -> Rules`` - text, ``harness_version`` (over the files, whichever switches are on) and
   the reference beside the file (``topics``, ``operations``)
 * ``Audience`` - who reads the rules, derived from what the start request holds (``Audience.of(depth, profile)``)
-* ``addressed(text, audience) -> str`` - the rules as this audience reads them: a block between ``<!-- for: <terms> -->``
-  and ``<!-- for end -->`` holds while every term holds and no ``!term`` does. A ``for`` block may contain switch blocks,
-  never the other way round
+* ``addressed(text, audience) -> str`` - the rules as this audience reads them: a block between
+  ``<!-- for: <terms> -->`` and ``<!-- for end -->`` holds while every term holds and no ``!term`` does. A ``for`` block
+  may contain switch blocks, never the other way round
 * ``selected(text, audience, switches) -> str`` - ``addressed`` and then ``switched``: what a session reads
 * ``switched(text, on=frozenset()) -> str`` - the rules as a session reads them while the switches ``on`` are on: a
   block between ``<!-- switch: <condition> -->`` and ``<!-- switch end -->`` holds while every switch its condition
@@ -170,8 +170,8 @@ ROLE_TERMS = frozenset({"main", "subagent", "hosted", "analysis", "orchestrator"
 """The roles: a main session or a subagent, and the three main sessions with a brief of their own (blocks 5 to 5b)."""
 MODE_TERMS = frozenset({"monitor", "coordinator"})
 """The working modes a block may name. The guest does not know them reliably: the runner writes them as text into the
-context (``agent_runner.modes.session_request``), a person or the hub switches them while the session runs, and a resumed
-conversation keeps its first prompt. So a mode never hides a rule: ``mode`` and ``!mode`` both hold."""
+context (``agent_runner.modes.session_request``), a person or the hub switches them while the session runs, and a
+resumed conversation keeps its first prompt. So a mode never hides a rule: ``mode`` and ``!mode`` both hold."""
 TOOL_PREFIX = "tool:"
 TOOL_TERMS = frozenset(TOOL_PREFIX + name for name in profiles.ORCHESTRATOR_WITHHELD)
 """The agent's own tools a profile can withhold (``profiles.disallowed_tools``). ``WebSearch`` is none of them: it also
@@ -245,7 +245,8 @@ TOOLS: tuple[tuple[str, str, dict[str, Any]], ...] = (
     ("get_notifications", "the pending platform notices (marks them delivered)", {}),
     (
         "get_reference",
-        "the rules, the parameters and an example of an operation type (`operation`), or a topic of the rules (`topic`)",
+        "the rules, the parameters and an example of an operation type (`operation`), or a topic of the rules"
+        " (`topic`)",
         {"operation": "github.commit"},
     ),
     (
@@ -627,7 +628,8 @@ def render(
     ):
         raise HarnessError("personal_rules")
     roles = facts.audience.roles
-    lines = [selected(rules.text, facts.audience, switches).rstrip("\n"), "", "# Context of this session", "", context, ""]
+    text = selected(rules.text, facts.audience, switches).rstrip("\n")
+    lines = [text, "", "# Context of this session", "", context, ""]
     lines += _session_block(facts)
     lines += ["", "## Platform tools", ""]
     lines += [f"- {purpose}: {_example(name, arguments)}" for name, purpose, arguments in TOOLS]
