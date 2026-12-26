@@ -149,14 +149,21 @@ FURTHER_READINGS = (
 )
 
 
+def further_reading(windows: Any, unreadable: bool, fetched_at: datetime, device: UUID) -> dict[str, Any]:
+    """A stored reading of a further subscription (the columns of `FURTHER_READINGS` after its ID) as every reader
+    gets it; also the prepared candidate lists of the access decision, which read the same columns in their statement
+    (`agent_hub.models.candidate_rows`)."""
+    return {
+        "fetched_at": format_time(fetched_at),
+        "device_id": str(device),
+        "unreadable": unreadable,
+        "windows": [] if windows is None else list(windows),
+    }
+
+
 def _further_readings(connection: Connection, where: str, value: UUID | list[UUID]) -> dict[UUID, dict[str, Any]]:
     return {
-        row[0]: {
-            "fetched_at": format_time(row[3]),
-            "device_id": str(row[4]),
-            "unreadable": row[2],
-            "windows": [] if row[1] is None else list(row[1]),
-        }
+        row[0]: further_reading(row[1], row[2], row[3], row[4])
         for row in connection.execute(FURTHER_READINGS.format(where=where), (value,)).fetchall()
     }
 

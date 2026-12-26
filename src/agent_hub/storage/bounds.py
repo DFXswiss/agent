@@ -781,6 +781,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per occasion, subject and trigger: an owner, a task, a session, an access key or a credential record,"
             " made open again by the next change (models.pending, 20261218193348_access_pending)",
         ),
+        "access_candidate": (
+            "entity",
+            "one per organization, mode and released further subscription, removed when the release ends (ADR-1963,"
+            " 20261222133005_access_candidate)",
+        ),
+        "access_candidate_list": (
+            "entity",
+            "one per organization and mode whose access decision was prepared (ADR-1963)",
+        ),
         "wg_merge_constraints": (
             "latest",
             "one per workgroup: the merge constraints of its newest settings event (ADR-1316 D-7)",

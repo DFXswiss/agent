@@ -199,14 +199,20 @@ def verdict(
 ) -> str:
     """`verified` or `unverifiable` for one stored record of the owner (module docstring); `epochs`: `_epochs`;
     `writers`: the writers looked up in this read so far (a new lookup with `platform` without)."""
+    found = writers or Writers(connection, identity.owner.id, platform, org=identity.owner.kind == ORG)
+    return judged(identity, epochs, found)[0]
+
+
+def judged(identity: Identity, epochs: set[int], writers: Writers) -> tuple[str, bytes]:
+    """`verdict` with the signing key of the author it checked the signature under (empty when the header names no
+    writer of the owner's records): the stored verdict of the access decision binds it
+    (`agent_hub.models.candidate_rows`, ADR-1963 section 3)."""
     author = _author(identity)
-    if author is None:
-        return UNVERIFIABLE
-    key = (writers or Writers(connection, identity.owner.id, platform, org=identity.owner.kind == ORG)).key(author)
+    key = None if author is None else writers.key(author)
     if key is None:
-        return UNVERIFIABLE
+        return UNVERIFIABLE, b""
     epoch = _signed_epoch(identity.header_text, identity.ct, identity.sig, key)
-    return VERIFIED if epoch is not None and epoch in epochs else UNVERIFIABLE
+    return (VERIFIED if epoch is not None and epoch in epochs else UNVERIFIABLE), key
 
 
 def _signed_digest(header_text: str, ct: bytes, sig: bytes, key: bytes) -> bytes:

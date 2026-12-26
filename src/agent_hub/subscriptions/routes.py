@@ -92,7 +92,7 @@ from agent_hub.features import (
 )
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.models import pending
+from agent_hub.models import candidate_rows, pending
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
@@ -442,6 +442,11 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
         return change, account, owner.id
 
     change, account, owner_id = await _in_transaction(context, work)
+    # committed: the prepared candidate lists that hold the record are built right after the answer, and a new epoch of
+    # an organization's key moves the lists with its other records as well (ADR-1963 section 2, option (b))
+    candidate_rows.moved(record=record_id)
+    if owner_id != user:
+        candidate_rows.moved(owner=owner_id)
     await _after(context, change, owner_id, account)
     effects.flush()
     return {"version": change.version}
@@ -468,6 +473,8 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
         return change, account, identity
 
     change, account, identity = await _in_transaction(context, work)
+    # committed: the record's rows go with the release that ended, right after the answer (ADR-1963 sections 2 and 6)
+    candidate_rows.moved(record=record_id)
     await _after(context, change, identity.owner.id, account)
     effects.flush()
     return {"kind": identity.kind}
@@ -649,6 +656,8 @@ async def put_device_subscription(
         return change
 
     change = await _in_transaction(context, work)
+    # committed: the prepared candidate lists that hold the record are built right after the answer (ADR-1963)
+    candidate_rows.moved(record=record_id)
     await _after(context, change, owner_id, [])
     effects.flush()
     return {"version": change.version}
@@ -930,6 +939,8 @@ async def post_org_rotate(context: Context, principal: CurrentPrincipal, org: st
         )
 
     rotation = await _in_transaction(context, work)
+    # committed: the prepared candidate lists with a record of the organization are built right after the answer
+    candidate_rows.moved(owner=found)
     notices.hint_devices(rotation.devices, found)
     return {"epoch": body.epoch, "records": len(body.records)}
 

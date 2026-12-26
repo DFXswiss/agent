@@ -128,7 +128,7 @@ from agent_hub.errors import HubError
 from agent_hub.features import ORG_KAS, ORG_SUBSCRIPTIONS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.models import occasions, pending
+from agent_hub.models import candidate_rows, occasions, pending
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import rights
 from agent_hub.orgs.append import AGENT_APPENDER
@@ -391,6 +391,8 @@ async def rotate_credentials(context: Context, principal: CurrentPrincipal, body
     # the rotation keeps the upload naming current (`records._NAMED_SINCE`) before its audit row, the reverse of an
     # outbox push that names the account under the audit lock: a deadlock victim runs once more
     rotation, audiences = await _in_transaction(context, work, once_more=True)
+    # committed: the prepared candidate lists with a record of the owner are built right after the answer (ADR-1963)
+    candidate_rows.moved(owner=user)
     notices.hint_devices(rotation.devices, user)
     for audience in audiences:
         publish(audience, "wraps", {})
