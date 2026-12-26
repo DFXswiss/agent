@@ -24,6 +24,8 @@ from agent_hub.automerge.conditions import (
     REASONS,
     Conditions,
     Facts,
+    author_alone,
+    beside_author,
     class_reason,
     classed,
     dispatch_wanted,
@@ -66,6 +68,7 @@ PASSING = Facts(
     merge_methods=("merge", "squash", "rebase"),
     light_missing=False,
     red_checks=False,
+    from_admin=True,
 )
 NONE = Conditions()
 
@@ -136,6 +139,10 @@ def test_the_workgroup_and_the_merge_account_come_first() -> None:
 
 
 CASES = [
+    # the owner's decision of 2026-12-26: only an admin's pull request, whatever else is missing
+    ("not_admin", {"from_admin": False}),
+    ("not_admin", {"from_admin": None}),
+    ("not_admin", {"from_admin": False, "change_class": "none", "draft": True}),
     # ADR-1276: only a head in a class merges, whatever wants the link
     ("not_eligible", {"change_class": "none"}),
     ("not_eligible", {"change_class": None}),
@@ -230,6 +237,7 @@ def test_the_first_missing_condition_is_named_in_the_order_of_the_contract() -> 
     """Every condition missing at once: removing them one by one names them in exactly the order of
     contracts/changes/ADR-695.md."""
     breaks: list[tuple[str, dict[str, Any]]] = [
+        ("not_admin", {"from_admin": False}),
         ("not_eligible", {"change_class": "none"}),
         ("closed", {"open": False}),
         ("waits_for", {"waits_for": True}),
@@ -294,6 +302,31 @@ def test_an_unknown_value_never_passes() -> None:
     assert missing(broken(named_checks="unknown"), Conditions(checks=("e2e",))) == "named_checks"
     assert missing(enabled=None) == "workgroup_off"  # type: ignore[arg-type]
     assert missing(account=1) == "no_merge_account"  # type: ignore[arg-type]
+
+
+def test_only_an_admins_merge_order_lifts_the_author() -> None:
+    """The switch `hub_self_merge` and a class say nothing about the person; an order was given by an admin."""
+    member = broken(from_admin=False)
+    assert missing(member, Conditions(self_merge=True)) == "not_admin"
+    assert missing(member, Conditions(self_merge=True, review2_after=True)) == "not_admin"
+    assert missing(member, Conditions(merge_order=True)) is None
+    assert missing(replace(member, review2="missing"), Conditions(merge_order=True)) == "review2"
+
+
+def test_a_members_draft_is_not_taken_out_of_draft_but_its_light_checks_start() -> None:
+    draft = broken(from_admin=False, draft=True, checks="none", guard="missing", mergeable=False)
+    assert ready_wanted(draft, NONE, NOW, missing(draft)) is False
+    waiting = broken(from_admin=False, light_missing=True, checks="none")
+    first = missing(waiting)
+    assert first == "not_admin"
+    assert beside_author(waiting, NONE, NOW, first) == "checks"
+    assert dispatch_wanted(waiting, beside_author(waiting, NONE, NOW, first)) is True
+    # nothing else is missing, and a reason that is not the author's stays
+    alone = broken(from_admin=False)
+    assert beside_author(alone, NONE, NOW, missing(alone)) is None
+    assert author_alone(alone, NONE, NOW) is True
+    assert author_alone(waiting, NONE, NOW) is False
+    assert beside_author(waiting, NONE, NOW, "closed") == "closed"
 
 
 def test_only_a_class_of_the_list_is_a_class() -> None:

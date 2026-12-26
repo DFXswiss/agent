@@ -215,6 +215,34 @@ def configure_warm(connection: psycopg.Connection[Any]) -> None:
         _session(connection, warm_part(offset))
 
 
+PREPARED_MAX = 500
+"""The prepared statements a connection of the served hub's device lane keeps (`keep_prepared`). psycopg keeps 100 per
+connection and drops the one unused for longest; the device state alone runs about sixty and the other device calls
+share the connection, so with 100 they could drop the state's between two of its requests, and the next one would plan
+them again."""
+
+
+def keep_prepared(connection: psycopg.Connection[Any]) -> None:
+    """The pool's `configure` of the device lane (`_open_lanes`): the connection keeps `PREPARED_MAX` prepared
+    statements. The pool calls it for every connection it takes, warmed or not, also for one it opens later."""
+    connection.prepared_max = PREPARED_MAX
+
+
+@contextmanager
+def prepared_at_first_use(connection: psycopg.Connection[Any]) -> Iterator[None]:
+    """A block in which psycopg prepares every statement of `connection` at its first use instead of its sixth
+    (`prepare_threshold`); afterwards the connection prepares as before, also when the block raises. It is for reads of
+    many statements that repeat on every connection: a connection without them - the pool opened it in place of another,
+    or a transaction or savepoint on it rolled back, after which psycopg drops all of them - then has them after one
+    read. A statement that is prepared already costs nothing more."""
+    threshold = connection.prepare_threshold
+    connection.prepare_threshold = 0
+    try:
+        yield
+    finally:
+        connection.prepare_threshold = threshold
+
+
 class Rehearsed:
     """`configure_warm`, and once - for both lanes together - `work` (ADR-2721): the first requests after a start of
     the database server waited for its disk, since it holds no page of the hub's tables yet.
@@ -325,8 +353,9 @@ def open_served_pool(
     connections stays as it was: at most `DEVICE_POOL_MAX` and `GENERAL_POOL_MAX`. `rehearse` runs once, here, before
     the first connection is lent (`Rehearsed`). One thread opens the connections of both lanes, here and as long as the
     hub serves (`agent_hub.db.opener`): after a restart of the database it finds the broken ones itself and opens new
-    ones without the warm-up. The statements of the device state are prepared on the device lane afterwards, once and
-    only at the start (`agent_hub.device.rehearsal.prepare`)."""
+    ones without the warm-up. The statements of the device state are prepared on the device lane afterwards, before
+    the hub serves (`agent_hub.device.rehearsal.prepare`); on a connection without them the next read of the state
+    prepares them (`agent_hub.device.routes`)."""
     opener = Opener(warm=configure_warm if rehearse is None else Rehearsed(rehearse), cold=configure)
     opener.start()
     try:
@@ -346,6 +375,7 @@ def _open_lanes(dsn: ConnectionString, timeout: float, opener: Opener) -> HubPoo
         timeout=timeout,
         name="agent-hub",
         opener=opener,
+        served=keep_prepared,
     )
     try:
         pool.general = _open(
@@ -370,9 +400,11 @@ def _open(
     timeout: float,
     name: str,
     opener: Opener | None = None,
+    served: Callable[[psycopg.Connection[Any]], None] | None = None,
 ) -> HubPool:
     """An open pool. With `opener` that thread opens and sets up its connections; each of the pool's workers may then
-    wait for one, so there are as many more of them, and the library's three stay free to take connections back."""
+    wait for one, so there are as many more of them, and the library's three stay free to take connections back.
+    `served` is then the pool's own `configure`, called after the thread set the connection up."""
     lane: Lane | None = None if opener is None else opener.lane()
     pool = HubPool(
         "",
@@ -382,7 +414,7 @@ def _open(
         max_size=max_size,
         timeout=timeout,
         name=name,
-        configure=configure if lane is None else None,
+        configure=configure if lane is None else served,
         reset=reset,
         num_workers=WORKERS if lane is None else WORKERS + max_size,
         open=False,

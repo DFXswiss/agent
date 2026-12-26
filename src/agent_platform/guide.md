@@ -1330,7 +1330,8 @@ agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<n
 ```
 
 **Merge requests** (ADR-1660; only while the hub has the switch `merge_requests` on): the hub alone merges.
-While the hub has the switch `hub_self_merge` on, it merges every finished pull request into `develop` by itself and at once, and takes a finished draft nobody works on out of draft first: nobody asks for that merge, and `pr auto-merge ... off` keeps a pull request open.
+While the hub has the switch `hub_self_merge` on, it merges every finished pull request of an admin into `develop` by itself and at once, and takes a finished draft out of draft first, also while a session still works on it: nobody asks for that merge, and `pr auto-merge ... off` keeps a pull request open.
+An admin's pull request is one that a task of an admin of the organization created; every other one waits `not_admin`, and a person asks for its merge with the commands below.
 The commands below then serve what the hub does not merge by itself, and show what it does.
 A person with a merge grant asks it to merge exactly one head of one pull request; nobody merges on GitHub.
 `merge target` shows the pull request as the hub keeps it, and `merge request` sends only that base and full head.
@@ -1417,6 +1418,16 @@ agent-platform repo ignore remove --org <org_id> <owner/name>#<n>... # show them
 agent-platform repo ignore list --org <org_id>                       # your ignored pull requests with number and title
 ```
 
+**Measuring runs** (ADR-2852): a run renews every row of a repository's lists of test runs and response times at one commit of develop.
+The hub leads it from start to end; no session and no model takes part.
+An org admin starts and stops it by hand; while one runs for a repository, a second start joins it and says so (`joined`).
+
+```sh
+agent-platform measure start --org <org_id> [--repo <owner/name>]     # org admins; without --repo every measured repository
+agent-platform measure list --org <org_id> [--before <run_id>]        # the newest runs with state and counts, and what can be measured
+agent-platform measure stop --org <org_id> <run_id>                   # org admins; the results it has stay
+```
+
 **Auto-merge** (ADR-695): the platform, never a session, merges a pull request into an allowed base such as `develop`
 once every condition holds on its current head (the A38 guard green, or in a repository without the guard the
 approval gate's `agent/approval`, a second review without defects, the checks, no
@@ -1429,7 +1440,10 @@ Since the owner's rule of 2026-12-15 (ADR-1276, corrected by the owner on 2026-1
 that changes nothing in production - tests only, a bug fix with its test, or a feature behind a feature switch that
 stays off on staging and production -, whatever the pull request's setting or the task's working mode `auto_merge`
 (`task create --auto-merge`) say.
-A pull request a person's merge order covers (ADR-1433, `wg merge-orders`) needs no class: the hub merges it on the
+Since the owner's decision of 2026-12-26 (ADR-695) it merges by itself, and takes out of draft for that, only a pull
+request that a task of an admin of the organization created; every other one waits `not_admin`, also with `on`, and a
+person merges it.
+A pull request a person's merge order covers (ADR-1433, `wg merge-orders`) needs no admin's task and no class: the hub merges it on the
 same conditions.
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line
 `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch of

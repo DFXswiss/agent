@@ -179,6 +179,8 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
    The task answer of point 2 is given only to a caller who reads the task (`task:read` on its workgroup).
    The page shows one line with the count per organization in the workgroups the person reads, each a link to that organization's start page with the tile "Paused" open (`/o/{org}?show=paused`, rule E-61: the list stays in its one place), and the thresholds; it shows no total over the organizations.
    The line names at most ten organizations (calm pages, ADR-796 C3); with more, "{n} more – show" below it opens the rest in place (a disclosure of `web/src/ui/calm/`), so each organization stands once on the page, and with none it says "none".
+   Amended 2026-12-26 by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 12: the target with more than ten is one link "Show all {n}" to the list page of these organizations.
+   The disclosure "{n} more – show" stays only until the pull request of this area.
    By the owner's decision every member of the organization sees its figure, also one without the platform role `operator` whose figure includes the operator's token files: it is one percentage per variant, with no subscription, name or count of files in it.
 4. **Agent tool** (`agent_platform.urgencyhold`): `agent-platform task show` gives the hold with its sentence and the command that always lifts it, `agent-platform task edit --task <id> --urgency urgent`.
    `agent-platform subscriptions summary` gives per organization that holds a task in the workgroups the caller reads, named by its ID and in the hub's order, how many of those tasks are held, the figure of each variant and the thresholds.

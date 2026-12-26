@@ -2,8 +2,11 @@
 
 Every function writes in the transaction of its caller. The functions that change a run or one of its jobs lock the
 run's row first, so its changes follow each other; `start` holds the lock of the repository, so two starts at the same
-time give one run. A report that does not fit - of an ended run, of a job that is not placed on that device - changes
-nothing: it is late or was sent twice.
+time give one run.
+
+A report names its job, the device and the placement (`Placement`, the number `place` gave). One that does not fit - of
+an ended run, of another device, of a placement before the current one, also on the same device - changes nothing: it is
+late or was sent twice.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ Connection = psycopg.Connection[Any]
 LOCK = 2852
 """The key space of the lock of a repository's starts (`start`)."""
 SMALL_CORES = 2
-"""The cores of the VMs that read the lists and enter the results: they run no test."""
+"""The cores of the VM that enters the results: it runs no test."""
 
 
 @dataclass(frozen=True)
@@ -36,7 +39,7 @@ class Started:
 
 @dataclass(frozen=True)
 class Planned:
-    """One VM of a run and the rows `(list, entry)` it renews; `seconds` is what the lists name for them."""
+    """One VM of a run and the rows `(list, entry)` it renews; `seconds` is how long it is expected to take."""
 
     kind: str
     cores: int
@@ -65,6 +68,15 @@ class Job:
     attempts: int
 
 
+@dataclass(frozen=True)
+class Placement:
+    """One VM of a job: the device that hosts it and the number of the placement."""
+
+    job_id: UUID
+    device_id: UUID
+    number: int
+
+
 def start(
     connection: Connection,
     *,
@@ -76,7 +88,7 @@ def start(
     night: date | None = None,
 ) -> Started:
     """Start a run of the repository at `head`, by hand (`person`) or for a night. While one runs, the start joins it;
-    a night that had its run already gets no second one."""
+    a night that had its run already gets no second one. The job `measuring.plan` plans its VMs."""
     connection.execute("SELECT pg_advisory_xact_lock(%s::int4, hashtext(%s))", (LOCK, str(repo_id)))
     held = connection.execute(
         "SELECT id FROM hub.measuring_run WHERE repo_id = %s AND (ended_at IS NULL OR night = %s)"
@@ -91,14 +103,27 @@ def start(
         " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
         (run_id, org_id, repo_id, head, night, person, rules.LISTING, now),
     )
-    _insert_jobs(connection, org_id, run_id, [Planned(rules.LIST, SMALL_CORES, 0, ())])
     return Started(run_id, joined=False)
 
 
-def stop(connection: Connection, run_id: UUID, person: UUID, now: datetime) -> bool:
-    """Stop a run by hand; False when it is unknown or ended already. Its open jobs end `unfinished`."""
-    run = _locked(connection, "SELECT id, org_id, state FROM hub.measuring_run WHERE id = %s FOR UPDATE", run_id)
-    if run is None:
+def planned(connection: Connection, run_id: UUID, jobs: Sequence[Planned], now: datetime) -> bool:
+    """The VMs of a run and their rows; a run without any fails. False when the run does not wait for its plan."""
+    run = _run(connection, run_id)
+    if run is None or run[2] != rules.LISTING:
+        return False
+    if jobs:
+        _insert_jobs(connection, run[1], run_id, jobs)
+        _set(connection, run_id, rules.MEASURING, None, now)
+    else:
+        _set(connection, run_id, rules.FAILED, "lists_empty", now)
+    return True
+
+
+def stop(connection: Connection, run_id: UUID, person: UUID, now: datetime, *, org_id: UUID) -> bool:
+    """Stop a run of the organization by hand; False when it is unknown there or ended already. Its open jobs end
+    `unfinished`."""
+    run = _run(connection, run_id)
+    if run is None or run[1] != org_id:
         return False
     connection.execute(
         "UPDATE hub.measuring_job SET state = %s, reason = 'stopped', ended_at = %s"
@@ -113,46 +138,40 @@ def stop(connection: Connection, run_id: UUID, person: UUID, now: datetime) -> b
 
 
 def waiting(connection: Connection, limit: int) -> list[Job]:
-    """The jobs that wait for a device, the longest first."""
+    """The jobs that wait for a device: first those that enter the results of a finished run, so that no run waits for
+    the tests of another one, then the longest."""
     rows = connection.execute(
         "SELECT id, run_id, kind, cores, attempts FROM hub.measuring_job WHERE state = 'waiting'"
-        " ORDER BY seconds DESC, id LIMIT %s",
-        (limit,),
+        " ORDER BY kind = %s DESC, seconds DESC, id LIMIT %s",
+        (rules.ENTER, limit),
     ).fetchall()
     return [Job(*row) for row in rows]
 
 
-def place(connection: Connection, job_id: UUID, device_id: UUID, now: datetime) -> bool:
-    """Place a waiting job on a device; False when it does not wait any more."""
+def place(connection: Connection, job_id: UUID, device_id: UUID, now: datetime) -> Placement | None:
+    """Place a waiting job on a device; None when it does not wait any more."""
     if _run_of(connection, job_id) is None:
-        return False
+        return None
     placed = connection.execute(
         "UPDATE hub.measuring_job SET state = %s, device_id = %s, placed_at = %s, attempts = attempts + 1,"
-        " reason = NULL WHERE id = %s AND state = 'waiting'",
+        " reason = NULL WHERE id = %s AND state = 'waiting' RETURNING attempts",
         (rules.PLACED, device_id, now, job_id),
-    )
-    return placed.rowcount == 1
+    ).fetchone()
+    return None if placed is None else Placement(job_id, device_id, placed[0])
 
 
-def listed(connection: Connection, job_id: UUID, device_id: UUID, jobs: Sequence[Planned], now: datetime) -> bool:
-    """The job `list` read the two lists: the VMs of the run and their rows. False for a report that does not fit."""
-    run = _run_of(connection, job_id)
-    if run is None or run[2] != rules.LISTING or not _end(connection, job_id, device_id, rules.DONE, now):
-        return False
-    _insert_jobs(connection, run[1], run[0], jobs)
-    _advance(connection, run, now)
-    return True
+def open_rows(connection: Connection, job_id: UUID) -> list[tuple[str, str]]:
+    """The rows `(list, entry)` of a job that have no report yet: what its VM has to do, also after a loss."""
+    rows = connection.execute(
+        "SELECT list, entry FROM hub.measuring_row WHERE job_id = %s AND report IS NULL ORDER BY list, entry", (job_id,)
+    ).fetchall()
+    return [(row[0], row[1]) for row in rows]
 
 
-def reported(connection: Connection, job_id: UUID, device_id: UUID, rows: Sequence[Report], now: datetime) -> bool:
+def reported(connection: Connection, placement: Placement, rows: Sequence[Report], now: datetime) -> bool:
     """Keep finished rows of a placed job, each once, while its VM still works on the others. False for a report that
     does not fit."""
-    if _run_of(connection, job_id) is None:
-        return False
-    placed = connection.execute(
-        "SELECT 1 FROM hub.measuring_job WHERE id = %s AND device_id = %s AND state = 'placed'", (job_id, device_id)
-    ).fetchone()
-    if placed is None:
+    if _run_of(connection, placement.job_id) is None or not _current(connection, placement):
         return False
     connection.execute(
         "UPDATE hub.measuring_row AS r SET report = n.report, verdict = n.verdict, at = %s"
@@ -164,40 +183,41 @@ def reported(connection: Connection, job_id: UUID, device_id: UUID, rows: Sequen
             [row.entry for row in rows],
             [row.line for row in rows],
             [row.verdict for row in rows],
-            job_id,
+            placement.job_id,
         ),
     )
     return True
 
 
-def ended(connection: Connection, job_id: UUID, device_id: UUID, now: datetime) -> bool:
+def ended(connection: Connection, placement: Placement, now: datetime) -> bool:
     """The VM of a job did its work, whatever its results are. False for a report that does not fit."""
-    run = _run_of(connection, job_id)
-    if run is None or not _end(connection, job_id, device_id, rules.DONE, now):
+    run = _run_of(connection, placement.job_id)
+    if run is None or not _current(connection, placement):
         return False
+    _end(connection, placement.job_id, rules.DONE, None, now)
     _advance(connection, run, now)
     return True
 
 
-def lost(connection: Connection, job_id: UUID, device_id: UUID, reason: str, now: datetime) -> bool:
-    """The platform lost the VM of a job: it waits for its one repetition or ends `unfinished` (`rules.after_loss`). The
-    rows it finished stay. False for a report that does not fit."""
-    run = _run_of(connection, job_id)
-    if run is None:
+def lost(connection: Connection, placement: Placement, reason: str, now: datetime) -> bool:
+    """The platform lost the VM of a job: it is done when every row has its report, else it waits for its one repetition
+    or ends `unfinished` (`rules.after_loss`). The rows it finished stay. False for a report that does not fit."""
+    run = _run_of(connection, placement.job_id)
+    if run is None or not _current(connection, placement):
         return False
-    found = connection.execute(
-        "SELECT attempts FROM hub.measuring_job WHERE id = %s AND device_id = %s AND state = 'placed'",
-        (job_id, device_id),
+    rows = connection.execute(
+        "SELECT count(*), count(report) FROM hub.measuring_row WHERE job_id = %s", (placement.job_id,)
     ).fetchone()
-    if found is None:
-        return False
-    if rules.after_loss(found[0]) == rules.WAITING:
+    assert rows is not None
+    # the job that enters the results has no rows, so its loss is never complete
+    state = rules.after_loss(placement.number, complete=rows[0] > 0 and rows[0] == rows[1])
+    if state == rules.WAITING:
         connection.execute(
             "UPDATE hub.measuring_job SET state = %s, device_id = NULL, placed_at = NULL, reason = %s WHERE id = %s",
-            (rules.WAITING, reason, job_id),
+            (state, reason, placement.job_id),
         )
         return True
-    _end(connection, job_id, device_id, rules.UNFINISHED, now, reason=reason)
+    _end(connection, placement.job_id, state, reason, now)
     _advance(connection, run, now)
     return True
 
@@ -212,15 +232,33 @@ def published(connection: Connection, run_id: UUID, commit_sha: str, number: int
     return done.rowcount == 1
 
 
-def _locked(connection: Connection, statement: str, key: UUID) -> tuple[UUID, UUID, str] | None:
-    """A run that has not ended (its ID, organization and state), its row locked."""
+def unpublished(connection: Connection, run_id: UUID, reason: str, now: datetime) -> bool:
+    """The hub gave up writing the pull request of the run, which fails and so holds no later start; its results stay.
+    False when the run does not wait for it."""
+    failed = connection.execute(
+        "UPDATE hub.measuring_run SET state = %s, reason = %s, ended_at = %s WHERE id = %s AND state = 'publishing'",
+        (rules.FAILED, reason, now, run_id),
+    )
+    return failed.rowcount == 1
+
+
+Run = tuple[UUID, UUID, str]
+"""A run that has not ended: its ID, its organization and its state."""
+
+
+def _locked(connection: Connection, statement: str, key: UUID) -> Run | None:
+    """The run of the statement, its row locked; None for an unknown or ended one."""
     found = connection.execute(statement, (key,)).fetchone()
     if found is None or found[2] in (rules.DONE, rules.FAILED, rules.STOPPED):
         return None
     return found[0], found[1], found[2]
 
 
-def _run_of(connection: Connection, job_id: UUID) -> tuple[UUID, UUID, str] | None:
+def _run(connection: Connection, run_id: UUID) -> Run | None:
+    return _locked(connection, "SELECT id, org_id, state FROM hub.measuring_run WHERE id = %s FOR UPDATE", run_id)
+
+
+def _run_of(connection: Connection, job_id: UUID) -> Run | None:
     """The run of a job, as `_locked`."""
     return _locked(
         connection,
@@ -230,16 +268,28 @@ def _run_of(connection: Connection, job_id: UUID) -> tuple[UUID, UUID, str] | No
     )
 
 
-def _end(
-    connection: Connection, job_id: UUID, device_id: UUID, state: str, now: datetime, *, reason: str | None = None
-) -> bool:
-    """End a job that is placed on this device."""
-    changed = connection.execute(
-        "UPDATE hub.measuring_job SET state = %s, reason = %s, ended_at = %s"
-        " WHERE id = %s AND device_id = %s AND state = 'placed'",
-        (state, reason, now, job_id, device_id),
+def _current(connection: Connection, placement: Placement) -> bool:
+    """Whether the job is placed right now as `placement` says; its run is locked, so that stays so."""
+    found = connection.execute(
+        "SELECT 1 FROM hub.measuring_job WHERE id = %s AND device_id = %s AND attempts = %s AND state = 'placed'",
+        (placement.job_id, placement.device_id, placement.number),
+    ).fetchone()
+    return found is not None
+
+
+def _end(connection: Connection, job_id: UUID, state: str, reason: str | None, now: datetime) -> None:
+    connection.execute(
+        "UPDATE hub.measuring_job SET state = %s, reason = %s, ended_at = %s WHERE id = %s",
+        (state, reason, now, job_id),
     )
-    return changed.rowcount == 1
+
+
+def _set(connection: Connection, run_id: UUID, state: str, reason: str | None, now: datetime) -> None:
+    """Move a run to its next state; `failed` ends it."""
+    connection.execute(
+        "UPDATE hub.measuring_run SET state = %s, reason = %s, ended_at = %s WHERE id = %s",
+        (state, reason, now if state == rules.FAILED else None, run_id),
+    )
 
 
 def _insert_jobs(connection: Connection, org_id: UUID, run_id: UUID, jobs: Sequence[Planned]) -> None:
@@ -259,7 +309,7 @@ def _insert_jobs(connection: Connection, org_id: UUID, run_id: UUID, jobs: Seque
     )
 
 
-def _advance(connection: Connection, run: tuple[UUID, UUID, str], now: datetime) -> None:
+def _advance(connection: Connection, run: Run, now: datetime) -> None:
     """Move the run on once its jobs allow it (`rules.following`); `entering` gets its job here."""
     run_id, org_id, state = run
     jobs = connection.execute("SELECT kind, state FROM hub.measuring_job WHERE run_id = %s", (run_id,)).fetchall()
@@ -267,12 +317,9 @@ def _advance(connection: Connection, run: tuple[UUID, UUID, str], now: datetime)
         "SELECT EXISTS (SELECT FROM hub.measuring_row WHERE run_id = %s AND report IS NOT NULL)", (run_id,)
     ).fetchone()
     assert measured is not None
-    following, reason = rules.following(state, jobs, measured[0])
+    following, reason = rules.following(state, jobs, measured=measured[0])
     if following == state:
         return
-    connection.execute(
-        "UPDATE hub.measuring_run SET state = %s, reason = %s, ended_at = %s WHERE id = %s",
-        (following, reason, now if following == rules.FAILED else None, run_id),
-    )
+    _set(connection, run_id, following, reason, now)
     if following == rules.ENTERING:
         _insert_jobs(connection, org_id, run_id, [Planned(rules.ENTER, SMALL_CORES, 0, ())])
