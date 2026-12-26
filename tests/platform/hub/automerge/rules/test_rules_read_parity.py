@@ -218,6 +218,19 @@ def test_the_light_checks_agree(config: bytes | None) -> None:
         assert run(gate.light_passes(Read(client), *args)) == run(device.light_passes(client, *args))
 
 
+@pytest.mark.parametrize(("config", "passes"), [(None, False), (GUARD_CONFIG, True)], ids=["no file", "named"])
+def test_a_repository_that_must_name_a_light_check_is_held_without_one(config: bytes | None, passes: bool) -> None:
+    """ADR-2869: the green heads of a file with light checks pass as before; without one no head passes."""
+    found = set()
+    for seed in range(60):
+        client: Any = light_world(random.Random(seed), config)
+        args = (gate_cases.REPO, gate_cases.NUMBER, gate_cases.HEAD)
+        named = run(gate.light_passes(Read(client), *args, named=True))
+        assert named == (passes and run(gate.light_passes(Read(client), *args)))
+        found.add(named)
+    assert (True in found) is passes
+
+
 def test_a_held_light_read_is_raised() -> None:
     client: Any = light_world(random.Random(2), GUARD_CONFIG)
     client.answers[f"/repos/{gate_cases.REPO}/pulls/{gate_cases.NUMBER}"] = GitHubError("rate_limited")

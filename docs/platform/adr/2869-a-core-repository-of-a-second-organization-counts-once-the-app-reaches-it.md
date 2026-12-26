@@ -30,6 +30,7 @@ It extends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositor
    The organization and the people stay those of the platform's core organization.
 5. Their light checks are the ones their own trusted `.github/pr-guard.json` names, as for every other repository.
    A head on which a named check did not run is missing it: that is no pass, and nothing merges on it.
+   Such a repository must name a light check (amended on 2026-12-26, #2933): while its file is missing or names none, the hub holds every head there, where it lets another repository without light checks through.
 6. This is no feature switch: it is a fact GitHub answers, and nobody sets it.
 
 ## Consequences
@@ -38,6 +39,7 @@ It extends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositor
 - Until then the overview setting of the organization may name them like any other repository; the App must reach them for that as well.
 - Their checks run before Review 1, as in `DFXswiss/packages`, because the repositories have no gate after Review 1.
 - Ready, the approval and the merge into `develop` need the merge policy to name the repositories; that is a change of its own.
+- So the App is installed there only after that change, the further installations of ADR-2842 and this rule are deployed: from then on the pull requests open there are coordinated and need the reviews of a core repository.
 
 ## Alternatives
 

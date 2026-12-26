@@ -147,6 +147,7 @@ from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.features import FINDING_CLASSES
 from agent_hub.mergepolicy import inputs as merge_inputs
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
+from agent_hub.pulls import core_repos
 from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.github_app import RECONCILE_SECONDS, GitHubApp, GitHubAppError, KeptAnswers, RestAnswer
 from agent_hub.pulls.sync import new_id
@@ -199,6 +200,10 @@ moves to the hub's CI settings). The build runs the gate for exactly these (`_ga
 (`agent_hub.mergepolicy.engine`), refuses such a head; until WP-29a a device's own `merge_gate` of `ci/area.json` gated
 its merge call instead, which no device makes any more. Empty: no repository is gated, as a device without `merge_gate`
 answered."""
+NAMED_LIGHT = frozenset(entry.key for entry in core_repos.load() if entry.when_reached)
+"""The repositories (full name, lower case) that must name a light check: the core repositories that wait for the App
+(ADR-2869), whose checks this repository's documents cannot promise. A head of one whose trusted `.github/pr-guard.json`
+is missing or names no light check has `checks` `failure` (`_gate_holds`), so "no checks" never counts as green."""
 SHA_RE = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 BLOBS = "/git/blobs/"
 """The part of a REST path that names a git blob: read without keeping its answer (`AppRead.get`)."""
@@ -838,7 +843,7 @@ async def _gate_holds(
         passes = await rules["gate"].gate_passes(read, repo, number, head, gated=True, login=login)
     if not passes:
         held = True
-    if not await rules["gate"].light_passes(read, repo, number, head):
+    if not await rules["gate"].light_passes(read, repo, number, head, named=repo.lower() in NAMED_LIGHT):
         held = True  # the light-check rule holds the merge as `github.merge` would
     if held:
         facts["checks"] = "failure"
