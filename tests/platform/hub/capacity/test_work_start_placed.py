@@ -581,10 +581,9 @@ def test_a_placed_ticket_neither_waits_nor_holds_a_turn(scene: Moves) -> None:
         assert connection.execute(without, later).fetchone() == (1,)
 
 
-def test_switching_off_ends_a_placed_size_the_callers_class_does_not_offer(scene: Moves) -> None:
-    """Review 2, 6: a work VM of 16 cores placed on an `M5` device while the switch was on (its ticket and placement
-    as `place` writes them); the caller `A` is an `M6`, which offers no 16 cores. With the switch off its next poll is
-    not refused: the placement is withdrawn, its grant goes back and the ticket ends `impossible` (reason `disk`)."""
+def placed_unoffered(scene: Moves) -> str:
+    """A session of `A`, an `M6`, with ticket 7 of 16 cores, a size only another class offers, placed on `B` while the
+    switch was on (its ticket and placement as `place` writes them for an `M5` target)."""
     _task, session = scene.task(state="working")
     now = scene.now()
     need = memory_mib(16, "M5")
@@ -615,6 +614,14 @@ def test_switching_off_ends_a_placed_size_the_callers_class_does_not_offer(scene
         now,
         now + work.ATTEMPT_LEASE,
     )
+    return session
+
+
+def test_switching_off_ends_a_placed_size_the_callers_class_does_not_offer(scene: Moves) -> None:
+    """Review 2, 6: a placed work VM of 16 cores, which the caller's class does not offer (`placed_unoffered`). With the
+    switch off its next poll is not refused: the placement is withdrawn, its grant goes back and the ticket ends
+    `impossible` (reason `disk`)."""
+    session = placed_unoffered(scene)
     with switched_off(scene):
         answer = scene.fleet.client(scene.short).post(PATH, json=sized(session, 7, 16)).json()
     assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.DISK)
