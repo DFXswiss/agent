@@ -730,6 +730,41 @@ describe('the unique name of the organization (ADR-2813)', () => {
     expect(screen.queryByTestId('workgroups.unique-name')).toBeNull();
   });
 
+  it('asks for the removal without the refusal of a name before it', async () => {
+    const { w, input } = await dialog({ unique_name: 'dfx', former_names: [] });
+    w.client.on(put(w.org), () => {
+      throw new HubError('conflict', 409, { reason: 'name_taken' });
+    });
+    fireEvent.change(input, { target: { value: 'acme' } });
+    fireEvent.click(screen.getByTestId('workgroups.unique-name.confirm'));
+    await screen.findByTestId('workgroups.unique-name.error');
+    fireEvent.click(screen.getByTestId('workgroups.unique-name.remove'));
+    expect(screen.getByTestId('workgroups.unique-name-remove')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    // back at the name: what was typed is still there
+    fireEvent.click(screen.getByTestId('workgroups.unique-name-remove.cancel'));
+    expect(screen.getByTestId('workgroups.unique-name.name')).toHaveValue('acme');
+  });
+
+  it('does not lead to the removal while a name is being saved', async () => {
+    const { w, input } = await dialog({ unique_name: 'dfx', former_names: [] });
+    const answer = deferred<void>();
+    w.client.on(put(w.org), async () => {
+      await answer.promise;
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.change(input, { target: { value: 'acme' } });
+    expect(screen.getByTestId('workgroups.unique-name.remove')).toBeEnabled();
+    fireEvent.click(screen.getByTestId('workgroups.unique-name.confirm'));
+    expect(screen.getByTestId('workgroups.unique-name.remove')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('workgroups.unique-name.remove'));
+    expect(screen.queryByTestId('workgroups.unique-name-remove')).toBeNull();
+    // refused: the removal is offered again
+    act(() => answer.resolve());
+    await screen.findByTestId('workgroups.unique-name.error');
+    expect(screen.getByTestId('workgroups.unique-name.remove')).toBeEnabled();
+  });
+
   it('is offered to admins only', async () => {
     const { w } = await wgWorld({ as: 'bob' });
     mount(w, at, `/o/${w.org}/workgroups`);

@@ -28,6 +28,7 @@ export function UniqueNameDialog({ org, onClose }: { readonly org: string; reado
   const { current, former } = orgNames(profile, org);
   const [typed, setTyped] = useState(current ?? '');
   const [removing, setRemoving] = useState(false);
+  const [saving, setSaving] = useState(false);
   // as the hub stores it, for the address below: A to Z alone are lowered (`toLowerCase` of the whole text would make a
   // valid `k` of the Kelvin sign); nothing else is repaired, no space is trimmed, and the hub refuses the rest
   const name = typed.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
@@ -37,13 +38,20 @@ export function UniqueNameDialog({ org, onClose }: { readonly org: string; reado
     // saved: a profile that cannot be read now is read with the next one, the change itself did not fail
     await app.loadMe().catch(() => null);
   };
+  // the removal is not offered while a name is being saved: its confirmation would hide how that ends
+  const rename = () => {
+    setSaving(true);
+    return save(name).finally(() => setSaving(false));
+  };
   const refusal = (code: string) => {
     const own = REFUSALS[code];
     return <p>{own === undefined ? error(code).title : t(own)}</p>;
   };
+  // the two stages are two dialogs (keys): neither shows the refusal of the other
   if (removing) {
     return (
       <ActionDialog
+        key="remove"
         title={t('workgroups.unique-name.remove.title')}
         testId="workgroups.unique-name-remove"
         confirmLabel={t('workgroups.unique-name.remove.confirm')}
@@ -59,11 +67,12 @@ export function UniqueNameDialog({ org, onClose }: { readonly org: string; reado
   }
   return (
     <ActionDialog
+      key="name"
       title={t('workgroups.unique-name.title')}
       testId="workgroups.unique-name"
       confirmLabel={t('workgroups.unique-name.confirm')}
       ready={!blank && name !== current}
-      run={() => save(name)}
+      run={rename}
       onDone={onClose}
       onClose={onClose}
       errorText={refusal}
@@ -107,6 +116,7 @@ export function UniqueNameDialog({ org, onClose }: { readonly org: string; reado
           <button
             type="button"
             className={BUTTON}
+            disabled={saving}
             onClick={() => setRemoving(true)}
             data-testid="workgroups.unique-name.remove"
           >
