@@ -43,7 +43,7 @@ hub/automerge: decisions of the hub,2026-12-26T18:41:40Z,291.093,2,pass,
 
 hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
-hub/backup,2026-12-26T18:02:16Z,54.199,4,pass,
+hub/backup,2026-12-26T19:33:56Z,170.113,4,pass,
 
 hub/backup: restore,2026-12-26T14:45:19Z,782.718,2,pass,
 
@@ -97,13 +97,13 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-26T19:17:37Z,288.696,2,pass,
+hub/crypto and db,2026-12-26T19:21:06Z,216.930,4,pass,
 
 hub/dates and events,2026-12-26T17:32:48Z,464.046,4,pass,
 
 hub/deploy and release,2026-12-26T21:25:39Z,659.564,2,fail,2027-01-24T00:00:00Z
 
-hub/devices,2026-12-26T17:12:56Z,418.435,2,fail,2027-01-09T00:00:00Z
+hub/devices,2026-12-26T17:12:56Z,418.435,2,fail,2027-01-10T00:00:00Z
 
 hub/early stop,2026-12-25T14:38:40Z,203.858,2,pass,
 
@@ -123,7 +123,7 @@ hub/logs,2026-12-26T19:07:43Z,468.734,2,pass,
 
 hub/main agents and me,2026-12-25T04:29:32Z,77.656,4,pass,
 
-hub/measuring runs,2026-12-26T14:27:25Z,31.632,2,pass,
+hub/measuring runs,2026-12-26T19:24:00Z,96.969,4,fail,2027-01-10T00:00:00Z
 
 hub/merging,2026-12-26T18:44:57Z,331.619,2,pass,
 
@@ -131,7 +131,7 @@ hub/merging: merge managers,2026-12-25T02:47:11Z,113.112,4,pass,
 
 hub/messages,2026-12-25T02:49:14Z,80.655,4,pass,
 
-hub/milestones and modes,2026-12-25T01:35:05Z,89.430,4,pass,
+hub/milestones and modes,2026-12-26T19:40:33Z,269.569,2,pass,
 
 hub/models,2026-12-26T18:08:42Z,331.091,2,fail,2027-01-10T00:00:00Z
 
@@ -183,7 +183,7 @@ hub/profiles and reports,2026-12-26T16:55:05Z,141.345,2,pass,
 
 hub/pull request flow,2026-12-26T18:46:32Z,147.677,4,pass,
 
-hub/pulls,2026-12-26T18:51:02Z,236.176,4,fail,2027-01-10T00:00:00Z
+hub/pulls,2026-12-26T20:12:56Z,291.843,4,pass,
 
 hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
@@ -195,7 +195,7 @@ hub/requests,2026-12-25T08:04:42Z,84.630,2,pass,
 
 hub/scheduler,2026-12-26T21:22:34Z,199.570,2,pass,
 
-hub/scheduler: occupancy,2026-12-25T03:45:44Z,77.904,4,pass,
+hub/scheduler: occupancy,2026-12-26T16:53:44Z,110.222,2,fail,2027-01-10T00:00:00Z
 
 hub/scheduler: placement and reach,2026-12-26T20:46:47Z,188.530,4,pass,
 
@@ -229,11 +229,11 @@ hub/urgency,2026-12-25T04:06:39Z,176.324,4,pass,
 
 hub/usage,2026-12-25T18:37:28Z,105.401,2,pass,
 
-hub/watchers and whiteboards,2026-12-25T14:37:54Z,66.177,2,pass,
+hub/watchers and whiteboards,2026-12-26T19:12:51Z,92.997,2,pass,
 
-hub/work items,2026-12-25T07:29:32Z,102.671,4,pass,
+hub/work items,2026-12-26T20:30:22Z,90.666,4,pass,
 
-hub/workflows,2026-12-26T20:23:22Z,116.070,2,pass,
+hub/workflows,2026-12-26T20:28:54Z,134.514,4,pass,
 
 hub/worklogs,2026-12-26T18:13:33Z,93.563,2,pass,
 
@@ -293,7 +293,7 @@ repository/images and migrations,2026-12-26T19:24:37Z,106.322,2,pass,
 
 runner/assignments and catch-up,2026-12-25T12:08:37Z,67.764,4,pass,
 
-runner/basics,2026-12-26T13:32:37Z,66.280,4,pass,
+runner/basics,2026-12-26T19:41:23Z,87.877,4,pass,
 
 runner/central,2026-12-25T05:32:24Z,46.821,2,pass,
 
@@ -303,7 +303,7 @@ runner/contexts,2026-12-26T21:32:24Z,171.506,4,pass,
 
 runner/credentials,2026-12-25T05:31:22Z,94.717,2,pass,
 
-runner/crypto,2026-12-26T12:25:25Z,43.765,2,pass,
+runner/crypto,2026-12-26T19:40:51Z,24.293,4,pass,
 
 runner/doctor and enroll,2026-12-26T20:06:36Z,59.562,2,pass,
 
@@ -347,7 +347,7 @@ runner/queries,2026-12-26T17:12:31Z,133.410,2,pass,
 
 runner/quota,2026-12-25T11:40:34Z,62.584,2,pass,
 
-runner/requests and reviews,2026-12-26T17:13:54Z,83.270,2,pass,
+runner/requests and reviews,2026-12-26T19:44:09Z,84.721,4,pass,
 
 runner/sessions,2026-12-24T13:34:30Z,163.356,4,pass,
 
@@ -371,7 +371,7 @@ runner/vm: pool and placement,2026-12-26T20:07:51Z,58.645,2,pass,
 
 runner/workvm,2026-12-26T21:16:11Z,263.689,4,pass,
 
-runner/workvm: browser,2026-12-26T18:50:49Z,56.358,4,pass,
+runner/workvm: browser,2026-12-26T19:45:08Z,86.039,4,pass,
 
 runner/workvm: manager and remote shell,2026-12-26T21:18:44Z,164.676,4,pass,
 
@@ -383,7 +383,7 @@ tool/agents and models,2026-12-24T13:38:41Z,344.025,4,pass,
 
 tool/attention and boards,2026-12-26T12:04:22Z,70.989,4,pass,
 
-tool/basics,2026-12-26T14:28:02Z,40.834,2,pass,
+tool/basics,2026-12-26T17:27:41Z,42.692,2,pass,
 
 tool/billing and costs,2026-12-26T18:25:53Z,54.522,4,pass,
 

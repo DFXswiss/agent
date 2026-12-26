@@ -21,10 +21,10 @@ It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) 
 | Item | Where | Today on macOS | Target |
 |---|---|---|---|
 | Runner daemon | `service.py` `plist_data`, `install/daemons.py` `runner_plist` | LaunchDaemon `swiss.dfx.agent-runner`, Python 3.12, about 49 processes | removed (ML-12) |
-| Daemon tasks of the runner | `<area>/tasks.py:TASKS`, `supervisor.py` | 42 asyncio tasks in the runner process: 34 of `execution.json`, 8 of P8 to P12 | by class, next rows |
-| Tasks of class `execution:VM` | runner-coordination-inventory.md, "Daemon tasks" | `vm-pool`, `vm-idle`, `vm-class`, `workvm`, `workvm_health`, `workvm_disk`, `mac` | launcher (start, stop, delete, report); choices hub (WP-01, WP-03, WP-05) |
+| Daemon tasks of the runner | `<area>/tasks.py:TASKS`, `supervisor.py` | 44 asyncio tasks in the runner process: 36 of `execution.json`, 8 of P8 to P12 | by class, next rows |
+| Tasks of class `execution:VM` | runner-coordination-inventory.md, "Daemon tasks" | `vm-pool`, `vm-idle`, `vm-class`, `workvm`, `workvm_health`, `workvm_disk`, `workvm_placed`, `mac` | launcher (start, stop, delete, report); choices hub (WP-01, WP-03, WP-05) |
 | Tasks of class `execution:session` | runner-coordination-inventory.md, "Daemon tasks" | `operations`, `prompts`, `guestlink`, `subagents`, `agent_liveness`, `model_fallback`, `usage_merge` | in VM (guest) and hub (ML-06, ML-11) |
-| Tasks of class `execution:support` | `tests/platform/runner_coordination/execution.json` | 16 tasks: `sync`, `ws`, `inbox`, `metrics`, `self-check`, `github_fix_orders` and more | launcher report (load, capacity, health); the rest hub |
+| Tasks of class `execution:support` | `tests/platform/runner_coordination/execution.json` | 17 tasks: `sync`, `ws`, `inbox`, `metrics`, `self-check`, `github_fix_orders` and more | launcher report (load, capacity, health); the rest hub |
 | Tasks of class `credential` | `tests/platform/runner_coordination/execution.json` | `operator_subscriptions`, `quota`, `model_relay`, `dfx_keys` | hub (central executor, ADR-538 P5 to P7) |
 | Coordination tasks of P8 to P11a | `tests/platform/runner_coordination/P8.json` to `P11a.json` | `contexts` (P8), `github_pr_watch` (P9), `github_approval_gate` (P10), `ci` (P11a) | hub (P8 to P11a) |
 | Coordination tasks of P12 | `tests/platform/runner_coordination/P12.json` | `github_budgets`, `github_events`, `github_operator_users`, `telegram` | hub (P12) |
@@ -134,6 +134,7 @@ Pull request #2031 (ML-02, merged, `develop` 3f911fe) removes every launchd limi
 | Boundary check of the runner | `workvm/manager.py` `guard_pass`, in the work VM round | every minute, six `pfctl` reads through `sudo -n` | removed |
 | Work VM health | `workvm/tasks.py` `HEALTH_INTERVAL`, `WorkVms.health_pass` | every 30 s one `limactl shell` per running work VM through `sudo -n -u` | in VM: the guest reports to the hub (ML-06) |
 | Work VM disk | `workvm/tasks.py` `DISK_INTERVAL`, `service.SlotAllocations.refresh` | every 15 s per slot `sudo -n -u <slot account>`, the wrapper and `du` | launcher report by `fstatat` of each VM disk (ADR-2020 section 3, no process) |
+| Placed work VMs | `workvm/tasks.py` `run_workvm_placed`, `placed_source.PlacedSource.settle` | every 60 s one poll of the hub per session's work VM on another device, no process (ML-18) | hub decides; the record of the VM goes with its session |
 | Test run poll | `workvm/testrun.py` `POLL_SECONDS` | every 5 s per running test run one `limactl shell` through `sudo -n -u` | in VM: the guest reports to the hub (ML-06) |
 | CI check poll | `ci/area.py` `POLL_S`, `_execute` (`jobs.wait_argv` through `shell_for(vm)`) | every 5 s per running CI check one `limactl shell` through `sudo -n -u` | in VM: the guest reports (ML-06); ML-20 placed the check on any device with room, the poll runs on that device |
 | VM pool, health and idle | `vm/tasks.py` `POOL_INTERVAL_S`, `HEALTH_INTERVAL_S`, `IDLE_INTERVAL_S` | pool pass every 60 s, health every 5 s, idle stop every 60 s, each with `limactl` | hub decides (WP-01, WP-03); launcher carries out |
@@ -145,7 +146,7 @@ Pull request #2031 (ML-02, merged, `develop` 3f911fe) removes every launchd limi
 | Dedicated Macs round | `mac/tasks.py` `INTERVAL` | every 30 s, idle and erase passes over SSH | hub (WP-05), owner (O-2020-4) |
 | Metrics sampler | `metrics/tasks.py` `INTERVAL_S`, `metrics/probes.py` | every 15 seconds, `top` twice, `vm_stat`, `df`, `netstat`, `sysctl`, `lsof`, `ps`, `nettop` | launcher report by `sysctl` and `host_statistics` (ADR-2020 section 3, no process) |
 | Volume look | `workvm/manager.py` `VOLUME_POLL`, `volume_pass`, 13-work-vm.md section 6.1 | every minute, every 10 seconds while away, `diskutil list` | launcher report (statfs, no process) |
-| Supervisor rounds | `supervisor.py`, the 42 tasks | their own periods inside the runner | by class (Processes and daemons) |
+| Supervisor rounds | `supervisor.py`, the 44 tasks | their own periods inside the runner | by class (Processes and daemons) |
 | Heartbeat | `sync/`, E-71 | every 15 seconds with the load | launcher report (section 3 point 4) |
 | Health wait of the release step | `scripts/release/runner_update.py` `HEALTH_POLL_S` | every 5 s during a release, root | install: the release's device step (ADR-2020 section 5) |
 
@@ -452,14 +453,18 @@ State on 2026-12-24 (`develop` 0081b9a; ML-15 and the switches at `develop` 6be6
   - Covered by, third part: pull request #2236 (merged, `develop` 1afbc07), behind the same switch ([contracts/changes/ML-18-CALLS-STREAM.md](../../contracts/changes/ML-18-CALLS-STREAM.md))
     - the phase `calls` of `agent_hub.runplace.stream`, an end admitted against `hub.work_placement` (`agent_hub/workplace/stream.py`) and the hint `work.call`
     - `agent_runner/workvm/calls.py`, the `Link` of `agent_runner.workvm.remote`
-  - Covered by, fourth part, the target: pull request #2802, inert until a device announces `work.placed`
+  - Covered by, fourth part: pull request #2804, the session's device (the source), without effect until a runner announces `work.placed`
+    - `agent_runner/workvm/placed_source.py`: the start, the calls, the end and the daemon pass `workvm_placed` of a placed VM
+    - `HubLink.start_request` takes `placed`, `_central_start` makes no local `attempt()` for it, `Deps.shell_for` returns its `PlacedShell` over `RemoteShell`
+    - the record of the VM names its placement, target and sealed call key (runner migration `20261226101500_workvm_placed`)
+  - Covered by, fifth part, the target: pull request #2802, inert until a device announces `work.placed`
     - `agent_runner/workvm/placed_target.py` carries out `work_placements` (the reconcile step of that name) and joins the calls at the hint `work.call`
     - a running placement is not taken up again after a restart of the daemon: what makes a repeated call safe lives in memory only (`remote.RemoteServer`), so it ends with the reason `restart`
     - the hub takes the samples of a placed work VM from its target (`agent_hub/outbox/handlers_metrics.py`)
-  - Left, after the target:
-    - the runner's wiring on the session's device: `HubLink.start_request` taking `placed`, `_central_start` without a local `attempt()`, `Deps.shell_for` returning a `RemoteShell`; then the announcement of `work.placed` with the raise file of the runner version (E-89), because no runner carries out a placed work VM before it announces the feature
+  - Left, after the fifth part:
+    - the announcement of `work.placed` with the raise file of the runner version (E-89), because no runner carries out a placed work VM before it announces the feature
     - the scratch files of `remote.RemoteServer` sealed with the task's key (`agent_runner.sealfile`), so the target can bind a placement's scratch directory to its task (ADR-776 section 2b)
-    - the screencast and the SSH agent relay of a placed VM: carried by `RemoteShell.spawn` and `RemoteServer` of `agent_runner/workvm/remote.py` with #2806 ([contracts/changes/ML-18-DUPLEX-PROCESSES.md](../../contracts/changes/ML-18-DUPLEX-PROCESSES.md)); left is the target's wiring, `Calls.add` with `spawn`
+    - the screencast and the SSH agent relay of a placed VM: carried by `RemoteShell.spawn` and `RemoteServer` of `agent_runner/workvm/remote.py` with #2806 ([contracts/changes/ML-18-DUPLEX-PROCESSES.md](../../contracts/changes/ML-18-DUPLEX-PROCESSES.md)); left is the target's wiring, `Calls.add` with `spawn`, and the source's, a `spawn` of `PlacedShell`
     - before the switch is widened: the 4 places of a device socket (`ENDS_PER_SOCKET` of `agent_hub.runplace.stream`) are too few for placed VMs
       - all calls and long-lived processes of one placement share one stream, which holds one place at the source and one at the target, both on the same socket when one device is both
       - it is open while a call or a process runs and `IDLE_SECONDS` longer, so a screencast or relay holds it for its whole duration

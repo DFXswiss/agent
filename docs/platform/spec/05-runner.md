@@ -155,7 +155,7 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   save_failed`) still happens but is not counted by the next daemon.
   When the daemon fails after it decided to end,
   its exit watchdog stays armed.
-  The passes of the tasks `workvm`, `workvm_health`, `workvm_disk`,
+  The passes of the tasks `workvm`, `workvm_health`, `workvm_disk`, `workvm_placed`,
   `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass
   (`pass_failed`); the first failure of a pass raises `runner.alert pass_failing` once, also one of the whole device
   such as `errno=EMFILE`.
@@ -1578,6 +1578,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   The idle pass, the browser idle pass, the slot pass,
   the sweep, the pressure pass, the pool refill and the credit stop are held while the volume of the slot homes is
   away (13 §6.1, HOT-25).
+  The exception is a VM the hub placed on another device (ML-18, 13 §8), which has no disk on that volume: the credit stop and the browser idle pass still end it.
   A VM whose job list cannot be read is stopped only after a fresh look finds the volume in
   place and no look found it away since the list was asked for, and only when the job list asked again after that look
   names no running job - a list that fails again counts as none only when one more fresh look after it finds the

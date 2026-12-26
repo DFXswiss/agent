@@ -24,6 +24,8 @@ transaction (`counts`):
 - every work VM the hub placed on the device whose VM it holds while its lease lives (`hub.work_placement` `accepted`
   or `running`, ML-18, `agent_hub.workplace.store`), as a placed test run: until the target accepts it its ticket's
   open grant counts it there, which the ticket gives back with `accepted` (`workplace.store.ACCEPTED`).
+- every VM of a measuring run the hub placed on the device that has not ended (`hub.measuring_job`, `placed`, ADR-2852,
+  `agent_hub.measuring.place`).
 - only while the switch `central_images` is on (`bind`): every build of an image of the VMs the hub placed on the
   device that has not ended (`hub.vm_image_build`, `placed`, `started` or `built`, ADR-2020 D-2020-8, ML-05,
   `agent_hub.images.store`), read by a statement of its own (`IMAGE_BUILDS`) and added to the counts in Python; off,
@@ -47,7 +49,7 @@ no two of them ever take the same room. Two kinds of transaction take it:
 
 1. A writer of the audit chain that places work as well - a new session's request, a registration
    (`agent_hub.operations.register`), the placement of a waiting session, a move, a central or an image build, a placed
-   CI check. It takes the audit lock before the placement lock (`lock`, `try_lock` and `tried` take both in that order)
+   CI check, a VM of a measuring run. It takes the audit lock before the placement lock (`lock`, `try_lock` and `tried` take both in that order)
    and the rows of the task and the session (`agent_hub.sessions.taskstate`) where its own area names. It may wait for
    the placement lock while it holds the audit lock and rows.
 2. The judgement of a work start (`agent_hub.capacity.starts`), inside `agent_hub.audit.chain.without_audit_lock`: it
@@ -154,6 +156,8 @@ COUNTS = (
     f" AND h.state IN ({_literals(HANDED_STATES)})"
     " UNION ALL SELECT p.target_id FROM hub.ci_placement p WHERE p.target_id = ANY(%(devices)s::uuid[])"
     f" AND p.state IN ({_literals(PLACED_STATES)})"
+    " UNION ALL SELECT m.device_id FROM hub.measuring_job m WHERE m.device_id = ANY(%(devices)s::uuid[])"
+    " AND m.state = 'placed'"
     ") u(device_id) GROUP BY u.device_id"
 )
 """The work units of the devices that have any (module docstring), in one read of each table for all devices: the

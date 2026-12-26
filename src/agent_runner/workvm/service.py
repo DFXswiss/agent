@@ -92,6 +92,7 @@ from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import (
     ASK_AGAIN_S,
     NO_ANSWER,
+    PLACED,
     POLL_AFTER,
     VOLUME_POLL,
     Deps,
@@ -102,6 +103,7 @@ from agent_runner.workvm.manager import (
     WorkVms,
 )
 from agent_runner.workvm.manager import port_free as manager_port_free
+from agent_runner.workvm.placed_source import Party, PlacedShell, PlacedSource
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.shell import SlotCommand, VmShell
 from agent_runner.workvm.testrun import Store, TestRuns
@@ -180,6 +182,13 @@ def _placed_served(context: Any) -> bool | None:
     return served(context)
 
 
+def _placed_party(context: Any) -> Party | None:
+    """This device as the source of a placed work VM's calls (ML-18, `agent_runner.runplace.wiring.party_for`)."""
+    from agent_runner.runplace.wiring import party_for  # noqa: PLC0415 - the placed runs import the work VMs
+
+    return party_for(context)
+
+
 def _placement_cancel(context: Any) -> Any:
     """Tell the hub to end the attempt of a placed run that ended in a restart (`TestRuns.reconcile`)."""
 
@@ -251,6 +260,8 @@ GUEST_HUB = re.compile(r"https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?")
 """The form of the hub's origin of the answer (its `pattern`, matched whole; `GUEST_HUB_LENGTH` its `maxLength`)."""
 GUEST_HUB_LENGTH = 256
 """The most characters of the hub's origin the contract allows (`maxLength`)."""
+PLACEMENT_FIELDS = ("placement_id", "device_id", "placement_state", "reason")
+"""What the answer `placed` of a work start names (`contracts/api/device-work-start.response.json`)."""
 IMPOSSIBLE = "impossible"
 """The hub's final answer to a work start that no device of its session can ever hold (WORK-DISK.md)."""
 IMPOSSIBLE_TEXT = "No device this session may use can ever hold the disk of this VM size. Ask for fewer cores."
@@ -385,7 +396,8 @@ class HubLink:
         this ticket's wait). The state `grant_yield` (`manager.GRANT_YIELD`) is a grant with the hub's order to give the
         ready agent pool's disk to the start. An answer that names why the start waits (`held_back`, ML-16) or how
         soon to ask again (`poll_after_ms`, ML-19) is handed on with its state and these fields alone
-        (`manager._hub_held`, `manager.poll_after`); every other answer as its state."""
+        (`manager._hub_held`, `manager.poll_after`), and the answer `placed` with its placement (ML-18,
+        `placed_source`); every other answer as its state."""
         try:
             result = await self.post("/v1/device/work-start", body)
         except HubTransportError:
@@ -410,6 +422,8 @@ class HubLink:
                 retry_after=ASK_AGAIN_S if waited else None,
                 message=str(result.get("message") or IMPOSSIBLE_TEXT)[:400],
             )
+        if state == PLACED:  # the VM is on the device the hub chose: the answer goes on with its placement (ML-18)
+            return {name: result.get(name) for name in ("state", *PLACEMENT_FIELDS)}
         named: dict[str, Any] = {}
         if isinstance(result.get("held_back"), Mapping):
             named["held_back"] = result["held_back"]
@@ -1366,7 +1380,17 @@ def workvms_for(context: Any) -> WorkVms | None:
 
     shell_log = _logger(context)
 
-    def shell_for(vm: WorkVm) -> VmShell:
+    placed = PlacedSource(
+        db=db,
+        storage_key=lambda: service.env.storage_key,
+        post=HubLink(context).post,
+        party=functools.partial(_placed_party, context),
+        log=shell_log,
+    )
+
+    def shell_for(vm: WorkVm) -> VmShell | PlacedShell:
+        if vm.remote_placement is not None:  # on another device: its calls go there (ML-18)
+            return placed.shell(vm)
         return VmShell(command, vm.slot, vm.lima_name, log=shell_log)
 
     settings = Settings(
@@ -1438,6 +1462,7 @@ def workvms_for(context: Any) -> WorkVms | None:
     )
     deps = Deps(
         start_request=HubLink(context).start_request,
+        placed=placed,
         guest_links=lambda: guest_links_named(service.env.desired),
         guest_links_unreadable=lambda: guest_links_unreadable(service.env.desired),
         guest_link=HubLink(context).guest_link,

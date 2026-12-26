@@ -183,6 +183,12 @@ PIECE_ROUTES = (
 )
 """The routes that take one sealed piece of an object, whose write log rows wait here (ADR-1191; `agent_hub.contexts`,
 `agent_hub.attachments`, migration `20261225094600_audit_wait_pieces`)."""
+MEASURING_ROUTES = (
+    ("POST", "/v1/device/measuring-jobs/{id}/start"),
+    ("POST", "/v1/device/measuring-jobs/{id}/end"),
+)
+"""The routes of the VMs of a measuring run, whose write log rows wait here (ADR-2852; `agent_hub.measuring.routes`,
+migration `20261226221217_audit_wait_measuring`); they write no row of their own."""
 WORK_START_ROUTES = (
     ("POST", "/v1/device/work-start"),
     ("POST", "/v1/device/run-placements/report"),
@@ -200,6 +206,7 @@ ROUTES = (
     *IMAGE_ROUTES,
     RELEASE_ROUTE,
     *PIECE_ROUTES,
+    *MEASURING_ROUTES,
     *WORK_START_ROUTES,
 )
 """Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`
