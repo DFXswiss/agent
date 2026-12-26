@@ -27,6 +27,7 @@ from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_pinned import _desk, _obeying, _pooled
 from tests.platform.hub.models.test_review_child_timing import (  # noqa: F401 - the fixtures of the volume
     BOUND,
+    ROOM,
     TRIES,
     bound,
     estate,
@@ -57,6 +58,10 @@ def scene(request: pytest.FixtureRequest, keys: Keys) -> tuple[str, str]:
     with statement_budget.fixture_setup("scene"):
         _pooled(keys)
         _obeying(keys, CAPACITY_MOVE)
+        # room for every child the test registers: without it the later ones wait for a device, and a task with as many
+        # live sessions as `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` allows gets no further waiting child
+        desk.online(keys.device, ROOM)
+        desk.set_capacity(keys.device, ROOM)
         task, session = desk.started()
         desk.walk(session, "vm_assigning", "prompt_delivering", "working")
         keys.bill.scene.sessions[session] = (task, desk.wg)
