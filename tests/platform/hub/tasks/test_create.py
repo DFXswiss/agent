@@ -136,13 +136,16 @@ def test_offline_devices_leave_the_task_scheduling(desk: Desk, published: Memory
 
 
 def test_full_devices_leave_the_task_scheduling_with_capacity_exhausted(desk: Desk) -> None:
-    desk.set_capacity(desk.scene.device, _capacity(free=0))
-    desk.set_capacity(desk.scene.other_device, _capacity(free=0))
+    # full is a device whose measured free RAM holds no new VM; free slots and ready pool VMs decide nothing (ADR-2928)
+    full = {**_capacity(free=7), "memory_measured_free_mib": 0, "memory_free_mib": 0}
+    desk.set_capacity(desk.scene.device, full)
+    desk.set_capacity(desk.scene.other_device, full)
     body = desk.placed(desk.create(desk.scene.writer))
     assert (body["task"]["state"], body["task"]["state_reason"]) == ("scheduling", "capacity_exhausted")
-    # a ready pool VM is a place for a new VM even without a free slot (it holds its slot already, ADR-075 section 3):
-    # the worker that a new task wakes places the waiting sessions of the workgroup there, the oldest first
-    desk.set_capacity(desk.scene.device, {**_capacity(free=0), "pool_ready": 1})
+    # with free RAM again, also without a free slot or a ready pool VM, the worker that a new task wakes places the
+    # waiting sessions of the workgroup there, the oldest first
+    room = {**_capacity(free=0), "memory_measured_free_mib": 65536, "memory_free_mib": 65536}
+    desk.set_capacity(desk.scene.device, room)
     desk.placed(desk.create(desk.scene.writer))
     assert desk.session(body["session"]["session_id"])["device_id"] == desk.scene.device.id
 
