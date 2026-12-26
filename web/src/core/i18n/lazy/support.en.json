@@ -34,7 +34,6 @@
   "dialog.confirm.revoke": "Revoke",
   "dialog.cancel": "Cancel",
   "area.title": "Support",
-  "area.intro": "Workgroups that organizations released to DFX support.",
   "area.loading": "Loading the releases …",
   "area.empty": "No organization has released a workgroup at the moment.",
   "area.none": "This account is not enabled for support.",

@@ -49,6 +49,7 @@ import { useQueryParam } from '../../../calm/useQuery';
 import { useTableSort } from '../../../calm/useTableSort';
 import { Card } from '../../../calm/Card';
 import { Info } from '../../../calm/Info';
+import { Info } from '../../../calm/Info';
 import { ShortId } from '../../../calm/ShortId';
 import { selectDirectory } from '../../../../core/tasks/directory';
 import type { RowAttributes } from '../../../lists/WindowedList';
@@ -475,7 +476,6 @@ function Summary({ billing }: { readonly billing: OrgBilling }) {
                   {formatUsd(billing.balanceMicroUsd, locale)}
                 </span>
               ),
-              hint: t('billing.balance.hint'),
               ...(billing.exhausted && { tone: 'bad' as const }),
             },
             {
@@ -638,7 +638,16 @@ function MarketPriceList({ org, round }: { readonly org: string; readonly round:
   return (
     // the anchor the info sheets of the cost monitoring link to: the one place of the market price list
     <div id={MARKET_ANCHOR} className="min-w-0" data-testid="billing.market">
-      <Card title={t('billing.market.title')} count={prices.length} testId="billing.market.card">
+      <Card
+        title={t('billing.market.title')}
+        info={
+          <Info topic={t('billing.market.title')} testId="billing.market.info">
+            {t('billing.market.about')}
+          </Info>
+        }
+        count={prices.length}
+        testId="billing.market.card"
+      >
         <p className={PAD}>{t('billing.market.intro')}</p>
         {prices.length === 0 ? (
           <p className={PAD} data-testid="billing.market.empty">

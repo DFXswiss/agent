@@ -13,6 +13,7 @@ import {
   type VaultEntry,
   type VmRelease,
 } from '../../../../core/vault/items';
+import { Info, InfoField } from '../../../calm/Info';
 import { TimeLabel } from '../../../calm/TimeLabel';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
@@ -138,17 +139,25 @@ export function VaultVm({ item, onSaved, onClose }: PanelProps) {
       onClose={onClose}
       failure={failure}
     >
-      <p className="text-sm text-gray-700">{t('vault-view.vm.intro')}</p>
       <VmSummary vm={item.meta.vm} />
-      <label className="flex flex-col gap-1">
-        <span>{t('vault-view.vm.task')}</span>
-        <input
-          className={INPUT}
-          value={task}
-          onChange={(event) => setTask(event.target.value)}
-          data-testid="vault.vm.task"
-        />
-      </label>
+      {item.meta.vm !== null && <p className="text-sm text-gray-700">{t('vault-view.vm.replaces')}</p>}
+      <InfoField
+        info={
+          <Info topic={t('vault-view.action.vm')} testId="vault.vm.info">
+            {t('vault-view.vm.intro')}
+          </Info>
+        }
+      >
+        <label className="flex flex-col gap-1">
+          <span>{t('vault-view.vm.task')}</span>
+          <input
+            className={INPUT}
+            value={task}
+            onChange={(event) => setTask(event.target.value)}
+            data-testid="vault.vm.task"
+          />
+        </label>
+      </InfoField>
       <label className="flex flex-col gap-1">
         <span>{t('vault-view.vm.minutes', { max: MAX_VM_MINUTES })}</span>
         <input
@@ -202,16 +211,23 @@ export function VaultConfirm({ item, onSaved, onClose }: PanelProps) {
       onClose={onClose}
       failure={failure}
     >
-      <p className="text-sm text-gray-700">{t('vault-view.confirm.intro')}</p>
-      <label className="flex flex-col gap-1">
-        <span>{t('vault-view.confirm.session')}</span>
-        <input
-          className={INPUT}
-          value={session}
-          onChange={(event) => setSession(event.target.value)}
-          data-testid="vault.confirm.session"
-        />
-      </label>
+      <InfoField
+        info={
+          <Info topic={t('vault-view.action.confirm')} testId="vault.confirm.info">
+            {t('vault-view.confirm.intro')}
+          </Info>
+        }
+      >
+        <label className="flex flex-col gap-1">
+          <span>{t('vault-view.confirm.session')}</span>
+          <input
+            className={INPUT}
+            value={session}
+            onChange={(event) => setSession(event.target.value)}
+            data-testid="vault.confirm.session"
+          />
+        </label>
+      </InfoField>
     </Panel>
   );
 }

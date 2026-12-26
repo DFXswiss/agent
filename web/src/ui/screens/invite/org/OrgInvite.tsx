@@ -42,6 +42,7 @@ import { parseTime } from '../../../../core/encoding/time';
 import { queueSelfWraps } from '../../../../core/jobs/self-wraps';
 import { verifiedPlatform } from '../../../../core/org/batch';
 import { noteJoined } from '../../../../core/store/slices/joined';
+import { Info, InfoField } from '../../../calm/Info';
 import { TimeSentence } from '../../../calm/TimeSentence';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
@@ -320,25 +321,29 @@ export function OrgInvite({
 
   const nameInput = (disabled: boolean, label: string) => (
     <>
-      <label htmlFor="invite-display-name">{label}</label>
-      <input
-        id="invite-display-name"
-        className={INPUT}
-        autoComplete="name"
-        maxLength={200}
-        value={name}
-        aria-invalid={nameInvalid}
-        aria-describedby="invite-display-name-hint"
-        onChange={(event) => {
-          setName(event.target.value);
-          setNameInvalid(false);
-        }}
-        disabled={disabled}
-        data-testid="invite.display-name"
-      />
-      <p id="invite-display-name-hint" className="text-sm text-gray-700">
-        {t('invite.name.hint')}
-      </p>
+      <InfoField
+        info={
+          <Info topic={label} testId="invite.display-name.info">
+            {t('invite.name.hint')}
+          </Info>
+        }
+      >
+        <label htmlFor="invite-display-name">{label}</label>
+        <input
+          id="invite-display-name"
+          className={`${INPUT} mt-2 w-full`}
+          autoComplete="name"
+          maxLength={200}
+          value={name}
+          aria-invalid={nameInvalid}
+          onChange={(event) => {
+            setName(event.target.value);
+            setNameInvalid(false);
+          }}
+          disabled={disabled}
+          data-testid="invite.display-name"
+        />
+      </InfoField>
       {nameInvalid && (
         <p role="alert" className="text-red-800" data-testid="invite.display-name.invalid">
           {t('invite.name.invalid')}
@@ -442,7 +447,6 @@ export function OrgInvite({
           >
             <h3 className="font-semibold">{t('invite-org.intro.new.title')}</h3>
             {nameField(step.step === 'create_passkey')}
-            <p>{t('invite.create.explain')}</p>
             <button
               type="submit"
               className={PRIMARY}

@@ -1,6 +1,5 @@
 {
   "title": "Orchestrator",
-  "about": "Your orchestrator on the platform. There is exactly one, and it is always the same: a task in your private organization, created the first time you open it. You can connect further orchestrators next to it, for example on your own computers.",
   "step.other": "Another tab of this browser is starting your orchestrator; this page continues once it is done",
   "step.find": "Looking for your orchestrator",
   "step.create": "Creating your orchestrator in your private organization",

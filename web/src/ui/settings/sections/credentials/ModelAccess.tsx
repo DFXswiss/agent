@@ -25,6 +25,7 @@ import { checkProgress } from '../../../../core/credentials/login';
 import { type PreparedRequest, requestErrorCode } from '../../../../core/requests/client';
 import { orgEntry } from '../../../../core/store/slices/orgs';
 import { heldFor } from '../../../../core/tasks/combination';
+import { Info, InfoRow } from '../../../calm/Info';
 import { useAgentSetup } from '../../../composer/AgentChoice';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
@@ -322,8 +323,15 @@ export function ModelAccess() {
   const legacySubscription = find('openai_subscription');
   return (
     <div className="flex flex-col gap-6" data-testid="model">
-      <h3 className="font-semibold">{t('credentials.model.title')}</h3>
-      <p className="text-sm">{t('credentials.model.intro')}</p>
+      <InfoRow
+        info={
+          <Info topic={t('credentials.model.title')} testId="model.info">
+            {t('credentials.model.intro')}
+          </Info>
+        }
+      >
+        <h3 className="font-semibold">{t('credentials.model.title')}</h3>
+      </InfoRow>
       <KeyPart family="google" kind="google_api_key" stored={find('google_api_key')} onChanged={load} />
       <SubscriptionPart
         family="google"

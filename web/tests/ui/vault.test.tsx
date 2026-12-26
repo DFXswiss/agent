@@ -113,7 +113,11 @@ describe('VaultSection', () => {
     const { hub } = await page();
     expect(screen.getByTestId('vault.items-loading')).toBeVisible();
     expect(await screen.findByTestId('vault.empty')).toBeVisible();
-    expect(screen.getByTestId('vault.collection.about')).toHaveTextContent('sealed under your own key');
+    // what the personal collection is stands behind the (i) of the card's title, not as a sentence of the card
+    expect(screen.queryByTestId('vault.collection.about')).toBeNull();
+    fireEvent.click(screen.getByTestId('vault.collection.info'));
+    expect(screen.getByTestId('vault.collection.info.text')).toHaveTextContent('sealed under your own key');
+    fireEvent.click(screen.getByTestId('vault.collection.info.close'));
     // a writer's two cards stand side by side from `lg` (#2269)
     expect(screen.getByTestId('vault.add.card')).toBeVisible();
     expect(screen.getByTestId('vault.section')).toHaveClass('lg:grid', 'lg:grid-cols-2');
@@ -175,7 +179,7 @@ describe('VaultSection', () => {
     fireEvent.click(within(card).getByTestId('vault.item.edit'));
     expect(within(card).getByTestId('vault.form.field.password')).toHaveValue('');
     expect(within(card).getByTestId('vault.form.expires')).toHaveValue('2026-12-31');
-    expect(within(card).getByText(/A value left empty keeps the stored one/)).toBeVisible();
+    expect(within(card).getByText(/Empty fields keep their stored value/)).toBeVisible();
     for (const id of ['kind', 'name', 'purpose', 'tags'])
       expect(within(card).queryByTestId(`vault.form.${id}`)).toBeNull();
     fireEvent.change(within(card).getByTestId('vault.form.field.password'), { target: { value: 'rotated-not-real' } });
@@ -189,7 +193,7 @@ describe('VaultSection', () => {
     // an emptied date keeps the stored expiry (as the tool, which cannot remove it); a new date replaces it
     fireEvent.click(within(card).getByTestId(/^vault\.actions\..*\.more$/));
     fireEvent.click(within(card).getByTestId('vault.item.edit'));
-    expect(within(card).getByTestId('vault.form.expires.keep')).toHaveTextContent('An empty date keeps');
+    expect(within(card).getByTestId('vault.form.expires.keep')).toHaveTextContent('Without a date the stored expiry stays');
     fireEvent.change(within(card).getByTestId('vault.form.expires'), { target: { value: '' } });
     fireEvent.click(within(card).getByTestId('vault.form.save'));
     await waitFor(() => expect(hub.rows.get(ITEM)!.version).toBe(3));
@@ -323,7 +327,9 @@ describe('VaultSection', () => {
     expect(screen.getByTestId('vault.vm.summary')).toHaveTextContent('Not released into any VM.');
     choose(ITEM, 'policy');
     const policy = screen.getByTestId('vault.policy');
-    expect(within(policy).getByTestId('vault.policy.personal')).toHaveTextContent('private organization');
+    fireEvent.click(within(policy).getByTestId('vault.policy.personal'));
+    expect(screen.getByTestId('vault.policy.personal.text')).toHaveTextContent('private organization');
+    fireEvent.click(screen.getByTestId('vault.policy.personal.close'));
     fireEvent.click(within(policy).getByTestId('vault.policy.cancel'));
     choose(ITEM, 'policy');
     const form = screen.getByTestId('vault.policy');
@@ -587,6 +593,9 @@ describe('VaultSection', () => {
     const card = await screen.findByTestId(`vault.item.${ITEM}`);
     expect(screen.getByTestId('vault.section')).toHaveAttribute('data-collection', 'wg');
     expect(screen.getByTestId('vault.collection.about')).toHaveTextContent('Everyone who reads this collection');
+    fireEvent.click(screen.getByTestId('vault.collection.info'));
+    expect(screen.getByTestId('vault.collection.info.text')).toHaveTextContent('The policy of an item decides');
+    fireEvent.click(screen.getByTestId('vault.collection.info.close'));
     expect(within(card).getByTestId('vault.item.kind')).toHaveTextContent('Secure note');
     fireEvent.click(screen.getByTestId(`vault.actions.${ITEM}.more`));
     expect(within(screen.getByTestId(`vault.actions.${ITEM}.menu`)).queryByTestId('vault.item.reveal')).toBeNull();

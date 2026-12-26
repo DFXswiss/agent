@@ -554,6 +554,10 @@ describe('composer GitHub offer', () => {
     fireEvent.click(screen.getByTestId('composer.chip.github'));
     fireEvent.click(await screen.findByTestId('github.token'));
     expect(screen.getByTestId('github.token.recommend')).toHaveTextContent('fine-grained personal access token');
+    // where the token comes from and how it is stored is behind the (i) of the heading
+    fireEvent.click(screen.getByTestId('github.token.info'));
+    expect(screen.getByTestId('github.token.info.text')).toHaveTextContent('the browser never stores it');
+    fireEvent.click(screen.getByTestId('github.token.info.close'));
     await screen.findByTestId('github.devices.select');
     const input = screen.getByTestId('github.token.input') as HTMLInputElement;
     expect(input).toHaveAttribute('type', 'password');

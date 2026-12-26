@@ -1,6 +1,6 @@
 {
   "title": "Recover your account",
-  "explain": "Enter your recovery code. You then create a new passkey and receive a new recovery code that replaces the old one.",
+  "explain": "The code leads to a new passkey and a new recovery code. The old code is then no longer valid.",
   "code.label": "Recovery code",
   "code.submit": "Continue",
   "code.working": "Checking the code…",

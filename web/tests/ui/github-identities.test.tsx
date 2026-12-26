@@ -668,6 +668,9 @@ describe('which account writes (ADR-113)', () => {
     company(hub, COMPANY);
     companyPage(t);
     expect(await screen.findByTestId('company-github.private')).toHaveTextContent('private organization');
+    fireEvent.click(screen.getByTestId('company-github.private.info'));
+    expect(screen.getByTestId('company-github.private.info.text')).toHaveTextContent('the own GitHub account');
+    fireEvent.click(screen.getByTestId('company-github.private.info.close'));
     expect(screen.queryByTestId('company-github.register')).toBeNull();
     mount(t, wgRoutes as never, `/o/${t.org}/w/${t.wg}/settings`);
     expect(await screen.findByTestId('wg-settings.github.private')).toBeVisible();
@@ -676,7 +679,8 @@ describe('which account writes (ADR-113)', () => {
     mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/');
     const select = await screen.findByTestId('composer.identity');
     expect(within(select).getAllByRole('option')).toHaveLength(2); // Automatic and the own account
-    expect(screen.getByTestId('composer.identity.private')).toHaveTextContent(
+    fireEvent.click(screen.getByTestId('composer.identity.info'));
+    expect(screen.getByTestId('composer.identity.info.text')).toHaveTextContent(
       "always use the task owner's own GitHub account, where the owner released it",
     );
   });
@@ -691,9 +695,10 @@ describe('which account writes (ADR-113)', () => {
     mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/');
     const select = await screen.findByTestId('composer.identity');
     await waitFor(() => expect(within(select).getAllByRole('option')).toHaveLength(3));
-    expect(screen.queryByTestId('composer.identity.company')).toBeNull();
+    expect(screen.queryByTestId('composer.identity.info')).toBeNull();
     fireEvent.change(select, { target: { value: COMPANY } });
-    expect(screen.getByTestId('composer.identity.company')).toHaveTextContent('co-author');
+    fireEvent.click(screen.getByTestId('composer.identity.info'));
+    expect(screen.getByTestId('composer.identity.info.text')).toHaveTextContent('co-author');
   });
 });
 
@@ -771,6 +776,9 @@ describe('workgroup default', () => {
       hub.defaults = [{ scope: 'wg', scope_id: readOnly, identity_id: COMPANY, set_by: t.ada.id, set_at: TS }];
     mount(t, wgRoutes as never, `/o/${t.org}/w/${readOnly}/settings`);
     expect(await screen.findByTestId('wg-settings.github.view')).toHaveTextContent(text);
+    // what applies without a default is behind the (i) of the heading, not part of the value
+    fireEvent.click(screen.getByTestId('wg-settings.github.info'));
+    expect(screen.getByTestId('wg-settings.github.info.text')).toHaveTextContent('Without a default the one of');
   });
 });
 

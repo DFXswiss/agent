@@ -6,6 +6,7 @@
 // pictures), so until it is there (`image` null) the check says it is waiting for it and offers only the relay.
 import type { MouseEvent } from 'react';
 import type { VerifyImage } from '../../../../core/requests/bodies';
+import { Info, InfoRow } from '../../../calm/Info';
 import { useI18n } from '../../../i18n';
 import { BUTTON } from './DevicePicker';
 import '../../../../core/i18n/lazy/login-check';
@@ -35,7 +36,15 @@ export function HumanCheck({
   };
   return (
     <section className="flex flex-col gap-2" data-testid="claude.verify" data-frame={frame}>
-      <h5 className="font-semibold">{t('login-check.verify.title')}</h5>
+      <InfoRow
+        info={
+          <Info topic={t('login-check.verify.title')} testId="claude.verify.info">
+            {t('login-check.verify.about')}
+          </Info>
+        }
+      >
+        <h5 className="font-semibold">{t('login-check.verify.title')}</h5>
+      </InfoRow>
       <p>{t('login-check.verify.intro')}</p>
       {image === null ? (
         <p aria-live="polite" data-testid="claude.verify.loading">

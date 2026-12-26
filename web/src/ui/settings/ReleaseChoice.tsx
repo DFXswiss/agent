@@ -9,6 +9,7 @@ import { meOrgs } from '../../core/account/session';
 import { releasableWorkgroups } from '../../core/credentials/mailboxes';
 import { requestErrorCode } from '../../core/requests/client';
 import { orgEntry } from '../../core/store/slices/orgs';
+import { Info } from '../calm/Info';
 import { useStore } from '../hooks/useStore';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
@@ -63,6 +64,7 @@ export function WorkgroupLabel({
 
 export interface ReleaseTexts {
   readonly label: string;
+  /** What the release means, behind the (i) beside the label. */
   readonly intro?: string;
   readonly none: string;
   readonly save: string;
@@ -112,8 +114,15 @@ export function ReleaseChoice({
   };
   return (
     <fieldset className="flex flex-col gap-1" data-testid={testId}>
-      <legend>{texts.label}</legend>
-      {texts.intro !== undefined && <p className="text-sm text-gray-700">{texts.intro}</p>}
+      {/* the (i) stands beside the label's text, so the legend may wrap and the button keeps its place */}
+      <legend className="flex items-center gap-x-1">
+        <span>{texts.label}</span>
+        {texts.intro !== undefined && (
+          <Info topic={texts.label} testId={`${testId}.info`}>
+            {texts.intro}
+          </Info>
+        )}
+      </legend>
       {shown.length === 0 && <p data-testid={`${testId}.none`}>{texts.none}</p>}
       {shown.map((wg) => (
         <label key={wg} className="flex min-h-11 items-center gap-2">

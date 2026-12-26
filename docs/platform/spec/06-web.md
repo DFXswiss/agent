@@ -3861,7 +3861,7 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
 - Accounts and access, for admins only ([ADR-1811](../adr/1811-accounts-and-access-of-the-members.md), `GET /v1/orgs/{org}/access`): the card "Konten und Zugänge" ("Accounts and access") stands above the member card.
   It opens with five figures of the hub's totals as its job counted them (`Overview`, C14): accounts with the roles as their hint, permanent access, sign-in passkeys (a disc), connected agents (a square, the active agent pairings) and valid browser sessions.
   The labels take the terms of the agents page (C10): "Agenten" ("Agents"), "verbundene Agenten" ("connected agents"), "getrennt" ("disconnected").
-  The split of the permanent access, the removed passkeys and the disconnected or uncompleted agents, the organization's devices (with a link to §7.3) and why other members' times are private stay closed until asked for (C6); the time of the count stands below, and before the first count the card says the totals are being counted.
+  The split of the permanent access, the removed passkeys and the disconnected or uncompleted agents, the organization's devices (with a link to §7.3) stay closed until asked for (C6), and why other members' times are private stands behind the (i) of the card's title; the time of the count stands below, and before the first count the card says the totals are being counted.
   The member table gains one column of the hub's figures of each person, "permanent (passkeys + agents) · sessions", ordered by the permanent access; on a phone the cell names itself ("Access").
   The row menu's "Show access" opens the person's details in a read-only dialog: the figures in a sentence, registration where the hub gives it, membership since, each numbered passkey and agent with how it is connected and its times, the valid browser sessions per passkey with the hub's count of the unlisted ones.
   Both lists of the dialog are card tables of `ResponsiveTable`; on a phone each time names its column.
@@ -4415,7 +4415,7 @@ A private organization shows instead that every GitHub action uses the own
 account of the task owner (where the owner released it to the workgroup, ADR-636), and offers no company account.
 The
 workgroup's default and the composer's "GitHub account" offer only company accounts enabled for the workgroup, none in a
-private organization, where a line says that commits, pushes, pull requests and comments always use the task owner's
+private organization, where the (i) beside the composer's choice says that commits, pushes, pull requests and comments always use the task owner's
 released own account.
 The card "Agent" of the task page names the account that acts – the chosen one or, for "Automatic", the enabled
 workgroup or organization default, else "the task owner's own GitHub account (where released to this workgroup)" – and,
@@ -4601,7 +4601,7 @@ The full list is a route only then: `/subscriptions/access/kas` is a route of `o
 so with either switch off its address is the not-found page and its chunk is never loaded.
 The open cards join the section's refresh (`useFreshReload`: the interval of the subscription list, the return to the page and every reconnect of the live channel) and read their record again; the full list refreshes its open cards alike.
 The organization is named from its verified log, a private organization marked as the user's private one.
-The card's explanation is a closed disclosure (ADR-796 C6), "What is the KAS login?"
+The card's explanation stands behind the (i) beside its heading (ADR-796 C6).
 - Status (`GET /v1/orgs/{org}/kas`, opened with the organization's key by `openOrgKas` with the rule of a former author, `orgKasAuthorKey` of `orgkeys.ts`), never the password:
   - "Loading the KAS login…";
   - "No KAS login is stored.";

@@ -25,6 +25,7 @@ import {
   type VaultRead,
 } from '../../../../core/vault/items';
 import { FullListPage } from '../../../calm/FullListPage';
+import { Info } from '../../../calm/Info';
 import { Overview, OverviewList } from '../../../calm/Overview';
 import { useQueryParam } from '../../../calm/useQuery';
 import { useStore } from '../../../hooks/useStore';
@@ -226,6 +227,9 @@ export function VaultSection() {
           <h2 id="vault-items" className={CARD_TITLE}>
             {t('vault.title')}
           </h2>
+          <Info topic={t('vault.title')} testId="vault.collection.info">
+            {t(current.scope === 'cred' ? 'vault-view.about.personal' : 'vault-view.about.policy')}
+          </Info>
           {/* the hub's figures of the collection (`counts` of the list answer): the client counts nothing */}
           {counts !== null && (
             <span className={COUNT} data-testid="vault.count">
@@ -257,15 +261,12 @@ export function VaultSection() {
           </div>
         </div>
         <div className={CARD_BODY}>
-          <p className="text-xs text-gray-500" data-testid="vault.collection.about">
-            {t(
-              current.scope === 'cred'
-                ? 'vault-view.about.personal'
-                : current.writable
-                  ? 'vault-view.about.shared'
-                  : 'vault-view.about.read-only',
-            )}
-          </p>
+          {/* who can open the items of a shared collection, or why it offers no change, stays in the open */}
+          {current.scope !== 'cred' && (
+            <p className="text-xs text-gray-500" data-testid="vault.collection.about">
+              {t(current.writable ? 'vault-view.about.shared' : 'vault-view.about.read-only')}
+            </p>
+          )}
           <LoadState state={state} reload={reload} />
           {state.kind === 'ready' && rows.length === 0 && (
             <p className="text-sm text-gray-600" data-testid="vault.empty">

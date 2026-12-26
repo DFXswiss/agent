@@ -34,7 +34,6 @@
   "dialog.confirm.revoke": "Widerrufen",
   "dialog.cancel": "Abbrechen",
   "area.title": "Support",
-  "area.intro": "Workgroups, die Organisationen für den DFX-Support freigegeben haben.",
   "area.loading": "Die Freigaben werden geladen …",
   "area.empty": "Zurzeit hat keine Organisation eine Workgroup freigegeben.",
   "area.none": "Dieses Konto ist nicht als Support freigeschaltet.",

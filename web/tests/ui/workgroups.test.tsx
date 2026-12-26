@@ -641,7 +641,9 @@ describe('org switcher', () => {
     fireEvent.click(screen.getByTestId('org-switcher.create.open'));
     expect(await screen.findByTestId('org-switcher.create.display-name')).toHaveValue('Ada');
     fireEvent.change(screen.getByTestId('org-switcher.create.display-name'), { target: { value: 'Ada L.' } });
-    expect(screen.getByTestId('org-switcher.create.platform-note')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('org-switcher.create.platform-note'));
+    expect(screen.getByTestId('org-switcher.create.platform-note.text')).toHaveTextContent('uses your own devices');
+    fireEvent.click(screen.getByTestId('org-switcher.create.platform-note.close'));
     expect(screen.getByTestId('org-switcher.create.confirm')).toBeDisabled();
     fireEvent.change(screen.getByTestId('org-switcher.create.name'), { target: { value: 'Acme' } });
     const posted: string[] = [];

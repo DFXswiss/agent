@@ -1,6 +1,7 @@
 {
   "verify.title": "Bitte bestätige, dass du ein Mensch bist",
-  "verify.intro": "Der Anbieter zeigt in der Anmelde-Sandbox eine Prüfung für Menschen. Diese Prüfung erledigst du selbst: Klicke im Bild dorthin, wo du auf der Seite klicken würdest (meist das Kästchen). Ein Klick genügt: Sobald das Kästchen abgehakt ist, sendet das Gerät die Adresse selbst. Die Plattform überträgt nur deinen Klick, sie löst nichts selbst.",
+  "verify.intro": "Klicke im Bild dorthin, wo du auf der Seite klicken würdest, meist auf das Kästchen. Ein Klick genügt.",
+  "verify.about": "Der Anbieter prüft, ob sich ein Mensch anmeldet. Das machst du selbst: Die Plattform überträgt nur deinen Klick. Ist das Kästchen abgehakt, sendet das Gerät die Adresse selbst.",
   "verify.picture": "Bild {frame} der Anmelde-Sandbox – klicken, um dort zu klicken",
   "verify.loading": "Das Bild der Anmelde-Sandbox ist unterwegs.",
   "verify.clicked": "Klick gesendet – das nächste Bild kommt gleich.",
