@@ -1182,6 +1182,14 @@ class Estate:
                 (new_id(), release_id, org, wg, writer.id, new_id(), now, now, now, now, now, now),
             ),
             (
+                # a done update of a runner device in the rollout of that request (ADR-1821 section 14): `reason`
+                # belongs to a failed one alone
+                "INSERT INTO hub.release_update (release_id, device_id, org_id, wg_id, commit_sha, state, exit_status,"
+                " runner_sha, ordered_at, updated_at) VALUES (%s, %s, %s, %s, repeat('e', 40), 'done', 0,"
+                " repeat('e', 40), %s, %s)",
+                (release_id, new_id(), org, wg, now, now),
+            ),
+            (
                 # the merge constraints the hub keeps of the workgroup, every column filled (ADR-1316 D-7)
                 "INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts,"
                 " verdict_profile, checks_green, github_approvals, separate_duties, protected_branches,"

@@ -5430,6 +5430,40 @@
     },
     {
       "method": "GET",
+      "path": "/v1/device/release-update",
+      "name": "device-release-update",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-release-update.request.json",
+      "response": "api/device-release-update.response.json",
+      "read_resource": "device.release_update",
+      "streaming": false,
+      "owner": "ADR-1821"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/release-update/report",
+      "name": "device-release-update-report",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-release-update-report.request.json",
+      "response": "api/device-release-update-report.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1821"
+    },
+    {
+      "method": "GET",
       "path": "/v1/device/launcher/orders",
       "name": "device-launcher-orders",
       "section": "6.1",
