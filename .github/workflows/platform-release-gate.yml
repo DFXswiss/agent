@@ -88,8 +88,8 @@
 # own that lets it into main.
 #
 # Every judging run judges the pull request that started it at the commit of its event (PULL_NUMBER, PULL_HEAD), posts
-# the statuses that changed on that commit and ends green; it looks for no other pull request, and when its own is no
-# longer open into main it posts nothing. A re-run judges the same commit again, so a newer commit whose run GitHub
+# the statuses that changed on that commit and ends green; it looks for no other pull request, and when its own is not
+# open into main it posts nothing. A re-run judges the same commit again, so a newer commit whose run GitHub
 # dropped keeps no status, which holds the merge, until the pull request is closed and reopened or gets a commit.
 #
 # Order without a cancelled check: no run of this workflow is in a shared concurrency group, so GitHub cancels none of
@@ -101,7 +101,8 @@
 # A re-run keeps the ID of its run, so a re-run of an older run ends as superseded: the newest run is the one to re-run.
 # A run that breaks anywhere - an API error, a wait longer than ORDER_WAIT_SECONDS for an older run, or a judgement
 # that is not done JUDGE_SECONDS after the start of the script - sets the overall status of its commit to pending
-# before it ends red (fail closed), so an older run it superseded never leaves an older `success` standing. JUDGE_SECONDS bounds the checks of the two lists and every call of GitHub together: what hangs
+# before it ends red (fail closed), so an older run it superseded never leaves an older `success` standing.
+# JUDGE_SECONDS bounds the checks of the two lists and every call of GitHub together: what hangs
 # then is ended, and nothing more is judged. A run that broke has CLOSING_SECONDS more for that `pending`, whose text
 # names the time limit when it ran out. Both end before the limit of the job, because a run the job limit kills posts
 # nothing.

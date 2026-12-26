@@ -2,8 +2,9 @@
 
 The gate's script runs as GitHub runs it (`python3 -I <file>`) with a fake `gh` that serves the pull
 requests by number, the workflow runs of a head, their jobs, the runs of the gate itself, the statuses of a head, the
-comments and the collaborator permissions, logs every call, records every commit status and every dispatch request the script
-would post (none: the gate starts no suite). A double of the heavy results check answers for the item `heavy results`;
+comments and the collaborator permissions, logs every call, records every commit status and every dispatch request the
+script would post (none: the gate starts no suite). A double of the heavy results check answers for the item
+`heavy results`;
 one test runs the committed check on a real commit. Every run ends green unless it breaks (owner's choice "c" of
 2026-12-16): a superseded run stops green, the required run is never cancelled and never red on a pending or failed
 verdict, which only the status `release gate` carries. The gate creates one status, the overall `release gate`, which
