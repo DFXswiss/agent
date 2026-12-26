@@ -773,11 +773,15 @@
    "LIST_MAX": "page"
   },
   "src/agent_hub/events/paging.py": {
+   "CURSOR_MAX": "size",
    "LIST_MAX": "page",
    "limit": "page"
   },
   "src/agent_hub/events/read.py": {
    "PAGE_MAX": "time"
+  },
+  "src/agent_hub/events/totals.py": {
+   "TOTAL_MAX": "page"
   },
   "src/agent_hub/events/removed.py": {
    "REMOVED_MAX": "page"
@@ -3786,7 +3790,8 @@
    "/properties/choices/maxItems": "answer",
    "/properties/defaults/maxItems": "answer",
    "/properties/enablement/maxItems": "answer",
-   "/properties/identities/maxItems": "open"
+   "/properties/identities/maxItems": "open",
+   "/properties/total/maximum": "integer"
   },
   "contracts/api/github-identity-put.request.json": {
    "/properties/key/properties/wraps/maxItems": "answer"
@@ -3795,7 +3800,12 @@
    "/properties/log/maxItems": "answer"
   },
   "contracts/api/mailboxes-list.response.json": {
-   "/properties/mailboxes/maxItems": "open"
+   "/properties/mailboxes/maxItems": "open",
+   "/properties/total/maximum": "integer"
+  },
+  "contracts/api/vault-items-list.response.json": {
+   "/properties/counts/properties/items/maximum": "integer",
+   "/properties/counts/properties/revoked/maximum": "integer"
   },
   "contracts/api/main-agents.response.json": {
    "/properties/items/maxItems": "page"
@@ -3804,7 +3814,8 @@
    "/properties/prices/maxItems": "answer"
   },
   "contracts/api/push-subscriptions-list.response.json": {
-   "/properties/subscriptions/maxItems": "open"
+   "/properties/subscriptions/maxItems": "open",
+   "/properties/total/maximum": "integer"
   },
   "contracts/api/approval-passkeys-list.response.json": {
    "/properties/approval_passkeys/maxItems": "open"
@@ -3822,7 +3833,8 @@
   },
   "contracts/api/me-agents-list.response.json": {
    "/properties/agents/items/properties/gen/anyOf/0/maximum": "integer",
-   "/properties/agents/maxItems": "answer"
+   "/properties/agents/maxItems": "answer",
+   "/properties/total/maximum": "integer"
   },
   "contracts/api/me-audit.response.json": {
    "/properties/rows/maxItems": "answer"

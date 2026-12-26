@@ -262,6 +262,15 @@ def _default_json(row: Iterable[Any]) -> dict[str, Any]:
     }
 
 
+LISTED_WHERE = (
+    "kind = 'github' AND ((owner_kind = 'user' AND owner_id = %(user)s::uuid)"
+    " OR (owner_kind = 'org' AND owner_id = ANY(%(orgs)s::uuid[])))"
+)
+"""The records the list shows: the own ones of `user` and the company records of `orgs`, also of the paged list
+(`agent_hub.github.listing`). The kind of owner is part of it: a caller names the ID of a new organization, so an
+organization the caller is a member of may have the ID of another person, whose records it must never show."""
+
+
 def list_for(connection: Connection, user: UUID) -> dict[str, Any]:
     """`GET /v1/me/github-identities`: the own records and the company records of the user's organizations (newest
     change first, then ID descending), the defaults of those organizations and of their workgroups the user reads
@@ -270,41 +279,76 @@ def list_for(connection: Connection, user: UUID) -> dict[str, Any]:
     workgroup of an organization the user administers (sorted by record and workgroup) - and per workgroup the user
     has access to the records a task there may choose and the one "Automatic" acts with (`_choices`, E-58: the web
     client and the agent tool show these and compute neither)."""
-    orgs = [row[0] for row in connection.execute(_MEMBER_ORGS, (user,))]
-    admin_orgs = [org for org in orgs if rights.can(connection, user, rights.ORG_ADMIN, org_id=org)]
+    orgs = member_orgs(connection, user)
     rows = connection.execute(
-        f"SELECT {IDENTITY_COLUMNS} FROM hub.credential WHERE kind = 'github'"
-        " AND ((owner_kind = 'user' AND owner_id = %s) OR (owner_kind = 'org' AND owner_id = ANY(%s::uuid[])))"
-        " ORDER BY updated_at DESC, id DESC",
-        (user, orgs),
-    ).fetchall()
-    defaults = connection.execute(
-        "SELECT g.scope, g.scope_id, g.identity_id, g.set_by, g.set_at FROM hub.github_default g"
-        " WHERE ((g.scope = 'org' AND g.scope_id = ANY(%(orgs)s::uuid[])) OR (g.scope = 'wg' AND g.scope_id IN ("
-        " SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
-        " WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL AND w.org_id = ANY(%(orgs)s::uuid[]))))"
-        " AND NOT EXISTS (SELECT 1 FROM hub.credential c JOIN hub.org o ON o.private"
-        " AND o.id = CASE WHEN g.scope = 'org' THEN g.scope_id"
-        " ELSE (SELECT w2.org_id FROM hub.wg w2 WHERE w2.id = g.scope_id) END"
-        " WHERE c.id = g.identity_id AND c.owner_kind = 'org')"
-        " ORDER BY g.scope, g.scope_id",
-        {"orgs": orgs, "user": user},
-    ).fetchall()
-    enabled = connection.execute(
-        "SELECT e.identity_id, e.wg_id FROM hub.github_enablement e JOIN hub.credential c ON c.id = e.identity_id"
-        " WHERE c.owner_kind = 'org' AND c.owner_id = ANY(%(orgs)s::uuid[])"
-        " AND (c.owner_id = ANY(%(admin)s::uuid[]) OR e.wg_id IN ("
-        " SELECT a.wg_id FROM hub.wg_access a WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL))"
-        " ORDER BY e.identity_id, e.wg_id",
-        {"orgs": orgs, "admin": admin_orgs, "user": user},
+        f"SELECT {IDENTITY_COLUMNS} FROM hub.credential WHERE {LISTED_WHERE} ORDER BY updated_at DESC, id DESC",
+        {"user": user, "orgs": orgs},
     ).fetchall()
     listed = [identity_of(row) for row in rows]
     return {
         "identities": metas(connection, listed),
-        "defaults": [_default_json(row) for row in defaults],
-        "enablement": [{"identity_id": str(identity), "wg_id": str(wg)} for identity, wg in enabled],
+        "defaults": defaults_for(connection, user, orgs),
+        "enablement": enablement_for(connection, user, orgs),
         "choices": _choices(connection, user, orgs, listed),
     }
+
+
+def member_orgs(connection: Connection, user: UUID) -> list[UUID]:
+    """The organizations the user is an active member of (admin or member)."""
+    return [row[0] for row in connection.execute(_MEMBER_ORGS, (user,))]
+
+
+_DEFAULTS = (
+    " FROM hub.github_default g"
+    " WHERE ((g.scope = 'org' AND g.scope_id = ANY(%(orgs)s::uuid[])) OR (g.scope = 'wg' AND g.scope_id IN ("
+    " SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
+    " WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL AND w.org_id = ANY(%(orgs)s::uuid[]))))"
+    " AND NOT EXISTS (SELECT 1 FROM hub.credential c JOIN hub.org o ON o.private"
+    " AND o.id = CASE WHEN g.scope = 'org' THEN g.scope_id"
+    " ELSE (SELECT w2.org_id FROM hub.wg w2 WHERE w2.id = g.scope_id) END"
+    " WHERE c.id = g.identity_id AND c.owner_kind = 'org')"
+)
+"""The defaults of the organizations `orgs` and of their workgroups the user reads (`list_for`)."""
+
+
+def defaults_for(
+    connection: Connection, user: UUID, orgs: list[UUID], *, named: list[UUID] | None = None
+) -> list[dict[str, Any]]:
+    """`defaults` of `list_for` over the organizations; with `named` only those that name one of these identities (a
+    page of the list, `agent_hub.github.listing`)."""
+    only = "" if named is None else " AND g.identity_id = ANY(%(named)s::uuid[])"
+    defaults = connection.execute(
+        f"SELECT g.scope, g.scope_id, g.identity_id, g.set_by, g.set_at{_DEFAULTS}{only} ORDER BY g.scope, g.scope_id",
+        {"orgs": orgs, "user": user, "named": named},
+    ).fetchall()
+    return [_default_json(row) for row in defaults]
+
+
+def default_ids(connection: Connection, user: UUID, orgs: list[UUID]) -> dict[str, list[UUID]]:
+    """The records `defaults_for` names, per scope (`org`, `wg`), each once."""
+    found: dict[str, list[UUID]] = {ORG: [], "wg": []}
+    for scope, identity in connection.execute(
+        f"SELECT DISTINCT g.scope, g.identity_id{_DEFAULTS}", {"orgs": orgs, "user": user}
+    ):
+        found[scope].append(identity)
+    return found
+
+
+def enablement_for(
+    connection: Connection, user: UUID, orgs: list[UUID], *, named: list[UUID] | None = None
+) -> list[dict[str, Any]]:
+    """`enablement` of `list_for` over the company records of the organizations; with `named` only of these records."""
+    only = "" if named is None else " AND e.identity_id = ANY(%(named)s::uuid[])"
+    admin_orgs = [org for org in orgs if rights.can(connection, user, rights.ORG_ADMIN, org_id=org)]
+    enabled = connection.execute(
+        "SELECT e.identity_id, e.wg_id FROM hub.github_enablement e JOIN hub.credential c ON c.id = e.identity_id"
+        " WHERE c.owner_kind = 'org' AND c.owner_id = ANY(%(orgs)s::uuid[])"
+        " AND (c.owner_id = ANY(%(admin)s::uuid[]) OR e.wg_id IN ("
+        f" SELECT a.wg_id FROM hub.wg_access a WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL)){only}"
+        " ORDER BY e.identity_id, e.wg_id",
+        {"orgs": orgs, "admin": admin_orgs, "user": user, "named": named},
+    ).fetchall()
+    return [{"identity_id": str(identity), "wg_id": str(wg)} for identity, wg in enabled]
 
 
 def _scope_org(connection: Connection, scope: str, scope_id: UUID, user: UUID) -> UUID:

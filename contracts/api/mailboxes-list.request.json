@@ -2,9 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/mailboxes-list.request.json",
   "title": "GET /v1/me/mailboxes request",
-  "description": "No query parameters.",
+  "description": "Query parameters, both optional (03-api.md section 4.8, contracts/changes/LISTS-ACCOUNT.md): without one of them every mailbox of the caller; with one of them one page newest change first and the total. before the cursor of the previous page; limit 1 to 200 (default 50).",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
+    }
+  },
   "required": [],
   "additionalProperties": false
 }

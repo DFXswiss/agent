@@ -2,7 +2,7 @@
 
 | Route | Right |
 |---|---|
-| `GET /v1/me/github-identities` | `user`: own and company identities, defaults (`agent_hub.github.identities`) |
+| `GET /v1/me/github-identities` | `user`: own and company identities, defaults (`identities`, paged `listing`) |
 | `GET /v1/github-identities/{id}` | `user`: a visible identity record |
 | `PUT /v1/github-identities/{id}` | `user`: an own record, or a company record by an active admin of the org |
 | `DELETE /v1/github-identities/{id}` | `user`: an own record, or a company record by an active admin of the org |
@@ -57,8 +57,9 @@ from agent_hub.credentials.eligibility import holds, is_eligible, org_device_ids
 from agent_hub.credentials.routes import user_author
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
+from agent_hub.events import paging, totals
 from agent_hub.features import HEAD_READ_INSTALLATION
-from agent_hub.github import identities
+from agent_hub.github import identities, listing
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.notifications.rules import Notification, publish_rows_async
@@ -196,9 +197,20 @@ async def _after_change(context: HubContext, change: records.Change, owner: UUID
 
 
 @router.get("/v1/me/github-identities", auth="browser", right="user", read_resource="me.github_identities")
-async def get_identities(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+async def get_identities(
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    owner: str | None = None,
+    before: str | None = None,
+    limit: str | None = None,
+) -> dict[str, Any]:
+    """Without a parameter the whole list; with any of them one page and the total (`listing.page_for`)."""
     user = user_id(principal)
-    return await _in_transaction(context, lambda c: identities.list_for(c, user))
+    if owner is None and before is None and limit is None:
+        return await _in_transaction(context, lambda c: identities.list_for(c, user))
+    owner_id, window = None if owner is None else _path(owner), paging.page(before, limit, totals.ranked_key)
+    return await _in_transaction(context, lambda c: listing.page_for(c, user, owner=owner_id, window=window))
 
 
 @router.get("/v1/github-identities/{id}", auth="browser", right="user", read_resource="github_identity")

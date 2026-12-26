@@ -12,6 +12,15 @@
       },
       "minItems": 0,
       "maxItems": 200
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before"
+    },
+    "total": {
+      "type": "integer",
+      "description": "the mailboxes of the caller, counted by the hub in the same statement as the rows, the same on every page; counted up to 10001: 10001 means more than 10000; only in a paged answer (contracts/changes/LISTS-ACCOUNT.md)",
+      "minimum": 0,
+      "maximum": 10001
     }
   },
   "required": [

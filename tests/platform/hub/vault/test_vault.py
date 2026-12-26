@@ -15,10 +15,10 @@ import pytest
 
 from agent_hub.central import store as central
 from agent_hub.crypto import vault
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
-from agent_hub.events import paging
+from agent_hub.events import paging, totals
 from agent_hub.vault import store
 from tests.platform.hub.credentials.support import CANARY, Desk, Json
 from tests.platform.hub.kept import history
@@ -233,7 +233,10 @@ def test_the_items_of_a_collection_are_listed_page_by_page(desk: Desk) -> None:
     _stored(writer, _record(writer, "wg", wg, item_id=ids[0], version=2))
     assert [entry["id"] for entry in page(limit="2", before=first["next_before"])["items"]] == [ids[0]]
     # limits outside 1 to 200 and cursors that are none
-    for params in ({"limit": "0"}, {"limit": "201"}, {"limit": "x"}, {"before": "x"}):
+    limits = ("", "0", "201", "x", "9" * 5000)
+    # the last two are longer than the contract allows, one of them nested too deep to read
+    cursors = ("", "x", "A" * 257, b64u_encode(b"[" * 15_000))
+    for params in (*({"limit": limit} for limit in limits), *({"before": before} for before in cursors)):
         response = writer.browser.get("/v1/vault/items", params={**query, **params}, extensions={"contract": False})
         assert response.status_code == 400, params
     foreign = paging.encode_cursor(desk.hub.clock(), "not-an-id")
@@ -269,6 +272,19 @@ def test_the_hub_counts_the_items_of_a_collection_on_every_page(desk: Desk) -> N
     # a personal collection's figures are its owner's only (ADR-101 decision 13): another user learns nothing
     other = reader.browser.get("/v1/vault/items", params={"scope": "cred", "scope_id": writer.id})
     assert _refused(other) == (404, {"error": "not_found"})
+
+
+def test_the_figures_of_a_collection_stop_at_the_bound(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """contracts/changes/LISTS-ACCOUNT.md: the figures count at most the newest `TOTAL_MAX` + 1 items (ADR-1191)."""
+    monkeypatch.setattr(totals, "TOTAL_MAX", 2)
+    writer, wg = desk.scene.writer, desk.scene.wg
+    ids = [_stored(writer, _record(writer, "wg", wg)) for _ in range(4)]
+    for item in (ids[0], ids[3]):
+        assert writer.browser.post(f"/v1/vault/items/{item}/revoke", json={}).status_code == 200
+    answer = writer.browser.get("/v1/vault/items", params={"scope": "wg", "scope_id": wg, "limit": "1"}).json()
+    # four items, "more than two"; the revoked one behind the bound is not counted
+    assert answer["counts"] == {"items": 3, "revoked": 1}
+    assert [entry["id"] for entry in answer["items"]] == [ids[3]]
 
 
 def test_a_personal_collection_is_only_its_owners(desk: Desk) -> None:

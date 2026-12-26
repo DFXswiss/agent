@@ -203,7 +203,10 @@ BOUNDS: dict[str, str] = {
     # one line per pair of the hub's fixed words of cause and blocker (`agent_hub.health.subscriptions`)
     "/v1/health/subscriptions": "structural: one object (one count per cause and blocker of the hub's fixed words)",
     "/v1/me": "structural: the user's memberships and passkeys (administrative actions)",
-    "/v1/me/agents": "structural: the user's agents (each one a confirmed pairing)",
+    "/v1/me/agents": (
+        "structural: the user's agents (each one a confirmed pairing); with `state`, `before` or `limit` one page"
+        " (contracts/changes/LISTS-ACCOUNT.md)"
+    ),
     # HOME-TOTALS: one entry per membership, complete like the memberships of `GET /v1/me`
     "/v1/me/attention/summary": "structural: one summary per org of the user's memberships and their sums",
     "/v1/me/tasks/counts": "structural: seven counters and a total of the dashboard over the user's orgs (ADR-108)",
@@ -256,7 +259,8 @@ BOUNDS: dict[str, str] = {
         " the totals per category and provider,"
         " the preview's points and at most 400 steps of the course, figures only (SUB-SUMMARY)"
     ),
-    "/v1/me/mailboxes": "capped:200",  # agent_hub.credentials.records.MAX_MAILBOXES
+    # agent_hub.credentials.records.MAX_MAILBOXES; paged by `before` and `limit` (contracts/changes/LISTS-ACCOUNT.md)
+    "/v1/me/mailboxes": "capped:200",
     "/v1/me/personal-rules": "capped:200",  # agent_hub.credentials.records.MAX_PERSONAL_RULES (ADR-478)
     "/v1/me/push-subscriptions": "capped:20",  # agent_hub.push.store.PER_USER (ADR-456)
     "/v1/me/approval-passkeys": "capped:20",  # agent_hub.auth.approval_passkeys.PER_USER (ADR-849 section 5)

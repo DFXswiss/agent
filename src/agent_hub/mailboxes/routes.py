@@ -2,7 +2,7 @@
 
 | Route | Right |
 |---|---|
-| `GET /v1/me/mailboxes` | `user`: every own mailbox with its release mirror (`store.rows_for`) |
+| `GET /v1/me/mailboxes` | `user`: own mailboxes with their release mirror (`store.rows_for`, paged `page_for`) |
 | `GET /v1/mailboxes/{id}` | `user`: an own mailbox record |
 | `PUT /v1/mailboxes/{id}` | `user`: an own mailbox record (also the primary one) |
 | `DELETE /v1/mailboxes/{id}` | `user`: an own mailbox record (also the primary one) |
@@ -59,6 +59,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import device_view
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
+from agent_hub.events import paging
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.mailboxes import store, writing
@@ -113,8 +114,14 @@ async def _after(context: HubContext, change: records.Change, owner: UUID, accou
 
 
 @router.get("/v1/me/mailboxes", auth="browser", right="user", read_resource="me.mailboxes")
-async def get_mailboxes(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+async def get_mailboxes(
+    context: Context, principal: CurrentPrincipal, *, before: str | None = None, limit: str | None = None
+) -> dict[str, Any]:
+    """Without a parameter every mailbox; with one of them one page and the total (`store.page_for`)."""
     user = user_id(principal)
+    if before is not None or limit is not None:
+        window = paging.page(before, limit, UUID)
+        return await _in_transaction(context, lambda c: store.page_for(c, user, window))
     return {"mailboxes": await _in_transaction(context, lambda c: store.rows_for(c, user))}
 
 

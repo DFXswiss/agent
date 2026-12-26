@@ -42,7 +42,6 @@ from agent_hub.device.access import device_view
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.events import paging
-from agent_hub.events.routes import parse_count
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.mailboxes import store as mailbox_store
@@ -142,7 +141,8 @@ async def get_items(
     user, found_id = user_id(principal), _path(scope_id)
     if scope not in store.SCOPES:
         raise HubError("not_found")
-    window = _page(before, limit)
+    # always one page: a collection has no fixed count (KONZEPT A5), so there is no capped mode
+    window = paging.page(before, limit, UUID)
 
     def work(connection: Any) -> dict[str, Any]:
         found = store.collection(connection, scope, found_id)
@@ -150,14 +150,6 @@ async def get_items(
         return store.items_of(connection, found, window)
 
     return await _in_transaction(context, work)
-
-
-def _page(before: str | None, limit: str | None) -> paging.Window:
-    """Always one page (`agent_hub.events.paging`; no capped mode: a collection has no fixed count, KONZEPT A5):
-    `limit` 1 to `LIST_MAX` (default `LIST_DEFAULT`), `before` the cursor of the previous page (`400
-    request_invalid` otherwise)."""
-    count = parse_count(limit, paging.LIST_DEFAULT, 1, paging.LIST_MAX)
-    return paging.Window(paged=True, limit=count, before=None if before is None else paging.decode_cursor(before, UUID))
 
 
 @router.get("/v1/vault/items/{id}", auth="browser", right="user", read_resource="vault.item")
