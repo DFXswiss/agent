@@ -676,6 +676,9 @@ of 2026-12-18, contracts/changes/ADR-1660.md)."""
 RELEASE_APPROVAL_AUDIT = "pr.release_approval pr.release_exception"
 """A release request of DFXswiss/agent got a verified approval, was ordered by the second one or was voided, or its
 approval excepted the open checks of exactly its head (ADR-1821, contracts/changes/ADR-1821.md)."""
+RELEASE_REVIEWS_AUDIT = "pr.release_review_run read.org.release_reviews"
+"""A review of a release a person started, its result or its end, and the read of their states
+(contracts/changes/RELEASE-REVIEWS.md)."""
 MERGE_CONSTRAINTS_AUDIT = "workgroup.merge_constraints"
 """A person publishes a workgroup's merge constraints (never a device, KONZEPT E-88), which the hub keeps for its own
 merges (ADR-1316 D-7, amendment of 2026-12-19, contracts/changes/ADR-1660.md)."""
@@ -732,8 +735,8 @@ INDEX.json."""
 CI_START_AUDIT = "pr.ci_start"
 """A member asked for a start of heavy checks, the hub refused it, or the CI controller ended it
 (pull-request-records.md, "The comments end", contracts/changes/CI-START.md); the reads come from INDEX.json."""
-ADR2852_AUDIT = "measuring_run.start measuring_run.stop"
-"""An admin of the organization started or stopped a measuring run of develop by hand (ADR-2852,
+ADR2852_AUDIT = "measuring_run.start measuring_run.stop measuring_setting.set"
+"""An admin of the organization started or stopped a measuring run of develop by hand or set its task (ADR-2852,
 contracts/changes/ADR-2852.md); the read comes from INDEX.json."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""

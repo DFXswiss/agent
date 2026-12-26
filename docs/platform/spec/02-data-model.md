@@ -231,6 +231,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 
     Two further indexes: (`task_id`,`scope_seq` DESC) WHERE `kind` = 'task.meta' (a task's newest `task.meta`, migration `20261211110549_task_meta_newest`) and (`task_id`,`scope_id`,`scope_seq`) WHERE `kind` = 'task.meta' (a task's first `task.meta` in its workgroup: the responsible person of the cost monitoring and the AI value overview, migration `20261214162345_event_task_meta_scope`).
     Two for the pages of events of named kinds, in page order from the index alone (ADR-1191, migration `20261224191918_event_kind_order`, built concurrently): (`scope_id`,`kind`,`scope_seq`) INCLUDE (`epoch`) and (`task_id`,`scope_id`,`kind`,`scope_seq`) INCLUDE (`epoch`).
+    One for the topics of an organization by their ID (ADR-1191, #2893, migration `20261226201844_event_topics`, built concurrently): (`scope_id`,`ref`) WHERE `kind` = `topic.profile`.
 - Table: `event_pruned` **(new, HOT-37, ADR-111 §2)**
   - Columns: `scope_id` PK, `events` bigint, `seq_xor` bigint, `bytes` bigint, `updated_at`
   - Notes: what the event cleanups removed per scope (count, XOR of the `scope_seq`, sealed bytes), written only by `hub.prune_terminal`, `hub.prune_browser` and `hub.prune_event_contents`;
@@ -358,12 +359,13 @@ Size limits from `04-crypto.md` E8.
   - Columns: `session_id` uuid PK, `wg_id`, `task_id`, `started_at` (the session's `created_at`), and as bigint `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_micro_usd` (from `usage_counter`), `charged_micro_usd` (from `charge`), `ended_ms` (the runtime of an ended session, else 0), `operations`, `failed_operations` (from `operation`).
   - Index `session_figure_wg` (`wg_id`,`started_at`) carries every other column, so a period is read from it alone; index `session_figure_task` (`task_id`).
   - A session gets its row from the trigger of `session`; its figures are that row plus the rows of `session_figure_delta` of the session.
+  - The trigger takes the figures of the row from `usage_counter`, `charge` and `operation` when a session is inserted or its ID changes, and the same statement deletes the changes of it that wait (#3000, hub migration `20261226190500_session_figure_identity`); so a session that comes back has its figures again.
   - Its figures change only by `hub.session_figure_fold(rows)` (owner's rights, an advisory lock), which the job `analysis.session_figures` calls every 10 s in steps of at most 1000 delta rows.
   - Writer gets `SELECT` only; derived, so no export carries it (`agent_hub.backup.tables.EXCLUDED`) and the triggers fill it again in a restore.
   - Notes: `GET /v1/device/workgroups/{wg}/usage` reads its figures from it (`agent_hub.analysis.figures`).
 - Table: `session_figure_delta` (V54, #2866, hub migration `20261226123000_session_figures`)
   - Columns: `id` bigint identity PK, `session_id`, and the ten figures of `session_figure` as the changes not folded yet; index `session_figure_delta_session` (`session_id`).
-  - Inserted only by the trigger functions `hub.session_figure_session`, `hub.session_figure_usage`, `hub.session_figure_charge` and `hub.session_figure_operation` (owner's rights, enabled always), and only by a statement that changes a figure.
+  - Inserted only by the trigger functions `hub.session_figure_session`, `hub.session_figure_usage`, `hub.session_figure_charge` and `hub.session_figure_operation` (owner's rights, enabled always), and only by a statement that changes a figure; a usage counter that moves to another session takes its figures with it (#3000).
   - Writer gets `SELECT` only; the fold deletes the rows (retention by the job), no export carries them.
 - Table: `session_open_count` (V57, #2093, hub migration `20261222182519_session_active_order`)
   - Columns: (`wg_id`,`vm_id`) PK, `vm_id` text (`''`: the sessions without a VM), `sessions` integer: the folded number of open sessions (`ended_at` IS NULL) of the workgroup with that VM.
@@ -627,7 +629,8 @@ Size limits from `04-crypto.md` E8.
     indexes (`task_id`, `ordered_at` DESC, `id` DESC), (`device_id`, `ordered_at`) WHERE `ordered`, (`task_id`, `ended_at` DESC) WHERE `ok`
   - Notes: every run the hub ordered (ADR-940 §3): the device's report or the sweep (`timeout`/`lost`) ends it once; the sealed result and state are the device's, never opened by the hub
 - Table: `monitor_hit`
-  - Columns: `id` PK, `task_id`, `digest` and `fingerprint` (b64u of 32 bytes), `severity` CHECK in (`info`,`warn`,`critical`), `state` CHECK in (`open`,`cleared`), `opened_run`, `changed_run` NULL, `cleared_run` NULL, `opened_at`, `changed_at` NULL, `cleared_at` NULL, `acked`, `muted_until` NULL, `told_at` NULL, `told_wake` NULL; unique (`task_id`, `digest`) WHERE `open`
+  - Columns: `id` PK, `task_id`, `digest` and `fingerprint` (b64u of 32 bytes), `severity` CHECK in (`info`,`warn`,`critical`), `state` CHECK in (`open`,`cleared`), `opened_run`, `changed_run` NULL, `cleared_run` NULL, `opened_at`, `changed_at` NULL, `cleared_at` NULL, `acked`, `muted_until` NULL, `told_at` NULL, `told_wake` NULL; unique (`task_id`, `digest`) WHERE `open`;
+    indexes (`task_id`, `opened_at` DESC, `id` DESC), (`task_id`, `digest`, `opened_at` DESC, `id` DESC) INCLUDE (`muted_until`) for the newest row of a reported digest and (`task_id`) WHERE the session was not told of the hit in its current state (`20261226192000_monitor_hit_reads`)
   - Notes: the hits of a monitor by their digests (HMAC under the check's sealed salt, ADR-940 §4 and §5): opened, changed and cleared by runs; `told_at` is when a wake told the session of it (a quiet hit is told when written), `told_wake` that wake; a new opening of a digest is a new row
 - Table: `monitor_wake`
   - Columns: `id` PK, `task_id`, `run_id` NULL, `kind` CHECK in (`hits`,`degraded`), `new_hits`, `changed_hits`, `cleared_hits`, `ordered_at`, `delivered_at` NULL, `delivered_by` NULL, `cancelled_at` NULL, `turn_session` NULL (the main session the wake was delivered to),
@@ -1554,15 +1557,22 @@ The backup exports none of them: a restored hub projects its audit again.
     Whether the target is open is read from `task.state` and `core_pull.state` and never kept here; the row passes to another target only once its own is closed or merged; `row_history` keeps the old row (E-66).
     `asking_task_id` is the task whose session assigned it (index `entry_repair_asking_newest` with `assigned_at`): a new assignment is refused while 50 of its newest 200 have an open target; `operation_id` is the operation, so its repetition answers the same.
 - Table: `measuring_run` (migration `20261226105500_measuring_runs`, [ADR-2852](../adr/2852-the-hub-measures-develop-every-night.md))
-  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `head` (40 hex), `night` date NULL, `started_by` uuid NULL (exactly one of both), `state` (`listing`, `measuring`, `entering`, `publishing`, `done`, `failed`, `stopped`), `reason` NULL, `stopped_by` NULL, `commit_sha` NULL, `number` NULL, `created_at`, `ended_at` NULL
+  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `head` (40 hex), `lists` text[] (since `20261226190000_measuring_placements`), `night` date NULL, `started_by` uuid NULL (exactly one of both), `state` (`listing`, `measuring`, `entering`, `publishing`, `done`, `failed`, `stopped`), `reason` NULL, `stopped_by` NULL, `commit_sha` NULL, `number` NULL, `created_at`, `ended_at` NULL
   - Keys: UNIQUE (`repo_id`) WHERE `ended_at` IS NULL; UNIQUE (`repo_id`, `night`) WHERE `night` IS NOT NULL; index (`org_id`, `created_at` DESC, `id` DESC)
   - Notes: one measuring run of a core repository at one commit of develop, by the hub's clock or by hand (`agent_hub.measuring`); `commit_sha` and `number` are the commit and the pull request it ended with.
-    Never deleted (E-66); every overwrite of the three tables is kept by `hub.keep_row()`.
-- Table: `measuring_job` (same migration; `kind` since `20261226132000_measuring_job_kinds`)
-  - Columns: `id` PK, `org_id`, `run_id` → `measuring_run`, `kind` (`test`, `time`, `enter`), `state` (`waiting`, `placed`, `done`, `unfinished`), `attempts` (0-2), `cores`, `seconds`, `device_id` NULL, `reason` NULL, `placed_at` NULL, `ended_at` NULL
+    `head` is the head of develop at the start as `core_branch.lists_sha` holds it, and `lists` the blob IDs of its two lists there: the VMs are planned from exactly these.
+    Never deleted (E-66); every overwrite of the four tables is kept by `hub.keep_row()`.
+- Table: `measuring_job` (same migration; `kind` since `20261226132000_measuring_job_kinds`, the placement since `20261226190000_measuring_placements`)
+  - Columns: `id` PK, `org_id`, `run_id` → `measuring_run`, `kind` (`test`, `time`, `enter`), `state` (`waiting`, `placed`, `done`, `unfinished`), `attempts`, `losses` (0-2), `cores`, `seconds`, `device_id` NULL, `reason` NULL, `placed_at` NULL, `claim` uuid and `started_at` (both or none), `session_id` uuid NULL, `refused` uuid[], `refused_at` NULL, `waits_since`, `ended_at` NULL
   - Keys: index (`run_id`); index (`seconds` DESC, `id`) WHERE `state` = 'waiting'; index (`device_id`) WHERE `state` = 'placed'
-  - Notes: one VM of a run; one the platform lost is placed once more, then the job is `unfinished`.
-- Table: `measuring_row` (same migration)
+  - Notes: one VM of a run; `attempts` numbers its placements and `losses` counts the VMs the platform lost: the first is repeated, after the second the job is `unfinished`.
+    A device that refuses the VM before it exists costs no loss; `refused` keeps it out for a while.
+    `claim` is the ID the device gave its start: another one is a runner that restarted, so its VM is lost.
+    `session_id` is the session the newest placement was made for, whose workgroup the device serves and to which the VM is billed.
+- Table: `measuring_setting` (migration `20261226190000_measuring_placements`)
+  - Columns: `org_id` PK, `task_id` → `task`, `free_percent` (0-90), `set_by`, `set_at`
+  - Notes: the fixed task the VMs of the organization's runs belong to and are billed to, and the share of every device's VM memory they leave free; without a row no run starts.
+- Table: `measuring_row` (migration `20261226105500_measuring_runs`)
   - Columns: (`run_id` → `measuring_run`, `list` `test-results`/`response-times`, `entry`) PK, `org_id`, `job_id` → `measuring_job`, `report` NULL, `verdict` NULL (`pass`, `fail`), `at` NULL (all three or none)
   - Keys: index (`job_id`)
   - Notes: one row of the two lists a run renews; `report` is the line the repository's own script printed, kept as soon as it is there; the names are in the clear as in `entry_repair` (04-crypto.md §7).
@@ -1571,7 +1581,8 @@ The backup exports none of them: a restored hub projects its audit again.
 
 - Table: `whiteboard_entry` [P]
   - Columns: `id` PK (= `ref`), `org_id`, `level` CHECK in (`org`,`workgroup`,`task`), `wg_id` NULL, `task_id` NULL, `author_id`, `created_event_id`, `latest_event_id`, `created_at`, `updated_at`, `deleted` bool, `notify` bool
-  - Notes: projection of whiteboard events (history = the events)
+  - Notes: projection of whiteboard events (history = the events).
+    Indexes (`org_id`,`level`,`wg_id`,`task_id`,`created_at` DESC,`id` DESC), and for the entries of a workgroup's tasks newest first (ADR-1191, #2893, migration `20261226201845_whiteboard_entry_tasks`, built concurrently) (`wg_id`,`created_at` DESC,`id` DESC) WHERE `level` = `task`
 - Table: `session_ping`
   - Columns: `id` PK, `session_id`, `kind` CHECK in (`whiteboard.entry`,`subagent.finished`,`operation.finished`), `level` NULL, `ref`, `created_at`, `delivered_at` NULL
   - Notes: durable content-free pings; undelivered rows are returned in `GET /v1/device/state`; set delivered by the outbox audit item `ping.delivered`; the hub writes only `whiteboard.entry` rows (runner pings live in the runner's `ping` table, KOR-07)
@@ -1704,6 +1715,20 @@ The backup exports none of them: a restored hub projects its audit again.
     While it is `waiting`, the scheduler gives the task only the bound device (`agent_hub.scheduler.canary`); every end closes the task in the same transaction.
     The job `release.facts` alone reads the branch at GitHub; the binding and the result use the row (rule E-93).
     Bound once and ended once, never deleted (rule E-66), every update kept in `row_history` except one that changes only `read_at` or `error_at`
+- Table: `release_review_run`
+  - Columns: `task_id` PK, `org_id`, `wg_id`, `repo_id` (→ `core_repo`), `number`, `type` (`release_review`, `security_review`), `base` text, `base_sha`, `head_sha` and `from_sha` text (full SHAs: the tip of the base, the reviewed head and the start of the reviewed range),
+    `builds_on` uuid NULL (the task of the earlier security review; only for a security review), `person_id` (who started it), `state` (`running`, `passed`, `failed`, `ended`), `reason` text NULL (1-40 of `[a-z_]`, exactly when `ended`),
+    `findings` smallint NULL and `record_id` UNIQUE NULL (→ `pull_record`), both exactly when `passed` or `failed`, no finding when `passed`,
+    `closing` boolean (only when `ended`: its task is still to be closed), `created_at`, `updated_at`,
+    `posted_at` timestamptz NULL (only with a record; hub migration `20261226121000_release_review_posted`);
+    unique (`repo_id`, `number`, `head_sha`, `type`) WHERE `state` = `running` (`release_review_running`), index (`repo_id`, `number`, `type`, `created_at` DESC, `task_id` DESC),
+    partial index `release_review_run_closing` (`updated_at`, `task_id`) of the `closing` ones
+  - Notes: a release or security review of a release pull request `staging` -> `main` a person started (hub migration `20261226105959_release_review_run`, `agent_hub.release.review_runs`, [pull request records](../pull-request-records.md), "How a release is recorded"); not `release_review`, the GitHub approval of a release approval.
+    At most one of a type runs per head; its result is the release record of its main session, stored in the same transaction.
+    `posted_at` is the time of the pass in which GitHub took the status with its result; the job `release.records` writes it (`agent_hub.release.record_status`).
+    That a running review is unfinished is read from its task and never stored; `ended` when a person started another in its place.
+    That start sets `closing`; the notification worker closes the task right after the answer and clears it, the job `release.review_close` does so after a restart of the hub (`agent_hub.release.review_close`).
+    Never deleted (rule E-66), every update kept in `row_history`
 - Table: `release_update`
   - Columns: PK (`release_id` → `release_request`, `device_id`), `org_id`, `wg_id`, `commit_sha`, `state` (`ordered`, `started`, `done`, `failed`), `reason` text NULL (1-64 of `[a-z0-9_]`, exactly when `failed`), `exit_status` integer NULL (0-255), `runner_sha` text NULL (only when `done`: the release the device reports for its runner; no check reads it), `ordered_at`, `updated_at`;
     partial index `release_update_open` (`device_id`) of the open ones
@@ -1914,7 +1939,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: a review thread (`agent_hub.ghmirror.reviewstore`), from `pull_request_review_comment` (a comment's own ID when it answers none, else the comment it answers) and `pull_request_review_thread` deliveries while the switch `github_mirror` is on; its comments' texts, lines and diffs are no columns;
     a thread payload carries no time of its resolution, so each fact is merged into the row in one statement and every order of the deliveries ends in the same row: `resolution` NULL while no thread event named it, the one state all named, `conflict` once two named different states, and `seq` and `written_at` of the latest delivery;
     only `resolved` lets a consumer read the thread as resolved, every other value blocks, and a thread's reason is closed by no later fact; bound to its owner; class `projection`, not exported
-  - No consumer reads the two tables yet; a pull request's reviews or threads from before the hook arrive only with the import of S3c, and the delivery of `pull_request_review_thread` needs the hook's subscription to it, which `agent_hub.webhooks.deliveries.EVENTS` does not name.
+  - A session's reads take the reviews and the time of the newest delivery from the two tables (`agent_hub.ghmirror.sessionread`, #3054), by the indexes `gh_review_pull` and `gh_review_thread_pull` on (`repository_id`, `number`, `owner`) (hub migration `20261226201500_github_mirror_review_number`).
+    A pull request's reviews or threads from before the hook arrive only with the import of S3c, and the delivery of `pull_request_review_thread` needs the hook's subscription to it, which `agent_hub.webhooks.deliveries.EVENTS` does not name.
 - Table: `gh_owner_map`
   - Columns: `id` uuid PK, `owner` (a GitHub login, lower case), `org_id`, `requested_by`, `requested_at`, `confirmed_by` NULL, `confirmed_at` NULL (both or neither), `ended_by` NULL, `ended_at` NULL (both or neither); partial UNIQUE index (`owner`) WHERE `ended_at` IS NULL, index (`org_id`, `requested_at` DESC)
   - Notes: the mapping of a GitHub owner to a platform organization (ADR-2032 S3b, plan section 4.5, hub migration `20261223224127_github_mirror_owner`, `agent_hub.ghmirror.owners`): an active admin of the organization asks for it, a platform operator confirms it, either ends it; one open request or mapping per owner;
@@ -1942,7 +1968,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `rate_limit` and `remaining_min` are those of the one word that named the hour's highest consumption (limit minus remaining), taken only while its window touches the hour, and a limit an older word set (`limit_live` false) is replaced by the first live one.
 - Table: `github_call_hour`
   - Columns: (`identity`, `resource`, `hour`, `kind`, `endpoint`, `outcome` CHECK in (`counted`,`not_modified`,`cached`,`fresh`,`coalesced`,`batched`)) PK, `calls` bigint; index (`hour`)
-  - Notes: the executors' requests per hour by type of work, endpoint (a fixed set without names) and outcome (class `additive`; ADR-1914 addendum, hub migration `20261221151507_github_breakdown`); the breakdown `GET /v1/platform/github-capacity/breakdown`; not exported
+  - Notes: the executors' and the hub's own requests per hour by type of work (the hub's begin with `hub.`), endpoint (a fixed set without names) and outcome (class `additive`; ADR-1914 addendum, hub migration `20261221151507_github_breakdown`); the breakdown `GET /v1/platform/github-capacity/breakdown`; not exported
 - Table: `github_task_hour`
   - Columns: (`identity`, `resource`, `hour`, `task_id`) PK, `calls` bigint; index (`hour`)
   - Notes: the counted requests per hour and task, each reported session mapped to its task by the hub (class `additive`; same migration); not exported
@@ -1995,11 +2021,12 @@ The backup exports none of them: a restored hub projects its audit again.
     GitHub's facts, `read_at`, `read_error` (`not_installed`, `forbidden`) and the reader's state are written by the pull reader, the job `pulls.read` (`agent_hub.pulls.reader`), the state on every pass and only when it changed.
     A repository removed from the list gets `unlisted_at` and keeps its rows (E-66); every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
 - Table: `core_branch` **(new, ADR-1137)**
-  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `name`, `listed_at`, `unlisted_at` NULL, `head_sha` NULL, `ci` (`success`, `failure`, `pending`, `none`), `ci_counts` jsonb (counts per conclusion), `read_at` NULL, `pushed_sha` NULL, `linear_since` NULL
+  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `name`, `listed_at`, `unlisted_at` NULL, `head_sha` NULL, `ci` (`success`, `failure`, `pending`, `none`), `ci_counts` jsonb (counts per conclusion), `read_at` NULL, `pushed_sha` NULL, `linear_since` NULL, `lists_sha` NULL (ADR-2852)
   - Keys: UNIQUE (`repo_id`, `name`)
   - Notes: a listed branch of a core repository; a branch removed from the repository's row gets `unlisted_at` (E-66); every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
     Its head and CI are written by the reconciliation of the job `pulls.read`; a branch GitHub does not have keeps its last head.
     `pushed_sha` is the commit the newest delivered push left, and `linear_since` since when each delivered push followed the one before it without force (hub migration `20261226095417_core_branch_linear`, written by `agent_hub.pulls.handoff`); a forced push or a gap starts it anew.
+    `lists_sha` is the head that reconciliation read together with the `seen_sha` of `core_list`; a push moves `head_sha` alone.
 - Table: `core_list` **(new, ADR-2784)**
   - Columns: `org_id`, `repo_id` → `core_repo`, `branch` (`develop`, `staging`), `list` (`test-results`, `response-times`), `path`, `seen_sha` NULL (the blob ID GitHub named last; NULL for a branch without the file), `seen_at` NULL (when it was named first; NULL while GitHub never answered this file), `failed_at` NULL (since when GitHub fails on this file; NULL while it answers),
     `blob_sha` NULL and `written_at` NULL (both or neither: the file whose rows `core_list_row` holds, and when they were written), `refused_sha` NULL and `refused` NULL (both or neither: a file the hub did not take over, `unreadable` or `too_large`; it says something about the file on the branch only while `refused_sha` = `seen_sha`),
@@ -2141,7 +2168,8 @@ The backup exports none of them: a restored hub projects its audit again.
     A record written before names no codes, and the page words it by its kind alone.
   - Release facts (migration `20261223201500_pull_record_release`): `release_type` text NULL (`release_review`, `security_review`), `release_outcome` text NULL (`pass`, `fail`), `release_findings` smallint NULL (0 to 1000), `release_base` text NULL (1 to 255 bytes, the base branch the hub kept).
     All four are set exactly on a `release` record: the count and the base by the kind (`pull_record_release_facts`), the type and the outcome with the count (`pull_record_release_pair`), and a `pass` has no findings (`pull_record_release_pass`), so each CHECK names only the values of its own columns.
-    Unique (`repo_id`, `number`, `head_sha`, `release_type`) WHERE `kind` = `release` (`pull_record_release`): one release record of each type per head; written by `agent_hub.operations.release_records` behind `pull_records` and `pull_records_release`.
+    Unique (`repo_id`, `number`, `head_sha`, `release_type`, `task_id`) WHERE `kind` = `release` (`pull_record_release`, since migration `20261226105959_release_review_run` with the task): one release record of each type per head and task, so the review after a failed one at the same head has its own;
+    written by `agent_hub.operations.release_records` behind `pull_records` and `pull_records_release`.
   - Visual facts (migration `20261223202000_pull_record_visual`, [pull request records](../pull-request-records.md), "The visual review as a record"), each NULL without default: `visual_base_sha` text (a SHA, never `head_sha`), `visual_result` text (`approved`, `rejected`), `visual_defects` smallint (0 to 50), `visual_files` smallint (1 to 100), `visual_digest` text (a SHA-256 in hex).
     All five set exactly on a `visual_review` record: four by the kind, with the reviewed head unlike `head_sha` (`pull_record_visual_facts`), the result with the defects (`pull_record_visual_pair`), and an approval exactly without a defect (`pull_record_visual_approval`).
     No index of its own: the newest visual record of a head is read through `pull_record_head`; written by `agent_hub.operations.review_records` (`review.verdict`) behind `pull_records` and `pull_records_visual_review`.
@@ -3261,6 +3289,9 @@ wipe never changes the identity (legacy rule).
 - Table: `browser_session` (KOR-44, migration 0028)
   - Columns: `browser_id` PK (`br-<12 hex>`), `operation_id` NULL (implicit open), `session_id`, `task_id`, `org_id`, `wg_id`, `workvm_id` NULL, `state` CHECK in (`open`,`closed`), `seq`, `frame_seq`, `idle_seconds`, `url`, `ready_ms`, `implicit`, `opened_at`, `last_call_at`, `closed_at`, `close_reason`
   - Notes: one open row per session (unique partial index); a row stays open across a lost VM or a restart (13-work-vm.md §13.2); `runner.workvm` scope `browser` holds its VM
+
+`runner.workvm` has the columns `remote_placement` uuid, `remote_target` uuid, `remote_ticket` text and `remote_key` bytea (ML-18, runner migration `20261226224858_workvm_placed`), all NULL for a VM of this device.
+A row of a work VM the hub placed on another device names the placement, the target and the ticket, holds the placement's call key sealed with the storage key (purpose `work_call_key`) until it is `deleted`, and has no `slot` (CHECK: exactly the rows without a slot name a placement; 13-work-vm.md §8).
 
 `runner.workvm` also has the scope `login` (KOR-73, migration 0039, ADR-100 §3): the browser sandbox of one Claude login, `session_id` = the login request, task, organization and workgroup the nil UUID, teardown reason `login_ended`; it counts for no limit and is not billed.
 

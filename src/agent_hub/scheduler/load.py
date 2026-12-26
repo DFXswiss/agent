@@ -132,7 +132,7 @@ from agent_hub.features import (
 from agent_hub.macbooking import store as mac_store
 from agent_hub.monitor import keys as monitor_keys
 from agent_hub.platformjoin.sql import self_joined
-from agent_hub.scheduler import diskroom, health, occupancy, reach, settings
+from agent_hub.scheduler import delivery, diskroom, health, occupancy, reach, settings
 from agent_hub.scheduler.canary import with_canary
 from agent_hub.scheduler.core import (
     FREE_CPU,
@@ -515,8 +515,9 @@ def candidates(
     reads: diskroom.Reads | None = None,
 ) -> list[Candidate]:
     """The active devices assigned to the workgroup with presence, capacity, VMs, pending sessions, their stored load
-    and their start failures in the window of `agent_hub.scheduler.health` (module docstring). `run`: the targets of a
-    placed test run, whose class need not offer the workgroup's session VM size (`class_allows`, ADR-1776).
+    and their start failures in the window of `agent_hub.scheduler.health` (module docstring), and the prompts that wait
+    too long there by the hub's newest measurement (`agent_hub.scheduler.delivery`, no statement). `run`: the targets
+    of a placed test run, whose class need not offer the workgroup's session VM size (`class_allows`, ADR-1776).
     `reserved_now` false: the disk reservations are not read here, every candidate carries none, for a caller that
     reads them after the placement lock (`refreshed`, at the same hub clock) before anything judges them - `decide`:
     the read here was its slowest statement and its result was always replaced (V7 of the hub call inventory).
@@ -529,6 +530,7 @@ def candidates(
     found = _rows(connection, wg_id, now, online_seconds, by_free=by_free, run=run)
     unpaid = bool(found) and credit.exhausted(connection, found[0][8], now)
     failed = health.failures(connection, now, [str(row[0]) for row in found])
+    late = delivery.STATE.counts(now)
     reserved = (
         _reservations(connection, [str(row[0]) for row in found], now, reads=reads)  # #1855
         if reserved_now
@@ -550,6 +552,7 @@ def candidates(
             unpaid=unpaid and row[7] == "platform",
             load=stored_load(row[9], row[10], cpu_use_pct=row[14]),
             start_failures=failed.get(str(row[0]), 0),
+            prompts_waiting=late.get(str(row[0]), 0),
             below_minimum=not row[11],
             cores=occupancy.cores(row[1]),
             session_cpus=int(row[12] or 0),

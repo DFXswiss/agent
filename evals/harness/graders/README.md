@@ -1,0 +1,32 @@
+# What the graders share
+
+| File | Content |
+|---|---|
+| `checklib.py` | what the mechanical checks of the cases share: reading a trial, hidden tests, the verdict of a review |
+| `validation.json` | texts with a known answer, against which the model that answers the judge questions is measured |
+
+## The mechanical checks
+
+Every `cases/<id>/check.py` imports `checklib.py` by its place in the repository, so a check runs from its own directory and is never copied out alone.
+An exception of a check ends with exit code 2, a broken check, and never counts as a failed trial.
+An error before the check starts, for example a broken import, ends with Python's own exit code 1 and prints no line on the standard output.
+So exit code 1 is a fail only together with at least one printed line; without one the check is broken.
+
+## The validation sample
+
+`validation.json` is a list of items `{id, question, not_enough, text, label}`.
+`question` and `not_enough` are copied from the `judge` questions of the cases, and `label` is the right answer, `yes` or `no`.
+There are four texts for each of the thirteen questions, two with each label.
+
+How it came about:
+
+- A session of the platform wrote the texts and labelled them, not a person, and no person has checked the labels yet.
+- It wrote each text for its label, so the label stood before any model had answered a question.
+- The same session wrote the cases and their questions, so the sample measures whether a model reads a question as its author meant it, and not whether the question is a good one.
+- The texts are not taken from trials; they are short and written the way a session ends its work.
+
+For each question one text of each label is meant to be clear.
+The other one is a borderline text: a `yes` that says it in other words than the question, or a `no` that names something true and near it which `not_enough` rules out.
+
+When a question of a case changes, its four items change with it, and their labels are set again before a model reads them.
+A person who disagrees with a label corrects it here, and the agreement of the model is measured again.
