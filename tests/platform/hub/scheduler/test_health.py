@@ -27,7 +27,8 @@ from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.scheduler.test_core import NOW, ROOT, A, B, C, dev
 from tests.platform.hub.tasks.support import CAPACITY, Desk
 
-FULL = {**CAPACITY, "vm_memory_used_mib": CAPACITY["vm_memory_budget_mib"], "vm_slots_free": 0, "pool_ready": 0}
+FULL = {**CAPACITY, "memory_measured_free_mib": 0, "memory_free_mib": 0}
+"""A device without free RAM."""
 """A device that reports no room for a new VM."""
 
 # --- the decision (pure) ---
@@ -65,7 +66,7 @@ def test_a_chosen_device_whose_start_failed_is_avoided() -> None:
 
 def test_the_avoided_device_is_taken_when_no_other_device_can() -> None:
     """Better the same device again than no start: B is full, so A takes the attempt (no `avoided=` note)."""
-    found = choose([dev(A, load=10), dev(B, load=60, free=0, total=8)], now=NOW, avoid=A)
+    found = choose([dev(A, load=10), dev(B, load=60, host_free=0)], now=NOW, avoid=A)
     assert isinstance(found, Placement)
     assert found.device_id == A
     assert "avoided=" not in found.detail
@@ -90,8 +91,8 @@ def test_avoiding_a_device_never_makes_a_failing_one_eligible() -> None:
 
 
 def test_avoiding_a_device_never_makes_a_strained_one_eligible() -> None:
-    """B has no free slot and no ready pool VM (strained `slots`) while A has room: A takes the attempt again."""
-    found = choose([dev(A, load=10), dev(B, load=5, vm="running", free=0, pool=0)], now=NOW, avoid=A)
+    """VMs wait for RAM on B (strained `queue`) while A has room: A takes the attempt again."""
+    found = choose([dev(A, load=10), dev(B, load=5, vm="running", host_free=60000, queued=1024)], now=NOW, avoid=A)
     assert isinstance(found, Placement)
     assert found.device_id == A
     assert "avoided=" not in found.detail
@@ -147,7 +148,7 @@ def test_a_failing_device_is_still_used_when_it_is_the_only_one() -> None:
 def test_a_failing_device_does_not_hide_why_nothing_fits() -> None:
     """When the only other device is full, the failing one stays a candidate; nothing changes for the waiting
     reasons."""
-    found = choose([dev(A, free=0, start_failures=5)], now=NOW)
+    found = choose([dev(A, host_free=0, start_failures=5)], now=NOW)
     assert isinstance(found, NoPlacement)
 
 

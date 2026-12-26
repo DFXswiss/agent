@@ -20,6 +20,7 @@ from agent_hub.capacity import disk, starts
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.runplace import store
+from agent_hub.scheduler import diskroom
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_work_start import PATH
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -166,9 +167,10 @@ def test_issue_4234_a_full_session_device_places_one_and_two_core_runs_on_b(scen
 
 
 def measured(scene: Moves, device: Actor, free_gib: int) -> None:
-    """`device` reports its measured disk (#1855): `free_gib` free in the container, no growth, measured 30 s ago -
-    what the hub granted there since counts against it (`diskroom.RESERVED_SQL`)."""
-    scene.desk.online(device, {**ROOM, disk.CONTAINER_FREE: free_gib * GIB, disk.CONTAINER_GROWTH: 0})
+    """`device` reports its measured disk (#1855): `free_gib` free above the reserve in the container, measured
+    30 s ago - what the hub granted there since counts against it (`diskroom.RESERVED_SQL`)."""
+    free = diskroom.reserve_mib() + free_gib * GIB
+    scene.desk.online(device, {**ROOM, disk.CONTAINER_FREE: free, disk.CONTAINER_GROWTH: 0})
     scene.desk.execute(
         "UPDATE hub.device SET updated_at = %s WHERE id = %s", scene.now() - timedelta(seconds=30), device.id
     )
@@ -208,8 +210,8 @@ def test_a_target_whose_measured_disk_the_hub_promised_since_takes_no_run(scene:
 
 def test_a_placed_run_reserves_the_disk_its_clone_takes(scene: Moves) -> None:
     """#1901 for placed runs (Review 2 of #1776 at f6a04ea): a clone never has less disk than the target's work image
-    clone base, so the attempt records and reserves that larger disk, as a grant does - two runs in one measurement
-    interval are never admitted on disk only one of them gets."""
+    clone base, so the attempt records that larger disk, as a grant does, and is charged with what a VM of it takes
+    at its start - two runs in one measurement interval are never admitted on disk only one of them gets."""
     _, session = scene.task(state="working")
     busy(scene, scene.short)
     measured(scene, scene.short, 500)
@@ -222,7 +224,7 @@ def test_a_placed_run_reserves_the_disk_its_clone_takes(scene: Moves) -> None:
     answer = poll(scene, session, operation(scene, session)).json()
     assert answer["device_id"] == scene.room.id
     assert scene.desk.rows("SELECT disk_mib FROM hub.run_placement WHERE session_id = %s", session) == [(base,)]
-    assert reserved_on(scene, scene.room).work_mib == base
+    assert reserved_on(scene, scene.room).work_mib == diskroom.START_MIB
 
 
 def test_a_placed_run_reserves_its_disk_on_its_target_while_it_lives(scene: Moves) -> None:
@@ -1125,11 +1127,17 @@ def test_a_run_no_device_can_ever_hold_is_impossible(scene: Moves) -> None:
     assert (answer["state"], answer["reason"]) == ("impossible", "disk"), answer
 
 
-ONE_RUN = {**ROOM, disk.CONTAINER_FREE: 20 * GIB, disk.CONTAINER_GROWTH: 0, disk.RECLAIM: 0, disk.MAX: 188 * GIB}
-"""Measured disk for one test VM of one core (15 GiB on M6), not for two. The measured figures (DISK-MEASURED.md) are
-what the reservations are judged against and what lets `B` take a second start beside its open grant
-(`starts.several`, ML-15): with the class figures of WORK-DISK.md alone the hub reserves nothing, and the second run
-waited `busy` behind `B`'s one grant instead of `disk` - the failure of this test on develop 7fdb2387."""
+ONE_RUN = {
+    **ROOM,
+    disk.CONTAINER_FREE: diskroom.reserve_mib() + 20 * GIB,
+    disk.CONTAINER_GROWTH: 0,
+    disk.RECLAIM: 0,
+    disk.MAX: 188 * GIB,
+}
+"""Measured disk above the reserve for one test VM of one core (15 GiB on M6), not for two. The measured figures
+(DISK-MEASURED.md) are what the reservations are judged against and what lets `B` take a second start beside its open
+grant (`starts.several`, ML-15): with the class figures of WORK-DISK.md alone the hub reserves nothing, and the second
+run waited `busy` behind `B`'s one grant instead of `disk` - the failure of this test on develop 7fdb2387."""
 
 
 def test_two_runs_judged_at_once_on_a_disk_for_one_place_one(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1140,8 +1148,6 @@ def test_two_runs_judged_at_once_on_a_disk_for_one_place_one(scene: Moves, monke
     of the reservations (`disk.Reads`, V23 of the hub call inventory), read after the placement lock."""
     from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
     from threading import Barrier  # noqa: PLC0415
-
-    from agent_hub.scheduler import diskroom  # noqa: PLC0415
 
     sessions = [scene.task(state="working")[1] for _ in range(2)]
     ops = [operation(scene, session) for session in sessions]
@@ -1197,10 +1203,10 @@ def test_a_poll_of_a_run_whose_session_ended_closes_it_without_the_placement_loc
 
 def test_a_device_with_room_for_the_test_vm_but_not_for_a_session_vm_takes_the_run(scene: Moves) -> None:
     """Review 2 of #1776 on 759e5d5: a target is judged on what the test VM needs, never as the target of a new session
-    (`starts._run_ranked`). With 40 GiB free on both devices the 15 GiB test VM fits where a 60 GiB session VM does
-    not; the run is placed at once instead of waiting `busy`."""
+    (`starts._run_ranked`). With 35 GiB free on both devices the 15 GiB test VM fits where a session VM, charged with
+    16, does not; the run is placed at once instead of waiting `busy`."""
     _, session = scene.task(state="working")  # placed first, while its device still holds a session VM
-    tight = {**ROOM, disk.ROOM: 40 * GIB, disk.RECLAIM: 0, disk.MAX: 188 * GIB, "disk_free_mib": 40 * GIB}
+    tight = {**ROOM, disk.ROOM: 40 * GIB, disk.RECLAIM: 0, disk.MAX: 188 * GIB, "disk_free_mib": 35 * GIB}
     scene.desk.online(scene.short, tight)
     scene.desk.online(scene.room, tight)
     answer = poll(scene, session, operation(scene, session)).json()
@@ -1222,15 +1228,16 @@ def test_a_device_whose_class_does_not_offer_the_session_vm_size_takes_the_run(s
 
 
 def test_a_target_whose_disk_a_pending_session_vm_of_the_run_workgroup_holds_takes_no_run(scene: Moves) -> None:
-    """Review 2 of #1776 on e2e0771: a run's targets keep their whole reservations (`load._reserved` with `run`). The
-    session waits for its session VM on its device (placed, no VM yet), so that VM's disk is promised there; the
-    container holds it and 5 GiB more, less than the test VM's disk, so the run waits instead of taking that disk."""
+    """Review 2 of #1776 on e2e0771: a run's targets keep their whole reservations (`diskroom.Reserved`). The
+    session waits for its session VM on its device (placed, no VM yet), so that VM's start is promised there; the
+    container holds it and 5 GiB more above the reserve, less than the test VM's disk, so the run waits instead of
+    taking that disk."""
     _, session = scene.task(state="working")
     ((vm_id, cpus),) = scene.desk.rows(
         "SELECT s.vm_id, w.session_vm_cpus FROM hub.session s JOIN hub.wg w ON w.id = s.wg_id WHERE s.id = %s", session
     )
     assert vm_id is None  # a pending session VM of the run's own workgroup on the session's device
-    promised = vm_size.disk_gib(int(cpus), "M6") * GIB
+    promised = diskroom.reserve_mib() + diskroom.start_mib(vm_size.disk_gib(int(cpus), "M6") * GIB)
     scene.desk.offline(scene.room)
     scene.desk.online(scene.short, {**ROOM, disk.CONTAINER_FREE: promised + 5 * GIB, disk.CONTAINER_GROWTH: 0})
     answer = poll(scene, session, operation(scene, session)).json()

@@ -1132,13 +1132,12 @@ def test_commit_status_pending_blocks():
 
 @pytest.mark.parametrize("state", ["pending", "failure", "error"])
 def test_the_hubs_entry_of_the_light_checks_does_not_block(state):
-    """ADR-2915: the status `agent/light-checks` says how the checks are and is none of them."""
+    """ADR-2915: the status `agent/light-checks` says how the checks are and is none of them: the pull request stays
+    ready, where every other status of that state makes it a draft (`test_commit_status_pending_blocks`)."""
     fake = LifecycleAPI()
     fake.statuses.append({"sha": HEAD, "context": "agent/light-checks", "state": state})
     reconcile_pull(fake.api(), REPO, 1)
-    other = LifecycleAPI()
-    reconcile_pull(other.api(), REPO, 1)
-    assert fake.transitions == other.transitions == [False]
+    assert fake.transitions == []
 
 
 @pytest.mark.parametrize("labels,base,expected", [([], "develop", False), (["full"], "develop", True), ([], "release", True)])

@@ -138,6 +138,8 @@ class Blobs:
         self.limit = limit
         self.key = key  # a worker process opens the same store (`offload`, HOT-40)
         self._aead = AESGCM(key)
+        self._within = False
+        """The store was within `limit` when `evict` last walked it, and nothing was written since."""
 
     def path(self, sha: str) -> Path:
         if not _SHA_RE.fullmatch(sha):
@@ -191,6 +193,7 @@ class Blobs:
             if digest.hexdigest() != sha:
                 raise ValueError("blob content")
             os.replace(temporary, target)
+            self._within = False
         except BaseException:
             with contextlib.suppress(OSError):
                 os.unlink(temporary)
@@ -245,8 +248,10 @@ class Blobs:
 
     def evict(self) -> int:
         """Remove the least recently used blobs while the store is larger than `limit`; how many were removed.
-        Nothing is removed while a reader holds `in_use`."""
-        if not self.root.is_dir():
+        Nothing is removed while a reader holds `in_use`. The daemon calls it after every round of checkpoints, and a
+        walk asks the file system for every blob: once the store is within `limit` it is not walked again until a blob
+        is written (no checkpoint writes one any more, module docstring)."""
+        if self._within or not self.root.is_dir():
             return 0
         with self._lock() as handle:
             try:
@@ -273,6 +278,7 @@ class Blobs:
                 path.unlink()
                 total -= size
                 removed += 1
+        self._within = total <= self.limit
         return removed
 
 
