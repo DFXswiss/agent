@@ -17,10 +17,10 @@ nothing changed, and the runner polls the same ticket with the same action again
 it only ends the caller's own ticket.
 
 No request waits for the placement lock (V23 of the hub call inventory, ADR-1191): every writer of the audit chain
-holds it until its commit, so a request that is to be judged takes it when it is free or becomes free within a moment
-(`occupancy.lock_within`, `agent_hub.capacity.later.LOCK_WAIT_MS`). Otherwise it answers that its ticket waits, with
-`poll_after_ms`, and the ticket is judged under the lock right after that answer (`agent_hub.capacity.later`): the same
-`dispatch`, the same order of the locks, in a transaction of the hub's own. Only a judgement still gives a grant.
+holds it until its commit, so a request that is to be judged only tries it (`occupancy.try_lock`). While another
+transaction holds it, the request answers that its ticket waits, with `poll_after_ms`, and the ticket is judged under
+the lock right after that answer (`agent_hub.capacity.later`): the same `dispatch`, the same order of the locks, in a
+transaction of the hub's own. Only a judgement still gives a grant.
 
 Without the placement lock (`_unjudged`, ADR-1191): only a judgement may give a grant, so only a judgement takes the
 placement lock. A `close` takes neither that lock nor a row (above). A `poll` that renews a live grant, waits out its
@@ -1241,12 +1241,12 @@ def dispatch(  # noqa: PLR0911, PLR0912 - closed, refused, run, placed and today
         unjudged = _unjudged(db, device, req, now, task_id=task_id, vm_class=vm_class)
     if unjudged is not None:
         return unjudged
-    # the audit lock while the request holds no row (module docstring, "Lock order"), never waited for longer than a
-    # moment: while another writer holds it the ticket waits, and it is judged right after the answer
-    # (`agent_hub.capacity.later`); the worker's own transaction holds the lock already and gets it again at once
+    # the audit lock while the request holds no row (module docstring, "Lock order"), only tried: while another writer
+    # holds it the ticket waits, and it is judged right after the answer (`agent_hub.capacity.later`); the worker's own
+    # transaction holds the lock already and gets it again at once
     from agent_hub.capacity import later  # noqa: PLC0415 - later calls this module for its judgement
 
-    if not occupancy.lock_within(db, later.LOCK_WAIT_MS):
+    if not occupancy.try_lock(db):
         return later.left(db, device, req, now, task_id=task_id, vm_class=vm_class, placed=placed)
     task, session = _lock_owner(db, device, req, task_id)
     _task_id, state, task_state, _depth, _moved, _held = session

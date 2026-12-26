@@ -9,10 +9,11 @@ within `BOUND` while the lock is held.
 
 A due poll, a new ticket and a `refuse` are judged: a judgement may grant, so it takes the placement lock. Until ML-19
 the request waited for the writer: 305 to 317 ms under this hold (V23 of docs/platform/hub-call-inventory.md). Now it
-waits at most `later.LOCK_WAIT_MS`, answers that its ticket waits, and the hub's worker judges the ticket right after
-the answer (`agent_hub.capacity.later`), so these paths answer within `BOUND` as well, for a start on the caller's
-device, a placed `test.run` and a work VM placed anywhere alike; the statement budget of every test holds the worker's
-statements to 100 ms too. Each ticket has its grant once the writer let go.
+only tries the lock, answers that its ticket waits, and the hub's worker judges the ticket right after the answer
+(`agent_hub.capacity.later`), so these paths answer within `BOUND` as well, for a start on the caller's device, a placed
+`test.run` and a work VM placed anywhere alike; the statement budget of every test holds the worker's statements to
+100 ms too. Each ticket has its grant once the writer let go. The same at production volume:
+`test_work_start_timing.py`.
 
 Every measured request comes after an unmeasured one of the same device, so it repeats a row of the write log
 (`agent_hub.http.readlog`, a window of 300 s per key) and writes none. The first row of a window waits for the same lock
@@ -42,7 +43,7 @@ from tests.platform.hub.orgs.support import World
 from tests.platform.hub.scheduler.test_runner_version_timing import HubTime
 from tests.platform.hub.tasks.support import Desk
 
-pytestmark = [pytest.mark.timing, pytest.mark.usefixtures("work_start_wait")]
+pytestmark = [pytest.mark.timing, pytest.mark.usefixtures("work_start_tries")]
 HOLD_S = 0.3
 """How long the writer holds the audit lock per request."""
 TRIES = 10

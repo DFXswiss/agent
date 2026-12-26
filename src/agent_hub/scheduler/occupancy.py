@@ -164,13 +164,19 @@ def lock(connection: Connection) -> None:
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
 
 
+def try_lock(connection: Connection) -> bool:
+    """Take the same lock without waiting (one statement that answers at once); False when another transaction holds it:
+    the caller's transaction goes on without it and decides nothing that needs it. A transaction that holds the lock
+    already gets it again."""
+    return cast(tuple[bool], connection.execute(TRY_AUDIT_LOCK, (LOCK,)).fetchone())[0]
+
+
 def lock_within(connection: Connection, wait_ms: int) -> bool:
     """Take the same lock, waiting at most `wait_ms` for it (ADR-1191); False when another transaction still holds it
-    then: the caller's transaction goes on without it and decides nothing that needs it. A free lock costs one
-    statement. Otherwise the wait stands in the lock's own queue (`lock_timeout` of that one statement), so it gets its
-    turn after the writers before it, which a repeated try never does while others wait; the savepoint keeps the
-    transaction usable when the time is over and takes the setting back with it. A transaction that holds the lock
-    already gets it again at once."""
+    then, as `try_lock`. A free lock costs one statement. Otherwise the wait stands in the lock's own queue
+    (`lock_timeout` of that one statement), so it gets its turn after the writers before it, which a repeated `try_lock`
+    never does while others wait: PostgreSQL hands a released lock straight to the next in its queue. The savepoint
+    keeps the transaction usable when the time is over and takes the setting back with it."""
     if cast(tuple[bool], connection.execute(TRY_AUDIT_LOCK, (LOCK,)).fetchone())[0]:
         return True
     try:
