@@ -306,6 +306,25 @@ def test_a_relay_that_does_not_answer_ready_starts_nothing(first: bytes) -> None
     assert recorder.rows[0]["detail"]["result"] == "broken"
 
 
+def test_a_stream_that_breaks_before_the_ready_frame_starts_nothing() -> None:
+    """The stream to a VM on another device breaks before the relay answered (`remote.RemoteProcess`): as a relay that
+    does not answer, nothing runs and the key is dropped."""
+    recorder, relay = Recorder(), FakeRelay(ready=False)
+    key = make_key("0193000c-0000-7000-8000-0000000000a1")
+
+    async def body() -> None:
+        relay.stdout.set_exception(ConnectionResetError("stream"))
+        agents = sshagent.SshAgents(recorder.link(relay))
+        with pytest.raises(WorkVmError) as failed:
+            await agents.open(context="ctx", vm=VM, session=SESSION, job_id=JOB, keys=[key])
+        assert failed.value.code == "workvm_unavailable"
+
+    run(body)
+    assert relay.killed
+    assert key.private is None
+    assert recorder.rows[0]["detail"]["result"] == "broken"
+
+
 def test_a_relay_that_takes_too_long_starts_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sshagent, "READY_SECONDS", 0.01)
     recorder, relay = Recorder(), FakeRelay(ready=False)
