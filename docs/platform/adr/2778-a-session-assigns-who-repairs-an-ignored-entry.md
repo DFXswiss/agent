@@ -37,7 +37,8 @@ Status: Accepted (2026-12-25), on the owner's orders of 2026-12-24 and 2026-12-2
    Once it is closed or merged, the next request takes the row over; the history keeps the old target (E-66).
 8. A target may be a task of a workgroup the reader does not read, since the key spans the organization.
    The answer then has `task_id` null, as the list of pull requests hides such a task.
-9. At most 50 assignments with an open target belong to one asking task; a new one beyond is `limit_exceeded`.
+9. A new assignment is `limit_exceeded` while 50 of the newest 200 the asking task made have an open target.
+   Older ones do not count, so a task can have more than 50 open ones in all: no row is deleted, and the count runs under the audit lock.
    No operation quota exists, and the to-do list of a task has a bound of the same kind.
 10. A refusal is an ordinary decision of the registration with an existing code: `params_invalid`, `not_found` or `limit_exceeded`.
 11. The read is an endpoint of its own with the right `org:member`, as the reads of the core pull requests: no existing one answers by repository and entry.
