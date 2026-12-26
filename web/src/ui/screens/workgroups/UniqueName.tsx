@@ -76,18 +76,18 @@ export function UniqueNameDialog({ org, onClose }: { readonly org: string; reado
       >
         <label htmlFor={nameId} className={LABEL}>
           {t('workgroups.name')}
+          <input
+            id={nameId}
+            className={FIELD}
+            value={typed}
+            maxLength={40}
+            autoCapitalize="none"
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(event) => setTyped(event.target.value)}
+            data-testid="workgroups.unique-name.name"
+          />
         </label>
-        <input
-          id={nameId}
-          className={FIELD}
-          value={typed}
-          maxLength={40}
-          autoCapitalize="none"
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(event) => setTyped(event.target.value)}
-          data-testid="workgroups.unique-name.name"
-        />
       </InfoField>
       {name !== '' && (
         <p className="break-all text-sm" data-testid="workgroups.unique-name.address">
