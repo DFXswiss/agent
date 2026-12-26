@@ -14,6 +14,7 @@ orchestrator may look up code and web pages itself, read only (GitHub reads, `gi
 `Glob`, the platform browser's read tools, web search); every write and every browser input stays refused.
 §3a point 2 amended by [ADR-989](989-orchestrator-decides-obvious-choices-itself.md) (2026-12-11, the owner's directive):
 obvious and professional choices are decided, recorded and reported; only real business decisions are asked.
+§3 amended by [ADR-2807](2807-both-orchestrators-of-a-user-have-the-same-mission.md) (2026-12-26): the hosted orchestrator has the same mission as the user's local orchestrator and the coordinating GitHub writes it needs; it still writes no code, documentation or review.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - from P4 the orchestrator's state is sealed between the guest and the central executor and the runner carries only ciphertext; a runner device of the platform no longer seals or opens it under `CK` (§2); devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11)
@@ -256,7 +257,8 @@ The mode routes judge the orchestrator's agent as every agent inside a platform 
   the empty set as well (`profiles.for_task` keeps the name `orchestrator`).
 - **No tool but the orchestration**: the guest offers neither `Read`, `Glob`, `Grep`, `Edit`, `Write`, `NotebookEdit`,
   `AskUserQuestion` nor `WebSearch`, and of the platform tools only `get_context`, `list_tasks`, `get_task`,
-  `get_task_messages` and `get_notifications` (`profiles.disallowed_tools`); the PreToolUse hook refuses every
+  `get_task_messages`, `get_notifications` and, since 2026-12-26, `read_skill` ([ADR-433](433-organization-skill-sets.md);
+  `profiles.disallowed_tools`); the PreToolUse hook refuses every
   withheld tool as well (rule 2; `Write`/`Edit` with the sentence `write_orchestrator`, rule 5).
 - **The agent tool**: in a session (session mode) it runs only the commands of the table
   (`agent_platform.relay.SESSION_ALLOWED`): no organization or workgroup command but the two reads below, no member,

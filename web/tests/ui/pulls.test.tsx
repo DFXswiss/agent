@@ -43,6 +43,7 @@ import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { names } from './org-world';
 import { appStandIn } from './app-stand-in';
+import { explained } from './explained';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
 const OTHER = '0190f000-0000-7000-8000-000000000002';
@@ -717,7 +718,7 @@ describe('row variants', () => {
   });
 
   it.each([
-    ['not_kept', 'The hub keeps no state row of this repository: that row exists only for the core repositories'],
+    ['not_kept', 'The hub keeps a state only for the core repositories of the organization'],
     ['no_row', 'The hub keeps this repository but holds no pull request of this number yet.'],
     ['no_row_throttled', "The hub holds no pull request of this number yet: GitHub's budget of its reader is used up"],
     ['no_row_not_configured', 'The hub holds no pull request of this number: it has no GitHub App to read with'],
@@ -1950,7 +1951,9 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(await screen.findByTestId('pulls.obligations.title')).toHaveTextContent('Merged pull requests of');
     expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${t.wg}/pulls/obligations`);
     await waitFor(() => expect(shown()).toEqual(['o/r#2', 'o/r#3']));
-    expect(screen.getByTestId('pulls.obligations.explain')).toHaveTextContent('A merge never waives Review 2');
+    expect(explained('pulls.obligations.info')).toContain('Their tasks stay open until that is done.');
+    // one workgroup and no failed read: nothing stands between the heading and the list
+    expect(screen.queryByTestId('pulls.obligations.intro')).toBeNull();
     expect(screen.getAllByTestId('pulls.obligation.label').map((node) => node.dataset.state)).toEqual([
       'review',
       'fix',

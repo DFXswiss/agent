@@ -12,10 +12,13 @@
 // While the hub has the feature `pulls_one_page` on (the owner's order of 2026-12-21, ADR-1516 section 9), every one of
 // the other addresses leads to the one page `/o/:org/pulls` with the workgroup in its query `wg` (the default workgroup for
 // the addresses without `:wg`), the query kept (state, age, auto, sort, person) and the fragment of the section
-// (`#list`, `#people`, `#obligations`; the landing page none), so no reduced view of the pull requests remains.
+// (`#list`, `#people`, `#obligations`; the landing page none), so no reduced view of the pull requests remains. A
+// sub-page promises every pull request of its kind, so a filter its address does not name becomes `all`; the former
+// landing page names none and gets the defaults of the one page (`core/pulls/filters.ts`).
 import type { ReactNode } from 'react';
 import { Navigate, useLocation, useParams, type RouteObject } from 'react-router-dom';
-import { pullsOnePageOn } from '../../../core/work/features';
+import { withEverything } from '../../../core/pulls/filters';
+import { pullsAgeFilterActive, pullsOnePageOn } from '../../../core/work/features';
 import { useStore } from '../../hooks/useStore';
 import { lazyScreen } from '../../lazy/screen';
 import { useAppEnv } from '../../shell/context';
@@ -46,10 +49,13 @@ function OnePage({ section, children }: { readonly section: Section | null; read
 function ToOnePage({ section }: { readonly section: Section | null }) {
   const { org = '', wg } = useParams();
   const { search, hash } = useLocation();
+  const { app } = useAppEnv();
+  const aged = useStore(pullsAgeFilterActive, app.store);
   const { state } = useOrgView(org);
   const target = wg ?? state?.defaultWg;
   if (target === undefined) return <p className="p-4" data-testid="pulls.redirecting" />;
-  return <Navigate to={onePageAddress(org, target, search, hash, section)} replace />;
+  const query = section === null ? search : withEverything(search, aged);
+  return <Navigate to={onePageAddress(org, target, query, hash, section)} replace />;
 }
 
 /** A former address of the default workgroup's sub-page `page`: replaced by the same page of the default workgroup once

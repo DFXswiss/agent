@@ -77,9 +77,8 @@ pass.
 The writer is asked only for an intent the hub would claim now: the read-only revalidation (the reader's row, the hub's facts, the writer for the organization) runs first, so an intent deferred for want of facts or of the writer costs no token.
 Never the merge executor's writer: its protected `merge` token sends nothing but the approved merge (E-93), and it has
 no Ready method.
-Where no writer of the coordinator role is registered for the organization (`prflow.live.WRITER`; develop registers
-none yet), Ready fails closed and visibly: the registration refuses `hub_writer_unavailable` before an intent is
-recorded, auto-merge tells `ready_writer_unavailable` (section 3), and the job claims nothing.
+Where no writer of the coordinator role is registered for the organization (`prflow.live.WRITER`), Ready fails closed and visibly: the registration refuses `hub_writer_unavailable` before an intent is recorded, auto-merge tells `ready_writer_unavailable` (section 3), and the job claims nothing.
+Amended by #2801: the hub's start registers one (`prflow.ready_writer.register`), also while the switch `hub_pr_live` is on.
 
 #### Compensation of a push during the write
 
