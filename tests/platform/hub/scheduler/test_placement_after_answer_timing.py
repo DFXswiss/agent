@@ -37,6 +37,7 @@ from agent_hub.db import pool as pool_module
 from agent_hub.http import timing
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.stream import publish
+from tests.platform.hub import scheduler_hold
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
@@ -160,16 +161,18 @@ def _measured(
     holds: LockHolds,
     starts: Starts,
     ahead: Callable[[], None],
-) -> list[float]:
+) -> tuple[list[float], dict[str, list[float]]]:
     """`TRIES` calls of `call` (one request each, answering the session it created), each followed by the worker;
-    `ahead` runs before each, outside its times. Printed: the figures of the module docstring. The durations at the
-    hub."""
+    `ahead` runs before each, outside its times and its holds. In every single call the route and the worker each held
+    the audit lock, so a call whose hold the watchers do not see fails here. Printed: the figures of the module
+    docstring. The durations at the hub, and every hold by its owner."""
     before = _statements((route, WORKER))
-    holds.clear()
+    every: dict[str, list[float]] = defaultdict(list)
     hub: list[float] = []
     delays: list[float] = []
-    for _ in range(TRIES):
+    for number in range(1, TRIES + 1):
         ahead()
+        holds.clear()
         seen = len(hub_time.seconds)
         begun = time.perf_counter()
         session = call()
@@ -178,12 +181,16 @@ def _measured(
         hub.append(hub_time.seconds[-1])
         assert session in starts.at, f"the device of {session} was told its session"
         delays.append(starts.at[session] - begun)
+        found = {owner: list(held) for owner, held in holds.held.items()}
+        assert {route, WORKER} <= set(found), f"{name}, call {number}: the audit lock was held by {sorted(found)}"
+        for owner, held in found.items():
+            every[owner].extend(held)
     after = _statements((route, WORKER))
     for owner in (route, WORKER):
         count = (after[owner][0] - before[owner][0]) / TRIES
         ms = (after[owner][1] - before[owner][1]) * 1000 / TRIES
         print(f"E-87 {name} statements of {owner}: {count:.1f} per call, {ms:.1f} ms per call")
-    for owner, held in sorted(holds.held.items()):
+    for owner, held in sorted(every.items()):
         print(
             f"E-87 {name} audit lock held by {owner}: {len(held)} times, longest {max(held) * 1000:.1f} ms, every"
             f" ms {[round(value * 1000, 1) for value in held]}"
@@ -193,7 +200,7 @@ def _measured(
         f"E-87 {name} until the device is told: longest {max(delays) * 1000:.1f} ms; every call ms"
         f" {[round(value * 1000, 1) for value in delays]}"
     )
-    return hub
+    return hub, every
 
 
 class Watched:
@@ -208,14 +215,10 @@ class Watched:
     def measured(
         self, name: str, route: str, call: Callable[[], str], ahead: Callable[[], None] = lambda: None
     ) -> None:
-        """`_measured` of `route` under `name`, `ahead` before each call. The route and the worker each held the lock at
-        least once per call, `TRIES` times in all, so holds the watchers no longer see fail here."""
-        self.requests[name] = _measured(
+        """`_measured` of `route` under `name`, `ahead` before each call: it checks the holds of every single call."""
+        self.requests[name], found = _measured(
             name, route, call, hub_time=self._hub_time, holds=self._holds, starts=self._starts, ahead=ahead
         )
-        found = {owner: list(held) for owner, held in self._holds.held.items()}
-        seen = {owner: len(found.get(owner, [])) for owner in (route, WORKER)}
-        assert min(seen.values()) >= TRIES, f"{name}: the audit lock was held {seen} times in {TRIES} calls"
         self.held.update({f"{name}, audit lock held by {owner}": held for owner, held in found.items()})
 
     def over(self, bound: float) -> dict[str, list[float]]:
@@ -266,6 +269,28 @@ def test_a_call_measured_at_the_client_ends_with_its_answer_not_with_the_placeme
     assert in_time
     assert all(in_time), "the client waited for the worker's placement"
     assert desk.session(response.json()["session"]["session_id"])["device_id"] is not None
+
+
+def test_a_call_measured_at_the_client_leaves_a_held_worker_held(world: World, *, fleet: Fleet) -> None:
+    """`unwaited` inside `scheduler_hold.held` changes nothing: neither its start nor its end releases the worker or
+    waits for it, the client still returns without the placement after it, and only the end of `held` places both
+    sessions."""
+    desk = Desk(org_device_scene(world))
+    desk.online(desk.scene.device)
+
+    def device_of(response: Any) -> object:
+        _ok(response)
+        return desk.session(response.json()["session"]["session_id"])["device_id"]
+
+    with scheduler_hold.held():
+        with unwaited():
+            inside = desk.create(desk.scene.writer)
+        assert scheduler_hold.SCHEDULER_HELD.is_set(), "the inner block's end switched the client's wait on again"
+        after = desk.create(desk.scene.writer)
+        assert (device_of(inside), device_of(after)) == (None, None)
+    assert not scheduler_hold.SCHEDULER_HELD.is_set()
+    assert device_of(inside) is not None
+    assert device_of(after) is not None
 
 
 @pytest.mark.timing
