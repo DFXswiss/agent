@@ -86,9 +86,6 @@ def org_bound(pool: Any) -> Callable[[str, int], Binding | None]:
     return bound
 
 
-MAX_FURTHER = 4
-"""The further installations a record names at most (`contracts/api/github-installation-put.request.json`, the check of
-migration `20261226102800_github_app_further_installations`)."""
 MAX_FURTHER_CHOICES = 2
 """The distinct lists of further installations read at most: enough to tell none, one and ambiguous apart."""
 FURTHER_BOUND = (

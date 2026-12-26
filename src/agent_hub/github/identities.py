@@ -90,6 +90,9 @@ MEMBER_ROLES = frozenset({"admin", "member"})
 MAX_DETAIL_DEVICES = 64
 MAX_ENABLED = 1000
 """Workgroups one enablement list names at most (`contracts/api/github-enablement-put.request.json`)."""
+MAX_FURTHER = 4
+"""The further installations a record names at most (`contracts/api/github-installation-put.request.json`, the check of
+migration `20261226102800_github_app_further_installations`)."""
 _MEMBER_ORGS = (
     "SELECT org_id FROM hub.org_member WHERE principal_id = %s AND removed_seq IS NULL AND role IN ('admin', 'member')"
 )

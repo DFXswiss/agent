@@ -15,8 +15,9 @@ from __future__ import annotations
 from typing import Any
 
 from agent_hub.device.features import GITHUB_APP, GITHUB_ENABLEMENT, GITHUB_IDENTITIES
-from agent_hub.dfx_app.binding import MAX_FURTHER, Binding, further_bound, org_bound
+from agent_hub.dfx_app.binding import Binding, further_bound, org_bound
 from agent_hub.dfx_app.identity import load
+from agent_hub.github.identities import MAX_FURTHER
 from tests.platform.hub.github.support import Studio
 
 APP_ID: int = load().app_id

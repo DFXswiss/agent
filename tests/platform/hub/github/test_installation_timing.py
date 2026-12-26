@@ -21,8 +21,8 @@ import psycopg
 import pytest
 
 from agent_hub.device.features import GITHUB_APP, GITHUB_ENABLEMENT, GITHUB_IDENTITIES
-from agent_hub.dfx_app.binding import MAX_FURTHER
 from agent_hub.dfx_app.identity import load
+from agent_hub.github.identities import MAX_FURTHER
 from agent_hub.http import limits, timing
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures
 from tests.platform.hub.conftest import HubDatabase

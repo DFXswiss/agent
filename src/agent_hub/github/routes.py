@@ -56,7 +56,6 @@ from agent_hub.credentials import notices, records
 from agent_hub.credentials.eligibility import holds, is_eligible, org_device_ids
 from agent_hub.credentials.routes import user_author
 from agent_hub.device.keys import ActiveDevice, device_id
-from agent_hub.dfx_app.binding import MAX_FURTHER
 from agent_hub.errors import HubError
 from agent_hub.features import HEAD_READ_INSTALLATION
 from agent_hub.github import identities
@@ -162,7 +161,7 @@ class ChosenInstallationBody(InstallationBody):
     chose (ADR-1759 section 1) and, with `further`, the whole list of its further installations (ADR-2842); without
     `further` the kept list stays."""
 
-    further: Annotated[list[FurtherInstallation], Field(max_length=MAX_FURTHER)] | None = None
+    further: Annotated[list[FurtherInstallation], Field(max_length=identities.MAX_FURTHER)] | None = None
 
 
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
