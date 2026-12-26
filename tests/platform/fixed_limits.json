@@ -517,6 +517,9 @@
   "src/agent_hub/audit/eventbatch.py": {
    "MAX_SCOPES": "answer"
   },
+  "src/agent_hub/audit/pieces.py": {
+   "MAX_PARTS": "answer"
+  },
   "src/agent_hub/audit/query.py": {
    "LIST_MAX": "page",
    "MAX_ACTION": "size",
@@ -4486,6 +4489,8 @@
    "/properties/status/maximum": "integer"
   },
   "contracts/audit/request.write.json": {
+   "/properties/pieces/maximum": "integer",
+   "/properties/requests/maximum": "integer",
    "/properties/status/maximum": "integer"
   },
   "contracts/audit/runner.alert.json": {
@@ -4497,6 +4502,7 @@
   "contracts/audit/session.context_refused.json": {
    "/properties/declared/maximum": "integer",
    "/properties/limit/maximum": "integer",
+   "/properties/piece/maximum": "integer",
    "/properties/requested/maximum": "integer",
    "/properties/used/maximum": "integer"
   },
