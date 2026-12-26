@@ -479,10 +479,10 @@ def test_a_sample_time_out_of_range_never_breaks_a_round_or_a_prompt(moves: Move
 
 
 def test_no_device_with_room_keeps_the_task(moves: Moves) -> None:
-    """The other device's capacity warning is on too, or its free RAM does not cover the task's work VM."""
+    """The other device has no free RAM either, or too little for a session VM."""
     _task, session = moves.task()
     moves.make_short()
-    moves.desk.online(moves.room, {**ROOM, **WARNING})
+    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 0})
     assert moves.run() == 0
     moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 2000})
     assert moves.run() == 0
@@ -546,16 +546,12 @@ def test_a_slow_work_start_or_a_full_load_alone_does_not_make_a_device_short(mov
     assert moves.mark(session).requested_at is not None
 
 
-def test_a_device_with_its_warning_on_or_without_a_fresh_score_is_no_room(moves: Moves) -> None:
+def test_a_device_without_a_fresh_score_is_no_room_and_a_warning_alone_is_no_lack_of_it(moves: Moves) -> None:
     """A candidate has room only while it is eligible for the task as the scheduler judges it - its load score is
-    fresh (ADR-819 section 6) - and its capacity warning is off, even when its free RAM covers the task."""
+    fresh (ADR-819 section 6). Its capacity warning alone keeps nothing off it: its really free RAM covers the task
+    (ADR-2928)."""
     _task, session = moves.task()
     moves.make_short()
-    moves.desk.online(moves.room, {**ROOM, **WARNING})
-    with moves.desk.hub.pool.connection() as connection:
-        assert room.device(connection, moves.room.id, moves.now()).capacity.low
-    assert moves.run() == 0
-    moves.desk.online(moves.room, ROOM)
     moves.desk.execute(
         "UPDATE hub.device SET load_measured_at = %s WHERE id = %s",
         moves.now() - timedelta(seconds=LOAD_FRESH_SECONDS + 1),
@@ -563,9 +559,11 @@ def test_a_device_with_its_warning_on_or_without_a_fresh_score_is_no_room(moves:
     )
     assert moves.run() == 0  # its score is stale: nothing is known about its load
     assert moves.mark(session).requested_at is None
-    moves.desk.online(moves.room, ROOM, load=(100, 100))  # a fresh score, however high
+    moves.desk.online(moves.room, {**ROOM, **WARNING}, load=(100, 100))  # a fresh score, however high
+    with moves.desk.hub.pool.connection() as connection:
+        assert room.device(connection, moves.room.id, moves.now()).capacity.low
     assert moves.run() == 1
-    assert moves.mark(session).requested_at is not None
+    assert moves.mark(session).target == moves.room.id
 
 
 # --- what keeps a task between its turns (section 2 and 5) ---
@@ -866,7 +864,10 @@ def test_the_end_of_a_turn_reads_the_mark_again_under_the_locks(moves: Moves) ->
 
 
 def test_a_turn_that_ends_while_the_task_is_busy_waits_for_the_round(moves: Moves) -> None:
+    """The flag of ADR-631 stays for the next round. The capacity warning of `B` is on: it has room, but it is not
+    clearly less strained than `S`, so the queue rule's early move takes no part."""
     task, session, _prompt = _cut_scene(moves)
+    moves.desk.online(moves.room, {**ROOM, **WARNING})
     moves.desk.hub.clock.advance(1)
     moves.ops.decide(session, "test.run")
     assert moves.run() == 0
@@ -946,6 +947,7 @@ def test_also_a_session_that_never_delivered_a_prompt_gets_its_next_session(move
     """A main session that started and waits without having taken its first prompt: carry-over would start nothing
     (it needs a delivered prompt), the end of a move does."""
     moves.desk.offline(moves.room)
+    moves.desk.online(moves.short, ROOM)  # a full device takes no session (ADR-2928)
     task, session = moves.desk.started()
     moves.desk.walk(session, "vm_assigning", "prompt_delivering", "idle")
     moves.desk.online(moves.room, ROOM)
@@ -1319,7 +1321,7 @@ def test_the_next_session_goes_elsewhere_when_the_target_has_no_room_any_more(mo
     moves.make_short()
     moves.prompt(task)
     assert moves.mark(session).target == moves.room.id
-    moves.desk.online(moves.room, {**ROOM, **WARNING})
+    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 0})
     moves.answer(session, "releasing")
     moves.end(session)
     assert moves.mains(task)[1][2] == third.id
@@ -1327,11 +1329,12 @@ def test_the_next_session_goes_elsewhere_when_the_target_has_no_room_any_more(mo
 
 def test_without_any_room_at_the_end_the_scheduler_places_the_next_session(moves: Moves) -> None:
     """The target went away: the scheduler places the next session as today (here on the short device itself, the
-    only one online), and no move is written."""
+    only one online, which has RAM again), and no move is written."""
     task, session = moves.task()
     moves.make_short()
     moves.prompt(task)
     moves.desk.offline(moves.room)
+    moves.desk.online(moves.short, ROOM)
     moves.answer(session, "releasing")
     moves.end(session)
     found = moves.mains(task)
@@ -1964,20 +1967,22 @@ def test_busy_to_a_cut_moves_the_task_after_its_turn(moves: Moves) -> None:
 
 def test_four_devices_the_second_candidate_takes_a_task_when_the_best_one_is_booked(moves: Moves) -> None:
     """`S` short with three idle tasks; `B` has the lowest load score among the devices with room and has room for one
-    task (4 GiB each), `C` has room for two, `D`'s capacity warning is on, so its still lower score counts for nothing.
-    Round one: the longest unused task books `B`, the second goes to `C` (`B` is booked), the third waits for the next
-    round (two per device and round); round two asks for it on `C`, where one task is booked already."""
+    task (6 GiB each), `C` has room for two, `D` has no RAM for a session VM, so its still lower score counts
+    for nothing. Round one: the longest unused task books `B`, the second goes to `C` (`B` is booked), the third
+    waits for the next round (two per device and round); round two asks for it on `C`, where one task is booked
+    already."""
     second = moves.device()
     full = moves.device()
     tasks = []
     for _index in range(3):
         tasks.append(moves.task(away=(second, full)))
+        moves.workvm(tasks[-1][1], mib=2048)
         moves.desk.hub.clock.advance(1)
 
     def report() -> None:
-        moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6000, "vm_slots_free": 7}, load=(20, 10))
-        moves.desk.online(second, {**ROOM, "memory_free_mib": 9000, "vm_slots_free": 3}, load=(30, 40))
-        moves.desk.online(full, {**ROOM, **WARNING, "memory_free_mib": 9000}, load=(5, 5))
+        moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 9000, "vm_slots_free": 7}, load=(20, 10))
+        moves.desk.online(second, {**ROOM, "memory_free_mib": 13000, "vm_slots_free": 3}, load=(30, 40))
+        moves.desk.online(full, {**ROOM, "memory_free_mib": 4000}, load=(5, 5))
         moves.make_short()
 
     report()
@@ -2029,7 +2034,7 @@ def test_a_torn_down_work_vm_counts_nothing_and_a_fresh_one_counts(moves: Moves)
     assert _need(moves, task) == 4096 + 2048 + 4096
     moves.make_short()  # the queue now holds another task's start
     assert _need(moves, task) == 4096 + 2048
-    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6200})  # room for the fresh VMs, none for the old ones
+    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 9000})  # room for the fresh VMs, none for the old ones
     assert moves.run() == 1
     assert moves.mark(session).target == moves.room.id
 
@@ -2041,7 +2046,7 @@ def test_a_ci_vm_sampled_by_another_device_counts_nothing(moves: Moves) -> None:
     task, session = moves.task()
     moves.workvm(session, moves.room, mib=8192)  # a CI VM on `B`, sampled now
     assert _need(moves, task) == 4096
-    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6000})
+    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 9000})
     moves.make_short()
     assert moves.run() == 1
     assert moves.mark(session).target == moves.room.id
@@ -2086,15 +2091,16 @@ def test_a_released_session_books_its_work_vms_until_the_next_session_has_one(mo
 def test_a_stale_queue_of_an_offline_device_books_nothing(moves: Moves) -> None:
     """An old VM-QUEUE row of a device that went offline still names a start of the task: `need_mib` counts only
     fresh queues (`monitoring.vm_queue.queues`, `stale`), so the row does not keep the task off `B`, which has room
-    for its work VM alone."""
+    for its work VMs alone."""
     task, session = moves.task()
+    moves.workvm(session, mib=2048)
     gone = moves.device()
     moves.desk.offline(gone)
     moves.queue(gone, task, ts=moves.now() - timedelta(hours=6))
-    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6000})
+    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 9000})
     moves.make_short()
     with moves.desk.hub.pool.connection() as connection:
-        assert room.need_mib(connection, task, moves.now()) == 4096
+        assert room.need_mib(connection, task, moves.now()) == 4096 + 2048
     assert moves.run() == 1
     assert moves.mark(session).target == moves.room.id
 
@@ -2344,12 +2350,14 @@ def test_the_batched_needs_read_no_ended_session_and_no_queue_of_another_task(
 
 def test_two_hub_processes_never_book_the_same_room(moves: Moves) -> None:
     """Both compute the room before the lock and see `B` free; the second one re-reads the bookings under the audit
-    lock and finds no room any more."""
-    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6000})
+    lock and finds no room any more (6 GiB each)."""
+    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 9000})
     first, first_session = moves.task()
-    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6000})
+    moves.workvm(first_session, mib=2048)
+    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 9000})
     second, second_session = moves.task()
-    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 6000})
+    moves.workvm(second_session, mib=2048)
+    moves.desk.online(moves.room, {**ROOM, "memory_free_mib": 9000})
     moves.make_short()
     plans = []
     for task in (first, second):

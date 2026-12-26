@@ -1,0 +1,699 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-github.response.json",
+  "title": "GET /v1/orgs/{org}/github/{owner} response",
+  "description": "The overview page of a GitHub owner (ADR-2895): the figures of its listed core repositories, the ignored entries that count again first, and per repository its open pull requests, branches, open release pull requests with what holds them and its lists on develop and staging. A figure the hub has no data for is null, never 0; missing counts the repositories whose data is absent or not current. Members of the organization only.",
+  "type": "object",
+  "properties": {
+    "owner": {
+      "$ref": "#/$defs/owner"
+    },
+    "now": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "totals": {
+      "type": "object",
+      "properties": {
+        "repos": {
+          "$ref": "#/$defs/count"
+        },
+        "pulls": {
+          "$ref": "#/$defs/count_or_null"
+        },
+        "ignored": {
+          "$ref": "#/$defs/count_or_null"
+        },
+        "tests_red": {
+          "$ref": "#/$defs/count_or_null"
+        },
+        "tests_due": {
+          "$ref": "#/$defs/count_or_null"
+        },
+        "times_due": {
+          "$ref": "#/$defs/count_or_null"
+        },
+        "times_slow": {
+          "$ref": "#/$defs/count_or_null"
+        }
+      },
+      "required": [
+        "repos",
+        "pulls",
+        "ignored",
+        "tests_red",
+        "tests_due",
+        "times_due",
+        "times_slow"
+      ],
+      "additionalProperties": false
+    },
+    "missing": {
+      "type": "object",
+      "properties": {
+        "repos": {
+          "$ref": "#/$defs/count"
+        },
+        "pulls": {
+          "$ref": "#/$defs/count"
+        },
+        "test-results": {
+          "$ref": "#/$defs/count"
+        },
+        "response-times": {
+          "$ref": "#/$defs/count"
+        }
+      },
+      "required": [
+        "repos",
+        "pulls",
+        "test-results",
+        "response-times"
+      ],
+      "additionalProperties": false
+    },
+    "ignored": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "$ref": "#/$defs/row"
+      }
+    },
+    "repos": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "$ref": "#/$defs/repo"
+          },
+          "private": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "read_at": {
+            "$ref": "#/$defs/time_or_null"
+          },
+          "problem": {
+            "$ref": "#/$defs/problem"
+          },
+          "pulls": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "open": {
+                    "$ref": "#/$defs/count"
+                  },
+                  "conflict": {
+                    "$ref": "#/$defs/count"
+                  },
+                  "red": {
+                    "$ref": "#/$defs/count"
+                  },
+                  "ready": {
+                    "$ref": "#/$defs/count"
+                  },
+                  "review": {
+                    "$ref": "#/$defs/count"
+                  },
+                  "progress": {
+                    "$ref": "#/$defs/count"
+                  }
+                },
+                "required": [
+                  "open",
+                  "conflict",
+                  "red",
+                  "ready",
+                  "review",
+                  "progress"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "branches": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "$ref": "#/$defs/branch_name"
+                },
+                "ci": {
+                  "type": "string",
+                  "enum": [
+                    "success",
+                    "failure",
+                    "pending",
+                    "none"
+                  ]
+                },
+                "head_sha": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "read_at": {
+                  "$ref": "#/$defs/time_or_null"
+                }
+              },
+              "required": [
+                "name",
+                "ci",
+                "head_sha",
+                "read_at"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "releases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "number": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "title": {
+                  "type": "string",
+                  "maxLength": 300
+                },
+                "head": {
+                  "$ref": "#/$defs/branch_name"
+                },
+                "base": {
+                  "$ref": "#/$defs/branch_name"
+                },
+                "holds": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/hold"
+                  }
+                }
+              },
+              "required": [
+                "number",
+                "title",
+                "head",
+                "base",
+                "holds"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "lists": {
+            "type": "object",
+            "properties": {
+              "develop": {
+                "$ref": "#/$defs/files"
+              },
+              "staging": {
+                "$ref": "#/$defs/files"
+              }
+            },
+            "required": [
+              "develop",
+              "staging"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "repo",
+          "private",
+          "read_at",
+          "problem",
+          "pulls",
+          "branches",
+          "releases",
+          "lists"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "owner",
+    "now",
+    "totals",
+    "missing",
+    "ignored",
+    "repos"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "count_or_null": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/count"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "time_or_null": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "owner": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+    },
+    "repo": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+    },
+    "branch": {
+      "description": "the branches whose lists the hub reads",
+      "type": "string",
+      "enum": [
+        "develop",
+        "staging"
+      ]
+    },
+    "branch_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "problem": {
+      "description": "why the facts of the repository are not current; null when they are",
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "never_read",
+            "stale",
+            "alias_unmapped",
+            "not_installed",
+            "unauthorized",
+            "forbidden",
+            "not_found",
+            "rate_limited",
+            "unavailable",
+            "timeout",
+            "unreachable",
+            "invalid_answer",
+            "refused"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "file": {
+      "description": "one list of a repository on one branch: what the hub holds of its file, and its counts at the time of the answer (null while the hub holds no row of it)",
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "none",
+            "unread",
+            "current",
+            "failed",
+            "waiting",
+            "refused",
+            "gone"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "unreadable",
+                "too_large"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "seen_at": {
+          "$ref": "#/$defs/time_or_null"
+        },
+        "written_at": {
+          "$ref": "#/$defs/time_or_null"
+        },
+        "counts": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "total": {
+                  "$ref": "#/$defs/count"
+                },
+                "red": {
+                  "$ref": "#/$defs/count"
+                },
+                "due": {
+                  "$ref": "#/$defs/count"
+                },
+                "fresh": {
+                  "$ref": "#/$defs/count"
+                },
+                "ignored": {
+                  "$ref": "#/$defs/count"
+                },
+                "never": {
+                  "$ref": "#/$defs/count"
+                },
+                "slow": {
+                  "$ref": "#/$defs/count"
+                },
+                "expiring": {
+                  "$ref": "#/$defs/count"
+                },
+                "invalid": {
+                  "$ref": "#/$defs/count"
+                }
+              },
+              "required": [
+                "total",
+                "red",
+                "due",
+                "fresh",
+                "ignored",
+                "never",
+                "slow",
+                "expiring",
+                "invalid"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "reason",
+        "seen_at",
+        "written_at",
+        "counts"
+      ],
+      "additionalProperties": false
+    },
+    "files": {
+      "type": "object",
+      "properties": {
+        "test-results": {
+          "$ref": "#/$defs/file"
+        },
+        "response-times": {
+          "$ref": "#/$defs/file"
+        }
+      },
+      "required": [
+        "test-results",
+        "response-times"
+      ],
+      "additionalProperties": false
+    },
+    "row": {
+      "description": "one row of a list, judged at the time of the answer; target names who repairs an ignored entry, null: nobody",
+      "type": "object",
+      "properties": {
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "branch": {
+          "$ref": "#/$defs/branch"
+        },
+        "list": {
+          "$ref": "../ops/objects.json#/$defs/ignored_list"
+        },
+        "entry": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "red",
+            "due",
+            "fresh",
+            "ignored"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "failed",
+                "never",
+                "unreadable",
+                "future",
+                "too_old"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "at": {
+          "$ref": "#/$defs/time_or_null"
+        },
+        "duration": {
+          "description": "seconds of a test run, ms of a response time",
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cores": {
+          "$ref": "#/$defs/count_or_null"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "pass",
+                "fail"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "slow": {
+          "type": "boolean"
+        },
+        "invalid": {
+          "type": "boolean"
+        },
+        "ignored_until": {
+          "$ref": "#/$defs/time_or_null"
+        },
+        "due_at": {
+          "$ref": "#/$defs/time_or_null"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "../ops/objects.json#/$defs/repair_target"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "repo",
+        "branch",
+        "list",
+        "entry",
+        "state",
+        "reason",
+        "at",
+        "duration",
+        "cores",
+        "result",
+        "slow",
+        "invalid",
+        "ignored_until",
+        "due_at",
+        "target"
+      ],
+      "additionalProperties": false
+    },
+    "hold": {
+      "description": "one reason that holds a release pull request",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "conflict",
+                "merge_state",
+                "draft"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "checks"
+            },
+            "red": {
+              "$ref": "#/$defs/count"
+            },
+            "running": {
+              "$ref": "#/$defs/count"
+            }
+          },
+          "required": [
+            "kind",
+            "red",
+            "running"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "list"
+            },
+            "list": {
+              "$ref": "../ops/objects.json#/$defs/ignored_list"
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "unread",
+                "failed",
+                "waiting",
+                "refused",
+                "gone"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "list",
+            "state"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "entries"
+            },
+            "list": {
+              "$ref": "../ops/objects.json#/$defs/ignored_list"
+            },
+            "red": {
+              "$ref": "#/$defs/count"
+            },
+            "due": {
+              "$ref": "#/$defs/count"
+            },
+            "never": {
+              "$ref": "#/$defs/count"
+            },
+            "invalid": {
+              "$ref": "#/$defs/count"
+            }
+          },
+          "required": [
+            "kind",
+            "list",
+            "red",
+            "due",
+            "never",
+            "invalid"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "gate"
+            },
+            "item": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "failed",
+                "missing",
+                "running",
+                "skipped"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "item",
+            "state"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

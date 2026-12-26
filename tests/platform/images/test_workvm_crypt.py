@@ -27,6 +27,8 @@ import pytest
 
 HELPER = Path(__file__).resolve().parents[3] / "images" / "workvm" / "files" / "usr" / "local" / "sbin" / "workvm-job"
 GIB = 1024**3
+LOOP = "/dev/loop7"
+DIRECT = ("losetup", "--direct-io=on", LOOP)
 
 
 def load_helper() -> Any:
@@ -102,6 +104,7 @@ def helper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> types.SimpleNames
     monkeypatch.setattr(module, "SYSTEM", (str(root / "usr"), str(root / "opt")))  # the image has no /opt here
     monkeypatch.setattr(module, "_run_quiet", calls.quiet)
     monkeypatch.setattr(module, "_mounted", calls.is_mounted)
+    monkeypatch.setattr(module, "_loop_of", lambda path: LOOP if path == module.VOLUME else "")
     monkeypatch.setattr(module, "_allocate", allocate)
     free = types.SimpleNamespace(bytes=100 * GIB)
     monkeypatch.setattr(module, "_free_bytes", lambda _path: free.bytes)
@@ -148,6 +151,56 @@ def test_an_open_volume_answers_at_once_and_a_restarted_vm_opens_it_again(
     crypt(helper, monkeypatch, key)
     assert json.loads(capsys.readouterr().out) == {"state": "reopened"}
     assert not any(argv[0] == "mkfs.ext4" for argv in helper.calls.run)  # never formatted again
+
+
+def test_the_volume_writes_with_direct_io_before_every_mount(
+    helper: types.SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A commit on the volume must not wait for the page cache of the VM's disk: on the first opening, after a restart
+    and for a device an interrupted opening left open."""
+    key = secrets.token_bytes(64)
+    mount = ("mount", helper.module.DEVICE, helper.module.MOUNT)
+    crypt(helper, monkeypatch, key)
+    assert helper.calls.run.index(DIRECT) < helper.calls.run.index(mount)
+    helper.calls.restart()
+    helper.calls.run.clear()
+    crypt(helper, monkeypatch, key)
+    assert helper.calls.run.index(DIRECT) < helper.calls.run.index(mount)
+    helper.calls.mounted.clear()  # the device is open, nothing is mounted
+    helper.calls.run.clear()
+    crypt(helper, monkeypatch, key)
+    assert not any(argv[0] == "cryptsetup" for argv in helper.calls.run)
+    assert helper.calls.run.index(DIRECT) < helper.calls.run.index(mount)
+
+
+def test_a_volume_without_its_loop_device_is_refused(
+    helper: types.SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(helper.module, "_loop_of", lambda _path: "")
+    with pytest.raises(SystemExit) as refused:
+        crypt(helper, monkeypatch, secrets.token_bytes(64))
+    assert refused.value.code == helper.module.CRYPT_FAILED
+    assert "crypt: direct_io" in capsys.readouterr().err
+    assert helper.calls.mounted == set()
+
+
+@pytest.mark.parametrize(
+    ("code", "answer", "name"),
+    [(0, "/dev/loop3\n", "/dev/loop3"), (0, "", ""), (0, "/dev/loop3\n/dev/loop4\n", ""), (1, "/dev/loop3\n", "")],
+)
+def test_the_loop_device_of_a_file_is_the_only_one_losetup_names(
+    monkeypatch: pytest.MonkeyPatch, code: int, answer: str, name: str
+) -> None:
+    module = load_helper()
+    asked: list[tuple[str, ...]] = []
+
+    def run(argv: tuple[str, ...], **_options: object) -> subprocess.CompletedProcess[str]:
+        asked.append(argv)
+        return subprocess.CompletedProcess(argv, code, answer, "")
+
+    monkeypatch.setattr(module, "subprocess", types.SimpleNamespace(run=run))
+    assert module._loop_of("/a/volume") == name
+    assert asked == [("losetup", "--noheadings", "--output", "NAME", "--associated", "/a/volume")]
 
 
 def test_a_key_that_does_not_open_the_volume_is_refused_without_formatting(
@@ -260,6 +313,7 @@ def test_a_volume_leaves_room_beside_it_and_a_disk_without_room_is_refused(
         ("1", 65, None, "key"),
         ("1", 64, "cryptsetup", "open"),
         ("1", 64, "mkfs.ext4", "mkfs"),
+        ("1", 64, "losetup", "direct_io"),
         ("1", 64, "mount", "mount"),
         ("1", 64, "cp", "copy"),
     ],
@@ -414,7 +468,14 @@ def test_on_a_real_device_nothing_the_task_wrote_is_on_the_disk(
     reader = types.SimpleNamespace(buffer=types.SimpleNamespace(read=lambda _n: key))
     monkeypatch.setattr(module.sys, "stdin", reader)
     try:
-        module.cmd_crypt("1")
+        for opening in ("created", "reopened"):
+            module.cmd_crypt("1")
+            loop = module._loop_of(module.VOLUME)
+            assert (Path("/sys/block") / Path(loop).name / "loop" / "dio").read_text().strip() == "1"
+            if opening == "created":  # a restart: everything unmounted, the device and its loop device gone
+                for path in (str(installed), *bound, module.MOUNT):
+                    subprocess.run(["umount", path], check=True)
+                subprocess.run(["cryptsetup", "close", module.MAPPER], check=True)
         table = subprocess.run(
             ["dmsetup", "table", "--showkeys", module.MAPPER], capture_output=True, text=True, check=True
         ).stdout

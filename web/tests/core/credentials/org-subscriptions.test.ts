@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
+import { uuid7 } from '../../../src/core/encoding/ids';
 import { parseJson } from '../../../src/core/encoding/json';
 import { openCredential } from '../../../src/core/crypto/credential';
 import { openRequest } from '../../../src/core/crypto/request';
@@ -129,7 +130,13 @@ describe("an organization's subscriptions in an admin's browser", () => {
     expect(await counted({ count: 2, subscriptions: [A, B] })).toBe(2);
     expect(await counted({ count: 0, subscriptions: [] })).toBe(0);
     expect(await counted(undefined)).toBe(0);
+    const ids = (count: number) => Array.from({ length: count }, () => uuid7());
+    expect(await counted({ count: 401, subscriptions: ids(401) })).toBe(401);
     for (const malformed of [
+      { count: false, subscriptions: [] },
+      { count: 1, subscriptions: ['one'] },
+      { count: 402, subscriptions: ids(402) },
+      { count: 1, subscriptions: [A], more: true },
       null,
       'none',
       {},
@@ -154,7 +161,9 @@ describe("an organization's subscriptions in an admin's browser", () => {
     const silent = { ...answer, owner_requests: undefined };
     // without `owner_requests` the need alone names A and C as waiting
     expect(await listed(silent)).toEqual([null, [A, C], 0]);
-    expect(await listed({ ...silent, unchecked: { count: 1, subscriptions: [A] } })).toEqual([null, [C], 1]);
+    // no hub names open checks without `owner_requests`: such an answer is refused, never guessed from the needs
+    const alone = listed({ ...silent, unchecked: { count: 1, subscriptions: [A] } });
+    await expect(alone).rejects.toMatchObject({ code: 'unavailable' });
     // named in both fields
     const both = { owner_requests: { count: 2, subscriptions: [A, C] }, unchecked: { count: 1, subscriptions: [A] } };
     expect(await listed({ ...silent, ...both })).toEqual([[C], [C], 1]);
