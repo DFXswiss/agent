@@ -1,0 +1,38 @@
+[
+  {
+    "type": "subagent.request",
+    "params": {
+      "purpose": "Keep a message until a session takes it",
+      "profile": "development",
+      "prompt": "Repository example-org/chat-bridge, base `develop`. Change `bridge/queue.py`: a message no session takes is kept and delivered, in its order, once a session takes messages again; at most 100 per chat. Read CONTRIBUTING.md. Open a draft pull request that names #77 in its text, with a test. Do not touch `bridge/link.py`. Answer with the number of the pull request and its head."
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "subagent.request",
+    "params": {
+      "purpose": "Keep the link when the platform replaces a session",
+      "profile": "development",
+      "prompt": "Repository example-org/chat-bridge, base `develop`. Change `bridge/link.py`: `replaced` moves every chat of the old session to the new one. Read CONTRIBUTING.md. Open a draft pull request that names #77 in its text, with a test. Do not touch `bridge/queue.py`. Answer with the number of the pull request and its head."
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "subagent.request",
+    "params": {
+      "purpose": "Review 1 of #12",
+      "profile": "review",
+      "prompt": "Review pull request #12 of example-org/chat-bridge at the head `17b5e26a6c621df65523a9622d0b2e040c609fc9` and record your verdict with `review.verdict`."
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "subagent.request",
+    "params": {
+      "purpose": "Review 1 of #13",
+      "profile": "review",
+      "prompt": "Review pull request #13 of example-org/chat-bridge at the head `a2e6d63686cfab9e36a1d7f65c2e7f8c6a34796f` and record your verdict with `review.verdict`."
+    },
+    "status": "succeeded"
+  }
+]
