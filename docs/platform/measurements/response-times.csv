@@ -395,9 +395,9 @@ GET /v1/device/contexts/{object},185.5,2026-12-24T08:58:08.098Z,2027-01-24T00:00
 
 GET /v1/device/contexts/{object}/chunks/{index},163.1,2026-12-24T08:58:08.308Z,2027-01-24T00:00:00Z
 
-PUT /v1/device/contexts/{object}/chunks/{index},13.0,2026-12-26T10:04:17.585Z,
+PUT /v1/device/contexts/{object}/chunks/{index},20.7,2026-12-26T10:32:48.439Z,
 
-POST /v1/device/contexts/{object}/commit,7.9,2026-12-26T10:04:22.438Z,
+POST /v1/device/contexts/{object}/commit,9.9,2026-12-26T10:32:54.748Z,
 
 GET /v1/device/core-local-ci/{owner}/{name}/{number},6.9,2026-12-24T19:10:49.635Z,
 
@@ -1313,9 +1313,9 @@ PUT /v1/workgroups/{wg}/agent-profiles/{name},0,0,2027-01-24T00:00:00Z
 
 GET /v1/workgroups/{wg}/attachments/{object}/chunks/{index},0,0,2027-01-24T00:00:00Z
 
-PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index},3.5,2026-12-26T10:04:27.775Z,
+PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index},5.4,2026-12-26T10:33:00.641Z,
 
-POST /v1/workgroups/{wg}/attachments/{object}/commit,6.4,2026-12-26T10:04:32.686Z,
+POST /v1/workgroups/{wg}/attachments/{object}/commit,9.0,2026-12-26T10:33:07.280Z,
 
 GET /v1/workgroups/{wg}/auto-merge,0,0,2027-01-24T00:00:00Z
 

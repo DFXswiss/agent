@@ -5,9 +5,11 @@ piece is a row of its own with its position (`agent_hub.http.writelog`), and non
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -16,6 +18,8 @@ import pytest
 from agent_hub.attachments import store as attachments
 from agent_hub.audit import pieces, readwait
 from agent_hub.audit.chain import ACTING_AGENT, MAX_DETAIL_TEXT, verify_chain
+from agent_hub.contexts import store as contexts
+from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.http.readlog import READ_WINDOW_SECONDS, ReadLog
 from tests.platform.hub.attachments.test_attachments import commit as commit_attachment
@@ -271,6 +275,57 @@ def test_a_checkpoint_and_an_attachment_with_one_id(checkpoints: Checkpoints) ->
             assert rows_of(checkpoints, sealed.object_id) == [checkpoint_row]
             assert commit_attachment(scene.writer.browser, scene.wg, file).status_code == 200
             assert rows_of(checkpoints, sealed.object_id) == [checkpoint_row, attachment_row]
+
+
+@pytest.mark.parametrize("committed", [True, False])
+@pytest.mark.parametrize("route", [CHECKPOINT, ATTACHMENT])
+def test_the_row_names_the_earliest_and_the_latest_request(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, route: str, committed: bool
+) -> None:
+    """Two workers at once: the request that came first is held after its time was taken and stores its piece after the
+    one that came 2 s later. The row still names the time of both, whoever writes it."""
+    task, session = checkpoints.outbox.session()
+    scene, clock = checkpoints.scene, checkpoints.outbox.hub.clock
+    sealed, file = checkpoints.seal(task, session), seal_attachment(bytes(2 * 1024 * 1024))
+    last = 1 if route == CHECKPOINT else len(file.chunks) - 1
+    store: Any = contexts if route == CHECKPOINT else attachments
+    came, go, put_chunk = threading.Event(), threading.Event(), store.put_chunk
+
+    def held(*args: Any, **more: Any) -> bool:
+        if more["index"] == 0:
+            came.set()
+            assert go.wait(10)
+        return bool(put_chunk(*args, **more))
+
+    def send(index: int) -> int:
+        if route == CHECKPOINT:
+            return checkpoints.put(sealed.object_id, index, session, sealed.chunks[index]).status_code
+        return put_attachment(scene.writer.browser, scene.wg, file, index).status_code
+
+    monkeypatch.setattr(store, "put_chunk", held)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        first = worker.submit(send, 0)
+        try:
+            assert came.wait(10)
+            clock.advance(2)
+            assert [send(index) for index in range(1, last + 1)] == [200] * last
+        finally:
+            go.set()
+        assert first.result(timeout=10) == 200
+    if not committed:
+        clock.advance(READ_WINDOW_SECONDS)
+        sweep(checkpoints)
+    elif route == CHECKPOINT:
+        assert checkpoints.commit(sealed).status_code == 200
+    else:
+        assert commit_attachment(scene.writer.browser, scene.wg, file).status_code == 200
+    target = sealed.object_id if route == CHECKPOINT else file.object_id
+    rows = checkpoints.outbox.desk.rows(
+        "SELECT at, detail->>'until', detail->>'positions', (detail->>'requests')::int FROM hub.audit"
+        " WHERE action = 'request.write' AND target_id = %s",
+        target,
+    )
+    assert rows == [(FIXED_NOW, format_time(FIXED_NOW + timedelta(seconds=2)), f"0-{last}", last + 1)]
 
 
 @pytest.mark.parametrize("route", [CHECKPOINT, ATTACHMENT])

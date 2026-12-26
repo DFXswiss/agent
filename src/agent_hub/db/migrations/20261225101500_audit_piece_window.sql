@@ -10,6 +10,7 @@
 -- any hub process does once the window is over.
 -- `positions` is an int4multirange in its text form: every change casts it, so nothing else can be stored in it.
 -- `repeated` counts, per position, how often the same piece came again.
+-- `opened_at` and `last_at` are the times of the earliest and the latest request, in whatever order they were stored.
 -- The hub never deletes a row (E-66), a position never leaves an open window, and a written window never changes.
 -- Additive: the previous hub code neither reads nor writes the table; windows open at a rollback stay here, committed,
 -- until a hub that knows them writes their rows.
@@ -51,15 +52,20 @@ BEGIN
     RAISE EXCEPTION 'a written window of pieces never changes' USING ERRCODE = 'P0001';
   END IF;
   IF (NEW.id, NEW.route, NEW.object_id, NEW.actor_id, NEW.actor_kind, NEW.org_id, NEW.wg_id, NEW.task_id,
-      NEW.session_id, NEW.device_id, NEW.agent_id, NEW.opened_at)
+      NEW.session_id, NEW.device_id, NEW.agent_id)
      IS DISTINCT FROM
      (OLD.id, OLD.route, OLD.object_id, OLD.actor_id, OLD.actor_kind, OLD.org_id, OLD.wg_id, OLD.task_id,
-      OLD.session_id, OLD.device_id, OLD.agent_id, OLD.opened_at) THEN
+      OLD.session_id, OLD.device_id, OLD.agent_id) THEN
     RAISE EXCEPTION 'a window of pieces keeps its object and its actor' USING ERRCODE = 'P0001';
   END IF;
+  -- a piece may be stored after one whose request came later, so the time of the first request may still move back
+  IF NEW.opened_at > OLD.opened_at OR NEW.last_at < OLD.last_at THEN
+    RAISE EXCEPTION 'a window of pieces loses neither its first nor its last request' USING ERRCODE = 'P0001';
+  END IF;
   IF NOT NEW.positions::int4multirange @> OLD.positions::int4multirange OR NEW.requests < OLD.requests
-     OR (OLD.ended_at IS NOT NULL AND (NEW.positions, NEW.requests, NEW.repeated, NEW.ended_at)
-         IS DISTINCT FROM (OLD.positions, OLD.requests, OLD.repeated, OLD.ended_at)) THEN
+     OR (OLD.ended_at IS NOT NULL
+         AND (NEW.positions, NEW.requests, NEW.repeated, NEW.ended_at, NEW.opened_at, NEW.last_at)
+         IS DISTINCT FROM (OLD.positions, OLD.requests, OLD.repeated, OLD.ended_at, OLD.opened_at, OLD.last_at)) THEN
     RAISE EXCEPTION 'a window of pieces loses no piece, and an ended one takes none' USING ERRCODE = 'P0001';
   END IF;
   RETURN NEW;

@@ -261,7 +261,7 @@ def test_a_window_of_pieces_only_gains_pieces_until_its_row_is_written(
 ) -> None:
     """The guard of `hub.audit_piece_window` (`hub.audit_piece_window_kept`, enabled always), for the owner as well and
     under `session_replication_role = replica`: no delete, no truncate, no other object or actor, no position less, no
-    piece in an ended window and no change of a written one."""
+    later first and no earlier last request, no piece in an ended window and no change of a written one."""
     change = "UPDATE hub.audit_piece_window SET {} WHERE id = %s"
 
     def refused(admin: psycopg.Connection[Any], *changes: str) -> None:
@@ -280,11 +280,14 @@ def test_a_window_of_pieces_only_gains_pieces_until_its_row_is_written(
         assert found is not None
         row = found[0]
         refused(admin, "positions = '{[0,2)}'", "requests = 3", "object_id = gen_random_uuid()", "actor_kind = 'user'")
+        refused(admin, "opened_at = opened_at + interval '1 s'", "last_at = last_at - interval '1 s'")
         admin.execute(change.format("positions = '{[0,3),[5,6)}', requests = 5"), (row,))
+        earlier, later = "opened_at = opened_at - interval '1 s'", "last_at = last_at + interval '1 s'"
+        admin.execute(change.format(f"{earlier}, {later}"), (row,))
         with pytest.raises(psycopg.errors.CheckViolation):
             admin.execute(change.format("written_at = now()"), (row,))
         admin.execute(change.format("ended_at = now()"), (row,))
-        refused(admin, "positions = '{[0,9)}'", "requests = 6", "repeated = '{}'", "ended_at = NULL")
+        refused(admin, "positions = '{[0,9)}'", "requests = 6", "repeated = '{}'", "ended_at = NULL", earlier, later)
         admin.execute(change.format("written_at = now()"), (row,))
         refused(admin, "written_at = NULL", "last_at = now()")
 

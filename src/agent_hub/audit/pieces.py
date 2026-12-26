@@ -30,10 +30,11 @@ other's pieces, or other content as a repeat. The next commit under the ID or th
 **A stop of the hub** between a piece and its row loses nothing: the window is committed, and the next sweep of any hub
 process writes it once it is over. A stop writes no row early, because nothing has to be saved from memory.
 
-The row: `at` the time of the first piece, the actor, device and agent of the pieces, the object as target, its
-organization and workgroup and, for a checkpoint, task and session, and the detail `{method, route, status, code,
-pieces, positions, requests, until, repeated?}`: how many different positions, which (`0-15,17`), how many requests, the
-time of the last one, and per position sent again how often (`3x2`: position 3 came two more times).
+The row: `at` the time of the earliest request, whatever order they were stored in, the actor, device and agent of the
+pieces, the object as target, its organization and workgroup and, for a checkpoint, task and session, and the detail
+`{method, route, status, code, pieces, positions, requests, until, repeated?}`: how many different positions, which
+(`0-15,17`), how many requests, the time of the latest one, and per position sent again how often (`3x2`: position 3
+came two more times).
 """
 
 from __future__ import annotations
@@ -68,7 +69,8 @@ _RECORD: LiteralString = (
     " %(session_id)s, %(device_id)s, %(agent_id)s, %(at)s, %(at)s,"
     " int4multirange(int4range(%(index)s, %(index)s, '[]'))::text, 1, '{}'::jsonb)"
     " ON CONFLICT (object_id, route, actor_id, agent_id) WHERE ended_at IS NULL DO UPDATE SET"
-    " last_at = greatest(w.last_at, excluded.last_at), requests = w.requests + 1,"
+    " opened_at = least(w.opened_at, excluded.opened_at), last_at = greatest(w.last_at, excluded.last_at),"
+    " requests = w.requests + 1,"
     " positions = (w.positions::int4multirange + excluded.positions::int4multirange)::text,"
     " repeated = CASE WHEN w.positions::int4multirange @> %(index)s::int THEN w.repeated || jsonb_build_object("
     "%(index)s::text, coalesce((w.repeated->>%(index)s::text)::int, 0) + 1) ELSE w.repeated END,"
@@ -78,7 +80,8 @@ _RECORD: LiteralString = (
     " AND (SELECT count(*) FROM jsonb_object_keys(w.repeated)) + 1 >= %(parts)s) THEN excluded.last_at END"
 )
 """The piece joins the open window of its object and actor or opens it, in one statement; two pieces of one window at
-once wait for each other's transaction only, as they do for the row of their object."""
+once wait for each other's transaction only, as they do for the row of their object. A request's time is taken before
+that wait, so the one that is stored first need not be the earlier one: the window keeps the earliest and the latest."""
 _END_EARLIER: LiteralString = (
     "UPDATE hub.audit_piece_window SET ended_at = %s WHERE object_id = %s AND route = %s AND ended_at IS NULL"
 )

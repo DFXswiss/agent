@@ -2643,7 +2643,8 @@ may only read and insert; 08-monitoring.md section 4.1).
     The transaction that stores a piece of a checkpoint or an attachment adds its position to the one open window of its object, route, actor and agent, without the audit lock.
     The first piece of an object ends the windows an earlier, removed object of the same ID left open.
     The commit of the object writes the row `request.write` in its transaction, else the read log's sweep once the window is 300 s old; `written_at` is set in the transaction that writes the row, so it is written once.
-    A trigger lets no position leave a window, no piece join an ended one and nothing change in a written one; no row is ever deleted.
+    `opened_at` and `last_at` are the earliest and the latest time of its requests, in whatever order they were stored; the row names them as `at` and `until`.
+    A trigger lets no position leave a window, neither time move inwards, no piece join an ended one and nothing change in a written one; no row is ever deleted.
     `reads_waiting` does not count open windows: they are not over.
     Class `additive` (§2.10), hub-wide and exported, so a restored hub writes the rows that are still due.
     `agent-hub rebuild-projections` neither locks nor digests it (`agent_hub.backup.rebuild.NOT_PROJECTED`).

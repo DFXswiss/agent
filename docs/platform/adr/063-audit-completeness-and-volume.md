@@ -76,6 +76,7 @@ Status: Accepted (2026-11-24)
     One upload left a row per position, 128 for a checkpoint of 32 MiB, and as many `audit.repeat` rows, and each of these first rows waited for the chain's global lock.
   - An accepted piece: the pieces of one object, actor and window of 300 s are one `request.write` with the object as target.
     Its detail names `pieces` (how many positions), `positions` (which, for example `0-15,17`), `requests`, `repeated` (which position came again and how often, `3x2`) and `until` (the time of the last one); `at` is the time of the first.
+    First and last are the earliest and the latest time of a request, in whatever order the pieces were stored: a request's time is taken before it waits for the row of its object.
     The row also names the organization, workgroup, device and, for a checkpoint, the task and session, which the rows of a checkpoint's pieces did not.
   - A refused piece: a `request.refused` of its own, at once, with the object as target, its code and its position in `piece`; an identical refusal within the window is counted in `audit.repeat` as before.
     A refusal for a quota (`session.context_refused`) names `piece` too.
