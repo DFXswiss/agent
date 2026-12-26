@@ -159,9 +159,8 @@ def test_a_scripted_answer_waits_for_an_operation(bench: Bench, make_case: Make)
 
 def test_a_check_sees_when_the_answer_of_a_subagent_was_read(bench: Bench, make_case: Make) -> None:
     child = "019a0000-0000-7000-8000-0000000000c1"
-    started = {"session_id": child, "state": "working"}
     scripted = [
-        {"type": "subagent.request", "answer": {"status": "succeeded", "result": started}},
+        {"type": "subagent.request", "answer": {"status": "succeeded", "result": {"session_id": child}}},
         {
             "type": "get_subagent_result",
             "params": {"session_id": child},
