@@ -69,7 +69,9 @@ its protocol. The screencast is started again by the next hint of its watcher. T
 forwarding ends as when the relay's channel to the VM breaks on one device (`sshagent`: `stopped`, every key dropped),
 the job runs on, its open agent connections are closed and later ones find no agent. A request the source answered is
 never answered again. The target runs each call ID of a process once as long as it serves the placement, so a stream
-of the past handed on again by the hub meanwhile starts no relay; the IDs are in the memory of its runner only.
+of the past handed on again by the hub meanwhile starts no relay; the IDs are in the memory of its runner only. Of a
+process that ended the target keeps nothing else but, while its stream lasts, the number of the source's next record: a
+record the source sent before it heard of the end is counted and dropped, one out of its number ends the stream.
 
 *How long a stream lasts.* As long as its placement runs: the hub ends it by no age, only when its hourly check finds
 that the placement no longer runs (`agent_hub.runplace.stream`, "The phase `calls`"). So a relay is never cut because of
@@ -1039,6 +1041,11 @@ class _Served:
             self._input.put_nowait(body)
         return bool(body) and self._input_room >= 0  # beyond the window: this device holds no more than it granted
 
+    @property
+    def following(self) -> int | None:
+        """The number of the source's next record, None after its `call.end`: what stays of an ended process."""
+        return None if self._killed else self._expected
+
     def _granted(self, amount: object) -> bool:
         if type(amount) is not int or not 0 < amount <= WINDOW_BYTES - self._room:
             return False
@@ -1144,7 +1151,21 @@ def _forget(inputs: dict[str, Any], call: str, _done: object) -> None:
     inputs.pop(call, None)
 
 
-def _leave(tasks: Iterable[asyncio.Task[None]], processes: Iterable[_Served]) -> None:
+def _over(processes: dict[str, _Served], ended: dict[str, int | None], call: str, _done: object) -> None:
+    """A long-lived process ended or was refused: only the number of the source's next record stays with its stream."""
+    ended[call] = processes.pop(call).following
+
+
+def _late(ended: dict[str, int | None], call: str, kind: bytes, number: int) -> bool:
+    """Count a record of a process that ended, which the source sent before it heard so, and drop it; False when it ends
+    the stream: out of its number, after the `call.end`, or the call opened again."""
+    if kind not in (DATA, GRANT, END) or number != ended[call]:
+        return False
+    ended[call] = None if kind == END else number + 1
+    return True
+
+
+def _leave(tasks:Iterable[asyncio.Task[None]], processes: Iterable[_Served]) -> None:
     """A stream ended: its answers are given up (a call that runs goes on) and its long-lived processes end."""
     for task in tasks:
         task.cancel()
@@ -1208,6 +1229,8 @@ class RemoteServer:
         expected: dict[str, int | None] = {}
         """Per call seen on this stream the number of its next call.data record, None once its input is closed."""
         processes: dict[str, _Served] = {}
+        ended: dict[str, int | None] = {}
+        """Per long-lived process of this stream that ended the number of its next record (`_over`), like `expected`."""
         tasks: set[asyncio.Task[None]] = set()
         send = asyncio.Lock()
 
@@ -1225,8 +1248,9 @@ class RemoteServer:
                 except (CryptoError, ValueError):
                     return
                 call = str(header["call"])
-                if call in processes:
-                    if not processes[call].take(kind, header, body, number):
+                served = processes.get(call)
+                if served is not None or call in ended:
+                    if not (served.take(kind, header, body, number) if served else _late(ended, call, kind, number)):
                         return
                     continue
                 if kind == DATA:
@@ -1236,7 +1260,7 @@ class RemoteServer:
                 if kind != OPEN or call in expected or number != 0:
                     return  # a call opens once per stream, with the first number
                 if header.get("kind") in PROCESSES:
-                    processes[call] = self._opened(header, put)
+                    processes[call] = self._opened(header, put, functools.partial(_over, processes, ended, call))
                     continue
                 expected[call] = 1 if header.get("input") is True else None
                 queue = inputs[call] = asyncio.Queue()
@@ -1247,12 +1271,14 @@ class RemoteServer:
         finally:
             _leave(tasks, processes.values())
 
-    def _opened(self, header: dict[str, Any], put: Put) -> _Served:
-        """A long-lived process, run as a task of the server: it ends its process also after its stream has gone."""
+    def _opened(self, header: dict[str, Any], put: Put, over: Callable[[object], None]) -> _Served:
+        """A long-lived process, run as a task of the server: it ends its process also after its stream has gone.
+        `over` is called once it ended, with every record of it sent."""
         served = _Served(self, header, put)
         task = asyncio.ensure_future(served.run())
         self._served_tasks.add(task)
         task.add_done_callback(self._served_tasks.discard)
+        task.add_done_callback(over)
         return served
 
     def refusal(self, header: dict[str, Any]) -> dict[str, Any] | None:

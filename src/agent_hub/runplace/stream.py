@@ -262,12 +262,7 @@ class Channels:
         found.paired = True
         if found.timer is not None:
             found.timer.cancel()
-        if phase == CALLS:
-            self._check_later(found, STREAM_SECONDS, admit=admit, audit=audit)
-        else:
-            found.timer = asyncio.get_running_loop().call_later(
-                STREAM_SECONDS, lambda: asyncio.ensure_future(self._expire(found, "expired", audit))
-            )
+        self._bound(found, admit=admit, audit=audit)
         for item in found.ends.values():
             item.sink.offer_data(text("run.paired", placement, phase, item.role))
         await audit("run_stream.connect", sink.device_id, placement, {"phase": phase})
@@ -283,6 +278,15 @@ class Channels:
         if reason == "unpaired" and found.paired:
             return
         await self._close(found, reason, audit=audit)
+
+    def _bound(self, found: Transfer, *, admit: Admit, audit: Audit) -> None:
+        """The timer of a paired transfer: a stream of calls is checked again, every other transfer ends."""
+        if found.phase == CALLS:
+            self._check_later(found, STREAM_SECONDS, admit=admit, audit=audit)
+            return
+        found.timer = asyncio.get_running_loop().call_later(
+            STREAM_SECONDS, lambda: asyncio.ensure_future(self._expire(found, "expired", audit))
+        )
 
     def _check_later(self, found: Transfer, seconds: float, *, admit: Admit, audit: Audit) -> None:
         found.timer = asyncio.get_running_loop().call_later(
@@ -304,9 +308,12 @@ class Channels:
 
     async def _close(self, found: Transfer, reason: str, *, audit: Audit) -> None:
         """End `found` once and tell its ends. The end that left hears nothing: it waits for no answer, and it may have
-        opened the same phase again meanwhile, whose new end would take this frame as its own."""
-        if self.transfers.pop((found.placement, found.phase), None) is not found:
+        opened the same phase again meanwhile, whose new end would take this frame as its own. A transfer that ended
+        already ends nothing: the one opened again under its key stays (a late answer of `_check`)."""
+        key = (found.placement, found.phase)
+        if self.transfers.get(key) is not found:
             return
+        del self.transfers[key]
         if found.timer is not None:
             found.timer.cancel()
         for item in found.ends.values():

@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import struct
 import sys
 import time
+import weakref
 from collections.abc import AsyncIterator, Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -310,7 +312,7 @@ def test_the_target_keeps_no_input_of_a_process_that_ended(tmp_path: Path, case:
             sent.append(number)
 
         argv = ["bash"] if case == "refused" else AGENT
-        served = server._opened({"call": CALL, "kind": "agent", "argv": argv}, put)
+        served = server._opened({"call": CALL, "kind": "agent", "argv": argv}, put, lambda _done: None)
         for number in range(1, 4):
             assert served.take(remote.DATA, {"more": True}, bytes(remote.PIECE_BYTES), number)
         assert served._input.qsize() == 3
@@ -324,6 +326,101 @@ def test_the_target_keeps_no_input_of_a_process_that_ended(tmp_path: Path, case:
         assert not served.take(remote.DATA, {"more": True}, b"x", 5)  # the window counts on
         await until(lambda: not server._served_tasks)
         assert sent == ([0, 1, 2] if case == "ended" else [0])  # started, the end of its output, closed; or refused
+
+    asyncio.run(body())
+
+
+@pytest.mark.parametrize("case", ["ended", "refused"])
+def test_a_hundred_processes_one_after_the_other_leave_nothing_but_their_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """One stream lasts as long as its placement: a process that ended or was refused goes at both ends at once, not
+    with the stream. What stays refuses the first one's opening when it is handed on once more."""
+    alive: weakref.WeakSet[Any] = weakref.WeakSet()
+    opened = remote.RemoteServer._opened
+
+    def counted(self: remote.RemoteServer, *arguments: Any) -> Any:
+        found = opened(self, *arguments)
+        alive.add(found)
+        return found
+
+    monkeypatch.setattr(remote.RemoteServer, "_opened", counted)
+
+    async def body() -> None:
+        program = Program("")
+        program.command = ["true"]
+        shell, hub = scene(tmp_path, program)
+        if case == "refused":
+            hub.server.spawn = None
+        for _ in range(100):
+            if case == "refused":
+                with pytest.raises(remote.SpawnFailed, match="call_refused"):
+                    await shell.spawn(AGENT)
+            else:
+                process = await shell.spawn(AGENT)
+                assert await asyncio.wait_for(process.wait(), 10.0) == 0
+        await until(lambda: not hub.server._served_tasks)
+        gc.collect()
+        assert (len(alive), len(shell._processes), hub.streams) == (0, 0, 1)
+        answer = await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)
+        assert jobs.helper_version(answer) == jobs.HELPER_VERSION
+        await shell.close()
+        if case == "ended":
+            assert len(program.argvs) == 100
+            [(kind, header)] = await served(hub.server, [hub.seen[0]])
+            assert (kind, header["error"]) == (remote.REFUSED, "call_expired")
+            assert len(program.argvs) == 100
+
+    asyncio.run(body())
+
+
+@pytest.mark.parametrize(
+    ("records", "goes_on"),
+    [
+        (
+            [
+                (remote.DATA, {"more": True}, b"x", 1),
+                (remote.DATA, {"more": False}, b"", 2),
+                (remote.GRANT, {"n": 1}, b"", 3),
+                (remote.END, {}, b"", 4),
+            ],
+            True,
+        ),
+        ([(remote.DATA, {"more": True}, b"x", 2)], False),
+        ([(remote.OPEN, {"kind": "agent", "argv": AGENT}, b"", 0)], False),
+        ([(remote.OPEN, {"kind": "agent", "argv": AGENT}, b"", 1)], False),
+        ([(remote.END, {}, b"", 1), (remote.DATA, {"more": False}, b"", 2)], False),
+    ],
+    ids=["in-order", "gap", "opened-again", "opened-at-the-next-number", "after-the-end"],
+)
+def test_late_records_of_a_process_that_ended_are_counted(
+    tmp_path: Path, records: list[tuple[bytes, dict[str, Any], bytes, int]], goes_on: bool
+) -> None:
+    """What the source sent before it heard that its process ended is dropped in its order; a record out of it ends the
+    stream, and nothing starts the call again."""
+
+    async def body() -> None:
+        program = Program("")
+        program.command = ["true"]
+        server = remote.RemoteServer(SimVm(tmp_path / "vm"), seal(), scratch=tmp_path / "kept", spawn=program)
+        to_target: asyncio.Queue[bytes | str | None] = asyncio.Queue()
+        serving = asyncio.ensure_future(server.serve(Pipe(to_target, asyncio.Queue())))
+        opening = {"call": CALL, "kind": "agent", "argv": AGENT}
+        to_target.put_nowait(remote.sealed(server.seal, "source", 0, remote.OPEN, opening))
+        await until(lambda: bool(program.processes) and not server._served_tasks)
+        for kind, header, content, number in records:
+            named = {"call": CALL, **header}
+            to_target.put_nowait(remote.sealed(server.seal, "source", number, kind, named, body=content))
+        if goes_on:
+            await until(to_target.empty)
+            await asyncio.sleep(0.05)
+            assert not serving.done()
+            to_target.put_nowait(None)
+            with contextlib.suppress(ConnectionError):
+                await asyncio.wait_for(serving, 10.0)
+        else:
+            await asyncio.wait_for(serving, 10.0)  # the target left the stream by itself
+        assert len(program.argvs) == 1
 
     asyncio.run(body())
 
