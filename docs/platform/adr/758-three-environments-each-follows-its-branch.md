@@ -246,10 +246,8 @@ Three rules:
 - A device release that turns red takes the device's way back (ADR-618 section 2); the device marks the commit and
   does not try it again.
 
-Not built yet: the timer on a device that does this, and how the hub publishes its commit to its devices.
-Until it
-is, the devices of an environment are released with `runner_update.py` as ADR-618 section 3 describes, after the
-hub.
+Built for production on 2026-12-25: the rollout orders one device after the other, and a service on the device proves the approved release and installs it ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 14).
+Not built yet for DEV and STG, whose releases carry no approval the device could prove: their devices are released with `runner_update.py` as ADR-618 section 3 describes, after the hub.
 Which devices belong to DEV and to STG is a decision of the owner, taken outside this repository.
 
 ## Consequences
@@ -272,7 +270,7 @@ Which devices belong to DEV and to STG is a decision of the owner, taken outside
   moves from one environment to another except commits.
 - The host side (the timer, the three hosts, DNS, certificates, the registrations of section 4) is outside this
   repository, in the operator's infrastructure repository.
-- Open, as named in section 6: the device timer and the device assignment to DEV and STG.
+- Open, as named in section 6: the update of the devices of DEV and STG by themselves, and the device assignment to DEV and STG.
 - Open, settings of the repository that only its administrators change: the branch protection of `staging` (as
   `main` has it: no direct push, so that every commit of a release pull request came through a reviewed pull request
   to `develop`), `platform-release-source` as a required check of `staging` and `main`, and closing the old release

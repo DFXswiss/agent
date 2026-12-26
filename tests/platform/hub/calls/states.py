@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 from agent_hub.centralbuilds import loop, seams
 from agent_hub.centralbuilds import store as build_store
@@ -15,6 +16,7 @@ from agent_hub.community import crypto as community_format
 from agent_hub.config import LokiLogin
 from agent_hub.crypto.encoding import b64u_encode, canonical
 from agent_hub.loki import client as loki_client
+from agent_hub.release import update
 from agent_runner.contexts.archive import PIECE_BYTES
 from tests.platform.hub.analysis.support import Reads
 from tests.platform.hub.attachments.test_attachments import put, seal, upload
@@ -53,6 +55,7 @@ from tests.platform.hub.merging.test_merge_conditions import NUMBER, check, deci
 from tests.platform.hub.milestones.support import Board
 from tests.platform.hub.monitoring.support import insert_sample
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.release.canary_support import COMMIT, Release
 from tests.platform.hub.reports import support as reports
 from tests.platform.hub.repos.test_repos import SEALED as SEALED_WATCH
 from tests.platform.hub.sprints import support as sprints
@@ -290,6 +293,13 @@ def piece(stage: Stage) -> None:
     stage.values.update(object=new_id(), index="0", ct=b64u_encode(ct), size=len(ct))
 
 
+def piece_stored(stage: Stage) -> None:
+    """A committed checkpoint of one piece, as large as the runner seals them."""
+    task, session = stage.values["task"], stage.values["session"]
+    saved = stage.checkpoints.saved(task, session, [secrets.token_bytes(PIECE_BYTES)])
+    stage.values.update(object=saved.object_id, index="0")
+
+
 def watched(stage: Stage) -> None:
     body = {"id": new_id(), "wg_id": stage.scene.wg, "epoch": 1, "sealed": SEALED_WATCH}
     stage.values["id"] = ok(stage.scene.admin.browser.post(f"/v1/orgs/{stage.scene.org}/repo-watches", json=body))["id"]
@@ -458,6 +468,19 @@ def guest_waiting(stage: Stage) -> None:
     stage.values["enroll"] = bench.linked().enroll_body()
 
 
+def release_update(stage: Stage) -> None:
+    """A device a production rollout closed, with the update the rollout ordered."""
+    release = Release.approved(stage.checkpoints)
+    release.merge()
+    release.close()
+    now, online = stage.hub.clock(), stage.hub.app.state.hub.config.device_online_seconds
+    with stage.hub.pool.connection() as connection, connection.transaction():
+        device = UUID(release.device.id)
+        assert update.run(connection, device, COMMIT, release.request, now=now, online=online).running
+    stage.clients["platform"] = stage.checkpoints.client(release.device)
+    stage.values["request"] = release.request
+
+
 def logs(stage: Stage) -> None:
     """A released workgroup and an accepted query. The log store is a double that answers at once: the value is the
     hub's own share, not the time of the log store."""
@@ -504,9 +527,11 @@ STATES: dict[str, Callable[[Stage], None]] = {
         milestone,
         minted,
         piece,
+        piece_stored,
         pinned,
         placement,
         pull,
+        release_update,
         renewal,
         samples,
         sprint,

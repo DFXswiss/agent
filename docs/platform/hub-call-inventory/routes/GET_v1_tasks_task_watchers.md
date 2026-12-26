@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/v1/tasks/{task}/watchers` | browser | plain | not measured |
+| GET | `/v1/tasks/{task}/watchers` | browser | plain | partly measured [P-PR2900](../P-PR2900.md) |
