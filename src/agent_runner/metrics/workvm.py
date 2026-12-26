@@ -56,7 +56,7 @@ from agent_runner.metrics.probes import Tools
 from agent_runner.vm.lima import Instance, LimaError, blocking
 from agent_runner.workvm import records, work_cap
 from agent_runner.workvm.jobs import Shell
-from agent_runner.workvm.manager import LOGIN_SCOPE, SlotState, StartTimes
+from agent_runner.workvm.manager import LOGIN_SCOPE, PLACED_SCOPE, SlotState, StartTimes
 from agent_runner.workvm.service import existing
 
 LIST_TIMEOUT_S = 10.0
@@ -124,11 +124,16 @@ def assignment_of(workvms: Any, row: records.WorkVm) -> dict[str, Any] | None:
     """The assignment of a work VM for its sample (contracts/changes/FLEET-ASSIGNMENT.md): its `role` (the scope the
     runner's own executors set, never a caller's word), its work image as the operating system image (`image`, left
     out when it does not fit the contract's form), whether a job runs in it now (`executing`, `WorkVms.executing`)
-    and, for the VM of a CI check, the check it carries (`ci`, `WorkVms.ci_checks`). A VM of a scope outside `ROLES`
-    gets none: no role is ever guessed."""
-    if row.scope not in ROLES:
+    and, for the VM of a CI check, the check it carries (`ci`, `WorkVms.ci_checks`). A work VM the hub placed here
+    (`PLACED_SCOPE`) is its session's own: its role is `session`, and as its jobs are recorded on the session's device,
+    `executing` follows its calls in progress and the jobs known to run in it (`WorkVms.executing_placed`). A VM of any
+    other scope outside `ROLES` gets none: no role is ever guessed."""
+    placed = row.scope == PLACED_SCOPE
+    role = "session" if placed else row.scope
+    if role not in ROLES:
         return None
-    found: dict[str, Any] = {"role": row.scope, "executing": bool(workvms.executing(row.id))}
+    executing = workvms.executing_placed(row) if placed else workvms.executing(row.id)
+    found: dict[str, Any] = {"role": role, "executing": bool(executing)}
     if IMAGE.fullmatch(row.image or ""):
         found["image"] = row.image
     check = workvms.ci_checks.get(row.id) if row.scope == "ci" else None

@@ -132,21 +132,25 @@ def _one(connection: Connection, task: TaskRow, todo: store.Todo) -> dict[str, A
     return {"todo": todos.shown(connection, [todo])[0], "open_todos": _count(connection, task)}
 
 
-def listed(connection: Connection, task: TaskRow, after: int, *, runs: bool = False) -> dict[str, Any]:
-    """A page of the task's to-dos by position, from after `after` (the answer of `task.todo_list` and of the route).
-    With `runs` (the route, `contracts/api/task-todos.response.json`) also `review_runs`: the run of each review record
-    the page's to-dos came from, by the record's ID, as the page's statement read it (`store.TODOS_OF_TASK`); the
-    result of `task.todo_list` never carries it (its contract is the guest's, `contracts/ops/objects.json`)."""
-    page = store.todos_of_task(connection, task.org_id, task.id, after)
+def listed(
+    connection: Connection, task: TaskRow, after: int, *, limit: int = lists.PAGE, route: bool = False
+) -> dict[str, Any]:
+    """A page of at most `limit` of the task's to-dos by position, from after `after` (the answer of `task.todo_list`
+    and of the route). With `route` (`contracts/api/task-todos.response.json`) also `review_runs`, the run of each
+    review record the page's to-dos came from, by the record's ID, as the page's statement read it
+    (`store.TODOS_OF_TASK`), and `total`, the to-dos over all pages (`store.todos_total`); the result of
+    `task.todo_list` never carries either (its contract is the guest's, `contracts/ops/objects.json`)."""
+    page = store.todos_of_task(connection, task.org_id, task.id, after, limit)
     answer: dict[str, Any] = {
         "todos": todos.shown(connection, page.rows),
         "next_after": page.next,
         "open_todos": _count(connection, task),
     }
-    if runs:
+    if route:
         answer["review_runs"] = {
             str(todo.record): todo.run for todo in page.rows if todo.record is not None and todo.run is not None
         }
+        answer["total"] = store.todos_total(connection, task.id)
     return answer
 
 
