@@ -282,8 +282,8 @@ def test_an_installation_that_ends_while_a_client_is_made_grants_nothing(
 def test_an_installation_another_check_ends_meanwhile_has_its_definite_result(
     world: World, key: rsa.RSAPrivateKey
 ) -> None:
-    """The job and a scope check at once: the first installation passes here and is withdrawn there, while GitHub is asked
-    for the second one."""
+    """The job and a scope check at once: the first installation passes here and is withdrawn there, while GitHub is
+    asked for the second one."""
     world.named = (GIFTS, THIRD)
     made = _provider(world, key)
     made.verify()
