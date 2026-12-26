@@ -79,7 +79,7 @@ hub/contexts: device records and occupancy,2026-12-25T02:09:59Z,278.309,4,fail,2
 
 hub/contexts: hub bookings and outcomes,2026-12-25T04:19:35Z,109.909,4,pass,
 
-hub/contexts: merge obligations,2026-12-25T12:21:43Z,362.541,4,pass,
+hub/contexts: merge obligations,2026-12-26T12:40:27Z,379.324,4,fail,2027-01-10T00:00:00Z
 
 hub/contexts: pull request links and people,2026-12-25T19:52:28Z,283.382,2,pass,
 
