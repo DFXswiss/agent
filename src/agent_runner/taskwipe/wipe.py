@@ -112,7 +112,8 @@ held for a newer key epoch (`outbox_held`: never touched, they still have to rea
 the device also used (step 3), the daemon log (IDs and codes only, rotated), the rows of open tasks that refer
 to the closed one and the merge gate's references with session tags (`merge_gate_fact`, step 4: a rejection by a
 closed reviewing task still blocks its head, and a session that wrote the pull request is still kept apart from its
-verdicts). No auto-merge attempt row of the task stays: each goes in step 4 once the gate `auto_merge` lets the wipe through, also the row of a link the watch could not open of a
+verdicts). No auto-merge attempt row of the task stays: each goes in step 4 once the gate `auto_merge`
+lets the wipe through, also the row of a link the watch could not open of a
 task the device holds nothing else of (`HELD` finds that task). The runner's PostgreSQL keeps
 deleted rows as dead row versions in its data files and WAL until the space is reused (normal autovacuum; no `VACUUM
 FULL`, which would not reach the WAL or a clone either); of an operation's result and answer, and of the task's event
@@ -922,8 +923,9 @@ class Wiper:
     async def _drop_cached(self, task_id: str) -> tuple[int, int]:
         """Remove the blobs only the task used (module docstring, step 3); (paths, bytes). The blob store's
         exclusive lock is held from before the usage is read until the blobs went, so no restore of a checkpoint sealed
-        before 2026-12-12 reads a blob while it goes. Since the ADR-072 addendum of 2026-12-12 no checkpoint records or writes a blob (until then a checkpoint recorded its blobs before it took the shared
-        lock). Without a store no blob is removed."""
+        before 2026-12-12 reads a blob while it goes. Since the ADR-072 addendum of 2026-12-12 no checkpoint records
+        or writes a blob (until then a checkpoint recorded its blobs before it took the shared lock). Without a store no
+        blob is removed."""
         lock = await bulkio.run(blob_lock, self.blobs)
         if lock is None:
             return 0, 0
