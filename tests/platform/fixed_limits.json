@@ -2061,6 +2061,9 @@
   "src/agent_runner/workvm/service.py": {
    "GUEST_LINKS_MAX": "answer"
   },
+  "src/agent_runner/workvm/unsaved.py": {
+   "LEFT_LIMIT": "size"
+  },
   "src/agent_runner/workvm/records.py": {
    "ENDED_LIMIT": "page"
   },

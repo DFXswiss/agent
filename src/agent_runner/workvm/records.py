@@ -394,6 +394,12 @@ async def mirror(db: Any, workvm_id: str, session_id: str, root: str) -> dict[st
     return {str(path): str(sha) for path, sha in manifest.items()}
 
 
+async def mirrored(db: Any, workvm_id: str) -> bool:
+    """Whether any session ever mirrored files into the VM, the whole workspace or a part of it."""
+    rows = await _rows(db, "SELECT count(*) AS n FROM runner.workvm_mirror WHERE workvm_id = %s", (workvm_id,))
+    return int(rows[0]["n"]) > 0
+
+
 async def set_mirror(
     db: Any, workvm_id: str, session_id: str, root: str, *, manifest: Mapping[str, str], at: datetime
 ) -> None:
