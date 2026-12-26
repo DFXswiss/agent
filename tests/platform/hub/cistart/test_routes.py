@@ -25,7 +25,7 @@ from tests.platform.hub.cistart.support import (
     starts_path,
 )
 from tests.platform.hub.conftest import switched_off
-from tests.platform.hub.contexts.support import Checkpoints, error
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.merging.support import (
     HEAD,
     hosted_client,
@@ -167,8 +167,8 @@ def test_the_controller_refuses_with_its_own_reason(checkpoints: Checkpoints) ->
         {"event": "refused", "state": "refused", "reason": "unknown_check", "checks": 1},
     )
     # a refused end needs its reason, a taken one none
-    assert device_end(checkpoints, made["id"], "refused")[0] == 400
-    assert device_end(checkpoints, made["id"], "taken", "unknown_check")[0] == 400
+    assert device_end(checkpoints, made["id"], "refused", checked=False)[0] == 400
+    assert device_end(checkpoints, made["id"], "taken", "unknown_check", checked=False)[0] == 400
 
 
 def test_an_open_start_no_controller_took_expires(checkpoints: Checkpoints) -> None:
@@ -246,7 +246,7 @@ def test_the_controller_refuses_no_reason_the_hub_judges(checkpoints: Checkpoint
     status, made = ask(checkpoints, checkpoints.scene.writer, 54)
     assert status == 200, made
     for reason in ("not_the_head", "not_open", "expired"):
-        assert device_end(checkpoints, made["id"], "refused", reason)[0] == 400
+        assert device_end(checkpoints, made["id"], "refused", reason, checked=False)[0] == 400
 
 
 def test_a_device_neither_reads_nor_ends_a_start_of_another_workgroup(checkpoints: Checkpoints) -> None:
@@ -310,8 +310,9 @@ def test_the_starts_of_a_pull_request_are_paged_newest_first(checkpoints: Checkp
     assert ([item["id"] for item in second["starts"]], second["cut"]) == ([older[-1]], False)
     reviewed(checkpoints, 58)
     assert listed(checkpoints, writer, 58, before=made["id"])[0] == 400  # a start of another pull request
-    status, body = listed(checkpoints, writer, 57, before="not-an-id")
-    assert (status, body["detail"]["pointers"]) == (400, ["/before"])
+    for value in ("not-an-id", ""):
+        status, body = listed(checkpoints, writer, 57, before=value, checked=False)
+        assert (status, body["detail"]["pointers"]) == (400, ["/before"]), value
 
 
 def test_a_page_of_the_starts_holds_the_named_limit_and_the_total(
@@ -336,16 +337,20 @@ def test_a_page_of_the_starts_holds_the_named_limit_and_the_total(
     monkeypatch.setattr(store, "STARTS_TOTAL_MAX", 3)
     assert listed(checkpoints, writer, 57, limit="1")[1]["total"] == 4
     for value in ("0", "51", "x", ""):
-        status, body = listed(checkpoints, writer, 57, limit=value)
+        status, body = listed(checkpoints, writer, 57, limit=value, checked=False)
         assert (status, body["detail"]["pointers"]) == (400, ["/limit"]), value
 
 
 def test_the_query_of_the_list_is_checked(checkpoints: Checkpoints) -> None:
+    """Each query is out of form for the contract too, so the test sends it without the harness's contract check."""
     reader = checkpoints.scene.reader.browser
     path = starts_path(checkpoints)
-    assert error(reader.get(path, params={"repo": "no-slash", "number": "1"}))[0] == 400
-    assert error(reader.get(path, params={"repo": "dfxswiss/agent", "number": "0"}))[0] == 400
-    assert error(reader.get(path, params={"repo": "dfxswiss/agent"}))[0] == 400
+    for query in (
+        {"repo": "no-slash", "number": "1"},
+        {"repo": "dfxswiss/agent", "number": "0"},
+        {"repo": "dfxswiss/agent"},
+    ):
+        assert error(reader.get(path, params=query, extensions=NOT_CONTRACT))[0] == 400, query
 
 
 @switched_off

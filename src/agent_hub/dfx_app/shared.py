@@ -66,6 +66,7 @@ def build(config: Any, pool: Any, *, fetch: Fetch = socket_key.fetch, **options:
     if reader is not None and reader.public_key().public_numbers() == key.public_key().public_numbers():
         raise DfxAppError("key_reused")
     options.setdefault("binding", org_binding.org_bound(pool))
+    options.setdefault("further", org_binding.further_bound(pool))
     # read only by `DfxAppProvider.verify_head_read`, which the job calls only while `head_read_installation` is on
     options.setdefault("head_read", org_binding.head_read_bound(pool))
     return DfxAppProvider(

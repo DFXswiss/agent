@@ -251,6 +251,19 @@ def sk_key_blob(point: bytes, application: str) -> bytes:
     return _string(SK_ECDSA) + _string(NISTP256) + _string(point) + _string(application.encode("ascii"))
 
 
+def parse_sk_key_blob(blob: bytes) -> tuple[bytes, str]:
+    """`(point, application)` of an approval passkey's public key blob; anything else is `header_invalid`."""
+    key_type, pos = _read(blob, 0)
+    curve, pos = _read(blob, pos)
+    point, pos = _read(blob, pos)
+    application, pos = _read(blob, pos)
+    if key_type != SK_ECDSA or curve != NISTP256 or pos != len(blob):
+        fail("header_invalid")
+    found = _ascii(application)
+    sk_key_blob(point, found)  # the point's form and a printable application
+    return point, found
+
+
 def sk_key_line(point: bytes, application: str) -> str:
     """`sk-ecdsa-sha2-nistp256@openssh.com <base64 blob>`."""
     return SK_ECDSA.decode("ascii") + " " + base64.b64encode(sk_key_blob(point, application)).decode("ascii")

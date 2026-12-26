@@ -154,6 +154,7 @@ def test_the_records_of_a_pull_request_newest_first_in_pages(
     assert pages(desk, path) == [[str(item.id) for item in reversed(written)][i : i + 2] for i in (0, 2, 4)]
     refusals = (
         "17",
+        "",
         "2026-12-23T10:00:00.000000Z",
         f"2026-13-40T10:00:00.000000Z,{written[0].id}",
         f"2026-12-23T10:00:00.000Z,{written[0].id}",  # milliseconds only: the cursor keeps the exact time

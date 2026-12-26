@@ -37,7 +37,6 @@ import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from types import ModuleType
@@ -188,7 +187,7 @@ def free_port() -> int:
 def server() -> Iterator[str]:
     """The connection string of a PostgreSQL server of this run alone; it and its data are gone at the end."""
     binaries = programs()
-    with tempfile.TemporaryDirectory(prefix="response-time-") as directory:
+    with times.scratch("response-time-") as directory:
         data = Path(directory, "data")
         data.mkdir()
         prefix: list[str] = []
@@ -214,7 +213,7 @@ def server() -> Iterator[str]:
         finally:
             try:
                 run(control, "-D", str(data), "-w", "-m", "immediate", "stop")
-            except Unmeasured as error:  # the measurement stands; after a failed start there may be nothing to stop
+            except (Unmeasured, OSError) as error:  # the measurement stands; a failed start may leave nothing to stop
                 print(f"the server was not stopped: {error}", file=sys.stderr)
 
 
@@ -233,7 +232,7 @@ def measure(endpoint: str, tests: Sequence[str], file: Path) -> int:
     """Run the tests until the hub answered the endpoint in one, and enter that measurement; 0, or 1 when one of the
     tests that ran failed."""
     failed = 0
-    with server() as postgres, tempfile.TemporaryDirectory(prefix="response-time-log-") as directory:
+    with server() as postgres, times.scratch("response-time-log-") as directory:
         for number, test in enumerate(tests):
             log = Path(directory, f"{number}.log")
             code = run_test(test, postgres, log)

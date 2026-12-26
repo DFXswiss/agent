@@ -7,6 +7,7 @@ from typing import Any
 
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import HEAD, pull, repo_id, set_pull
+from tests.platform.hub.orgs.support import new_id
 
 REPO = "DFXswiss/agent"
 """The scene's kept repository, in another case: the hub stores it in lower case."""
@@ -67,12 +68,15 @@ def ask(checkpoints: Checkpoints, actor: Any, number: int, **extra: Any) -> tupl
     return error(client.post(starts_path(checkpoints), json=body))
 
 
-def listed(checkpoints: Checkpoints, actor: Any, number: int, **query: str) -> tuple[int, Any]:
-    """`GET .../ci-starts?repo=&number=` with the further `query` (`before`, `limit`) by `actor`."""
+def listed(
+    checkpoints: Checkpoints, actor: Any, number: int, *, checked: bool = True, **query: str
+) -> tuple[int, Any]:
+    """`GET .../ci-starts?repo=&number=` with the further `query` (`before`, `limit`) by `actor`; `checked` false: a
+    query out of form, whose refusal is the hub's to give (no check against the contract)."""
     checkpoints.outbox.hub.clock.advance(1)
     client = getattr(actor, "browser", actor)
     params = {"repo": REPO, "number": str(number), **query}
-    return error(client.get(starts_path(checkpoints), params=params))
+    return error(client.get(starts_path(checkpoints), params=params, extensions={"contract": checked}))
 
 
 def device_open(checkpoints: Checkpoints, device: Any = None) -> tuple[int, Any]:
@@ -82,11 +86,19 @@ def device_open(checkpoints: Checkpoints, device: Any = None) -> tuple[int, Any]
 
 
 def device_end(
-    checkpoints: Checkpoints, start: str, outcome: str, reason: str | None = None, device: Any = None
+    checkpoints: Checkpoints,
+    start: str,
+    outcome: str,
+    reason: str | None = None,
+    device: Any = None,
+    *,
+    checked: bool = True,
 ) -> tuple[int, Any]:
-    """`POST /v1/device/ci-starts/{start}` by the scene's device (or `device`)."""
+    """`POST /v1/device/ci-starts/{start}` by the scene's device (or `device`); `checked` as of `listed`, for a body
+    out of form."""
     checkpoints.outbox.hub.clock.advance(1)
-    return error(checkpoints.client(device).post(f"{DEVICE}/{start}", json={"outcome": outcome, "reason": reason}))
+    body = {"outcome": outcome, "reason": reason}
+    return error(checkpoints.client(device).post(f"{DEVICE}/{start}", json=body, extensions={"contract": checked}))
 
 
 def other_workgroup(checkpoints: Checkpoints, start: str) -> None:
@@ -104,9 +116,10 @@ def copies(checkpoints: Checkpoints, start: str, count: int) -> list[str]:
     for index in range(1, count + 1):
         row = desk.rows(
             "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, created_at,"
-            " ended_at, device_id) SELECT gen_random_uuid(), org_id, wg_id, repo, number, head_sha, checks, actor_id,"
+            " ended_at, device_id) SELECT %s, org_id, wg_id, repo, number, head_sha, checks, actor_id,"
             " 'taken', created_at - make_interval(secs => %s), created_at, actor_id FROM hub.ci_start WHERE id = %s"
             " RETURNING id",
+            new_id(),
             index,
             start,
         )
