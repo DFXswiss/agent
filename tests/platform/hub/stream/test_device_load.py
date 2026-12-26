@@ -163,7 +163,8 @@ def test_a_runner_that_sends_the_expected_disk_figures_stays_connected(
     client = live.device(device_key(hub.keys, scene.device, scene.org))
     assert client.hint()["type"] == "hello"
     kept = {**CAPACITY, "disk_container_free_mib": 500_000, "disk_container_size_mib": 900_000}
-    client.heartbeat({**kept, "disk_container_expected_mib": 16_384, "disk_work_expected_mib": 0})
+    sent = {**kept, "disk_container_expected_mib": 16_384, "disk_work_expected_mib": 0}
+    client.send_raw(json.dumps({"type": "heartbeat", "capacity": sent, "sessions": [], "vms": []}))
     assert wait_for(lambda: current(hub, scene.device.id)[2] == kept)
     client.heartbeat({**kept, "vm_slots_free": 0})
     assert wait_for(lambda: current(hub, scene.device.id)[2] == {**kept, "vm_slots_free": 0})

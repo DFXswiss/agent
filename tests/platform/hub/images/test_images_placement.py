@@ -682,6 +682,9 @@ def test_an_image_build_is_placed_beside_an_open_grant_where_the_room_holds_both
     need = vm_size.memory_mib(4, "M6", CAPACITY["vm_memory_budget_mib"])
     _task, session = placing.desk.started()
     now = placing.hub.clock()
+    # the session waits longer for its VM than its reservation holds, so only the grant counts
+    waited = now - diskroom.PENDING - timedelta(seconds=1)
+    placing.world.rows("UPDATE hub.session SET placed_at = %s WHERE id = %s RETURNING id", waited, session)
     granted = HOST_FREE - need + over_mib
     placing.world.rows(GRANT, session, first.id, f"{1:016x}", granted, now, now + timedelta(minutes=2), now, first.id)
     build_id = _row(placing, store.WAITING, cpus=4)
@@ -695,9 +698,11 @@ def test_an_image_build_is_placed_beside_an_open_grant_where_the_room_holds_both
 
 
 def _figures(placing: Placing, free_mib: int) -> dict[str, Any]:
-    """The capacity of a heartbeat that measures `free_mib` free in the container and no growth at the hub's clock
-    (DISK-MEASURED.md), with the time of the measurement (`diskroom.MEASURED_AT`)."""
+    """The capacity of a heartbeat that measures `free_mib` free in the container above its reserve
+    (`diskroom.reserve_mib`, DISK-FREE.md) at the hub's clock, with the time of the measurement
+    (`diskroom.MEASURED_AT`)."""
     now = placing.hub.clock()
+    free_mib += diskroom.reserve_mib()
     measured = {disk.CONTAINER_FREE: free_mib, disk.CONTAINER_GROWTH: 0, diskroom.MEASURED_AT: int(now.timestamp())}
     return {**MEASURED, **measured}
 
@@ -1145,7 +1150,7 @@ def test_a_heartbeat_between_the_reads_of_the_figures_and_of_the_reservations_ad
         if armed:  # the device's next heartbeat: half a build free, measured after the start
             armed.clear()
             now_s = int(placing.hub.clock().timestamp())
-            changed = json.dumps({disk.CONTAINER_FREE: need // 2, diskroom.MEASURED_AT: now_s})
+            changed = json.dumps({disk.CONTAINER_FREE: diskroom.reserve_mib() + need // 2, diskroom.MEASURED_AT: now_s})
             placing.world.rows(HEARTBEAT, changed, placing.hub.clock(), first.id)
         return real(connection, devices, now, **values)
 
@@ -1199,7 +1204,7 @@ def test_a_heartbeat_without_the_time_of_its_measurement_never_ends_a_started_bu
     first, second = placing.devices
     found = _beat(placing, 1, 0)
     unstamped = {key: value for key, value in found[0].items() if key != diskroom.MEASURED_AT}
-    unstamped[disk.CONTAINER_FREE] = need + need // 2
+    unstamped[disk.CONTAINER_FREE] = diskroom.reserve_mib() + need + need // 2
     placing.desk.online(first, unstamped)
     builds = [_row(placing, store.WAITING, created=placing.hub.clock() - timedelta(seconds=2 - n)) for n in range(2)]
     assert placing.place() == 1
@@ -1222,8 +1227,9 @@ def test_a_heartbeat_without_the_time_of_its_measurement_never_ends_a_started_bu
 def test_a_build_records_a_disk_beyond_the_range_of_a_four_byte_integer(placing: Placing) -> None:
     """The clone of a build takes at least the clone base a device reports (`capacity.disk.clone_mib`), which the
     scheduler reads up to the largest `count` (2^53 - 1 MiB, `counters.count`): `disk_mib` is a `bigint`, so a device
-    that reports that base and that much free disk takes the build and the build records exactly that disk."""
-    largest = 2**53 - 1
+    that reports the largest free disk and all of it above its reserve as that base takes the build, and the build
+    records exactly that disk."""
+    largest = 2**53 - 1 - diskroom.reserve_mib()
     first = placing.devices[0]
     _beat(placing, 1, 0)
     placing.desk.online(first, {**_figures(placing, largest), disk.BASE: largest})
@@ -1280,7 +1286,9 @@ def test_the_build_is_judged_by_its_own_size_beside_its_workgroups_pending_sessi
     to the workgroup's own placed session whose VM does not exist yet - a VM of the session size - stays promised with
     what it takes at its start, as for every placement (ADR-2928)."""
     placing.world.rows("UPDATE hub.wg SET session_vm_cpus = 12 WHERE id = %s RETURNING id", placing.desk.wg)
+    placing.desk.offline(placing.executor)  # the session goes to a build device
     _task, session = placing.desk.started()
+    online(placing.central, placing.executor)
     found = placing.world.rows("SELECT device_id::text FROM hub.session WHERE id = %s AND vm_id IS NULL", session)
     holder = next(actor for actor in placing.devices if actor.id == found[0][0])
     other = next(actor for actor in placing.devices if actor.id != holder.id)
