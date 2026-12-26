@@ -1,0 +1,20 @@
+const fn = (impl = () => undefined) => {
+  const once = [];
+  const f = (...a) => { f.mock.calls.push(a); return (once.shift() ?? impl)(...a); };
+  f.mock = { calls: [] };
+  f.mockImplementation = (i) => { impl = i; return f; };
+  f.mockImplementationOnce = (i) => { once.push(i); return f; };
+  f.mockResolvedValue = (v) => f.mockImplementation(async () => v);
+  f.mockResolvedValueOnce = (v) => f.mockImplementationOnce(async () => v);
+  f.mockReturnValue = (v) => f.mockImplementation(() => v);
+  f.mockReset = f.mockClear = f.mockRestore = () => f;
+  return f;
+};
+const spyOn = (o, k) => (o[k] = fn(o[k].bind(o)));
+const noop = () => undefined;
+const more = { useRealTimers: noop, useFakeTimers: noop, restoreAllMocks: noop, clearAllMocks: noop, resetAllMocks: noop, unstubAllGlobals: noop, stubGlobal: noop, stubEnv: noop, unstubAllEnvs: noop, setConfig: noop };
+export const vi = { fn, spyOn, hoisted: (f) => f(), mock: noop, ...more };
+const none = Object.assign(() => undefined, { each: () => noop, skip: noop, skipIf: () => noop, runIf: () => noop });
+export const describe = none, it = none, test = none, afterEach = noop, beforeEach = noop, beforeAll = noop, afterAll = noop;
+const any = new Proxy(noop, { get: (_, k) => (k === 'then' ? undefined : any), apply: () => undefined });
+export const expect = Object.assign(() => any, { extend: noop, any: noop, objectContaining: noop, stringContaining: noop, stringMatching: noop, arrayContaining: noop });
