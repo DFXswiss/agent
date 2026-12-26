@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["day", "date"],
+    ["session_id", "uuid"],
+    ["tokens", "bigint"],
+    ["value", "bigint"]
+  ],
+  "primary_key": ["org_id", "day", "session_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the tokens and their value per UTC day and session (ADR-1010 section 4a, migration 20261226115850_cost_day)"
+    ],
+    "primary_key": [
+      "ADR-1010 section 4a"
+    ]
+  }
+}

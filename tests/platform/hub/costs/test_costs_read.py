@@ -4,7 +4,8 @@
   consumption`, ADR-477), its real costs the sum of their charges plus the charges without a task; the split per
   person, per type, per model, per bucket and per task adds up to the same totals;
 - the responsible person: the assignee, else the opener (a captured task's owner, else the author of the first
-  `task.meta` by a user or an agent), else the owner, each as the person an agent acts for; never "unknown";
+  `task.meta` by a user or an agent), else the owner, each as the person an agent acts for; never "unknown"; the opener
+  the hub keeps with the task (`costs.openers`) changes no answer;
 - who reads: every active member reads the whole organization, a task of a workgroup the caller does not read is
   listed without its state; anyone else is `404 not_found`; off, the routes do not exist;
 - the read log, the lists with `people=all` / `tasks=all` and the pages of a person's tasks.
@@ -17,12 +18,12 @@ from typing import Any
 
 import pytest
 
-from agent_hub.costs import read, record
+from agent_hub.costs import openers, read, record
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.monitoring import rollup
 from tests.platform.hub.billing.support import Bill
-from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.conftest import HubDatabase, switched_off
 from tests.platform.hub.costs.support import OPUS, SONNET, Costs
 from tests.platform.hub.orgs.support import new_id
 
@@ -278,6 +279,58 @@ def test_the_responsible_person(costs: Costs) -> None:
     # a person without costs answers zeros
     nobody = costs.person(new_id())
     assert (nobody["tasks"], nobody["totals"]["computed_micro_usd"], nobody["totals"]["tasks"]) == ([], 0, 0)
+
+
+def test_the_openers_entered_later_change_no_answer(
+    costs: Costs, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job `costs.openers` enters the author of the first `task.meta` of tasks stored without it, some per
+    transaction: the answers before, with a part of them and after are the same bytes. It passes over a task another
+    transaction holds and enters it later; a captured task and one without such an event keep none."""
+    scene = costs.scene
+    admin_agent = costs.agent(scene.admin.id)
+    tasks: dict[str, str] = {}
+    for name in ("agent", "captured", "silent", "held", "user"):
+        tasks[name], session = costs.session()
+        costs.usage(session, **_delta(10, 10 + len(tasks)))
+        if name == "captured":
+            costs.captured(tasks[name], session)
+    costs.meta(tasks["agent"], scene.writer.id, scope=new_id())
+    costs.meta(tasks["agent"], scene.device.id, kind="device")
+    costs.meta(tasks["agent"], admin_agent, kind="agent")
+    for name in ("agent", "captured", "held", "user"):
+        costs.meta(tasks[name], scene.reader.id)
+
+    def answers() -> list[bytes]:
+        found = (
+            costs.get(params={"tasks": "all"}),
+            *(costs.get_person(actor.id) for actor in (scene.admin, scene.reader, scene.writer)),
+        )
+        return [response.content for response in found]
+
+    def entered() -> dict[str, str]:
+        stored = dict(costs.rows("SELECT id::text, opener_id::text FROM hub.task WHERE opener_id IS NOT NULL"))
+        return {name: stored[task] for name, task in tasks.items() if task in stored}
+
+    def run() -> int:
+        return openers.run(costs.hub.app.state.hub, sleep=lambda _seconds: None)
+
+    monkeypatch.setattr(openers, "ROWS", 2)
+    before = answers()
+    assert entered() == {}
+    with migrated_db.admin(autocommit=False) as other:
+        other.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (tasks["held"],))
+        run()
+    assert entered() == {"agent": admin_agent, "user": scene.reader.id}
+    assert answers() == before
+    assert run() == 1
+    assert entered() == {"agent": admin_agent, "user": scene.reader.id, "held": scene.reader.id}
+    assert answers() == before
+    assert run() == 0
+    # the reads take the opener kept with the task
+    costs.execute("UPDATE hub.task SET opener_id = %s WHERE id = %s", scene.writer.id, tasks["held"])
+    listed = {row["task_id"]: row["responsible_id"] for row in costs.overview(tasks="all")["top_tasks"]}
+    assert listed[tasks["held"]] == scene.writer.id
 
 
 def test_the_market_prices_are_an_admins(costs: Costs, world_of_costs: dict[str, str]) -> None:

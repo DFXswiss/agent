@@ -192,16 +192,17 @@ Each runs in a thread of the serving process (`agent-hub-job`), none in the even
 
 ## The other jobs
 
-The other 81 of the 104 registered jobs also run in threads of the serving process.
+The other 83 of the 106 registered jobs also run in threads of the serving process.
 By their descriptions they send a few statements or wait for GitHub, and hold the interpreter for a few ms a pass at most (**guess**; their code was not read line by line):
 
 - **Every 1 to 5 s:** `github_budgets.fold`, `pulls.sync_overview`, `workitems.follow`, `automation.rules`, `automerge.hub_decide`, `billing.settle`, `pulls.page_link`, `stream.presence_expire`.
-- **Every 10 or 15 s:** `coordinator.writes`, `github_budgets.hub_meter`, `merging.execute`, `models.dfx_keys`, `monitoring.session_counts`, `orgs.access_totals`, `prflow.ready`, `records.contained`, `records.outside_light`, `records.outside_merge`, `records.outside_write`, `requests.expire`, `failover.sweep`, `health.backup_state`, `monitor.sweep`.
+- **Every 10 or 15 s:** `coordinator.writes`, `costs.days`, `github_budgets.hub_meter`, `merging.execute`, `models.dfx_keys`, `monitoring.session_counts`, `orgs.access_totals`, `prflow.ready`, `records.contained`, `records.outside_light`, `records.outside_merge`, `records.outside_write`, `requests.expire`, `failover.sweep`, `health.backup_state`, `monitor.sweep`.
 - **Every 30 s:** `deliveryledger.compare`, `device.decision_carry`, `earlystop.decide`, `failover.watchdog`, `health.memory_release`, `images.loop`, `movedtarget.decide`, `operations.expire`, `prflow.dispatch`, `prflow.live`, `prompts.route_starts`, `release.facts`, `release.overview`, `release.trust`, `sessions.overflow`.
 - **Every 60 s:** `agents.restore_bound`, `attention.backfill`, `attention.recheck`, `audit.checkpoint`, `autofix.sweep`, `centralbuilds.loop`, `contexts.pr_watch_outcomes`, `contexts.pr_watch_untold`, `contexts.pulls_done`, `deploy.attention`.
 - **Also every 60 s:** `health.restarts`, `health.subscription_state`, `invites.expire_packages`, `launcher.expire`, `milestones.evaluate`, `pulls.linked`, `pulls.merge_obligations`, `pulls.open_history`, `request_nonce.purge`, `runplace.switched_off`, `storage.textfile`, `supervision.sweep`, `urgency.sweep`.
 - **Every 150 s to 10 min:** `glance.stages`, `agents.unclaimed_purge`, `auth.orphan_registrations`, `dates.due`, `dfx_app.verify`, `monitoring.rollup`, `subscriptions.prune_history`, `subscriptions.prune_steps`, `attachments.expire`, `contexts.expire`, `outbox.prune_receipts`, `pulls.sync_repos`.
 - **Every hour:** `auth.ceremony_purge`, `credentials.prune_notices`, `device.bind_context`, `notifications.bind_context`, `orgs.fill_member_spans`, `push.bind_context`, `storage.context_retention`, `usage.bind_config`.
+- **Every day:** `costs.openers`.
 
 `health.memory_release` calls the C library through `ctypes`, which gives the lock up for the call.
 

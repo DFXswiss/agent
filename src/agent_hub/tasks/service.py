@@ -93,6 +93,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.keys import Principal
 from agent_hub.capacity import rebalance, room
 from agent_hub.config import ModelCatalog
+from agent_hub.costs.attribution import first_meta
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import is_uuid7, uuid7
 from agent_hub.device import runner_version
@@ -738,8 +739,9 @@ def create_task(
         inserted = connection.execute(
             "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at,"
             " github_identity, analysis, agent_profile, status, urgency, assignee_id, topic_id, model_id, handling,"
-            " model_by_role) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
-            " ON CONFLICT (id) DO NOTHING RETURNING id",
+            " model_by_role, opener_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+            # the author of the first `task.meta`, as the reader would look it up (`agent_hub.costs.attribution`)
+            f" {first_meta('%s', '%s')}) ON CONFLICT (id) DO NOTHING RETURNING id",
             (
                 task_id,
                 org_id,
@@ -759,6 +761,8 @@ def create_task(
                 model_id,
                 stored_handling,
                 by_role,
+                task_id,
+                wg_id,
             ),
         ).fetchone()
         if inserted is None:  # a concurrent create of the same task_id with other events committed first

@@ -60,6 +60,10 @@ current address per subscription record and organization, kept from the restored
 (migration `20261224090137_subscription_address_head`), and the token use of a subscription per hour, summed from the
 restored rows of `subscription_usage` (migration `20261225031248_subscription_usage_hour`), so the restored hub holds
 the source's rows."""
+BUILDING_EXCLUDED = "cost_day_org"
+"""The table no export carries that a restore marks: every organization with a restored hour row stands as
+`building`, so the job `costs.days` sums its rows (migration `20261226115850_cost_day`); until then the sums themselves
+are empty."""
 OPEN_NUMBERS = (
     "SELECT wg_id::text, vm_id, sum(sessions)::integer FROM (SELECT wg_id, vm_id, sessions FROM hub.session_open_count"
     " UNION ALL SELECT wg_id, vm_id, sessions FROM hub.session_open_delta) x GROUP BY 1, 2 HAVING sum(sessions) <> 0"
@@ -108,6 +112,11 @@ def assert_excluded_restored(target: HubDatabase, source: HubDatabase, table: st
         assert open_numbers(target) == expected, table
     elif table in REFILLED_EXCLUDED:
         assert table_rows(target, table) == table_rows(source, table) != [], table
+    elif table == BUILDING_EXCLUDED:
+        with target.admin() as connection:
+            marked = connection.execute("SELECT org_id, state, cursor_day FROM hub.cost_day_org ORDER BY 1").fetchall()
+            orgs = connection.execute("SELECT DISTINCT org_id FROM hub.cost_hour ORDER BY 1").fetchall()
+        assert marked == [(org, "building", None) for (org,) in orgs] != [], table
     else:
         assert table_rows(target, table) == SEEDED_EXCLUDED_ROWS.get(table, []), table
 

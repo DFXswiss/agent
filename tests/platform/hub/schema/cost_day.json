@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["day", "date"],
+    ["source", "text"],
+    ["spread", "boolean"],
+    ["quantity", "bigint[]"],
+    ["amount", "bigint[]"],
+    ["unpriced", "bigint"]
+  ],
+  "primary_key": ["org_id", "day", "source", "spread"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the computed costs per UTC day and type, as 24 running sums over the hours of the day (ADR-1010 section 4a, migration 20261226115850_cost_day)"
+    ],
+    "primary_key": [
+      "ADR-1010 section 4a"
+    ]
+  }
+}

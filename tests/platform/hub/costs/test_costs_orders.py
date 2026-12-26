@@ -26,7 +26,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.costs import periods, read, record
+from agent_hub.costs import kept, periods, read, record
 from agent_hub.crypto.encoding import format_time
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.costs.support import Costs
@@ -285,14 +285,15 @@ def test_the_rates_in_their_order(costs: Costs) -> None:
     assert rates["price_list_versions"] == sorted(VERSIONS)
 
 
-def test_the_rates_are_ordered_by_the_query_whatever_the_plan(costs: Costs) -> None:
+@pytest.mark.parametrize("source", [kept.HOURS, kept.DAYS])
+def test_the_rates_are_ordered_by_the_query_whatever_the_plan(costs: Costs, source: str) -> None:
     """Review 1 at ff3c8b5: `SELECT DISTINCT` promises no order. With sorting switched off, PostgreSQL removes the
     duplicates of the token bases and of the price list versions in a hash aggregate, whose order is that of the
     hashes; only the statements' own `ORDER BY` puts them in order. The plan is checked, so the test cannot pass by a
     plan that happens to sort."""
     _rates_scene(costs)
     span = periods.span(period="range", start=format_time(START), end=None, bucket=None, tz=None, now=costs.now())
-    base, params = read._base(False), read.span_params(UUID(costs.org), span, None)
+    base, params = read._base(source, False), read.span_params(UUID(costs.org), span, None)
     with costs.hub.pool.connection() as connection, connection.transaction():
         connection.execute("SET LOCAL enable_sort = off")
         # switching sorting off prices every sort at `disable_cost` (about 10^10), which lifts the statements far above
@@ -300,9 +301,10 @@ def test_the_rates_are_ordered_by_the_query_whatever_the_plan(costs: Costs) -> N
         # shard 54), a hub statement over the budget that only this test's planner switch makes; the hub's own reads
         # turn JIT off the same way where it costs more than it saves (`agent_hub.monitoring.capacity._no_jit`)
         connection.execute("SET LOCAL jit = off")
-        for statement in (read._BASES, read._VERSIONS):
+        for statement in (read.BASES[source], read._VERSIONS):
             plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + base + statement, params))
             assert "HashAggregate" in plan, plan
-        rates = read._rates(connection, base, params, admin=True)
+        rows = read.gather(connection, base, read.rates(source), params)
+        rates = read._rates(connection, rows, params, admin=True)
     assert rates["token_bases"] == sorted(BASES)
     assert rates["price_list_versions"] == sorted(VERSIONS)

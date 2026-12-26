@@ -18,7 +18,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.costs import periods, value
+from agent_hub.costs import kept, periods, value
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from tests.platform.contracts.harness import CONTRACTS
 from tests.platform.hub.billing.support import Bill
@@ -676,13 +676,16 @@ def test_the_statements_read_by_index(ai: Value) -> None:
     top = ai.hour()
     span = periods.span(period="7d", start=None, end=None, bucket=None, tz=None, now=ai.costs.now())
     released: dict[str, list[UUID]] = {"released": [], "pooled": []}
-    params = value._params(UUID(ai.org), span, ai.costs.now(), released) | {"cost": 0, "total": 0}
+    params = value._params(UUID(ai.org), span, ai.costs.now(), released)
     _task, session = ai.costs.session()
     ai.tokens(session, top - H, 1, 1)
     with ai.costs.hub.pool.connection() as connection, connection.transaction():
         connection.execute("SET LOCAL enable_seqscan = off")
-        plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + value._BASE + value._TOTALS, params))
-        assert "cost_hour_org_hour" in plan, plan
+        for source, index in ((kept.HOURS, "cost_hour_org_hour"), (kept.DAYS, "cost_day_delta_org_hour")):
+            statement = value._base(source, *value._SETS) + value._TOTALS
+            plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + statement, params))
+            assert index in plan, plan
+            assert "Seq Scan on cost_" not in plan, plan
 
 
 USAGE_ROWS = (

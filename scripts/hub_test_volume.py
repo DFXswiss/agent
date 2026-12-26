@@ -1216,7 +1216,7 @@ class Seeder:
 
         - the first `value_tasks` of `tasks` get one stopped session each with `value_hours` token hours of
           `hub.cost_hour` (`source` `tokens`, the models of `VALUE_MODELS` in turn) in the last `VALUE_SPAN_HOURS`;
-        - the responsible person (`agent_hub.costs.attribution.RESPONSIBLE`): of every task but each
+        - the responsible person (`agent_hub.costs.attribution.responsible`): of every task but each
           `value_people + 1`-th the next of the first `value_people` of `people` as its assignee, else the founder;
         - the first `value_subscriptions` of `subscriptions` (counted by their use mirror) were created every three days
           from 40 days ago on and get the tiers of `VALUE_TIERS` in turn, assigned by the founder; the tiers of

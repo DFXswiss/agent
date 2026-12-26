@@ -78,6 +78,19 @@ KEPT_COUNTS = frozenset(
     }
 )
 """The kept counts of the task counters (ADR-108 section 1b, `agent_hub.tasks.kept`)."""
+KEPT_COSTS = frozenset(
+    {
+        "cost_day_delta",
+        "cost_day",
+        "cost_day_task",
+        "cost_day_task_hours",
+        "cost_day_session",
+        "cost_day_model",
+        "cost_day_task_model",
+        "cost_day_org",
+    }
+)
+"""The computed costs kept per UTC day (ADR-1010 section 4a, `agent_hub.costs.kept`)."""
 NOT_PROJECTED = frozenset(
     {
         "audit_piece_window",
@@ -88,6 +101,7 @@ NOT_PROJECTED = frozenset(
         "session_open_count",
         "session_open_delta",
         *KEPT_COUNTS,
+        *KEPT_COSTS,
         "report_cursor",
         "report_task",
         "report_topic",
@@ -100,11 +114,11 @@ NOT_PROJECTED = frozenset(
 """Tables the hub changes that no rebuilder reads or writes and that requests write while the hub runs, so the rebuild
 neither locks nor digests them: `audit_read_wait`, where a read stores its first audit row while a writer holds the
 audit lock and the read log's sweeper sets its chain place (`agent_hub.audit.readwait`). Locking it would make reads
-wait for the rebuild again, and the sweeper while it holds the audit lock (ADR-063 section 3, amendment of
-2026-12-18). And `audit_piece_window`, whose rows the same sweeper takes first in every pass (`agent_hub.audit.pieces`):
-locked, it would hold up every row the sweeper writes until the rebuild ends. And the numbers of open sessions
-`session_open_count` and `session_open_delta`, which only the owner's
-functions write (the triggers of `hub.session` and the fold of the job `monitoring.session_counts`, migration
+wait for the rebuild again, and the sweeper while it holds the audit lock (ADR-063 section 3, amendment of 2026-12-18).
+And `audit_piece_window`, whose rows the same sweeper takes first in every pass (`agent_hub.audit.pieces`): locked, it
+would hold up every row the sweeper writes until the rebuild ends. And the numbers of open sessions
+`session_open_count` and `session_open_delta`, which only the owner's functions write (the triggers of `hub.session` and
+the fold of the job `monitoring.session_counts`, migration
 `20261222182519_session_active_order`): the writer may not lock them, and the fold moves rows between them while a
 rebuild runs without changing their sums. The same holds for the figures of the sessions `session_figure` and
 `session_figure_delta` (the triggers of `hub.session`, `hub.usage_counter`, `hub.charge` and `hub.operation` and the
@@ -117,10 +131,12 @@ rebuild reads, writes or compares. And the kept counts of the task counters `KEP
 `tasks.counts` writes (ADR-108 section 1b, part 2 of #2239): no rebuilder reads or writes them, and a lock of them
 would stop the job's steps for the time of a rebuild, and with them the kept counts of every workgroup whose marked
 tasks pass `READ_PENDING_MAX` meanwhile, whose requests would then read every task, or answer `counting` above
-`PRESENT_MAX` tasks. And the projections of the reports (`agent_hub.reports.projection`, ADR-906 section 7), which the
-job `reports.project` writes while the hub runs and `agent-hub reports-reset` rebuilds in the job's own short steps:
-computing them inside this transaction took 145 s per 2,000,000 audit rows, so every writer would wait that long for
-the locks of this command."""
+`PRESENT_MAX` tasks. And the kept sums of the computed costs `KEPT_COSTS`, which only the triggers of `hub.cost_hour`
+and the job `costs.days` write (ADR-1010 section 4a): no rebuilder reads or writes them, the job compares and repairs
+them itself, and a lock of `cost_day_delta` would hold up every usage item. And the projections of the reports
+(`agent_hub.reports.projection`, ADR-906 section 7), which the job `reports.project` writes while the hub runs and
+`agent-hub reports-reset` rebuilds in the job's own short steps: computing them inside this transaction took 145 s per
+2,000,000 audit rows, so every writer would wait that long for the locks of this command."""
 
 
 def mutable_tables(connection: Connection) -> list[str]:

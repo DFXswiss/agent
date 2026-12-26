@@ -17,12 +17,19 @@ commits; the clients compute nothing (CONTRIBUTING "The frontend shows what the 
   half-even; the tier is the newest
   assignment of the organization's admin (`hub.subscription_tier_assignment`), the prices are
   `hub.subscription_tier_price` (a tier's first price also applies before it).
-- A part (task, person, model, bucket) is valued `tokens(part) x cost / tokens`, rounded half-even per part, in SQL
-  (`_spread`), so every order by a subscription value is exact.
+- A part (task, person, model, bucket) is valued `tokens(part) x cost / tokens`, rounded half-even per part in whole
+  numbers (`Whole.subscription`); an order by it computes the same value in SQL (`_spread`), so it is exact.
 
-Every sum is SQL over the base relations `tok` (the span's token rows with their bucket), `resp` (the responsible
-person of each of their tasks, `agent_hub.costs.attribution.RESPONSIBLE`) and `tf` (the tasks with a consumption:
-tokens or an API value above 0). The counted subscriptions are read once, all of them, and summed per tier here.
+Every sum is SQL over the base relations `tok` (the token rows the request reads itself, with their bucket), `tt`, `tb`
+and `tm` (the sums per task, bucket and model, from the sums the hub keeps per UTC day, `agent_hub.costs.kept`, and
+`tok`, or all from `tok` in one pass, `tg`: `agent_hub.costs.read.grouped`), `whole` (the sum of all) and `tf` (the
+tasks with a consumption - tokens or an API value above 0 - with the task's responsible person,
+`agent_hub.costs.attribution.responsible`). An answer reads all its token figures in one statement
+(`agent_hub.costs.read.gather`), so the token rows are read and summed once (ADR-1191: 100 ms for every request and
+statement). The counted subscriptions are read once, all of them, and summed per tier here; a page of them reads no
+token row.
+
+`limit` shortens the lists of the answer; `page(...)` is one page of one list alone (`agent_hub.costs.pages`).
 """
 
 from __future__ import annotations
@@ -37,9 +44,11 @@ from uuid import UUID
 from agent_hub.attention.read import readable_workgroups
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
-from agent_hub.costs.attribution import RESPONSIBLE
+from agent_hub.costs import kept, pages
+from agent_hub.costs.attribution import responsible
 from agent_hub.costs.periods import Span
 from agent_hub.costs.read import (
+    BASES,
     DIRECTIONS,
     MODELS_MAX,
     PEOPLE_MAX,
@@ -47,12 +56,15 @@ from agent_hub.costs.read import (
     TASKS_MAX,
     TASKS_OVERVIEW,
     Connection,
+    gather,
+    grouped,
     recorded_since,
     share,
     span_params,
 )
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.events import paging
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions.shared import OWNER_IN_ORG, released_in
@@ -84,64 +96,118 @@ ALWAYS = (
 )
 """The assumptions of the method, named in every answer (ADR-1164 section 5)."""
 
-TASK_SORTS = {"api": "tf.api", "subscription": "{sub}", "tokens": "tf.tokens", "number": "t.number"}
+TASK_SORTS = {"api": "tf.api", "subscription": "{sub}", "tokens": "tf.tokens", "number": "tf.number"}
 """The orders of the tasks (`tasks_sort`); `{sub}` is the task's subscription value (`_spread`)."""
 PEOPLE_SORTS = {"api": "sum(api)", "subscription": "{sub}", "tokens": "sum(tokens)", "tasks": "count(*)"}
-MODEL_SORTS = {"api": "sum(value)", "subscription": "{sub}", "tokens": "sum(quantity)"}
+MODEL_SORTS = {"api": "tm.api", "subscription": "{sub}", "tokens": "tm.tokens"}
 DEFAULT_SORT = ("api", "desc")
 """The order without a sort parameter (`agent_hub.costs.read.parse_sort` with this default)."""
 
 
 def _spread(tokens: str) -> str:
     """SQL: the subscription value of `tokens` (an SQL expression), `tokens x cost / total` rounded half-even, 0 without
-    tokens in the span (the parameters `cost` and `total`)."""
+    tokens in the span (the parameter `cost` and the tokens of the relation `whole`): the sort value of an order by it,
+    `Whole.subscription` in SQL."""
     n = f"({tokens})::numeric * %(cost)s::numeric"
-    q = f"div({n}, %(total)s::numeric)"
-    r = f"mod({n}, %(total)s::numeric)"
+    total = "(SELECT tokens FROM whole)"
+    q, r = f"div({n}, {total})", f"mod({n}, {total})"
     return (
-        f"(CASE WHEN %(total)s::numeric = 0 THEN 0 ELSE {q} + CASE WHEN 2 * {r} > %(total)s::numeric"
-        f" OR (2 * {r} = %(total)s::numeric AND mod({q}, 2) = 1) THEN 1 ELSE 0 END END)"
+        f"(CASE WHEN {total} = 0 THEN 0 ELSE {q} + CASE WHEN 2 * {r} > {total}"
+        f" OR (2 * {r} = {total} AND mod({q}, 2) = 1) THEN 1 ELSE 0 END END)"
     )
 
 
-_BASE = (
-    "WITH tok AS (SELECT c.session_id, c.task_id, c.model_id, c.quantity, c.value_micro_usd AS value, c.spread,"
-    " width_bucket(extract(epoch FROM c.hour)::float8, %(edges)s::float8[]) - 1 AS b"
-    " FROM hub.cost_hour c WHERE c.org_id = %(org)s AND c.hour >= %(start)s AND c.hour < %(end)s"
-    " AND c.source = 'tokens'),"
-    f" resp AS MATERIALIZED (SELECT t.id AS task_id, {RESPONSIBLE} AS user_id FROM hub.task t"
-    " WHERE t.id IN (SELECT task_id FROM tok)),"
-    " tf AS (SELECT tok.task_id, resp.user_id, sum(tok.quantity) AS tokens, sum(tok.value) AS api"
-    " FROM tok JOIN resp USING (task_id) GROUP BY tok.task_id, resp.user_id"
-    " HAVING sum(tok.quantity) > 0 OR sum(tok.value) > 0)"
+_SETS = {"task": ("task_id",), "bucket": ("b",), "model": ("model_id",), "whole": ("all_rows",)}
+"""The keys the token rows are summed by (`agent_hub.costs.read.grouped`)."""
+_SUMS = (
+    f"{kept.SUM}(quantity) AS tokens, {kept.SUM}(amount) AS api,"
+    f" {kept.SUM}(quantity) FILTER (WHERE spread) AS spread_tokens,"
+    f" {kept.SUM}(amount) FILTER (WHERE spread) AS spread_api"
 )
-"""The base relations of every token statement (module docstring). `resp` is materialized: the responsible person is
-computed once per task, not once per token row of the join, which also keeps the planner's estimate of a statement
-below the JIT threshold (`jit_above_cost`; JIT compiling took about 30 ms per statement on the volume data set)."""
+
+
+def _base(source: str, *sets: str) -> str:
+    """The base relations of a token statement (module docstring), summed by the named keys of `_SETS`, the tokens
+    read from `source` (`kept.source`): of the hour rows in one pass by every key (`tg`), of the kept sums from the
+    table kept by each key. The person is looked up once per task, after the sums."""
+    if source == kept.HOURS:
+        keys = {"task": ("tt", "task_id"), "bucket": ("tb", "b"), "model": ("tm", "model_id")}
+        whole = "tg WHERE by = 'whole'"
+        sums = f" tg AS ({grouped('tok', _SETS, sets, _SUMS)})," + "".join(
+            f" {name} AS (SELECT {column}, tokens, api FROM tg WHERE by = '{key}' AND (tokens > 0 OR api > 0)),"
+            for key, (name, column) in keys.items()
+            if key in sets
+        )
+    else:
+        whole = "tb"
+        sums = f" tb AS ({kept.token_buckets('tok')})," + "".join(
+            f" {name} AS (SELECT {column}, tokens, value AS api FROM ({tokens}) s),"
+            for key, name, column, tokens in (
+                ("task", "tt", "task_id", kept.tokens_per_task("tok")),
+                ("model", "tm", "model_id", kept.tokens_per_model("tok")),
+            )
+            if key in sets
+        )
+    tasks = ", tf AS " + responsible(
+        "tt s JOIN hub.task t ON t.id = s.task_id",
+        "s.task_id, t.number, t.wg_id, s.tokens::bigint AS tokens, s.api::bigint AS api",
+    )
+    return (
+        f"WITH tok AS (SELECT r.*, 1 AS all_rows FROM ({kept.TOKEN_ROWS[source]}) r),{sums}"
+        " whole AS (SELECT coalesce(sum(tokens), 0) AS tokens, coalesce(sum(spread_tokens), 0) AS spread_tokens,"
+        f" coalesce(sum(api), 0) AS api, coalesce(sum(spread_api), 0) AS spread_api FROM {whole})"
+        + (tasks if "task" in sets else "")
+    )
+
+
 _TOTALS = (
-    " SELECT coalesce(sum(quantity), 0), coalesce(sum(quantity) FILTER (WHERE spread), 0), coalesce(sum(value), 0),"
-    " coalesce(sum(value) FILTER (WHERE spread), 0), (SELECT count(*) FROM tf),"
-    " (SELECT count(DISTINCT user_id) FROM tf) FROM tok"
+    " SELECT w.tokens, w.spread_tokens, w.api, w.spread_api, (SELECT count(*) FROM tf),"
+    " (SELECT count(DISTINCT user_id) FROM tf) FROM whole w"
 )
-_SERIES = " SELECT b, sum(quantity), sum(value) FROM tok GROUP BY b"
-_BASES = (
-    " SELECT DISTINCT u.cost_basis FROM hub.usage_counter u WHERE u.session_id IN (SELECT session_id FROM tok)"
-    " AND u.cost_basis IS NOT NULL ORDER BY 1"
-)
+_SERIES = " SELECT b, tokens, api FROM tb"
 _TASKS = (
-    " SELECT tf.task_id, t.number, t.wg_id, tf.user_id, tf.tokens, tf.api, {sub} AS sub"
-    " FROM tf JOIN hub.task t ON t.id = tf.task_id"
-    " ORDER BY {key} {direction}, tf.tokens DESC, tf.api DESC, tf.task_id LIMIT %(limit)s"
+    " SELECT tf.task_id, tf.number, tf.wg_id, tf.user_id, tf.tokens, tf.api FROM tf"
+    " ORDER BY {key} {direction}, tf.tokens DESC, tf.api DESC, tf.task_id LIMIT %(tasks)s"
 )
 _PEOPLE = (
-    " SELECT user_id, count(*), sum(tokens), sum(api), {sub} FROM tf GROUP BY user_id"
-    " ORDER BY {key} {direction}, sum(tokens) DESC, sum(api) DESC, user_id LIMIT %(limit)s"
+    " SELECT user_id, count(*), sum(tokens), sum(api) FROM tf GROUP BY user_id"
+    " ORDER BY {key} {direction}, sum(tokens) DESC, sum(api) DESC, user_id LIMIT %(people)s"
 )
 _MODELS = (
-    " SELECT nullif(model_id, ''), sum(quantity), sum(value), {sub}, count(*) OVER () FROM tok GROUP BY model_id"
-    " HAVING sum(quantity) > 0 OR sum(value) > 0"
-    " ORDER BY model_id = '', {key} {direction}, sum(quantity) DESC, sum(value) DESC, model_id LIMIT %(limit)s"
+    " SELECT nullif(model_id, ''), tm.tokens, tm.api, count(*) OVER () FROM tm"
+    " ORDER BY model_id = '', {key} {direction}, tm.tokens DESC, tm.api DESC, model_id LIMIT %(models)s"
 )
+
+_LISTED = {
+    pages.TASKS: (
+        "SELECT tf.task_id AS id, false AS ends, {key} AS k, tf.tokens AS a, tf.api AS b, tf.task_id::text AS token,"
+        " tf.number, tf.wg_id, tf.user_id, tf.tokens, tf.api FROM tf"
+    ),
+    pages.PEOPLE: (
+        "SELECT user_id AS id, false AS ends, {key} AS k, sum(tokens) AS a, sum(api) AS b, user_id::text AS token,"
+        " count(*) AS tasks, sum(tokens) AS tokens, sum(api) AS api FROM tf GROUP BY user_id"
+    ),
+    pages.MODELS: (
+        "SELECT model_id AS id, model_id = '' AS ends, {key} AS k, tm.tokens AS a, tm.api AS b,"
+        " md5(model_id) AS token, tm.tokens, tm.api FROM tm"
+    ),
+}
+"""The lists of a page (`pages.read`), each in the order of the whole answer (`_TASKS`, `_PEOPLE`, `_MODELS`)."""
+_READ = {
+    pages.TASKS: ("number", "wg_id", "user_id", "tokens", "api"),
+    pages.PEOPLE: ("tasks", "tokens", "api"),
+    pages.MODELS: ("tokens", "api"),
+}
+"""The columns a page reads of each list after its `pages.FIXED` ones, in the order its rows take them."""
+_SORTS = {
+    pages.TASKS: (TASK_SORTS, _spread("tf.tokens")),
+    pages.PEOPLE: (PEOPLE_SORTS, _spread("sum(tokens)")),
+    pages.MODELS: (MODEL_SORTS, _spread("tm.tokens")),
+}
+PARTS = (pages.TASKS, pages.PEOPLE, pages.MODELS, pages.SUBSCRIPTIONS)
+"""The lists a page reads (`part`); the subscriptions only for an admin."""
+_WHOLE = ("(SELECT tokens FROM whole)", "(SELECT api FROM whole)")
+"""The sums beside a page (`pages.read`): what its rows' shares and subscription values are of."""
 
 _SEGMENTS = (
     "seg AS (SELECT p.tier, p.monthly_price_micro_usd AS price, p.valid_from,"
@@ -353,15 +419,114 @@ def _released(connection: Connection, org: UUID, root_key: bytes) -> dict[str, l
     }
 
 
-def _params(org: UUID, span: Span, now: datetime, released: Mapping[str, list[UUID]]) -> dict[str, Any]:
+def _params(
+    org: UUID, span: Span, now: datetime, released: Mapping[str, list[UUID]], *, buckets: bool = True
+) -> dict[str, Any]:
     """The cost monitoring's parameters of the span (`span_params`, for everybody) and what the subscriptions need:
     the organization as text, the records counted by their use mirror and those of the operator's pool (`_released`)
     and the end of their active time."""
-    return span_params(org, span, None) | {"org_text": str(org), "until": min(span.end, now), **released}
+    return {
+        **span_params(org, span, None, buckets=buckets),
+        "org_text": str(org),
+        "until": min(span.end, now),
+        **released,
+    }
 
 
-def _ordered(template: str, keys: Mapping[str, str], sort: tuple[str, str], sub: str) -> str:
-    return template.format(key=keys[sort[0]].format(sub=sub), direction=DIRECTIONS[sort[1]], sub=sub)
+def _ordered(part: str, template: str, sort: tuple[str, str]) -> str:
+    keys, sub = _SORTS[part]
+    return template.format(key=keys[sort[0]].format(sub=sub), direction=DIRECTIONS[sort[1]])
+
+
+@dataclass(frozen=True)
+class Whole:
+    """What the figures of a part are of: the cost of the counted subscriptions and the span's tokens and API value."""
+
+    cost: int
+    tokens: int
+    api: int
+
+    def subscription(self, tokens: int) -> int:
+        """The subscription value of a part's `tokens` (module docstring); 0 without tokens in the span."""
+        if self.tokens == 0:
+            return 0
+        value, rest = divmod(tokens * self.cost, self.tokens)
+        return value + (2 * rest > self.tokens or (2 * rest == self.tokens and value % 2 == 1))
+
+
+def _cost(subscriptions: Sequence[Subscription]) -> int:
+    return sum(sub.cost for sub in subscriptions if sub.priced)
+
+
+def _head(org: UUID, span: Span, now: datetime, since: datetime | None) -> dict[str, Any]:
+    return {
+        "org_id": str(org),
+        "currency": "USD",
+        "at": format_time(now),
+        "period": span.period,
+        "from": format_time(span.start),
+        "to": format_time(span.end),
+        "bucket": span.bucket,
+        "time_zone": span.zone_name,
+        "recorded_since": None if since is None else format_time(since),
+    }
+
+
+def _task_row(row: Sequence[Any], readable: set[str], whole: Whole) -> dict[str, Any]:
+    task, number, wg, user, tokens, api = row
+    return {
+        "task_id": str(task),
+        "number": int(number),
+        "wg_id": str(wg),
+        "readable": str(wg) in readable,
+        "responsible_id": str(user),
+        "tokens": int(tokens),
+        "api_micro_usd": int(api),
+        "subscription_micro_usd": whole.subscription(int(tokens)),
+    }
+
+
+def _part(tokens: int, api: int, whole: Whole) -> dict[str, Any]:
+    """The figures of a person or a model."""
+    return {
+        "tokens": tokens,
+        "api_micro_usd": api,
+        "subscription_micro_usd": whole.subscription(tokens),
+        "api_share": share(api, whole.api),
+        "tokens_share": share(tokens, whole.tokens),
+    }
+
+
+def _person_row(row: Sequence[Any], whole: Whole) -> dict[str, Any]:
+    user, count, tokens, api = row
+    return {"user_id": str(user), "tasks": int(count), **_part(int(tokens), int(api), whole)}
+
+
+def _model_row(row: Sequence[Any], whole: Whole) -> dict[str, Any]:
+    model, tokens, api = row[:3]
+    return {"model_id": model or None, **_part(int(tokens), int(api), whole)}
+
+
+def _readable(connection: Connection, org: UUID, caller: UUID) -> set[str]:
+    return {str(wg) for wg in readable_workgroups(connection, org, caller)}
+
+
+def _by_cost(subscriptions: Sequence[Subscription]) -> list[Subscription]:
+    """The counted subscriptions in the order of the answer: most cost first, then by ID."""
+    return sorted(subscriptions, key=lambda sub: (-sub.cost, str(sub.id)))
+
+
+def _subscription_row(sub: Subscription) -> dict[str, Any]:
+    return {
+        "subscription_id": str(sub.id),
+        "tier": sub.tier,
+        "created_at": format_time(sub.created_at),
+        "active_days": sub.active_days,
+        "cost_micro_usd": sub.cost,
+        "counted_by": sub.counted_by,
+        "owner_id": None if sub.owner is None else str(sub.owner),
+        "pool": sub.pool,
+    }
 
 
 def overview(
@@ -377,38 +542,44 @@ def overview(
     tasks_sort: tuple[str, str] = DEFAULT_SORT,
     people_sort: tuple[str, str] = DEFAULT_SORT,
     models_sort: tuple[str, str] = DEFAULT_SORT,
+    limit: int | None = None,
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/costs/value` (module docstring; `root_key` verifies the platform log of the
-    operator's pool, `_released`)."""
+    operator's pool, `_released`; `limit` is the most rows of each list, in place of the caps)."""
     params = _params(org, span, now, _released(connection, org, root_key))
-    found = connection.execute(_BASE + _TOTALS, params).fetchone()
-    assert found is not None
-    tokens, spread_tokens, api, spread_api, tasks_count, people_count = (int(value) for value in found)
     subscriptions = _subscriptions(connection, params)
-    priced = [sub for sub in subscriptions if sub.priced]
-    cost = sum(sub.cost for sub in priced)
-    params |= {"cost": cost, "total": tokens}
+    priced, cost = [sub for sub in subscriptions if sub.priced], _cost(subscriptions)
     tiers = _tiers(connection, params, subscriptions, cost)
     unassigned = [sub for sub in subscriptions if sub.tier is None]
-    bases = [row[0] for row in connection.execute(_BASE + _BASES, params).fetchall()]
 
-    tasks_limit = TASKS_MAX if all_tasks else TASKS_OVERVIEW
-    readable = set(readable_workgroups(connection, org, caller))
-    task_rows = connection.execute(
-        _BASE + _ordered(_TASKS, TASK_SORTS, tasks_sort, _spread("tf.tokens")), params | {"limit": tasks_limit}
-    ).fetchall()
-    people_limit = PEOPLE_MAX if all_people else PEOPLE_OVERVIEW
-    people_rows = connection.execute(
-        _BASE + _ordered(_PEOPLE, PEOPLE_SORTS, people_sort, _spread("sum(tokens)")), params | {"limit": people_limit}
-    ).fetchall()
-    model_rows = connection.execute(
-        _BASE + _ordered(_MODELS, MODEL_SORTS, models_sort, _spread("sum(quantity)")), params | {"limit": MODELS_MAX}
-    ).fetchall()
-    models_count = int(model_rows[0][-1]) if model_rows else 0
+    limits = {
+        "tasks": limit or (TASKS_MAX if all_tasks else TASKS_OVERVIEW),
+        "people": limit or (PEOPLE_MAX if all_people else PEOPLE_OVERVIEW),
+        "models": limit or MODELS_MAX,
+    }
+    source = kept.source(connection, org, span)
+    found = gather(
+        connection,
+        _base(source, *_SETS),
+        {
+            "totals": (_TOTALS, 6),
+            "series": (_SERIES, 3),
+            "bases": (BASES[source], 1),
+            "tasks": (_ordered(pages.TASKS, _TASKS, tasks_sort), 6),
+            "people": (_ordered(pages.PEOPLE, _PEOPLE, people_sort), 4),
+            "models": (_ordered(pages.MODELS, _MODELS, models_sort), 4),
+        },
+        {**params, **limits, "cost": cost},
+    )
+    tokens, spread_tokens, api, spread_api, tasks_count, people_count = (int(value) for value in found["totals"][0])
+    whole = Whole(cost, tokens, api)
+    bases = [row[0] for row in found["bases"]]
+    readable = _readable(connection, org, caller)
+    models_count = int(found["models"][0][-1]) if found["models"] else 0
 
     width = len(span.edges)
     column_tokens, column_api = [0] * width, [0] * width
-    for bucket, quantity, value in connection.execute(_BASE + _SERIES, params).fetchall():
+    for bucket, quantity, value in found["series"]:
         column_tokens[bucket] += int(quantity)
         column_api[bucket] += int(value)
 
@@ -426,16 +597,13 @@ def overview(
         "api_value_provider_cost": "provider" in bases,
     }
     body: dict[str, Any] = {
-        "org_id": str(org),
-        "currency": "USD",
-        "at": format_time(now),
-        "period": span.period,
-        "from": format_time(span.start),
-        "to": format_time(span.end),
-        "bucket": span.bucket,
-        "time_zone": span.zone_name,
-        "recorded_since": None if since is None else format_time(since),
-        "totals": {"tokens": tokens, "spread_tokens": spread_tokens, "tasks": tasks_count, "people": people_count},
+        **_head(org, span, now, since),
+        "totals": {
+            "tokens": tokens,
+            "spread_tokens": spread_tokens,
+            "tasks": tasks_count,
+            "people": people_count,
+        },
         "api": {
             "value_micro_usd": api,
             "per_million_micro_usd": per_million(api, tokens),
@@ -460,79 +628,93 @@ def overview(
             "buckets": [format_time(edge) for edge in span.edges],
             "tokens": column_tokens,
             "api": column_api,
-            "subscription": [round_even(value * cost, tokens) if tokens else 0 for value in column_tokens],
+            "subscription": [whole.subscription(value) for value in column_tokens],
         },
-        "tasks": [
-            {
-                "task_id": str(task),
-                "number": int(number),
-                "wg_id": str(wg),
-                "readable": wg in readable,
-                "responsible_id": str(user),
-                "tokens": int(task_tokens),
-                "api_micro_usd": int(task_api),
-                "subscription_micro_usd": int(sub),
-            }
-            for task, number, wg, user, task_tokens, task_api, sub in task_rows
-        ],
-        "tasks_more": tasks_count - len(task_rows),
-        "people": [
-            {
-                "user_id": str(user),
-                "tasks": int(count),
-                "tokens": int(person_tokens),
-                "api_micro_usd": int(person_api),
-                "subscription_micro_usd": int(sub),
-                "api_share": share(int(person_api), api),
-                "tokens_share": share(int(person_tokens), tokens),
-            }
-            for user, count, person_tokens, person_api, sub in people_rows
-        ],
-        "people_more": people_count - len(people_rows),
-        "models": [
-            {
-                "model_id": model,
-                "tokens": int(model_tokens),
-                "api_micro_usd": int(model_api),
-                "subscription_micro_usd": int(sub),
-                "api_share": share(int(model_api), api),
-                "tokens_share": share(int(model_tokens), tokens),
-            }
-            for model, model_tokens, model_api, sub, _count in model_rows
-        ],
+        "tasks": [_task_row(row, readable, whole) for row in found["tasks"]],
+        "tasks_more": tasks_count - len(found["tasks"]),
+        "people": [_person_row(row, whole) for row in found["people"]],
+        "people_more": people_count - len(found["people"]),
+        "models": [_model_row(row, whole) for row in found["models"]],
         "models_count": models_count,
-        "limits": {
-            "tasks": tasks_limit,
-            "people": people_limit,
-            "models": MODELS_MAX,
-            "subscriptions": SUBSCRIPTIONS_MAX,
-        },
+        "limits": {**limits, "subscriptions": limit or SUBSCRIPTIONS_MAX},
         "assumptions": sorted([*ALWAYS, *(code for code, applies in conditions.items() if applies)]),
     }
     if all_tasks and tasks_count > TASKS_MAX:
         body["tasks_truncated"] = True
     if all_people and people_count > PEOPLE_MAX:
         body["people_truncated"] = True
-    if models_count > MODELS_MAX:
+    if limit is None and models_count > MODELS_MAX:
         body["models_truncated"] = True
     if rights.can(connection, caller, rights.ORG_ADMIN, org_id=org):
-        ordered = sorted(subscriptions, key=lambda sub: (-sub.cost, str(sub.id)))
         body["subscriptions"] = [
-            {
-                "subscription_id": str(sub.id),
-                "tier": sub.tier,
-                "created_at": format_time(sub.created_at),
-                "active_days": sub.active_days,
-                "cost_micro_usd": sub.cost,
-                "counted_by": sub.counted_by,
-                "owner_id": None if sub.owner is None else str(sub.owner),
-                "pool": sub.pool,
-            }
-            for sub in ordered[:SUBSCRIPTIONS_MAX]
+            _subscription_row(sub) for sub in _by_cost(subscriptions)[: limit or SUBSCRIPTIONS_MAX]
         ]
-        if len(ordered) > SUBSCRIPTIONS_MAX:
+        if limit is None and len(subscriptions) > SUBSCRIPTIONS_MAX:
             body["subscriptions_truncated"] = True
     return body
+
+
+def page(
+    connection: Connection,
+    org: UUID,
+    caller: UUID,
+    span: Span,
+    now: datetime,
+    *,
+    root_key: bytes,
+    wanted: pages.Wanted,
+    sort: tuple[str, str],
+) -> dict[str, Any]:
+    """One page of one list of the overview (`PARTS`): its rows in the order `sort`, the total and the next cursor
+    (`pages.read`); a share stays that of the whole span. The subscriptions, most cost first, are an admin's: another
+    member is refused with `403 forbidden`, as by the settings."""
+    part = str(wanted.part)
+    if part == pages.SUBSCRIPTIONS:
+        rights.require(connection, caller, rights.ORG_ADMIN, org_id=org, write=True)
+    params = _params(org, span, now, _released(connection, org, root_key), buckets=False)
+    subscriptions = _subscriptions(connection, params)
+    if part == pages.SUBSCRIPTIONS:
+        rows, total, following = _subscriptions_page(subscriptions, wanted)
+    else:
+        cost = _cost(subscriptions)
+        statement = _ordered(part, _LISTED[part], sort)
+        descending = sort[1] == "desc"
+        base = _base(kept.source(connection, org, span), "model" if part == pages.MODELS else "task", "whole")
+        found = pages.read(
+            connection,
+            base,
+            statement,
+            params | {"cost": cost},
+            wanted,
+            columns=_READ[part],
+            descending=descending,
+            whole=_WHOLE,
+        )
+        total, following, whole = found.total, found.next_before, Whole(cost, *found.whole)
+        if part == pages.TASKS:
+            readable = _readable(connection, org, caller)
+            rows = [_task_row(row, readable, whole) for row in found.rows]
+        else:
+            rows = [(_person_row if part == pages.PEOPLE else _model_row)(row, whole) for row in found.rows]
+    return {
+        **_head(org, span, now, recorded_since(connection)),
+        "part": part,
+        part: rows,
+        "next_before": following,
+        "total": total,
+    }
+
+
+def _subscriptions_page(
+    subscriptions: Sequence[Subscription], wanted: pages.Wanted
+) -> tuple[list[dict[str, Any]], int, str | None]:
+    """The rows, the total and the next cursor of a page of the subscriptions: read as a whole, because the cost of
+    the span is their sum."""
+    after = None if wanted.after is None else (-wanted.after[0], wanted.after[3])
+    left = [sub for sub in _by_cost(subscriptions) if after is None or (-sub.cost, str(sub.id)) > after]
+    rows, more = paging.cut(left, wanted.limit)
+    following = pages.cursor(rows[-1].cost, 0, 0, str(rows[-1].id)) if more else None
+    return [_subscription_row(sub) for sub in rows], min(len(subscriptions), pages.TOTAL_MAX + 1), following
 
 
 # --- the settings ---

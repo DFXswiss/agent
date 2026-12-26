@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["day", "date"],
+    ["task_id", "uuid"],
+    ["model_id", "text"],
+    ["tokens", "bigint"],
+    ["value", "bigint"]
+  ],
+  "primary_key": ["org_id", "day", "task_id", "model_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the tokens and their value per UTC day, task and model (ADR-1010 section 4a, migration 20261226115850_cost_day)"
+    ],
+    "primary_key": [
+      "ADR-1010 section 4a"
+    ]
+  }
+}

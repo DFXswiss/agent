@@ -1049,6 +1049,24 @@ EXCLUDED: Mapping[str, str] = {
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"
         " hub.session: a restore inserts the sessions, and the triggers count them again as delta rows"
     ),
+    "cost_day_delta": (
+        "the differences of the computed costs not folded yet (ADR-1010 section 4a, migration"
+        " 20261226115850_cost_day), derived from hub.cost_hour: a restore writes none and marks the organization"
+        " building instead"
+    ),
+    "cost_day": (
+        "the computed costs summed per UTC day and type (ADR-1010 section 4a), derived from hub.cost_hour: the job"
+        " costs.days sums the restored hour rows, and until then a request reads them itself"
+    ),
+    "cost_day_task": "the computed costs summed per UTC day and task, derived as hub.cost_day",
+    "cost_day_task_hours": "the running sums per hour beside hub.cost_day_task, derived as hub.cost_day",
+    "cost_day_session": "the tokens and their value per UTC day and session, derived as hub.cost_day",
+    "cost_day_model": "the tokens and their value per UTC day and model, derived as hub.cost_day",
+    "cost_day_task_model": "the tokens and their value per UTC day, task and model, derived as hub.cost_day",
+    "cost_day_org": (
+        "the state of the kept sums of each organization (ADR-1010 section 4a): a restore of its hour rows enters it as"
+        " building"
+    ),
     "prompt_route_start": (
         "the starts of the prompt routing (migration 20261215234412_prompt_route_start), derived from the sessions,"
         " transitions, audit rows and prompt events of the restored tasks: a restored hub stores them again (the job"

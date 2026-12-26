@@ -373,11 +373,14 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/topics/{topic}/timeline": "paged",
     # ADR-477 section 7: the operator adds entries one by one with their source
     "/v1/orgs/{org}/market-prices": "structural: the platform's market price list (administrative set)",
-    # ADR-1010: every person with people=all (agent_hub.costs.read.PEOPLE_MAX), 1000 tasks and models
+    # ADR-1010: every person with people=all (agent_hub.costs.read.PEOPLE_MAX), 1000 tasks and models; with `limit` at
+    # most that many rows of each list, with `part` one page of one list (contracts/changes/LISTS-COSTS.md)
     "/v1/orgs/{org}/costs": "capped:10000",
-    # ADR-1010: 50 tasks a page (PAGE_MAX, after `before`), at most 1000 models (MODELS_MAX)
+    # ADR-1010: 50 tasks a page (PAGE_MAX, after `before`), at most 1000 models (MODELS_MAX); `limit` and `part` as
+    # above
     "/v1/orgs/{org}/costs/people/{user}": "capped:1000",
-    # ADR-1164: every person with people=all (agent_hub.costs.read.PEOPLE_MAX), 1000 tasks, models and subscriptions
+    # ADR-1164: every person with people=all (agent_hub.costs.read.PEOPLE_MAX), 1000 tasks, models and subscriptions;
+    # `limit` and `part` as above
     "/v1/orgs/{org}/costs/value": "capped:10000",
     # ADR-1164: one price per tier, the newest tier of each subscription an admin assigned (administrative set)
     "/v1/orgs/{org}/costs/value/settings": "structural: the AI value settings (administrative set)",

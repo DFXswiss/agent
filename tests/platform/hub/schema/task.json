@@ -44,7 +44,8 @@
     ["due_date", "date"],
     ["spent_seconds", "integer"],
     ["count_xid", "bigint"],
-    ["open_todos", "integer"]
+    ["open_todos", "integer"],
+    ["opener_id", "uuid"]
   ],
   "unique": [
     "org_id, number"
@@ -118,7 +119,8 @@
       "the start and the due date (ADR-906 section 5, migration 20261216091853_work_dates)",
       "the time spent, the sum of the live work logs kept by the trigger `work_log_spent` (ADR-1191, migration",
       "20261222131500_task_spent_seconds)",
-      "the transaction that last changed state, status or urgency (ADR-108 section 1b, migration 20261223094944_task_counts_kept)"
+      "the transaction that last changed state, status or urgency (ADR-108 section 1b, migration 20261223094944_task_counts_kept)",
+      "the person or agent who opened the task, written with it (ADR-1010 section 3, migration 20261226141110_task_opener)"
     ],
     "unique": [
       "KOR-52"

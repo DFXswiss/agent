@@ -236,6 +236,10 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # the revision of the columns of a core repository the stored decision reads (#2383, migration
             # 20261223230115_core_repo_decision_revision)
             ("core_repo_decision_revision",),
+            # the differences of the computed costs and the sum of whole numbers (ADR-1010 section 4a, migration
+            # 20261226115850_cost_day)
+            ("cost_day_delta",),
+            ("sum_bigint",),
             # the digest of a record's stored bytes (ADR-1963, migration 20261222135549_credential_digest)
             ("credential_digest",),
             # a deleted record ends its pending transfer items (ADR-1882 amendment, migration
