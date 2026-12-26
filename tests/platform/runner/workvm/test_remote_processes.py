@@ -257,59 +257,12 @@ def test_a_send_that_fails_loses_the_process(tmp_path: Path) -> None:
     asyncio.run(body())
 
 
-class Clock:
-    def __init__(self) -> None:
-        self.now = 1000.0
-
-    def __call__(self) -> float:
-        return self.now
-
-
-def test_a_process_that_starts_on_an_old_stream_opens_a_new_one(tmp_path: Path) -> None:
-    """The hub ends a stream a day after its pairing: a relay that starts on one of `RENEW_SECONDS` gets a new one. The
-    screencast there ends (its watcher starts it again), and a call open there is answered over the new stream."""
+def test_the_processes_of_a_placement_share_one_stream_and_end_with_it(tmp_path: Path) -> None:
+    """A second relay starts beside the first on the same stream, and both end when it breaks."""
 
     async def body() -> None:
         shell, hub = scene(tmp_path, Program(ECHO))
-        shell.clock = clock = Clock()
-        screencast = await shell.spawn(STREAM)
-        clock.now += remote.RENEW_SECONDS - 1
-        young = await shell.spawn(AGENT)
-        assert await drive(young, b"") == (b"total 0", 3)
-        assert hub.streams == 1
-        clock.now += 1
-        started = await shell(
-            jobs.start_argv(JOBS[0], "/workspace", None),
-            stdin=jobs.start_input("sleep 1", [], None),
-            timeout=30.0,
-            limit=4096,
-        )
-        assert started.returncode == 0
-        waiting = asyncio.ensure_future(
-            shell(jobs.wait_argv(JOBS[0], None, 4096, 10), stdin=None, timeout=40.0, limit=8192)
-        )
-        await asyncio.sleep(0.1)
-        relay = await shell.spawn(AGENT)
-        assert (hub.streams, screencast.returncode) == (2, remote.LOST)
-        view = jobs.parse_wait(await waiting, job_id=JOBS[0], command="sleep 1", limit=4096)
-        assert view.exit_code == 0
-        clock.now += remote.RENEW_SECONDS - 1  # counted from the new stream
-        assert await drive(await shell.spawn(STREAM), b"") == (b"total 0", 3)
-        assert (hub.streams, relay.returncode) == (2, None)
-        await shell.close()
-        await until(lambda: hub.server.processes == 0)
-
-    asyncio.run(body())
-
-
-def test_a_running_relay_keeps_its_old_stream(tmp_path: Path) -> None:
-    """The renewal would cut the relay that runs there: the next one starts beside it, and both end with the stream."""
-
-    async def body() -> None:
-        shell, hub = scene(tmp_path, Program(ECHO))
-        shell.clock = clock = Clock()
         first = await shell.spawn(AGENT)
-        clock.now += 2 * remote.RENEW_SECONDS
         second = await shell.spawn(AGENT)
         assert (hub.streams, first.returncode) == (1, None)
         link: Any = first.link

@@ -71,12 +71,9 @@ the job runs on, its open agent connections are closed and later ones find no ag
 never answered again. The target runs each call ID of a process once as long as it serves the placement, so a stream
 of the past handed on again by the hub meanwhile starts no relay; the IDs are in the memory of its runner only.
 
-*The age of a stream.* The hub ends a stream a day after its pairing, whatever runs on it, and a relay cut so is not
-started again. A process that starts on a stream older than `RENEW_SECONDS` therefore opens a new one first: open calls
-are repeated there under their IDs, and a screencast ends and is started again by its watcher's next hint. Only a relay
-that runs on the old stream keeps it, because the renewal would cut that one. So a relay has at least the 8 hours of a
-key's release (ADR-101) before the hub ends its stream, except one that starts while an older relay holds a stream past
-`RENEW_SECONDS`: it has what is left of the day. A relay that runs longer, its release set again meanwhile, is cut too.
+*How long a stream lasts.* As long as its placement runs: the hub ends it by no age, only when its hourly check finds
+that the placement no longer runs (`agent_hub.runplace.stream`, "The phase `calls`"). So a relay is never cut because of
+the time it or an earlier one on the same stream started.
 
 *The SSH agent (ADR-904 decision 9, ADR-101).* Only messages of the agent protocol pass, sealed; the private key stays
 in the memory of the source, which answers them (`vaultuse.ssh.Agent`). A target can answer or send only under a call ID
@@ -148,10 +145,6 @@ START_SECONDS = 30.0
 """How long `RemoteShell.spawn` waits for the stream and the process's `call.started`."""
 END_SECONDS = 5.0
 """How long a killed process of the source waits for its `call.close` before it counts as ended here."""
-RENEW_SECONDS = 16 * 3600.0
-"""The age from which a stream takes no new process unless a relay runs on it (module docstring, "The age of a stream"):
-the hub ends it after 24 hours (`agent_hub.runplace.stream.CALLS_SECONDS`), so 8 hours are left, the longest release of
-a key."""
 KILLED = -9
 """The return code of a process the source killed, as asyncio names SIGKILL."""
 LOST = 255
@@ -639,15 +632,11 @@ class RemoteShell:
         *,
         refused: int = 125,
         idle: float | None = IDLE_SECONDS,
-        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.opener = opener
         self.seal = seal
         self.refused = refused
         self.idle = idle
-        self.clock = clock
-        self._opened_at = 0.0
-        """When the current stream was asked for (`clock`), so never later than the hub counts from (`_renew`)."""
         self._idle: asyncio.TimerHandle | None = None
         self._link: Link | None = None
         self._manager: contextlib.AbstractAsyncContextManager[Link] | None = None
@@ -742,22 +731,11 @@ class RemoteShell:
             self._arm()
 
     async def _stream(self) -> Link:
-        """The open stream for a new process, a new one in place of an old one (`_renew`), opened at most `ATTEMPTS`
-        times; `SpawnFailed` when it cannot be."""
-        await self._renew()
+        """The open stream for a new process, opened at most `ATTEMPTS` times; `SpawnFailed` when it cannot be."""
         for _attempt in range(ATTEMPTS):
             with contextlib.suppress(LinkBroken):
                 return await self._connected()
         raise SpawnFailed("stream")
-
-    async def _renew(self) -> None:
-        """End a stream older than `RENEW_SECONDS` before a process starts on it, unless a relay runs there (module
-        docstring, "The age of a stream")."""
-        link = self._link
-        if link is None or self.clock() - self._opened_at < RENEW_SECONDS:
-            return
-        if not any(process.header["kind"] == "agent" for process in self._processes.values()):
-            await self._drop(link)
 
     def _ended(self, process: RemoteProcess) -> None:
         """The process ended: its place in the stream goes, and the stream may close when nothing else runs."""
@@ -786,12 +764,12 @@ class RemoteShell:
         async with self._lock:
             if self._link is not None:
                 return self._link
-            manager, asked = self.opener(), self.clock()
+            manager = self.opener()
             try:
                 link = await manager.__aenter__()
             except Exception as error:
                 raise LinkBroken(type(error).__name__) from None
-            self._manager, self._link, self._opened_at = manager, link, asked
+            self._manager, self._link = manager, link
             self._finished = set()
             self._reader = asyncio.ensure_future(self._read(link))
             return link

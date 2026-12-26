@@ -571,7 +571,6 @@
       "END_SECONDS": "transport",
       "IDLE_SECONDS": "transport",
       "MARGIN": "transport",
-      "RENEW_SECONDS": "transport",
       "START_SECONDS": "transport",
       "TIMEOUT_MAX": "transport"
     },

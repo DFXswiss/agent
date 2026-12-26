@@ -9,10 +9,13 @@ All changes are additive, except that one frame no runner waits for is no longer
   The hub sees none of it: the records are sealed end to end as before.
 - Each direction of each process has a window of 128 KiB, granted again as the reader takes it, and at most 16 processes of one placement run at once.
 - A stream that breaks ends its processes, and no start and no byte of one is repeated.
-- `STREAM_SECONDS` (one hour) no longer bounds the phase `calls` of `GET /v1/device/ws`: a transfer of that phase ends `CALLS_SECONDS` after its pairing (24 hours, `run.closed {reason: expired}`), whatever runs on it.
-  The source opens a new stream before a process starts on one older than 16 hours, unless another relay of an SSH agent runs there; a relay that starts beside such an older one ends with that stream.
+- `STREAM_SECONDS` (one hour) no longer bounds the phase `calls` of `GET /v1/device/ws`: a transfer of that phase lasts as long as its placement runs.
+  Every `STREAM_SECONDS` the hub repeats the check of the target's end and ends the transfer (`run.closed {reason: expired}`) when the placement no longer runs, its lease ran out or `work_vm_anywhere` is off.
+  A check that fails ends nothing and is repeated after `CHECK_AGAIN_SECONDS` (60 s).
   This replaces the sentence of [ML-18-CALLS-STREAM.md](ML-18-CALLS-STREAM.md) that names `STREAM_SECONDS` as shared by all phases.
-  It is a timer of the hub process: no statement, table, route or column changes.
+  It is a timer of the hub process with the existing statement over the primary key of `hub.work_placement` once an hour per open stream, none per frame; no table, route or column changes.
 - In every phase of `GET /v1/device/ws`, the end that leaves with `run.close` no longer gets a `run.closed` itself; the other end gets it as before.
   An end that opened the same phase again at once took the late frame as its own and broke; no runner version waits for it, because each forgets its end before it sends `run.close`.
+- An end of a runner ignores `run.data`, `run.credit` and a `run.closed` of the reasons `source_left`, `target_left`, `flow` and `expired` until its own `run.paired`, and sends no credit once it left.
+  They belong to the transfer the device left before; an end that opened the same phase again at once took them as its own and broke, in every phase.
 - No runner uses the records yet: no runner announces `work.placed`, the daemon wires neither end, and the runner version does not rise.
