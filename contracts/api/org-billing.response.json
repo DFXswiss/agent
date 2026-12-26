@@ -355,6 +355,20 @@
   ],
   "anyOf": [
     {
+      "type": "object",
+      "description": "the whole answer; each field is checked by the properties above",
+      "properties": {
+        "currency": {},
+        "balance_micro_usd": {},
+        "exhausted": {},
+        "billing_active": {},
+        "price_list": {},
+        "credits": {},
+        "days": {},
+        "workgroups": {},
+        "people": {},
+        "credits_truncated": {}
+      },
       "required": [
         "balance_micro_usd",
         "exhausted",
@@ -363,14 +377,59 @@
         "credits",
         "days",
         "workgroups"
-      ]
+      ],
+      "additionalProperties": false
     },
     {
+      "type": "object",
+      "description": "the answer to limit alone, with totals and series",
+      "properties": {
+        "currency": {},
+        "balance_micro_usd": {},
+        "exhausted": {},
+        "billing_active": {},
+        "price_list": {},
+        "credits": {},
+        "days": {},
+        "workgroups": {},
+        "people": {},
+        "totals": {},
+        "series": {}
+      },
+      "required": [
+        "balance_micro_usd",
+        "exhausted",
+        "billing_active",
+        "price_list",
+        "credits",
+        "days",
+        "workgroups",
+        "people",
+        "totals",
+        "series"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the list part names",
+      "properties": {
+        "currency": {},
+        "part": {},
+        "credits": {},
+        "days": {},
+        "workgroups": {},
+        "people": {},
+        "token_prices": {},
+        "next_before": {},
+        "total": {}
+      },
       "required": [
         "part",
         "next_before",
         "total"
-      ]
+      ],
+      "additionalProperties": false
     }
   ],
   "additionalProperties": false

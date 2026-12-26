@@ -1,7 +1,7 @@
 """U-HUB-billing (short lists and pages, 12-billing.md section 6, contracts/changes/LISTS-BILLING.md):
 `GET /v1/orgs/{org}/billing` with `limit` answers at most that many rows of every list beside the totals of the whole
 lists, with `part` one page of one list. The figures, orders and rights are those of the whole answer, and every
-request stays within 100 ms at volume (ADR-1191)."""
+request of the timing test stays within 100 ms at its volume (ADR-1191)."""
 
 from __future__ import annotations
 
@@ -180,10 +180,12 @@ def test_the_totals_stop_at_the_bound(spent: Bill, monkeypatch: pytest.MonkeyPat
     [
         ({"part": ""}, "/part"),
         ({"part": "balance"}, "/part"),
-        ({"limit": ""}, "/limit"),
-        ({"limit": "0"}, "/limit"),
-        ({"part": "days", "limit": ""}, "/limit"),
-        ({"part": "days", "limit": "201"}, "/limit"),
+        ({"limit": ""}, None),
+        ({"limit": "0"}, None),
+        ({"limit": "9" * 5000}, None),
+        ({"part": "days", "limit": ""}, None),
+        ({"part": "days", "limit": "201"}, None),
+        ({"part": "days", "limit": "9" * 5000}, None),
         ({"before": ""}, "/before"),
         ({"before": "17"}, "/before"),
         ({"part": "credits", "before": ""}, "/before"),
@@ -191,15 +193,19 @@ def test_the_totals_stop_at_the_bound(spent: Bill, monkeypatch: pytest.MonkeyPat
         ({"part": "days", "before": "2026-13-01"}, "/before"),
         ({"part": "people", "before": "17"}, "/before"),
         ({"part": "token_prices", "before": "77_0"}, "/before"),
+        ({"part": "credits", "before": "9" * 400}, "/before"),
+        ({"part": "people", "before": f"{'9' * 400}_{ZERO}"}, "/before"),
+        ({"part": "token_prices", "before": f"{'9' * 400}_0"}, "/before"),
     ],
 )
-def test_other_values_are_refused(bill: Bill, params: dict[str, str], pointer: str) -> None:
+def test_other_values_are_refused(bill: Bill, params: dict[str, str], pointer: str | None) -> None:
+    """A `limit` out of bounds is refused without a pointer, as everywhere (`events.routes.parse_count`)."""
     bill.add_prices()
     response = bill.scene.reader.browser.get(
         f"/v1/orgs/{bill.org}/billing", params=params, extensions={"contract": False}
     )
-    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
-    assert response.json()["detail"]["pointers"] == [pointer]
+    named: dict[str, Any] = {} if pointer is None else {"detail": {"pointers": [pointer]}}
+    assert (response.status_code, response.json()) == (400, {"error": "request_invalid", **named})
 
 
 def test_a_foreign_organization_is_not_found(bill: Bill) -> None:
@@ -211,7 +217,8 @@ def test_a_foreign_organization_is_not_found(bill: Bill) -> None:
 
 @pytest.fixture
 def many(bill: Bill, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -> Bill:
-    """`WGS` workgroups and `PEOPLE` people with consumption on each of 60 days, and `ENTRIES` credit entries."""
+    """`WGS` workgroups and `PEOPLE` people with consumption on each of 60 days, and `ENTRIES` credit entries, each of
+    them a referral credit that booked the earnings of one invitation."""
     bill.add_prices()
     values = {"org": bill.org, "day": utc_day(bill.hub.clock()), "wgs": WGS, "people": PEOPLE, "entries": ENTRIES}
     named = "('00000000-0000-7000-8000-' || lpad(to_hex(n), 12, '0'))::uuid"
@@ -231,27 +238,52 @@ def many(bill: Bill, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -
         )
         owner.execute(
             "INSERT INTO hub.credit_entry (org_id, n, at, kind, amount_micro_usd, balance_micro_usd, reason, actor)"
-            " SELECT %(org)s, n, now(), 'grant', 1, n, 'seed', 'operator'"
+            " SELECT %(org)s, n, now(), 'referral', 1, n, 'seed', 'hub'"
             " FROM generate_series(1, %(entries)s::int) AS n",
             values,
         )
-    quiet(migrated_db, "hub.charge_daily", "hub.charge_person_daily", "hub.credit_entry")
+        owner.execute(
+            "INSERT INTO hub.referral_earning (org_id, invite_id, day, earning_micro_usd, sources, booked_entry_n,"
+            " booked_at, updated_at)"
+            " SELECT %(org)s, lpad(n::text, 21, 'a') || 'A', %(day)s::date - 1, 1, 1, n, now(), now()"
+            " FROM generate_series(1, %(entries)s::int) AS n",
+            values,
+        )
+    quiet(
+        migrated_db, "hub.charge_daily", "hub.charge_person_daily", "hub.credit_entry", "hub.referral_earning"
+    )
     return bill
 
 
+def _slowest(bill: Bill, **params: str) -> tuple[float, dict[str, Any]]:
+    """The slowest of ten requests in ms, and the answer."""
+    spent = []
+    for _ in range(10):
+        started = time.perf_counter()
+        answer = _get(bill, **params)
+        spent.append((time.perf_counter() - started) * 1000)
+    return max(spent), answer
+
+
 @pytest.mark.timing
-def test_every_answer_at_volume_stays_within_100_ms(many: Bill) -> None:
-    asked: list[dict[str, str]] = [{"limit": "10"}, *({"part": part, "limit": "200"} for part in listing.PARTS)]
+def test_every_kind_of_answer_at_volume_stays_within_100_ms(many: Bill) -> None:
+    """The short answer, and of each list the first page of 10 rows, the page after it and the first page of 200 rows;
+    of the credits also the last rows, which lie behind all others. Each single request is held to the bound, and with
+    it each of its statements."""
     worst = {}
-    for params in asked:
-        spent = []
-        for _ in range(10):
-            started = time.perf_counter()
-            answer = _get(many, **params)
-            spent.append((time.perf_counter() - started) * 1000)
-        worst[str(params)] = max(spent)
-        if "part" not in params:
-            totals = answer["totals"]
-            assert (totals["credits"], totals["workgroups"], totals["people"]) == (listing.TOTAL_MAX + 1, WGS, PEOPLE)
+    worst["short"], answer = _slowest(many, limit="10")
+    totals = answer["totals"]
+    assert (totals["credits"], totals["workgroups"], totals["people"]) == (listing.TOTAL_MAX + 1, WGS, PEOPLE)
+    assert all("referral" in entry for entry in answer["credits"])
+    for part in listing.PARTS:
+        first = "2" if part == "token_prices" else "10"
+        worst[f"{part}, first page"], page = _slowest(many, part=part, limit=first)
+        worst[f"{part}, next page"], after = _slowest(many, part=part, limit=first, before=page["next_before"])
+        assert len(page[part]) == int(first)
+        assert after[part]
+        worst[f"{part}, 200 rows"], page = _slowest(many, part=part, limit="200")
+        assert page[part]
+    worst["credits, last rows"], page = _slowest(many, part="credits", limit="200", before="101")
+    assert (len(page["credits"]), page["next_before"]) == (100, None)
     print(worst)
     assert max(worst.values()) <= BOUND_MS, worst

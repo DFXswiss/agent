@@ -52,6 +52,23 @@ def market_prices(connection: Any, now: Any) -> dict[str, Any]:
     return {"currency": "USD", "prices": found, "in_force": in_force}
 
 
+def _window(before: str | None, limit: str | None) -> paging.Window | None:
+    """The page a request with a parameter asks for, None without one. A `limit` longer than the largest one is
+    refused before its conversion, which does not convert a text of thousands of digits; the cursor names a resource of
+    the price list."""
+    if before is None and limit is None:
+        return None
+    if limit is not None and len(limit) > len(str(paging.LIST_MAX)):
+        raise HubError("request_invalid")
+    return paging.window(before, limit, paging.LIST_MAX, _resource)
+
+
+def _resource(text: str) -> str:
+    if text not in prices.UNITS:
+        raise ValueError("not a resource")
+    return text
+
+
 def _prices(context: HubContext, user: UUID, org: UUID, window: paging.Window | None) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
@@ -71,6 +88,5 @@ async def get_market_prices(
     context: Context, principal: CurrentPrincipal, org: str, before: str | None = None, limit: str | None = None
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
-    asked = before is not None or limit is not None
-    org_id, window = path_id(org), paging.window(before, limit, paging.LIST_MAX) if asked else None
+    org_id, window = path_id(org), _window(before, limit)
     return await asyncio.to_thread(_prices, context, user, org_id, window)

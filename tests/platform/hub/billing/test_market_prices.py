@@ -1,16 +1,27 @@
 """U-HUB-billing (the market prices page by page, 03-api.md section 4.11a, contracts/changes/LISTS-BILLING.md):
 `GET /v1/orgs/{org}/market-prices` with `before` or `limit` answers one page in the order of the whole list, the total
-and the prices in force of the whole list; without a parameter it answers every price as before."""
+and the prices in force of the whole list; without a parameter it answers every price as before. The pages stay within
+100 ms at the volume of the timing test (ADR-1191)."""
 
 from __future__ import annotations
 
-from datetime import timedelta
+import time
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.consumption import prices
+from agent_hub.crypto.encoding import b64u_encode, canonical
+from agent_hub.events import paging
+from tests.platform.hub import statement_budget
 from tests.platform.hub.billing.support import Bill
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.quiet import quiet
+
+BOUND_MS = 100.0
+ENTRIES = 12_000
 
 
 def _get(bill: Bill, **params: str) -> dict[str, Any]:
@@ -65,17 +76,67 @@ def test_the_total_stops_at_the_bound(priced: Bill, monkeypatch: pytest.MonkeyPa
 
 @pytest.mark.parametrize(
     ("params", "pointer"),
-    [({"limit": ""}, "/limit"), ({"limit": "0"}, "/limit"), ({"before": ""}, "/before"), ({"before": "x"}, "/before")],
+    [
+        ({"limit": ""}, None),
+        ({"limit": "0"}, None),
+        ({"limit": "9" * 5000}, None),
+        ({"before": ""}, "/before"),
+        ({"before": "x"}, "/before"),
+        ({"before": b64u_encode(b'{"at":' + b"9" * 400 + b',"id":"vcpu"}')}, "/before"),
+        ({"before": b64u_encode(canonical({"at": 1, "id": "other"}))}, "/before"),
+    ],
 )
-def test_other_values_are_refused(bill: Bill, params: dict[str, str], pointer: str) -> None:
+def test_other_values_are_refused(bill: Bill, params: dict[str, str], pointer: str | None) -> None:
     response = bill.scene.admin.browser.get(
         f"/v1/orgs/{bill.org}/market-prices", params=params, extensions={"contract": False}
     )
-    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
-    assert response.json()["detail"]["pointers"] == [pointer]
+    named: dict[str, Any] = {} if pointer is None else {"detail": {"pointers": [pointer]}}
+    assert (response.status_code, response.json()) == (400, {"error": "request_invalid", **named})
 
 
 def test_a_page_is_the_admins(bill: Bill) -> None:
     path = f"/v1/orgs/{bill.org}/market-prices"
     response = bill.scene.reader.browser.get(path, params={"limit": "10"})
     assert (response.status_code, response.json()) == (404, {"error": "not_found"})
+
+
+@pytest.fixture
+def many(bill: Bill, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -> Bill:
+    """`ENTRIES` prices more than the platform has, one per minute from the start of 2026 on."""
+    with statement_budget.fixture_setup("many"):
+        owner.execute(
+            "INSERT INTO hub.market_price (id, resource, unit, price_pico_usd, provider, product, region, price_page,"
+            " read_on, valid_from, created_at)"
+            " SELECT 1000 + n, 'vcpu', 'vcpu_hour', n, 'Example', 'VM', 'Test', 'https://cloud.example/pricing',"
+            " '2026-01-01', '2026-01-01T00:00:00Z'::timestamptz + n * interval '1 minute', '2026-01-01T00:00:00Z'"
+            " FROM generate_series(1, %s::int) AS n",
+            (ENTRIES,),
+        )
+    quiet(migrated_db, "hub.market_price")
+    return bill
+
+
+@pytest.mark.timing
+def test_every_page_of_many_prices_stays_within_100_ms(many: Bill) -> None:
+    """The first page, the page after it and the last rows, each single request held to the bound, and with it each of
+    its statements."""
+    first = _get(many, limit="10")
+    assert (len(first["prices"]), first["total"]) == (10, prices.TOTAL_MAX + 1)
+    last = paging.encode_cursor(datetime(2026, 1, 1, 1, tzinfo=UTC), "vcpu")
+    pages: list[tuple[dict[str, str], int]] = [
+        ({"limit": "10"}, 10),
+        ({"limit": "10", "before": first["next_before"]}, 10),
+        ({"limit": "200"}, 200),
+        ({"limit": "200", "before": last}, 59),
+    ]
+    worst = {}
+    for params, rows in pages:
+        spent = []
+        for _ in range(10):
+            started = time.perf_counter()
+            page = _get(many, **params)
+            spent.append((time.perf_counter() - started) * 1000)
+        assert len(page["prices"]) == rows
+        worst[str(params)] = max(spent)
+    print(worst)
+    assert max(worst.values()) <= BOUND_MS, worst

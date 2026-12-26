@@ -16,8 +16,9 @@ The total and the rows of a list come from one statement and are counted under t
 are counted up to `TOTAL_MAX` + 1, which says "more than `TOTAL_MAX`"; the other lists are grouped rows the statement
 holds anyway, and their totals are cut at the same figure.
 
-An amount may grow while a list is read, because consumption goes on: a workgroup or person that rises above the cursor
-is then missing until the list is read again. The amounts of the page itself are always the current ones.
+The amounts of a page are those of its request, so a workgroup or person may move between two pages: one whose amount
+rises above the cursor, because consumption goes on, is missing until the list is read again, and one whose amount falls
+below it, because the oldest day left the window at midnight UTC, comes a second time. Credit entries never move.
 """
 
 from __future__ import annotations
@@ -146,6 +147,9 @@ def asked(part: str | None, before: str | None, limit: str | None) -> Asked | No
         return None
     if part is not None and part not in PARTS:
         raise HubError("request_invalid", detail={"pointers": ["/part"]})
+    if limit is not None and len(limit) > len(str(paging.LIST_MAX)):
+        # before the conversion, which does not convert a text of thousands of digits
+        raise HubError("request_invalid")
     count = paging.parse_count(limit, paging.LIST_DEFAULT, 1, paging.LIST_MAX)
     if before is None:
         return Asked(part, count)
