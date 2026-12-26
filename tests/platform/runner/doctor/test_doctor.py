@@ -1635,6 +1635,12 @@ def test_status_shows_the_work_vm_slots(case: Case, monkeypatch: pytest.MonkeyPa
             f"wvm-0000000{number}", f"wp-wvm-{number}", slot, scope_task, scope_task, pid("org"), pid("wg"), state,
             now, now,
         )  # fmt: skip
+    case.sql(  # ML-18: a session's VM the hub placed on another device holds nothing here
+        "INSERT INTO runner.workvm (id, lima_name, scope, task_id, requested_by, org_id, wg_id, cpus, memory_mib,"
+        " disk_gib, image, state, created_at, last_used_at, remote_placement, remote_target, remote_ticket) VALUES"
+        " ('wvm-0000000a', 'placed-a', 'task', %s, %s, %s, %s, 4, 8192, 50, '', 'running', %s, %s, %s, %s, 'a')",
+        pid("t9"), pid("t9"), pid("org"), pid("wg"), now, now, pid("placement"), pid("target"),
+    )  # fmt: skip
     case.sql(
         "INSERT INTO runner.workvm_pool (lima_name, slot, image, memory_mib, state, created_at)"
         " VALUES ('wp-wvm-pool', 2, 'img', 8192, 'ready', %s)",

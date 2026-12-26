@@ -152,6 +152,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'mailbox.use',
   'measuring_run.start',
   'measuring_run.stop',
+  'measuring_setting.set',
   'milestone.cancel',
   'milestone.create',
   'milestone.edit',
