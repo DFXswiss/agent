@@ -266,10 +266,10 @@ def test_a_withdrawn_registration_keeps_an_hour_whose_rest_counts_no_request(met
 
 
 def _withdraw(meter: Meter, used: Used) -> None:
-    """The statements of `USER_ROWS` about the use, for the owner of the subscription, in one transaction as there: four
-    for the hours and the five-minute rows, two for the day sums (`test_usage_days`)."""
+    """The statements of `USER_ROWS` about the use, for the owner of the subscription, in one transaction as there:
+    three for the hours, two for the day sums, of which the second removes the five-minute rows (`test_usage_days`)."""
     statements = [found for found in USER_ROWS if "subscription_usage" in found]
-    assert (len(statements), sum("usage_day_fill" in found for found in statements)) == (6, 2)
+    assert (len(statements), sum("usage_day_fill" in found for found in statements)) == (5, 2)
     with transaction(meter.hub.pool) as connection:
         for statement in statements:
             connection.execute(statement, {"user": UUID(used.reader.id)})

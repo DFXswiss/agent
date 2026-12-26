@@ -31,7 +31,15 @@
 -- is summed there, and no job of the restored hub runs beside it (no export carries these tables).
 --
 -- A figure may be below zero for a moment only inside the job's own transaction, so the tables have no check on it.
+-- The triggers count a row by its keys as they are now: no writer changes the keys of a stored row.
+--
+-- Locks: a trigger and a foreign key take SHARE ROW EXCLUSIVE on their table, which waits for its open writers and
+-- holds new ones, not readers, until the migrations commit. The three tables are locked at once and in the order in
+-- which a push writes them, so a push that runs beside this file waits for it or is waited for, never both. All of it
+-- lies within the runner's `lock_timeout`; the statements after the lock change the catalog alone and read no row.
 -- IDs, times and numbers only.
+
+LOCK TABLE hub.token_usage, hub.subscription_usage, hub.credential IN SHARE ROW EXCLUSIVE MODE;
 
 CREATE TABLE hub.token_usage_person_day (
   org_id  uuid     NOT NULL,

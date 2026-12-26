@@ -81,14 +81,15 @@ USER_ROWS = (
     " AND r.user_id = h.user_id AND r.session_id = h.session_id AND r.owner_id <> %(user)s)",
     # the day rows of the user's five-minute rows (20261226115432_usage_day) lose what these rows added, as late rows of
     # the opposite sign for the hours that are summed already; an hour that is not is summed without them. The mark
-    # first, as above. The day rows and late rows of the user's own records go with the record
+    # first, as above. One statement removes the rows and writes what they added, so a row that a push commits beside
+    # it is in both or in none. The day rows and late rows of the user's own records go with the record
     "SELECT 1 FROM hub.usage_day_fill WHERE source = 'subscription_usage' FOR UPDATE",
-    "INSERT INTO hub.subscription_usage_late (slot, credential_id, org_id, user_id, tokens)"
-    " SELECT u.slot, u.credential_id, u.org_id, u.user_id, -sum(u.input_tokens + u.output_tokens"
-    " + u.cache_read_tokens + u.cache_write_tokens)::bigint FROM hub.usage_day_fill f JOIN hub.subscription_usage u"
-    " ON u.slot >= f.folded_from AND u.slot < f.folded_to WHERE f.source = 'subscription_usage'"
-    " AND u.owner_id = %(user)s GROUP BY 1, 2, 3, 4",
-    "DELETE FROM hub.subscription_usage WHERE owner_id = %(user)s",
+    "WITH gone AS (DELETE FROM hub.subscription_usage WHERE owner_id = %(user)s RETURNING slot, credential_id, org_id,"
+    " user_id, input_tokens + output_tokens + cache_read_tokens + cache_write_tokens AS tokens)"
+    " INSERT INTO hub.subscription_usage_late (slot, credential_id, org_id, user_id, tokens)"
+    " SELECT g.slot, g.credential_id, g.org_id, g.user_id, -sum(g.tokens)::bigint FROM hub.usage_day_fill f"
+    " JOIN gone g ON g.slot >= f.folded_from AND g.slot < f.folded_to WHERE f.source = 'subscription_usage'"
+    " GROUP BY 1, 2, 3, 4",
     "DELETE FROM hub.credential WHERE owner_id = %(user)s",
     "DELETE FROM hub.quota_snapshot WHERE owner_id = %(user)s",
     "DELETE FROM hub.quota_unreadable WHERE owner_id = %(user)s",

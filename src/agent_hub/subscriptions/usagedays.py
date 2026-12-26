@@ -57,7 +57,7 @@ class Source:
     """A table of five-minute rows and the day rows summed from it: `hour` its rows of one hour and `late` the late rows
     `ids`, both with the columns the day tables name, `slot` and `tokens`; `oldest` the IDs of the first late rows and
     `drop` their removal once they are in the day rows; `first` its oldest slot; `held` and `late_held`, for rows that
-    go with their subscription, the statements that keep these subscriptions until the step ends."""
+    go with their subscription, the statements that name these subscriptions, which the step holds until it ends."""
 
     name: str
     hour: str
@@ -109,15 +109,12 @@ SUBSCRIPTION_USAGE = Source(
     held=(
         "SELECT c.id FROM hub.credential c WHERE c.kind = 'claude_subscription' AND EXISTS (SELECT 1"
         " FROM hub.subscription_usage u WHERE u.credential_id = c.id AND u.slot >= %(hour)s AND u.slot < %(next)s)"
-        " ORDER BY c.id FOR KEY SHARE"
     ),
-    late_held=(
-        "SELECT c.id FROM hub.credential c WHERE c.id IN (SELECT l.credential_id FROM hub.subscription_usage_late l"
-        " WHERE l.id = ANY(%(ids)s)) ORDER BY c.id FOR KEY SHARE"
-    ),
+    late_held="SELECT DISTINCT l.credential_id FROM hub.subscription_usage_late l WHERE l.id = ANY(%(ids)s)",
 )
 """The rows of a subscription go with its record, also the day rows and the late rows. A deletion locks the record
-first and then these rows, so a step takes the record's lock first as well and never waits in a circle with one."""
+first and then these rows, so a step takes the records' locks first as well (`HOLD`) and never waits in a circle with
+one."""
 SOURCES = (TOKEN_USAGE, SUBSCRIPTION_USAGE)
 
 NO_DISK_WAIT = "SELECT set_config('synchronous_commit', 'off', true)"
@@ -133,6 +130,8 @@ LOCK = (
     " (extract(epoch FROM %(hour)s::timestamptz) / 3600)::integer)"
 )
 """The hour's exclusive lock against its writers, whose trigger holds the shared one."""
+HOLD = "SELECT id FROM hub.credential WHERE id = ANY(%(wanted)s) ORDER BY id FOR KEY SHARE SKIP LOCKED"
+"""Keep the subscriptions of a step until it ends; one that a request changes or deletes now is left out."""
 FORWARD = "UPDATE hub.usage_day_fill SET folded_to = %(next)s WHERE source = %(source)s"
 BACKWARD = "UPDATE hub.usage_day_fill SET folded_from = %(hour)s WHERE source = %(source)s"
 
@@ -179,19 +178,23 @@ def enter(connection: Connection, source: Source, now: datetime) -> None:
     connection.execute(ENTER, {"source": source.name, "start": start, "goal": goal})
 
 
-def _held(connection: Connection, statement: str | None, params: Mapping[str, Any]) -> list[UUID]:
+def _held(connection: Connection, statement: str | None, params: Mapping[str, Any]) -> list[UUID] | None:
+    """The subscriptions `statement` names, held until the step ends (`HOLD`); None when one of them is not free."""
     if statement is None:
         return []
-    return [row[0] for row in connection.execute(statement, params).fetchall()]
+    wanted = [row[0] for row in connection.execute(statement, params).fetchall()]
+    held = [row[0] for row in connection.execute(HOLD, {"wanted": wanted}).fetchall()]
+    return held if len(held) == len(wanted) else None
 
 
 def _late(connection: Connection, source: Source) -> bool:
-    """Move the oldest late rows into the day rows; false when there is none."""
+    """Move the oldest late rows into the day rows; false when there is none or a subscription of them is not free."""
     found = connection.execute(source.oldest).fetchall()
     if not found:
         return False
     params = {"ids": [row[0] for row in found]}
-    _held(connection, source.late_held, params)
+    if _held(connection, source.late_held, params) is None:
+        return False
     for statement in LATE_SUMS[source.name]:
         connection.execute(statement, params)
     connection.execute(source.drop, params)
@@ -199,12 +202,15 @@ def _late(connection: Connection, source: Source) -> bool:
 
 
 def _hour(connection: Connection, source: Source, hour: datetime, move: str) -> bool:
-    """Sum the hour from its five-minute rows and move the mark over it (`move`); false when a writer holds it now."""
+    """Sum the hour from its five-minute rows and move the mark over it (`move`); false when a writer holds the hour or
+    a request one of its subscriptions now."""
     params: dict[str, Any] = {"source": source.name, "hour": hour, "next": hour + HOUR}
     locked = connection.execute(LOCK, params).fetchone()
     if locked is None or not locked[0]:
         return False
     params["held"] = _held(connection, source.held, params)
+    if params["held"] is None:
+        return False
     for statement in HOUR_SUMS[source.name]:
         connection.execute(statement, params)
     connection.execute(move, params)
@@ -213,8 +219,9 @@ def _hour(connection: Connection, source: Source, hour: datetime, move: str) -> 
 
 def step(connection: Connection, source: Source, now: datetime) -> bool:
     """One step of the job, in its own transaction: the late rows, else the next hour that ended, else the next hour of
-    the past. False when nothing is left, a writer holds the hour or another hub process holds the mark (the job's next
-    pass goes on; meanwhile a request reads what is not summed from the five-minute rows)."""
+    the past. It waits for nobody: false when nothing is left, or when a writer holds the hour, a request one of its
+    subscriptions or another hub process the mark (the job's next pass goes on; meanwhile a request reads what is not
+    summed from the five-minute rows)."""
     connection.execute(NO_DISK_WAIT)
     row = connection.execute(f"{STATE} FOR UPDATE SKIP LOCKED", {"source": source.name}).fetchone()
     if row is None:

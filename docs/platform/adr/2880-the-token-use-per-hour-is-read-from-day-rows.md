@@ -26,6 +26,7 @@ It amends [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §6 a
    `usage_day_fill` names per source the hours that are summed, and moves in the same transaction.
 3. **Late rows.** A write of an hour that is summed already is appended as its difference to `token_usage_late` or `subscription_usage_late` by a trigger, for every writer, also the previous hub code; the job moves these rows into the day rows.
 4. **No row twice, none left out.** A writer holds the shared transaction lock of its slot's hour and reads the mark after it; the job sums an hour only under the exclusive lock, which it only tries.
+   A step also leaves an hour, or the late rows, when a request holds one of their subscriptions: the job waits for nobody.
 5. **One statement reads everything**: the day rows, the five-minute rows of the hours that are not summed, the late rows, and the five-minute rows of the hour the span's end cuts.
    So the answer equals the sum of the five-minute rows before, during and after the back-fill.
 6. **Nothing received is deleted** ([E-66](../KONZEPT.md#e-66)): the five-minute rows stay, and a late row is a derived difference that goes once it is in the day rows.
@@ -45,6 +46,9 @@ It amends [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §6 a
 
 - Each five-minute row costs one more trigger call per write; a write of a summed hour also inserts one row.
 - The day tables hold up to twelve rows per day and line, whatever the number of sessions.
-- At the first start of the release the job sums the past in steps with pauses, for some minutes.
+- At the first start of the release the job sums the past in steps with pauses.
+  By its schedule 90 days are 2,160 steps per source in 22 passes: less than 13 minutes even if each step took the allowed 100 ms (calculated, not measured).
   Until it is done, a long span costs what it did before for the part that is not summed.
+- While the job stands still, the hours that end stay in the five-minute rows and leave no late row; only a write of an hour summed before does, one row per write.
+- The migration takes `SHARE ROW EXCLUSIVE` on `token_usage`, `subscription_usage` and `credential`: it waits for their open writers and holds new ones until it commits, never a reader.
 - A hub rolled back to the code before keeps the triggers: its writes are appended as late rows, and the next start of this code sums on.

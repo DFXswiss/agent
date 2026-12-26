@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import random
 import secrets
-from collections.abc import Iterable, Iterator
+import threading
+import time
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -434,6 +437,152 @@ def test_an_hour_a_writer_holds_is_left_for_the_next_pass(meter: Meter, use: Use
     assert _all(meter) == 12
     assert [_total(meter, table) for table in DAY_TABLES] == [39] * 4
     use.equal()
+
+
+@pytest.mark.parametrize("ends", ["commit", "rollback"])
+def test_a_write_of_the_hour_a_step_sums_counts_once(meter: Meter, use: Use, ends: str) -> None:
+    """A write that comes while a step sums its hour waits for that step alone and then sees its mark: a late row after
+    a commit; after a step that was cut off (a stopped hub) none, as the hour is not summed and the mark stayed."""
+    slot = NOW - 3 * HOUR
+    writes = (TOKEN_WRITE, use.token_row(slot)), (USAGE_WRITE, use.usage_row(slot))
+    for statement, values in writes:
+        meter.execute(statement, *values)
+    _enter(meter)
+    pool = meter.hub.pool
+    for place, (source, (statement, _values)) in enumerate(zip(usagedays.SOURCES, writes, strict=True)):
+        for _ in range(2):  # the hours after the slot's
+            assert _step(meter, source) is True
+        [before] = meter.rows(MARK, source.name)
+        row = use.token_row(slot, 100) if place == 0 else use.usage_row(slot, 100)
+        with pool.connection() as job, job.transaction():
+            assert usagedays.step(job, source, NOW) is True
+            [writer], failed = _beside(partial(meter.execute, statement, *row))
+            _until_a_writer_waits(job)
+            if ends == "rollback":
+                raise psycopg.Rollback
+        writer.join(10)
+        assert (writer.is_alive(), failed) == (False, [])
+        [after] = meter.rows(MARK, source.name)
+        assert after[0] == (before[0] - HOUR if ends == "commit" else before[0])
+        assert use.late()[place] == (1 if ends == "commit" else 0)
+    use.equal()
+    _all(meter)
+    assert [_total(meter, table) for table in DAY_TABLES] == [116] * 4
+    use.equal()
+
+
+def _until_a_writer_waits(connection: Connection) -> None:
+    """Until another connection waits for an advisory lock; read often, so that writer's statement stays short."""
+    deadline = time.monotonic() + 10
+    waiting = "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
+    while connection.execute(waiting).fetchone() is None:
+        assert time.monotonic() < deadline, "the writer never waited for the hour's lock"
+        time.sleep(0.002)
+
+
+def _beside(work: Callable[[], object], count: int = 1) -> tuple[list[threading.Thread], list[BaseException]]:
+    """`work` on `count` threads that have started, and what they raised."""
+    failed: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            work()
+        except BaseException as error:  # shown by the caller, in the test's thread
+            failed.append(error)
+
+    threads = [threading.Thread(target=run) for _ in range(count)]
+    for thread in threads:
+        thread.start()
+    return threads, failed
+
+
+@pytest.mark.timeout(600)
+def test_a_request_beside_the_job_reads_one_moment(meter: Meter, use: Use) -> None:
+    """Nobody writes, so every answer is the same one while the steps commit: an hour, its mark and the late rows
+    change for a request at once."""
+    use.write(300)
+    _enter(meter)
+    use.steps(30)
+    use.write(100)
+    use.correct()
+    query = Query(hours.hour_of(FIRST, 45), NOW, 45)
+    with transaction(meter.hub.pool) as connection:
+        expected = (
+            _org_reference(connection, use.org, query),
+            _me_reference(connection, use.caller, query, use.listed),
+        )
+    [job], failed = _beside(lambda: _all(meter))
+    moments = set()
+    while job.is_alive():
+        with transaction(meter.hub.pool) as connection:
+            found = tokens.answer(connection, use.org, query), hours.answer(connection, use.caller, query)
+        assert found == expected
+        moments.add(meter.rows(MARK, "token_usage")[0][0])
+    job.join()
+    assert failed == []
+    assert len(moments) > 1, "no step committed between two requests"
+    use.equal()
+
+
+@pytest.mark.timeout(600)
+def test_two_passes_at_once_sum_every_hour_once(meter: Meter, use: Use) -> None:
+    """Two hub processes run the job at the same time, from the first mark on."""
+    use.write(300)
+    threads, failed = _beside(lambda: _all(meter), 2)
+    for thread in threads:
+        thread.join(300)
+    assert (any(thread.is_alive() for thread in threads), failed) == (False, [])
+    _all(meter)  # what a pass left to the other one
+    for source in usagedays.SOURCES:
+        [(folded_from, _folded_to, fill_to)] = meter.rows(MARK, source.name)
+        assert folded_from == fill_to
+    use.equal()
+
+
+def test_a_subscription_a_request_holds_is_left_for_the_next_pass(meter: Meter, use: Use) -> None:
+    """The job does not wait for a request that changes or deletes a subscription: neither its hour nor its late rows
+    move until that request ends."""
+    source, slot = usagedays.SUBSCRIPTION_USAGE, NOW - HOUR
+    meter.execute(USAGE_WRITE, *use.usage_row(slot))
+    _enter(meter)
+    for late in (0, 1):
+        assert use.late() == [0, late]
+        with meter.hub.pool.connection() as request, request.transaction():
+            request.execute("SELECT 1 FROM hub.credential WHERE id = %s FOR UPDATE", (use.records[0],))
+            assert _step(meter, source) is False
+        use.equal()
+        assert _all(meter) == 1
+        use.equal()
+        meter.execute(USAGE_WRITE, *use.usage_row(slot))
+    assert _total(meter, "hub.subscription_usage_org_day") == 26
+
+
+def test_the_late_rows_of_a_job_that_stands_still(meter: Meter, use: Use) -> None:
+    """While no pass runs, only a write of an hour that was summed before leaves a late row, one per write; the hours
+    since then leave none, however long it lasts. More late rows than one step takes go in several."""
+    slot = NOW - 3 * HOUR
+    meter.execute(TOKEN_WRITE, *use.token_row(slot))
+    meter.execute(USAGE_WRITE, *use.usage_row(slot))
+    _all(meter)
+    for days in range(3):
+        meter.execute(TOKEN_WRITE, *use.token_row(NOW + timedelta(days=days)))
+        meter.execute(USAGE_WRITE, *use.usage_row(NOW + timedelta(days=days)))
+    assert use.late() == [0, 0]
+    count = 2 * usagedays.LATE_ROWS + 100
+    for table, values, statement in (
+        ("token_usage", use.token_row(slot, 5), TOKEN_WRITE),
+        ("subscription_usage", use.usage_row(slot, 5), USAGE_WRITE),
+    ):
+        place = 1 if table == "token_usage" else 5  # the session of each row is a new one
+        with transaction(meter.hub.pool) as connection, connection.cursor() as cursor:
+            for _ in range(count):
+                cursor.execute(statement, (*values[:place], UUID(new_id()), *values[place + 1 :]))
+    assert use.late() == [count, count]
+    use.equal()
+    for left in (count - usagedays.LATE_ROWS, 100, 0):
+        use.steps(1)
+        assert use.late() == [left, left]
+        use.equal()
 
 
 def test_one_hub_process_sums_at_a_time(meter: Meter, use: Use) -> None:

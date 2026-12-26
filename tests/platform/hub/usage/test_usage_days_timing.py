@@ -1,12 +1,12 @@
-"""`GET /v1/orgs/{org}/usage/hours` and `GET /v1/me/subscriptions/usage/hours` answer within 100 ms for every span of the
-bar chart "Token use per hour" at a production-like volume, and so do every statement of them, every step of the job
+"""`GET /v1/orgs/{org}/usage/hours` and `GET /v1/me/subscriptions/usage/hours` answer within 100 ms for every span of
+the bar chart "Token use per hour" at a production-like volume, and so do every statement of them, every step of the job
 that sums the hours and every write of a five-minute row (ADR-2880, ADR-1191).
 
-Volume: 90 days of use of 40 people, `SESSIONS` sessions at a time, so `DAYS` x 288 x `SESSIONS` five-minute rows of each
-source, on `RECORDS` subscriptions of the caller. The job sums them first, step by step, each step measured. Then each
-route is read for 1 h, 5 h, 24 h, 7, 30 and 90 days, with hours that begin at :00, :30 and :45, beside late rows, by one
-reader. Every request and every statement must hold the bound, no percentile (ADR-1191 section 2). Marked `timing`: CI
-runs it without coverage tracing."""
+Volume: 90 days of use of 40 people, `SESSIONS` sessions at a time, so `DAYS` x 288 x `SESSIONS` five-minute rows of
+each source, on `RECORDS` subscriptions of the caller. The job sums them first, step by step, each step measured. Then
+each route is read for 1 h, 5 h, 24 h, 7, 30 and 90 days, with hours that begin at :00, :30 and :45, beside late rows,
+by one reader. Every request and every statement must hold the bound, no percentile (ADR-1191 section 2). Marked
+`timing`: CI runs it without coverage tracing."""
 
 from __future__ import annotations
 
