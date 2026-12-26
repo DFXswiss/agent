@@ -4,13 +4,13 @@
 
 /** Why a text stands visibly: the closed set of REVIEW.md "Calm pages", and `open` for one that still has to go. */
 export const KINDS = [
-  /** What failed and what to do about it. */
+  /** What failed, why, or what to do about it. */
   'error',
-  /** What a person must know before an action that cannot be undone or costs money. */
+  /** What a person must know before an action that cannot be undone, costs money or gives something away. */
   'warning',
-  /** What a person agrees to. */
+  /** What a person agrees to, or who will read what they enter. */
   'consent',
-  /** What is the case now, or why. */
+  /** What is the case now, or why: also why a control is off and what a figure or a list leaves out. */
   'state',
   /** The one sentence of an empty list. */
   'empty',
@@ -18,7 +18,8 @@ export const KINDS = [
   'action',
   /** A long heading, label, choice or accessible name. */
   'label',
-  /** The text is what the page is for: an offer, the security page, the text of a prompt or a file. */
+  /** Only on a page whose purpose is this text (an offer, the security page, the text of a prompt or a file): never an
+   *  explanation of a page, a figure, a filter or a control, however long or important. */
   'content',
   /** An explanation that still has to move behind the i symbol or be deleted. */
   'open',
@@ -33,6 +34,11 @@ export interface Area {
   /** The kind of each text, by its key. */
   readonly texts: Readonly<Record<string, string>>;
 }
+
+/** What to do about a visible text without an entry: the criterion and where its kinds are defined. */
+const RULE =
+  'an explanation stands behind the i symbol (C15 of docs/platform/spec/06-web.md section 12.3c), move it into <Info>; ' +
+  'for any other text name its kind (KINDS in web/tests/core/explanations/judge.ts)';
 
 const catalogOf = (key: string): string => key.slice(0, key.indexOf('.'));
 
@@ -57,7 +63,7 @@ export function problems(
     }
     for (const key of visible) {
       if (!area.catalogs.includes(catalogOf(key)) || Object.hasOwn(area.texts, key)) continue;
-      found.push(`${file}: ${key} is visible, move an explanation into <Info> or name the kind of the text`);
+      found.push(`${file}: ${key} is visible: ${RULE}`);
     }
     for (const [key, kind] of Object.entries(area.texts)) {
       if (!area.catalogs.includes(catalogOf(key))) found.push(`${file}: ${key} is of a catalog of another file`);

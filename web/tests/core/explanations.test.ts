@@ -222,7 +222,9 @@ describe('problems', () => {
 
   it('names a visible text without an entry', () => {
     expect(of({ x: area(), y: area({ catalogs: ['b'] }) }, ['a.new'], ['a', 'b'])).toEqual([
-      'x.json: a.new is visible, move an explanation into <Info> or name the kind of the text',
+      'x.json: a.new is visible: an explanation stands behind the i symbol (C15 of docs/platform/spec/06-web.md ' +
+        'section 12.3c), move it into <Info>; for any other text name its kind (KINDS in ' +
+        'web/tests/core/explanations/judge.ts)',
     ]);
   });
 
