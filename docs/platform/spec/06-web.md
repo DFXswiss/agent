@@ -3769,6 +3769,24 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - Test IDs of the reviews: `records.reviews` (`data-head`), `records.reviews.none`, `records.counts`, `records.review` (`data-run`, `data-record`; `.at`, `.models`, `.passes`, `.counts`, `.sealed`, `.summary`, `.summary.text`), `records.findings` (`.list`, `.loading`, `.failed`, `.retry`).
 - Test IDs of the findings and tasks: `records.finding` (`data-class`, `data-position`; `.class`, `.harm`, `.position`, `.todo`), `records.tasks`, `records.tasks.overview` (`.remainder`), `records.task` (`data-task`), `records.task.link`.
 - Test IDs of the other records: `records.others` (`.list`, `.none`), `records.record` (`data-kind`, `data-head`; `.kind`, `.head`, `.counts`, `.at`), `records.earlier` (`.pages`, `.list`, `.none`, `.loading`, `.failed`, `.more`, `.limit`).
+- The reviews of a release (docs/a38.md "Stage 3", `ui/release/ReleaseReviews.tsx`): on the page of an open release pull request `staging` -> `main` the section "Reviews of this release" with the two rows "Release-Review" and "Security-Review".
+  The page of every pull request asks each organization of the user for them with `GET /v1/orgs/{org}/release-reviews`, whether a task links the pull request or not: the automation opens a release without a task, and only this answer says that it is one.
+  An organization that answers `404` shows nothing and is not asked again until the page is opened anew, and several that keep the release are told apart by their name.
+  The hub derives each state for exactly the present head: not started, running, passed, not passed, not finished, or outdated (a result exists only for an older head); the page counts nothing itself and refuses an answer of another form as a whole.
+  A row shows the state in words with its ring, the number of blocking findings, the time, the older head of an outdated result, and the links to the task and the report; a finding itself is never shown.
+  The link to the report is the line `Report: <URL>` of the record's sealed text (`core/records/sealed.ts` `readReleaseTexts`), only for a GitHub address and only for a user whose browser opens that text; otherwise the row has no such link.
+  The button stands only where the hub offers the start (a live release grant, a state that can start, a workgroup to start in, and a known commit of `main`).
+  It creates one ordinary task with the fixed order of `core/release/reviewOrder.ts` and the plaintext `release_review`, whose commits are the hub's own.
+  The order has the run finish and record its result for the named head also when the pull request gets a newer one; the hub accepts that record of a started run, and the row then reads outdated.
+  A second click joins the running start, a lost answer sends the same bytes again, and the refusal `exists` is no failure; every other refusal is said in words beside "Try again".
+  A failure goes for good once a read shows the review running, passed or a newer run of it.
+  The section reads again every 30 seconds while the page is visible, on a reconnect and after a start; a failed read drops the older answer.
+  The page says so where it knows that the pull request is a release, from an earlier answer or from the row of the records above (`staging` -> `main`); otherwise it shows nothing and tries again.
+  While the hub does not know the commit of `main`, one sentence says that no review can start.
+  One sentence says that the release gate does not count these results yet and that a listed person still posts the two record comments.
+  A message, an answer, a whiteboard entry or its edit, a new to-do or a working mode the hub refuses because the task is a running review (`409 conflict`, `release_review_running`) is said in a sentence of its own: in the chat, in the input of "Claude Code", at the next step of the situation view, in the editor of the whiteboard, in the form of the to-dos and at the working modes.
+- Test IDs of the release reviews: `release.reviews` (`.org` with `data-org`, `.list`, `.unread`, `.no_base`, `.gate`), `release.reviews.row` (`data-type`, `data-state`), `release.reviews.state`, `release.reviews.findings` (`data-count`), `release.reviews.at`, `release.reviews.head`,
+  `release.reviews.task`, `release.reviews.report`, `release.reviews.start` (`data-step`), `release.reviews.failed` (`data-code`, `data-reason`).
 - A pull request no task of a readable workgroup touched and one the user cannot read show the same sentence, so the page never tells whether an inaccessible workgroup knows it.
 - Readable workgroups without any key of the browser yet are counted in one line ("still being unlocked") and not searched.
 - Each of these lines says a count of one in the singular.
@@ -4017,8 +4035,8 @@ You can write."
 Admin: "Rename organization" (`core/org/orgname.ts`, twin of the tool's `org rename`): a new `org.profile` and, in the
 same `POST /v1/events`, a `wg.profile` giving the default workgroup the new name while its name still follows the
 organization's (the old org name, "Default" or "Standard"); a name chosen on purpose stays.
-The dialog says "The
-default workgroup takes the new name too, unless it was given a name of its own."
+The (i) beside the
+name says "The default workgroup takes the new name too, unless it was given a name of its own."
 Opening an org (the layout, once per
 org and sign-in, like the own name of ADR-073) an admin's client writes without a question: a default workgroup still
 called "Default"/"Standard" gets the organization's name; for the founder only (its signing key is the log's
@@ -4032,13 +4050,10 @@ Per workgroup, every VM its device reports outdated (`vms[].upgrade`, ADR-093 §
 `upgrade.status` says (`moves`, `switching`, `held`; the client derives no status, KONZEPT E-58); admins get "Switch now"
 with the preview as confirmation (the paused sessions that move along).
 HOT-24: the hold `checkpoint_impossible`
-reads "Session … cannot be saved on this VM: its guest refuses to export the conversation, for example
-because it is older (since …).
-Without a switch by hand the VM stays on its version; a switch continues the session without the state of this VM."
-(`de`: "Session … lässt sich auf dieser VM nicht sichern: ihr Gast gibt die Unterhaltung nicht aus, etwa weil er älter ist
-(seit …).
-Ohne Wechsel von Hand bleibt die VM auf ihrer Fassung; ein Wechsel setzt die Session ohne den Stand dieser VM
-fort."), and the confirmation lists those sessions – the hub's
+reads "Session … cannot be saved on this VM (since …).
+The VM stays on its version until you switch it by hand; the session then continues without the state of this VM."
+(`de`: "Session … lässt sich auf dieser VM nicht sichern (seit …).
+Die VM bleibt auf ihrer Fassung, bis du von Hand wechselst; die Session macht dann ohne den Stand dieser VM weiter."), and the confirmation lists those sessions – the hub's
 `upgrade.without_state` – under "Continue without the state of this VM (what happened there since their last save is
 lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the messages of its task".
 
@@ -5856,7 +5871,7 @@ The parts are `web/src/ui/screens/work-config/` and their reads and writes `web/
 - **What they show.**
   The issue types: the five built-in types with their icons and levels, and the first ten live own types by name, each
   with its icon in its colour, its level and its colour in words.
-  The resolutions: the sentence of the built-in resolution "Done" and the first ten live resolutions in the hub's order
+  The resolutions: the sentence of the built-in resolution "Done", which is not in the list, and the first ten live resolutions in the hub's order
   (position, then ID) with their places.
   Each landing page links "Show all {n}" with more than ten live ones and "Show the archived … ({n})" when the
   organization has archived ones; the full list shows every row, the archived ones marked "Archived", with a search over
@@ -5970,7 +5985,7 @@ Its part is `web/src/ui/screens/topic-settings/BoardsSection.tsx` and its reads 
 
 - **What it shows.**
   The topic's live boards in the hub's order, each by its name with its mode, the unit it counts in and its swimlanes.
-  While the topic has no live board of its own it shows the computed default board, named "Default board" by the client, with a sentence that a board of its own replaces it; otherwise the hub's numbers of live and archived boards.
+  While the topic has no live board of its own it shows the computed default board, named "Default board" by the client, with the sentence that the topic has no board of its own yet (what the default board is stands behind the (i) of "Boards"); otherwise the hub's numbers of live and archived boards.
   A board's name is the newest `board.profile` body in its contract; a board whose name cannot be opened here and one without a profile are each said in words of their own.
   A status is named by its category in the client's words for a default status, else by the sealed name of its workflow.
   The section counts nothing of its own: no tasks per column, no figure the hub does not answer.
@@ -6263,7 +6278,7 @@ The backlog and the sprints are the hub's (`core/work/sprints.ts`, [03-api.md](0
   With more tasks, "Show all {n}" leads to the full list of the part.
 - **Planning** (a person of the organization, admin or member, as the hub's `org:member` of the sprint routes checks it; D-906-2).
   "Create sprint" asks for a name (at most 60 characters) and a goal (at most 1000, only with a name), both optional: the hub numbers the sprint with `PUT /v1/orgs/{org}/sprints/{sprint}` (an ID of the client), and the name and goal are sealed as `sprint.profile` in the organization's events; with 20 open sprints, the hub's bound, it stays off and says why.
-  "Start sprint" asks for its first and last day (today and 13 days later by default, at most 366 days) while the board has no active sprint, else it stays off and says why (`POST …/sprints/{sprint}/start`); the days are UTC days, as the hub keeps them, so "today" is the UTC day, and the dialog says so.
+  "Start sprint" asks for its first and last day (today and 13 days later by default, at most 366 days) while the board has no active sprint, else it stays off and says why (`POST …/sprints/{sprint}/start`); the days are UTC days, as the hub keeps them, so "today" is the UTC day, and the (i) of the first day says so.
   "Complete sprint" asks where its open tasks go - a planned sprint or the backlog - and says how many the hub moved (`POST …/complete`).
   "Archive" of a planned sprint moves its tasks to the backlog (`POST …/archive`); nothing is deleted (E-66).
   An archive the hub answers unchanged (repeated after a lost answer, or another person archived first) says that the sprint is archived and its tasks are in the backlog, without a count; every failure that is no refusal of the hub (no `4xx`, a lost answer included) counts as one that may have arrived.
