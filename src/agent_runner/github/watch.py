@@ -315,6 +315,11 @@ class HubPull:
     covered_ended_at: datetime | None = None
     """GitHub's time of the merge of a covered link whatever the age of the hub's row, and of its close as the hub names
     it, only from a current row (step 12); None while open or without such a time."""
+    text_kept: bool = False
+    """The hub judged the title and text itself and they keep the rule (step 10): reported under `text_mark` with no
+    read."""
+    changed_files: int | None = None
+    """The count of the changed files the hub keeps for exactly `head_sha`, None when it names none (step 10)."""
 
     def as_pull(self) -> dict[str, Any]:
         """The fields of a GitHub answer the round reads of a pull request (`_deliver`)."""
@@ -359,7 +364,16 @@ def _hub_pull(value: object, repo: str, number: int) -> HubPull | None:
     covered = value.get("covered") is True
     covered_at = _time(value.get("covered_ended_at")) if covered and state in (MERGED, CLOSED) else None
     pulled = (str(state), str(head), head_sha, str(base), base_sha, due, mark)
-    return HubPull(*pulled, served_until, ended_at, covered=covered, covered_ended_at=covered_at)
+    files = value.get("changed_files")
+    return HubPull(
+        *pulled,
+        served_until,
+        ended_at,
+        covered=covered,
+        covered_ended_at=covered_at,
+        text_kept=due and value.get("text_kept") is True,
+        changed_files=files if type(files) is int and files >= 0 else None,
+    )
 
 
 @dataclass(frozen=True)
@@ -1184,7 +1198,9 @@ async def _hub_round(deliverer: Any, link: Link, hub: HubPull, relay_actor: str 
     kept = memory(env.context)
     if found.state == CLEAN:
         kept.clean_at[link.candidate_key] = datetime.now(UTC)
-    if hub.text_due:
+    if hub.text_due and hub.text_kept:
+        _hub_kept(kept, link, hub, found)
+    elif hub.text_due:
         await _hub_text(deliverer, session, link, hub, found)
     else:
         await _hub_retell(deliverer, session, link, found)
@@ -1221,6 +1237,14 @@ async def _hub_conflict(
     )
 
 
+def _hub_kept(kept: Memory, link: Link, hub: HubPull, found: Found) -> None:
+    """The hub judged the title and text itself and they keep the rule (`HubPull.text_kept`, step 10): no code, reported
+    with the hub's mark, with no read; a broken one this daemon judged before is handed to nobody again."""
+    found.text_codes, found.text_mark = [], hub.text_mark
+    for told in (kept.texts, kept.text_own, kept.text_told):
+        told.pop(link.candidate_key, None)
+
+
 async def _hub_retell(deliverer: Any, session: LocalSession, link: Link, found: Found) -> None:
     """While the hub asks for no new judgement of the title and text (step 10), the notice of a broken one this daemon
     judged last is handed again - a session that could not take it in an earlier round gets it -, with no read and
@@ -1254,6 +1278,8 @@ async def _hub_text(deliverer: Any, session: LocalSession, link: Link, hub: HubP
                 return
             pullbatch.want(client, link.repo, link.number)  # for this identity's key alone, now that it may read
             read = await pulls.read_pull(client, link.repo, link.number, settled=False, text=True)
+            if read.get("changed_files", 0) is None and pulls.ref_of(read.get("head")).get("sha") == hub.head_sha:
+                read = {**read, "changed_files": hub.changed_files}  # the hub's count for exactly this head
             own = await _text_round(deliverer, client, session, link, pull=read, found=found)
             if own is not None:  # judged: the hub keeps the mark it asked under and asks again on a change
                 kept.text_own[link.candidate_key] = own

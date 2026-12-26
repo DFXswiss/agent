@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-github-mirror-pull.request.json",
+  "title": "GET /v1/device/github-mirror/{owner}/{name}/pulls/{number} request",
+  "description": "query parameters: session, the device's session whose operation reads; operation, that operation",
+  "type": "object",
+  "properties": {
+    "session": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "operation": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "session",
+    "operation"
+  ],
+  "additionalProperties": false
+}

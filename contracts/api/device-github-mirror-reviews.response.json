@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-github-mirror-reviews.response.json",
+  "title": "GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews response",
+  "description": "A page of the reviews of a pull request, oldest first, each as its newest stored delivery holds it (ADR-2032 S9c, agent_hub.ghmirror.sessionread); total and version (the newest delivery of the list) let the reader see a list that changed between two pages; next is the ID the next page starts after, null at the end. kept false carries only the reason: session (the named session is not placed on this device), access (the operation is not one of this session that this read serves), scope (another organization or no listed core repository), not_current (the reader or the mirror is behind, or they disagree), projecting (a stored delivery of the repository is not in the mirror yet: ask again shortly), incomplete (the mirror does not hold everything), written (the session's task has a write the hub may not have read). The device then reads GitHub as before.",
+  "type": "object",
+  "properties": {
+    "kept": {
+      "type": "boolean"
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "session",
+        "access",
+        "scope",
+        "not_current",
+        "projecting",
+        "incomplete",
+        "written"
+      ]
+    },
+    "as_of": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "next": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 999999999999999999
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "reviews": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 999999999999999999
+          },
+          "user": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "login": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  }
+                },
+                "required": [
+                  "login"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "type": "string",
+            "pattern": "^[A-Z_]{1,32}$"
+          },
+          "commit_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "submitted_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "body": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1048576
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "user",
+          "state",
+          "commit_id",
+          "submitted_at",
+          "body"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "kept"
+  ],
+  "additionalProperties": false
+}

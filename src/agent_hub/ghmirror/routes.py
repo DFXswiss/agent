@@ -19,12 +19,26 @@ for the request (the member's role and whether the organization exists, `rights.
 (the operator's role) and three for the end (the operator's role, the member's role and whether the organization
 exists). The answer is `{id, owner, org_id, confirmed}`, and `ended` for the end; the
 confirmation names the request it confirms by that `id` in its body.
+
+The reads of a session's GitHub operations (ADR-2032 S9b and S9c, `agent_hub.ghmirror.sessionread`), right `device:wg`:
+
+| Route | Answer |
+|---|---|
+| `GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}` | the pull request (`sessionread.pull`) |
+| `GET /v1/device/github-mirror/{owner}/{name}/issues/{number}/comments` | a page of its comments |
+| `GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews` | a page of its reviews |
+
+Each names the reading `session` and `operation`; the lists also `after`, the ID the page starts after. A malformed
+owner, name or number names nothing (`404 not_found`), a missing or malformed query is `400 request_invalid`. Each
+statement stands alone without a transaction (ADR-1191): the device's view, `sessionread.GATE`, the pull request and,
+for a list, its page. Every answer with `kept` false carries its `reason`, and the device reads GitHub as before.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Sequence
 from typing import Annotated, Any, cast
 from uuid import UUID
 
@@ -32,13 +46,16 @@ from fastapi import Path
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
 from agent_hub.db.pool import transaction
+from agent_hub.device.access import device_view_read
+from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.features import GITHUB_OWNER_MAP
-from agent_hub.ghmirror import owners
+from agent_hub.ghmirror import owners, sessionread
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
 from agent_hub.platform.fleet import is_admin
+from agent_hub.pulls.routes import NAME_RE, NUMBER_MAX, NUMBER_RE, OWNER_RE
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -114,3 +131,118 @@ async def delete_owner(org: str, owner: Owner, context: Context, principal: Curr
         return owners.end(connection, org_id, login, user, now)
 
     return await _in_transaction(context, work)
+
+
+MIRROR = "/v1/device/github-mirror/{owner}/{name}"
+UUID_RE = re.compile(UUID_PATTERN)
+AFTER_RE = re.compile(r"0|[1-9][0-9]{0,17}")
+"""GitHub's ID of the last object of the page before, 0 for the first page."""
+type Read = Callable[[Any, sessionread.Asked, sessionread.Anchor], dict[str, Any]]
+
+
+def _asked(owner: str, name: str, number: str, session: str | None, operation: str | None) -> sessionread.Asked:
+    if not (OWNER_RE.fullmatch(owner) and NAME_RE.fullmatch(name) and NUMBER_RE.fullmatch(number)):
+        raise HubError("not_found")
+    if int(number) > NUMBER_MAX:
+        raise HubError("not_found")
+    named = {"session": session, "operation": operation}
+    wrong = [f"/{key}" for key, value in named.items() if value is None or UUID_RE.fullmatch(value) is None]
+    if wrong:
+        raise HubError("request_invalid", detail={"pointers": wrong})
+    return sessionread.Asked(f"{owner}/{name}".lower(), int(number), UUID(session), UUID(operation))
+
+
+def _after(value: str | None) -> int:
+    if value is None:
+        return 0
+    if AFTER_RE.fullmatch(value) is None:
+        raise HubError("request_invalid", detail={"pointers": ["/after"]})
+    return int(value)
+
+
+async def _session_read(
+    context: HubContext, principal: Any, asked: sessionread.Asked, types: Sequence[str], read: Read
+) -> dict[str, Any]:
+    """`read` behind the gate (`sessionread.gate`) in one worker thread, each statement on its own (autocommit)."""
+    device, now = device_id(principal), context.clock()
+
+    def run() -> dict[str, Any]:
+        with context.pool.connection() as connection:
+            connection.autocommit = True
+            try:
+                view = device_view_read(connection, device, context.config.platform_root_key)
+                core_org = context.config.core_repos_org
+                found = sessionread.gate(connection, view, asked, types, device=device, core_org=core_org, now=now)
+                return sessionread.refused(found) if isinstance(found, str) else read(connection, asked, found)
+            finally:
+                if not connection.closed:
+                    connection.autocommit = False
+
+    return await asyncio.to_thread(run)
+
+
+@router.get(MIRROR + "/pulls/{number}", auth="device", right="device:wg", read_resource="device.github_mirror")
+async def get_mirror_pull(
+    context: Context,
+    principal: ActiveDevice,
+    owner: str,
+    name: str,
+    number: str,
+    *,
+    session: str | None = None,
+    operation: str | None = None,
+) -> dict[str, Any]:
+    asked = _asked(owner, name, number, session, operation)
+    return await _session_read(context, principal, asked, sessionread.PULL_TYPES, sessionread.pull)
+
+
+@router.get(
+    MIRROR + "/issues/{number}/comments",
+    auth="device",
+    right="device:wg",
+    read_resource="device.github_mirror",
+    read_cursor=("after",),
+)
+async def get_mirror_comments(
+    context: Context,
+    principal: ActiveDevice,
+    owner: str,
+    name: str,
+    number: str,
+    *,
+    session: str | None = None,
+    operation: str | None = None,
+    after: str | None = None,
+) -> dict[str, Any]:
+    asked, start = _asked(owner, name, number, session, operation), _after(after)
+
+    def read(connection: Any, of: sessionread.Asked, anchor: sessionread.Anchor) -> dict[str, Any]:
+        return sessionread.comments(connection, of, anchor, start)
+
+    return await _session_read(context, principal, asked, sessionread.COMMENT_TYPES, read)
+
+
+@router.get(
+    MIRROR + "/pulls/{number}/reviews",
+    auth="device",
+    right="device:wg",
+    read_resource="device.github_mirror",
+    read_cursor=("after",),
+)
+async def get_mirror_reviews(
+    context: Context,
+    principal: ActiveDevice,
+    owner: str,
+    name: str,
+    number: str,
+    *,
+    session: str | None = None,
+    operation: str | None = None,
+    after: str | None = None,
+) -> dict[str, Any]:
+    asked, start = _asked(owner, name, number, session, operation), _after(after)
+
+    def read(connection: Any, of: sessionread.Asked, anchor: sessionread.Anchor) -> dict[str, Any]:
+        return sessionread.reviews(connection, of, anchor, start)
+
+    return await _session_read(context, principal, asked, sessionread.REVIEW_TYPES, read)

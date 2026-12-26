@@ -3340,6 +3340,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.early_stop_rule": {"properties": {}, "required": []},
     "read.device.fix_orders": {"properties": {}, "required": []},
     "read.device.github_events": {"properties": {}, "required": []},
+    "read.device.github_mirror": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
     "read.device.guest_links": {"properties": {}, "required": []},

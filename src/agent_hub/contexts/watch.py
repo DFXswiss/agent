@@ -182,7 +182,10 @@ itself. It decides centrally **who** watches what and keeps the result:
   round takes instead of its own read until then (`_pull_state`). While `pr_outcomes_book` is on, `pull` also names
   `covered` and `covered_ended_at` (GitHub's time of a merge whatever the row's age, of a close only from a current
   row, `_covered`): the hub books the outcome of the link itself (`agent_hub.tasks.hub_booking`), and the device
-  reads nothing of it at GitHub. Both off, the statement and the item are those of before. Every item
+  reads nothing of it at GitHub. A current row also names the hub's own judgement of a due title and text
+  (`agent_hub.contexts.watch_text`): `text_kept` where the facts of auto-merge say that they keep the rule, which the
+  device reports under the mark with no read, `text_due` false while the hub's build of those facts is outstanding, and
+  `changed_files`, the reader's count for the head. Both off, the statement and the item are those of before. Every item
   carries `core`; a link of a listed repository whose item carries no `pull` (before its first report named it, while
   the reader does not keep the repository current, or while the hub's records do not tie its named pull request to
   the watching task) is reported `checking` and read by no device (ADR-1316 section 5: no device fallback); past the
@@ -211,6 +214,7 @@ from agent_hub.audit.chain import AUDIT_LOCK, TRY_AUDIT_LOCK, AuditRow, append_a
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import reads
 from agent_hub.automerge import store as automerge
+from agent_hub.contexts import watch_text
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.access import DeviceView
@@ -485,7 +489,7 @@ tasks an open task of the device adopted (`_WATCHER`); and the links whose auto-
 its workgroups and dropping those of the other devices at the end (before #2703), it reads what one device watches."""
 _WATCH_COLUMNS = (
     "w.state, w.told_session_id, w.told_key, w.checked_at, w.conflict_key, w.conflict_at, w.conflict_since,"
-    " w.polled_at, w.repo_id, w.number, w.text_mark"
+    " w.polled_at, w.repo_id, w.number, w.text_mark, w.text_at"
 )
 
 
@@ -497,9 +501,9 @@ def _in_order(link: str) -> str:
     )
 
 
-def _assignment(columns: str) -> str:
-    """The assignment's one statement with the `pull` columns `columns` (module docstring, "Assignment"), with the
-    parameters `wgs`, `device` and `max`: the page of the links the device watches (`_FOUND`) whose watch is not
+def _assignment(columns: str, join: str = "") -> str:
+    """The assignment's one statement with the `pull` columns `columns` and the further `join` they read (module
+    docstring, "Assignment"), with the parameters `wgs`, `device` and `max`: the page of the links the device watches (`_FOUND`) whose watch is not
     `merged` or whose auto-merge outcome is pending, and only for the links of that page the told session, the waiting
     notice and the reader's row of the pull request (`_PULL_STATE`). Each read of one row by its key is a `LATERAL` with
     `LIMIT 1`, so the plan never reads a whole table for the page (every kept pull request, about 4 ms). It answers
@@ -520,15 +524,15 @@ def _assignment(columns: str) -> str:
         f" AND p.task_id = w.task_id), {columns} FROM ({page}) w"
         " LEFT JOIN LATERAL (SELECT s.task_id FROM hub.session s WHERE s.id = w.told_session_id LIMIT 1) ts ON true"
         f"{_pull_repo('w.task_id')} LEFT JOIN LATERAL (SELECT * FROM hub.core_pull cp WHERE cp.repo_id = cr.id"
-        f" AND cp.number = w.number LIMIT 1) cp ON true{_in_order('w')}"
+        f" AND cp.number = w.number LIMIT 1) cp ON true{join}{_in_order('w')}"
     )
 
 
 _ASSIGNED = _assignment(PULL_COLUMNS)
 """The assignment while the switch `rounds_from_hub` is off: the columns of before ADR-2032."""
-_ASSIGNED_ENDS = _assignment(f"{PULL_COLUMNS}, {END_COLUMNS}")
+_ASSIGNED_ENDS = _assignment(f"{PULL_COLUMNS}, {END_COLUMNS}, {watch_text.COLUMNS}", watch_text.JOIN)
 """The assignment while the switch `rounds_from_hub` or `pr_outcomes_book` is on: `END_COLUMNS` after `PULL_COLUMNS`,
-nothing else."""
+then the hub's own judgement of the title and text (`watch_text.COLUMNS`)."""
 _NOTICES = (
     "SELECT p.wg_id, p.epoch, p.tag, p.task_id, p.conflict_key, p.sealed, n.id FROM hub.pr_link_notice p"
     " JOIN hub.pr_link l ON l.wg_id = p.wg_id AND l.epoch = p.epoch AND l.tag = p.tag"
@@ -611,13 +615,18 @@ def _pull_state(row: Sequence[Any], *, now: datetime | None = None, covered: boo
     the hub's own state of the link (`_derived`), the branches, the head, the base tip of a conflict, and whether the
     title and text are due to be judged again (`text_due`: the reader's state moved since the mark of the last
     judgement, `text_mark`). With `now` (the switch `rounds_from_hub` or `pr_outcomes_book` on, `row` of
-    `_ASSIGNED_ENDS`: `PULL_COLUMNS` and then `END_COLUMNS`) and a row at most `FRESH_S` old at `now`
+    `_ASSIGNED_ENDS`: `PULL_COLUMNS`, `END_COLUMNS` and `watch_text.COLUMNS`) and a row at most `FRESH_S` old at `now`
     (`pulls.device_pull`'s bound), the item names `ended_at`, GitHub's `merged_at` of a merged pull request (a merge is
     final), else null, and `served_until`, the row's time plus `FRESH_S`: until then the device's outcome round takes a
     merge with its time, or the open state, instead of reading the pull request (`agent_runner.contexts.outcomes`), and
     it reads a close at GitHub itself. A row older than that names neither, so the device reads GitHub as before.
+    Such a row also names the hub's own judgement of a due title and text and the count of the changed files
+    (`watch_text.served`).
     `covered` (the switch `pr_outcomes_book` on, with `now`): the item also names `covered` and `covered_ended_at`
     (`_covered`)."""
+    judged = row[-watch_text.WIDTH :]
+    if now is not None:
+        row = row[: -watch_text.WIDTH]
     ends = row[-3:] if now is not None else (None, None, None)
     columns = row[-15:-3] if now is not None else row[-12:]
     repo, number, state, head, head_sha, base, mergeable, merge_head, merge_base, current, updated, kept = columns
@@ -644,6 +653,8 @@ def _pull_state(row: Sequence[Any], *, now: datetime | None = None, covered: boo
     if fresh and until is not None:
         found["ended_at"] = format_time(merged_at) if derived == "merged" and merged_at is not None else None
         found["served_until"] = format_time(until)
+        if found["text_due"] and now is not None:
+            found.update(watch_text.served(judged, head_sha=head_sha, base=base, updated=updated, now=now))
     if covered and now is not None:
         found.update(_covered(derived, merged_at, closed_at if fresh else None))
     return found

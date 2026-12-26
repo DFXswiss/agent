@@ -1,0 +1,14 @@
+{
+  "kept": true,
+  "total": 1,
+  "version": 41,
+  "next": null,
+  "as_of": "2026-12-26T20:10:00.000Z",
+  "comments": [
+    {
+      "id": 9001,
+      "created_at": "2026-12-26T20:00:00Z",
+      "body": "A comment."
+    }
+  ]
+}

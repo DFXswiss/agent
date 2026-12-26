@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-github-mirror-reviews.request.json",
+  "title": "GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews request",
+  "description": "query parameters: session, the device's session whose operation reads; operation, that operation; after, the ID the page starts after (0 or absent: the first page)",
+  "type": "object",
+  "properties": {
+    "session": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "operation": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "after": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,17})$"
+    }
+  },
+  "required": [
+    "session",
+    "operation"
+  ],
+  "additionalProperties": false
+}
