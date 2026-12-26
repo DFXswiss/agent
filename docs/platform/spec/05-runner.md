@@ -4664,8 +4664,8 @@ The session must run on this device with its pane (`agent_starting`, `prompt_del
 `working`, `idle`) in a VM whose golden has the guest change `ADR-544`; a suspended session is woken first without a
 prompt - a main session by the prompt delivery (`prompts.deliver.Deliverer.wake_session`), a subagent by the subagent
 controller with its limits and harness line (`subagents.turns.Turns.wake_child`), both through
-`prompts.resume.Resumer.wake` (a wake to be tried again before its request went to the guest puts the session back to
-`suspended` when that wake moved it out of `suspended`, never a session that was `resuming` already), its `resuming`
+`prompts.resume.Resumer.wake` (a wake to be tried again puts the session back to `suspended`, but only when the runner
+moved it to `resuming`, no request went to a guest since and no other resume of it runs), its `resuming`
 transition with the reason `terminal_wake` (a resume for a monitor run or a platform prompt, also a
 notice of the conflict watch or of a merge obligation, a fix order and the continuation after a model error, carries
 `platform_wake` and ends the same way, ADR-1495 section 7), kept as the row's

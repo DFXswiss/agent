@@ -72,6 +72,7 @@ emergency path when no checkpoint can be restored.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
@@ -222,7 +223,15 @@ class Resumer:
         self.attempts: dict[str, int] = {}
         self.unsent: set[str] = set()
         """Sessions whose last resume answered `retry` before its request went to a guest: no guest session was
-        created or changed by it (`wake` may put such a session back to `suspended`)."""
+        created or changed by it."""
+        self.opened: set[str] = set()
+        """Sessions this process moved to `resuming` and for which no request went to a guest since, by any attempt:
+        only such a session may be put back to `suspended` (`put_back`)."""
+        self.active: dict[str, int] = {}
+        """How many attempts of a session run now: callers with and without the session's lock resume it (`wake_aside`),
+        so two may run at once."""
+        self.moves: dict[str, asyncio.Lock] = {}
+        """Per session: its move to `resuming` and its way back to `suspended` never overlap (`_move`, `put_back`)."""
         self.waiting: set[str] = set()
         """Sessions whose last resume waited for room (`vm_full`): their caller names that cause (`subagents.turns`)."""
 
@@ -240,10 +249,15 @@ class Resumer:
             if await self._gone(session.id):
                 return ENDED
             made: list[str] = []
+            self.active[session.id] = self.active.get(session.id, 0) + 1
             try:
                 outcome = await self._resume_once(session, amend, made, reason)
             except PoolTimeout:
                 outcome = await self._store_busy(session.id, made)
+            finally:
+                self.active[session.id] -= 1
+                if not self.active[session.id]:
+                    del self.active[session.id]
             if outcome == RETRY and not made:
                 self.unsent.add(session.id)
             else:
@@ -255,35 +269,54 @@ class Resumer:
         as its `resuming` reason: a person's terminal (`TERMINAL_WAKE`, the default; `Deliverer.wake_session` for a main
         session, `Turns.wake_child` for a subagent) or the platform (`records.PLATFORM_WAKE`, `prompts.wake.wake_vm`
         for a monitor run, a working mode's or a ping's wake, ADR-1495 section 7); the resume's outcome. A wake
-        that must be tried again (`RETRY`) before its request went to a guest (`unsent`) puts the session back to
-        `suspended` when this wake moved it out of `suspended`: a session left `resuming` would wait for the hub's
+        that must be tried again (`RETRY`) before any request went to a guest puts the session back to `suspended`
+        (`put_back`): a session left `resuming` would wait for the hub's
         watchdog to end it, while a suspended one is resumed by the next window, prompt or instruction, and by the next
         round of the platform's wake (`pings.wake`, `modes.drivers`, `monitor.runs`, whose candidates are `idle` or
         `suspended` sessions). A `RETRY` after the request went out keeps `resuming` - the
         guest may have taken it with only its answer lost, and its agent's ready report then makes the session `idle`
-        (`sessions.journal`) -, and so does a wake of a session that was `resuming` already (an earlier wake, delivery
-        or hand-over whose request may have reached the guest), also when this attempt's request never went out."""
+        (`sessions.journal`) -, and so does a request of an earlier or a concurrent attempt (another wake, a delivery),
+        also when this attempt's request never went out."""
         outcome = await self.resume(session, amend, reason)
         if outcome == RETRY:
-            await self.put_back(session)
+            await self.put_back(session.id)
         return outcome
 
-    async def put_back(self, session: LocalSession) -> None:
-        """After a wake of `session` (as read before it) that answered `RETRY`: back to `suspended` when the wake moved
-        it out of `suspended` and its request never went to a guest (`unsent`), else nothing (`wake`). The caller holds
-        the session's lock."""
-        if session.state == "suspended" and session.id in self.unsent:
-            await self._suspended_again(session.id)
+    async def put_back(self, sid: str, *, among: int = 0) -> None:
+        """After an attempt that must be tried again: the session goes from `resuming` back to `suspended`, but only
+        when this process moved it to `resuming`, no attempt sent a request to a guest since (`opened`) and no attempt
+        runs besides the caller's own (`among`: 1 inside an attempt, `_not_resumed`). So a failed resume never undoes
+        another one's success, whoever holds the session's lock; while another attempt runs, that one's outcome decides.
+        A session left `resuming` by a restart of the daemon is not put back: its guest may have taken a request. One
+        that is not `resuming` any more (stopped, failed, or back already) is left alone."""
+        async with self._moving(sid):
+            if sid not in self.opened or self.active.get(sid, 0) > among:
+                return
+            async with self.env.transaction() as conn:
+                current = await records.get(conn, sid)
+                if current is not None and current.state == "resuming":
+                    fields = {"resume_reason": None}
+                    await records.advance(conn, self.env.outbox, sid, "suspended", at=self.env.at(), fields=fields)
+            self.opened.discard(sid)
 
-    async def _suspended_again(self, sid: str) -> None:
-        """Put a session this resume moved from `suspended` to `resuming` back to `suspended`: its request never
-        went to a guest, so no guest session was created or changed (`wake`, `_not_resumed`). A session that is not
-        `resuming` any more (stopped, failed, or back already) is left alone."""
-        async with self.env.transaction() as conn:
-            current = await records.get(conn, sid)
-            if current is not None and current.state == "resuming":
-                fields = {"resume_reason": None}
-                await records.advance(conn, self.env.outbox, sid, "suspended", at=self.env.at(), fields=fields)
+    def _moving(self, sid: str) -> asyncio.Lock:
+        return self.moves.setdefault(sid, asyncio.Lock())
+
+    async def _move(self, sid: str, reason: str | None) -> LocalSession | None:
+        """Step 1: the session to `resuming` with `reason`, and the session as it is then; noted in `opened` when this
+        moved it."""
+        env = self.env
+        async with self._moving(sid):
+            async with env.transaction() as conn:
+                # the reason stays on the row until the next resume: the journal reads it when the agent is ready
+                fields = {"resume_reason": reason}
+                moved = await records.advance(
+                    conn, env.outbox, sid, "resuming", at=env.at(), reason=reason, fields=fields
+                )
+                current = await records.get(conn, sid)
+            if moved is not None:
+                self.opened.add(sid)
+            return current
 
     async def _gone(self, sid: str) -> bool:
         """The session ended or is stopping before its resume began: no VM is restarted or cloned for it."""
@@ -334,11 +367,7 @@ class Resumer:
             raise  # a busy store fails nothing (`resume`)
         except Exception as exc:
             placed = exc  # failed below like any other failure of the resume
-        async with env.transaction() as conn:
-            # the reason stays on the row until the next resume: the journal reads it when the agent is ready
-            fields = {"resume_reason": reason}
-            await records.advance(conn, env.outbox, sid, "resuming", at=env.at(), reason=reason, fields=fields)
-            current = await records.get(conn, sid)
+        current = await self._move(sid, reason)
         if current is None or current.state != "resuming":
             # stopped (or failed) meanwhile: no guest session is started again
             env.line(f"resume_ended session_id={sid}")
@@ -372,7 +401,7 @@ class Resumer:
         session's order and the hub's next one is not here yet - nothing went to the guest, and the resume answers
         `retry`. It is never waited for here - a resume runs inside reconcile steps, and only the next device state
         brings the order - and it is not counted as an attempt: `model.ordered` bounds it (`NEXT_S`, `TRIES`). A
-        session this resume took out of `suspended` goes back to `suspended` (`_suspended_again`): the callers that
+        session this process took out of `suspended` goes back to `suspended` (`put_back`): the callers that
         resume a `suspended` session only - the continuation after a rate limit (`model.retry`), the conflict watch,
         the next prompt - try again with the hub's next order, where a session left `resuming` would be tried by
         none of them. A failed step: `retry` for a guest that cannot be reached, `MAX_ATTEMPTS` times, else the
@@ -381,8 +410,7 @@ class Resumer:
         sid = session.id
         if isinstance(exc, OrderPending):
             env.line(f"resume_deferred session_id={sid} reason=order_pending")
-            if session.state == "suspended":
-                await self._suspended_again(sid)
+            await self.put_back(sid, among=1)
             return RETRY
         attempts = self.attempts.get(sid, 0) + 1
         self.attempts[sid] = attempts
@@ -465,6 +493,7 @@ class Resumer:
                     conn, session.id, model_access=choice.access, model_id=choice.model_id, boot_key=None
                 )
             made.append(row.id)
+            self.opened.discard(session.id)
             reported = await self._create(guest, session, request)
             # the check and the delivery under the session's lock (`Provisions.lock`, the lock of `gateways._withdraw`):
             # a withdrawal that ended the session while `_create` ran (its login deleted, `gateways.on_purge`) is seen

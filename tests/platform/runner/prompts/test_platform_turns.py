@@ -22,6 +22,7 @@ from agent_runner.modes import drivers
 from agent_runner.pings.send import stable_ping_id
 from agent_runner.prompts import queue, wake
 from agent_runner.sessions import journal, records
+from agent_runner.sessions.start import StartFailed
 
 from ..reconcile.rig import Rig
 from ..sessions.kit import OWNER, TASK, session_id
@@ -130,23 +131,104 @@ def test_a_notice_whose_resume_reached_no_guest_is_tried_again(rig: Rig, tell: A
     run(rig, body)
 
 
-@pytest.mark.parametrize("case", ["lock", "instruction"])
-def test_a_resume_that_reached_no_guest_is_left_to_a_persons_delivery(rig: Rig, case: str) -> None:
-    """A delivery holds the session's lock, or an instruction waits for the session, when the notice's resume answers
-    `retry`: the session stays `resuming`, since that delivery resumes it itself."""
+def test_a_notices_resume_that_reached_no_guest_is_put_back_whoever_holds_the_lock(rig: Rig) -> None:
+    """The lock's holder may be a wake that does not resume a `resuming` session: the notice's failed resume puts the
+    session back to `suspended` all the same."""
 
     async def body(env: Any) -> None:
         pk = await setup(env)
         sid = await pk.add_session(state="suspended")
         pk.guest.fail["health"] = GuestUnreachable("health")
+        async with pk.deliverer.lock(sid):
+            assert not await wake.wake_aside(pk.deliverer, await pk.session(sid))
+        assert (await pk.session(sid)).state == "suspended"
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("other", ["terminal", "notice"])
+@pytest.mark.parametrize("order", ["succeeds_first", "still_runs"])
+def test_a_failed_resume_never_undoes_another_one(rig: Rig, monkeypatch: Any, other: str, order: str) -> None:
+    """The notice's resume moved the session to `resuming` and waits for the VM's guest; meanwhile a terminal, or a
+    second notice, resumes the same session. The notice's attempt then reaches no guest: a session whose other resume
+    succeeded, or still runs, stays `resuming` with a wake reason and is `idle` once its agent is ready. Red before:
+    after the other one succeeded, the failed attempt put the live session back to `suspended`."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="suspended")
+        resumer = pk.deliverer.resumer
+        check = resumer.starter._check_guest
+        waiting, fail, held, go = (asyncio.Event() for _ in range(4))
+        calls = 0
+
+        async def checked(guest: Any, desired: Any) -> None:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                waiting.set()
+                await fail.wait()
+                raise StartFailed("guest_unreachable")
+            held.set()
+            await go.wait()
+            await check(guest, desired)
+
+        monkeypatch.setattr(resumer.starter, "_check_guest", checked)
         session = await pk.session(sid)
-        if case == "lock":
-            async with pk.deliverer.lock(sid):
-                assert not await wake.wake_aside(pk.deliverer, session)
+        first = asyncio.create_task(wake.wake_aside(pk.deliverer, session))
+        await asyncio.wait_for(waiting.wait(), 10)
+        if other == "terminal":  # its caller read the session before the notice moved it
+            second = asyncio.create_task(resumer.wake(session))
         else:
-            pk.deliverer.wanted[sid] = 1
-            assert not await wake.wake_aside(pk.deliverer, session)
+            second = asyncio.create_task(resumer.wake(session, reason=records.PLATFORM_WAKE))
+        await asyncio.wait_for(held.wait(), 10)
+        if order == "succeeds_first":
+            go.set()
+            assert await second == "resumed"
+        fail.set()
+        assert not await first
+        stored = await pk.session(sid)
+        assert (stored.state, stored.resume_reason in records.WAKE_REASONS) == ("resuming", True)
+        go.set()
+        assert await second == "resumed"
+        assert pk.guest.names().count("create_session") == 1
+        assert [state for state, _reason in await pk.kit.transitions(sid)] == ["resuming"]
+        await pk.journal(sid, state="prompt_delivering", at=AT)
+        assert (await pk.session(sid)).state == "idle"
+
+    run(rig, body)
+
+
+def test_the_last_of_two_failed_resumes_puts_the_session_back(rig: Rig, monkeypatch: Any) -> None:
+    """Two resumes run and neither reaches a guest: the first to end leaves the session to the other, the last one puts
+    it back to `suspended`, although it found the session `resuming` already."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="suspended")
+        resumer = pk.deliverer.resumer
+        gates = [(asyncio.Event(), asyncio.Event()) for _ in range(2)]
+        calls = iter(gates)
+
+        async def checked(_guest: Any, _desired: Any) -> None:
+            reached, fail = next(calls)
+            reached.set()
+            await fail.wait()
+            raise StartFailed("guest_unreachable")
+
+        monkeypatch.setattr(resumer.starter, "_check_guest", checked)
+        tasks = []
+        for reached, _fail in gates:
+            tasks.append(asyncio.create_task(wake.wake_aside(pk.deliverer, await pk.session(sid))))
+            await asyncio.wait_for(reached.wait(), 10)
+        gates[0][1].set()
+        assert not await tasks[0]
         assert (await pk.session(sid)).state == "resuming"
+        gates[1][1].set()
+        assert not await tasks[1]
+        stored = await pk.session(sid)
+        assert (stored.state, stored.resume_reason) == ("suspended", None)
+        assert (resumer.active, resumer.opened) == ({}, set())
 
     run(rig, body)
 

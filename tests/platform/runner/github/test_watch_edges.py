@@ -450,7 +450,7 @@ def test_a_prompt_of_a_person_comes_first_also_when_it_arrives_during_the_resume
             deliverer.wanted.add(session.id)
             return RESUMED
 
-        monkeypatch.setattr(deliverer, "resume", resume_while_a_person_writes)
+        monkeypatch.setattr(deliverer, "wake", resume_while_a_person_writes)
         assert await watch._hand(deliverer, sid, prompt, "Fix it.", None) is False
         assert (deliverer.resumed, files.prompts) == ([sid], [])
         deliverer.wanted.clear()

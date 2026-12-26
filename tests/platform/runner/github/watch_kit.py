@@ -51,15 +51,10 @@ class Deliverer:
     def resumer(self) -> Deliverer:
         return self
 
-    async def resume(self, session: Any, amend: Any = None, reason: str | None = None) -> str:
+    async def wake(self, session: Any, amend: Any = None, reason: str | None = None) -> str:
         assert reason == PLATFORM_WAKE  # a resume without it never leaves `resuming` (ADR-1495 section 7, addendum)
         self.resumed.append(session.id)
         return self.answer
-
-    wake = resume  # a fix order resumes through `Resumer.wake`
-
-    async def put_back(self, _session: Any) -> None:
-        """The state is the test's own: nothing to put back."""
 
 
 async def opened(r: R10, sid: str, number: int = 1, **result: Any) -> None:

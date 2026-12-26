@@ -140,9 +140,12 @@ REASONS |= {
     ),
     "session_resume_stuck": (
         "A paused session of the task has been resuming for more than ten minutes and has not come back. The hub ends"
-        " such a session after twenty minutes while its device is online: a new session then takes a prompt or an"
-        " instruction that is still open, and without one the task rests until its next prompt; not to wait for that,"
-        " end the session (`agent-platform session stop --session <session_id>`) and write to the task again."
+        " a main session after about twenty minutes while its device is online (a monitor's after an hour at most): a"
+        " new session then takes a prompt or an instruction that is still open, and without one the task rests until"
+        " its next prompt. A subagent is ended as well, but not always started again. Not to wait for that, end the"
+        " session (`agent-platform session stop --session <session_id>`). Before you write to the task again, look at"
+        " `agent-platform task queue --task <task_id>`: a prompt listed there still waits; sent again, it would run"
+        " twice."
     ),
 }
 TAKING = frozenset({"idle", "suspended", "resuming"})

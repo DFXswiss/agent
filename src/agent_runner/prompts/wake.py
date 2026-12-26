@@ -12,8 +12,8 @@
   follows it (a monitor run brings none, a wake brings a prompt of the platform), so the journal makes the session
   `idle` once its resumed agent is ready (`records.WAKE_REASONS`, `sessions.journal`) - before, it stayed `resuming`
   until the hub's watchdog failed it `stalled` (ADR-1495 section 7). It resumes through `Resumer.wake`: a resume that
-  must be tried again (`retry`) before its request went to a guest (`unsent`) puts the session back to `suspended`,
-  where the next round of its caller resumes it again, instead of leaving it `resuming` until the watchdog.
+  must be tried again (`retry`) before any request went to a guest puts the session back to `suspended`
+  (`Resumer.put_back`), where the next round of its caller resumes it again, instead of leaving it `resuming` until the watchdog.
 - `wake_aside(deliverer, session)`: the same resume of a `suspended` session for a notice whose caller does not hold the
   session's lock, so an instruction never waits for the VM's start (`github.watch`, `contexts.obligations`); True when
   it resumed. The notice itself is handed in a later round, once the session is `idle`: the callers hand nothing to a
@@ -30,7 +30,7 @@ from typing import Any
 
 from agent_runner.prompts import queue
 from agent_runner.prompts.deliver import HOLD_S
-from agent_runner.prompts.resume import RESUMED, RETRY, vm_running
+from agent_runner.prompts.resume import RESUMED, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.records import LocalSession
 
@@ -81,12 +81,5 @@ async def wake_vm(deliverer: Any, session_id: str) -> Any:
 
 async def wake_aside(deliverer: Any, session: LocalSession) -> bool:
     """Resume the `suspended` session for a notice of the platform without its lock (module docstring); True when it
-    resumed. A resume that must be tried again puts it back to `suspended` like `Resumer.wake`, under the lock and only
-    while no delivery holds the lock and no instruction waits or was handed over: such a delivery resumes a `resuming`
-    session itself, and its request may have reached the guest."""
-    outcome = await deliverer.resumer.resume(session, reason=records.PLATFORM_WAKE)
-    if outcome == RETRY and not deliverer.lock(session.id).locked():
-        async with deliverer.lock(session.id):
-            if not await instruction_waits(deliverer, session.id, handed=True):
-                await deliverer.resumer.put_back(session)
-    return bool(outcome == RESUMED)
+    resumed. Another caller may resume it at the same moment: `Resumer.put_back` never undoes that one's resume."""
+    return bool(await deliverer.resumer.wake(session, reason=records.PLATFORM_WAKE) == RESUMED)
