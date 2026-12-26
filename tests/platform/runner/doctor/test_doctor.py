@@ -1616,13 +1616,13 @@ def test_status_shows_the_work_vm_slots(case: Case, monkeypatch: pytest.MonkeyPa
     device's admission sees free; the slots follow what the admission admits - the RAM above the reserve with the
     overcommit (no fixed number: a former `AGENT_RUNNER_WORKVM_SLOTS` is ignored); the host's base need is 4 GiB and
     every VM adds its host share (ADR-075 addendum 4)."""
-    monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 65536)  # 60 GiB, twice: 14 VMs of 8 GiB + 208
+    monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 65536)  # 60 GiB, twice: 54 VMs of 2 GiB + 208
     case.env["AGENT_RUNNER_WORKVM_SLOTS"] = "0"
     [unbounded] = lines(case.cli("status")[1], "runner.status.workvm")
-    assert (unbounded["slots"], unbounded["held"]) == ("14", "0")
+    assert (unbounded["slots"], unbounded["held"]) == ("54", "0")
     assert "disk_quota_gib" not in unbounded  # #1855: no work VM disk quota, the hub allocates the measured disk
     case.env["AGENT_RUNNER_MEMORY_RESERVE_MIB"] = "32768"  # a set reserve replaces the base need
-    assert lines(case.cli("status")[1], "runner.status.workvm")[0]["slots"] == "7"
+    assert lines(case.cli("status")[1], "runner.status.workvm")[0]["slots"] == "29"
     del case.env["AGENT_RUNNER_WORKVM_SLOTS"]
     case.env["AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB"] = "500"  # retired (#1855): ignored, never shown
     now = datetime(2026, 11, 26, 9, tzinfo=UTC)
@@ -1656,7 +1656,7 @@ def test_status_shows_the_work_vm_slots(case: Case, monkeypatch: pytest.MonkeyPa
     # (`cpu_load_pct`, `cpu_load_max_pct`, removed by ADR-819), so the fact does not carry their names
     load = int(found.pop("load_pct"))  # of the machine running the test
     cpu_max = str(round(admission.cpu_load_max(None) * 100))  # about 1-2 cores of the test machine stay free
-    assert found == {"slots": "7", "held": "2", "free": "5", "stopped": "2", "waiting": "2",
+    assert found == {"slots": "29", "held": "2", "free": "27", "stopped": "2", "waiting": "2",
                      "memory_free_mib": str(32768 - 2 * (8192 + 208)), "load_max_pct": cpu_max,
                      "disk_used_gib": "200"}  # fmt: skip
     assert 90 <= oldest < 150
@@ -1745,8 +1745,8 @@ def test_the_volume_check_follows_the_installed_work_vm_slots(monkeypatch: pytes
 
         return probe
 
-    # the admission admits three standard VMs: the RAM above the base need with the overcommit (twice 12700 MiB)
-    monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 4096 + 12700)
+    # the admission admits three work VMs of one core: the RAM above the base need with the overcommit (twice 3400 MiB)
+    monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 4096 + 3400)
     assert doctor_cli.workvm_slots(config(), installed(True)) == 3
     assert doctor_cli.workvm_slots(config(), installed(False)) == 0
     assert asked == [["dfx-wvm00", "dfx-wvm01", "dfx-wvm02"]] * 2
