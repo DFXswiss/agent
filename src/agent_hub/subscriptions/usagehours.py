@@ -13,7 +13,13 @@ A trigger of that table adds every written row to its hour, so no writer names t
 - the back-fill of the hours stored before the trigger existed, for the job `subscriptions.fill_usage_hours`: `enter`
   writes its row once, `fill` sums the hour before `filled_from` under that hour's exclusive lock and moves the mark in
   the same transaction, until `filled_to`. `SPAN` is a day longer than the longest span a request reads, so every
-  request after the back-fill reads the sums; an older hour stays unread here."""
+  request after the back-fill reads the sums; an older hour stays unread here.
+
+**No wait for the disk.** The back-fill's transactions commit with `synchronous_commit` off, each for itself only, set
+in the statement that enters or locks the mark, as a step of `agent_hub.reports.projection`: a commit that waits for
+the flush of the write-ahead log took over 100 ms while others wrote (ADR-1191). The sums and the mark change in one
+transaction, so a crash of the database before the next flush forgets the step as a whole, and the job sums the same
+hour again from the five-minute rows."""
 
 from __future__ import annotations
 
@@ -44,13 +50,15 @@ earliest start: only they need a read, as the figures of every other pair are ze
 
 STATE = "SELECT filled_from, filled_to FROM hub.subscription_usage_hour_fill WHERE id = 1"
 ENTER = (
-    "INSERT INTO hub.subscription_usage_hour_fill (id, filled_from, filled_to) VALUES (1, %(start)s, %(end)s)"
-    " ON CONFLICT (id) DO NOTHING"
+    "INSERT INTO hub.subscription_usage_hour_fill (id, filled_from, filled_to)"
+    " SELECT 1, %(start)s::timestamptz, %(end)s::timestamptz"
+    " FROM (SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s ON CONFLICT (id) DO NOTHING"
 )
 NEXT = (
-    "SELECT filled_from FROM hub.subscription_usage_hour_fill WHERE id = 1 AND filled_from > filled_to"
-    " FOR UPDATE SKIP LOCKED"
+    "SELECT filled_from, pg_catalog.set_config('synchronous_commit', 'off', true)"
+    " FROM hub.subscription_usage_hour_fill WHERE id = 1 AND filled_from > filled_to FOR UPDATE SKIP LOCKED"
 )
+"""Locks the mark and lets the step's transaction commit without waiting for the disk (module docstring)."""
 LOCK = (
     "SELECT pg_try_advisory_xact_lock(hashtext('hub.subscription_usage_hour'),"
     " (extract(epoch FROM %(hour)s::timestamptz) / 3600)::integer)"
