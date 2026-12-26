@@ -667,6 +667,7 @@ The owner decision of 2026-12-24 in point 1 of "Design"; it had to be built befo
      A record without a kept check gets a third answer, `unchecked`: neither verified nor refused.
      The list names those records in `unchecked {count,subscriptions}` and never in `owner_requests`, so nothing unchecked counts as verified and nothing is left out in silence.
    - Right after the answer one background thread of the hub makes these checks (`agent_hub.subscriptions.checks`, `verdict.check`): 20 records per transaction with a pause of 20 ms between two, one hand-over per organization at a time.
+     They are handed over once the last byte of the answer is sent (`checks.answered`); a thread started before would run beside the rest of the same request.
      The next read finds them kept.
      A check that failed is logged (`subscriptions.check_signatures`), its record stays named, and the read that names it hands it over again.
    - Only the list asks without a check.

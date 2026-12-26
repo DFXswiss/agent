@@ -2,12 +2,13 @@
 program" point 7).
 
 `GET /v1/orgs/{org}/subscriptions` checks no signature in its request: it names the records without a kept check
-(`unchecked`, `agent_hub.subscriptions.verdict`) and hands them over here (`later`). One background thread makes the
-checks at once (`verdict.check`: small pages, each in its own transaction, with a pause between them, so they do not
-hold up the requests beside them), and the next read of the list finds them kept. The thread works on one hand-over per
-organization at a time: a read that comes while it does hands over nothing, and what is still missing afterwards the
-next read hands over again. That also repeats a check that failed: its records stay named until it is made. Only IDs
-wait here, never a record. `wait` lets tests drain the thread, as in `agent_hub.invites.signals`."""
+(`unchecked`, `agent_hub.subscriptions.verdict`) and hands them over here once it is sent (`answered`, `later`). One
+background thread makes the checks at once (`verdict.check`: small pages, each in its own transaction, with a pause
+between them, so they do not hold up the requests beside them), and the next read of the list finds them kept. The
+thread works on one hand-over per organization at a time: a read that comes while it does hands over nothing, and what
+is still missing afterwards the next read hands over again. That also repeats a check that failed: its records stay
+named until it is made. Only IDs wait here, never a record. `wait` lets tests drain the thread, as in
+`agent_hub.invites.signals`."""
 
 from __future__ import annotations
 
@@ -47,6 +48,13 @@ def later(context: Any, org: UUID, records: Sequence[UUID]) -> None:
     _pending[:] = [future for future in _pending if not future.done()]  # keep only the running ones
     # the thread carries no context: its statements count under `signal subscriptions` (agent_hub.http.timing)
     _pending.append(_worker.submit(timing.owned("signal", "subscriptions", make), context, org, records))
+
+
+async def answered(context: Any, org: UUID, records: Sequence[UUID]) -> None:
+    """`later` as the task of the list's response, which runs once its last byte was handed to the server: started
+    before, the thread would share the interpreter with the rest of the same request, the record of its read included,
+    and cost it about as much time as the checks themselves (`docs/platform/hub-call-inventory/M73.md`)."""
+    later(context, org, records)
 
 
 def wait() -> None:

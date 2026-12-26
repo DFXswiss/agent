@@ -472,6 +472,29 @@ def test_the_list_checks_no_signature_in_its_request(desk: Any, monkeypatch: pyt
     assert len(threads) == 2 * len(held)
 
 
+def test_the_checks_are_handed_over_once_the_answer_is_sent(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The thread never shares the interpreter with the request that names the records: the hand-over comes after the
+    last byte of the answer, so also after the record of the read."""
+    studio = _studio(desk)
+    record_id = _created(studio)
+    _checking_threads(monkeypatch)
+    events: list[Any] = []
+    stack = desk.hub.app.middleware_stack
+
+    async def watched(scope: Any, receive: Any, send: Any) -> None:
+        async def sent(message: Any) -> None:
+            await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                events.append("sent")
+
+        await stack(scope, receive, sent)
+
+    monkeypatch.setattr(desk.hub.app, "middleware_stack", watched)
+    monkeypatch.setattr(checks, "later", lambda _context, org, found: events.append((org, found)))
+    assert _asked(studio) == ([], [record_id])
+    assert events == ["sent", (UUID(studio.org), [UUID(record_id)])]
+
+
 def test_the_list_checks_none_after_a_changed_key_and_beyond_the_kept_checks(
     desk: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

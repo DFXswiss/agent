@@ -74,6 +74,7 @@ from uuid import UUID
 
 from fastapi import Response
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.background import BackgroundTask
 
 from agent_hub.agents.notify import account_change
 from agent_hub.agents.scope import session_paired
@@ -731,7 +732,8 @@ async def get_org_subscriptions(
 
     body = await _in_transaction(context, work)
     answer = await _encoded(body)
-    checks.later(context, found, [UUID(record) for record in body["unchecked"]["subscriptions"]])
+    missing = [UUID(record) for record in body["unchecked"]["subscriptions"]]
+    answer.background = BackgroundTask(checks.answered, context, found, missing)  # runs after the answer's last byte
     return answer
 
 
