@@ -1,4 +1,4 @@
--- 20261226103900_invite_platform_index: the platform invitations newest first by an index, all and per creator
+-- 20261226220600_invite_platform_index: the platform invitations newest first by an index, all and per creator
 -- transaction: none
 --
 -- `GET /v1/platform/invites` lists the platform's user invitations newest first and counts them (`total`,

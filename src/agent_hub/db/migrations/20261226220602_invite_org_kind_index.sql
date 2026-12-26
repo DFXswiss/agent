@@ -1,4 +1,4 @@
--- 20261226163626_invite_org_kind_index: the invitations of one kind of an organization newest first by an index
+-- 20261226220602_invite_org_kind_index: the invitations of one kind of an organization newest first by an index
 -- transaction: none
 --
 -- `GET /v1/orgs/{org}/invites` with `kind` and without `state` lists the invitations of one kind newest first and

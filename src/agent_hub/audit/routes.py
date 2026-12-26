@@ -79,7 +79,7 @@ async def get_audit(
     end: str | None = Query(default=None, alias="to"),
 ) -> dict[str, Any]:
     org_id = path_id(org)
-    count = parse_count(limit, query.LIST_DEFAULT, 1, query.LIST_MAX)
+    count = parse_count(totals.bounded_limit(limit), query.LIST_DEFAULT, 1, query.LIST_MAX)
     filters = query.parse_filters(
         {
             "action": action,

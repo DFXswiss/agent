@@ -1,6 +1,6 @@
 """The indexes that keep the invitation lists, the account audit and the history of a merge request with their totals
-within 100 ms (ADR-1191): the migrations `20261226103900_invite_platform_index`, `20261226104000_audit_account_total`,
-`20261226163626_invite_org_kind_index` and `20261226195748_audit_merge_history`."""
+within 100 ms (ADR-1191): the migrations `20261226220600_invite_platform_index`, `20261226220601_audit_account_total`,
+`20261226220602_invite_org_kind_index` and `20261226220603_audit_merge_history`."""
 
 from __future__ import annotations
 
@@ -12,10 +12,10 @@ from agent_hub.db.migrate import load_migrations, run_migrate
 from tests.platform.hub.conftest import HubDatabase
 
 STEMS = (
-    "20261226103900_invite_platform_index",
-    "20261226104000_audit_account_total",
-    "20261226163626_invite_org_kind_index",
-    "20261226195748_audit_merge_history",
+    "20261226220600_invite_platform_index",
+    "20261226220601_audit_account_total",
+    "20261226220602_invite_org_kind_index",
+    "20261226220603_audit_merge_history",
 )
 REPLACED = "audit_agent_at"
 _LISTED = "NOT ((action = 'task.rank'::text) AND (COALESCE((detail ->> 'cause'::text), ''::text) = 'spread'::text))"

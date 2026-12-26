@@ -552,10 +552,10 @@ def account_statement(
         """The first `limit` + 1 rows of each period of `source`, read through the index that holds it."""
         reads = list[str]()
         for rows, whose in ((_OWN, "IS NULL"), (_AGENT, "IS NOT NULL")):
-            for period, by_day in ((_MONTH, "NOT s.by_day"), (_DAY, "s.by_day")):
-                if days or period is _MONTH:
+            for column, by_day in ((_MONTH, "NOT s.by_day"), (_DAY, "s.by_day")):
+                if days or column is _MONTH:
                     held = f"(SELECT * FROM {source} AS s WHERE s.agent_id {whose} AND {by_day})"
-                    reads.append(newest(held, rows, period, more, "%(limit)s"))
+                    reads.append(newest(held, rows, column, more, "%(limit)s"))
         return " UNION ALL ".join(reads)
 
     nobody = "(SELECT NULL::uuid AS agent_id)"

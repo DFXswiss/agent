@@ -654,7 +654,7 @@ def test_invalid_queries(watch: Watch, query: dict[str, str], pointer: str) -> N
 
 
 def test_limits_and_refusals(watch: Watch) -> None:
-    for limit in ("0", "201", "01"):
+    for limit in ("0", "201", "01", "9" * 5000):
         response = watch.admin.browser.get(
             f"/v1/orgs/{watch.mine.id}/audit", params={"limit": limit}, extensions={"contract": False}
         )

@@ -1,4 +1,4 @@
--- 20261226195748_audit_merge_history: the decision history of a merge request counted from an index alone (ADR-1191)
+-- 20261226220603_audit_merge_history: the decision history of a merge request counted from an index alone (ADR-1191)
 -- requires: 20261218203702_audit_target_action
 -- transaction: none
 --
