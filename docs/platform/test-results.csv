@@ -119,13 +119,13 @@ hub/guest link and host bridge,2026-12-26T14:03:05Z,177.726,2,fail,2027-01-09T00
 
 hub/launcher and mac booking,2026-12-26T10:46:07Z,112.732,2,pass,
 
-hub/logs,2026-12-26T16:19:04Z,187.054,2,pass,
+hub/logs,2026-12-26T19:16:25Z,292.573,4,pass,
 
 hub/main agents and me,2026-12-25T04:29:32Z,77.656,4,pass,
 
 hub/measuring runs,2026-12-26T14:27:25Z,31.632,2,pass,
 
-hub/merging,2026-12-26T18:44:57Z,331.619,2,pass,
+hub/merging,2026-12-26T19:20:48Z,360.612,4,pass,
 
 hub/merging: merge managers,2026-12-25T02:47:11Z,113.112,4,pass,
 
@@ -183,7 +183,7 @@ hub/profiles and reports,2026-12-26T16:55:05Z,141.345,2,pass,
 
 hub/pull request flow,2026-12-26T17:37:55Z,116.285,4,pass,
 
-hub/pulls,2026-12-26T18:24:40Z,313.601,4,pass,
+hub/pulls,2026-12-26T19:25:47Z,236.970,4,fail,2027-01-05T00:00:00Z
 
 hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
