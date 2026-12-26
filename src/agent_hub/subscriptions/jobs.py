@@ -97,11 +97,14 @@ def fill_steps(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> 
 
 def fill_gaps(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
     """One pass of `subscriptions.fill_gaps` (module docstring): steps of `steps.fill_gap` until no gap is left or
-    `GAP_STEPS`, each in its own transaction and followed by `sleep` of the pause; the number of rows written."""
+    `GAP_STEPS`, each in its own transaction and followed by `sleep` of the pause; the number of rows written. The
+    steps share the records and token files a request held (`steps.Busy`): the pass goes on past them, the next pass
+    tries them again."""
     written = 0
+    busy = steps.Busy.none()
     for _ in range(GAP_STEPS):
         with transaction(context.pool) as connection:
-            found = steps.fill_gap(connection)
+            found = steps.fill_gap(connection, busy)
         if found is None:
             break
         written += found

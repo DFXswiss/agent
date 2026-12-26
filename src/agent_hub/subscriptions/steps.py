@@ -36,8 +36,9 @@ file's newest read row back to the read sample before it.
   newest sample, as a read sample is what `FileSeries.before` gives after it over every newer sample never read. A
   sample never read that replaced a read one of its bucket (`replaced`, `history.store_file_sample`) also sets every
   step that held the replaced one to what the stored samples give now (`RESET_FILE`).
-- `fill_gap(connection)`: one step of the job `subscriptions.fill_gaps`, outside every request - the first gap row no
-  other step holds (`GAP_NEXT_RECORD`, then `GAP_NEXT_FILE`, `FOR UPDATE SKIP LOCKED`), every step of the sample its
+- `fill_gap(connection, busy)`: one step of the job `subscriptions.fill_gaps`, outside every request - the first gap
+  row no other step holds of a record no request holds (`GAP_NEXT_RECORD`, then `GAP_NEXT_FILE`, `FOR UPDATE SKIP
+  LOCKED`, `Busy`), every step of the sample its
   bucket holds now, written as the write path writes them (the same lookups, the same function, without the bound: at
   most 1,352 rows), and the row deleted, in one transaction. Until then a step the request left has no row, or still
   the row of an older sample after a late one; the course reads such a step as a step without a row
@@ -87,7 +88,8 @@ a lock first. The steps a request leaves to the job keep this: the request write
 transaction, so the job sees it only with the committed sample, and the job writes the rows of a committed sample with
 the neighbours it reads then. Every request takes the transaction lock of the record (of the device's token file,
 class `STEP_LOCK`, `lock_record`, `lock_file`) before it stores a sample of it and holds it to its commit; a step of
-the job only tries that lock (`fill_gap`) and leaves its gap row to the next pass while a request holds it. So the
+the job only tries that lock (`fill_gap`), leaves the gap rows of a record a request holds to the next pass and goes
+on with the next record (`Busy`, at most `GAP_TRIES` tries a step). So the
 step reads the samples as the requests committed them, no request replaces one under it - also not the sample before
 the gap's at the same time with other figures (Review 2 of #2792) - and the step waits for no lock of a request, so a
 push that stores several samples never waits in a circle with it (Review 2 of #2981); a request waits at most for one
@@ -365,15 +367,22 @@ GAP_FILE = (
 )
 """The same of a device's token file."""
 GAP_NEXT_RECORD = (
-    "SELECT g.credential_id, g.bucket FROM hub.subscription_step_gap g ORDER BY g.credential_id, g.bucket LIMIT 1"
-    " FOR UPDATE SKIP LOCKED"
+    "SELECT g.credential_id, g.bucket FROM hub.subscription_step_gap g"
+    " WHERE g.credential_id <> ALL(%(records)s::uuid[])"
+    " ORDER BY g.credential_id, g.bucket LIMIT 1 FOR UPDATE SKIP LOCKED"
 )
-"""The first record's gap no other step holds, locked until the step commits: the first row of the primary key."""
+"""The first record's gap no other step holds, locked until the step commits: the first row of the primary key of a
+record a request did not hold in this pass (`Busy.records`)."""
 GAP_NEXT_FILE = (
-    "SELECT g.device_id, g.label, g.bucket FROM hub.operator_step_gap g ORDER BY g.device_id, g.label, g.bucket"
-    " LIMIT 1 FOR UPDATE SKIP LOCKED"
+    "SELECT g.device_id, g.label, g.bucket FROM hub.operator_step_gap g"
+    " WHERE NOT EXISTS (SELECT 1 FROM unnest(%(devices)s::uuid[], %(labels)s::text[]) b(device_id, label)"
+    " WHERE b.device_id = g.device_id AND b.label = g.label)"
+    " ORDER BY g.device_id, g.label, g.bucket LIMIT 1 FOR UPDATE SKIP LOCKED"
 )
-"""The same of the token files."""
+"""The same of the token files (`Busy.devices`, `Busy.labels`)."""
+GAP_TRIES = 20
+"""The locks of `STEP_LOCK` one step of the job tries at most (`fill_gap`): the bound of its scan past the records and
+token files a request holds."""
 GAP_SAMPLE_RECORD = (
     "SELECT s.owner_id, s.at, s.reading, s.state, s.fable_state FROM hub.subscription_sample s"
     " WHERE s.credential_id = %(id)s AND s.bucket = %(bucket)s"
@@ -793,13 +802,27 @@ def lock_file(connection: Connection, device: UUID, label: str) -> None:
     connection.execute(WAIT_LOCK, _file_key(device, label))
 
 
-def fill_gap(connection: Connection) -> int | None:
+@dataclass
+class Busy:
+    """The records and token files whose lock of `STEP_LOCK` a request held when a step of the job tried it: the steps
+    of the same pass pass them over (`fill_gap`), the next pass tries them again first."""
+
+    records: list[UUID]
+    devices: list[UUID]
+    labels: list[str]
+
+    @classmethod
+    def none(cls) -> Busy:
+        return cls([], [], [])
+
+
+def fill_gap(connection: Connection, busy: Busy | None = None) -> int | None:
     """One step of the job `subscriptions.fill_gaps` (module docstring) in the caller's transaction: the first gap row
-    no other step holds (a record's first, then a token file's), locked to the commit; every step the sample of its
-    bucket changes, written as the write path writes them (`_write_record`, `_write_file`: the same lookups and the
-    same function, without the bound); the row deleted. The rows written (0 for a bucket without a sample any more);
-    None when no row is left to take, or when a request holds the record's (the file's) lock now: then the step has
-    written nothing, its gap row stays, and the pass ends - the next one takes the row again.
+    no other step holds (a record's first, then a token file's) of a record (a file) whose lock the step gets, locked to
+    the commit; every step the sample of its bucket changes, written as the write path writes them (`_write_record`,
+    `_write_file`: the same lookups and the same function, without the bound); the row deleted. The rows written (0 for
+    a bucket without a sample any more); None when no row is left to take or the step tried `GAP_TRIES` locks a request
+    held: then the step has written nothing.
 
     The step tries the lock of `STEP_LOCK` without waiting (`TRY_LOCK`) before it reads a sample. A request takes the
     same lock before it stores a sample of the record (`lock_record`, `lock_file`) and holds it to its commit, so while
@@ -807,31 +830,40 @@ def fill_gap(connection: Connection) -> int | None:
     the requests committed it, and none replaces one under it (Review 2 of #2792). The step waits for no lock of a
     request - the gap row and this lock it only tries, and no request holds a row of the record it writes - so a push
     that stores several samples never waits in a circle with it (Review 2 of #2981), and a request waits at most for
-    one step."""
-    found = connection.execute(GAP_NEXT_RECORD).fetchone()
-    if found is not None:
-        if not _tried(connection, _record_key(found[0])):
+    one step. A record (a file) whose lock a request holds goes into `busy` and its gap rows stay: the step goes on
+    with the next record, and so do the later steps of the pass that share `busy`, so a record a request holds again
+    and again never holds up the gaps of the others (Review 2 of #2981 at 585f5a9f); the next pass, with a new `busy`,
+    tries it first again."""
+    held = Busy.none() if busy is None else busy
+    for _ in range(GAP_TRIES):
+        found = connection.execute(GAP_NEXT_RECORD, {"records": held.records}).fetchone()
+        if found is not None:
+            if not _tried(connection, _record_key(found[0])):
+                held.records.append(found[0])
+                continue
+            params = {"id": found[0], "bucket": found[1]}
+            sample = connection.execute(GAP_SAMPLE_RECORD, params).fetchone()
+            written = 0
+            if sample is not None:
+                owner, at, *values = sample
+                written = _write_record(connection, found[0], owner, at, values, near=False)
+            connection.execute(GAP_DONE_RECORD, params)
+            return written
+        found = connection.execute(GAP_NEXT_FILE, {"devices": held.devices, "labels": held.labels}).fetchone()
+        if found is None:
             return None
-        params = {"id": found[0], "bucket": found[1]}
-        sample = connection.execute(GAP_SAMPLE_RECORD, params).fetchone()
+        if not _tried(connection, _file_key(found[0], found[1])):
+            held.devices.append(found[0])
+            held.labels.append(found[1])
+            continue
+        params = {"device": found[0], "label": found[1], "bucket": found[2]}
+        sample = connection.execute(GAP_SAMPLE_FILE, params).fetchone()
         written = 0
         if sample is not None:
-            owner, at, *values = sample
-            written = _write_record(connection, found[0], owner, at, values, near=False)
-        connection.execute(GAP_DONE_RECORD, params)
+            written = _write_file(connection, found[0], found[1], sample[0], sample[1], near=False)
+        connection.execute(GAP_DONE_FILE, params)
         return written
-    found = connection.execute(GAP_NEXT_FILE).fetchone()
-    if found is None:
-        return None
-    if not _tried(connection, _file_key(found[0], found[1])):
-        return None
-    params = {"device": found[0], "label": found[1], "bucket": found[2]}
-    sample = connection.execute(GAP_SAMPLE_FILE, params).fetchone()
-    written = 0
-    if sample is not None:
-        written = _write_file(connection, found[0], found[1], sample[0], sample[1], near=False)
-    connection.execute(GAP_DONE_FILE, params)
-    return written
+    return None
 
 
 Found = dict[tuple[int, datetime], tuple[datetime, bool, float | None, float | None]]
