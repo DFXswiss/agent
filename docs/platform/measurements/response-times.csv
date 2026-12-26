@@ -701,6 +701,14 @@ DELETE /v1/me/model-credentials/{kind},4.4,2026-12-26T10:59:08.635Z,
 
 PUT /v1/me/model-credentials/{kind},3.0,2026-12-26T09:29:13.062Z,
 
+GET /v1/me/orchestration,5.4,2026-12-26T14:05:19.780Z,
+
+POST /v1/me/orchestration/claim,4.4,2026-12-26T14:05:32.492Z,
+
+POST /v1/me/orchestration/leads,3.3,2026-12-26T14:05:49.021Z,
+
+POST /v1/me/orchestration/watched,3.0,2026-12-26T14:06:05.623Z,
+
 GET /v1/me/orchestrator,3.6,2026-12-26T10:59:09.068Z,
 
 GET /v1/me/personal-rules,1.9,2026-12-26T09:25:36.092Z,

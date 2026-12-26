@@ -840,6 +840,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per refused request of an agent on a step of the person, kept by decision (ADR-1750 gap G1, E-66)",
         ),
+        "orchestrator_claim": ("latest", "one per user: the claim on the passes of the user's orchestrators"),
+        "orchestrator_lead": (
+            "entity",
+            "one per user and task or pull request an orchestrator of the user led, its last lead (E-66)",
+        ),
+        "orchestrator_watch": ("entity", "one per user and task the user's orchestrators watch or watched (E-66)"),
         "release_request": (
             "entity",
             "one per release text of DFXswiss/agent a person approved, a few per staging head (ADR-1821)",

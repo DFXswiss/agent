@@ -1910,6 +1910,10 @@
       "group": "read"
     },
     {
+      "action": "read.me.orchestration",
+      "group": "read"
+    },
+    {
       "action": "read.me.step_confirmations",
       "group": "read"
     },
@@ -2528,6 +2532,18 @@
     {
       "action": "read.org.deploy_attention",
       "group": "read"
+    },
+    {
+      "action": "orchestration.claim",
+      "group": "orchestration"
+    },
+    {
+      "action": "orchestration.lead",
+      "group": "orchestration"
+    },
+    {
+      "action": "orchestration.watch",
+      "group": "orchestration"
     }
   ]
 }

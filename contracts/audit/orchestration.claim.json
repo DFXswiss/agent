@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/orchestration.claim.json",
+  "title": "audit detail orchestration.claim",
+  "description": "detail of audit rows with action orchestration.claim: an orchestrator took, renewed, handed over or released the claim on the user's passes (ADR-2807); the user is target_id. holder the orchestrator that asked, to the one it handed the claim to, each with its agent (null: the hosted orchestrator), until when the claim now holds. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "step": {
+      "type": "string",
+      "enum": [
+        "take",
+        "renew",
+        "handover",
+        "release"
+      ]
+    },
+    "holder": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,31}$"
+    },
+    "holder_agent": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "to": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,31}$"
+    },
+    "to_agent": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "until": {
+      "$ref": "../common.json#/$defs/time"
+    }
+  },
+  "required": [
+    "step",
+    "holder",
+    "holder_agent"
+  ],
+  "additionalProperties": false
+}

@@ -932,6 +932,13 @@
       ]
     },
     {
+      "name": "hub/orchestration",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/orchestration/"
+      ]
+    },
+    {
       "name": "hub/platform",
       "kind": "platform",
       "paths": [
@@ -2813,6 +2820,10 @@
     ],
     "src/agent_platform/follow.py": [
       "tests/platform/tool/test_follow.py"
+    ],
+    "src/agent_platform/missionclaim.py": [
+      "tests/platform/tool/test_missionclaim.py",
+      "tests/platform/tool/test_pr_merge.py"
     ],
     "src/agent_platform/reports.py": [
       "tests/platform/tool/test_reports.py",

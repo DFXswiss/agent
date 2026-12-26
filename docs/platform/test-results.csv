@@ -171,6 +171,8 @@ hub/operations: records,2026-12-26T18:31:59Z,386.834,4,fail,2027-01-24T00:00:00Z
 
 hub/operations: register and dispatch,2026-12-26T18:25:40Z,436.016,2,fail,2027-01-10T00:00:00Z
 
+hub/orchestration,2026-12-26T17:19:13Z,73.306,2,pass,
+
 hub/organizations,2026-12-26T16:53:23Z,171.568,2,pass,
 
 hub/outbox,2026-12-26T18:13:52Z,347.415,4,pass,
@@ -379,7 +381,7 @@ tool/agents and models,2026-12-24T13:38:41Z,344.025,4,pass,
 
 tool/attention and boards,2026-12-26T12:04:22Z,70.989,4,pass,
 
-tool/basics,2026-12-26T14:28:02Z,40.834,2,pass,
+tool/basics,2026-12-26T17:29:40Z,39.949,2,pass,
 
 tool/billing and costs,2026-12-26T18:25:53Z,54.522,4,pass,
 
@@ -391,7 +393,7 @@ tool/github,2026-12-26T14:02:52Z,205.841,2,pass,
 
 tool/identity and keys,2026-12-26T18:54:38Z,99.420,2,pass,
 
-tool/pull requests,2026-12-26T09:30:01Z,145.096,4,pass,
+tool/pull requests,2026-12-26T13:35:59Z,168.233,2,pass,
 
 tool/sessions,2026-12-26T12:05:16Z,158.181,4,pass,
 
@@ -417,7 +419,7 @@ web core/costs and subscriptions,2026-12-26T14:33:59Z,4.406,2,pass,
 
 web core/crypto and log,2026-12-26T18:47:33Z,24.127,4,pass,
 
-web core/monitoring and release,2026-12-26T17:29:29Z,2.082,4,pass,
+web core/monitoring and release,2026-12-26T17:30:18Z,1.195,2,pass,
 
 web core/net and store,2026-12-26T15:22:46Z,1.287,4,pass,
 

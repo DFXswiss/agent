@@ -475,6 +475,8 @@ class HubClient:
         on_event: Callable[[HubEvent], Awaitable[None]] | None = None,
     ) -> None:
         self.origin = hub_origin(hub_url)
+        self.unsigned_headers: dict[str, str] = {}
+        """Headers every request carries beside its signed ones: facts for the hub that prove nothing."""
         self.contact = wall()
         """Wall-clock time of the last verified answer (module docstring)."""
         self.signer = Signer(key_id=key_id, signing_key=signing_key, host=self.origin.host, wall=wall)
@@ -572,7 +574,7 @@ class HubClient:
         """One attempt on the request's lane within the lane's deadline: sign, send and read;
         `HubTransportError("hub_unreachable")` with `reused` and `cause`."""
         signed = self.signer.sign(method, target, raw)
-        headers = {**signed.headers, "Accept-Encoding": "identity"}
+        headers = {**self.unsigned_headers, **signed.headers, "Accept-Encoding": "identity"}
         if json_body:
             headers["Content-Type"] = "application/json"
         lane = self._lanes[lane_of(target, raw)]

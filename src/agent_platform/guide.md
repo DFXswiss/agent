@@ -3010,6 +3010,48 @@ commands.
 the last time a limit was observed (`limited_at`); it gives no count (the one count is that of "My subscriptions").
 Change `--fallback` only on your user's word.
 
+**Several orchestrators, one mission (ADR-2807).**
+Your user may run several orchestrators at once: local sessions like you and the hosted orchestrator.
+You share one mission, so never do the work of another one and never act against it.
+Name your session on every command with `--as <name>` (a lower-case word, for example `orchestrator` or `release-lead`), or once with the environment variable `AGENT_PLATFORM_LEAD`: the sessions of one computer share one agent, so without a name the hub cannot tell them apart.
+The hosted orchestrator needs no name, the hub knows it as `hosted`.
+
+Only the holder of the claim runs the passes:
+
+```sh
+agent-platform mission claim take --as orchestrator [--minutes 45]     # the passes are yours for 45 minutes (5 to 120); refused `claim_held` while another holds them
+agent-platform mission claim renew --as orchestrator                    # with every pass, before it expires
+agent-platform mission claim handover --as orchestrator --to hosted     # or --to <name> [--to-agent <agent_id>] of another computer
+agent-platform mission claim release --as orchestrator                  # when you stop: another one takes over at once
+agent-platform mission claim show                                       # who holds it, since when and until when
+```
+
+A lead says who works on one task (with its pull requests) or on one pull request:
+
+```sh
+agent-platform mission lead set --as release-lead --task <task_id> [--hours 24]       # at most 14 days; set again for a later end
+agent-platform mission lead set --as release-lead --pr <owner>/<name>#<n> [--until <time>]
+agent-platform mission lead handover --as release-lead --task <task_id> --to orchestrator
+agent-platform mission lead end --as release-lead --pr <owner>/<name>#<n>
+agent-platform mission lead list [--pr <owner>/<name>#<n>]                             # who leads what until when
+```
+
+While another orchestrator leads a task or a pull request, the hub refuses your writes on it - a prompt, a close, a stop, an edit, a merge, auto-merge - with `led_by_other`, its `holder` and `until`, and `pr ready` answers `blocked`.
+A pull request's own lead decides; without one the lead of its task does.
+Leave such a task or pull request alone everywhere: wake, answer, comment and merge nothing there, only report that it is led by the other one.
+What you do at GitHub, with your own login or with an operation of your session, the hub does not see: ask `mission lead list --pr` first.
+It is yours to take after a handover, its end or its expiry.
+`--force` sets, hands over or ends the lead of another one: only on your user's word, and the audit names it.
+Your user can instruct either of you at any time; a lead never holds the web client back.
+
+The passes watch the tasks on one list:
+
+```sh
+agent-platform mission watch add --task <task_id>
+agent-platform mission watch remove --task <task_id>
+agent-platform mission watch list
+```
+
 **Telegram channel of the hosted orchestrator (ADR-706).**
 Your user's own Telegram bot carries the hosted
 orchestrator's conversation: you connect the bot, read its state, link and unlink Telegram accounts and disconnect it
