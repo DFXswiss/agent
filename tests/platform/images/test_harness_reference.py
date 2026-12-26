@@ -205,11 +205,11 @@ def test_every_agent_kind_is_offered_the_reference(name: str) -> None:
 
 SIZES = {
     # role: (lines, bytes)
-    "main": (1235, 94804),
-    "subagent": (1235, 94849),
-    "analysis": (1268, 96472),
-    "hosted": (1338, 104807),
-    "orchestrator": (1275, 98116),
+    "main": (1239, 95561),
+    "subagent": (1239, 95606),
+    "analysis": (1272, 97229),
+    "hosted": (1342, 105564),
+    "orchestrator": (1279, 98873),
 }
 """The most the platform may put into a session of each role: rules, context, tool list and brief, without the task
 owner's personal rules and the organization's skills, in the worst combination of switches. The end state is a core of

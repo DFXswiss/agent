@@ -2953,7 +2953,7 @@ covers that.
   - Verdict: moves
   - Kind: choose, local-state, fallback
   - Where: `src/agent_runner/workvm/records.py` `ready_image` (323); `manager.py` `WorkVms.image_check` (2033); `image.py` `freshness` (147), `own_tag` (154), `retire_superseded` (360), `Builder.build` (236); `service.py` `Bases` (440), `default_template` (538)
-  - Decides: clones from the newest `ready` image of the device's own registry, uses an outdated image "all the same" with only an alarm, takes the content from the device's own `images/` tree or `WORKVM_TEMPLATE`, and keeps the two newest.
+  - Decides: clones from the newest `ready` image of the device's own registry, uses an outdated image "all the same" with only an alarm, takes the content from the device's own `images/` tree or `WORKVM_TEMPLATE`, and keeps only the newest (since 2026-12-26; before that the two newest).
   - Package: WP-03
 - ID: WV-30
   - Risk: medium
@@ -4913,6 +4913,8 @@ covers that.
   - Items: GU-18
 - Module: `src/agent_guest/control_routes/purge.py`
   - Items: none - carries out the runner's `purge` of an ended session; `503` while journal records are not acknowledged protects data the runner still needs
+- Module: `src/agent_guest/control_routes/reference.py`
+  - Items: none - names the session's role and switches to the API process
 - Module: `src/agent_guest/control_routes/sessions.py`
   - Items: none - routes to manager
 - Module: `src/agent_guest/control_routes/tools.py`
@@ -5016,6 +5018,8 @@ covers that.
   - Items: none - reads stored pings
 - Module: `src/agent_guest/mcp_tools/get_operation.py`
   - Items: none - forwards a read
+- Module: `src/agent_guest/mcp_tools/get_reference.py`
+  - Items: none - reads an installed reference file
 - Module: `src/agent_guest/mcp_tools/get_subagent_result.py`
   - Items: none - forwards a read
 - Module: `src/agent_guest/mcp_tools/get_task.py`
@@ -5082,6 +5086,8 @@ covers that.
   - Items: GU-18
 - Module: `src/agent_guest/questions.py`
   - Items: none - applies the hub's question rule of a session's start to `AskUserQuestion` (refused while the start held one) and holds the refusal sentences; which reasons count the hub names (ADR-2194, ADR-820 D-820-5)
+- Module: `src/agent_guest/reference.py`
+  - Items: none - reads, filters and answers the installed reference files
 - Module: `src/agent_guest/registry.py`
   - Items: none - module discovery only
 - Module: `src/agent_guest/relay.py`

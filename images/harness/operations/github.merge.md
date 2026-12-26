@@ -13,9 +13,10 @@
   their records, and a clean Review 2 is a record without an open merge blocker.
 <!-- switch end -->
 <!-- switch: hub_self_merge -->
-  While the hub merges by itself, a pull request into `develop` of a listed, coordinated core repository needs no such
-  request: the hub merges it once its conditions hold (section "Working mode: auto_merge"), and a request changes
-  nothing for it; a release pull request, one from a fork and one that changes the merge rules keep their own route.
+  While the hub merges by itself, a pull request into `develop` of a listed, coordinated core repository that a task of
+  an admin of the organization created needs no such request: the hub merges it once its conditions hold (section
+  "Working mode: auto_merge"), and a request changes nothing for it; every other pull request, a release pull request,
+  one from a fork and one that changes the merge rules keep their own route.
 <!-- switch end -->
   Your task's instructions stay binding: an instruction that says draft only, no merge or Ready only (the hand-off of
   `pr ready`) asks for no merge, and a person's hold or opt-out keeps it as well.

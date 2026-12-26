@@ -1066,17 +1066,24 @@ SWITCHED = {
     ],
     "hub_self_merge": [
         "Since the hub merges by itself (its switch `hub_self_merge`), no pull request into `develop` needs a class:",
-        "The hub also takes a finished draft out of draft once both reviews are recorded at its head",
-        "Into `develop` of DFXswiss/agent the hub takes a draft out of draft on a clean Review 1 and green checks"
-        " alone, also while your session still works, and where records decide it merges on a clean Review 1 record",
+        "The hub merges by itself, and takes out of draft for that, only a pull request that a task of an admin of the"
+        " organization created",
+        "Every other pull request waits `not_admin`, whatever its setting, its class or the mode say, and a person"
+        " merges it:",
+        "The hub also takes an admin's finished draft out of draft once both reviews are recorded at its head without a"
+        " merge blocker, and merges it at once, also while your session still works:",
+        "Into `develop` of DFXswiss/agent the hub takes an admin's draft out of draft on a clean Review 1 and green"
+        " checks alone, also while your session still works, and where records decide it merges on a clean Review 1"
+        " record",
         'Into `develop` of DFXswiss/agent Review 2 follows the merge (section "Working mode: auto_merge"): there the'
         " sentence on `draft` false below asks for a valid Review 1 of exactly the current head alone;",
         "The hub - not you and not a model - merges a pull request into an allowed base (`develop`) once every"
         " condition holds on exactly its current head:",
-        "While the hub merges by itself, every finished pull request into `develop` of a listed, coordinated core"
-        " repository is one the platform merges by itself, except those that stay with a person below.",
-        "While the hub merges by itself, a pull request into `develop` of a listed, coordinated core repository needs"
-        " no such request:",
+        "While the hub merges by itself, every finished pull request of an admin into `develop` of a listed,"
+        " coordinated core repository is one the platform merges by itself, except those that stay with a"
+        " person below.",
+        "While the hub merges by itself, a pull request into `develop` of a listed, coordinated core repository that a"
+        " task of an admin of the organization created needs no such request:",
     ],
     "pull_records_outside_hub": [
         "The hub acts for such a pull request itself (its switch `pull_records_outside_hub`): once the Review 1 record"
