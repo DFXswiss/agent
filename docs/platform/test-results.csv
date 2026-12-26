@@ -49,7 +49,7 @@ hub/backup: restore,2026-12-26T14:45:19Z,782.718,2,pass,
 
 hub/backup: split and memory,2026-12-26T10:23:28Z,275.665,4,pass,
 
-hub/basics,2026-12-26T16:44:38Z,475.926,2,pass,
+hub/basics,2026-12-26T18:01:38Z,243.184,2,pass,
 
 hub/billing and costs,2026-12-26T14:33:18Z,152.389,2,pass,
 
@@ -103,7 +103,7 @@ hub/dates and events,2026-12-25T18:35:10Z,217.419,2,pass,
 
 hub/deploy and release,2026-12-26T12:31:28Z,953.752,2,fail,2027-01-09T00:00:00Z
 
-hub/devices,2026-12-26T13:52:18Z,393.879,2,fail,2027-01-09T00:00:00Z
+hub/devices,2026-12-26T17:12:56Z,418.435,2,fail,2027-01-09T00:00:00Z
 
 hub/early stop,2026-12-25T14:38:40Z,203.858,2,pass,
 
@@ -165,7 +165,7 @@ hub/operations,2026-12-26T10:45:37Z,297.444,4,pass,2026-12-28T00:00:00Z
 
 hub/operations: central,2026-12-26T12:06:11Z,192.531,4,fail,2027-01-24T00:00:00Z
 
-hub/operations: child sessions,2026-12-25T17:41:29Z,209.841,2,pass,2026-12-28T00:00:00Z
+hub/operations: child sessions,2026-12-26T17:00:28Z,438.743,2,fail,2026-12-28T00:00:00Z
 
 hub/operations: records,2026-12-26T12:09:14Z,452.319,4,fail,2027-01-24T00:00:00Z
 
@@ -211,7 +211,7 @@ hub/sprints,2026-12-26T11:59:55Z,128.254,4,pass,
 
 hub/storage,2026-12-26T17:23:33Z,201.947,2,fail,2027-01-25T00:00:00Z
 
-hub/stream,2026-12-25T03:51:51Z,177.564,4,pass,2026-12-28T00:00:00Z
+hub/stream,2026-12-26T15:51:46Z,240.324,2,fail,2027-01-10T00:00:00Z
 
 hub/stream: terminal,2026-12-25T03:53:59Z,15.366,4,pass,
 
@@ -345,7 +345,7 @@ runner/queries,2026-12-25T02:28:13Z,43.654,4,pass,
 
 runner/quota,2026-12-25T11:40:34Z,62.584,2,pass,
 
-runner/requests and reviews,2026-12-24T21:13:40Z,42.011,1,pass,
+runner/requests and reviews,2026-12-26T14:47:56Z,30.024,4,pass,
 
 runner/sessions,2026-12-24T13:34:30Z,163.356,4,pass,
 
@@ -367,9 +367,9 @@ runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
 runner/vm: pool and placement,2026-12-24T13:45:26Z,97.112,4,pass,
 
-runner/workvm,2026-12-26T16:25:36Z,294.042,2,pass,
+runner/workvm,2026-12-26T17:31:20Z,298.097,2,pass,
 
-runner/workvm: browser,2026-12-24T14:46:20Z,36.014,4,pass,
+runner/workvm: browser,2026-12-26T14:48:24Z,31.062,4,pass,
 
 runner/workvm: manager and remote shell,2026-12-26T16:28:13Z,200.511,2,pass,
 
@@ -485,7 +485,7 @@ web e2e/pages of visitors,2026-12-25T11:43:21Z,224.914,2,pass,
 
 web e2e/query and tables,2026-12-26T10:34:23Z,105.524,4,pass,
 
-web e2e/release and devices,2026-12-19T07:27:54Z,32.647,4,pass,2027-01-24T00:00:00Z
+web e2e/release and devices,2026-12-26T17:53:42Z,210.032,2,pass,
 
 web e2e/subscriptions costs and support,2026-12-19T07:27:02Z,185.231,4,pass,2027-01-24T00:00:00Z
 
