@@ -79,16 +79,42 @@ def test_a_text_without_the_german_block_is_refused_but_holds_no_merge(markdown_
     rest = "Production impact: none - docs only\n" if markdown_only else IMPACT + DEPENDS + DETAILS
 
     def judged(body: str) -> list[text_rules.Broken]:
-        return text_rules.pull_request(
-            TITLE, body, RULE or text_rules.TEAM, markdown_only=markdown_only, release=False
-        )
+        return text_rules.pull_request(TITLE, body, RULE or text_rules.TEAM, markdown_only=markdown_only, release=False)
 
     (missing,) = judged("EN:\nOne.\n\n" + rest)
     assert (missing.code, missing.holds) == ("summary_missing", False)
     assert "**DE:** <the same in German>" in missing.text
-    # an English block that is missing, or a German label without its text, is refused as before
-    for body in ("One.\n\n", "EN:\n\nDE:\nEins.\n\n", "EN:\nOne.\n\nDE:\n\n"):
+    # so does the English block, also in a text without any label
+    for body in ("One.\n\n", "**DE:** Eins.\n\n"):
+        (missing,) = judged(body + rest)
+        assert (missing.code, missing.holds) == ("summary_labels", False), body
+        assert "**EN:** <summary>" in missing.text
+    # a label without its text is refused as before
+    for body in ("EN:\n\nDE:\nEins.\n\n", "EN:\nOne.\n\nDE:\n\n"):
         assert [item.holds for item in judged(body + rest)] == [True], body
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "",
+        "One sentence.",
+        "## Summary\n\nOne. Two. Three. Four. Five.\n\n## Test plan\n\nSix.\n",
+        "One.\n\n## Production impact\n\nNone.\n\n## Release Checklist\n\n- [ ] Check.\n",
+        "EN:\nOne.\n",
+    ],
+)
+def test_a_repository_that_requires_only_the_summary_holds_no_merge_for_a_text(body: str) -> None:
+    """ADR-702, amendment of 2026-12-26: a text from before the rule is refused as a new one, and no merge waits."""
+    contributing = (
+        "Visible summary: at most four sentences of English, then at most four sentences of German, labeled `EN:` /"
+        " `DE:` on their own lines.\nRequired summary: both `EN:` and `DE:`, in every pull request.\n"
+    )
+    rule = text_rules.repo_rule(contributing, "here")
+    assert rule is not None
+    found = text_rules.pull_request("A title", body, rule, markdown_only=False, release=False)
+    assert found
+    assert [item.code for item in found if item.holds] == []
 
 
 @pytest.mark.parametrize(

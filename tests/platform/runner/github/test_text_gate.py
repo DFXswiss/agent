@@ -184,7 +184,7 @@ def test_a_long_note_is_refused_with_the_rule_of_the_repository(store_dsn: str) 
         failed = await refusal(env, "github.update_pull_request", comment(LONG_NOTE))
         message = str(failed.error()["message"])
         assert message.startswith("comment_rules=summary_labels,summary_too_long")
-        assert "The labels are wrong" in message
+        assert "The summary has no English block with its label EN:" in message
         assert "6 English sentences or lines are visible" in message
         assert "CONTRIBUTING.md of octo-org/hello at develop allows 4" in message
         # the rule requires the sections: the changed files say whether the pull request is Markdown-only

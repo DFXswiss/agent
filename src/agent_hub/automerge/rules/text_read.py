@@ -8,9 +8,9 @@ and, where the rule requires sections and it is no release pull request, its fil
 text and the file are held only while they are judged and never stored (KONZEPT E-67). The fact `wording` is true when
 nothing is broken that holds a merge (`text.Broken.holds`); a read that fails or an answer out of form is false, as the
 device's `text_keeps` took it, except a `read.HOLDING` code, which is re-raised. The second fact, `summary_both`, is
-false when a required summary block is missing, which holds Ready and never the merge (ADR-702, amendment of
-2026-12-26). `tests/platform/hub/automerge/rules/test_text_read_parity.py` compares it with
-the device's `text_keeps` on the same answers of GitHub.
+false when something is broken that holds Ready and never the merge, such as a missing summary block (ADR-702, amendment
+of 2026-12-26). `tests/platform/hub/automerge/rules/test_text_read_parity.py` compares it with the device's
+`text_keeps` on the same answers of GitHub.
 
 Since 2026-12-22 (ahead of package S6 of ADR-2032, which later replaces this read by the mirror; inventory row H-45 of
 docs/platform/github-request-inventory/hub.md) `contributing` reads the listing of `.github` at the same ref before it

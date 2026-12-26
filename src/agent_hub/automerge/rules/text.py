@@ -33,8 +33,9 @@ optionally `DE:`, each on its own line, once, also for one sentence.
 **Both summary blocks** (ADR-702, amendment of 2026-12-26; `Rule.both`): a repository whose `CONTRIBUTING.md` also
 states the line `Required summary: both `EN:` and `DE:` ...` (`_BOTH_RULE`) requires the German block as well
 (`summary_missing` without it, `_no_block`). There a label may also be in bold and have its text behind it on the same
-line (`**EN:** text`, `_LABEL`), as well as alone on its line. A missing German block alone refuses a new text and
-Ready, never a merge (`Broken.holds` false).
+line (`**EN:** text`, `_LABEL`), as well as alone on its line. A missing block - the German one, or the English one with
+its label (`_no_english`) - refuses a new text and Ready, never a merge (`Broken.holds` false). Where the repository
+requires only the summary (no line `Required sections:`), no broken rule of a text holds a merge (`pull_request`).
 
 **Sections of a pull request text** (ADR-702, `sections`): after its summary a pull request text may show the two
 sections `Production impact` and `Depends on` (also headed `Depends on / conflicts with`), in either order, each once
@@ -98,7 +99,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 REVIEW_MARK = "A38-REVIEW:v1"
@@ -312,7 +313,8 @@ TEAM = Rule(en=1, de=0, labels=False, source="the team rule (one English sentenc
 @dataclass(frozen=True)
 class Broken:
     """One broken rule: its code (`CODES`) and the sentence that names the rule and the fix; `holds`: it holds the merge
-    of an existing pull request as well (false only for a missing German block, `_no_block`)."""
+    of an existing pull request as well (false for a missing summary block, `_no_block` and `_no_english`, and for every
+    rule of a repository that requires only the summary, `pull_request`)."""
 
     code: str
     text: str
@@ -660,6 +662,16 @@ def _no_block(rule: Rule) -> Broken:
     )
 
 
+def _no_english(rule: Rule) -> Broken:
+    return Broken(
+        "summary_labels",
+        f"The summary has no English block with its label EN:, but {rule.source} asks for the same summary in English"
+        " and in German; start the text with `**EN:** <summary>`, then a blank line and"
+        " `**DE:** <the same in German>`.",
+        holds=False,
+    )
+
+
 def _labels(rule: Rule) -> Broken:
     if rule.both:
         return Broken(
@@ -728,6 +740,8 @@ def _section_too_long(name: str, count: int) -> Broken:
 
 def _labeled(lines: list[str], rule: Rule) -> list[Broken]:
     """The labeled summary: `EN:` first, then English, then `DE:` and German (optional unless `rule.both`)."""
+    if rule.both and EN not in lines:
+        return [_no_english(rule)]
     stray = any(_LABELED.match(line) for line in lines if line not in (EN, DE))
     if stray or lines[0] != EN or lines.count(EN) != 1 or lines.count(DE) > 1:
         return [_labels(rule)]
@@ -787,7 +801,7 @@ def _summary(lines: list[str], rule: Rule, *, pull: bool) -> list[Broken]:
         return _labeled(lines, rule)
     if any(_LABELED.match(line) for line in lines):
         return [_labels(rule)]
-    found = [_labels(rule)] if rule.labels else []
+    found = [_no_english(rule) if rule.both else _labels(rule)] if rule.labels else []
     if sentences(lines) > rule.en:
         found.append(_too_long(sentences(lines), rule.en, "English", rule))
     return found
@@ -1366,7 +1380,8 @@ def pull_request(
 ) -> list[Broken]:
     """Every broken rule of a pull request's title and text as a whole (CONTRIBUTING.md "Pull request text"): what the
     gate judges part by part on a create or update, the merge, auto-merge and the watch judge at once. A release pull
-    request of the release automation is exempt (`pull_text.release_of`)."""
+    request of the release automation is exempt (`pull_text.release_of`). Where the repository requires both summary
+    blocks and no sections, nothing of it holds a merge (module docstring "Both summary blocks")."""
     if release:
         return []
     shaped = pull_shape(title) + pull_shape(body)
@@ -1374,14 +1389,16 @@ def pull_request(
         return _once(shaped)
     found = title_of(title, rule)
     if not body.strip():
-        return _once([*found, MISSING])
-    return _once(
-        [
-            *found,
-            *summary(body, rule, pull=True, page_line=page_line),
-            *required(body, rule, markdown_only=markdown_only, many=many, page_line=page_line),
-        ]
-    )
+        found = _once([*found, MISSING])
+    else:
+        found = _once(
+            [
+                *found,
+                *summary(body, rule, pull=True, page_line=page_line),
+                *required(body, rule, markdown_only=markdown_only, many=many, page_line=page_line),
+            ]
+        )
+    return [replace(item, holds=False) for item in found] if rule.both and not rule.sections else found
 
 
 def message(broken: list[Broken], *, lead: str = "") -> str:

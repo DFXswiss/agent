@@ -328,9 +328,7 @@ def test_each_refusal_names_every_line_it_concerns() -> None:
 # #1184 as the owner found it: both headings, free prose in the sections (the sentences of its text without the lines)
 PROSE_1184 = (
     "EN:\nA `401`/`403` of a subscription record of the organization whose record was written within 60 s before the"
-    " refusal or after it no longer blocks the record for everybody.\n\n"
-    + GERMAN
-    + "## Production impact\n\n"
+    " refusal or after it no longer blocks the record for everybody.\n\n" + GERMAN + "## Production impact\n\n"
     "The hub judges `access_observation` items differently for subscription records of the organization only.\n"
     "No migration and no changed column; hub only, no feature switch.\n\n"
     "## Depends on / conflicts with\n\n"

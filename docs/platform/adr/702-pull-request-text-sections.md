@@ -242,13 +242,14 @@ Every pull request text starts with the same short summary in English and in Ger
 2. **The form.**
    Under that rule a label starts its line in bold or plain, with its text behind it or on the next line: `**EN:** <text>`, a blank line, `**DE:** <the same in German>`, then the sections.
    The labels alone on their lines stay valid.
-3. **What a missing `DE:` block holds.**
-   It is `summary_missing`, marked as holding no merge (`text_rules.Broken.holds` false).
-   A new text or a change of the text without it is refused, as for every broken rule.
+3. **What a missing block holds.**
+   A missing `DE:` block is `summary_missing` and a text without a label `EN:` is `summary_labels`, both marked as holding no merge (`text_rules.Broken.holds` false).
+   A new text or a change of the text without a block is refused, as for every broken rule.
    The pull request does not leave draft: the hub keeps the fact `summary_both` (`hubfacts.SUMMARY_BOTH`), sets no Ready without it and refuses a requested one with `ready_rule=summary_missing`.
    `github.merge`, auto-merge and the hub's own merge do not ask it, so a pull request that is ready already merges as before.
    It is no review finding: the task that owns the pull request adds the block on the spot.
-   Every other broken rule holds the merge as before.
+   Every other broken rule holds the merge as before, in a repository that also states the line `Required sections:`.
+   Where a repository requires only the summary, no broken rule of a text holds a merge: its open pull requests were written before it stated any rule, and wording alone never stops their merge.
 4. **Open pull requests.**
    The watch tells the task of a linked open pull request once per text and verdict, as point 8 of the amendment of 2026-12-14 says; its notice says that the pull request does not leave draft and that no merge waits.
    The version of the check (`agent_hub.contexts.watch.TEXT_VERSION`) is part of `text_mark`, so every open pull request is judged once more when a release brings a new rule of the check.

@@ -976,7 +976,7 @@ A retry reuses the existing draft.
 
 This section is the single binding rule for the title and text of every pull request of this repository.
 The platform reads the lines below from this file on the base branch and refuses a title or text that breaks them: on `github.create_pull_request` and `github.update_pull_request`, on `github.merge` and on auto-merge, also for a text edited on GitHub ([ADR-702](docs/platform/adr/702-pull-request-text-sections.md), refusal codes `comment_rules=<codes>`).
-Review 1 and Review 2 count a text that breaks it as a defect ([docs/a38.md](docs/a38.md)), except a missing `DE:` block, which is no review finding ("Required summary" below).
+Review 1 and Review 2 count a text that breaks it as a defect ([docs/a38.md](docs/a38.md)), except a missing `EN:` or `DE:` block, which is no review finding ("Required summary" below).
 
 Title: the first eight characters of the session id, then ` - `, then the title.
 
@@ -986,7 +986,7 @@ The form is `**EN:** <what the change does, in plain sentences>`, a blank line a
 `EN:` comes first; each label starts its line, once, in bold or plain, with its text behind it or on the next line.
 The `DE:` block says the same as the `EN:` block in natural German with correct umlauts, not word for word.
 A new or changed text without the `DE:` block is refused (`summary_missing`), and a pull request without it does not leave draft (`ready_rule=summary_missing`).
-A missing `DE:` block alone holds no merge and is no review finding: the task that owns the pull request adds it on the spot, and the platform tells that task once.
+A missing block alone, also of a text without any label, holds no merge and is no review finding: the task that owns the pull request adds it on the spot, and the platform tells that task once.
 
 Page line: while the switch `pull_page_link` (`src/agent_hub/features.json`) is on, the first line of the text may be the address of the pull request's page on the platform alone (`https://<host>/github/<owner>/<repo>/pull/<number>`).
 That line stands before the summary and counts for no limit; the summary and the sections are judged on the rest of the text ([ADR-702](docs/platform/adr/702-pull-request-text-sections.md), amendment of 2026-12-23).

@@ -137,8 +137,9 @@ REFUSED_SENTENCES: Mapping[str, str] = {
         " a draft; it is free once the earlier one is merged or closed, or the text no longer names it."
     ),
     "summary_missing": (
-        "The pull request text lacks the English or the German summary block its repository requires (CONTRIBUTING.md,"
-        " Pull request text): add it with github.update_pull_request, then ask again; it is no review finding."
+        "The pull request text lacks the English or the German summary block, or breaks another rule its repository"
+        " states for the text (CONTRIBUTING.md): correct it with github.update_pull_request, then ask again; it is no"
+        " review finding."
     ),
     "review_unreadable": (
         "The approval policy did not load when the hub read this head, so the model Review 2 must name is not decided;"

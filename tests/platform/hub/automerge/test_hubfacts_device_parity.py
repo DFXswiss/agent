@@ -345,7 +345,7 @@ KEPT_BODY = (
     "## Depends on\n\n- Companion PRs: none - it ships alone.\n"
     "- PRs touching the same files or functions: none - no other open change.\n- Merge order: any.\n"
 )
-"""A text that keeps this repository's rule as far as it holds a merge: it has no German block, which only Ready asks."""
+"""A text that keeps the rule as far as it holds a merge: it has no German block, which only Ready asks."""
 HEAD_RUNS = f"/repos/{REPO}/commits/{HEAD}/check-runs"
 STATUSES = f"/repos/{REPO}/commits/{HEAD}/statuses"
 FILES = f"/repos/{REPO}/pulls/{NUMBER}/files"

@@ -1359,7 +1359,7 @@ TEXT_NOTICE = (
 """The notice of a pull request text that breaks the rule (step 9), with what waits for the fix (`held`)."""
 TEXT_HELD = "github.merge and auto-merge refuse the pull request"
 TEXT_NOT_READY = "the pull request does not leave draft, but no merge waits for it"
-"""What waits when only a summary block is missing (`text_rules.Broken.holds`)."""
+"""What waits when nothing broken holds a merge, such as a missing summary block (`text_rules.Broken.holds`)."""
 
 
 def _text_key(pull: dict[str, Any], rule_digest: str) -> str:
