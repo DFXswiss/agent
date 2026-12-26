@@ -28,7 +28,7 @@ import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { NoOwner, useAnyChange, useOrgs } from './OwnerScreen';
-import { bareName, ownerPath, TargetLabel, useCount, useResult } from './parts';
+import { bareName, ownerPath, TargetLabel, useCount, useResult, wordOf } from './parts';
 
 type Item = Entry & { readonly org: string; readonly now: number };
 type Status =
@@ -69,7 +69,7 @@ function EntryLine({ item }: RowProps<Item>) {
         {item.reason === null ? (
           <span>{result.text}</span>
         ) : (
-          <span data-testid="github-owner.entry.reason">{t(`github-owner.reason.${item.reason}`)}</span>
+          <span data-testid="github-owner.entry.reason">{t(`github-owner.reason.${wordOf(item.reason, item.list)}`)}</span>
         )}
         {item.slow && <StateLabel label={t('github-owner.entry.slow')} tone="bad" />}
         {item.invalid && <StateLabel label={t('github-owner.entry.invalid')} tone="bad" />}
@@ -208,7 +208,7 @@ function Entries({ page }: { readonly page: ListName | 'ignored' }) {
               label: t('github-owner.filter.state'),
               options: ENTRY_FILTERS.filter((name) => name !== 'slow' || page !== TESTS).map((name) => ({
                 value: name,
-                label: t(`github-owner.entry.${name}`),
+                label: t(`github-owner.entry.${wordOf(name, page)}`),
               })),
             },
           ]),

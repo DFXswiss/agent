@@ -3761,6 +3761,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   What holds a release stands in plain words (`holds.tsx`), each number a link to its rows on the branch the release is judged on; an item of the gate the client does not know is shown with its name and state.
 - Lists: `/github/:owner/tests`, `/github/:owner/endpoints` and `/github/:owner/ignored` in the shared sub-page shell (list `github-owner.entries`), filtered by the hub by repository (`?repo=`), state (`?state=`) and branch (`?branch=`), 100 a page with "Load more".
   They name the repositories whose list is absent or not up to date.
+  An endpoint without a measurement is "never measured", a test run without a run "never run", in the filter and in the row.
   While the hub holds none of the lists asked for (`total` null), they show no number and say that no list was read yet.
 - The hub serves the pages with status 200 for their routes and every spelling of them the client accepts (`DEEP_LINK` of `agent_hub.static_routes`).
 - The view type of the UI health report is `other`; the volume gate measures the pages in `e2e/volume/github-owner.spec.ts`.

@@ -229,6 +229,23 @@ describe('the lists', () => {
     expect(screen.getByTestId('github-owner.entries.empty')).toHaveTextContent('No entry matches.');
   });
 
+  it('calls an endpoint never measured and a test run never run, in the filter and in the row', async () => {
+    for (const [address, list, word, other] of [
+      ['endpoints', 'response-times', 'never measured', 'never run'],
+      ['tests', 'test-results', 'never run', 'never measured'],
+    ] as const) {
+      const t = await world();
+      t.client.on(rows(t), () =>
+        entries({ entries: [entry({ list, state: 'due', reason: 'never', at: null, duration: null, result: null })] }),
+      );
+      mount(t, SCREEN, `${PATH}/${address}?state=never`);
+      expect(await screen.findByTestId('github-owner.entry.reason')).toHaveTextContent(word);
+      expect(screen.getAllByText(word).length, `${address}: the filter and the row`).toBeGreaterThan(1);
+      expect(screen.queryByText(other)).toBeNull();
+      cleanup();
+    }
+  });
+
   it('asks for the ignored entries of both lists', async () => {
     const t = await world();
     t.client.on(rows(t), () => entries({ entries: [entry({ state: 'ignored' })] }));

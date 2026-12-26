@@ -24,6 +24,10 @@ export const LINK =
 /** The words of a list in the keys of the catalog. */
 export const listKey = (list: ListName): 'tests' | 'times' => (list === TESTS ? 'tests' : 'times');
 
+/** The word of a state or reason in the keys of the catalog: an endpoint is measured, only a test run runs. */
+export const wordOf = (name: string, list: ListName | 'ignored'): string =>
+  name === 'never' && list !== TESTS ? 'unmeasured' : name;
+
 /** The name of a repository without its owner. */
 export const bareName = (repo: string): string => repo.slice(repo.indexOf('/') + 1);
 
@@ -160,7 +164,7 @@ export function useResult(): (entry: Entry) => { readonly text: string; readonly
   const { t, locale } = useI18n();
   return (entry) => {
     if (entry.reason === 'unreadable' || entry.reason === 'never') {
-      return { text: t(`github-owner.reason.${entry.reason}`), tone: 'warn' };
+      return { text: t(`github-owner.reason.${wordOf(entry.reason, entry.list)}`), tone: 'warn' };
     }
     if (entry.list !== TESTS && entry.duration !== null) {
       const value = formatNumber(Math.round(entry.duration * 10) / 10, locale);
