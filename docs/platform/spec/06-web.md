@@ -43,6 +43,7 @@ plaintext of confidential content to the hub.
   - Notes: output §10
 - Purpose: UI
   - Package: React 18, React Router 6 (data router)
+  - Notes: `react-router` and `@remix-run/router`, the parts `react-router-dom` consists of, are named as dependencies too: the router takes a history of our own (§2.4, ADR-2813)
 - Purpose: Styling
   - Package: Tailwind 3 (compiled, no runtime CSS-in-JS)
   - Notes: DFX Work theme in `tailwind.config.ts` (DFX colour scales under the Tailwind names `gray`/`blue`, Inter and Source Code Pro self-hosted under OFL in `src/assets/fonts/`)
@@ -449,6 +450,23 @@ history; it is never sent to the hub, logged or stored.
 Every way into the app that used to name `/` names `/app`: the sign-in without `next`, "to my account" of an
 invitation, the end of a recovery, leaving an organization, "Home" of the not-found and "not available" pages, the brand
 of the app's header while unlocked (anonymous: `/`) and the start URL of the installed app (§10.6).
+
+**Unique name of an organization** (ADR-2813).
+An organization may have a unique name; its addresses then read `/o/<name>/…` instead of `/o/<ID>/…`, on every page below `/o/:org`.
+
+- Inside the app every location, route parameter and request carries the ID; the browser's address and the `href` of every link carry the current name.
+- One place translates: the router's history (`ui/history.ts`, pure functions in `core/org/unique-name.ts`).
+  Its `location` and `listen` turn a current or former name into the ID, its `push`, `replace` and `createHref` turn the ID into the current name.
+  Only the segment after `/o/` is translated; `/support/:org/…` and every other address stay as they are.
+- The names come with `GET /v1/me` alone (`orgs[].unique_name`, `orgs[].former_names`).
+  There is no request that resolves a name, and no page view asks for more than before.
+- When the names become known or change, the address is replaced in place: the same history entry with its state, query and fragment, no navigation and no request.
+  The links of the page follow at once (`ui/shell/NamedLinks.tsx`).
+- A name that reaches the router untranslated (opened before the sign-in, `next=` of the sign-in, a push message) becomes the ID in the shell, before any screen mounts and before the organization becomes the active one.
+- Links with the ID and with a former name keep working for ever; without a name every address shows the ID as before.
+- An organization the user does not belong to is the not-found page in place of the screen, the same for an unknown name, a foreign name and a foreign ID.
+  A name is never asked for; for an ID the client reads `GET /v1/me` once, because the organization may have been joined in another browser.
+- The stream frame `org` makes every open browser of the members read `GET /v1/me` again.
 
 ### 2.4a Landing page
 
@@ -3957,6 +3975,13 @@ called "Default"/"Standard" gets the organization's name; for the founder only (
 "Privat <own name>", with its default workgroup while that still follows.
 The hub cannot read the names, so there is
 no migration on the hub.
+
+Admin: "Unique name" (`UniqueName.tsx`, ADR-2813) sets, changes or removes the name the organization's addresses carry (§2.4), with `PUT /v1/orgs/{org}/unique-name`.
+The dialog shows the name, the address it gives and the former names, which keep leading here; members without admin rights see no control, as for the rename.
+Its (i) says that the platform can read the unique name, unlike the display name, which stays encrypted, and names the form.
+The hub alone judges the form (`400 params_invalid`); a name of another organization (`name_taken`) and one name too many (`names_limit`) have a sentence of their own.
+Removing the name asks for a confirmation of its own.
+After a change the client reads `GET /v1/me` again, so the address changes at once.
 
 Per workgroup, every VM its device reports outdated (`vms[].upgrade`, ADR-093 §3): "a new version is available",
 "moves as soon as its sessions are paused", "is switching" or one line per hold with its time, as the hub's

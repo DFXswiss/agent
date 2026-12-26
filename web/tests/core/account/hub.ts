@@ -89,6 +89,8 @@ export class SimHub {
   #settled: Promise<void> = Promise.resolve();
   readonly users = new Map<string, SimUser>();
   readonly orgs = new Map<string, SimOrg>();
+  /** The unique name and the former names of an org (ADR-2813); an org that is not in here has none. */
+  readonly orgNames = new Map<string, { unique_name: string | null; former_names: string[] }>();
   readonly sessions = new Map<string, { user: string; point: Uint8Array; ended: boolean; credential?: string }>();
   readonly ceremonies = new Map<string, { kind: string; user?: string; hubValue?: string; challenge?: string }>();
   /** `recovery/begin` answers `429 rate_limited` with this `Retry-After` (seconds; '' for none) while set. */
@@ -318,7 +320,14 @@ export class SimHub {
       settings: user.settings,
       orgs: user.orgs.map((id) => {
         const org = this.orgs.get(id)!;
-        return { org_id: id, role: 'admin', private: true, default_wg: org.defaultWg, log_head: { seq: 0, hash: 'x' } };
+        return {
+          org_id: id,
+          role: 'admin',
+          private: true,
+          default_wg: org.defaultWg,
+          log_head: { seq: 0, hash: 'x' },
+          ...(this.orgNames.get(id) ?? { unique_name: null, former_names: [] }),
+        };
       }),
       platform_roles: [],
       unread_notifications: 0,

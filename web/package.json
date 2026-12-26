@@ -22,10 +22,12 @@
     "gen:errors": "node scripts/gen-errors.mjs"
   },
   "dependencies": {
+    "@remix-run/router": "1.23.4",
     "@serenity-kit/opaque": "1.1.0",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "react-markdown": "10.1.0",
+    "react-router": "6.30.6",
     "react-router-dom": "6.30.6",
     "remark-gfm": "4.0.1",
     "uplot": "1.6.32"

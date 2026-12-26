@@ -195,6 +195,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'org.merge_manager_end',
   'org.pull_overview',
   'org.task_handling',
+  'org.unique_name',
   'outbox.rejected',
   'ping.delivered',
   'platform.device_certify',

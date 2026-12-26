@@ -567,6 +567,8 @@ export class AppSession {
       onFrame: (type, data) => {
         if (this.#browsers?.dispatch(type, data) === true) return;
         applyFrame(this.store, type, data, this.#now());
+        // the unique name of the org was set, changed or removed (ADR-2813): only `GET /v1/me` names it
+        if (type === 'org') void this.loadMe().catch(() => null);
         // the bulk events of the open views were not pulled after `resync`: they read their newest page
         if (type === 'resync') refreshShown(this.store);
       },

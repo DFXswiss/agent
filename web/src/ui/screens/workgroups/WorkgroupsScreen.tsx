@@ -1,7 +1,8 @@
 // Workgroups (06-web.md section 7.2, route `/o/:org/workgroups`, right org:member, edit: admin): names (decrypted
 // `wg.profile`), my access, devices, archived flag. Admins create a workgroup (one batch: `wg_create`, grants for the
 // chosen members, assignments of chosen devices, WK_1 for every reader, `wg.profile`), rename it and archive it (never
-// the default workgroup), and rename the organization (its default workgroup follows, `core/org/orgname.ts`). A workgroup has no default device (rules
+// the default workgroup), rename the organization (its default workgroup follows, `core/org/orgname.ts`) and set the
+// unique name its addresses carry (`UniqueName.tsx`, ADR-2813). A workgroup has no default device (rules
 // E-78 and E-79): its row shows "Automatic", and writers mark it a test workgroup (`PUT /v1/workgroups/{wg}/placement`
 // with no device, 06-web.md section 7.3, ADR-112). Controls the user's verified rights
 // do not allow are not rendered (section 1.2). The rows are the DFX Work design's card table with sortable heads and a
@@ -57,6 +58,7 @@ import { useRetiredDevices } from '../devices/retired';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { SESSION_VM_CPUS_DEFAULT } from '../../../core/vmsize';
 import { VmCpusSelect } from '../../vm/VmCpusSelect';
+import { UniqueNameDialog } from './UniqueName';
 import '../../../core/i18n/lazy/names';
 import '../../../core/i18n/lazy/workgroups';
 import { Page, PageHead } from '../../calm/Page';
@@ -64,6 +66,7 @@ import { Page, PageHead } from '../../calm/Page';
 export type Open =
   | { readonly kind: 'create' }
   | { readonly kind: 'org-rename' }
+  | { readonly kind: 'unique-name' }
   | { readonly kind: 'placement'; readonly row: WorkgroupRow }
   | { readonly kind: 'rename'; readonly row: WorkgroupRow }
   | { readonly kind: 'archive'; readonly row: WorkgroupRow }
@@ -783,7 +786,7 @@ export function WorkgroupsScreen() {
   }
   const admin = canManage(state, userId);
   const close = () => setOpen(null);
-  // the prototype's head: "Create workgroup" and "Rename organization" as its outlined pair of buttons
+  // the prototype's head: "Create workgroup" and "Rename organization" as outlined buttons, "Unique name" beside them
   const tools = admin ? (
     <>
       <button
@@ -802,6 +805,15 @@ export function WorkgroupsScreen() {
         data-testid="workgroups.org-rename.open"
       >
         {t('workgroups.org-rename.open')}
+      </button>
+      <button
+        type="button"
+        className={BUTTON}
+        aria-haspopup="dialog"
+        onClick={() => setOpen({ kind: 'unique-name' })}
+        data-testid="workgroups.unique-name.open"
+      >
+        {t('workgroups.unique-name.open')}
       </button>
     </>
   ) : undefined;
@@ -861,6 +873,7 @@ export function WorkgroupsScreen() {
         </ActionDialog>
       )}
       {open?.kind === 'org-rename' && <OrgRenameDialog org={org} current={directory.orgName ?? ''} onClose={close} />}
+      {open?.kind === 'unique-name' && <UniqueNameDialog org={org} onClose={close} />}
       {open?.kind === 'rename' && (
         <RenameDialog org={org} row={open.row} current={open.row.name ?? ''} onClose={close} />
       )}

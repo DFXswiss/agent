@@ -6,6 +6,7 @@ import { RouterProvider } from 'react-router-dom';
 import { createI18n, errorTextsLoaded, loadErrorTexts, pickLocale } from '../../core/i18n';
 import { featureCheck } from '../../core/work/features';
 import { AppCollapseLocks } from '../calm/collapse';
+import { settleAddress } from '../history';
 import { useStore } from '../hooks/useStore';
 import { I18nProvider } from '../i18n';
 import { appRoutes, createAppRouter, PROVIDER_FUTURE } from '../router';
@@ -32,16 +33,22 @@ export function App({ env, languages, router }: AppProps) {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `ready`: `error()` reads the texts loaded since
   const i18n = useMemo(() => createI18n(locale), [locale, ready]);
   // the routes of a feature this hub has switched off do not exist for the router (ADR-906 section 11)
-  const config = env.app.config;
+  const { config, store } = env.app;
   const appRouter = useMemo(
-    () => router ?? createAppRouter(appRoutes(undefined, undefined, featureCheck(config))),
-    [router, config],
+    () =>
+      router ??
+      createAppRouter(appRoutes(undefined, undefined, featureCheck(config)), () => store.getState().me.profile),
+    [router, config, store],
   );
+  // the address shows the organization's name as soon as it is known, and follows when it is set, changed or removed:
+  // in place, without a navigation (`history.ts`)
+  const profile = useStore((state) => state.me.profile, store);
+  useEffect(() => settleAddress(profile), [profile]);
   useEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
   // the look of the person's theme on every hub, whatever its feature switches (06-web.md section 12.3a)
-  useAppliedTheme(config, env.app.store);
+  useAppliedTheme(config, store);
   return (
     <AppEnvProvider value={env}>
       <I18nProvider value={i18n}>
