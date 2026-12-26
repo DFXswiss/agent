@@ -1047,18 +1047,27 @@ machine-id at first boot (cloud-init new instance-id).
   (reason `session_paused`) a stopped VM that held none, once every session that could still use it is suspended, its
   session VM - where the workspace lies - is still the one of the last exchange of files, and its newest checkpoint is
   complete and later than that exchange.
-  Unsaved is every file outside `/workspace` written since the VM got its task volume (also in `/tmp`; not hidden entries
-  nor the trees of the system, its packages and its services), every `.git` below `/workspace` (also in a git-ignored
-  directory), and every file there that `workvm_sync` would bring back and that differs from the workspace: changed or
-  new in the VM, or deleted there.
-  What `workvm_sync` never brings back goes with the VM: git-ignored files, protected names such as `AGENTS.md`, links,
-  special files, names the helper does not take and what lies deeper than 128 directories.
-  Any doubt keeps the VM as a stopped one: a job, a background process of a job, a container, a service or cron table of
-  the task, or a call that still runs, a look that fails or takes longer than 30 seconds, a VM that does not answer, a runner restart since the stop, a missing
+  The step that marks the VM for deletion checks again that the same sessions are suspended and that nothing used the VM, since a session may come back meanwhile.
+  Unsaved is:
+  - every file outside `/workspace` written since the VM got its task volume, also in `/tmp`, in a hidden directory, in
+    a Docker volume or of a container that no longer runs, and every `.git` there.
+    Left out are only named places: the trees of the system and its package managers, the state of the image's services,
+    and the caches, settings and histories the tools keep in a home directory (`SYSTEM_TREES`, `INSTALLED`,
+    `HOME_CACHES`, `HOME_FILES`);
+  - every `.git` below `/workspace`, also in a git-ignored directory;
+  - every file there that `workvm_sync` would bring back and that differs from the workspace: changed or new in the VM,
+    or deleted there without the deletion being brought back;
+  - every entry there that `workvm_sync` leaves out: git-ignored, protected such as `AGENTS.md`, a link, special,
+    unreadable, deeper than 128 directories, or with a name of other than printable ASCII characters.
+    Exempt are dependencies and caches a tool makes anew (`REMADE`, for example `node_modules`) and mirrored files that
+    still have their content; only the execute bit of such a file is not compared.
+
+  Any doubt keeps the VM as a stopped one: a job, a background process of a job, a container, a service or cron table
+  the task made or installed (whether it runs or not), or a call that still runs, a look that fails or takes longer than 30 seconds, a VM that does not answer, a runner restart since the last mirror, a last mirror of only a part of the workspace, a missing
   or incomplete checkpoint, a session VM that is gone or was replaced since (the work VM may then hold the only copy), a
   file that only the workspace of an ended session holds, a subagent's own VM (it has no checkpoint of its own).
   A VM the hub placed here (§12.2d) is never given back this way: its placement ends it.
-  The log line `runner.workvm stopped` names the cause (`unsaved=none|in_use|git_directory|outside_workspace|changed_files|deleted_files|unreadable`).
+  The log line `runner.workvm stopped` names the cause (`unsaved=none|in_use|git_directory|odd_name|outside_workspace|changed_files|deleted_files|left_out_files|unknown_mirror|unreadable|owned`; `owned`: a VM whose owner ends it, such as a placed one).
   After the resume the next call gets a new VM with the workspace; installed packages and the output of old jobs are
   gone with the old one.
   The VM of an idle session stays, since it may wait for a test run or a review.

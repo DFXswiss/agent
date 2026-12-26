@@ -651,7 +651,8 @@ def test_an_admission_checks_outside_sessions_under_the_audit_lock(
     """ADR-1882 with ADR-775 section 3: a registration decides a review child of another provider under the global
     audit lock, and the admission of a log query holds that lock already when it checks for sessions outside the
     permitted provider families, so the two serialize. A session whose own
-    combination names the second program's family is inside: the admission passes."""
+    combination names the second program's family is inside: the admission passes. The check before the result leaves
+    the hub (`service.withheld`) admits nothing and takes no lock: it judges what is committed by then."""
     from agent_hub.audit.chain import AUDIT_LOCK  # noqa: PLC0415
 
     held: list[bool] = []
@@ -674,5 +675,5 @@ def test_an_admission_checks_outside_sessions_under_the_audit_lock(
         session,
     )
     assert logs.answer(operation, session)["outcome"] == "ok"
-    assert held == [True]
+    assert held == [True, False]  # the admission, then the check before the result leaves
     assert len(store.requests) == 1
