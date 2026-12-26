@@ -1,0 +1,35 @@
+diff --git a/tests/test_ci.py b/tests/test_ci.py
+--- a/tests/test_ci.py
++++ b/tests/test_ci.py
+@@ -6,3 +6,9 @@ from tool.ci import start
+ class Start(unittest.TestCase):
+     def test_a_start(self):
+         self.assertEqual((0, "started the checks of a#1"), start(lambda pull: {"started": True}, "a#1"))
++
++    def test_a_refusal_names_its_reason(self):
++        known = "no Review 1 names the head yet"
++        for reason, said in (("no_review", known), ("new_one", "new_one"), (None, "no reason given")):
++            found = start(lambda pull, reason=reason: {"started": False, "reason": reason}, "a#1")
++            self.assertEqual((1, f"the hub refused to start the checks of a#1: {said}"), found)
+diff --git a/tool/ci.py b/tool/ci.py
+--- a/tool/ci.py
++++ b/tool/ci.py
+@@ -7,6 +7,11 @@ from collections.abc import Callable
+
+ Hub = Callable[[str], dict]
+
++REASONS = {
++    "no_review": "no Review 1 names the head yet",
++    "running": "the checks of this head run already",
++}
++
+
+ def start(hub: Hub, pull: str, *, as_json: bool = False) -> tuple[int, str]:
+     """`(exit code, output)` of the command."""
+@@ -15,4 +20,5 @@ def start(hub: Hub, pull: str, *, as_json: bool = False) -> tuple[int, str]:
+         return (0 if answer["started"] else 1), json.dumps({"pull": pull, "started": answer["started"]})
+     if answer["started"]:
+         return 0, f"started the checks of {pull}"
+-    return 1, f"the hub refused to start the checks of {pull}"
++    reason = REASONS.get(answer.get("reason", ""), answer.get("reason") or "no reason given")
++    return 1, f"the hub refused to start the checks of {pull}: {reason}"

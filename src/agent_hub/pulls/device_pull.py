@@ -44,11 +44,16 @@ as_of}}` with `state` `open`, `merged` or `closed`, `mergeable` `clean`, `confli
 refused `400` like any unknown one and the device reads GitHub): with `operation=<id>` the device asks for what the
 checks of `github.update_pull_request` read of the pull request where no decision GitHub does not guard rests on it
 (`agent_runner.github.pull_update.hub_may_answer`), and the answer is `{kept:
-true, facts: {number, title, state, draft, labels, author, node_id, head: {ref, sha}, base, changed_files, release,
-default_branch, as_of}}`. The same rules hold as above except the merge state, which these checks do not read; the
-writes looked for are `FACT_WRITES` (a comment may add the label `ci`), without the asking operation itself, whose own
-pre-check and executor ask while it runs. `changed_files` is null unless the hub counted them for the current head,
+true, facts: {number, title, state, ended_at, draft, labels, author, node_id, head: {ref, sha}, base, changed_files,
+release, default_branch, as_of}}`. The same rules hold as above except the merge state, which these checks do not read;
+the writes looked for are `FACT_WRITES` (a comment may add the label `ci`), without the asking operation itself, whose
+own pre-check and executor ask while it runs. `changed_files` is null unless the hub counted them for the current head,
 `node_id` and `default_branch` null when the hub keeps none; the device then reads GitHub for what needs them.
+
+**The end of a pull request** (ADR-2032 S11): the facts name `ended_at`, GitHub's time of the merge of a merged pull
+request and of the close of a closed one, null for an open one or when the hub keeps none. The device's outcome round
+(`agent_runner.contexts.outcomes`) asks for them with the operation that opened the pull request, for a link its own
+conflict watch holds no state of, and takes the outcome, the merged head and the base from here under the same rules.
 """
 
 from __future__ import annotations
@@ -94,7 +99,8 @@ _PULL_OF = (
     "SELECT r.reader, r.read_error, p.number, p.title, p.state, p.draft, p.head, p.head_sha, p.base, p.mergeable,"
     " p.mergeable_head_sha, p.mergeable_base_sha, p.mergeable_current, p.ci,"
     " GREATEST(p.read_at, r.reconciled_at) AS as_of, p.labels, p.author, p.node_id, p.changed_files,"
-    " p.changed_files_head, p.release, r.default_branch, r.id AS repo_id"
+    " p.changed_files_head, p.release, r.default_branch,"
+    " CASE p.state WHEN 'merged' THEN p.merged_at WHEN 'closed' THEN p.closed_at END AS ended_at, r.id AS repo_id"
     " FROM hub.core_repo r LEFT JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = {number}"
     " WHERE r.org_id = {org} AND r.full_name = {name} AND r.unlisted_at IS NULL AND r.coordinated"
 )
@@ -125,6 +131,7 @@ _PULL_NAMES = (
     "changed_files_head",
     "release",
     "default_branch",
+    "ended_at",
     "repo_id",
 )
 """The names of the columns of `_PULL_OF` in its order, as `READ` selects them from its lateral by name."""
@@ -195,11 +202,12 @@ def _read(
 
 def _facts(row: tuple[Any, ...]) -> dict[str, Any]:
     """The facts of a write (module docstring) from `row` (`_PULL`)."""
-    labels, author, node_id, changed, changed_head, release, default_branch = row[15:22]
+    labels, author, node_id, changed, changed_head, release, default_branch, ended_at = row[15:23]
     return {
         "number": row[2],
         "title": row[3],
         "state": row[4],
+        "ended_at": None if ended_at is None else format_time(ended_at),
         "draft": row[5],
         "labels": list(labels),
         "author": author,
