@@ -481,6 +481,10 @@ POST /v1/device/mailboxes/{id}/use,3.3,2026-12-26T11:10:29.597Z,
 
 POST /v1/device/mailboxes/{id}/write-use,4.1,2026-12-26T11:00:33.610Z,
 
+POST /v1/device/measuring-jobs/{id}/end,11.4,2026-12-26T19:19:52.064Z,
+
+POST /v1/device/measuring-jobs/{id}/start,10.3,2026-12-26T19:20:13.157Z,
+
 POST /v1/device/minted-handovers,3.4,2026-12-26T11:10:30.134Z,
 
 POST /v1/device/minted-handovers/confirm,2.4,2026-12-26T09:30:37.701Z,
@@ -865,7 +869,7 @@ POST /v1/orgs/{org}/invites,5.3,2026-12-26T17:04:29.428Z,
 
 POST /v1/orgs/{org}/invites/{id}/revoke,2.7,2026-12-26T09:27:04.428Z,
 
-GET /v1/orgs/{org}/issue-types,1.8,2026-12-26T10:17:40.009Z,
+GET /v1/orgs/{org}/issue-types,2.1,2026-12-26T19:23:56.974Z,
 
 PUT /v1/orgs/{org}/issue-types/{type_id},3.5,2026-12-26T10:17:41.123Z,
 
@@ -891,11 +895,13 @@ GET /v1/orgs/{org}/main-agents,3.6,2026-12-26T09:30:16.387Z,
 
 GET /v1/orgs/{org}/market-prices,3.0,2026-12-26T10:17:41.700Z,
 
-GET /v1/orgs/{org}/measuring-runs,5.4,2026-12-26T13:45:07.989Z,
+GET /v1/orgs/{org}/measuring-runs,5.9,2026-12-26T19:20:22.316Z,
 
-POST /v1/orgs/{org}/measuring-runs,6.8,2026-12-26T13:45:23.093Z,
+POST /v1/orgs/{org}/measuring-runs,7.3,2026-12-26T19:20:30.717Z,
 
-POST /v1/orgs/{org}/measuring-runs/{id}/stop,8.4,2026-12-26T13:54:00.932Z,
+POST /v1/orgs/{org}/measuring-runs/{id}/stop,9.7,2026-12-26T19:20:40.799Z,
+
+PUT /v1/orgs/{org}/measuring-setting,7.5,2026-12-26T19:20:49.936Z,
 
 GET /v1/orgs/{org}/merge-freeze,1.3,2026-12-26T09:28:46.658Z,
 
@@ -985,7 +991,7 @@ POST /v1/orgs/{org}/repo-watches,3.5,2026-12-26T11:02:54.660Z,
 
 POST /v1/orgs/{org}/repo-watches/{id}/remove,2.7,2026-12-26T09:30:43.014Z,
 
-GET /v1/orgs/{org}/resolutions,1.9,2026-12-26T10:21:37.862Z,
+GET /v1/orgs/{org}/resolutions,2.6,2026-12-26T19:24:30.832Z,
 
 PUT /v1/orgs/{org}/resolutions/{resolution},3.5,2026-12-26T11:02:55.346Z,
 
@@ -1047,7 +1053,7 @@ GET /v1/orgs/{org}/tasks/counts,20.5,2026-12-26T11:10:21.380Z,
 
 GET /v1/orgs/{org}/tasks/counts/status,3.0,2026-12-26T11:03:24.363Z,
 
-GET /v1/orgs/{org}/topics/work,3.2,2026-12-26T10:21:38.416Z,
+GET /v1/orgs/{org}/topics/work,2.8,2026-12-26T19:25:54.285Z,
 
 GET /v1/orgs/{org}/topics/{topic}/boards,2.5,2026-12-26T09:24:48.720Z,
 
@@ -1061,7 +1067,7 @@ GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow,4.4,2026-12-26T11:03:2
 
 GET /v1/orgs/{org}/topics/{topic}/timeline,8.0,2026-12-26T11:03:26.400Z,
 
-GET /v1/orgs/{org}/topics/{topic}/types,2.4,2026-12-26T11:03:27.601Z,
+GET /v1/orgs/{org}/topics/{topic}/types,2.4,2026-12-26T19:25:09.715Z,
 
 PUT /v1/orgs/{org}/topics/{topic}/types,3.4,2026-12-26T11:03:27.596Z,
 
@@ -1263,7 +1269,7 @@ GET /v1/tasks/{task}/offers,4.0,2026-12-26T11:05:59.692Z,
 
 POST /v1/tasks/{task}/offers/{offer}/answer,5.1,2026-12-26T11:06:00.265Z,
 
-GET /v1/tasks/{task}/operations,3.9,2026-12-26T11:06:00.890Z,
+GET /v1/tasks/{task}/operations,2.5,2026-12-26T19:22:41.388Z,
 
 DELETE /v1/tasks/{task}/pin,2.6,2026-12-26T09:30:43.664Z,
 
@@ -1331,7 +1337,7 @@ PUT /v1/vault/items/{id}/vm/sessions/{session},3.4,2026-12-26T10:21:04.621Z,
 
 GET /v1/vnc/{request},1.0,2026-12-26T10:15:40.798Z,
 
-GET /v1/whiteboards,2.8,2026-12-26T11:06:54.949Z,
+GET /v1/whiteboards,2.5,2026-12-26T19:23:18.484Z,
 
 GET /v1/whiteboards/{entry}/history,4.1,2026-12-26T11:06:55.427Z,
 
