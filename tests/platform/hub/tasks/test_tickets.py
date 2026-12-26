@@ -13,6 +13,7 @@ from uuid import UUID, uuid4
 import psycopg
 import pytest
 
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device import pull
 from agent_hub.errors import HubError
@@ -235,7 +236,19 @@ def test_the_links_come_by_page_with_their_total(desk: Desk) -> None:
     assert exact == whole
 
 
-@pytest.mark.parametrize("params", [{"limit": "0"}, {"limit": "201"}, {"limit": "x"}, {"before": "nope"}])
+_FAR = [
+    b64u_encode(b'{"at":' + b"9" * digits + b',"id":"0190f000-0000-7000-8000-000000000701"}') for digits in (100, 400)
+]
+"""Cursors whose time is an integer no time holds: a short one, and one longer than any cursor the hub writes."""
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        *({"limit": value} for value in ("", "0", "201", "x", "9" * 5000)),
+        *({"before": value} for value in ("", "nope", *_FAR)),
+    ],
+)
 def test_the_links_refuse_a_bound_or_cursor_out_of_form(desk: Desk, params: dict[str, str]) -> None:
     writer = desk.scene.writer.browser
     response = writer.get(f"/v1/tasks/{_capture(desk)}/links", params=params, extensions={"contract": False})

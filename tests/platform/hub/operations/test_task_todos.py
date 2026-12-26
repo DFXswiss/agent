@@ -569,9 +569,10 @@ def test_the_tasks_list_answers_the_page_asked_for_and_its_total(ops: Ops) -> No
     assert ([todo["id"] for todo in last["todos"]], last["next_after"], last["total"]) == (ids[3:], None, 4)
     empty, _session = ops.session()
     assert ops.scene.reader.browser.get(f"/v1/tasks/{empty}/todos").json()["total"] == 0
-    for limit in ("0", "51", "x"):
-        refused = writer.get(path, params={"limit": limit}, extensions={"contract": False})
-        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid"), limit
+    outside = [("limit", value) for value in ("0", "51")]
+    for name, value in outside + [(name, value) for name in ("limit", "after") for value in ("", "x", "9" * 5000)]:
+        refused = writer.get(path, params={name: value}, extensions={"contract": False})
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid"), (name, value[:9])
     _, answer = _register(ops, session, "task.todo_list", task_todo={})
     assert "total" not in answer["todo"]
 

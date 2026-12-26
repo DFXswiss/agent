@@ -11,6 +11,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.errors import HubError
 from agent_hub.orgs import logs
 from agent_hub.sessions.effects import Effects
@@ -280,8 +281,18 @@ def test_the_total_of_the_logs_reads_the_range_of_the_list(board: Board) -> None
     assert "Sort" not in plan, plan
 
 
+_FAR = [
+    b64u_encode(b'{"at":' + b"9" * digits + b',"id":"0190f000-0000-7000-8000-000000000701"}') for digits in (100, 400)
+]
+"""Cursors whose time is an integer no time holds: a short one, and one longer than any cursor the hub writes."""
+
+
 @pytest.mark.parametrize(
-    "params", [{"limit": "0"}, {"limit": "201"}, {"limit": "x"}, {"before": "nope"}, {"before": "x" * 300}]
+    "params",
+    [
+        *({"limit": value} for value in ("", "0", "201", "x")),
+        *({"before": value} for value in ("", "nope", "x" * 300, *_FAR)),
+    ],
 )
 def test_the_list_refuses_a_bound_or_cursor_out_of_form(board: Board, params: dict[str, str]) -> None:
     scene = board.scene

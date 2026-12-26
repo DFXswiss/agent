@@ -742,9 +742,19 @@ def test_the_queue_answers_the_page_asked_for_and_its_total(desk: Desk) -> None:
     assert (beyond["prompts"], beyond["next_after"], beyond["total"]) == ([], None, 2)
 
 
-@pytest.mark.parametrize("params", [{"limit": "0"}, {"limit": "201"}, {"limit": "x"}, {"after": "-1"}, {"after": "x"}])
-def test_the_queue_refuses_a_bound_or_cursor_out_of_form(desk: Desk, params: dict[str, str]) -> None:
+@pytest.mark.parametrize("name", ["limit", "after"])
+@pytest.mark.parametrize("value", ["", "-1", "x", "9" * 400, "9" * 5000], ids=["empty", "sign", "text", "400", "5000"])
+def test_the_queue_refuses_a_bound_or_cursor_out_of_form(desk: Desk, name: str, value: str) -> None:
+    """Also an empty text and a number of any length, which is refused before it is converted."""
     task, _session = desk.started()
     reader = desk.scene.reader.browser
-    response = reader.get(f"/v1/tasks/{task}/queue", params=params, extensions={"contract": False})
+    response = reader.get(f"/v1/tasks/{task}/queue", params={name: value}, extensions={"contract": False})
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+
+
+@pytest.mark.parametrize("limit", ["0", "201"])
+def test_the_queue_refuses_a_page_out_of_bounds(desk: Desk, limit: str) -> None:
+    task, _session = desk.started()
+    reader = desk.scene.reader.browser
+    response = reader.get(f"/v1/tasks/{task}/queue", params={"limit": limit}, extensions={"contract": False})
     assert (response.status_code, response.json()["error"]) == (400, "request_invalid")

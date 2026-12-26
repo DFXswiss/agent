@@ -186,13 +186,22 @@ def _write(
     return _run(context, run)
 
 
+def _count(text: str | None, default: int, minimum: int, maximum: int) -> int:
+    """A count of a query (`agent_hub.events.routes.parse_count`), with its length bounded first: a text longer than the
+    largest number it may name is `400 request_invalid` like any other number out of bounds, before the conversion,
+    which does not convert a text of thousands of digits."""
+    if text is not None and len(text) > len(str(maximum)):
+        raise HubError("request_invalid")
+    return parse_count(text, default, minimum, maximum)
+
+
 @router.get("/v1/tasks/{task}/todos", auth="browser", right="task:read", read_resource="task.todos", feature=TASK_TODOS)
 async def get_task_todos(
     context: Context, principal: CurrentPrincipal, task: str, *, after: str | None = None, limit: str | None = None
 ) -> dict[str, Any]:
     user, task_id = cast(UUID, principal.principal_id), path_id(task)
-    position = parse_count(after, 0, 0, POSITION_MAX)
-    count = parse_count(limit, lists.PAGE, 1, lists.PAGE)
+    position = _count(after, 0, 0, POSITION_MAX)
+    count = _count(limit, lists.PAGE, 1, lists.PAGE)
 
     def work(connection: Any) -> dict[str, Any]:
         found = _member_task(connection, user, task_id)

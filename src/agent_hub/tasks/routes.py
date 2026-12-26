@@ -329,6 +329,15 @@ async def post_link(context: Context, principal: CurrentPrincipal, task: str, bo
     return await asyncio.to_thread(write, context, user, task_id)
 
 
+def _count(text: str | None, default: int, minimum: int, maximum: int) -> int:
+    """A count of a query (`agent_hub.events.routes.parse_count`), with its length bounded first: a text longer than the
+    largest number it may name is `400 request_invalid` like any other number out of bounds, before the conversion,
+    which does not convert a text of thousands of digits."""
+    if text is not None and len(text) > len(str(maximum)):
+        raise HubError("request_invalid")
+    return parse_count(text, default, minimum, maximum)
+
+
 def _links(context: HubContext, user: UUID, task: UUID, before: str | None, limit: int | None) -> dict[str, Any]:
     with context.pool.connection() as connection:
         return links.list_links(connection, user, task, before=before, limit=limit)
@@ -339,7 +348,7 @@ async def get_links(
     context: Context, principal: CurrentPrincipal, task: str, *, before: str | None = None, limit: str | None = None
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
-    count = None if limit is None else parse_count(limit, links.PAGE_MAX, 1, links.PAGE_MAX)
+    count = None if limit is None else _count(limit, links.PAGE_MAX, 1, links.PAGE_MAX)
     return await asyncio.to_thread(_links, context, user, path_id(task), before, count)
 
 
@@ -898,8 +907,8 @@ async def get_queue(
     context: Context, principal: CurrentPrincipal, task: str, *, after: str | None = None, limit: str | None = None
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
-    behind = parse_count(after, 0, 0, MAX_SEQ)
-    count = None if limit is None else parse_count(limit, queue.PAGE_MAX, 1, queue.PAGE_MAX)
+    behind = _count(after, 0, 0, MAX_SEQ)
+    count = None if limit is None else _count(limit, queue.PAGE_MAX, 1, queue.PAGE_MAX)
     work = functools.partial(queue.read_queue, after=behind, limit=count)
     return await asyncio.to_thread(work, context, user, path_id(task))
 
