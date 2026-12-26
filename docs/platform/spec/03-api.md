@@ -2897,10 +2897,9 @@ spread or not, and no list answers it (§4.11); so the number of the audit chain
 stand, depend on the moved tasks alone.
 A move is refused (`409`, `rank`) when the 1600 neighbours on each side of its gap stand packed, readable or not: a
 bound the hub accepts (ADR-906 §3).
-A gap
-without room, and a deadlock with a writer of a neighbour's row (also of a request of the fields route that names
-`rank` and no field of the hierarchy or the keys), are `409 conflict` with `detail.reason` `rank`; nothing
-moves.
+A gap without room, a moved task or a neighbour whose row another transaction holds when the move locks it, and a deadlock with a writer of a neighbour's row (also of a request of the fields route that names `rank` and no field of the hierarchy or the keys), are `409 conflict` with `detail.reason` `rank`; nothing moves.
+The hub locks those rows under the global audit lock without waiting (`FOR UPDATE NOWAIT`), because the holder it meets there is an insert that names the task and waits for the audit lock next, so a wait would be a deadlock.
+The web client sends such a move again by itself, at most twice with a growing pause (150 ms, then 300 ms), and then says the refusal in its own words (`work.dnd.refused.rank`); another client may send the same request again, since nothing was written.
 A change of the rank tells no watcher (ADR-906 §9: the field is not `notifies`).
 The task list orders by it with
 `order=rank` (ascending; its cursor `next_before` names the page's last task, never a rank, and the next page starts
@@ -5713,6 +5712,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The answer `impossible` of WORK-DISK is `{state, reason, need_mib, max_mib, message}`.
     `impossible` with `reason` `disk`: no device the session may use can ever hold the disk; with `wait`: the ticket waited for the disk or the move of its task longer than 300 s; the ticket is closed with it.
     A ticket of the kind `work` answers `closed` once its session is neither working, idle, being prompted nor resuming; while the asking device runs a `test.run` of the session, only once the session stops, stopped or failed.
+    It also answers `closed` once the session's task is closed.
     A run ticket ends `impossible` with `wait` also when it waited `ineligible` longer than 300 s from the end of its last attempt, or when five of its attempts ended before their start (`starts.attempts`, ADR-1776 section 6).
     The third answer `impossible` is `{state, reason, cpus, max_cpus, message}` with `reason` `cap` (**ADR-2054**): while the switch `work_vm_one_core_all` is on, a ticket of the kind `work` above 1 core (`cpus` 2 to 64, `max_cpus` 1, `message` the rule and what to do) gets it on `poll` and on `refuse`.
     A session with an accepted or executing `test.run` of the asking device does not get it: the rule does not cap the test VM.
@@ -7531,7 +7531,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     a head in the repository itself needs an identity that writes the repository: one that may only read it is replaced by an identity that signs and writes it, or refused `repo_read_only` when it was chosen or a default, or when there is no other (ADR-078, addendum of 2026-12-24);
     the base **tip** from its ref, the merge base from compare; `up_to_date` when the merge base is the tip (nothing else happens); the workspace directory must equal the head's tree or what the runner last put into or read from it (build artefacts the compared tree does not track left out, tracked ones count;
     HOT-43), else `workspace_dirty` (`discard: true` replaces it on purpose; where the directory holds git's modes a file whose mode alone differs from the head's is a change as well, HOT-62).
-    Executor: the three-way merge of the trees (merge base, head, base tip; Trees API; contents first from the pre-check's export of the workspace, then - while more than a few are missing - from the base's and the head's archives, downloaded once per commit and kept, HOT-52, checked against their blob SHAs,
+    Executor: the three-way merge of the trees (merge base, head, base tip; Trees API; contents first from the pre-check's export of the workspace, then - while more than a few are missing - from the base's and the head's archives, one download each, checked against their blob SHAs,
     single blobs otherwise) imported into `repos/<owner>/<name>` like `github.checkout` (a merged `100755` file keeps its execute bit); everything before the import within 10 minutes, else `timeout` (the workspace unchanged, the session calls it again; a started import is never cut off, HOT-43);
     text conflicts in the diff3 style with the common ancestor (`content`), conflicts without markers `binary`, `modify_delete`, `type`, `mode`, `protected`; the preparation is stored on the device for the merge commit (ADR-084 §4); conflicts listed up to 1000
 - Type: `github.list_reviews`
@@ -7657,7 +7657,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Formal checks (runner): `repo` as `github.get_pull_request`, `list` `test-results`/`response-times`, `entry` 1–200 printable ASCII without a space at either end, title 1–120 chars single line, text 1–4000 chars, one target; class `ask`, also a subagent; the registration carries
     `task_capture` `{repo,list,entry}` in the clear with `task_id`, `number` or `new` `{task_id,meta_event}`: a new task ID and the task's `task.meta` sealed by the device, whose description ends with a line that names the entry;
     the hub refuses `params_invalid` without it or without exactly one target, `not_found` for a repository that is no listed and coordinated core repository of the organization and for a named target that is not open or not of the asking task's workgroup (a pull request by its responsible task),
-    and `denied` `limit_exceeded` a new assignment while 50 the asking task made have an open target; an entry with an open target is answered in every one of these cases but the first two
+    and `denied` `limit_exceeded` a new assignment while 50 of the newest 200 the asking task made have an open target; an entry with an open target is answered in every one of these cases but the first two
   - Dedupe fields: –
   - Window: –
   - Result: `{target, existing?}` – the hub's answer when it accepted (`capture`): while the entry's target is open that one (`existing` true, nothing written), else the one assigned; `target` `{kind: "task", task_id}` (`task_id` null for a task of a workgroup the task owner does not read) or `{kind: "pull", repo, number}`;

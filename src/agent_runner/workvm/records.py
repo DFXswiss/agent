@@ -402,10 +402,12 @@ async def retired_images(db: Any) -> list[str]:
 
 
 async def set_image(db: Any, name: str, state: str, at: datetime) -> None:
+    """Record the work image. A name built again (the same sources a second time on one day, after another image) is the
+    newest one from then on: `ready_image` and `image.retire_superseded` go by `built_at`."""
     async with db.connection() as conn:
         await conn.execute(
             "INSERT INTO runner.workvm_image (name, state, built_at) VALUES (%s, %s, %s)"
-            " ON CONFLICT (name) DO UPDATE SET state = excluded.state",
+            " ON CONFLICT (name) DO UPDATE SET state = excluded.state, built_at = excluded.built_at",
             (name, state, at),
         )
 

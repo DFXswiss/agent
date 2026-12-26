@@ -135,8 +135,7 @@ Hub calls in the same files are no GitHub requests: `events.pull`, `hubpull.brie
 - **Key of the kept answers** (ADR-809, ADR-1052): the token's digest, or for an App `installation_key(app, installation, repository, permission set)`.
   Every App client reads with one read token per installation and repository (`read_with`), so all operation types share one key, one `ETag` and one window.
   The first conditional read of a renewed token is a counted `200`, because GitHub's `ETag` follows the token.
-- **Archives on disk** (`archives.plain`): one tarball per cache key, repository and SHA, 8 GiB together, least recently used out first.
-  A repeated checkout or merge of a known commit sends nothing.
+- **Archives** (`archives.plain`): none is kept since 2026-12-26 (rule E-96); each read of a commit downloads its tarball.
 - **Never cached, always counted**: `download`.
 - **Never admitted and never counted on a budget**: `upload_pack` (meter label `POST git-upload-pack`) and `web_form`.
 - **Scheduler** (`Budget.hold`): writes always go.
@@ -234,7 +233,7 @@ A write is marked **WRITE** in the endpoint column.
 | R-077 | src/agent_runner/github/push.py | app_widens | REST | `GET /repos/{r}` | create_branch and rebase of a company App | Once; the fresh window applies. | write, `github.create_branch`, core | The default branch to compare with. | Minutes. |
 | R-078 | src/agent_runner/github/push.py | workflows_between | REST | `GET /repos/{r}/compare/{base}...{target}`, [`GET /repos/{r}/contents/.github/workflows?ref=`] | An App's writes of a ref: push, create_branch, rebase | Once per move of a ref by an App. | write, calling type, core | Whether `.github/workflows/` changes or differs from the default branch. | Now; the base may be a branch name. |
 | R-079 | src/agent_runner/github/checkout.py | check | REST | `GET /repos/{r}/commits/{ref}` | Pre-check of `github.checkout` | Once; cached for good for a full SHA. | read, `github.checkout`, core | The resolved commit SHA. | Now for a branch, none for a SHA. |
-| R-080 | src/agent_runner/github/archives.py | plain | REST | `GET /repos/{r}/tarball/{sha}` and its codeload redirect | Executors of checkout and merge_base | Once per key, repository and SHA; kept on disk. | caller's lane, core | The commit's files. | None; immutable content. |
+| R-080 | src/agent_runner/github/archives.py | plain | REST | `GET /repos/{r}/tarball/{sha}` and its codeload redirect | Executors of checkout and merge_base | Once per read of a commit; not kept. | caller's lane, core | The commit's files. | None; immutable content. |
 | R-081 | src/agent_runner/github/bundle.py | _resolve | REST | `GET /repos/{r}/commits/{ref}` | Pre-check of `github.bundle` (the head, and the base) | Once or twice; cached for full SHAs. | read, `github.bundle`, core | The resolved head and base SHAs. | Now for a branch. |
 | R-082 | src/agent_runner/github/bundle.py | bundle | git | `POST <web>/{r}.git/git-upload-pack` (a fetch of protocol version 2) | `github.bundle` executor | Once per operation; never cached. | no lane, no budget | The pack of the head and the base. | Content of fixed SHAs. |
 | R-083 | src/agent_runner/github/commit.py | _parent | REST | `GET /repos/{src}/git/ref/heads/{branch}` | Pre-check of `github.commit` | Once; ETag only. | write, `github.commit`, core | The parent commit, which is the branch head. | Now; a stale head makes a wrong parent. |
@@ -388,7 +387,6 @@ Notes:
 | `LIMIT_S` | github/merge_base.py | 600 s | The time limit of a merge before its import. |
 | `INLINE_BYTES` | github/commit.py | 2 MiB | Texts sent inline in one tree write. |
 | `RUNS_SHOWN`, `JOBS_SHOWN`, `LOG_BYTES` | github/actions.py | 20, 20, 64 MiB | Runs, jobs and log size of `get_job_logs`. |
-| `CACHE_BYTES` | github/archives.py | 8 GiB | The kept tarballs on disk. |
 | `RETRY_DELAYS`, `RETRY_AFTER_MAX_S` | operations/pipeline.py | 2, 8, 30 s and 60 s | An executor's retries of a retryable failure. |
 | `HOLD_S` | operations/pipeline.py | 900 s | The hold for a connection or for access. |
 | `ACCESS_RECHECK_S` | operations/pipeline.py | 30 s | The next check of an access hold, which repeats the pre-check's reads. |
