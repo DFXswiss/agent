@@ -25,13 +25,16 @@ from agent_hub.scheduler.core import Candidate, Capacity, Placement
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
 from tests.platform import feature_switches
-from tests.platform.hub.capacity.test_moves import ROOM, SHORT, Moves
+from tests.platform.hub.capacity.test_moves import ROOM, SHORT, WARNING, Moves
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.tasks.support import Desk
 
 STUCK = stuck.STUCK_QUEUE_SECONDS + 1
 """A wait just over the stuck bound (600 s)."""
+
+UNFILLED = {**SHORT, "memory_free_mib": 8000}
+"""`SHORT` with more than a tenth of its RAM free: the device is not full, so only the bound of 600 s applies."""
 
 
 class Rule(Moves):
@@ -112,7 +115,7 @@ def test_a_request_moves_within_its_real_lifetime_in_the_queue(moves: Moves) -> 
     task, session = moves.task()
     asked_at = None
     for waited in range(0, stuck.QUEUE_TIMEOUT_SECONDS, 15):  # the samples while the request waits, gone at 900 s
-        moves.desk.online(moves.short, SHORT)
+        moves.desk.online(moves.short, UNFILLED)
         moves.desk.online(moves.room, ROOM)
         moves.queue(moves.short, task, waited=waited)
         if moves.run() and asked_at is None:
@@ -127,6 +130,7 @@ def test_a_request_moves_within_its_real_lifetime_in_the_queue(moves: Moves) -> 
 
 def test_a_start_that_waited_less_than_the_queue_time_out_does_not_move(moves: Moves) -> None:
     task, session = moves.task()
+    moves.desk.online(moves.short, UNFILLED)
     moves.queue(moves.short, task, waited=stuck.STUCK_QUEUE_SECONDS)
     assert moves.run() == 0
     assert (moves.mark(session).requested_at, waits(moves, task)) == (None, [])
@@ -449,9 +453,10 @@ def test_a_flag_of_an_earlier_turn_never_keeps_a_later_turn_from_being_marked(mo
 def test_a_busy_to_a_cut_of_adr_631_is_no_flag_of_the_rule(moves: Rule) -> None:
     """A `busy` to a cut the general rule of ADR-631 asked (a slow start of 120 s) writes no `task.queue_wait` row:
     the flag stays one of ADR-631, whose end of the turn moves the task off the short device without a row of the
-    rule."""
+    rule. The capacity warning of `B` is on: it has room, but no early move goes there."""
     task, session = moves.task(state="working")
     moves.make_short(task=task)
+    moves.desk.online(moves.room, {**ROOM, **WARNING})
     assert moves.full_round() == 1
     assert moves.mark(session).cut is True
     assert [status for _seq, status, _error in moves.answer(session, "busy")] == ["ok"]
@@ -619,8 +624,9 @@ def test_an_early_start_whose_last_request_went_unanswered_writes_nothing_until_
 
 
 def test_a_start_on_a_device_with_free_ram_keeps_the_bound_of_600_s(moves: Moves) -> None:
-    """Only a full device moves early: on the device of `SHORT` (RAM free) a start of 120 s stays."""
+    """Only a full device moves early: on a device with RAM free (`UNFILLED`) a start of 120 s stays."""
     task, session = moves.task()
+    moves.desk.online(moves.short, UNFILLED)
     moves.queue(moves.short, task, waited=120)
     assert moves.run() == 0
     assert moves.mark(session).requested_at is None
