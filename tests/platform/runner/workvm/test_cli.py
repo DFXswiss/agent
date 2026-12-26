@@ -590,7 +590,7 @@ def test_the_check_before_a_restart_names_a_vm_the_new_runner_would_end(
     assert capsys.readouterr().err == "runner.error code=workvm_root_required\n"
 
 
-@pytest.mark.parametrize("table", [True, False], ids=["a wrapper with a table", "an older wrapper"])
+@pytest.mark.parametrize("table", [True, False], ids=["a wrapper with a table", "no wrapper"])
 def test_an_installation_no_person_started_adds_no_slot(
     fake: FakeMachine,
     monkeypatch: pytest.MonkeyPatch,
@@ -637,18 +637,57 @@ def test_slots_nobody_can_tell_are_never_taken_for_none(
     capsys: pytest.CaptureFixture[str],
     case: tuple[str, list[str]],
 ) -> None:
-    """A wrapper is installed, but names none of the slots of the settings, or the accounts beside an older one gave no
-    answer: an installation no person started changes nothing."""
+    """A wrapper is installed, but names none of the slots of the settings, or is an older one without a table, beside
+    which a lookup that fails would look like a slot less: an installation no person started changes nothing."""
     wrapper, words = case
     monkeypatch.setenv("AGENT_RUNNER_HOME", str(runner_home))
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(os, "geteuid", lambda: 0)
     fake.mounted = True
+    fake.uids["wvm00"] = 602
     fake.files[accounts.WRAPPER_PATH] = (wrapper, 0o755)
     before = dict(fake.files)
     assert workvm_cli.main(["--runner-account", "runner", *words]) == 1
     assert capsys.readouterr().err == "runner.error code=workvm_slots_busy name=unknown\n"
     assert fake.files == before
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (silent, words)
+        for silent in ("a slot that would go", "a slot that stays", "a slot retired before")
+        for words in (["--check"], ["--check-running"], [])
+    ],
+)
+def test_a_lookup_without_an_answer_is_no_missing_account(
+    fake: FakeMachine,
+    monkeypatch: pytest.MonkeyPatch,
+    runner_home: Path,
+    capsys: pytest.CaptureFixture[str],
+    case: tuple[str, list[str]],
+) -> None:
+    """The settings allow two slots, three are there: what the wrapper names and the anchor blocks must all answer."""
+    silent, words = case
+    monkeypatch.setenv("AGENT_RUNNER_HOME", str(runner_home))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    fake.mounted = True
+    there = {"wvm00": 602, "wvm01": 603, "wvm02": 604}
+    fake.uids.update(there)
+    before_that = silent == "a slot retired before"
+    named = {name: uid for name, uid in there.items() if not (before_that and uid == 604)}
+    fake.files[accounts.WRAPPER_PATH] = (accounts.wrapper_script(named), 0o755)
+    fake.files[firewall.ANCHOR_PATH] = (firewall.render([], None, 500, [604] if before_that else []), 0o644)
+    for account in there:
+        fake.answers[_pgrep(account)] = (0, f"\n{unquota.EXIT_MARK}1\n")
+    fake.answers[(workvm_cli.ID, "-u", "wvm01" if silent == "a slot that stays" else "wvm02")] = (1, "")
+    before = dict(fake.files)
+    assert workvm_cli.main(["--runner-account", "runner", *words]) == 1
+    assert capsys.readouterr().err == "runner.error code=workvm_slots_busy name=unknown\n"
+    assert fake.files == before
+    changing = (firewall.PKILL, firewall.PFCTL, firewall.LAUNCHCTL, "/bin/mkdir")
+    assert not any(call[0] in changing and call not in firewall.READ_COMMANDS for call in fake.calls)
 
 
 def test_uninstall_removes_the_retired_accounts_too(

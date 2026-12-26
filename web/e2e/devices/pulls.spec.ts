@@ -46,6 +46,14 @@ test('a linked pull request takes its state from the hub, which names a reposito
   await expect(page.getByTestId('open-pulls.title')).toBeVisible();
   await expect(page.getByTestId('pulls.screen')).toBeVisible();
   await expect(page.getByTestId('pulls.all').getByTestId('pulls.empty')).toBeVisible();
+  // the entry starts with the person's own pull requests older than 24 hours and says that nothing matches; a pull
+  // request linked now is younger, so the page shows all before it
+  await expect(page.getByTestId('open-pulls.filter.select')).toHaveValue('mine');
+  await expect(page.getByTestId('open-pulls.age.choice')).toHaveAttribute('data-age', '24h');
+  await page.getByTestId('pulls.one.nothing.all').click();
+  await expect(page).toHaveURL(/\?person=all&age=all$/);
+  await expect(page.getByTestId('pulls.one.nothing')).toHaveCount(0);
+  await expect(page.getByTestId('pulls.all').getByTestId('pulls.empty')).toBeVisible();
   // "Link a pull request" is one control that opens the form in a dialog (calm pages WP-6)
   await expect(page.getByTestId('pulls.link')).toHaveCount(0);
   await page.getByTestId('pulls.link.open').click();

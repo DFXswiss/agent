@@ -42,7 +42,8 @@ its base branch:
   -> bool` (`gated` and `login` only for a repository of `hubfacts.MERGE_GATE`) - each false folds `checks` to
   `failure`.
 - `migrations` (piece 6, `agent_runner.github.migration_numbers`, `automerge.migrations_state`, `migration_files`):
-  `async def state(read, repo: str, base_ref: str, statuses: list[dict[str, Any]]) -> str` and
+  `async def state(read, repo: str, base_ref: str, statuses: list[dict[str, Any]], files) -> str`, which judges the
+  migrations among the changed `files` itself (the rules of `migration_numbers.assess`), and
   `async def files(read, repo: str, base_ref: str, paths: list[str] | None) -> bool`.
 
 The backbone itself reads the pull request, its files, its reviews with each approver's permission, the check runs

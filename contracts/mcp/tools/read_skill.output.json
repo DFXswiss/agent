@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/mcp/tools/read_skill.output.json",
+  "title": "platform tool read_skill output",
+  "description": "Result (JSON text of the content item) of the platform tool read_skill (03-api.md section 8.1).",
+  "$ref": "../objects.json#/$defs/output_read_skill"
+}

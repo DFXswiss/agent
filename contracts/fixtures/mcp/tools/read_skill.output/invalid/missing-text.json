@@ -1,0 +1,9 @@
+{
+  "skill": "review-rules",
+  "path": "SKILL.md",
+  "next_offset": null,
+  "files": [
+    "SKILL.md",
+    "checklists/review.md"
+  ]
+}

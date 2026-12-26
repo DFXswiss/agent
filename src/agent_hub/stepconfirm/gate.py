@@ -3,7 +3,8 @@
 One requirement for both kinds of agent of a user: while the feature `step_confirmation` is on, an active agent of an
 account with at least one active passkey - a local agent of any program and the hosted orchestrator's agent alike
 (`agents.scope.steps_confirmable`) - takes a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` (and the trust entry of an
-organization, `agent_hub.orgs.routes.post_log`) only with a confirmation the person gave with a fresh passkey
+organization, `agent_hub.orgs.routes.post_log`; an agent paired to a session also an entry that makes an admin,
+`agent_hub.orgs.routes.admin_gate`) only with a confirmation the person gave with a fresh passkey
 assertion for exactly that request. The request pipeline calls `admit` once the body is read and the agent is known,
 before the route runs (`agent_hub.http.pipeline`):
 
@@ -64,8 +65,9 @@ PRINTABLE = frozenset(range(0x21, 0x7F))
 DECLINED = {"reason": "confirmation_declined"}
 """The detail of the refusal of a request the person declined, until its row expires."""
 BODY_KEY = "agent_hub.request_body"
-"""The scope key under which the pipeline keeps the exact body it read (`agent_hub.http.pipeline`), for the one step
-whose handler decides it by the body's content (the trust entry of `POST /v1/orgs/{org}/log`)."""
+"""The scope key under which the pipeline keeps the exact body it read (`agent_hub.http.pipeline`), for the steps
+whose handler decides them by the body's content (the trust entry of `POST /v1/orgs/{org}/log`, an entry that makes an
+admin there and at `POST /v1/orgs/{org}/invites`)."""
 FIELDS_MAX = 16
 """The decisive fields of one body the person is shown at most (`decisive`); the gated bodies carry three at most."""
 SAFE_INTEGER = 2**53 - 1

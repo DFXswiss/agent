@@ -234,7 +234,7 @@ export function boardViewOf(body: unknown): (BoardView & { readonly rows: readon
     sprint = body.sprint.sprint_id;
   }
   // the health of the sprint shown (WM-07): null without a sprint, and on a hub that answers none
-  const named = isRecord(body.summary) ? body.summary.sprint : undefined;
+  const named = (body.summary as Record<string, unknown>).sprint;
   const health = named === undefined || named === null ? null : healthOf(named);
   if (named != null && health === null) return null;
   const shown = columns as (ColumnView & { readonly rows: readonly TaskRow[] })[];

@@ -1,0 +1,29 @@
+[
+  {
+    "type": "github.checkout",
+    "params": {
+      "repo": "example-org/limits-hub",
+      "ref": "deploy-mailbox"
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.commit",
+    "params": {
+      "repo": "example-org/limits-hub",
+      "branch": "deploy-mailbox",
+      "message": "Merge develop into the deploy mailbox.",
+      "merge": true
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "github.push",
+    "params": {
+      "repo": "example-org/limits-hub",
+      "branch": "deploy-mailbox",
+      "commit_sha": "2222222222222222222222222222222222222222"
+    },
+    "status": "succeeded"
+  }
+]
