@@ -144,7 +144,8 @@ def announce(org_id: UUID) -> None:
 
 def readable(connection: Connection, orgs: Iterable[UUID], users: Iterable[UUID]) -> dict[tuple[UUID, UUID], str]:
     """The current names by organization and person, for the persons whose `GET /v1/me` names the organization: a link
-    to anybody else (a support person, a removed member) carries the ID, because their client cannot resolve a name."""
+    to anybody else (a support person, a removed member) carries the ID and leads to "not found", because the web client
+    opens pages below `/o/` only for members; support people use the pages below `/support/`."""
     wanted = sorted(set(orgs))
     if not wanted:
         return {}

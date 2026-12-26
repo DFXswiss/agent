@@ -629,6 +629,18 @@ describe('the unique name of the organization (ADR-2813)', () => {
     expect(loadMe).toHaveBeenCalledOnce();
   });
 
+  it('lowers A to Z alone and leaves any other character for the hub to refuse', async () => {
+    const { w, input } = await dialog({ unique_name: null, former_names: [] });
+    w.client.on(put(w.org), () => {
+      throw new HubError('params_invalid', 400);
+    });
+    // the Kelvin sign, which `toLowerCase` turns into a valid `k`
+    fireEvent.change(input, { target: { value: 'DFX\u212A' } });
+    fireEvent.click(screen.getByTestId('workgroups.unique-name.confirm'));
+    await screen.findByTestId('workgroups.unique-name.error');
+    expect(w.client.of(put(w.org)).map((request) => request.body)).toEqual([{ unique_name: 'dfx\u212A' }]);
+  });
+
   it('says behind the (i) that the platform reads the name, unlike the display name', async () => {
     await dialog({ unique_name: null, former_names: [] });
     expect(screen.queryByTestId('workgroups.unique-name.info.text')).toBeNull();

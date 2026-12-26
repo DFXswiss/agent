@@ -38,7 +38,8 @@ Status: Accepted (2026-12-26), on the owner's order of that day.
    The web client translates in one place, the history of its router: inside the client an address holds the ID, in the address bar the name.
    So no page, link or stored state of the client knows of names, and an address with the ID or a former name is shown with the current one.
 10. The hub builds its links to pages of an organization in one module, `agent_hub.links`.
-    A push message carries the name only for a recipient whose `GET /v1/me` names the organization; a support person gets the ID, which that client can resolve.
+    A push message carries the name only for a recipient whose `GET /v1/me` names the organization.
+    A link to anybody else carries the ID and leads to "not found", because the web client opens pages below `/o/` only for members; support people use the pages below `/support/`.
 11. After a change the hub sends the frame `org` to the browsers of the organization, which read `GET /v1/me` again.
 12. A change of the name never waits for an append to the membership log of the organization.
     Such an append holds the row of `hub.org` `FOR UPDATE` until its commit and may wait for the global audit lock meanwhile, which can take far longer than the 100 ms of every request ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)).

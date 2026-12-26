@@ -581,7 +581,7 @@ failure may post the prompt twice, so the caller reads `task show` first.
 
 Every result that names one task carries `url` beside its `task_id`: the absolute address of the task's page in the web client, `<origin>/o/<unique name or org_id>/t/<task_id>`, at the hub's address the tool signs in with (the hub serves the web client, `agent_platform.weblinks`).
 The link carries the organization's unique name where one is set (ADR-2813) and its ID otherwise; both lead to the page.
-The name comes from `GET /v1/me`, read at most once per command (`Account.unique_name`): never per row and never in a command that polls.
+The name comes from `GET /v1/me` (`Account.unique_name`), read at most once per command, never per row or per poll.
 When the names cannot be read (a refusal, the rate limit, a hub from before the names), the link carries the ID and the command goes on.
 These are the answers of every `task` command about one task, also its queue, operations, links, modes, history, watchers, work logs, pins, handling, identity, model, profile, verdicts, charges and usage, and every task row of `task list`, `task overview`, `task search`, `task children`, `task view apply` and `task import`.
 So are the answers of `monitor`, `whiteboard` on a task, `session starts`, `browser`, `test`, the work VM and Mac answers of a session, `window new|open|log`, `agents list|show|rename` and `pr list|show|link|unlink|who|responsible|auto-merge`.

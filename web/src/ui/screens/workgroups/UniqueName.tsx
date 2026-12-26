@@ -27,8 +27,9 @@ export function UniqueNameDialog({ org, onClose }: { readonly org: string; reado
   const { current, former } = orgNames(profile, org);
   const [typed, setTyped] = useState(current ?? '');
   const [removing, setRemoving] = useState(false);
-  // the hub stores capitals in lower case
-  const name = typed.trim().toLowerCase();
+  // as the hub stores it, for the address below: A to Z alone are lowered (`toLowerCase` of the whole text would make a
+  // valid `k` of the Kelvin sign), and the hub refuses the rest
+  const name = typed.trim().replace(/[A-Z]/g, (letter) => letter.toLowerCase());
   const save = async (value: string | null) => {
     await setUniqueName(app.client, org, value);
     // saved: a profile that cannot be read now is read with the next one, the change itself did not fail
