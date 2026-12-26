@@ -233,7 +233,7 @@ def test_a_role_model_is_a_preference_placed_on_any_device_and_not_required(worl
     assert desk.rows("SELECT handling, model_id, model_by_role FROM hub.task WHERE id = %s", task) == [
         ("orchestrator", FABLE, True)
     ]
-    assert response.json()["session"]["device_id"] == desk.scene.device.id
+    assert desk.placed(response)["session"]["device_id"] == desk.scene.device.id
     with desk.hub.pool.connection() as connection:
         assert load.task_model(connection, task) is False
     entry = _entry(fleet, desk.scene.device, session)
@@ -254,7 +254,7 @@ def test_a_persons_model_is_required_and_only_a_device_that_runs_it_takes_the_ta
     # a role model the person then chooses as their own: the mark goes, and the placement filters from then on
     response, body = _create(desk, handling="session")
     task, session = body["task_id"], response.json()["session"]["session_id"]
-    assert response.json()["session"]["device_id"] == desk.scene.device.id
+    assert desk.placed(response)["session"]["device_id"] == desk.scene.device.id
     chosen = desk.scene.writer.browser.put(f"/v1/tasks/{task}/model", json={"model_id": OPUS})
     assert chosen.status_code == 200, chosen.text
     assert desk.rows("SELECT model_id, model_by_role FROM hub.task WHERE id = %s", task) == [(OPUS, False)]

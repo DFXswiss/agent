@@ -13,7 +13,7 @@ installed by `HubFake.start`:
 - `GET /v1/deploy-targets/{id}/entries?after=&limit=`: the entries of `entries[target]` as `{entries, more, next}`;
 - `POST /v1/deploy-targets/{id}/signatures`: an entry the hub's own check takes (`agent_hub.deploy.mailbox.check_entry`,
   `400 header_invalid` otherwise) appended to `entries[target]`, answering `201 {"seq"}`; an entry whose `id` the target
-  holds already answers its `seq` again with `200` when it is the same entry and `409 event_conflict` when it is another;
+  holds already answers its `seq` again with `200` when it is the same entry, `409 event_conflict` when it is another;
 - `GET /v1/workgroups/{wg}/release-approvals?repo=&number=`: the requests of `approvals[(wg, number)]` and
   `target`, the ID of the target an operator bound: `bound`, by default the newest target of the workgroup in use;
 - `GET /v1/workgroups/{wg}/release-overview?repo=&number=`: `overviews[(wg, number)]`, `404` without one.

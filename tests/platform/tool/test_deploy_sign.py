@@ -777,7 +777,7 @@ def test_a_slow_scan_that_passes_the_expiry_signs_and_stores_nothing(
         rid = device.propose(request_text(issued=datetime.now(UTC) - timedelta(hours=23, minutes=59)))
         reads: list[int] = []
 
-        def slow(*args: Any, at: int = slow_read) -> Any:
+        def slow(*args: Any, at: int = slow_read, reads: list[int] = reads) -> Any:
             found = read(*args)
             reads.append(1)
             if len(reads) == at:
