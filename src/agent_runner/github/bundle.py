@@ -11,7 +11,8 @@ regular file: it crosses the guest import and the mirror into a VM like any othe
 the repository from it.
 
 Pre-check: `GET /repos/{r}` (access; the default branch when `ref` is absent), then `ref` and the optional `base` are
-resolved with `GET /repos/{r}/commits/{ref}` (`404`/`422` -> `not_found`); a base of another object format than the
+resolved with `GET /repos/{r}/commits/{ref}` (`404`/`422` -> `not_found`), a full SHA GitHub named as a commit of
+the repository before without a request (`objects.commit_sha`); a base of another object format than the
 head (40 against 64 hex digits) is an invalid answer (`upstream_error`). The resolved SHAs are the executor's.
 
 Executor: one fetch over Git's smart HTTP protocol, version 2, with the token of the resolved identity
@@ -36,10 +37,9 @@ from __future__ import annotations
 import tarfile
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
 
 from agent_runner import bulkio, sealfile
-from agent_runner.github import access, archives, checkout, gitobj, gitwire, ops, snapshot, tarsafe
+from agent_runner.github import access, archives, checkout, gitobj, gitwire, objects, ops, snapshot, tarsafe
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import (
     CheckFailed,
@@ -66,12 +66,11 @@ def directory(repo: str) -> str:
 
 async def _resolve(github: GitHubClient, repo: str, ref: str) -> str:
     try:
-        answer = await github.request("GET", f"/repos/{repo}/commits/{quote(ref, safe='/')}")
+        return await objects.commit_sha(github, repo, ref)
     except GitHubError as error:
         if error.kind in ("not_found", "unprocessable"):
             raise CheckFailed("not_found", message="The ref does not exist in the repository.") from None
         raise
-    return ops.text(ops.obj(answer.data).get("sha"), ops.SHA_RE)
 
 
 async def check(request: PrecheckRequest) -> PrecheckResult:
@@ -107,11 +106,8 @@ def build(answer: Path, named: list[tuple[str, str]], target: Path) -> tuple[int
     bundle = target.with_suffix(".bundle")
     with sealfile.open_write(bundle) as out:
         out.write(gitwire.bundle_header(named))
-        reader = gitwire.Answer(out.write, gitobj.object_format(named[0][0]))
         with sealfile.open_read(answer) as source:
-            while chunk := source.read(checkout.CHUNK):
-                reader.feed(chunk)
-        reader.close()
+            number = gitwire.unframed(source, out, gitobj.object_format(named[0][0]))
     answer.unlink()  # at most two copies in the scratch directory at a time
     size = sealfile.plain_size(bundle)
     with (
@@ -121,7 +117,7 @@ def build(answer: Path, named: list[tuple[str, str]], target: Path) -> tuple[int
     ):
         archive.addfile(tarsafe.member_info(FILE, "file", size), source)
     bundle.unlink()
-    return reader.pack.objects or 0, size
+    return number, size
 
 
 async def bundle(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
