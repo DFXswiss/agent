@@ -72,7 +72,6 @@ SECRET_PATTERNS = (
 _SECRETS = tuple((name, re.compile(pattern)) for name, pattern in SECRET_PATTERNS)
 
 
-
 def entry_line(params: Mapping[str, object]) -> str:
     """The end of the description of a task that repairs an ignored entry (`repo`, `list` and `entry` of a
     `task.capture`): whoever works on it reads what it is about."""

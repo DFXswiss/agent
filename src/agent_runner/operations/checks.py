@@ -1204,9 +1204,7 @@ def _capture_check(params: Mapping[str, Any]) -> None:
         raise CheckFailed(
             "params_invalid",
             pointers=[_pointer("text")],
-            message=(
-                f"The text for this entry has at most {allowed} characters: the task's description also names the entry."
-            ),
+            message=f"The text for this entry has at most {allowed} characters: the description names the entry too.",
         )
 
 
