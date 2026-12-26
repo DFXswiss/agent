@@ -2,8 +2,12 @@
 // sentence under a heading, field or control stays reachable behind the (i) beside it (`calm/Info.tsx`). The (i) is
 // a named button that opens the explanation in a sheet and closes it again; inside a dialog, Escape closes only the
 // explanation. Every restored text is wired to the (i) of its place and opens there, in English and German.
+import '../../../src/core/i18n/lazy/analysis';
+import '../../../src/core/i18n/lazy/ci';
 import '../../../src/core/i18n/lazy/combination';
+import '../../../src/core/i18n/lazy/confirmations';
 import '../../../src/core/i18n/lazy/costs';
+import '../../../src/core/i18n/lazy/deploy';
 import '../../../src/core/i18n/lazy/devices';
 import '../../../src/core/i18n/lazy/handling';
 import '../../../src/core/i18n/lazy/identities';
@@ -11,17 +15,23 @@ import '../../../src/core/i18n/lazy/members';
 import '../../../src/core/i18n/lazy/merge';
 import '../../../src/core/i18n/lazy/milestone';
 import '../../../src/core/i18n/lazy/model';
+import '../../../src/core/i18n/lazy/modes';
 import '../../../src/core/i18n/lazy/monitoring';
 import '../../../src/core/i18n/lazy/monitors';
+import '../../../src/core/i18n/lazy/offers';
 import '../../../src/core/i18n/lazy/platform-fleet';
 import '../../../src/core/i18n/lazy/profiles';
 import '../../../src/core/i18n/lazy/pulls';
+import '../../../src/core/i18n/lazy/query';
+import '../../../src/core/i18n/lazy/records';
+import '../../../src/core/i18n/lazy/release';
 import '../../../src/core/i18n/lazy/repos';
 import '../../../src/core/i18n/lazy/subscriptions';
 import '../../../src/core/i18n/lazy/subusage';
 import '../../../src/core/i18n/lazy/support';
 import '../../../src/core/i18n/lazy/value';
 import '../../../src/core/i18n/lazy/wg-settings';
+import '../../../src/core/i18n/lazy/workvm';
 import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -88,6 +98,32 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/screens/monitors/MonitorsScreen.tsx', 'monitors.info', 'monitors.intro'],
   ['src/ui/screens/pulls/PullsScreen.tsx', 'pulls.info', 'pulls.intro'],
   ['src/ui/screens/monitoring/UnassignedScreen.tsx', 'monitoring.unassigned.info', 'monitoring.unassigned.hint'],
+  ['src/ui/release/ReleaseCard.tsx', 'release.info', 'release.intro'],
+  ['src/ui/screens/deploy/DeployApprovalScreen.tsx', 'deploy.count.info', 'deploy.count.note'],
+  ['src/ui/merges/MergeRequestSection.tsx', 'merge.info', 'merge.github_note'],
+  ['src/ui/records/PullRecords.tsx', 'records.decision.info', 'records.decision.info.text'],
+  ['src/ui/records/TodoList.tsx', 'todos.done.info', 'records.todo.done.note'],
+  ['src/ui/cistart/CiStartSection.tsx', 'ci.start.info', 'ci.start.intro'],
+  ['src/ui/cistart/CiStartSection.tsx', 'ci.start.names.info', 'ci.start.names.explain'],
+  ['src/ui/screens/tasks/QueryBar.tsx', 'query.info', 'query.help'],
+  ['src/ui/analysis/AnalysisButton.tsx', 'analysis.info', 'analysis.intro'],
+  ['src/ui/screens/session/WorkvmPanel.tsx', 'workvm.panel.info', 'workvm.panel.release'],
+  ['src/ui/composer/ModeChoice.tsx', 'composer.modes.info', 'modes.field.hint'],
+  [
+    'src/ui/screens/task-handling/TaskHandlingScreen.tsx',
+    'task-handling.defaultHandling.info',
+    'handling.settings.where.defaultHandling',
+  ],
+  ['src/ui/settings/sections/confirmations/index.tsx', 'confirmations.info', 'confirmations.explain'],
+  ['src/ui/settings/sections/model/index.tsx', 'model.access.info', 'model.access.auto.hint'],
+  ['src/ui/settings/sections/model/index.tsx', 'model.subagents.info', 'model.model.subagents.hint'],
+  ['src/ui/settings/sections/model/index.tsx', 'model.fallback.info', 'model.fallback.own.off'],
+  ['src/ui/settings/sections/model/index.tsx', 'model.fallback.info', 'model.fallback.platform.off'],
+  ['src/ui/screens/task/UrgencyHoldLine.tsx', 'task.urgency-hold.info', 'model.urgency.hold.rule'],
+  ['src/ui/screens/task/glance/GlancePullsScreen.tsx', 'glance.pulls.page.info', 'glance.pulls.all.note'],
+  ['src/ui/screens/task/TaskIdentity.tsx', 'task.identity.info', 'identities.task.private'],
+  ['src/ui/screens/task/TaskIdentity.tsx', 'task.identity.info', 'identities.task.company'],
+  ['src/ui/screens/offers/Offers.tsx', 'offers.calc.info', 'offers.calc.lead'],
 ];
 
 /** The (i) with the text of `textKey` in the reader's locale, as a page shows it. */

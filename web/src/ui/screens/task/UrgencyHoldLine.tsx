@@ -1,7 +1,8 @@
 // The line of a task held by its urgency (ADR-1148 section 7.2), beside the line of a model switch (`ModelSwitchLine`):
 // "Paused by its urgency “Normal”: the organization's free subscription quota is 4.5% (as of 14:05); the threshold of
-// this urgency is 6%. It continues by itself once the figure is at 6% or above and the pause has lasted at least 15
-// minutes; a higher urgency lifts the pause at once when the figure reaches its threshold, and “Urgent” always does."
+// this urgency is 6%. It continues by itself." Behind the (i) beside it: it continues once the figure is at 6% or above
+// and the pause has lasted at least 15 minutes; a higher urgency lifts the pause at once when the figure reaches its
+// threshold, and “Urgent” always does.
 // The urgency and the threshold are the task's
 // current ones, which decide the release (also after the urgency changed during the hold); the line never says that
 // the figure is below the threshold, as a hold stands for its minimum time also above it (ADR-1148 section 3). Without
@@ -23,6 +24,7 @@ import type { TaskRow } from '../../../core/store/slices/tasks';
 import { loadTask } from '../../../core/tasks/send';
 import { urgencyHold } from '../../../core/urgency/hold';
 import { urgencyQuotaPauseOn } from '../../../core/work/features';
+import { Info, InfoRow } from '../../calm/Info';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
@@ -66,15 +68,23 @@ export function UrgencyHoldLine({ row }: { readonly row: TaskRow }) {
       ? t('model.urgency.hold.none', values)
       : t('model.urgency.hold', { ...values, free: percent(figure.freePercent), time: clock(figure.measuredAt) });
   return (
-    <p
-      className="text-sm text-gray-700"
-      role="status"
-      data-testid="task.urgency-hold"
-      data-urgency={hold.urgency}
-      data-variant={hold.variant}
-      data-measured={figure !== null}
+    <InfoRow
+      info={
+        <Info topic={t('model.urgency.hold.topic')} testId="task.urgency-hold.info">
+          {t('model.urgency.hold.rule', { threshold, urgent: t('tickets.urgency.urgent') })}
+        </Info>
+      }
     >
-      {paused} {t('model.urgency.hold.continue', { threshold, urgent: t('tickets.urgency.urgent') })}
-    </p>
+      <p
+        className="min-w-0 flex-1 text-sm text-gray-700"
+        role="status"
+        data-testid="task.urgency-hold"
+        data-urgency={hold.urgency}
+        data-variant={hold.variant}
+        data-measured={figure !== null}
+      >
+        {paused} {t('model.urgency.hold.continue')}
+      </p>
+    </InfoRow>
   );
 }

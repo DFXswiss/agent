@@ -384,9 +384,9 @@ function PlacementDialog(props: {
             onChange={setCpus}
             disabled={busy}
             label={t('workvm.size.session')}
+            note={t('workvm.size.session.note')}
             testId="workgroups.placement.session-vm-cpus"
           />
-          <p className="text-sm text-gray-700">{t('workvm.size.session.note')}</p>
         </div>
       )}
       {devices !== null && !admin && current !== null && (

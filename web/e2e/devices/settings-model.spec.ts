@@ -38,6 +38,9 @@ test('saves the model access from the hub catalog @R-4.2', async ({ page, baseUR
   await freshUser(page, baseURL!);
   await settings(page);
   await expect(page.getByTestId('model.access.auto')).toBeChecked();
+  await page.getByTestId('model.access.info').click();
+  await expect(page.getByTestId('model.access.info.text')).toContainText('else the DFX platform');
+  await page.getByTestId('model.access.info.close').click();
   await expect(page.getByTestId('model.platform-note')).toContainText('only on DFX execution devices');
   // automatic: no model is allowed for every access kind of the example catalog
   await expect(page.getByTestId('model.model.none')).toBeVisible();
@@ -56,9 +59,11 @@ test('saves the model access from the hub catalog @R-4.2', async ({ page, baseUR
     'Like the main agent',
     ...(await page.getByTestId('model.model').locator('option').allTextContents()).slice(1),
   ]);
-  await expect(page.getByTestId('model.subagents.hint')).toHaveText(
+  await page.getByTestId('model.subagents.info').click();
+  await expect(page.getByTestId('model.subagents.info.text')).toHaveText(
     'Applies to every subagent for which the main agent names no model of its own at the start.',
   );
+  await page.getByTestId('model.subagents.info.close').click();
   await page.getByTestId('model.save').click();
   await expect(page.getByTestId('model.saved')).toBeVisible();
   await settings(page);

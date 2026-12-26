@@ -27,7 +27,6 @@
   "state.size.xlarge": "Sehr groß",
   "state.resources": "{size}: {cpus} CPU, {memory} GiB RAM, {disk} GiB Speicher",
   "state.runtime": "Laufzeit {runtime}",
-  "runtime": "Arbeits-VM: {session} in dieser Session, {task} in der Aufgabe",
   "runtime.running": "läuft",
   "panel.title": "Arbeits-VM",
   "panel.phase.none": "keine",
@@ -35,8 +34,7 @@
   "panel.phase.running": "läuft",
   "panel.starting": "Startet seit {seconds} s, Ziel unter 10 s.",
   "panel.overdue": "Verzögert: startet seit {seconds} s.",
-  "panel.none": "Diese Session hat keine Arbeits-VM. Sie fordert eine an, sobald sie etwas ausführen muss.",
-  "panel.release": "Die Session gibt ihre Arbeits-VM zurück, wenn sie fertig ist; ungenutzt wird sie nach der Leerlaufzeit angehalten und startet bei Bedarf neu, mit dem Ende der Session wird sie abgebaut. Logs und Ergebnisse bleiben bei den Läufen.",
+  "panel.release": "Eine Session fordert eine Arbeits-VM an, sobald sie etwas ausführen muss, und gibt sie zurück, wenn sie fertig ist. Ungenutzt wird die VM nach der Leerlaufzeit angehalten und startet bei Bedarf neu; sie endet mit der Session. Logs und Ergebnisse bleiben bei den Läufen.",
   "state.starting": "Arbeits-VM wird gestartet",
   "state.stopped": "Arbeits-VM angehalten ({reason})",
   "state.stopped.plain": "Arbeits-VM angehalten",
@@ -54,7 +52,7 @@
   "state.size.cores": "{cpus} × Paket",
   "package": "Paket: 1 CPU-Kern, 2 GiB RAM und 15 GiB Speicher",
   "size.option": "{cpus} × Paket (Kerne: {cpus})",
-  "size.session": "Größe der Session-VM",
-  "size.session.note": "Alle Sessions der Arbeitsgruppe laufen in dieser VM. Eine VM hat 2 GiB RAM je Kern, mit 12 Kernen 24 GiB. Eine laufende VM behält ihre Größe, bis sie ersetzt wird.",
+  "size.session": "Grösse der Session-VM",
+  "size.session.note": "Alle Sessions der Arbeitsgruppe laufen in dieser VM. Eine VM hat 2 GiB RAM je Kern, mit 12 Kernen 24 GiB. Eine laufende VM behält ihre Grösse, bis sie ersetzt wird.",
   "resources.requested": "Angefordert – {size}"
 }

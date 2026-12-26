@@ -2,7 +2,7 @@
 // composer) and the tab "Details" of a task, both from the one list of the hub (`GET /v1/orgs/{org}/models`,
 // `core/tasks/models.ts`; no list of models in the client). The first entry is the default (no `model_id`): while the
 // hub has `task_handling` off "Default (settings)", the person's default of the settings; while it is on "Default",
-// with a line below the select naming what applies without a chosen model (`useDefaultModel`): the model of the
+// and the (i) beside the select names what applies without a chosen model (`useDefaultModel`): the model of the
 // workgroup's default agent (only while `multi_agent` is on, ADR-1027), else the organization's model of the task's
 // handling (ADR-1012 sections 4 and 7), else the settings. Then every model of the list in the hub's order with its label, its
 // retirement day and – when no access offers it now – its reason: "quota used up until <time>" (still selectable: the
@@ -22,7 +22,6 @@ import {
   type OrgModels,
   selectable,
 } from '../../core/tasks/models';
-import { multiAgentOn } from '../../core/tasks/combination';
 import { taskHandlingOn } from '../../core/work/features';
 import { useNow } from '../countdown/useNow';
 import { useStore } from '../hooks/useStore';
@@ -33,18 +32,13 @@ import '../../core/i18n/lazy/model';
 /** The value of the default entry: no `model_id`. */
 export const DEFAULT_MODEL = '';
 
-/** The words of the default entry (module comment): its label, and the line that names what applies without a chosen
- *  model while the hub has `task_handling` on (null while it is off, when the label says it). */
-export function useDefaultModel(): { readonly label: string; readonly order: string | null } {
+/** The default entry (module comment): its label, and whether the hub has `task_handling` on - then the (i) of the
+ *  model names what applies without a chosen model; off, the label says it. */
+export function useDefaultModel(): { readonly label: string; readonly handling: boolean } {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const handling = useStore(taskHandlingOn, app.store);
-  const multiAgent = useStore(multiAgentOn, app.store);
-  if (!handling) return { label: t('model.task.default'), order: null };
-  return {
-    label: t('model.task.default.handling'),
-    order: t(multiAgent ? 'model.task.default.order' : 'model.task.default.order.role'),
-  };
+  return { label: t(handling ? 'model.task.default.handling' : 'model.task.default'), handling };
 }
 
 export type ModelsRead =
@@ -106,7 +100,6 @@ export function ModelChoice({
   value,
   onChange,
   disabled = false,
-  defaultOrder,
   testId,
 }: {
   readonly list: OrgModels;
@@ -114,9 +107,6 @@ export function ModelChoice({
   readonly value: string;
   readonly onChange: (value: string) => void;
   readonly disabled?: boolean;
-  /** The line below the default entry: that of a new task (`Composer`, which names what the hub applies to the chosen
-   *  agent) or of a task that exists (`TaskModel`); null: none. */
-  readonly defaultOrder: string | null;
   readonly testId: string;
 }) {
   const { t, locale } = useI18n();
@@ -167,11 +157,6 @@ export function ModelChoice({
           </optgroup>
         )}
       </select>
-      {value === DEFAULT_MODEL && defaultOrder !== null && (
-        <p className="text-xs text-gray-600" data-testid={`${testId}.default-order`}>
-          {defaultOrder}
-        </p>
-      )}
       {state?.kind === 'quota_used_up' && (
         <p className="text-xs text-gray-600" data-testid={`${testId}.wait`}>
           {state.until === null

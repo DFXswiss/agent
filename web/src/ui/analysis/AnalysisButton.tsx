@@ -1,5 +1,6 @@
 // "Optimize processes" (ADR-097 sections 6 and 7): the button of the situation view (scope `org`) and of the workgroup
-// view (scope `wg`), rendered by the screens only for a person who may write a workgroup (resp. this one). It opens a
+// view (scope `wg`), rendered by the screens only for a person who may write a workgroup (resp. this one), with what an
+// analysis task does behind the (i) beside it. It opens a
 // dialog: the workgroup the task lives in (the writable workgroups; default as the screen passes it), the period
 // (presets of `core/analysis/`, default 7 days), who will read the report, and "Start". The task is created through
 // the ordinary send path with the fixed title and prompt in the UI language and `analysis`; then the task page opens,
@@ -11,6 +12,7 @@ import { useNavigate } from 'react-router-dom';
 import { DEFAULT_DAYS, PERIODS, prepareAnalysis, type Scope } from '../../core/analysis/analysis';
 import { type PreparedTask, sendErrorCode, sendTask } from '../../core/tasks/send';
 import { RETRYABLE } from '../composer/Composer';
+import { Info, InfoRow } from '../calm/Info';
 import { useI18n } from '../i18n';
 import { Sheet } from '../responsive/Sheet';
 import { useAppEnv } from '../shell/context';
@@ -76,7 +78,6 @@ function AnalysisDialog({ org, scope, workgroups, initial, name, onClose }: Anal
           void start();
         }}
       >
-        <p className="text-sm text-gray-700">{t('analysis.intro')}</p>
         <label htmlFor={wgId} className="text-sm font-medium">
           {t('analysis.wg')}
         </label>
@@ -154,16 +155,24 @@ export function AnalysisButton(props: AnalysisButtonProps) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button
-        type="button"
-        className={BUTTON}
-        aria-haspopup="dialog"
-        onClick={() => setOpen(true)}
-        data-testid="analysis.open"
-        data-scope={props.scope}
+      <InfoRow
+        info={
+          <Info topic={t('analysis.button')} testId="analysis.info">
+            {t('analysis.intro')}
+          </Info>
+        }
       >
-        {t('analysis.button')}
-      </button>
+        <button
+          type="button"
+          className={BUTTON}
+          aria-haspopup="dialog"
+          onClick={() => setOpen(true)}
+          data-testid="analysis.open"
+          data-scope={props.scope}
+        >
+          {t('analysis.button')}
+        </button>
+      </InfoRow>
       {open && <AnalysisDialog {...props} onClose={() => setOpen(false)} />}
     </>
   );

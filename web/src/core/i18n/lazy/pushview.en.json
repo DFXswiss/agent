@@ -1,5 +1,4 @@
 {
-  "intro": "Notifications about your tasks, also while the page is closed. You switch them on for each device; the list below shows every device of your account that receives them.",
   "device.label": "On this device",
   "device.on": "On",
   "device.off": "Off",

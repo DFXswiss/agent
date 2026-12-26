@@ -1,6 +1,6 @@
 {
   "field.label": "Arbeitsweisen",
-  "field.hint": "Freiwillig. Eine Arbeitsweise fügt dieser Aufgabe eine Art zu arbeiten hinzu; was angehakt ist, geht mit der Aufgabe, und du kannst jede abwählen.",
+  "field.hint": "Freiwillig. Eine Arbeitsweise fügt dieser Aufgabe eine Art zu arbeiten hinzu. Was angehakt ist, geht mit der Aufgabe; du kannst jede abwählen.",
   "needs": "Braucht: {modes}",
   "needs.add": "Zusammen mit {modes} wählen",
   "list.label": "Arbeitsweisen",

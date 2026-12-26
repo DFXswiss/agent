@@ -27,7 +27,7 @@
   "tab.none": "This session has not opened a browser yet.",
   "tab.refused": "The browser of this session cannot be watched.",
   "tab.watch-only": "Watch only – no input reaches the page.",
-  "note.workvm": "Only the platform browser is recorded and shown live. The browser of the work VM (workvm_browse and scripts there) is neither recorded nor live.",
+  "note.workvm": "The browser of the work VM (workvm_browse and scripts there) is neither recorded nor live.",
   "live.badge": "Live",
   "live.age": "{age} old",
   "live.alt": "Live picture of the session's browser",

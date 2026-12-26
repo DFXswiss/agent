@@ -1569,8 +1569,8 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   the one list of the hub, `GET /v1/orgs/{org}/models` (`core/tasks/models.ts`; the client holds no list of models of
   its own).
   The first entry sends no `model_id`: while the feature `task_handling` is off it is "Default (settings)" /
-  "Standard (Einstellungen)", the person's default of §8.2; while it is on it is "Default" / "Standard", and a line
-  below the select names what the hub applies to what is sent without a chosen model: no agent combination sent - the
+  "Standard (Einstellungen)", the person's default of §8.2; while it is on it is "Default" / "Standard", and the (i)
+  beside the select names what the hub applies to what is sent without a chosen model: no agent combination sent - the
   model of the workgroup's default agent (only while `multi_agent` is on, ADR-1027), else the organization's model of
   the task's handling (§8.6, ADR-1012 §4 and §7), else the person's default of §8.2; an orchestrator task whose
   workgroup default is another program, or a combination sent of the first program's families - the organization's
@@ -2379,8 +2379,9 @@ after a reconnect; without a switch, or when the task cannot be read, nothing is
 Beside it the task page shows the hold of the urgency rule ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §7; `urgency_hold` of `GET /v1/tasks/{task}`, read at the same moments, on a change of the task's urgency or record and on a `session` frame of its main session) in one line (`ui/screens/task/UrgencyHoldLine.tsx`, catalog `model`, keys `urgency.hold*`):
 "Paused by its urgency “Normal”: the organization's free subscription quota is 4.5% (as of 14:05); the threshold of this urgency is 6%." /
 "Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation liegt bei 4,5 % (Stand 14:05); die Schwelle dieser Dringlichkeit ist 6 %."
-A second sentence follows on the same line: "It continues by itself once the figure is at 6% or above and the pause has lasted at least 15 minutes; a higher urgency lifts the pause at once when the figure reaches its threshold, and “Urgent” always does." /
-"Die Aufgabe geht von selbst weiter, sobald der Wert bei 6 % oder darüber liegt und die Pause mindestens 15 Minuten gedauert hat; eine höhere Dringlichkeit hebt die Pause sofort auf, wenn der Wert ihre Schwelle erreicht, „Dringend“ immer."
+A second sentence follows on the same line: "It continues by itself." / "Die Aufgabe geht von selbst weiter."
+Behind the (i) beside the line stands the rule: "The task continues once the figure is at 6% or above and the pause has lasted at least 15 minutes. A higher urgency lifts the pause at once when the figure reaches its threshold; “Urgent” always does." /
+"Die Aufgabe geht weiter, sobald der Wert bei 6 % oder darüber liegt und die Pause mindestens 15 Minuten gedauert hat. Eine höhere Dringlichkeit hebt die Pause sofort auf, wenn der Wert ihre Schwelle erreicht; „Dringend“ immer."
 The hub sends that `session` frame with every hold that begins or ends: it is the moment for a hold the attention record does not show, under an open question (shown above the hold before and after) or for a session held while idle (it stays `suspended`); as the frame's row and newest transition stay the same, the store counts the frames per session (`sessionFrames`).
 The urgency is the word of the ticket field, the figure is the hub's `figure.free_percent` with the time of `figure.measured_at`, and the threshold is the hub's, each formatted by locale.
 The hub's urgency and threshold are the task's current ones, the threshold that decides the release, also after the urgency was lowered or raised during the hold; the line never says that the figure is below the threshold, because a hold stands for its minimum time also at the threshold or above.
@@ -2684,7 +2685,7 @@ The task list links here
   per person (rule E-58: the hub sends none); the consumption per person is the tab "Costs".
 - **Model** (`task.model`, [ADR-641](../adr/641-choose-the-model-of-every-task.md) §§1, 3, 7): the model chosen for the
   task (`task_row.model_id`; when none is chosen the default entry of §4.1 - with `task_handling` on "Default"; the
-  picker names below its default entry what it runs on, never a sentence under the card's value: for a to-do the organization's model of its handling, which its first agent takes, for a task whose agent has
+  (i) beside the select names what it runs on, never a sentence under the card's value: for a to-do the organization's model of its handling, which its first agent takes, for a task whose agent has
   started the person's default, since a role model is stored only with a new task, a to-do's first agent or a change
   of the role, ADR-1012 §4; for a task pinned to another program the default model of that agent program), for the
   task's owner with its reason when no
@@ -2816,7 +2817,7 @@ The task list links here
 - From 1100 px of content the tab has the two columns of the DFX Work design (§12.3a), one column below, the cards right after the head and the tabs: on the left the card "About this task" (the fields panel) and the card "Activity" (the facts of the task); on the right the card "Agent", the card "Labels" and the milestones.
 - The card "Agent" holds the task's main agent with "Rename" (§4.0a, without its handle: the number is the head's), the hub's state line of §4.0 (`task.state`), where its main session runs and the agent combination (ADR-1027) with the card of a session that waits for or failed with `combination_unavailable`;
   the model, the handling, the main session as a link with its short ID, its state and the subagents at work, the monitor, the GitHub account (ADR-078), the rights profile (ADR-094) and the working modes (ADR-098, quiet rows, no chips), each a part of the one card with its title and its own actions.
-  What a value means (a company account, a private organization, an analysis task's profile) is its tooltip, never a sentence below it.
+  What the GitHub account means (a company account, a private organization) stands behind the (i) of its title, never in a sentence below it; why an analysis task keeps its profile is a state and stands below it.
 - The card "Labels" shows the task's labels with their count ("No labels yet." without one); "Add label" opens the dialog of the design: the task's labels, each with "Remove", the organization's other labels, each with "Add" (a search narrows them beyond 20), and "Save" and "Cancel";
   creating, renaming and archiving labels is the organization's own list, "Manage labels" in the foot of that dialog and on the task list, never the form of the dialog.
 - The fields of the task stand on this tab only: the other tabs show their own content, as the design does (the owner's order of 2026-12-18), and every field is one click away, on this tab.
@@ -4437,7 +4438,7 @@ private organization, where a line says that commits, pushes, pull requests and 
 released own account.
 The card "Agent" of the task page names the account that acts – the chosen one or, for "Automatic", the enabled
 workgroup or organization default, else "the task owner's own GitHub account (where released to this workgroup)" – and,
-as the value's tooltip (no sentence below it, the DFX Work design), for a company account that it commits and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and
+behind the (i) of its title (no sentence below the value, the DFX Work design), for a company account that it commits and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and
 names the person who gave the instruction as co-author (when that person has an own GitHub account; the task owner for a
 typed turn, ADR-636).
 Which accounts a workgroup offers and which account "Automatic" names the hub computes per
@@ -4508,9 +4509,9 @@ German addresses the person as "du" and says "Session".
   A stored model that is not in that list (set with the agent tool, or
   kept by the hub after a change of the preference) is shown as it is, as one more option, because the hub holds and
   runs it; choosing "Like the main agent" clears it.
-  One helper line below it: "Applies to every subagent for which the
+  Behind the (i) of its label: "Applies to every subagent for which the
   main agent names no model of its own at the start."
-  (The hub does not use it on a task handled by an orchestrator session, ADR-1032 §2; the line does not say so while
+  (The hub does not use it on a task handled by an orchestrator session, ADR-1032 §2; the text does not say so while
   that owner decision is open.)
   Saved with the same button and the same message; the request
   names `subagent_model_id` only when the person changed it (`null` for "Like the main agent"), so a hub of an older

@@ -80,16 +80,20 @@ export function TaskProfile({ row, writer }: { readonly row: TaskRow; readonly w
           </div>
         )}
       </div>
-      {/* why an analysis task's profile stays is the value's tooltip, never a sentence below it */}
       <p
         className={FACT_VALUE}
-        title={analysis ? t('analysis.profile.locked') : undefined}
         data-testid="task.profile.name"
         data-profile={current?.name ?? ''}
         data-locked={analysis ? 'true' : 'false'}
       >
         {profileLabel(current, t('profiles.task.none'))}
       </p>
+      {/* why the profile cannot be changed is a state and stays on the page (C15) */}
+      {analysis && (
+        <p className="text-sm text-gray-600" data-testid="task.profile.locked">
+          {t('analysis.profile.locked')}
+        </p>
+      )}
       {choices !== null && (
         <div className="flex flex-wrap items-center gap-2">
           <select

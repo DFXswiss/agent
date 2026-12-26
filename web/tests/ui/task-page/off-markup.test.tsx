@@ -12,6 +12,8 @@
 // a task), and nothing else. That copy ran in the time zone Europe/Zurich, so the exact times in the `title` of the two
 // times of the tab Details were an hour later than in UTC, where CI runs; the release suites of staging 5067207e
 // found it, and the six times were set by hand to UTC, the time zone `vitest.config.ts` now pins, and nothing else.
+// Pull request #2820 moved the tooltip of the GitHub account behind an (i) beside its title: in the three files of the tab
+// Details the `title` of the value was removed and the button added by hand, and nothing else.
 // The test now only reads them: no
 // run, also none with `vitest -u`, can write them again, so a change of the markup fails and never updates its
 // reference.

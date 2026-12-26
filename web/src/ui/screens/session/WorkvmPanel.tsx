@@ -19,6 +19,7 @@ import {
   type WorkvmState,
 } from '../../../core/chat/workvm';
 import { ensureOperations } from '../../../core/operations/load';
+import { Info, InfoRow } from '../../calm/Info';
 import { useStateTitle } from '../../chat-items/workvm.state';
 import { Digits, Ring, useSeconds } from '../../countdown/parts';
 import { TICK_MS, useNow } from '../../countdown/useNow';
@@ -82,15 +83,23 @@ export function WorkvmPanel({
       data-testid="workvm.panel"
       data-phase={panel.phase}
     >
-      <h2
-        id="workvm-panel-title"
-        className="flex flex-wrap items-center gap-x-4 gap-y-2 text-lg font-bold tracking-tight text-gray-900"
+      <InfoRow
+        info={
+          <Info topic={t('workvm.panel.title')} testId="workvm.panel.info">
+            {t('workvm.panel.release')}
+          </Info>
+        }
       >
-        {t('workvm.panel.title')}
-        <span className="text-sm font-normal tracking-normal text-gray-600" data-testid="workvm.panel.state">
-          {panel.phase === 'deleted' ? stateTitle(panel.vm!) : t(`workvm.panel.phase.${panel.phase}`)}
-        </span>
-      </h2>
+        <h2
+          id="workvm-panel-title"
+          className="flex flex-wrap items-center gap-x-4 gap-y-2 text-lg font-bold tracking-tight text-gray-900"
+        >
+          {t('workvm.panel.title')}
+          <span className="text-sm font-normal tracking-normal text-gray-600" data-testid="workvm.panel.state">
+            {panel.phase === 'deleted' ? stateTitle(panel.vm!) : t(`workvm.panel.phase.${panel.phase}`)}
+          </span>
+        </h2>
+      </InfoRow>
       {panel.phase === 'starting' && (
         <div className="flex flex-wrap items-center gap-4" data-testid="workvm.panel.countdown" aria-live="polite">
           <Ring progress={panel.remainingMs / START_TARGET_MS}>
@@ -106,9 +115,6 @@ export function WorkvmPanel({
       {(panel.phase === 'running' || panel.phase === 'stopped' || panel.phase === 'deleted') && (
         <Facts vm={panel.vm!} now={now} />
       )}
-      <p className="text-xs text-gray-500" data-testid="workvm.panel.note">
-        {t(panel.phase === 'none' ? 'workvm.panel.none' : 'workvm.panel.release')}
-      </p>
     </section>
   );
 }

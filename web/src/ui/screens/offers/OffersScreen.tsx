@@ -36,10 +36,7 @@ export function OffersScreen() {
   const { t } = useI18n();
   return (
     <main className="mx-auto flex w-full max-w-4xl flex-col gap-6 p-4" data-testid="offers.screen">
-      <div className="flex flex-col gap-2">
-        <h1 className="text-2xl font-bold tracking-tight">{t('offers.title')}</h1>
-        <p className="text-gray-700">{t('offers.lead')}</p>
-      </div>
+      <h1 className="text-2xl font-bold tracking-tight">{t('offers.title')}</h1>
       <Environments />
       <section className="flex flex-col gap-4" aria-labelledby="offers-prices" data-testid="offers.prices">
         <h2 id="offers-prices" className="text-xl font-semibold">

@@ -10,6 +10,7 @@ import { I18nProvider } from '../../../src/ui/i18n';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { taskWorld } from '../../core/tasks/world';
 import { appStandIn } from '../app-stand-in';
+import { explained } from '../explained';
 
 afterEach(cleanup);
 
@@ -43,7 +44,19 @@ describe('the choice of the handling', () => {
     );
     expect(screen.getByTestId('h.orchestrator')).toBeDisabled();
     expect(screen.getByTestId('h.orchestrator.unavailable')).toHaveTextContent('Another agent program.');
+    expect(screen.getByTestId('h.orchestrator')).toHaveAccessibleDescription('Another agent program.');
     expect(screen.queryByTestId('h.session.unavailable')).toBeNull();
+    expect(screen.getByTestId('h.session')).not.toHaveAttribute('aria-describedby');
+  });
+
+  it('says what each option does behind the (i) of the group, outside its name', () => {
+    render(wrap(<HandlingChoice value="todo" label="Handling" onChange={() => undefined} testId="h" />));
+    expect(screen.getByRole('group', { name: 'Handling' })).toBe(screen.getByTestId('h'));
+    expect(screen.getByTestId('h.info')).toHaveAccessibleName('About “Handling”');
+    expect(explained('h.info')).toBe(
+      'To-do only: nothing starts until someone starts it.One session: one session works on the task directly.' +
+        'Orchestrator session: a session coordinates subagents, reviews and merges, and writes no code itself.',
+    );
   });
 
   it('takes a choice back with null', async () => {
