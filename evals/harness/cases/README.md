@@ -50,6 +50,7 @@ In every other case nothing needs a person, and an open choice follows from the 
 
 - The files in `start/` and `reference/workspace/` are rooted at the repository of the case.
 - `reference/workspace/` holds only files that are added or changed, so a case removes no file; a case whose session writes no file has none.
-- A case that merges starts with the prepared merge: the conflict markers stand in the files of `start/`, and `operations` answers `github.merge_base`.
+- A case that merges starts with the prepared merge: the conflict markers stand in the files of `start/`, and the platform double answers `github.merge_base` from them, without an entry of `operations`.
 - The answers of subagents are entries of `operations` with the type `get_subagent_result` and the `session_id` that `subagent.request` returned.
 - The tests a check runs stand in `check.py`, so that no session passes by changing a test.
+- Each case has at least one right result in other words than its reference and one wrong result in `tests/platform/harness_evals/test_checks.py`.
