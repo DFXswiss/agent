@@ -83,11 +83,11 @@ class Scene:
         self.owner.execute(cast(Any, statement), values)
 
     def path(self, kind: str = "pull", **change: Any) -> str:
-        values = {"number": NUMBER, "session": self.session, "name": NAME, "after": None, **change}
+        values = {"number": NUMBER, "session": self.session, "name": NAME, "after": None, "through": None, **change}
         reads = values.get("operation", self.lists if kind == "reviews" else self.reads)
         middle = f"issues/{values['number']}/comments" if kind == "comments" else f"pulls/{values['number']}"
         query = f"session={values['session']}&operation={reads}"
-        page = "" if values["after"] is None else f"&after={values['after']}"
+        page = "".join(f"&{key}={values[key]}" for key in ("after", "through") if values[key] is not None)
         tail = "/reviews" if kind == "reviews" else ""
         return f"/v1/device/github-mirror/{values['name']}/{middle}{tail}?{query}{page}"
 
@@ -283,21 +283,31 @@ def test_a_state_that_may_be_behind_is_not_answered(scene: Scene, kind: str) -> 
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_delivery_on_its_way_into_the_mirror(scene: Scene, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
     other = replace(scene.double, name="Other", id=99)
-    with scene.writer.transaction():
-        stored(scene.writer, Sent("pull_request", gh.pull_request(other, pull(), "opened", 1000)), scene.now)
-    assert scene.reason(kind) is None  # another repository's
-    with scene.writer.transaction():
-        stored(scene.writer, scene.comment(904), scene.now)
-    assert scene.reason(kind) == "projecting"
+    foreign = Sent("pull_request", gh.pull_request(other, pull(), "opened", 1000))
+
+    def store(sent: Sent) -> int:
+        with scene.writer.transaction():
+            return stored(scene.writer, sent, scene.now)
+
+    store(foreign)
+    store(Sent("push", gh.push(scene.double, "refs/heads/feature", BASE, HEAD, scene.second)))
+    assert scene.reason(kind) is None  # another repository's, and an event that changes nothing of the answer
+    first = store(scene.comment(904))
+    assert scene.read(kind) == {"kept": False, "reason": "projecting", "through": first}
     with scene.writer.transaction():
         while projector.project_one(scene.writer, scene.now) is not None:
             pass
     scene.reader(comments=1)
-    assert scene.reason(kind) is None
-    with scene.writer.transaction():
-        stored(scene.writer, Sent("pull_request", gh.pull_request(other, pull(), "opened", 1000)), scene.now)
+    store(scene.comment(905))
+    assert scene.reason(kind, through=first) is None  # all that had arrived at the first question is in the answer
+    assert scene.reason(kind) == "projecting"
     monkeypatch.setattr(sessionread, "AHEAD", 1)
-    assert scene.reason(kind) == "projecting"  # as many wait as are looked through
+    assert scene.reason(kind) == "projecting"
+    with scene.writer.transaction():
+        while projector.project_one(scene.writer, scene.now) is not None:
+            pass
+    last = store(foreign)
+    assert scene.read(kind)["through"] == last  # as many wait as are looked through: all of them count
     scene.write("UPDATE hub.gh_position SET rebuild_requested_at = %s WHERE name = 'projector'", scene.now)
     assert scene.reason(kind) == "not_current"
 
@@ -352,6 +362,8 @@ def test_a_malformed_question(scene: Scene, change: dict[str, Any], status: int,
         if pointers is not None:
             assert found.json()["detail"] == {"pointers": pointers}
     found = scene.client.get(scene.path("comments", after="01"), extensions=NOT_CONTRACT)
+    assert found.status_code == 400
+    found = scene.client.get(scene.path(through="x"), extensions=NOT_CONTRACT)
     assert found.status_code == 400
 
 

@@ -5,7 +5,21 @@ It is written once, before the routes are built, so every slice and every consum
 It belongs to the plan [github-request-inventory.md](../github-request-inventory.md), section 8, package S9; the rows it serves are those [runner-operations.md](runner-operations.md) assigns to S9 in its "Verdict per row".
 Where this page and the code differ, the code holds and the page is corrected.
 
-Status: no route of section 2 is built yet, and nothing is answered from the mirror.
+Status: the routes of sections 2.1 (without the fields it does not name below), 2.2 (for a pull request) and 2.5 are built by #3054 as this amendment says; no other route of section 2 is built.
+
+Amended on 2026-12-26 (#3054), by the owner's order of that day to build S9b to S9e now; where it differs from the sections below, it holds for the built routes:
+
+- No switch per route: the owner's order excludes a new switch, so a route is on wherever its code runs.
+  A route answers only while the mirror's own switch `github_mirror` keeps the mirror current, since a mirror that stands still is `not_current`.
+- The access proof without S5: the session of the core organization on the asking device, an operation of exactly that session whose type the route serves, and a listed coordinated core repository, the scope `hub.core_pull` already serves.
+  That the operation's identity may read the repository is what the device's pre-check of the operation asks GitHub.
+  S5 stays the prerequisite of every route for another repository.
+- Completeness without S3c's import: the comments are complete when the mirror holds as many as the pull reader counted at GitHub, the reviews when the mirror holds the delivery that opened the pull request.
+- Currency by two witnesses: the pull reader, which compares the repository with GitHub every 60 seconds, and the mirror must name the same state, draft, head and base, and the newest delivery of the pull request must be no older than the last change the reader saw.
+- `projecting` is a new reason: a delivery of the repository is stored and not projected yet, and the device asks again after 1 and 2 seconds.
+  The answer names the last such delivery (`through`) and the next question repeats it, so a read waits only for what had arrived when it first asked.
+- Texts are served from the stored delivery the mirror's row names (`text_seq`), read by its key and bounded by bytes; no table keeps a copy, so O-7 stays open for the texts no delivery holds.
+- The pull request carries the fields its consumers read (`number`, `title`, `body`, `state`, `draft`, `html_url`, `changed_files`, `head`, `base`, `mergeable`, `ci`); the lists carry `total`, `version` and `next` in place of `projected_at`.
 
 ## 1. The rule for every route
 

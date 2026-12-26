@@ -33,6 +33,7 @@ from tests.platform.hub.centralbuilds import test_routes as builds
 from tests.platform.hub.centralbuilds import test_store as build_rules
 from tests.platform.hub.ciplace import test_routes as ciplace
 from tests.platform.hub.community.conftest import Community
+from tests.platform.hub.contexts import test_mirror_session_read as mirror_read
 from tests.platform.hub.contexts import test_pr_links as pr_links
 from tests.platform.hub.contexts.test_core_local_ci_read import record as local_ci
 from tests.platform.hub.contexts.test_core_pull_read import kept
@@ -42,6 +43,7 @@ from tests.platform.hub.contexts.test_pr_involvement import REPO
 from tests.platform.hub.costs.support import OPUS, Costs
 from tests.platform.hub.credentials.support import Desk as CredentialDesk
 from tests.platform.hub.deploy.support import Bench as DeployBench
+from tests.platform.hub.ghmirror.test_reviews import review as pull_review
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.guestlink.support import Bench as GuestBench
 from tests.platform.hub.images.support import Bench as ImageBench
@@ -94,6 +96,21 @@ def pull(stage: Stage) -> None:
     )
     owner, name = REPO.split("/")
     stage.values.update(owner=owner, name=name, number="7", head=SHA, repo=repo_id)
+
+
+def mirrored(stage: Stage) -> None:
+    """A pull request of a core repository both the reader and the mirror hold, with a comment and a review, and an
+    operation of the session that reads it."""
+    stage.core_org()
+    with stage.hub.app.state.hub.pool.connection() as connection:
+        connection.autocommit = True
+        found = mirror_read.Scene(stage.ops, connection, connection)
+        found.deliver(found.comment(901), pull_review(found.double, "submitted", found.second))
+        connection.autocommit = False
+    found.reader(comments=1)
+    owner, name = mirror_read.NAME.split("/")
+    values = {"number": str(mirror_read.NUMBER), "session": found.session, "operation": found.lists}
+    stage.values.update(owner=owner, name=name, **values)
 
 
 def checked(stage: Stage) -> None:

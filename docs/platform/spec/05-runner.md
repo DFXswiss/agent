@@ -5320,6 +5320,11 @@ Pipeline for every `request_operation`:
     For `kept` true the answer is the hub's state with `hub_read_at` and no request to GitHub; a guest without `HUB-PULL-STATE` gets it without `hub_read_at`.
     For `kept` false, and for `404` of a hub of before the route, the brief read goes to GitHub as described above.
     A hub out of reach, `429` or `5xx` fails the read `hub_unreachable` (retried); another refusal or an answer outside the contract fails it `upstream_error`.
+    A full read asks the hub's mirror the same way (ADR-2032 S9b, #3054, `github.mirror`): the pull request from `GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}`, its comments from `.../issues/{number}/comments`.
+    Its files with their patches then come from `GET /repos/{r}/compare/{base}...{head}` with both commits named by their SHA, which the response cache keeps for good, so one head costs one request and a second read none;
+    a comparison that does not list exactly the pull request's `changed_files`, or a pull request of more than 300, is read from `/files` as before.
+    `github.list_reviews` takes the head and GitHub's reviews from the mirror (`.../pulls/{number}/reviews`, S9c).
+    Each part the hub does not answer is read at GitHub as described above; `projecting` is asked again after 1 s and 2 s first.
 - Type: `github.create_branch`
   - Steps: `GET /repos/{r}/git/ref/heads/{from}` (or commit sha) → `POST /repos/{r}/git/refs`; through the fork (HOT-33, below): `POST /repos/{r}/forks` when there is none yet → `POST /repos/{fork}/merge-upstream {branch: from}` (a `from` that names a branch) → `POST /repos/{fork}/git/refs`;
     with a company account's GitHub App the token asks for `workflows: write` only when the new ref brings a change below `.github/workflows/` against the default branch or holds a file there that differs from the default branch's (`push.app_widens_new_ref`, ADR-681 §2)

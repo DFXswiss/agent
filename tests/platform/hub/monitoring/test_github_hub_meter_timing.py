@@ -3,11 +3,11 @@ figures and holds written into the hour, the changes of the limit and the defect
 the fold, in one transaction - holds the bound of 100 ms at a volume above production's.
 
 The tables a pass writes are seeded and quieted first at the volume of `github_capacity_volume`:
-`hub.github_budget_hour` (a year of hours of `BUDGETS` identities), `hub.github_call_hour` (the breakdown) and `hub.audit` (`AUDIT_ROWS` rows; the holds'
-audit rows read the chain's head). Then the job runs `RUNS` passes, each with `HUB_IDENTITIES` installations in both
-resources, counted requests, `HUB_LABELS` callers and endpoints and holds in every lane (each hold an audit row and a counter row); each whole pass - one
-transaction - is measured, and its statements by the suite's guard. The bound is asserted for every single pass; the
-figures are printed (`pytest -s`).
+`hub.github_budget_hour` (a year of hours of `BUDGETS` identities), `hub.github_call_hour` (the breakdown) and
+`hub.audit` (`AUDIT_ROWS` rows; the holds' audit rows read the chain's head). Then the job runs `RUNS` passes, each
+with `HUB_IDENTITIES` installations in both resources, counted requests, `HUB_LABELS` endpoints and holds in every lane
+(each hold an audit row and a counter row); each whole pass - one transaction - is measured, and its statements by the
+suite's guard. The bound is asserted for every single pass; the figures are printed (`pytest -s`).
 
 Marked `timing` like the other volume tests of the hub: it runs without the coverage tracer.
 """

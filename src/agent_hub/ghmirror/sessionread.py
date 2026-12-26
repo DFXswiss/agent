@@ -14,7 +14,10 @@ anchor of the mirror (plan section 5.4):
 - the reader is `ok`, and the newer of its read of the pull request and of its last complete reconciliation is at most
   `device_pull.FRESH_S` old (`not_current`);
 - the projector is not rebuilding the mirror, no stored delivery waits longer than `ci.LAG_SECONDS` for it
-  (`not_current`), and none of the `AHEAD` next ones names the repository (`projecting`: the device asks again shortly);
+  (`not_current`), and none of the waiting ones is an event of the read (`PULL_EVENTS`) of the repository. Else the
+  answer is `projecting` with `through`, the last such delivery; the device asks again shortly and names it, and the
+  read then waits only for the deliveries up to it: everything that had arrived when the operation first asked is in
+  the answer, as in one GitHub gives, however many deliveries of a busy repository follow;
 - the mirror holds the repository under its owner, by its present name, not deleted and without an open reason `moved`
   (`incomplete`);
 - the session's task has no write running, nor one that finished after the reader's time less `device_pull.SKEW_S`
@@ -57,8 +60,16 @@ Connection = psycopg.Connection[Any]
 SLACK_S = 5
 """How much earlier than GitHub's time of a change its delivery may seem to arrive: GitHub's clock against the hub's."""
 AHEAD = 200
-"""The stored deliveries after the projector's position that are looked through for the repository; that many waiting
-means the projector is behind."""
+"""The stored deliveries after the projector's position that are looked through for the read's events; while that many
+wait, all of them count."""
+PULL_EVENTS = (
+    "pull_request",
+    "issue_comment",
+    "pull_request_review",
+    "pull_request_review_comment",
+    "pull_request_review_thread",
+)
+"""The events that change what the reads of this module answer."""
 PAGE = 100
 PAGE_BYTES = 512 * 1024
 """The stored deliveries one page parses at most, beside its first; a delivery holds at most 1 MiB."""
@@ -71,8 +82,9 @@ GATE = (
     " AND o.type = ANY(%(types)s)), r.github_id, r.reader = 'ok' AND r.read_error IS NULL,"
     " p.replay_until IS NOT NULL OR p.clearing OR p.rebuild_requested_at IS NOT NULL,"
     " (SELECT w.received_at FROM hub.github_delivery_raw w WHERE w.seq > p.seq ORDER BY w.seq LIMIT 1),"
-    " (SELECT count(*) = %(ahead)s OR COALESCE(bool_or(n.repository = %(name)s), false) FROM (SELECT w.repository"
-    " FROM hub.github_delivery_raw w WHERE w.seq > p.seq ORDER BY w.seq LIMIT %(ahead)s) n),"
+    " (SELECT CASE WHEN count(*) = %(ahead)s THEN max(n.seq) ELSE max(n.seq) FILTER (WHERE n.repository = %(name)s"
+    " AND n.event = ANY(%(events)s)) END FROM (SELECT w.seq, w.repository, w.event FROM hub.github_delivery_raw w"
+    " WHERE w.seq > p.seq AND w.seq <= COALESCE(%(through)s::bigint, w.seq) ORDER BY w.seq LIMIT %(ahead)s) n),"
     " EXISTS (SELECT 1 FROM hub.gh_repo g WHERE g.id = r.github_id AND g.owner = %(owner)s"
     " AND g.full_name = %(name)s AND NOT g.deleted) AND NOT EXISTS (SELECT 1 FROM hub.gh_sync_reason m"
     " WHERE m.kind = 'repository' AND m.object_id = r.github_id AND (m.owner = %(owner)s OR m.owner IS NULL)"
@@ -138,6 +150,8 @@ class Asked(NamedTuple):
     number: int
     session: UUID
     operation: UUID
+    through: int | None = None
+    """The delivery an earlier answer `projecting` named: later ones are not waited for."""
 
     @property
     def owner(self) -> str:
@@ -168,7 +182,16 @@ class Held:
     body: bytes | None
 
 
-def refused(reason: str) -> dict[str, Any]:
+@dataclass(frozen=True)
+class Waiting:
+    """The refusal `projecting` with the last delivery the read waits for."""
+
+    through: int
+
+
+def refused(reason: str | Waiting) -> dict[str, Any]:
+    if isinstance(reason, Waiting):
+        return {"kept": False, "reason": "projecting", "through": reason.through}
     return {"kept": False, "reason": reason}
 
 
@@ -187,7 +210,7 @@ def why(row: Sequence[Any] | None, core_org: str, now: datetime) -> str | None:
         ("incomplete", number is None or not held),
         ("not_current", not reader or old or rebuilding or late),
         ("written", written),
-        ("projecting", ahead),
+        ("projecting", ahead is not None),
     )
     return next((reason for reason, applies in ordered if applies), None)
 
@@ -201,7 +224,7 @@ def gate(
     device: UUID,
     core_org: str | None,
     now: datetime,
-) -> Anchor | str:
+) -> Anchor | Waiting | str:
     """The reader's facts when the hub may answer, else the reason (module docstring)."""
     org = None if core_org is None else view.org(core_org)
     if core_org is None or org is None or not org.wgs:
@@ -218,6 +241,8 @@ def gate(
             "owner": asked.owner,
             "number": asked.number,
             "ahead": AHEAD,
+            "events": list(PULL_EVENTS),
+            "through": asked.through,
             "from": now - device_pull.WINDOW,
             "writes": list(device_pull.FACT_WRITES),
             "open": list(device_pull.OPEN),
@@ -226,7 +251,7 @@ def gate(
     ).fetchone()
     reason = why(row, core_org, now)
     if row is None or reason is not None:
-        return str(reason)
+        return Waiting(int(row[6])) if row is not None and reason == "projecting" else str(reason)
     state, draft, head_sha, base, comments, updated_at, mergeable, current = row[9:17]
     known = state == "open" and current and mergeable is not None
     clean = (mergeable == "clean") if known else None

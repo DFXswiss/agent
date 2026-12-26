@@ -6249,6 +6249,27 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     With `operation=<id>` (switch `hub_pull_facts`) a kept answer carries `facts` instead of `pull`, without the merge state as a condition; its `ended_at` is GitHub's time of the merge or close, null while the pull request is open or when the hub keeps none (ADR-2032 S11, the device's outcome round).
     A malformed owner, name or number is `404 not_found`, a missing or malformed `session` `400 request_invalid`.
     Read audit `read.device.core_pull`
+- Endpoint: `GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}?session=<id>&operation=<id>` **(ADR-2032 S9b, #3054)**
+  - Right: device:wg
+  - Request → Response: `session` (the device's session) and `operation` (the operation of it that reads) → `{kept:true,as_of,pull:{number,title,body,state,draft,html_url,changed_files,head:{ref,sha},base:{ref,sha},mergeable,ci}}` or `{kept:false,reason}`.
+    The pull request as the stored delivery the mirror names holds it (`agent_hub.ghmirror.sessionread`), with `mergeable` and `ci` from the pull reader; `mergeable` null while GitHub computes it.
+    `kept` only for an operation of exactly that session of the core organization on the asking device whose type the read serves, for a listed coordinated core repository.
+    Also only while the reader's state is at most 120 s old, every delivery of the repository is in the mirror, reader and mirror name the same state, draft, head and base, and the session's task has no write running or finished after the reader's time less 5 s.
+    `reason` `session`, `access`, `scope`, `not_current`, `projecting` (a delivery is stored and not in the mirror yet: the device asks again shortly with `through`, the last such delivery the answer names), `incomplete` or `written` otherwise; the device then reads GitHub as before (`agent_runner.github.mirror`).
+    A malformed owner, name or number is `404 not_found`, a missing or malformed `session` or `operation` `400 request_invalid`.
+    Read audit `read.device.github_mirror_pull`
+- Endpoint: `GET /v1/device/github-mirror/{owner}/{name}/issues/{number}/comments?session=<id>&operation=<id>&after=<id>` **(ADR-2032 S9b, #3054)**
+  - Right: device:wg
+  - Request → Response: as above, `after` the ID the page starts after (0 or absent: the first page) → `{kept:true,total,version,next,as_of?,comments:[{id,user,created_at,body}]}` or `{kept:false,reason}`.
+    The comments of a pull request, oldest first, at most 100 a page and about 512 KiB of stored deliveries; `next` null at the end.
+    `total` and `version` (the newest delivery of the list) differ between two pages when the list changed.
+    `incomplete` while the mirror does not hold as many comments as the reader counted at GitHub.
+    Read audit `read.device.github_mirror_comments`
+- Endpoint: `GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews?session=<id>&operation=<id>&after=<id>` **(ADR-2032 S9c, #3054)**
+  - Right: device:wg
+  - Request → Response: as above → `{kept:true,total,version,next,as_of?,reviews:[{id,user,state,commit_id,submitted_at,body}]}` or `{kept:false,reason}`.
+    `incomplete` while the mirror does not hold the delivery that opened the pull request, because a review from before the hook would be missing.
+    Read audit `read.device.github_mirror_reviews`
 - Endpoint: `GET /v1/device/core-reviews/{owner}/{name}/{head}?number=<n>` **(pull request records, switch `records_decide`)**
   - Right: device:wg
   - Request → Response: `number` (optional) → `{records:false,reason}` or `{records:true,head_sha,pull:{number,head_sha}|null,review1,review2}`, each run `{at,defects,model,counts,clean}` or null.

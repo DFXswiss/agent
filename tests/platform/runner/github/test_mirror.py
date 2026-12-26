@@ -57,7 +57,7 @@ class Hub:
     async def request(self, method: str, target: str, _body: Any = None) -> Any:
         assert method == "GET"
         self.calls.append(target)
-        found = self.answers[target]
+        found = self.answers[target.removesuffix("&through=41")]
         answer = found.pop(0) if isinstance(found, list) else found
         if isinstance(answer, Exception):
             raise answer
@@ -201,15 +201,15 @@ def test_what_the_hub_does_not_answer_is_read_at_github(
 def test_a_delivery_on_its_way_is_asked_for_again(
     store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    waiting = {"kept": False, "reason": "projecting"}
+    waiting = {"kept": False, "reason": "projecting", "through": 41}
     hub = use(monkeypatch, {PULL: [waiting, kept(github), waiting, waiting, waiting], COMMENTS + "0": page("comments")})
 
     async def body(env: Env) -> None:
         await run(env)
-        assert hub.calls == [PULL, PULL, COMMENTS + "0"]
+        assert hub.calls == [PULL, PULL + "&through=41", COMMENTS + "0"]
         assert github.paths() == [compared(the_pull(github))]
         await run(env)  # it stays: after the third question GitHub is read
-        assert hub.calls[3:] == [PULL] * 3
+        assert hub.calls[3:] == [PULL, PULL + "&through=41", PULL + "&through=41"]
         assert github.paths()[1:] == TODAY
 
     with_env(store_dsn, github, body)
@@ -255,6 +255,7 @@ RETRIED, BROKEN = ("hub_unreachable", True), ("upstream_error", False)
         (HubRefusal(429, "rate_limited"), RETRIED),
         (HubRefusal(403, "forbidden"), BROKEN),
         ({"kept": False, "reason": "unknown"}, BROKEN),
+        ({"kept": False, "reason": "projecting"}, BROKEN),
         ({"kept": True}, BROKEN),
         ({"kept": True, "pull": {"number": 2}}, BROKEN),
         ([], BROKEN),

@@ -199,6 +199,11 @@
     "agent_runner.github.hubpull": {
       "/v1/device/core-pulls/{owner}/{name}/{number}?session={session}": "execution:session"
     },
+    "agent_runner.github.mirror": {
+      "/v1/device/github-mirror/{owner}/{name}/issues/{number}/comments?session={session}&operation={operation}&after={after}": "execution:session",
+      "/v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews?session={session}&operation={operation}&after={after}": "execution:session",
+      "/v1/device/github-mirror/{owner}/{name}/pulls/{number}?session={session}&operation={operation}": "execution:session"
+    },
     "agent_runner.github.release_review": {
       "/v1/device/requests/{}/release-review": "execution:support"
     },

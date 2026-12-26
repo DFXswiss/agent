@@ -4,7 +4,8 @@
 The device decides nothing (E-76): it asks the hub's route with the operation's session and ID and carries out the
 answer. With `kept` true the operation takes the facts, in the shape GitHub's own answer has; with `kept` false, and
 from a hub without the route (`404`), it reads GitHub as before. `projecting` - a delivery of the repository is stored
-and not in the mirror yet - is asked again after each of `AGAIN` before GitHub is read. A hub out of reach is
+and not in the mirror yet - is asked again after each of `AGAIN` before GitHub is read, with the `through` of that
+answer: the last delivery the read waits for, so everything that had arrived when it first asked is in the answer. A hub out of reach is
 `hub_unreachable` and retried by the pipeline; another refusal and an answer outside the contract are `upstream_error`
 (as `hubpull.brief`, ADR-820 section 4).
 
@@ -66,9 +67,10 @@ async def ask(ctx: OperationContext, target: str, repo: str, **named: object) ->
     path = target.format(
         owner=quote(owner), name=quote(name), session=ctx.session.id, operation=ctx.operation.id, **named
     )
+    asked = path
     for delay in (*AGAIN, None):
         try:
-            answer = await sync.client.request("GET", path)
+            answer = await sync.client.request("GET", asked)
         except HubTransportError:
             raise OperationFailed("hub_unreachable", retryable=True, message=UNREACHABLE) from None
         except HubRefusal as refused:
@@ -83,6 +85,9 @@ async def ask(ctx: OperationContext, target: str, repo: str, **named: object) ->
             raise broken()
         if answer["reason"] != PROJECTING or delay is None:
             return None
+        if type(answer.get("through")) is not int:
+            raise broken()
+        asked = f"{path}&through={answer['through']}"
         await asyncio.sleep(delay)
     raise AssertionError("the last question answers")  # pragma: no cover
 

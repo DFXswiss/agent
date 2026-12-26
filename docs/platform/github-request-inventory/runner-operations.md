@@ -350,6 +350,9 @@ Notes:
     R-090, and the comparison of R-078: when the daemon made every commit from the branch's tip to the pushed one, GitHub's answers to their creation name the parents and the verification, so nothing is compared (`push._made`, `commit.keep_made`).
     A commit GitHub did not call verified when it was made is compared as before.
     R-085, R-101 and R-103 keep their reads; their kept answers are compressed and no longer drive out the answers with an `ETag`.
+24. 2026-12-26 (ADR-2032 S9b and S9c, #3054), always: a full `github.get_pull_request` and `github.list_reviews` ask the hub's mirror first (`mirror.pull`, `mirror.comments`, `mirror.reviews`).
+    R-027 of the full read, R-029, R-106 and R-107 of `github.list_reviews` are sent only for a part the hub does not answer; R-027 of the watch and R-106 and R-107 of `github.merge` stay.
+    R-028 becomes one comparison of the base and head commit named by their SHA, kept for good, so it is sent once per head and daemon; the paginated list stays for more than 300 files, a comparison of another length and a pull request the hub did not answer.
 
 ## 3. Timers and constants
 

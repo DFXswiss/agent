@@ -28,7 +28,8 @@ The reads of a session's GitHub operations (ADR-2032 S9b and S9c, `agent_hub.ghm
 | `GET /v1/device/github-mirror/{owner}/{name}/issues/{number}/comments` | a page of its comments |
 | `GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews` | a page of its reviews |
 
-Each names the reading `session` and `operation`; the lists also `after`, the ID the page starts after. A malformed
+Each names the reading `session` and `operation`, and `through` when it asks again after `projecting`; the lists also
+`after`, the ID the page starts after. A malformed
 owner, name or number names nothing (`404 not_found`), a missing or malformed query is `400 request_invalid`. Each
 statement stands alone without a transaction (ADR-1191): the device's view, `sessionread.GATE`, the pull request and,
 for a list, its page. Every answer with `kept` false carries its `reason`, and the device reads GitHub as before.
@@ -136,11 +137,19 @@ async def delete_owner(org: str, owner: Owner, context: Context, principal: Curr
 MIRROR = "/v1/device/github-mirror/{owner}/{name}"
 UUID_RE = re.compile(UUID_PATTERN)
 AFTER_RE = re.compile(r"0|[1-9][0-9]{0,17}")
-"""GitHub's ID of the last object of the page before, 0 for the first page."""
+"""`after`, GitHub's ID of the last object of the page before, 0 for the first page; `through`, a stored delivery."""
 type Read = Callable[[Any, sessionread.Asked, sessionread.Anchor], dict[str, Any]]
 
 
-def _asked(owner: str, name: str, number: str, session: str | None, operation: str | None) -> sessionread.Asked:
+def _seq(name: str, value: str) -> int:
+    if AFTER_RE.fullmatch(value) is None:
+        raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
+    return int(value)
+
+
+def _asked(
+    owner: str, name: str, number: str, session: str | None, operation: str | None, through: str | None
+) -> sessionread.Asked:
     if not (OWNER_RE.fullmatch(owner) and NAME_RE.fullmatch(name) and NUMBER_RE.fullmatch(number)):
         raise HubError("not_found")
     if int(number) > NUMBER_MAX:
@@ -149,15 +158,8 @@ def _asked(owner: str, name: str, number: str, session: str | None, operation: s
     wrong = [f"/{key}" for key, value in named.items() if value is None or UUID_RE.fullmatch(value) is None]
     if wrong:
         raise HubError("request_invalid", detail={"pointers": wrong})
-    return sessionread.Asked(f"{owner}/{name}".lower(), int(number), UUID(session), UUID(operation))
-
-
-def _after(value: str | None) -> int:
-    if value is None:
-        return 0
-    if AFTER_RE.fullmatch(value) is None:
-        raise HubError("request_invalid", detail={"pointers": ["/after"]})
-    return int(value)
+    last = None if through is None else _seq("through", through)
+    return sessionread.Asked(f"{owner}/{name}".lower(), int(number), UUID(session), UUID(operation), last)
 
 
 async def _session_read(
@@ -191,8 +193,9 @@ async def get_mirror_pull(
     *,
     session: str | None = None,
     operation: str | None = None,
+    through: str | None = None,
 ) -> dict[str, Any]:
-    asked = _asked(owner, name, number, session, operation)
+    asked = _asked(owner, name, number, session, operation, through)
     return await _session_read(context, principal, asked, sessionread.PULL_TYPES, sessionread.pull)
 
 
@@ -213,8 +216,9 @@ async def get_mirror_comments(
     session: str | None = None,
     operation: str | None = None,
     after: str | None = None,
+    through: str | None = None,
 ) -> dict[str, Any]:
-    asked, start = _asked(owner, name, number, session, operation), _after(after)
+    asked, start = _asked(owner, name, number, session, operation, through), _seq("after", after or "0")
 
     def read(connection: Any, of: sessionread.Asked, anchor: sessionread.Anchor) -> dict[str, Any]:
         return sessionread.comments(connection, of, anchor, start)
@@ -239,8 +243,9 @@ async def get_mirror_reviews(
     session: str | None = None,
     operation: str | None = None,
     after: str | None = None,
+    through: str | None = None,
 ) -> dict[str, Any]:
-    asked, start = _asked(owner, name, number, session, operation), _after(after)
+    asked, start = _asked(owner, name, number, session, operation, through), _seq("after", after or "0")
 
     def read(connection: Any, of: sessionread.Asked, anchor: sessionread.Anchor) -> dict[str, Any]:
         return sessionread.reviews(connection, of, anchor, start)
