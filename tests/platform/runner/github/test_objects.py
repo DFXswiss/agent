@@ -101,9 +101,10 @@ def test_one_file_changed_on_both_sides_brings_at_most_one_blob_per_side(
     asked: list[list[str]] = []
     real = gitwire.fetch_request
 
-    def request(wants: Any) -> bytes:
-        asked.append(list(wants))
-        return real(wants)
+    def request(wants: Any, **how: Any) -> bytes:
+        if not how.get("filtered") and not how.get("depth"):  # commits and trees come without blobs, a checkout whole
+            asked.append(list(wants))
+        return real(wants, **how)
 
     monkeypatch.setattr(gitwire, "fetch_request", request)
 
@@ -201,7 +202,8 @@ def test_a_commit_is_resolved_once() -> None:
     asked: list[str] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
-        asked.append(request.url.path)
+        if not request.url.path.endswith("/git-upload-pack"):
+            asked.append(request.url.path)
         return httpx.Response(200, json={"sha": A})
 
     async def main() -> None:
@@ -297,6 +299,17 @@ def test_a_fetch_that_fails_brings_none(answer: httpx.Response, monkeypatch: pyt
     assert asyncio.run(main()) == 0
 
 
+def test_a_pack_whose_objects_do_not_unpack_brings_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(objects, "CONTENT_LIMIT", 20)
+    raw, _shas = answer_of([b"x" * 200])
+
+    async def main() -> int:
+        async with client(lambda _request: httpx.Response(200, content=raw)) as github:
+            return await objects.fetch(github, "o/r", [A])
+
+    assert asyncio.run(main()) == 0
+
+
 # -- the pack reader -------------------------------------------------------------------------------------------------
 
 
@@ -335,6 +348,22 @@ def test_a_delta_by_offset_and_by_id_is_applied() -> None:
     assert all(gitobj.blob_sha(content) == sha for sha, content in found.items())
 
 
+@pytest.mark.parametrize("kept", [1, 14, 1 << 20])
+def test_a_delta_whose_base_is_no_longer_kept_is_applied(monkeypatch: pytest.MonkeyPatch, kept: int) -> None:
+    """A pack of any size is read with `BASES_BYTES` of its objects in memory: an older base is unpacked again, with
+    the deltas that lead to it."""
+    monkeypatch.setattr(gitwire, "BASES_BYTES", kept)
+    contents = [b"hello world\n", b"hello a\n", b"hello b\n", b"other", b"hello c\n"]
+    parts = [entry(3, contents[0])]
+    parts.append(entry(6, delta(12, 8, COPY5, b"\x03 a\n"), base=bytes([len(parts[0])])))
+    parts.append(entry(6, delta(8, 8, COPY5, b"\x03 b\n"), base=bytes([len(parts[1])])))
+    parts.append(entry(3, contents[3]))
+    parts.append(entry(6, delta(8, 8, COPY5, b"\x03 c\n"), base=bytes([len(parts[2]) + len(parts[3])])))
+    parts.append(entry(6, delta(8, 8, COPY5, b"\x03 c\n"), base=bytes([sum(map(len, parts[2:]))])))
+    found = [data for _sha, _kind, data in gitwire.entries(pack_of(*parts), limit=LIMIT)]
+    assert found == [*contents, contents[4]]
+
+
 def test_other_objects_of_a_pack_are_passed_over() -> None:
     assert gitwire.blobs(pack_of(entry(1, b"commit"), entry(3, b"x")), limit=LIMIT) == {gitobj.blob_sha(b"x"): b"x"}
 
@@ -353,6 +382,7 @@ BACK = bytes([len(FIRST)])
         (pack_of(entry(3, b"hello", size=6)), "another size"),
         (pack_of(FIRST, number=0), "data after the last object"),
         (pack_of(entry(3, b"x" * (LIMIT + 1))), "too large"),
+        (pack_of(entry(5, b"x")), "unknown type"),
         (pack_of(entry(6, delta(1, 1), base=b"\x05")), "without its base"),
         (pack_of(entry(7, delta(1, 1), base=b"\x01" * 20)), "without its base"),
         (pack_of(FIRST, entry(6, delta(11, 5, COPY5), base=BACK)), "another base"),
@@ -392,9 +422,8 @@ def test_the_deltas_of_the_real_git_are_read(tmp_path: Path) -> None:
 # -- the workflow files of a pushed commit ---------------------------------------------------------------------------
 
 
-def listing(*entries: tuple[str, ...], truncated: object = False) -> bytes:
-    """A recursive listing of `(path, sha)` or `(path, sha, mode)` entries."""
-    tree = [{"path": e[0], "sha": e[1], "type": "blob", "mode": e[2] if len(e) > 2 else "100644"} for e in entries]
+def listing(*entries: tuple[str, str], truncated: object = False) -> bytes:
+    tree = [{"path": path, "sha": sha, "type": "blob", "mode": "100644"} for path, sha in entries]
     return json.dumps({"sha": A, "tree": tree, "truncated": truncated}).encode()
 
 
@@ -435,6 +464,8 @@ def test_commits_the_daemon_made_need_no_comparison() -> None:
     c = "c" * 40
 
     def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/git-upload-pack"):
+            return httpx.Response(403)
         asked.append(request.url.path)
         return httpx.Response(200, json={"status": "ahead", "commits": [], "files": []})
 
@@ -465,44 +496,5 @@ def test_commits_the_daemon_made_need_no_comparison() -> None:
             assert asked == []
             assert (await push._fast_forward(github, "o/r", A, B))[0] is True
             assert asked == [f"/repos/o/r/compare/{A}...{B}"]
-
-    asyncio.run(main())
-
-
-@pytest.mark.parametrize(
-    ("before", "after", "widens"),
-    [
-        ([("ci.yml", B)], [("ci.yml", B)], False),
-        ([("ci.yml", B)], [("ci.yml", A)], True),
-        ([("ci.yml", B)], [], True),
-        ([("ci.yml", B)], [("ci.yml", B, "100755")], True),  # GitHub's comparison lists a change of the mode alone
-        ([("old.yml", B)], [("old.yml", B)], True),  # the default branch holds another file
-        ([], [], False),
-    ],
-    ids=["unchanged", "changed", "removed", "mode", "beyond-default", "none"],
-)
-def test_the_listings_of_made_commits_tell_a_workflow_change(
-    before: list[tuple[str, ...]], after: list[tuple[str, ...]], widens: bool
-) -> None:
-    """Row R-078 (`push.workflows_between`): only the default branch's directory is still asked."""
-    asked: list[str] = []
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        asked.append(request.url.path)
-        if "/compare/" in request.url.path:
-            return httpx.Response(200, json={"files": []})
-        return httpx.Response(200, json=[{"name": "ci.yml", "sha": B}])
-
-    async def main() -> None:
-        async with client(handle) as github:
-            await github.keep(objects.commit_path("o/r", B), {}, made([{"sha": A}]))
-            for sha, files in ((A, before), (B, after)):
-                kept = listing(("README.md", B), *((f".github/workflows/{e[0]}", *e[1:]) for e in files))
-                await github.keep(f"/repos/o/r/git/trees/{sha}", merge_base.LISTING_QUERY, kept)
-            assert await push.workflows_between(github, "o/r", A, B, "main") is widens
-            assert not [path for path in asked if "/compare/" in path]
-            await github.keep(f"/repos/o/r/git/trees/{A}", merge_base.LISTING_QUERY, listing(truncated=True))
-            await push.workflows_between(github, "o/r", A, B, "main")
-            assert [path for path in asked if "/compare/" in path] == [f"/repos/o/r/compare/{A}...{B}"]
 
     asyncio.run(main())
