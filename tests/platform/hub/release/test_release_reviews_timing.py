@@ -8,15 +8,16 @@ request at earlier heads, `GRANTS` merge grants of other persons; the running re
 
 Measured, `CALLS` times each after `WARM`: `GET /v1/orgs/{org}/release-reviews` while both reviews run, and
 `POST /v1/tasks` with `release_review`, alternating a start after a replaced review and one that itself replaces a
-review whose session failed. The job `release.review_close` closes the task of the replaced review, run here after each
-start as the hub's jobs run it: each of its statements is held to the same bound. The time of a request is taken
-around the whole app (`Timer`) and at the hub (`agent_hub.http.timing`), that of a statement at the hub; no percentile
-and no second round (ADR-1191 section 2).
+review whose session failed; and the statement by which the job `release.records` finds what it writes. The job
+`release.review_close` closes the task of the replaced review, run here after each start as the hub's jobs run it: each
+of its statements is held to the same bound. The time of a request is taken around the whole app (`Timer`) and at the
+hub (`agent_hub.http.timing`), that of a statement at the hub; no percentile and no second round (ADR-1191 section 2).
 Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
 import gc
+import time
 from typing import Any
 
 import psycopg
@@ -24,7 +25,7 @@ import pytest
 
 from agent_hub.http import limits, timing
 from agent_hub.notifications import signals as worker
-from agent_hub.release import review_close
+from agent_hub.release import record_status, review_close
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase, real_decisions
 from tests.platform.hub.contexts.support import Checkpoints
@@ -139,6 +140,20 @@ def test_every_request_of_the_review_buttons_stays_below_100_ms(
             worker.wait()  # the work after the answer and the job run outside the measure of a request
             assert close(hub.app.state.hub) == int(replacing)
     assert page.desk.rows("SELECT count(*) FROM hub.release_review_run WHERE closing") == [(0,)]
+
+    # the statement of the job `release.records`, which finds the results to write among the same reviews
+    params = {
+        "types": list(record_status.CONTEXTS),
+        "orgs": [str(page.desk.org)],
+        "limit": record_status.LIMIT,
+        "task": None,
+    }
+    passes: list[float] = []
+    for _ in range(WARM + CALLS):
+        begun = time.perf_counter()
+        owner.execute(record_status._DUE, params).fetchall()
+        passes.append(time.perf_counter() - begun)
+    measured["statement of release.records"] = passes[WARM:]
 
     snapshot = kept.snapshot()
     statements = [item for item in snapshot.statements if item.owner in OWNERS | {WORKER}]

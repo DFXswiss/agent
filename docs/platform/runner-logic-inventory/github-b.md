@@ -324,7 +324,8 @@
 - kind: retry-policy, threshold
 - decides: that an open pull request whose `mergeable` is null is read again after 1 s and 2 s, then null is passed on.
 - since ADR-2032: `github.get_pull_request` reads once and passes a null `mergeable` on; only the conflict watch reads again.
-- since ADR-2032 (#2326): a read of the title and text (`text`) is also left to REST when GitHub had not settled `mergeable`, the answer lacks the title, the text or the changed file count (`pullbatch.textual`), or the author's kind is neither `User` nor `Bot` (`pullbatch.AUTHORS`).
+- since ADR-2032 (#2326): a read of the title and text (`text`) is also left to REST when the answer lacks the title, the text or the changed file count (`pullbatch.textual`), or the author's kind is neither `User` nor `Bot` (`pullbatch.AUTHORS`).
+- since ADR-2032 S11 (#3032): an unsettled merge state is no reason for REST; the count of changed files is then unknown, and only a text not judged before reads it (`pulls.read_counted`).
 - inputs: GitHub's answer.
 - hub knows today: nothing.
 - two devices differ: negligible (three counted requests instead of one).
@@ -377,6 +378,7 @@
 - names: `agent_runner.github.push:push`, `agent_runner.github.push:_fast_forward`, `agent_runner.github.push:_settled`, `agent_runner.github.push:_commit`, `agent_runner.github.push:verification`
 - kind: policy-check, fallback
 - decides: that a branch moves only fast-forward (never forced), that a refused write counts as success when the branch is at the commit, and that an unreadable commit is reported `unknown` instead of failing; it also marks the local preparation `pushed` and records the push for checkpoints.
+  Since 2026-12-26 (#3055) the commit graph tells the fast-forward (`gitdata.contains`), and the branch moves with a Git push from exactly the commit seen (`gitsend.move`), else over REST.
 - inputs: GitHub's ref and compare, `runner.merge_prep`, `gittree.record_push`, the task's own commits (`results.own_commits`, which asks the hub's registry).
 - hub knows today: the outcome; the hub registers the task's commits.
 - two devices differ: low for the rule; the local `pushed` mark (GB-02) exists only on the pushing device.

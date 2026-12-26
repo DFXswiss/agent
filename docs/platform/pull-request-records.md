@@ -327,7 +327,32 @@ For both:
 - The decision keeps what the check decided (the detail `release_record` of the decision's audit row), and a repetition answers exactly that.
 - The kind has its own switch, `pull_records_release`, beside `pull_records`, and no phase of comparison (decided by the owner on 2026-12-23).
   With either of the two off the hub publishes `limits.release_record` false and stores no release record, so no review can be started (`records_off`), and a comment of an ordinary task is posted as before.
-- The records people write by hand and a repository's own release gate stay untouched (section "What stays on GitHub").
+- The records people write by hand stay untouched (section "What stays on GitHub").
+
+### How a release gate learns the result
+
+A release gate on GitHub cannot read the hub, so the hub writes the result of each review a person started on the head of the release pull request (`agent_hub.release.record_status`, the job `release.records`).
+
+- Each finished review becomes one commit status on exactly the head it is of: `release record / release review` or `release record / Cloudflare security review`.
+  Its state is `success` for a passed review and `failure` for a failed one, and its link is the page of the pull request.
+- The status says only passed or failed.
+  The count of the findings and the text of the review never reach GitHub.
+- Who may have a review recorded is decided here alone: a person with a live grant to merge the repository into `main`, which a merge manager gives and takes back.
+  No list of logins on GitHub, such as an Actions variable, takes part.
+- The job writes the newest finished review of each type at the present head of every open release pull request of a coordinated repository.
+  A result of an older head is written when the pull request returns to that head.
+- A status GitHub did not take is sent again, first after 30 seconds and then after growing waits of at most 15 minutes.
+  `posted_at` of the review is the time of the pass in which GitHub took it, so a restart of the hub loses none.
+- Right before each status is sent the job reads again whether its review is still the newest of the present head; an older result is not sent.
+- A status belongs to the commit: another release pull request into the same base with exactly the same head finds the result there already.
+- DFX Agent's App writes it with the operation `status.release`, which writes these two statuses and nothing else ([ADR-1759](adr/1759-one-github-app-for-dfx-agent.md) section 3).
+
+What a gate that reads them has to do:
+
+- For each of the two names it takes the newest status on the head it judges that the App itself created (`dfx-agent[bot]`).
+  Anyone with write access can post a status of any name, but not as the App; such a status neither passes nor blocks.
+- Only the state `success` passes: a failed result, any other state, a missing status and a failed read never do.
+- No status starts the gate: a person runs it again once both results are written.
 
 ### What follows a record instead of a comment
 
@@ -423,9 +448,9 @@ With `records_decide` and `pull_records_visual_review` on but `pull_records` off
 
 - The code, the title and the text with the link, and the checks of GitHub Actions.
 - What people write there by hand; the hub keeps reading it, and no rule of the platform depends on a comment, except the three below.
-- A repository's own release gate reads the release records people write there by hand; four coordinated repositories have one, DFXswiss/agent, DFXswiss/app, DFXswiss/wallet-api and one private repository.
+- The release gates of DFXswiss/agent, DFXswiss/app and DFXswiss/wallet-api read the release records people write there by hand.
   Such a record counts only when a listed recorder with write access wrote it as a person; a record of a bot never counts.
-  The kind `release` records the result of the reviews a person started on the platform, which is never posted as a comment, and those gates keep reading the person's comment.
+  The gates of DFXswiss/front-api and of one private repository read the statuses the hub writes instead (section "How a release gate learns the result").
   A replacement of those gates is the decision of the repository's admins and no precondition of ending the platform's comments.
 - The review rule of the guard holds a pull request while a review thread is unresolved, unless the newest decision marker of a thread a person opened allows it.
   A review thread is what people write by hand, so the rule keeps reading it; no record replaces it.
@@ -443,6 +468,7 @@ With `records_decide` and `pull_records_visual_review` on but `pull_records` off
 ### Who can merge on GitHub
 
 - The hub writes no commit status for its decision: GitHub does not learn whether a pull request may merge.
+  The results of the two reviews of a release are the one thing it writes there (section "How a release gate learns the result").
 - Write access to the coordinated repositories is held by admins only.
   Every employee works and merges through the platform, where the stored decision binds.
 - An admin can merge on GitHub by hand; that is intended and is no gap of this concept.
@@ -643,7 +669,7 @@ The details this concept left open, decided in its sense when the list was built
   Every request raises a counter of the row, and the mark compares that counter, not the request time, so a second request with the same time during a count stays open as well.
   A release pull request that is no longer open keeps its last count; the count holds nothing, and nothing reads it for a merge or a release.
   While the switch is off, nothing writes or reads the queue and no statement of any path changes.
-- A repository's own release gate keeps reading the release records people write by hand (section "What stays on GitHub").
+- A repository's own release gate keeps reading what it reads today: the release records people write by hand, or the statuses the hub writes (section "What stays on GitHub").
 
 ### After the merge
 
@@ -1292,7 +1318,7 @@ Each kind is built behind its own switch, and every kind starts in the one activ
   Replaced by: a `notice` the session gives, with the reason in its sealed half (the parameter `notice` of `github.update_issue` and `github.update_pull_request`).
   Precondition: the start of the kind `notice`, the switch `pull_records_notice`, with `records_decide` (section "Closing and notice records"); there the notice names `CLOSE_RECORDED` and `WAIT_RECORDED` instead.
 - The release gate reads the release review record and the Cloudflare security review record from comments of listed recorders, and posts the status `release gate`, which `docs/platform/runbooks/ci-rules/main.json` requires for `main`.
-  At `.github/workflows/platform-release-gate.yml:233` and `.github/workflows/platform-release-gate.yml:235`.
+  At `.github/workflows/platform-release-gate.yml:237` and `.github/workflows/platform-release-gate.yml:239`.
   A record counts only when a listed recorder wrote it as a person, never through an App.
   Replaced by: nothing; the gate keeps reading the records people write by hand (section "What stays on GitHub"), and the `release` record keeps the result of the reviews a person started on the platform.
   Precondition: none of the platform; a replacement of the gate is the decision of the repository's admins.
@@ -1447,7 +1473,7 @@ A document or test is named by its file and the count of its lines that match `r
   Replaced by: the hub's dispatch on the Review 1 record.
 - A review bot workflow writes, updates and deletes a marked sticky comment, and nothing reads it.
   Replaced by: the step summary of the run, as in DFXswiss/app; it can switch at any time, independent of this order.
-- A release gate reads release records people write by hand; it has no comment trigger, and a person starts it again.
+- A release gate reads the statuses the hub writes (section "How a release gate learns the result"); it has no comment trigger, and a person starts it again.
   It stays (section "What stays on GitHub").
 - The comment command `/agent-ci run` starts its heavy checks of `.agent/ci.json` through the CI controller.
   Replaced by: the start of checks as a platform action (section "Order of the work").
