@@ -1,5 +1,5 @@
 test,last_run,duration_seconds,cpu_cores,result,ignored_until
-doubles/github and mail,2026-12-24T22:34:10Z,45.028,2,pass,
+doubles/github and mail,2026-12-26T10:56:06Z,46.383,1,pass,
 
 doubles/model and login,2026-12-24T20:42:49Z,70.953,1,pass,
 
@@ -43,7 +43,7 @@ hub/automerge: decisions of the hub,2026-12-25T11:42:20Z,277.491,4,pass,
 
 hub/automerge: read reasons,2026-12-25T02:25:49Z,247.635,4,pass,
 
-hub/backup,2026-12-25T20:18:48Z,59.088,2,pass,
+hub/backup,2026-12-26T10:52:11Z,58.689,1,pass,
 
 hub/backup: restore,2026-12-25T20:19:32Z,381.512,2,pass,
 
@@ -87,7 +87,7 @@ hub/contexts: pull request watch,2026-12-25T10:18:50Z,288.387,4,pass,
 
 hub/coordinator,2026-12-25T19:56:04Z,324.162,2,fail,2027-01-01T20:00:00Z
 
-hub/core,2026-12-25T20:26:29Z,257.441,2,pass,
+hub/core,2026-12-26T11:55:52Z,266.443,2,pass,
 
 hub/credentials,2026-12-25T08:26:19Z,84.409,2,pass,
 
@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-26T10:43:56Z,205.032,2,pass,
+hub/crypto and db,2026-12-26T10:49:25Z,114.177,1,pass,
 
 hub/dates and events,2026-12-25T18:35:10Z,217.419,2,pass,
 
@@ -167,7 +167,7 @@ hub/operations: child sessions,2026-12-25T17:41:29Z,209.841,2,pass,
 
 hub/operations: records,2026-12-25T03:19:31Z,205.267,4,fail,2027-01-24T00:00:00Z
 
-hub/operations: register and dispatch,2026-12-25T14:18:01Z,195.131,2,pass,
+hub/operations: register and dispatch,2026-12-26T11:03:47Z,236.645,2,pass,
 
 hub/organizations,2026-12-25T08:42:53Z,256.070,2,pass,
 
@@ -205,13 +205,13 @@ hub/sessions: routing,2026-12-24T13:34:17Z,376.495,4,pass,
 
 hub/sprints,2026-12-25T03:50:53Z,66.960,4,fail,2027-01-24T00:00:00Z
 
-hub/storage,2026-12-25T20:30:17Z,153.201,2,pass,
+hub/storage,2026-12-26T10:50:37Z,163.363,1,pass,
 
 hub/stream,2026-12-25T03:51:51Z,177.564,4,pass,
 
 hub/stream: terminal,2026-12-25T03:53:59Z,15.366,4,pass,
 
-hub/subscriptions,2026-12-25T18:32:19Z,239.857,2,pass,
+hub/subscriptions,2026-12-26T12:05:11Z,233.810,2,pass,
 
 hub/supervision,2026-12-25T03:54:23Z,134.678,4,pass,
 
@@ -279,7 +279,7 @@ repository/attacks,2026-12-24T13:34:27Z,22.574,4,pass,
 
 repository/basics,2026-12-25T11:41:08Z,61.304,4,pass,
 
-repository/ci rules,2026-12-25T12:15:27Z,257.309,4,pass,
+repository/ci rules,2026-12-26T10:07:33Z,240.605,4,pass,
 
 repository/contracts,2026-12-25T03:03:51Z,207.543,4,pass,
 
@@ -387,7 +387,7 @@ tool/devices,2026-12-25T12:18:26Z,185.452,4,pass,
 
 tool/github,2026-12-25T04:33:50Z,159.116,4,pass,
 
-tool/identity and keys,2026-12-25T11:39:17Z,121.022,2,pass,
+tool/identity and keys,2026-12-26T11:58:33Z,110.598,2,pass,
 
 tool/pull requests,2026-12-25T12:09:47Z,157.514,4,pass,
 
@@ -411,9 +411,9 @@ web core/agents and chat,2026-12-24T15:57:09Z,8.775,4,pass,
 
 web core/basics,2026-12-25T04:40:00Z,3.962,4,pass,
 
-web core/costs and subscriptions,2026-12-25T12:53:00Z,10.153,4,pass,
+web core/costs and subscriptions,2026-12-26T11:51:25Z,5.649,2,pass,
 
-web core/crypto and log,2026-12-25T13:36:11Z,14.446,2,pass,
+web core/crypto and log,2026-12-26T11:51:45Z,24.660,2,pass,
 
 web core/monitoring and release,2026-12-25T15:39:58Z,1.015,2,pass,
 
@@ -497,7 +497,7 @@ web ui/basics,2026-12-25T12:53:25Z,93.566,4,pass,
 
 web ui/calm pages and shell,2026-12-24T15:59:20Z,8.600,4,pass,
 
-web ui/costs and subscriptions,2026-12-25T13:09:31Z,50.266,4,pass,
+web ui/costs and subscriptions,2026-12-26T11:50:15Z,43.190,2,pass,
 
 web ui/monitoring and devices,2026-12-25T12:21:57Z,12.310,4,pass,
 
