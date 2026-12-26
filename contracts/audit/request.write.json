@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/request.write.json",
   "title": "audit detail request.write",
-  "description": "detail of audit rows with action request.write: a successful write request left no audit row of its own; written by the request pipeline (ADR-063 section 1). For the routes of agent_hub.audit.generic_routes (WebAuthn begin ceremonies, idempotent replays) it is their audit; for any other route it marks a defect. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action request.write: a successful write request left no audit row of its own; written by the request pipeline (ADR-063 section 1). For the routes of agent_hub.audit.generic_routes (WebAuthn begin ceremonies, idempotent replays) it is their audit; for any other route it marks a defect. For the accepted pieces of an object (PUT /v1/device/contexts/{object}/chunks/{index}, PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}) one row per object, actor and window names every position (pieces, positions, requests, until, repeated; ADR-063 section 1, amendment of 2026-12-25). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "method": {
@@ -28,6 +28,35 @@
       "enum": [
         "ok"
       ]
+    },
+    "pieces": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000,
+      "description": "how many different positions of the object were accepted in the window"
+    },
+    "positions": {
+      "type": "string",
+      "pattern": "^(?:0|[1-9][0-9]{0,5})(?:-(?:0|[1-9][0-9]{0,5}))?(?:,(?:0|[1-9][0-9]{0,5})(?:-(?:0|[1-9][0-9]{0,5}))?)*$",
+      "maxLength": 256,
+      "description": "those positions as ranges in ascending order, for example 0-15,17"
+    },
+    "requests": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647,
+      "description": "how many requests carried them (more than pieces when a piece came again)"
+    },
+    "until": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+      "description": "the time of the last of these requests; the row's at is the time of the first"
+    },
+    "repeated": {
+      "type": "string",
+      "pattern": "^(?:0|[1-9][0-9]{0,5})x[1-9][0-9]*(?:,(?:0|[1-9][0-9]{0,5})x[1-9][0-9]*)*$",
+      "maxLength": 256,
+      "description": "the positions whose identical piece came again and how many more times, for example 3x2; absent when none did"
     }
   },
   "required": [

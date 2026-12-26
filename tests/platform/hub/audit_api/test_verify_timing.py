@@ -135,7 +135,13 @@ def test_the_verification_answers_within_100_ms_at_production_length(
 ) -> None:
     append_rows = [AuditRow(at=watch.now(), actor_kind="hub", action="read.me", result="ok")] * APPENDED
     with watch.hub.pool.connection() as connection:
-        append_audits(connection, append_rows)
+        # Test data, no call this test measures: appended in steps, since one insert of all `APPENDED` rows took over
+        # 100 ms. The largest fixed bound of one append of the hub is 500 rows (`agent_hub.events.store._store` and
+        # `agent_hub.outbox.process._audit_rejected`, a push of `MAX_ITEMS`); the appends without a fixed bound are
+        # named in the text of pull request #2770. One transaction, so no other row comes between them.
+        with connection.transaction():
+            for start in range(0, APPENDED, readwait.BATCH):
+                append_audits(connection, append_rows[start : start + readwait.BATCH])
         write_checkpoint(connection, watch.hub.config.signer(), watch.now())
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     with watch.hub.pool.connection() as connection:
