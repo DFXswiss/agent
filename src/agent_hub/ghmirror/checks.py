@@ -67,6 +67,8 @@ ACTIONS: Mapping[str, frozenset[str] | None] = {
 EVENTS = frozenset(ACTIONS)
 NAME_BYTES = 1024
 """The longest name of a check run, a context or a workflow file the mirror keeps, in UTF-8 bytes."""
+BRANCH_BYTES = 255
+"""The longest branch name of a workflow run the mirror keeps (`gh_workflow_run.head_branch`), GitHub's own bound."""
 LOGIN_BYTES = 100
 ATTEMPTS = 1_000
 """The attempts of a workflow run the mirror keeps apart, 1 to 999 (GitHub allows far fewer re-runs); a reason of a
@@ -123,6 +125,8 @@ class WorkflowRunFact:
     linked_numbers: tuple[int, ...]
     """The numbers of the pull requests the run names (`pull_requests[].number`)."""
     created_at: datetime | None
+    head_branch: str | None
+    """The branch the run stands on; no part of the digest (`checkstore.fact_digest`)."""
     as_of: datetime
 
     @property
@@ -245,6 +249,7 @@ def _workflow_run(payload: Mapping[str, Any], repository_id: int) -> WorkflowRun
         _conclusion(item, status),
         _numbers(item.get("pull_requests")),
         _time(item.get("created_at")),
+        _text(item.get("head_branch"), BRANCH_BYTES),
         need(_time(item.get("updated_at")), "updated_at"),
     )
 
