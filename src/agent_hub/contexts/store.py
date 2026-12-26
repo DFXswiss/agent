@@ -190,6 +190,21 @@ STALE_AFTER = timedelta(hours=24)
 not be older than a day (the owner's order of 2026-12-14)."""
 LIST_DEFAULT = 100
 LIST_MAX = 200
+LINKS_TOTAL_MAX = 10_000
+"""The most links the `total` of a list counts (`list_links`): the count reads at most one more, so a total of
+`LINKS_TOTAL_MAX` + 1 says "more than `LINKS_TOTAL_MAX`" (the contract's `maximum`)."""
+PEOPLE_MAX = 50
+"""The most persons a short answer of `stale_people` and `open_people` may ask for (`people` of the list)."""
+NEWEST, OLDEST, NEED = "newest", "oldest", "need"
+SORTS = (NEWEST, OLDEST, NEED)
+"""The orders of a workgroup's open list (`Choice.sort`)."""
+KEPT = ("conflict", "untold", "checking", "clean", "unknown")
+"""What the filter `kept` of a workgroup's open list takes (`Choice.kept`): a state the conflict watch keeps, `untold`
+(past the bound of ADR-608) or `unknown` (no state kept yet)."""
+AUTO = ("waiting", "merging", "stopped")
+"""What the filter `auto` of a workgroup's open list takes (`Choice.auto`): the auto-merge state a row shows
+(`automerge.view`; a link that is `merged` is not open). Written out, not read from `automerge`: that module may still
+be loading here."""
 _LINK_COLUMNS = "epoch, tag, sealed, task_id, session_id, linked_by, created_at, outcome, outcome_at"
 _LINK_ORDER = ' ORDER BY created_at DESC, epoch DESC, tag COLLATE "C" DESC'
 _PAGE_SEALED = (
@@ -199,6 +214,8 @@ _PAGE_SEALED = (
 shows), NULL for the rows beyond it that only the figures read (`list_links`)."""
 _COUNTED_COLUMNS = _LINK_COLUMNS.replace("sealed", _PAGE_SEALED)
 """`_LINK_COLUMNS` with `_PAGE_SEALED` in place of the body."""
+_BARE_COLUMNS = _LINK_COLUMNS.replace("sealed", "sealed IS NOT NULL")
+"""`_LINK_COLUMNS` with whether the link has a body in place of the body (`_chosen`, which reads every open link)."""
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 REFUSED = "session.context_refused"
 _OBJECT = (
@@ -854,24 +871,42 @@ def device_pr_link(connection: Connection, view: DeviceView, wg_id: UUID, epoch:
     return pr_link(connection, wg_id, epoch, tag)
 
 
-def _cursor(at: datetime, epoch: int, tag: str) -> str:
-    """The opaque position of a row: its time in microseconds since the Unix epoch, its epoch and its tag."""
-    return b64u_encode(canonical({"at": (at - _EPOCH) // timedelta(microseconds=1), "epoch": epoch, "tag": tag}))
+def _cursor(at: datetime, epoch: int, tag: str, sort: str = NEWEST, rank: int = 0) -> str:
+    """The opaque position of a row: its time in microseconds since the Unix epoch, its epoch and its tag; in another
+    order than newest first also that order, and its rank in the order `need` (`OpenFacts.rank`)."""
+    place: dict[str, Any] = {"at": (at - _EPOCH) // timedelta(microseconds=1), "epoch": epoch, "tag": tag}
+    if sort != NEWEST:
+        place["sort"] = sort
+    if sort == NEED:
+        place["rank"] = rank
+    return b64u_encode(canonical(place))
 
 
-def decode_cursor(text: str) -> tuple[datetime, int, str]:
-    """`(created_at, epoch, tag)` of a cursor `_cursor` made; anything else is `400 request_invalid` at `/cursor`."""
-    found: tuple[datetime, int, str] | None = None
+Place = tuple[datetime, int, str, int]
+"""A position in a list: `created_at`, epoch, tag and, in the order `need`, the rank (0 in the others)."""
+
+
+def _place(text: str, sort: str) -> Place:
+    """The position of a cursor `_cursor` made for the order `sort`; anything else, also a cursor of another order, is
+    `400 request_invalid` at `/cursor`."""
+    found: Place | None = None
     try:
         data = json.loads(b64u_decode(text))
         at, epoch, tag = _EPOCH + timedelta(microseconds=data["at"]), data["epoch"], data["tag"]
-        if type(epoch) is int and type(tag) is str and _cursor(at, epoch, tag) == text:
-            found = (at, epoch, tag)
+        rank = data["rank"] if sort == NEED else 0
+        whole = type(epoch) is int and type(tag) is str and type(rank) is int
+        if whole and _cursor(at, epoch, tag, sort, rank) == text:
+            found = (at, epoch, tag, rank)
     except (CryptoError, ValueError, TypeError, KeyError, OverflowError):
         found = None
     if found is None:
         raise _invalid("/cursor")
     return found
+
+
+def decode_cursor(text: str) -> tuple[datetime, int, str]:
+    """`(created_at, epoch, tag)` of a cursor `_cursor` made for the order newest first (`_place`)."""
+    return _place(text, NEWEST)[:3]
 
 
 OPEN_FILTER = (
@@ -924,6 +959,10 @@ KEYS = " AND ({link}.epoch, {link}.tag) IN (SELECT k.epoch, k.tag FROM unnest(%s
 aggregates of a list with the age filter (`open_counts`, `untold_count_of`) count exactly the links its rows hold."""
 
 
+_UNTOLD_KEYS = KEYS.format(link="l").replace("%s", "%(epochs)s", 1).replace("%s", "%(tags)s", 1)
+"""`KEYS` for the link `l` of `watch._UNTOLD_COUNT`, with the names of its parameters."""
+
+
 def person_filter() -> str:
     """The condition that keeps only the links of one responsible person (`responsible_sql` equal to a user ID given as
     the next parameter; the feature `pulls_one_page`, contracts/changes/PULLS-ONE-PAGE.md). It is a condition per row
@@ -937,6 +976,212 @@ NO_JIT = "SET LOCAL jit = off"
 it): the planner counts the probes of `same.counted` and `same.opened` per open link high, so from about 3,600 links
 without an outcome on its estimate passes `jit_above_cost`, and compiling took about 33 ms in each of two statements
 that run in 5 ms (ADR-1191; as `agent_hub.pulls.read.NO_JIT` and `agent_hub.models.access.NO_JIT` for theirs)."""
+
+
+@dataclass(frozen=True)
+class Choice:
+    """How a workgroup's open list is ordered and filtered besides its person and age (contracts/changes/
+    LISTS-LINKED-PULLS.md): `sort` one of `SORTS`, `kept` one of `KEPT`, `auto` one of `AUTO`."""
+
+    sort: str = NEWEST
+    kept: str | None = None
+    auto: str | None = None
+
+    @property
+    def plain(self) -> bool:
+        """Whether this is the list newest first with every link (the statements of `list_links` answer it)."""
+        return self == EVERY_NEWEST
+
+
+EVERY_NEWEST = Choice()
+"""The open list newest first with every link, as without a choice."""
+
+
+@dataclass(frozen=True)
+class OpenFacts:
+    """What the hub knows of each open link that `Choice` orders and filters by (`open_facts`), by `(epoch, tag)`: the
+    kept watch state (no entry without a report), the links past the bound of ADR-608, and the auto-merge state a row
+    shows."""
+
+    watch: dict[tuple[int, str], str | None]
+    untold: set[tuple[int, str]]
+    auto: dict[tuple[int, str], str | None]
+
+    def matches(self, row: Any, choice: Choice) -> bool:
+        """Whether the link of a row passes the filters `kept` and `auto`, by the value the row shows."""
+        key = (row[0], row[1])
+        if choice.auto is not None and self.auto.get(key) != choice.auto:
+            return False
+        if choice.kept is None:
+            return True
+        if choice.kept == "untold":
+            return key in self.untold
+        return (self.watch.get(key) or "unknown") == choice.kept
+
+    def rank(self, row: Any) -> int:
+        """The rank of a row in the order `need`, what needs a person first: a conflict (0), a link past the bound (1),
+        a stopped auto-merge (2), a link whose state is not known yet - none kept, one being checked, or a link without
+        a body, which no client can open - (3), then the clean ones (4). A link whose state was kept `merged` or
+        `closed` since the rows were read comes last (5)."""
+        key = (row[0], row[1])
+        kept = self.watch.get(key)
+        ranks = (
+            (5, kept in ("merged", "closed")),
+            (0, kept == "conflict"),
+            (1, key in self.untold),
+            (2, self.auto.get(key) == "stopped"),
+            (3, kept in (None, "checking") or not row[2]),
+        )
+        return next((rank for rank, holds in ranks if holds), 4)
+
+
+@functools.cache
+def _open_facts_of() -> str:
+    """The kept watch state and the auto-merge state of the open links of the given keys (`KEYS`), read as
+    `_open_counts_of` reads them for its figures: the links first (`OFFSET 0`), then one lookup of a primary key per
+    fact. The auto-merge state is the one `automerge.view` shows of an open link: a stored `merging` or `merged` as it
+    is; none for a link of a closed task or set `off`, by itself or through another link of its pull request
+    (`automerge.PULL_OFF`); else the stored state, `waiting` before the first decision."""
+    return (
+        "SELECT pr_link.epoch, pr_link.tag, k.state,"
+        f" CASE WHEN wa.state IN ('{automerge.MERGING}', '{automerge.MERGED}') THEN wa.state"
+        f" WHEN wt.state = 'closed' OR ws.setting IS NOT DISTINCT FROM '{automerge.OFF}' OR {automerge.PULL_OFF}"
+        f" THEN NULL ELSE COALESCE(wa.state, '{automerge.WAITING}') END"
+        f" FROM (SELECT wg_id, epoch, tag, task_id FROM hub.pr_link WHERE wg_id = %s{KEYS} OFFSET 0) pr_link"
+        " LEFT JOIN LATERAL (SELECT k.state FROM hub.pr_link_watch k"
+        " WHERE k.wg_id = pr_link.wg_id AND k.epoch = pr_link.epoch AND k.tag = pr_link.tag LIMIT 1) k ON true"
+        f"{automerge.WAITING_JOINS}"
+    ).format(link="pr_link")
+
+
+def open_facts(connection: Connection, wg_id: UUID, every: list[Any], *, now: datetime) -> OpenFacts:
+    """`OpenFacts` of the open links `every` (rows of `list_links`) in two statements, whatever their number: the kept
+    and the auto-merge states, and the links past the bound by the rule of the figure `untold`
+    (`watch._UNTOLD_COUNT`, its links instead of their number)."""
+    keys = ([row[0] for row in every], [row[1] for row in every])
+    states = connection.execute(_open_facts_of(), (wg_id, *keys)).fetchall()
+    statement = "SELECT l.epoch, l.tag" + watch._UNTOLD_COUNT.removeprefix("SELECT count(*)") + _UNTOLD_KEYS
+    params = {"wg": wg_id, "bound": now - timedelta(seconds=watch.BOUND_S), "epochs": keys[0], "tags": keys[1]}
+    untold = connection.execute(statement, params).fetchall()
+    return OpenFacts(
+        watch={(row[0], row[1]): row[2] for row in states},
+        untold={(row[0], row[1]) for row in untold},
+        auto={(row[0], row[1]): row[3] for row in states},
+    )
+
+
+def _facts_counts(every: list[Any], facts: OpenFacts, now: datetime) -> dict[str, int]:
+    """`counts` (`open_counts`) from the facts of every open link, where a list ordered or filtered by them read them
+    already: the same figures by the same rules, no statement more."""
+    return {
+        "open": len(every),
+        "conflict": sum(1 for state in facts.watch.values() if state == "conflict"),
+        "untold": len(facts.untold),
+        "waiting": sum(1 for state in facts.auto.values() if state == "waiting"),
+        "stale": sum(1 for row in every if row[6] <= now - STALE_AFTER),
+    }
+
+
+def _chosen(rows: list[Any], facts: OpenFacts, sort: str, place: Place | None) -> list[Any]:
+    """The rows - given newest first - in the order `sort`, those after `place` only. Each page orders every open link
+    again by what the hub knows now, so a link whose rank changed between two pages can be missing from the later page
+    or be in both; a client keeps one row per link."""
+
+    def position(row: Any) -> tuple[Any, ...]:
+        return (row[6], row[0], row[1])
+
+    if sort == OLDEST:
+        ordered = rows[::-1]
+        return ordered if place is None else [row for row in ordered if position(row) > place[:3]]
+    if sort == NEWEST:
+        return rows if place is None else [row for row in rows if position(row) < place[:3]]
+    ranked = sorted(rows, key=facts.rank)  # stable: newest first within a rank
+    if place is None:
+        return ranked
+    after, rank = place[:3], place[3]
+    return [row for row in ranked if facts.rank(row) > rank or (facts.rank(row) == rank and position(row) < after)]
+
+
+def _with_bodies(connection: Connection, wg_id: UUID, rows: list[Any]) -> list[Any]:
+    """The rows of a page (`_BARE_COLUMNS`) with their sealed bodies, read by the primary key."""
+    keys = ([row[0] for row in rows], [row[1] for row in rows])
+    found = connection.execute(
+        f"SELECT epoch, tag, sealed FROM hub.pr_link WHERE wg_id = %s{KEYS.format(link='pr_link')}", (wg_id, *keys)
+    ).fetchall()
+    bodies = {(row[0], row[1]): row[2] for row in found}
+    return [(*row[:2], bodies.get((row[0], row[1])), *row[3:]) for row in rows]
+
+
+def _conditions(
+    wg_id: UUID,
+    *,
+    task_id: UUID | None,
+    open_only: bool,
+    obligation_only: bool,
+    person: UUID | None,
+    bound: datetime | None,
+) -> tuple[str, list[object]]:
+    """The condition on the links of a list (`list_links`) and its parameters."""
+    where = "wg_id = %s"
+    params: list[object] = [wg_id]
+    if task_id is not None:
+        # the task's own links, and the links of closed tasks it is the watching task of (ADR-608, "Adopted links")
+        where += (
+            " AND (task_id = %s OR ((epoch, tag) IN (SELECT i.epoch, i.tag FROM hub.pr_involvement i"
+            f" WHERE i.wg_id = %s AND i.task_id = %s) AND {watch.watched_for('pr_link')}))"
+        )
+        params = [*params, task_id, wg_id, task_id, task_id]
+    if open_only and task_id is not None:
+        where += OPEN_FILTER
+    if obligation_only:
+        where, params = where + obligations.OPEN_FILTER, [*params, wg_id, wg_id]
+    if person is not None:
+        where, params = where + person_filter(), [*params, person]
+    if bound is not None:
+        where, params = where + age_filter(), [*params, bound]
+    return where, params
+
+
+def _items(
+    connection: Connection,
+    wg_id: UUID,
+    rows: list[Any],
+    *,
+    now: datetime,
+    online_seconds: int,
+    task_id: UUID | None,
+    by_person: bool,
+) -> list[dict[str, Any]]:
+    """The `pr_link_row` of each row of a page with what the hub knows of it (`list_links`)."""
+    keys = [(row[0], row[1]) for row in rows]
+    # the watch, untold and auto-merge facts are read for the page's keys only; the figures of every counted open link
+    # come from aggregates by the same rules (`open_counts`, ADR-1191 section 6)
+    found = watch.watches(connection, wg_id, keys, now=now)
+    untold = watch.untold(connection, wg_id, keys, now=now, online_seconds=online_seconds)
+    merges = automerge.views(connection, wg_id, keys)  # ADR-695 section 10 point 7
+    owed = obligations.views(connection, wg_id, keys)  # ADR-1153
+    return [
+        {
+            **_link_row(row),
+            "watch": found.get((row[0], row[1])),
+            "untold": untold.get((row[0], row[1])),
+            "auto_merge": merges[(row[0], row[1])],
+            "obligation": owed[(row[0], row[1])],
+            "assignee_id": None if row[9] is None else str(row[9]),
+            "stale": _stale(row, found.get((row[0], row[1])), now),
+            **({} if task_id is None or row[3] == task_id else {"watching_task_id": str(task_id)}),
+            **({"person_id": str(row[10])} if by_person else {}),
+        }
+        for row in rows
+    ]
+
+
+def _total(connection: Connection, source: str, where: str, params: Sequence[object]) -> int:
+    """The number of the links of a list, `LINKS_TOTAL_MAX` + 1 for every number above `LINKS_TOTAL_MAX`: the count
+    ends there, however many links a workgroup ever had (ADR-1191)."""
+    statement = f"SELECT count(*) FROM (SELECT 1 FROM {source} WHERE {where} LIMIT %s) counted"
+    found = cast(tuple[int], connection.execute(statement, (*params, LINKS_TOTAL_MAX + 1)).fetchone())
+    return found[0]
 
 
 def list_links(
@@ -954,6 +1199,9 @@ def list_links(
     person: UUID | None = None,
     open_people_too: bool = False,
     older: str | None = None,
+    choice: Choice = EVERY_NEWEST,
+    total: bool = False,
+    people: int | None = None,
 ) -> dict[str, Any]:
     """`{items: [pr_link_row], next_cursor}` of a workgroup or of one of its tasks, newest first (module docstring);
     `now` is the hub's time, by which each row's `watch` says whether its state is current (`watch.watches`) and its
@@ -975,13 +1223,23 @@ def list_links(
     per responsible person, counted from the very rows of `counts` (`open_people`), so no statement is added. `older`
     (the query `age` of the feature `pulls_age_filter`, one of `agent_hub.pulls.age.AGES`, ADR-1516 section 11) keeps
     only the links whose pull request was opened before `now` minus that bound (`age_filter`), alone or with
-    `person`: in the rows, `next_cursor`, every figure of `counts`, `stale_people` and `open_people` alike."""
+    `person`: in the rows, `next_cursor`, every figure of `counts`, `stale_people` and `open_people` alike.
+
+    `choice` (contracts/changes/LISTS-LINKED-PULLS.md; a workgroup's open list only) orders and filters the open links
+    by what the hub knows of each (`OpenFacts`): every page reads every open link once without its body, its facts in
+    two statements, and the body of the page's rows. `counts`, `stale_people` and `open_people` keep counting every
+    open link of the person and age, whatever `choice`. With `total` the first page of any list says how many links
+    the list holds with all its filters (`_total`); with `people` the first page of the open list names only that many
+    persons of `stale_people` and `open_people` (`_people`)."""
     column = responsible_sql() if by_person else "NULL"
     bound = None if older is None else now - timedelta(hours=cast(int, age.hours(older)))
-    where = "wg_id = %s"
-    params: list[object] = [wg_id]
-    source, inner = "hub.pr_link", []
-    if open_only and task_id is None:
+    place = None if cursor is None else _place(cursor, choice.sort)
+    of_workgroup = open_only and task_id is None
+    where, params = _conditions(
+        wg_id, task_id=task_id, open_only=open_only, obligation_only=obligation_only, person=person, bound=bound
+    )
+    source = "hub.pr_link"
+    if of_workgroup:
         # a pull request linked under several key epochs is one row of the workgroup's open list: the link that stands
         # for it (`same.counted_link`), with the age of its oldest link that has not ended (`same.opened`) as the row's
         # `created_at`, by which the rows are ordered, paged and counted stale (contracts/changes/PR-LINK-SAME.md);
@@ -992,75 +1250,59 @@ def list_links(
             f" {same.opened('pr_link')} AS created_at, outcome, outcome_at, assignee_id FROM hub.pr_link"
             f" WHERE pr_link.wg_id = %s{OPEN_FILTER}{same.counted_link()}) pr_link"
         )
-        inner = [wg_id]
-    if task_id is not None:
-        # the task's own links, and the links of closed tasks it is the watching task of (ADR-608, "Adopted links")
-        where += (
-            " AND (task_id = %s OR ((epoch, tag) IN (SELECT i.epoch, i.tag FROM hub.pr_involvement i"
-            f" WHERE i.wg_id = %s AND i.task_id = %s) AND {watch.watched_for('pr_link')}))"
-        )
-        params = [*params, task_id, wg_id, task_id, task_id]
-    if open_only and task_id is not None:
-        where += OPEN_FILTER
-    if obligation_only:
-        where, params = where + obligations.OPEN_FILTER, [*params, wg_id, wg_id]
-    if person is not None:
-        where, params = where + person_filter(), [*params, person]
-    if bound is not None:
-        where, params = where + age_filter(), [*params, bound]
-    if cursor is not None:
-        at, epoch, tag = decode_cursor(cursor)
-        where, params = where + ' AND (created_at, epoch, tag COLLATE "C") < (%s, %s, %s)', [*params, at, epoch, tag]
+        params = [wg_id, *params]
     # the first page of a workgroup's open list also counts every open pull request (`counts`, PR-AGE-RESPONSIBLE, and
     # `stale_people`, PR-STALE-BY-PERSON): one statement reads its counted link (`same.counted_link`, PR-LINK-SAME), so
     # the page's rows, the figures and the persons come from one snapshot and agree in one answer even while links
     # change; the page is its first rows, and only they carry the wide sealed body (`_PAGE_SEALED`), the other rows only
     # what the figures read. `open`, `stale` and `stale_people` are counted from these rows; the facts of the other
     # figures come from aggregates (`open_counts`), never from reading every counted link's facts (ADR-1191 section 6).
-    counting = open_only and task_id is None and cursor is None
-    if counting:
+    counting = of_workgroup and cursor is None
+    facts: OpenFacts | None = None
+    matching: int | None = None
+    if of_workgroup and not choice.plain:
+        every = connection.execute(
+            f"SELECT {_BARE_COLUMNS}, assignee_id, {column} FROM {source} WHERE {where}{_LINK_ORDER}", params
+        ).fetchall()
+        facts = open_facts(connection, wg_id, every, now=now)
+        matched = [row for row in every if facts.matches(row, choice)]
+        matching = len(matched)
+        rows = _with_bodies(connection, wg_id, _chosen(matched, facts, choice.sort, place)[: limit + 1])
+    elif counting:
         every = connection.execute(
             f"SELECT {_COUNTED_COLUMNS}, assignee_id, {column} FROM {source} WHERE {where}{_LINK_ORDER}",
-            (limit, *inner, *params),
+            (limit, *params),
         ).fetchall()
+        matching = len(every)
         rows = every[: limit + 1]
     else:
+        after = "" if place is None else ' AND (created_at, epoch, tag COLLATE "C") < (%s, %s, %s)'
         rows = every = connection.execute(
-            f"SELECT {_LINK_COLUMNS}, assignee_id, {column} FROM {source} WHERE {where}{_LINK_ORDER} LIMIT %s",
-            (*inner, *params, limit + 1),
+            f"SELECT {_LINK_COLUMNS}, assignee_id, {column} FROM {source} WHERE {where}{after}{_LINK_ORDER} LIMIT %s",
+            (*params, *(() if place is None else place[:3]), limit + 1),
         ).fetchall()
     last = rows[limit - 1] if len(rows) > limit else None
-    keys = [(row[0], row[1]) for row in rows[:limit]]
-    # the watch, untold and auto-merge facts are read for the page's keys only; the figures of every counted open link
-    # come from aggregates by the same rules (`open_counts`, ADR-1191 section 6)
-    found = watch.watches(connection, wg_id, keys, now=now)
-    untold = watch.untold(connection, wg_id, keys, now=now, online_seconds=online_seconds)
-    merges = automerge.views(connection, wg_id, keys)  # ADR-695 section 10 point 7
-    owed = obligations.views(connection, wg_id, keys)  # ADR-1153
+    rank = 0 if facts is None or last is None else facts.rank(last)
+    page = rows[:limit]
     answer: dict[str, Any] = {
-        "items": [
-            {
-                **_link_row(row),
-                "watch": found.get((row[0], row[1])),
-                "untold": untold.get((row[0], row[1])),
-                "auto_merge": merges[(row[0], row[1])],
-                "obligation": owed[(row[0], row[1])],
-                "assignee_id": None if row[9] is None else str(row[9]),
-                "stale": _stale(row, found.get((row[0], row[1])), now),
-                **({} if task_id is None or row[3] == task_id else {"watching_task_id": str(task_id)}),
-                **({"person_id": str(row[10])} if by_person else {}),
-            }
-            for row in rows[:limit]
-        ],
-        "next_cursor": None if last is None else _cursor(last[6], last[0], last[1]),
-        "titles": titles(connection, wg_id, list(dict.fromkeys(row[3] for row in rows[:limit]))),
+        "items": _items(
+            connection, wg_id, page, now=now, online_seconds=online_seconds, task_id=task_id, by_person=by_person
+        ),
+        "next_cursor": None if last is None else _cursor(last[6], last[0], last[1], choice.sort, rank),
+        "titles": titles(connection, wg_id, list(dict.fromkeys(row[3] for row in page))),
     }
     if counting:
-        answer["counts"] = open_counts(connection, wg_id, every, now=now, person=person, opened_before=bound)
+        answer["counts"] = (
+            open_counts(connection, wg_id, every, now=now, person=person, opened_before=bound)
+            if facts is None
+            else _facts_counts(every, facts, now)
+        )
         if by_person:
-            answer["stale_people"] = stale_people(every, now=now)
-            if open_people_too:
-                answer["open_people"] = open_people(every)
+            answer.update(_people(every, now=now, limit=people, open_too=open_people_too))
+    if total and cursor is None:
+        if matching is None:  # a list that ends on its first page is counted by its rows
+            matching = len(rows) if last is None else _total(connection, source, where, params)
+        answer["total"] = min(matching, LINKS_TOTAL_MAX + 1)
     return answer
 
 
@@ -1093,6 +1335,23 @@ def open_people(every: list[Any]) -> list[dict[str, Any]]:
     for row in every:
         found[str(row[10])] = found.get(str(row[10]), 0) + 1
     return [{"person_id": person, "count": count} for person, count in sorted(found.items(), key=_by_count)]
+
+
+def _people(every: list[Any], *, now: datetime, limit: int | None, open_too: bool) -> dict[str, Any]:
+    """The open links per person on the first page of a workgroup's open list: `stale_people` and, with `open_too`,
+    `open_people`. With `limit` (the query `people`) only the first `limit` persons of each with the number of persons
+    in all (`stale_people_total`, `open_people_total`), and each person of `open_people` also carries `stale`, the
+    links of it older than `STALE_AFTER`: the first persons of the two lists need not be the same."""
+    stale = stale_people(every, now=now)
+    opened = open_people(every) if open_too else None
+    if limit is None:
+        return {"stale_people": stale, **({} if opened is None else {"open_people": opened})}
+    answer: dict[str, Any] = {"stale_people": stale[:limit], "stale_people_total": len(stale)}
+    if opened is not None:
+        old = {entry["person_id"]: entry["count"] for entry in stale}
+        answer["open_people"] = [{**entry, "stale": old.get(entry["person_id"], 0)} for entry in opened[:limit]]
+        answer["open_people_total"] = len(opened)
+    return answer
 
 
 def _by_count(item: tuple[str, int]) -> tuple[int, str]:
@@ -1180,9 +1439,7 @@ def untold_count_of(
     those keys alone (`KEYS`), which the caller's statement found with the person and the age already."""
     bound = now - timedelta(seconds=watch.BOUND_S)
     if keys is not None:
-        statement = watch._UNTOLD_COUNT + KEYS.format(link="l").replace("%s", "%(epochs)s", 1).replace(
-            "%s", "%(tags)s", 1
-        )
+        statement = watch._UNTOLD_COUNT + _UNTOLD_KEYS
         found = connection.execute(statement, {"wg": wg_id, "bound": bound, "epochs": keys[0], "tags": keys[1]})
         return int(cast(tuple[int], found.fetchone())[0])
     # the counted link of each pull request only (`same.counted`, contracts/changes/PR-LINK-SAME.md), so a pull request

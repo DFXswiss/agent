@@ -30,6 +30,31 @@
       "description": "contracts/changes/PULLS-AGE-FILTER.md, only while the feature pulls_age_filter is on (off: no parameter of the route, 400 request_invalid) and only with state open or obligation and without task (else 400 request_invalid): only the links whose pull request was opened more than 24 hours, 3 days or 7 days before the hub's time (GitHub's time of opening of the pull request the link's involvement rows name in the clear, else the link's own time), alone or with person, in the rows, next_cursor, counts, stale_people and open_people alike",
       "type": "string",
       "enum": ["24h", "3d", "7d"]
+    },
+    "sort": {
+      "description": "contracts/changes/LISTS-LINKED-PULLS.md, only with state open and without task (else 400 request_invalid): the order of the rows; newest (the order without it), oldest, or need: what needs a person first - a conflict, a link past the bound of ADR-608, a stopped auto-merge, a state not known yet, then the clean ones, newest first within each",
+      "type": "string",
+      "enum": ["newest", "oldest", "need"]
+    },
+    "kept": {
+      "description": "contracts/changes/LISTS-LINKED-PULLS.md, only with state open and without task (else 400 request_invalid): only the links with this kept watch state, untold (past the bound of ADR-608) or unknown (no state kept yet), in the rows, next_cursor and total; counts, stale_people and open_people stay those of every open link",
+      "type": "string",
+      "enum": ["conflict", "untold", "checking", "clean", "unknown"]
+    },
+    "auto": {
+      "description": "contracts/changes/LISTS-LINKED-PULLS.md, only with state open and without task (else 400 request_invalid): only the links whose auto_merge.state is this one, in the rows, next_cursor and total; counts, stale_people and open_people stay those of every open link",
+      "type": "string",
+      "enum": ["waiting", "merging", "stopped"]
+    },
+    "total": {
+      "description": "contracts/changes/LISTS-LINKED-PULLS.md: the first page also answers total, for every list of the route; with cursor nothing more is answered",
+      "type": "string",
+      "enum": ["true"]
+    },
+    "people": {
+      "description": "contracts/changes/LISTS-LINKED-PULLS.md, only with state open and without task (else 400 request_invalid): only the first people of stale_people and open_people, 1 to 50, with the number of persons in all",
+      "type": "string",
+      "pattern": "^([1-9]|[1-4][0-9]|50)$"
     }
   },
   "required": [],

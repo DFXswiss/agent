@@ -1,0 +1,197 @@
+"""The ordered, filtered and counted lists of linked pull requests answer within 100 ms (KONZEPT E-87, ADR-1191 section
+6; contracts/changes/LISTS-LINKED-PULLS.md): `GET /v1/workgroups/{wg}/pr-links` with `sort`, `kept`, `auto`, `total` and
+`people` - the preview of 10 rows of a page, every page of a list page in each order and with each filter, alone, with a
+person and with an age -, the total of every link a workgroup ever had, and the preview of the open obligations.
+
+The volume is the one of `test_pr_age_filter_timing` (620 open links over 1000 tasks of several persons and agents,
+beside 6000 links that ended, with involvement rows), here with a kept state for three of four open links and a stored
+auto-merge state for every third, and `MORE` further ended links, so the count of every link meets its end
+(`agent_hub.contexts.store.LINKS_TOTAL_MAX`); the obligations are the volume of `test_merge_obligations_timing`.
+
+Each request is measured once, from the client's call to its answer through the hub app, and every single one must hold
+the bound - no percentile and no second round (ADR-1191 section 2); one read of the preview before is checked and not
+measured. The hub's own recording of every statement (`agent_hub.http.timing`) must hold the bound as well, and the test
+prints the figures the pull request names. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests
+marked `timing`")."""
+
+from __future__ import annotations
+
+import itertools
+import time
+from collections.abc import Callable
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_hub.contexts import store
+from agent_hub.http import timing
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
+from tests.platform.hub.contexts.test_merge_obligations_timing import LINKS, OPEN_EVERY
+from tests.platform.hub.contexts.test_merge_obligations_timing import SEEDED as OBLIGATIONS_SEEDED
+from tests.platform.hub.contexts.test_merge_obligations_timing import seed as obligations_seed
+from tests.platform.hub.contexts.test_pr_age_filter_timing import involve
+from tests.platform.hub.contexts.test_pr_stale_people_timing import OPEN, SEEDED, seed
+from tests.platform.hub.quiet import quiet
+
+BOUND_MS = 100.0
+RUNS = 20
+"""Measured reads of each preview."""
+LIMIT = 50
+"""Rows per page of a list page."""
+MORE = 6000
+"""Links that ended beside those of `seed`: more than `LINKS_TOTAL_MAX` in all."""
+ROUTE = "GET /v1/workgroups/{wg}/pr-links"
+PREVIEW = {"state": "open", "limit": "10", "total": "true", "people": "10"}
+Read = Callable[[dict[str, str]], tuple[dict[str, Any], float]]
+
+
+def facts(owner: psycopg.Connection[Any], checkpoints: Checkpoints) -> None:
+    """The kept and the auto-merge states of the open links, and `MORE` links that ended (module docstring)."""
+    scene = checkpoints.scene
+    owner.execute(
+        "CREATE TEMP TABLE open_link AS SELECT row_number() OVER (ORDER BY l.tag) AS n, l.epoch, l.tag"
+        " FROM hub.pr_link l WHERE l.wg_id = %s AND l.outcome IS NULL AND NOT EXISTS (SELECT 1 FROM hub.pr_link_watch w"
+        " WHERE w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag)",
+        (scene.wg,),
+    )
+    owner.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since)"
+        " SELECT %s, epoch, tag, s.state, CASE WHEN s.state = 'conflict' THEN repeat('A', 43) END, now(), now(),"
+        " CASE WHEN s.state = 'conflict' THEN now() - make_interval(mins => n::int) END FROM open_link,"
+        " LATERAL (SELECT (ARRAY['clean', 'conflict', 'checking'])[(n %% 4)::int] AS state) s WHERE n %% 4 > 0",
+        (scene.wg,),
+    )
+    owner.execute(
+        "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, refusals, updated_at)"
+        " SELECT %s, epoch, tag, CASE WHEN n %% 2 = 0 THEN 'waiting' ELSE 'stopped' END, NULL, 0, now()"
+        " FROM open_link WHERE n %% 3 = 0",
+        (scene.wg,),
+    )
+    owner.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, linked_by, sealed, created_at, outcome,"
+        " outcome_at, outcome_seen_at) SELECT l.wg_id, l.epoch, substr(md5('more' || l.tag) || md5(l.tag), 1, 43),"
+        " l.task_id, l.session_id, l.linked_by, l.sealed, l.created_at - interval '30 days', 'merged', now(), now()"
+        " FROM hub.pr_link l WHERE l.wg_id = %s ORDER BY l.created_at, l.tag LIMIT %s",
+        (scene.wg, MORE),
+    )
+    owner.execute("ANALYZE hub.pr_link, hub.pr_link_watch, hub.auto_merge_state")
+
+
+def reader(checkpoints: Checkpoints) -> Read:
+    path = f"/v1/workgroups/{checkpoints.scene.wg}/pr-links"
+
+    def read(params: dict[str, str]) -> tuple[dict[str, Any], float]:
+        start = time.perf_counter()
+        response = checkpoints.scene.reader.browser.get(path, params=params, extensions=NOT_CONTRACT)
+        took = (time.perf_counter() - start) * 1000
+        assert response.status_code == 200, response.text
+        return dict(response.json()), took
+
+    return read
+
+
+def pages(read: Read, query: dict[str, str]) -> tuple[int, list[float]]:
+    """The number of the rows of a list and the time of each of its pages; the first page's `total` is that number."""
+    count, total = 0, 0
+    took: list[float] = []
+    cursor: str | None = None
+    while True:
+        params = {**query, "limit": str(LIMIT), "total": "true", **({"cursor": cursor} if cursor else {})}
+        answer, ms = read(params)
+        took.append(ms)
+        count += len(answer["items"])
+        total = answer.get("total", total)
+        cursor = answer["next_cursor"]
+        if cursor is None:
+            assert count == total, query
+            return count, took
+
+
+def hold(figures: timing.Timings, measured: dict[str, list[float]]) -> None:
+    """Print the slowest request of each kind and the slowest statement, and hold every one to the bound."""
+    statements = [kept for kept in figures.snapshot().statements if kept.owner == ROUTE]
+    longest = max(statements, key=lambda kept: kept.largest)
+    kinds = "; ".join(f"{name} {len(took)}, slowest {max(took):.1f} ms" for name, took in measured.items())
+    print(
+        f"{ROUTE}: {kinds}; {sum(kept.count for kept in statements)} statements, the longest"
+        f" {longest.largest * 1000:.1f} ms ({longest.shape.text!r})"
+    )
+    for name, took in measured.items():
+        assert max(took) <= BOUND_MS, f"a read ({name}) took {max(took):.1f} ms ({sorted(took)})"
+    assert longest.largest * 1000 <= BOUND_MS, f"a statement over {BOUND_MS} ms: {longest}"
+
+
+@pytest.mark.timing
+def test_the_ordered_and_filtered_open_lists_answer_within_100_ms(
+    checkpoints: Checkpoints,
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # the seed writes as the owner of the tables, outside the hub's pool: its bulk statements are no hub statements
+    with monkeypatch.context() as seeding:
+        seeding.setattr(checkpoints.outbox.desk, "execute", lambda query, *params: owner.execute(query, params))
+        seed(checkpoints)
+    involve(owner, checkpoints)
+    facts(owner, checkpoints)
+    tables = ("hub.pr_involvement", "hub.core_pull", "hub.core_pull_task", "hub.core_repo", "hub.auto_merge_state")
+    quiet(migrated_db, *SEEDED, *tables)  # the seed's checkpoints and autovacuum before the first timed call
+    read = reader(checkpoints)
+    first, _took = read({**PREVIEW, "sort": "need"})
+    assert (len(first["items"]), first["total"], first["counts"]["open"]) == (10, OPEN, OPEN)
+    assert first["items"][0]["watch"]["state"] == "conflict"
+    persons = [entry["person_id"] for entry in first["open_people"]]
+    assert len(persons) == first["open_people_total"] > 2
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    measured: dict[str, list[float]] = {"previews": [], "of a person": [], "of an age": [], "pages": [], "every": []}
+    for sort in store.SORTS:
+        measured["previews"] += [read({**PREVIEW, "sort": sort})[1] for _ in range(RUNS)]
+        measured["of an age"] += [read({**PREVIEW, "sort": sort, "age": "24h"})[1] for _ in range(RUNS)]
+        measured["of a person"] += [read({**PREVIEW, "sort": sort, "person": person})[1] for person in persons]
+        count, took = pages(read, {"state": "open", "sort": sort})
+        assert count == OPEN
+        measured["pages"] += took
+    sizes: list[int] = []
+    for name, value in itertools.chain((("kept", one) for one in store.KEPT), (("auto", one) for one in store.AUTO)):
+        count, took = pages(read, {"state": "open", "sort": "need", name: value})
+        sizes.append(count)
+        measured["pages"] += took
+    assert max(sizes) < OPEN
+    assert sum(size > 0 for size in sizes) == len(sizes) - 1, sizes  # no link is `merging`
+    for _ in range(RUNS):
+        answer, ms = read({"limit": "10", "total": "true"})
+        assert answer["total"] == store.LINKS_TOTAL_MAX + 1
+        measured["every"].append(ms)
+    hold(figures, measured)
+
+
+@pytest.mark.timing
+def test_the_preview_of_the_open_obligations_answers_within_100_ms(
+    checkpoints: Checkpoints,
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`?state=obligation&limit=10&total=true`, alone, with each person and with an age, on 200 open obligations beside
+    20,000 of other workgroups."""
+    scene = checkpoints.scene
+    obligations_seed(checkpoints, owner, [])
+    quiet(migrated_db, *OBLIGATIONS_SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    read = reader(checkpoints)
+    preview = {"state": "obligation", "limit": "10", "total": "true"}
+    owed = (LINKS // 2) // OPEN_EVERY
+    first, _took = read(preview)
+    assert (len(first["items"]), first["total"]) == (10, owed)
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    measured: dict[str, list[float]] = {"previews": [], "of a person": [], "of an age": []}
+    for _ in range(RUNS):
+        measured["previews"].append(read(preview)[1])
+        measured["of an age"].append(read({**preview, "age": "24h"})[1])
+        of_writer, ms = read({**preview, "person": scene.writer.id})
+        assert of_writer["total"] == owed
+        measured["of a person"].append(ms)
+    hold(figures, measured)
