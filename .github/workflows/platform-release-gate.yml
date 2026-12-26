@@ -27,7 +27,7 @@
 # the head could not be read. The item `response times` is judged the same way for the measurement of every endpoint of
 # the hub (scripts/response_times_check.py, docs/platform/measurements/response-times.csv); a duration over 100 ms is
 # named there and does not decide. A row of either list that is ignored until a time ahead (ADR-2777) holds neither item
-# back; both count and name these rows.
+# back; both count these rows, and the job summary names each with its result and time.
 # A record kind without any entry is `pending` ("not recorded yet"), one that passes
 # the record rule below is `success`, a `fail` or a blocked entry is `failure` with its fixed reason. The overall
 # `release gate` is `success` only when every item (the light checks and the head included) is `success`, `failure`
@@ -87,8 +87,10 @@
 # `release source branch` fails every pull request into main from another one, so no pull request brings a gate of its
 # own that lets it into main.
 #
-# Every judging run looks up the open release pull requests staging -> main of this repository through the API, judges
-# each, posts the statuses that changed and ends green; with none it posts nothing.
+# Every judging run judges the pull request that started it at the commit of its event (PULL_NUMBER, PULL_HEAD), posts
+# the statuses that changed on that commit and ends green; it looks for no other pull request, and when its own is not
+# open into main it posts nothing. A re-run judges the same commit again, so a newer commit whose run GitHub
+# dropped keeps no status, which holds the merge, until the pull request is closed and reopened or gets a commit.
 #
 # Order without a cancelled check: no run of this workflow is in a shared concurrency group, so GitHub cancels none of
 # them; a superseded run that GitHub cancelled would leave a cancelled check run on the newest staging commit, and
@@ -98,9 +100,9 @@
 # last and only it posts after a newer one started; a judging run is one whose job `release gate run` was not skipped.
 # A re-run keeps the ID of its run, so a re-run of an older run ends as superseded: the newest run is the one to re-run.
 # A run that breaks anywhere - an API error, a wait longer than ORDER_WAIT_SECONDS for an older run, or a judgement
-# that is not done JUDGE_SECONDS after the start of the script - sets the overall status of every open release pull
-# request it can read to pending before it ends red (fail closed), so an older run it superseded never leaves an older
-# `success` standing. JUDGE_SECONDS bounds the checks of the two lists and every call of GitHub together: what hangs
+# that is not done JUDGE_SECONDS after the start of the script - sets the overall status of its commit to pending
+# before it ends red (fail closed), so an older run it superseded never leaves an older `success` standing.
+# JUDGE_SECONDS bounds the checks of the two lists and every call of GitHub together: what hangs
 # then is ended, and nothing more is judged. A run that broke has CLOSING_SECONDS more for that `pending`, whose text
 # names the time limit when it ran out. Both end before the limit of the job, because a run the job limit kills posts
 # nothing.
@@ -194,6 +196,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          PULL_NUMBER: ${{ github.event.pull_request.number }}
+          PULL_HEAD: ${{ github.event.pull_request.head.sha }}
           SERVER: ${{ github.server_url }}
           # Bound the wait for older judgments. An undecided head stays pending until this check runs again.
           ORDER_WAIT_SECONDS: "15"
@@ -589,7 +593,8 @@ jobs:
                   with open(answer, encoding="utf-8") as file:
                       verdict = json.load(file)
               passed = done.returncode == 0 and verdict["verdict"] == "passed"
-              if verdict["verdict"] != "error" and not passed:
+              # the report of a red list says what to do; the one of a green list names its ignored rows
+              if verdict["verdict"] != "error" and (not passed or verdict.get("ignored")):
                   summarize(done.stdout)
               state = "success" if passed else "pending" if verdict["verdict"] == "error" else "failure"
               return item(name, None, state, verdict["message"], url, kind)
@@ -748,17 +753,55 @@ jobs:
 
           def publish(repo, pull, allowed):
               """Post the overall status when it changed, and an item status only where one already stands on
-              the head; write the job summary. A run that breaks sets the overall status to pending (fail closed)
-              before it ends red; a superseded run stops without a post."""
+              the head; write the job summary."""
               head = pull["head"]["sha"]
+              items, verdict = judge(repo, pull, allowed)
+              current = statuses(repo, head)
+              report(pull, items, verdict)
+              for entry in items:
+                  if entry["context"] and entry["context"] in current:
+                      post(repo, head, entry, current)
+              post(repo, head, verdict, current)
+
+
+          def stop(text):
+              print(f"release gate: {text}")
+              sys.exit(1)
+
+
+          def own_pull():
+              """The number and the head commit of the pull request whose event started this run; a re-run has the same
+              ones."""
+              number, head = os.environ.get("PULL_NUMBER", ""), os.environ.get("PULL_HEAD", "")
+              if not number.isdigit() or not SHA.fullmatch(head):
+                  stop("no pull request of its own; nothing judged")
+              return number, head
+
+
+          def release_pull(repo, number, head):
+              """The pull request `number` as this run judges it, at the commit `head` of its event, or None when it is
+              not open into main any more. A newer commit has a run of its own."""
+              pull = api(f"repos/{repo}/pulls/{number}")
+              if pull.get("state") != "open" or (pull.get("base") or {}).get("ref") != "main":
+                  return None
+              return {**pull, "head": {**pull["head"], "sha": head}}
+
+
+          def judge_own(repo):
+              """One judging run: keep the order of the runs and judge the pull request that started it, at the commit
+              of its event; it starts no suite and no test. A run that breaks sets the overall status of that commit to
+              pending (fail closed) before it ends red, so an older run it superseded never leaves an older `success`
+              standing; a superseded run stops without a post."""
+              number, head = own_pull()
               try:
-                  items, verdict = judge(repo, pull, allowed)
-                  current = statuses(repo, head)
-                  report(pull, items, verdict)
-                  for entry in items:
-                      if entry["context"] and entry["context"] in current:
-                          post(repo, head, entry, current)
-                  post(repo, head, verdict, current)
+                  check_superseded(repo)
+                  wait_for_older(repo)
+                  pull = release_pull(repo, number, head)
+                  if pull is None:
+                      print(f"release gate: pull request #{number} is not open into main; nothing posted")
+                      summarize(f"Pull request #{number} is not open into `main`; nothing judged.")
+                      return
+                  publish(repo, pull, recorders())
               except Superseded:
                   raise
               except Exception as error:
@@ -768,57 +811,9 @@ jobs:
                   raise
 
 
-          def stop(text):
-              print(f"release gate: {text}")
-              sys.exit(1)
-
-
-          def release_pulls(repo):
-              """The open release pull requests staging -> main of this repository (also when the API ignored the
-              filter, only open pull requests into main)."""
-              owner = repo.split("/", 1)[0]
-              query = f"repos/{repo}/pulls?state=open&base=main&head={owner}:staging&per_page=100"
-              return [
-                  pull for pull in lines(query)
-                  if pull.get("state") == "open" and (pull.get("base") or {}).get("ref") == "main"
-              ]
-
-
-          def judge_all(repo):
-              """One judging run: keep the order of the runs and judge every open release pull request; it starts no
-              suite and no test."""
-              pulls = None
-              try:
-                  check_superseded(repo)
-                  wait_for_older(repo)
-                  pulls = release_pulls(repo)
-              except Superseded:
-                  raise
-              except Exception as error:
-                  # fail closed: a broken run sets every open release pull request it can read to pending, so an
-                  # older run it superseded never leaves an older `success` standing
-                  text = close(error)
-                  if pulls is None:
-                      try:
-                          pulls = release_pulls(repo)
-                      except Exception:
-                          pulls = []
-                  for pull in pulls:
-                      wanted = item(CONTEXT, CONTEXT, "pending", text, os.environ.get("RUN_URL", ""))
-                      post(repo, pull["head"]["sha"], wanted, {}, ordered=False)
-                  raise
-              if not pulls:
-                  print("release gate: no open release pull request staging -> main; nothing posted")
-                  summarize("No open release pull request `staging` -> `main`; nothing judged.")
-                  return
-              allowed = recorders()
-              for pull in pulls:
-                  publish(repo, pull, allowed)
-
-
           def main():
               try:
-                  judge_all(os.environ["REPO"])
+                  judge_own(os.environ["REPO"])
               except Superseded as newer:
                   # a newer run judges the same state later; this run ends green, never cancelled, so no cancelled
                   # check run stays on the newest commit
