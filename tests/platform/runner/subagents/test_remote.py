@@ -2252,6 +2252,12 @@ def test_a_request_the_pull_has_not_reached_is_asked_for_by_its_operation(rig: R
         prompts = [{"operation_id": request, "params_event_id": uuid7(), "triggered_by": None}]
         inbox = inbox_for(env.context)
         assert inbox is not None
+        async with env.pool.connection() as conn:  # the workgroup's scope has begun
+            await conn.execute(
+                "INSERT INTO runner.inbox_cursor (scope_id, scope_seq) VALUES (%s, 1)"
+                " ON CONFLICT (scope_id) DO NOTHING",
+                (WG,),
+            )
         async with inbox.lock:  # a pull that runs
             await found.controller.reconcile(placed_state(found, child, prompts), Book())
             await asyncio.wait([found.controller.remote.placing[child]], timeout=30)

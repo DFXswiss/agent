@@ -95,6 +95,60 @@ def test_the_cursor_of_a_blocked_or_unfinished_scope_is_never_set_to_the_head(
     asyncio.run(body())
 
 
+def test_a_scope_whose_org_stops_during_the_pull_keeps_its_cursor(rig: Rig) -> None:
+    """An event of one scope stops the organization, so what the page brought of the other scope is left unread: neither
+    cursor passes it, and it comes once the stop is over."""
+
+    async def body() -> None:
+        world, spec, head = history(3)
+        wg = spec.default_wg
+        first, second = sorted([wg, spec.org])  # the order of the page
+        async with rig.env(world) as env:
+            recorder = Recorder(KINDS | {"org.profile"})
+            inbox = await ready(env, recorder)
+            await inbox.pull_all()
+            before = await cursors(env)
+            assert before == {wg: head, spec.org: 1}
+
+            def event(scope_id: str, label: str, **extra: Any) -> dict[str, Any]:
+                if scope_id == wg:
+                    return prompt(spec, label=label, **extra)
+                return seal(spec, "alice", "org.profile", scope="org", label=label, body={"name": "n"}, **extra)
+
+            world.add_event(first, before[first] + 1, event(first, "stops", lh=99))
+            world.add_event(second, before[second] + 1, event(second, "unread"))
+            handled = len(recorder.seen)
+            assert await inbox.pull_all() == 0
+            book = env.context.org_book
+            assert book.stopped == {spec.org: "log_fork"}
+            assert await cursors(env) == before
+            assert (len(recorder.seen), inbox.drained.get(second) == inbox.started) == (handled, False)
+            # the stop is over (the event that caused it is gone): the event left unread is handed over
+            book.stopped.clear()
+            world.events[first].pop()
+            assert await inbox.pull_all() == 1
+            assert (recorder.seen[-1].scope_id, recorder.seen[-1].scope_seq) == (second, before[second] + 1)
+
+    asyncio.run(body())
+
+
+def test_a_scope_that_has_not_begun_is_left_to_its_begin(rig: Rig) -> None:
+    async def body() -> None:
+        world, spec, head = history(3)
+        wg = spec.default_wg
+        async with rig.env(world) as env:
+            recorder = Recorder(KINDS)
+            inbox = await ready(env, recorder)
+            asked = len(pulls(env))
+            assert await inbox.fetch(wg, ("prompt",), upto=head, ahead=True) == 0
+            assert (len(pulls(env)), recorder.seen) == (asked, [])  # none of the scope's history
+            await inbox.pull_all()
+            assert (await cursors(env))[wg] == head
+            assert await inbox.fetch(wg, ("prompt",), after=head - 1, upto=head, ahead=True) == 1
+
+    asyncio.run(body())
+
+
 def test_a_named_event_above_the_cursor_is_fetched_while_a_pull_runs(rig: Rig) -> None:
     """The prompts of one task behind a backlog of consumed events, the inbox's lock held by a pull that runs: they
     come in their order, after the setting that may restrict them, and nothing else is read. The cursor stays, and the

@@ -6,7 +6,8 @@ assigned to in acting orgs and their org scopes), one cursor per scope (`runner.
 `scope_seq` handled). `pull_all` repeats `GET /v1/device/pull?cursor=<scope>:<seq>&...` until the hub answers
 `more:false` or nothing advances. It asks only for the kinds a consumer is registered for (`kinds`), and for the
 present position of every scope (`heads=true`, read in the same snapshot as the page): a scope the hub has nothing left
-of gets its cursor set to that position. So the device passes any number of events nobody here reads - the tool calls,
+of gets its cursor set to that position, unless the device left the scope or stopped its org during the pull: what it
+did not read then stays above the cursor. So the device passes any number of events nobody here reads - the tool calls,
 files and hooks of every session of the workgroup, nearly all of its traffic - in one step, without receiving, checking
 or storing one of them. On 2026-12-26 a device handled each of them in a transaction of its own and stood 38,000 events,
 about 20 minutes, behind its workgroup, and the prompts of people waited behind them. Triggers: the `events` hint, the
@@ -86,7 +87,9 @@ pull still has before them, and while a pull runs: a fetch takes no lock of the 
 has a backlog. The cursor stays where it is, and the pull passes the event later. What must be known before such an
 event is brought first, in the same fetch: the workgroup's settings between the cursor and the event (`RIGHTS_KIND`),
 which may restrict what the prompt's turn is allowed, so a fetched event never overtakes them; a membership change
-needs nothing, since the check of the event refreshes the log to its `lh` (step 2). A caller that needs the earlier
+needs nothing, since the check of the event refreshes the log to its `lh` (step 2). A workgroup scope that has not
+begun yet is left to its begin, which loads the settings and names the position: a fetch from 0 would load its history.
+A caller that needs the earlier
 prompts of the task too asks for the task's prompts from the cursor on (`prompts.deliver`). After a restart the pull may
 hand such an event over again: every consumer keeps an event once (`dispatch`).
 
@@ -463,11 +466,13 @@ class Inbox:
                 if not more:
                     # the hub has nothing more of these scopes: the device knows every event of them up to now, and
                     # the cursor passes what it has no consumer for (module docstring)
+                    pulled = book.pull_scopes()
+                    read = [scope_id for scope_id in scopes if scope_id in pulled and scope_id not in blocked]
                     async with conn.transaction():
-                        for scope_id in scopes:
-                            if scope_id not in blocked and ends[scope_id] > cursors[scope_id]:
+                        for scope_id in read:
+                            if ends[scope_id] > cursors[scope_id]:
                                 await save_cursor(conn, scope_id, ends[scope_id])
-                    self.drained.update(dict.fromkeys((scope for scope in scopes if scope not in blocked), number))
+                    self.drained.update(dict.fromkeys(read, number))
                     break
                 if advanced == 0:
                     break
@@ -499,7 +504,10 @@ class Inbox:
         for item in items:
             scopes = run.book.pull_scopes()
             if item.scope_id not in scopes or item.scope_id not in cursors:
+                # also a scope whose org stopped or whose assignment ended since the request: its events are not read,
+                # so its cursor must not pass them (`_pull`)
                 self.line(f"unexpected_scope scope={item.scope_id}")
+                blocked.add(item.scope_id)
                 continue
             if item.scope_id in blocked or item.scope_seq <= cursors[item.scope_id]:
                 continue
@@ -662,8 +670,8 @@ class Inbox:
         """Hand the events of `kinds` (only those of `task` or with `ref` when given) of a scope this device began at
         its present position, after `after` and up to that position (and `upto`), to their consumers (module
         docstring); the number handled now. Nothing to do for a scope pulled from its start. With `ahead` also those
-        above the cursor, which the pull has not reached (module docstring), up to `upto` when given. It waits for no
-        pull. `FetchFailed` when they cannot be read or checked now."""
+        above the cursor, which the pull has not reached (module docstring), up to `upto` when given; nothing for a
+        scope that has not begun yet. It waits for no pull. `FetchFailed` when they cannot be read or checked now."""
         sync = runtime(self.context)
         if sync is None:
             raise FetchFailed("no_runtime")
@@ -672,6 +680,7 @@ class Inbox:
         async with session(self.context.pool) as conn:
             begun = await start_of(conn, scope_id)
             cursor = (await load_cursors(conn, [scope_id]))[scope_id] if ahead else begun
+            waits = ahead and begun == 0 and bool(await unpulled(conn, [scope_id]))
         highest = MAX_SEQ if ahead else begun
         ceiling = highest if upto is None else min(upto, highest)
         after = max(after, cursor) if after >= begun else after
@@ -683,6 +692,8 @@ class Inbox:
             scopes = book.pull_scopes()
             if scope_id not in scopes:
                 raise FetchFailed("scope_not_pulled")
+            if waits:
+                return 0  # its begin comes first (module docstring)
             org, scope = scopes[scope_id]
             run = Run(context=self.context, sync=sync, book=book)
             query = f"&kinds={','.join(kinds)}&limit={limit}{filters}"  # in the caller's order

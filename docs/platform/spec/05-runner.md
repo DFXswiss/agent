@@ -636,6 +636,8 @@ Steps (each idempotent):
   child placed on the device and the result an operation waits for.
   The workgroup's settings between the cursor and such an event come first; the cursor stays, and the pull passes the
   event later without handing it over again.
+  A workgroup scope that has not begun yet is begun first, and a scope the device left or whose organization it stopped
+  during a pull keeps its cursor.
   A runner that announces `wait.self_pull` gets the `events` hint only for the kinds a device consumes (ADR-1191,
   `agent_hub.events.notify.HINTED_KINDS`), so it asks for every pull it waits for itself: a wraps run that stored a
   key (`keys_stored`), a reconcile run whose verified logs give the device a scope its newest pull did not cover
