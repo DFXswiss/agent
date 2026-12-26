@@ -28,5 +28,7 @@ These five are pure: no database, no GitHub call, no clock of its own.
 - `live`: step 5. While the switch `hub_pr_live` is on as well, the job `prflow.live` carries out each recorded GitHub
   write at most once (a claim before the call, the outcome after it) through the writer the hub's start registered for
   the pull request's own organization (`live.OrgWriters`), revalidated against the reader's newest row and the
-  assessment of the head right before the call.
+  assessment of the head right before the call. `runs` picks the workflow runs a write names from what the mirror keeps.
+- `ready_writer`, `full_writer`: the writers the hub's start registers over the one GitHub App's installation, the full
+  one while `hub_pr_live` is on.
 """
