@@ -191,6 +191,7 @@ SPEC_OUTBOX_AUDIT = (
     " vault.ssh"  # ADR-904 stage S1d (contracts/changes/ADR-904.md)
     " vault.telegram"  # ADR-904 stage S2b (contracts/changes/ADR-904.md)
     " mail.write"  # ADR-904 stage S2a (contracts/changes/ADR-904.md)
+    " read.session.read_skill"  # ADR-433 section 4 (contracts/changes/ADR-433-on-demand.md)
 )
 # 03-api.md section 8.1: the session platform tools that read (request_operation writes).
 SPEC_MCP_TOOLS = (
@@ -198,6 +199,7 @@ SPEC_MCP_TOOLS = (
     " request_operation get_operation list_operations"
     " get_usage list_audit list_workgroup_operations get_metrics"  # ADR-097 section 3 (contracts/changes/KOR-53.md)
     " get_subagent_result"
+    " read_skill"  # ADR-433 section 4 (contracts/changes/ADR-433-on-demand.md)
 )
 # 02-data-model.md section 2.9 (patterns expanded by the sources named in audit-actions.json).
 SPEC_AUDIT_FIXED = (
@@ -445,7 +447,13 @@ SPEC_ATTENTION = {
         " pulls_unfinished",  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
-    "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted
+    "done": (
+        "since_desc",
+        "idle closed unstarted"  # HOT-53: unstarted
+        # an open pull request of an idle task (contracts/changes/PULL-LACKS.md)
+        " pull_draft pull_conflict pull_checks_red pull_review_defects pull_review_missing pull_checks_missing"
+        " pull_checks_running pull_person pull_held pull_undecided pull_unread pull_hub_merge",
+    ),
 }
 # 04-crypto.md section 4.3: (kind, scope, author kind, right).
 SPEC_EVENT_MATRIX = [
@@ -601,7 +609,8 @@ def expand(spec: str) -> list[str]:
     out: list[str] = []
     for action in spec.split():
         if action == "read.session.<tool>":
-            out += [f"read.session.{tool}" for tool in read_tools()]
+            reads = [f"read.session.{tool}" for tool in read_tools()]
+            out += [read for read in reads if read not in spec.split()]  # one named by itself stands where it is named
         else:
             out.append(action)
     return out

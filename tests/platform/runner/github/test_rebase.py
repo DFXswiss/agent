@@ -81,6 +81,8 @@ class Git:
         path, method = request.url.path, request.method
         query = request.url.query.decode()
         self.seen.append(f"{method} {path}?{query}" if query else f"{method} {path}")
+        if request.url.path.endswith("/git-upload-pack"):
+            return httpx.Response(404)  # no Git fetch here: the contents come from the REST reads (`objects.fetch`)
         body: Any = json.loads(request.content) if request.content else None
         if method == "GET" and path == f"/repos/{FORK}":
             return httpx.Response(200, json=self.fork)
@@ -527,7 +529,7 @@ def test_too_many_blob_reads() -> None:
     async def main() -> None:
         git2, _ = world()
         async with client_for(git2) as github:
-            reads = rebase._Reads(github, FORK)
+            reads = rebase._Reads(github, FORK, UPSTREAM)
             reads.count = rebase.MAX_BLOB_READS
             assert await reads.blob(None) is None
             with pytest.raises(OperationFailed) as failed:

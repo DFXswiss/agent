@@ -33,7 +33,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.ghmirror import checkstore, ci, projector, rebuild, store
+from agent_hub.ghmirror import checkstore, ci, projector, rebuild, runs, store
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.ghmirror.support import retotal
 from tests.platform.hub.ghmirror.test_timing import (
@@ -220,6 +220,7 @@ def test_every_statement_of_s4_stays_within_100_ms(
     _consumer(writer, 1, f"{WORST:040x}", "worst")
     _unheld(writer)
     _rollup(writer)
+    _pull_runs(writer)
     _clear(writer)
     for label, slowest in sorted(SLOWEST.items(), key=lambda item: -item[1]):
         print(f"slowest {slowest:6.1f} ms  {label}")
@@ -260,7 +261,7 @@ def _store(writer: psycopg.Connection[Any]) -> None:
         ),
         checkstore.WRITE_WORKFLOW_RUN: (
             MIDDLE, MIDDLE_REPO, MIDDLE_SHA, 2, ".github/workflows/ci.yml", MIDDLE, "completed", "success", [12], NOW,
-            OWNER, digest, 2, later, later,
+            "pull_request", "feature", MIDDLE_REPO, MIDDLE_SHA, MIDDLE_SHA, OWNER, digest, 2, later, later,
         ),
         checkstore.ADD_STATUS: (
             HEADS * 10 + 9, MIDDLE_REPO, MIDDLE_SHA, "context-1", "success", "hub[bot]", OWNER, 2, later, later,
@@ -371,6 +372,32 @@ def _rollup(writer: psycopg.Connection[Any]) -> None:
             assert len(found.runs) == len(found.statuses) == ci.MAX_ROWS
             checks = functools.partial(ci.head_checks, writer, 1, OWNER, sha, CURRENT, enabled=True)
             _each_call(f"ci.head_checks rollup {shape}", checks)
+
+
+def _pull_runs(writer: psycopg.Connection[Any]) -> None:
+    """The reads of the hub's own writes of workflow runs (`runs.pull_runs`): the repository by its name, the pull
+    request by its number with its newest event and another pull request of its branch, and the runs of the middle and
+    of the worst commit."""
+    row = writer.execute(
+        "SELECT r.full_name, p.repository_id, p.number, p.owner, p.head_sha FROM hub.gh_pull p JOIN hub.gh_repo r"
+        " ON r.id = p.repository_id AND r.owner = p.owner ORDER BY p.id LIMIT 1"
+    ).fetchone()
+    assert row is not None
+    full_name, repository_id, number, login, sha = row
+    reads: dict[str, tuple[Any, tuple[str, ...]]] = {
+        runs.REPOSITORY: ((full_name, login), ("gh_repo_full_name",)),
+        runs.PULL: ((sha, repository_id, number, login), ("gh_pull_event_once", "gh_pull_head_sha")),
+        runs.RUNS: ((1, f"{WORST:040x}", OWNER, ci.MAX_ROWS + 1), ("gh_workflow_run_head",)),
+    }
+    assert set(runs.STATEMENTS) == set(reads)
+    for statement, (params, indexes) in reads.items():
+        _uses(writer, statement, params, *indexes)
+        assert writer.execute(statement, params).fetchone() is not None
+        _each_call(_name(runs, statement), functools.partial(_fetch, writer, statement, params))
+    middle = (MIDDLE_REPO, MIDDLE_SHA, OWNER, ci.MAX_ROWS + 1)
+    _each_call("runs.RUNS middle", functools.partial(_fetch, writer, runs.RUNS, middle))
+    whole = functools.partial(runs.pull_runs, writer, full_name, number, sha, CURRENT, enabled=True)
+    _each_call("runs.pull_runs", whole)
 
 
 def _each_batch(label: str, writer: psycopg.Connection[Any], statement: str, params: dict[str, Any]) -> None:

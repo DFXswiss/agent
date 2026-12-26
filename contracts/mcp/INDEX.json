@@ -106,6 +106,14 @@
       "via": "local"
     },
     {
+      "tool": "read_skill",
+      "name": "mcp__platform__read_skill",
+      "input": "mcp/tools/read_skill.input.json",
+      "output": "mcp/tools/read_skill.output.json",
+      "read_audit": "read.session.read_skill",
+      "via": "local"
+    },
+    {
       "tool": "request_operation",
       "name": "mcp__platform__request_operation",
       "input": "mcp/tools/request_operation.input.json",

@@ -51,7 +51,7 @@ import { Card } from '../../calm/Card';
 import { FilterBar, type FilterDef } from '../../calm/FilterBar';
 import { FullListPage } from '../../calm/FullListPage';
 import { type Figure, Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
-import { Info } from '../../calm/Info';
+import { Info, InfoField } from '../../calm/Info';
 import { Page } from '../../calm/Page';
 import { type HubReadView, ReadState } from '../../calm/ReadState';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
@@ -64,20 +64,17 @@ import { useAppEnv } from '../../shell/context';
 import { PEOPLE_KEY } from '../pulls/StalePeople';
 import { useChanges } from '../repos/hooks';
 import { useDirectory, useOrgView } from '../tasks/hooks';
-import { OpenPullHistory, PERSON_KEY } from './OpenPullHistory';
+import { OpenPullHistory } from './OpenPullHistory';
 import { usePeople } from '../tasks/tickets';
-import { useQueryParam, useUrlFilters } from '../../calm/useQuery';
+import { useQueryParam } from '../../calm/useQuery';
 import { personName } from '../../names/names';
 import { AGE_KEY } from '../../../core/pulls/age';
-import { useAgeChoice } from './age';
+import { ALL, MINE, PERSON_KEY } from '../../../core/pulls/filters';
+import { pullsOnePageOn } from '../../../core/work/features';
+import { useNamedChoices, usePersonChoice } from './filters';
 
-/** The key of the address that holds the chosen responsible person (ADR-1516 section 6): a user ID, `mine`, or absent
- *  for "All" - the one key of the chart (`OpenPullHistory`) and the counts. */
-export { PERSON_KEY };
-const PERSON_KEYS = [PERSON_KEY];
-
-/** `path` with the chosen person's query and the chosen age (ADR-1516 section 11), so a link keeps the choices ('' adds
- *  nothing). */
+/** `path` with the chosen person's query and the chosen age (ADR-1516 section 11) as `useNamedChoices` names them, so a
+ *  link keeps the choices ('' adds nothing). */
 export function withPerson(path: string, person: string, age = ''): string {
   const query = new URLSearchParams();
   if (person !== '') query.set(PERSON_KEY, person);
@@ -105,62 +102,55 @@ export function repoPullsPath(org: string, repo: string, person = '', age = ''):
   );
 }
 
-/** The responsible person the address names (`choice`: '' for "All", `mine` or a user ID) and the user ID the reads
- *  send (null for "All"; `mine` is the signed-in user). */
-export function usePersonChoice(): { readonly choice: string; readonly person: string | null } {
-  const { app } = useAppEnv();
-  const [choice] = useQueryParam(PERSON_KEY);
-  const me = useStore((state) => state.me.userId, app.store);
-  const person = choice === '' ? null : choice === 'mine' ? me : choice;
-  return { choice, person };
-}
-
 /** The filter "Responsible person" (ADR-1516 section 6) as a filter of the calm filter bar (C5): "All" (the bar's
- *  empty choice) by default, then "Mine" and the people of the organization by name (as the organization's verified log
- *  names them; no read of its own); a person in the address who is no option is named as well, never shown as an ID.
- *  The choice stands in the address under `PERSON_KEY`, so a link, the back button and the live reads keep it; the bar
- *  shows it as a chip with "Reset". */
+ *  empty choice), then "Mine" and the people of the organization by name (as the organization's verified log names them;
+ *  no read of its own); a person in the address who is no option is named as well, never shown as an ID. The choice
+ *  stands in the address under `PERSON_KEY`, so a link, the back button and the live reads keep it; the bar shows it as
+ *  a chip with "Reset". With the one page on, "All" is written as `all`, because an address without a person means
+ *  "Mine" there (`filters.ts`). */
 export function usePersonFilter(org: string): FilterDef {
   const { t } = useI18n();
-  const [choice] = useQueryParam(PERSON_KEY);
+  const { app } = useAppEnv();
+  const onePage = useStore(pullsOnePageOn, app.store);
+  const { choice } = usePersonChoice();
   const people = usePeople(org);
   const { state } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
   return useMemo(() => {
-    const known = choice === '' || choice === 'mine' || people.some((person) => person.id === choice);
+    const known = choice === '' || choice === MINE || people.some((person) => person.id === choice);
     return {
       key: PERSON_KEY,
       label: t('repos.open.person'),
       options: [
-        { value: 'mine', label: t('repos.open.person.mine') },
+        { value: MINE, label: t('repos.open.person.mine') },
         ...people.map((person) => ({ value: person.id, label: person.name })),
         ...(known ? [] : [{ value: choice, label: personName(t, directory, choice) }]),
       ],
+      ...(onePage && { all: ALL }),
     };
-  }, [t, choice, people, directory]);
+  }, [t, choice, people, directory, onePage]);
 }
 
-/** The filter bar of the landing page with the one filter "Responsible person" (`usePersonFilter`), after it the (i)
- *  with what it filters (`hint`, by default the sentence of this page); with a second filter beside it (`aside`) one (i)
- *  after both, for both. */
+/** The filter bar of the landing page with the one filter "Responsible person" (`usePersonFilter`), which shows the
+ *  effective choice, the default of the one page included, and after it the (i) with what it filters (`hint`, by
+ *  default the sentence of this page); with a second filter beside it (`aside`) one (i) after both, for both. */
 export function PersonBar({
   org,
   hint,
   aside,
-  children,
 }: {
   readonly org: string;
+  /** What the page's filter filters, in place of the sentence of this page. */
   readonly hint?: string;
   /** A second filter of the page beside the bar in the same row (the age filter of the one page, ADR-1516 section
    *  11), wrapping below it on a narrow screen. */
   readonly aside?: ReactNode;
-  /** The one page's choices with their numbers, below the filters. */
-  readonly children?: ReactNode;
 }) {
   const { t } = useI18n();
   const filter = usePersonFilter(org);
   const filters = useMemo(() => [filter], [filter]);
-  const { values, set, write } = useUrlFilters(PERSON_KEYS);
+  const { choice } = usePersonChoice();
+  const [, write] = useQueryParam(PERSON_KEY);
   const info = (
     <Info topic={t(aside === undefined ? 'repos.open.person' : 'calm.filter.label')} testId="open-pulls.person.info">
       {hint ?? t('repos.open.person.hint')}
@@ -169,9 +159,9 @@ export function PersonBar({
   const bar = (
     <FilterBar
       filters={filters}
-      values={values}
-      onChange={set}
-      onReset={() => write({ [PERSON_KEY]: null })}
+      values={{ [PERSON_KEY]: choice }}
+      onChange={(_key, value) => write(value)}
+      onReset={() => write(filter.all ?? null)}
       {...(aside === undefined && { info })}
       testId="open-pulls.filter"
     />
@@ -183,11 +173,10 @@ export function PersonBar({
       ) : (
         <div className="flex min-w-0 flex-wrap items-end gap-4" data-testid="open-pulls.filters">
           {bar}
-          {aside}
-          <span className="-ml-3 flex h-11 shrink-0 items-center">{info}</span>
+          {/* the (i) keeps to the last control of the row, so it never wraps onto a line of its own */}
+          <InfoField info={info}>{aside}</InfoField>
         </div>
       )}
-      {children}
     </div>
   );
 }
@@ -209,7 +198,7 @@ export type OpenCountsRead = OrgRead<OpenCounts>;
 interface ReadControl<T> {
   /** The org and the key of what the page shows now (`scope`), the read of it and the context it goes through. */
   org: string;
-  load: (tasks: TasksContext) => Promise<T>;
+  load: ((tasks: TasksContext) => Promise<T>) | null;
   tasks: TasksContext;
   /** The number of the newest read started; an answer of an older one is dropped. */
   seq: number;
@@ -224,18 +213,31 @@ interface ReadControl<T> {
 
 /** The counts of `org`, read again on every live frame, on "Reload" and as the visible-only fallback, one read at a
  *  time with at most one follow-up (module comment). A failed read drops the rows it replaced, so no figure looks
- *  current that is not; the time of the newest answer stays. */
-export function useOpenCounts(org: string, person: string | null = null, age: string | null = null): OpenCountsRead {
-  return useOrgRead(org, `${person ?? ''} ${age ?? ''}`, (tasks) => loadOpenCounts(tasks, org, person, age));
+ *  current that is not; the time of the newest answer stays. With `ready` false (the chosen person is not known yet,
+ *  `usePersonChoice`) nothing is read. */
+export function useOpenCounts(
+  org: string,
+  person: string | null = null,
+  age: string | null = null,
+  ready = true,
+): OpenCountsRead {
+  const load = (tasks: TasksContext) => loadOpenCounts(tasks, org, person, age);
+  return useOrgRead(org, `${person ?? ''} ${age ?? ''}`, ready ? load : null);
 }
 
 /** A read of `org` under `key` (what else it depends on, for example a repository and a page), run as the module
  *  comment says: again on every live frame `pulls` of the org, on "Reload" and as the visible-only fallback, one read
  *  at a time with at most one follow-up. A new org or key reads at once, and an answer of an older one is dropped, so a
- *  live refresh keeps what the page shows selected. `load` is the read of the current org and key. */
-export function useOrgRead<T>(org: string, key: string, load: (tasks: TasksContext) => Promise<T>): OrgRead<T> {
+ *  live refresh keeps what the page shows selected. `load` is the read of the current org and key, null while the page
+ *  cannot name it yet: then nothing is read, and the first read starts with it. */
+export function useOrgRead<T>(
+  org: string,
+  key: string,
+  load: ((tasks: TasksContext) => Promise<T>) | null,
+): OrgRead<T> {
   const { app } = useAppEnv();
   const changes = useChanges(org);
+  const ready = load !== null;
   const scope = `${org}\n${key}`;
   const [state, setState] = useState<{
     readonly org: string;
@@ -256,6 +258,7 @@ export function useOrgRead<T>(org: string, key: string, load: (tasks: TasksConte
   const request = useCallback(function read(): void {
     // every caller runs while the page is open (`.finally` checks `alive` itself)
     const c = control.current;
+    if (c.load === null) return;
     // a read of this org runs: one follow-up, however many asks come before it ends
     if (c.running !== null && c.runningOrg === c.org) {
       c.queued = true;
@@ -311,7 +314,7 @@ export function useOrgRead<T>(org: string, key: string, load: (tasks: TasksConte
       c.queued = false;
     }
     request();
-  }, [app, scope, changes, request]);
+  }, [app, scope, ready, changes, request]);
   // the fallback (module comment): a read it asks for while one runs is the one follow-up of `request`
   useFreshReload(app.store, request, FALLBACK_MS, { focus: true });
   const mine = state?.org === scope ? state : null;
@@ -400,9 +403,8 @@ const REPO_LINK =
  *  link names the whole `owner/name` for a screen reader. */
 function RepoName({ org, repo, testId }: { readonly org: string; readonly repo: string; readonly testId: string }) {
   const { t } = useI18n();
-  const { choice } = usePersonChoice();
-  const { choice: age } = useAgeChoice();
-  const to = repoPullsPath(org, repo, choice, age);
+  const { person, age } = useNamedChoices();
+  const to = repoPullsPath(org, repo, person, age);
   const { name } = splitRepo(repo);
   if (to === null) {
     return (

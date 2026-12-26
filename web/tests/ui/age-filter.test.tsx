@@ -125,12 +125,76 @@ const onlyFigures = (target: string): boolean => /[?&]limit=1(&|$)/.test(target)
 const reads = (t: TaskWorld, part: string) =>
   t.client.calls.filter((call) => call.target.includes(part)).map((call) => call.target);
 
+/** The parts from the filter on: the chart directly below it, then the numbers per person (none with a person). */
+function expectOrder(people: boolean) {
+  const filter = screen.getByTestId('open-pulls.person');
+  const chart = screen.getByTestId('open-pulls.history');
+  expect(filter.nextElementSibling).toBe(chart);
+  // no sentence of the filter stands between its controls and the chart
+  expect(filter.children).toHaveLength(1);
+  expect(filter.firstElementChild).toContainElement(screen.getByTestId('open-pulls.filter'));
+  expect(filter.firstElementChild).toContainElement(screen.getByTestId('open-pulls.person.info'));
+  if (people) expect(chart.nextElementSibling).toBe(document.getElementById('people'));
+  else expect(document.getElementById('people')).toBeNull();
+}
+
+describe('the order of the one page: the filter, directly below it the chart', () => {
+  it.each([
+    ['everyone', true, true],
+    ['everyone', false, true],
+    ['a chosen person', true, false],
+    ['a chosen person', false, false],
+  ])('with %s (age filter %s), also while the chart loads and when its read fails', async (_name, aged, people) => {
+    const t = await taskWorld();
+    await scene(t);
+    switches(t, aged);
+    const answers: { give: (value: unknown) => void; fail: (reason: Error) => void }[] = [];
+    const path = `GET /v1/orgs/${t.org}/pulls/open-history`;
+    t.client.on(path, () => new Promise((give, fail) => answers.push({ give, fail })));
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=${people ? 'all' : t.me.id}${aged ? '&age=all' : ''}`);
+    // the chart loads, the numbers of the page stand
+    await waitFor(() => expect(screen.getByTestId('pulls.summary.figure.open')).toHaveTextContent('2'));
+    if (people) expect(await screen.findByTestId('pulls.one.people')).toBeInTheDocument();
+    expect(screen.getByTestId('open-pulls.history.loading')).toBeInTheDocument();
+    expectOrder(people);
+    // its read fails
+    await act(async () => answers.at(-1)!.fail(new Error('down')));
+    expect(await screen.findByTestId('open-pulls.history.failed')).toBeInTheDocument();
+    expectOrder(people);
+    // and answers after "Reload"
+    const chart = {
+      slot_seconds: 1800,
+      days: 30,
+      person: people ? null : t.me.id,
+      first_at: new Date(START).toISOString(),
+      latest_at: new Date(START + SLOT).toISOString(),
+      points: [0, 1].map((slot) => ({ at: new Date(START + slot * SLOT).toISOString(), open: 2, state: 'complete' })),
+    };
+    t.client.on(path, () => chart);
+    fireEvent.click(screen.getByTestId('open-pulls.history.reload'));
+    expect(await screen.findByTestId('uplot')).toBeInTheDocument();
+    expectOrder(people);
+  });
+
+  it('keeps the order without the numbers per person: the place of the numbers is empty', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    switches(t, true);
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all&age=all`);
+    expect(await screen.findByTestId('uplot')).toBeInTheDocument();
+    expect(await screen.findByTestId('pulls.all')).toBeInTheDocument();
+    expectOrder(true);
+    expect(document.getElementById('people')).toBeEmptyDOMElement();
+  });
+});
+
 describe('the age filter (switch on)', () => {
   it('stands beside the person filter, and a choice reaches every read of the page', async () => {
     const t = await taskWorld();
     await scene(t);
     switches(t, true);
-    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls`);
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all&age=all`);
     const group = await screen.findByTestId('open-pulls.age.choice');
     // the four choices, "All" chosen, in the row of the person filter, and one (i) after both that names both
     expect(
@@ -148,10 +212,10 @@ describe('the age filter (switch on)', () => {
     expect(await screen.findByTestId('pulls.one.person')).toBeInTheDocument();
     expect(screen.queryByTestId('pulls.one.person.stale')).toBeNull();
     expect(screen.queryByText(/should be 0/)).toBeNull();
-    // no read sends an age before a choice
-    expect([...reads(t, '/pr-links?'), ...reads(t, '/open-counts'), ...reads(t, '/open-history')].map(ageIn)).toEqual(
-      expect.arrayContaining(['']),
-    );
+    // no read sends an age with "All", and none sends the address's `all`
+    const before = [...reads(t, '/pr-links?'), ...reads(t, '/open-counts'), ...reads(t, '/open-history')];
+    expect(before.length).toBeGreaterThan(0);
+    expect(before.filter((target) => ageIn(target) !== '')).toEqual([]);
     for (const choice of AGE_CHOICES) {
       fireEvent.click(within(group).getByTestId(`open-pulls.age.choice.${choice}`));
       await waitFor(() => expect(new URLSearchParams(router.state.location.search).get('age')).toBe(choice));
@@ -172,9 +236,9 @@ describe('the age filter (switch on)', () => {
     }
     // the list holds the rows of the chosen age only, as the hub answers them
     await waitFor(() => expect(within(screen.getByTestId('pulls.all')).getAllByTestId('pulls.item')).toHaveLength(1));
-    // "All" removes the age from the address, and back brings the choice again
+    // "All" is named in the address, and back brings the choice again
     fireEvent.click(within(screen.getByTestId('open-pulls.age.choice')).getByTestId('open-pulls.age.choice.'));
-    await waitFor(() => expect(new URLSearchParams(router.state.location.search).has('age')).toBe(false));
+    await waitFor(() => expect(new URLSearchParams(router.state.location.search).get('age')).toBe('all'));
     await act(() => router.navigate(-1));
     await waitFor(() => expect(new URLSearchParams(router.state.location.search).get('age')).toBe('7d'));
   });

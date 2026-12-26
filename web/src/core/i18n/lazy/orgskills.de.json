@@ -1,5 +1,5 @@
 {
-  "intro": "Die Claude-Code-Skills des Teams für jede Session der Organisation: ein GitHub-Repository, ein Branch oder Commit und der Pfad seines Manifests. Jede Session erhält die gelisteten Skills schreibgeschützt, beim Start auf einen Commit festgelegt; eine Quelle, die sich nicht lesen lässt, hält die Session an und benachrichtigt die Admins. Ohne Quelle erhält keine Session Skills.",
+  "intro": "Die Claude-Code-Skills des Teams für jede Session der Organisation: ein GitHub-Repository, ein Branch oder Commit und der Pfad seines Manifests. Jede Session erhält Namen und Beschreibungen der gelisteten Skills in ihren Anweisungen, beim Start auf einen Commit festgelegt, und liest einen Skill, wenn ihre Arbeit ihn braucht; die Beschreibung sollte deshalb sagen, wann er gilt; eine Quelle, die sich nicht lesen lässt, hält die Session an und benachrichtigt die Admins. Ohne Quelle erhält keine Session Skills.",
   "loading": "Organisation wird geladen…",
   "org": "Organisation",
   "none": "Keine Quelle",
