@@ -99,6 +99,7 @@ FACTS: dict[str, Fact] = {
     "child_profile": Fact(OPTIONAL, "ADR-094"),
     "child_model": Fact(OPTIONAL, "ADR-818"),
     "person_request": Fact(WITH_TYPE, "ADR-351"),
+    "task_capture": Fact(WITH_TYPE, "ADR-2778"),
     "milestone_query": Fact(WITH_TYPE, "ADR-1049"),
     "milestone_link": Fact(WITH_TYPE, "ADR-1049"),
     # pull-request-records.md: the to-do types carry it; a `task.complete` of a runner before hub API 10 leaves it out

@@ -250,6 +250,31 @@ def test_a_verdict_that_cannot_be_written_is_not_judged(root: Path, capsys: pyte
     assert capsys.readouterr().out.startswith("Not judged: ")
 
 
+def test_it_judges_a_commit_and_runs_nothing_of_it(
+    root: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str]
+) -> None:
+    judged(root, *ROWS)
+    (root / "out.json").unlink()
+    identity = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false")
+    for args in (("init", "-q"), ("add", "."), ("commit", "-q", "-m", "one")):
+        subprocess.run(["git", "-C", str(root), *identity, *args], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(root), "config", "uploadpack.allowFilter", "true"], check=True)
+    subprocess.run(["git", "-C", str(root), "config", "uploadpack.allowAnySHA1InWant", "true"], check=True)
+    head = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    judged(root, f"{A},0,0")  # the checkout moved on; the commit counts
+    capsys.readouterr()
+    answer = tmp_path_factory.mktemp("answer") / "out.json"
+    options = ["--url", root.as_uri(), "--json", str(answer)]
+    assert check.main(["--commit", head, *options], NOW) == 0
+    assert json.loads(answer.read_text("utf-8"))["routes"] == 3
+    assert check.main(["--commit", "f" * 40, *options], NOW) == 2
+    assert json.loads(answer.read_text("utf-8"))["verdict"] == "error"
+    assert "Not judged: commit ffffffff could not be fetched" in capsys.readouterr().out
+    assert check.main(["--commit", "develop", *options], NOW) == 2
+
+
 def test_it_judges_the_repository_alone_without_the_project() -> None:
     """`python3 -I` from another directory: the file and the routes of the repository are readable, whatever their
     age; a file that is not complete never fails this test."""
