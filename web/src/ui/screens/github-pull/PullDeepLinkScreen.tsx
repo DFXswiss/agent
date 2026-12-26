@@ -217,10 +217,14 @@ function Notes({ found, onRetry }: { readonly found: DeepLinkFound; readonly onR
 /** How long the page below "Merge by the hub" waits for the first answer of its cards at most. */
 export const MERGE_WAIT_MS = 2000;
 
+/** A card without its first answer by then: a fixed height, its content scrolls inside. */
+const HELD_CARD = '[&>section]:h-80 [&>section]:shrink-0 [&>section]:overflow-y-auto [&>section>*]:shrink-0';
+
 /** "Merge by the hub" once per organization and workgroup that links the pull request (ADR-1660: a queued merge names
  *  the workgroup of the task the pull request is linked to), only while the hub has the switch `merge_requests` on, and
  *  below it `children`, the rest of the page. The height of a card is known only with its first answer, so the rest
- *  loads meanwhile but is shown with that answer, at most `MERGE_WAIT_MS` later: it does not jump. */
+ *  loads meanwhile but is shown with that answer, at most `MERGE_WAIT_MS` later. A card without its answer by then keeps
+ *  a fixed height from that moment on and scrolls inside: the rest never jumps. */
 export function MergeSections({
   pull,
   hits,
@@ -232,11 +236,16 @@ export function MergeSections({
 }) {
   const { app } = useAppEnv();
   const on = useStore(mergeRequestsOn, app.store);
-  const [answered, setAnswered] = useState<ReadonlySet<string>>(() => new Set());
-  const onAnswered = useCallback((wg: string) => setAnswered((known) => new Set(known).add(wg)), []);
-  const [late, setLate] = useState(false);
+  // the workgroups whose card answered in time; a later answer changes nothing of the layout
+  const [{ answered, late }, setWait] = useState<{ readonly answered: ReadonlySet<string>; readonly late: boolean }>(
+    () => ({ answered: new Set(), late: false }),
+  );
+  const onAnswered = useCallback(
+    (wg: string) => setWait((wait) => (wait.late ? wait : { answered: new Set(wait.answered).add(wg), late: false })),
+    [],
+  );
   useEffect(() => {
-    const timer = window.setTimeout(() => setLate(true), MERGE_WAIT_MS);
+    const timer = window.setTimeout(() => setWait((wait) => ({ ...wait, late: true })), MERGE_WAIT_MS);
     return () => window.clearTimeout(timer);
   }, []);
   const places = useMemo(() => {
@@ -248,16 +257,19 @@ export function MergeSections({
   return (
     <>
       {on &&
-        places.map(({ org, wg }) => (
-          <MergeRequestSection
-            key={`${org} ${wg}`}
-            org={org}
-            wg={wg}
-            repo={pull.repo}
-            number={pull.number}
-            onAnswered={onAnswered}
-          />
-        ))}
+        places.map(({ org, wg }) => {
+          const held = late && !answered.has(wg);
+          return (
+            <div
+              key={`${org} ${wg}`}
+              className={held ? `contents ${HELD_CARD}` : 'contents'}
+              data-testid="deeplink.merge"
+              data-held={held}
+            >
+              <MergeRequestSection org={org} wg={wg} repo={pull.repo} number={pull.number} onAnswered={onAnswered} />
+            </div>
+          );
+        })}
       {/* no box of its own: the blocks keep the gaps of the page */}
       <div className={waits ? 'invisible contents' : 'contents'} data-testid="deeplink.rest" data-waits={waits}>
         {children}

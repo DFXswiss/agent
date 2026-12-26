@@ -144,6 +144,8 @@ class Rules:
     gated: list[dict[str, Any]] = field(default_factory=list)
     """The keyword arguments of every `gate_passes` call (empty: an ungated call)."""
     light: bool = True
+    named: list[bool] = field(default_factory=list)
+    """Whether each `light_passes` call was for a repository that must name a light check."""
     migrations: Any = "success"
     wording: bool = True
     bodies: tuple[str | None, str | None] = (None, None)
@@ -180,7 +182,8 @@ class Rules:
                 return rules.gate_lets
             return rules.gate
 
-        async def light_passes(*_: Any) -> bool:
+        async def light_passes(*_: Any, named: bool) -> bool:
+            rules.named.append(named)
             return rules.light
 
         async def guarded(*_: Any) -> Any:
@@ -820,6 +823,17 @@ def test_a_repository_the_hub_gates_runs_agent_ci_s_merge_gate(rules: Rules, mon
     assert held.facts == {**EXPECTED, "checks": "failure"}
     rules.gate_lets = True
     assert build(world()).facts == EXPECTED
+
+
+def test_a_repository_that_waits_for_the_app_must_name_a_light_check(
+    rules: Rules, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-2869: "no checks" is no pass in a repository of a second organization."""
+    assert {"21gifts/app", "21gifts/api"} == hubfacts.NAMED_LIGHT
+    build(world())
+    monkeypatch.setattr(hubfacts, "NAMED_LIGHT", frozenset({REPO.lower()}))
+    build(world())
+    assert rules.named == [False, True]
 
 
 def test_the_rule_modules_are_the_interfaces_names() -> None:

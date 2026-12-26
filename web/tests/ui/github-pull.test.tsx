@@ -8,6 +8,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { describe, expect, it, vi } from 'vitest';
 import type { PlatformConfig } from '../../src/core/config/check';
+import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../../src/core/crypto/context';
 import { epochKey, WG } from '../../src/core/log/state';
@@ -334,7 +335,7 @@ describe('the overview of one pull request', () => {
         });
         t.client.on(`GET /v1/workgroups/${wg}/merge-requests`, () => ({ requests: [], cut: false }));
       }
-      return { t, release };
+      return { t, wgs, release };
     }
 
     it('stands first, once per workgroup, and the rest is shown with its first answers', async () => {
@@ -356,15 +357,83 @@ describe('the overview of one pull request', () => {
       below(links, screen.getByTestId('deeplink.tasks'));
     });
 
-    it('holds the rest back for a bounded time only', async () => {
+    // both within the default second of `waitFor`, before `MERGE_WAIT_MS` would show the rest anyway
+    it('shows the rest once the pull request could not be read', async () => {
+      const { t } = await held();
+      t.client.on(`GET /v1/orgs/${t.org}/pulls/DFXswiss/agent/1526`, () => {
+        throw new HubError('not_found', 404);
+      });
+      mount(t, SCREEN, PATH);
+      expect(await screen.findAllByTestId('merge.target.failed')).toHaveLength(2);
+      await waitFor(() => expect(screen.getByTestId('deeplink.rest')).not.toHaveClass('invisible'));
+    });
+
+    it('holds the rest of a merged pull request back until the history of its merge is read', async () => {
+      const { t, wgs } = await held();
+      const at = '2026-12-17T11:00:00.000Z';
+      const merge = {
+        id: '0193002d-0000-7000-8000-0000000000a1',
+        repo: 'dfxswiss/agent',
+        number: 1526,
+        base: 'develop',
+        head_sha: TARGET.head_sha,
+        actor_kind: 'hub',
+        actor_id: null,
+        origin: 'coordinator',
+        state: 'merged',
+        reason: null,
+        cancel_requested: false,
+        created_at: at,
+        updated_at: at,
+        merge_sha: 'c'.repeat(40),
+      };
+      t.client.on(`GET /v1/orgs/${t.org}/pulls/DFXswiss/agent/1526`, () => ({
+        ...TARGET,
+        state: 'merged',
+        merged_at: at,
+      }));
+      for (const wg of wgs)
+        t.client.on(`GET /v1/workgroups/${wg}/merge-requests`, () => ({ requests: [merge], cut: false }));
+      let answer: () => void = () => undefined;
+      const history = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      t.client.on(`GET /v1/orgs/${t.org}/audit`, async () => {
+        await history;
+        return { rows: [] };
+      });
+      mount(t, SCREEN, PATH);
+      await waitFor(() => expect(screen.getAllByTestId('merge.request')).toHaveLength(2));
+      await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/audit`)).toHaveLength(2));
+      const rest = screen.getByTestId('deeplink.rest');
+      expect(rest).toHaveClass('invisible');
+      await act(async () => answer());
+      await waitFor(() => expect(rest).not.toHaveClass('invisible'));
+      expect(screen.getAllByTestId('merge.history.empty')).toHaveLength(2);
+    });
+
+    it('holds the rest back for a bounded time only, and a late answer does not move it', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {
-        const { t } = await held();
+        const { t, release } = await held();
         mount(t, SCREEN, PATH);
         const rest = await screen.findByTestId('deeplink.rest');
+        await screen.findByTestId('merge.conditions');
+        const cards = screen.getAllByTestId('deeplink.merge');
+        const heldCards = () => cards.map((card) => card.dataset.held);
         expect(rest).toHaveClass('invisible');
+        expect(heldCards()).toEqual(['false', 'false']);
         await act(() => vi.advanceTimersByTimeAsync(MERGE_WAIT_MS));
         expect(rest).not.toHaveClass('invisible');
+        // only the card without its answer has the fixed height, and keeps it with the answer
+        expect(heldCards().sort()).toEqual(['false', 'true']);
+        const late = cards.find((card) => card.dataset.held === 'true')!;
+        expect(within(late).queryByTestId('merge.conditions')).toBeNull();
+        expect(late).toHaveClass('[&>section]:h-80', '[&>section]:overflow-y-auto');
+        await act(async () => release());
+        expect(await within(late).findByTestId('merge.conditions')).toBeInTheDocument();
+        expect(late).toHaveAttribute('data-held', 'true');
+        expect(late).toHaveClass('[&>section]:h-80', '[&>section]:overflow-y-auto');
       } finally {
         vi.useRealTimers();
       }

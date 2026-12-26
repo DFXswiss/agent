@@ -1185,6 +1185,17 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Request → Response: → `{repairs:[{list,entry,target,assigned_at}],next}`: who repairs the ignored entries of a core repository's lists, by list and entry (`target` as the result of `task.capture`, §9); only assignments whose target is open, so an entry without one is assigned to nobody;
     one range of the key of `entry_repair` of at most 200 rows, of which the open ones are answered: a page may hold fewer rows, or none, and still name `next` (`<list>,<entry>`, the next `after`); a task of a workgroup the caller does not read has `task_id` null; read log `read.org.repairs`;
     a repository that is not a listed and coordinated core repository of the organization `404 not_found` (`repo`)
+- Endpoint: `GET /v1/orgs/{org}/github/{owner}` **(new, [ADR-2895](../adr/2895-the-overview-page-of-a-github-owner.md))**
+  - Right: org:member
+  - Request → Response: → `{owner,now,totals,missing,ignored,repos}`: the listed and coordinated core repositories of the GitHub owner (compared without case) in the organization;
+    the figures of all of them (`totals`, `null` without data, never `0`), how many have no current data (`missing`), the ignored entries that expire first (at most 10, with `target` as in the result of `task.capture`, §9);
+    per repository its open pull requests by state, the CI of its branches, its open release pull requests with what holds them (`holds`) and the counts of its two lists on `develop` and `staging`;
+    everything is read from the hub's tables and judged at the time of the read; read log `read.org.github`;
+    an owner without such a repository `404 not_found`, the same answer as for a caller who is no member
+- Endpoint: `GET /v1/orgs/{org}/github/{owner}/entries?list&repo&branch&state&after` **(new, [ADR-2895](../adr/2895-the-overview-page-of-a-github-owner.md))**
+  - Right: org:member
+  - Request → Response: → `{owner,now,branch,repos,total,entries,next}`: the rows of the lists on `branch` (`develop` without the parameter) that match, at most 100 a page (`after` the `next` of the page before), how many match in all (`null` while the hub holds none of the lists asked for), and per repository the state of each list; read log `read.org.github_entries`;
+    a `repo` that is not a listed and coordinated core repository of the owner in the organization `404 not_found`, as for an unknown owner
 - Endpoint: `GET /v1/orgs/{org}/release-reviews?repo&number` **(new, contracts/changes/RELEASE-REVIEWS.md)**
   - Right: org:member
   - Request → Response: → `{repo,number,open,head_sha,base_sha,start_in,reviews}`: the release review and the security review of a release pull request `staging` -> `main` (pull-request-records.md "How a release is recorded"), always both in this order;
@@ -1582,14 +1593,14 @@ that carries one, so one per device and 15 seconds; the two figures are never pa
 `agent_hub.stream.presence.record_load`, `02-data-model.md` §2.1 and §2.8).
 In the same transaction it computes and stores the device's **free capacity** of that measurement (ADR-2020
 D-2020-15, `core.free_share`): the smallest of the free shares of CPU, memory and disk, each clamped to 0..1 in
-thousandths, the disk share being the container's room for a new session VM (measured free space less the growth of
-every disk less the hub's reservations on the device) over the container's size `disk_container_size_mib`; null without
+thousandths, the disk share being the container's room for a new session VM (measured free space less the reserve and
+the hub's reservations on the device, ADR-2928) over the container's size `disk_container_size_mib`; null without
 those figures.
 The device lists serve it in `load` (below, with the capacity fields of every device row).
-While the feature `placement_free_figure` is on (package ML-22), every placement reads the stored figure of each candidate (`device.free_milli`, `agent_hub.scheduler.load._with_free`).
+While the feature `placement_free_figure` is on (package ML-22), every placement reads the stored figure of each candidate (`device.free_milli`, `agent_hub.scheduler.load.candidates`).
 Among devices of equal occupancy the **higher free figure** then comes first in the place of the lower score, while every eligible device of the decision has one: a device without one keeps the score's order for the whole decision, nothing is guessed (`core.free_ordered`).
 The placement log names the figures (`free=`).
-For a new session the room test of a device with a figure also asks for the work VM of 1 core (KONZEPT E-84 point 2) that it and every session placed there without its session VM yet lets expect: their disk beside the session VMs' and their RAM within the free RAM less the queue (`core.Candidate.expected_work_vms`); the targets of a move or a child keep their own room test.
+The figure orders and decides no room: the room of a session is the same with and without it (ADR-2928).
 A new session goes to the **eligible device with the smallest occupancy once it takes the work** - its active and reserved work units across every organization (occupying sessions, children included, running central builds, handed runs; `agent_hub.scheduler.occupancy.counts`) plus one, per its CPU cores when every eligible device reports them, else per device;
 **among equal occupancies the lowest stored score; among equal scores the devices take turns** (`occupancy.turn`: the rank of the device ID moved back by the decision's round, the next value of the sequence `hub.placement_turn`).
 That is the whole order (ADR-1452 amending ADR-819 §4; `core.judge`, `core.order`, `core.choose`): no level, no CPU bound, no free RAM or free slots as a rank, no inbox catch-up.
@@ -1646,12 +1657,12 @@ every candidate (`load.with_reach`); (3) **paid** - not a platform device of an 
 credit is used up; (4) **a fresh score** - its stored score was measured at most 30 seconds, two heartbeat intervals,
 before the hub's clock (`LOAD_FRESH_SECONDS`); the hub never falls back to an older score, another figure or a
 default, so a device that never reported a measurement, a device of a runner release before E-71 and a device whose
-measurement fails take no new session; (5) **room for the session** (`Candidate.fit`, below): a VM of the workgroup
-on the device with room, or a new VM is possible; (6) **not refused since its last report** (below); (7) for a new session only
+measurement fails take no new session; (5) **room for the session** (`Candidate.fit`, below):
+its free CPU, RAM and disk hold one new session VM; (6) **not refused since its last report** (below); (7) for a new session only
 (`core.choose`; ADR-819 §5 point 8, ADR-910) **room for the session's work while another device has it**: a
-*strained* device (`Capacity.strain`: `queue` - VMs wait in its queue, `vms_queued` above 0 or the warning's reason
-`queued`; `slots` - no free VM slot after its pending sessions' new VMs and no ready pool VM, or an older runner's
-reason `slots`; `memory` - the reasons `memory` or `promised`) is no candidate while a device that passed points (1)-(6)
+*strained* device (`Capacity.strain`: `queue` - work VMs wait in its queue for their RAM, `memory_queued_mib` above 0;
+`memory` - its really free RAM is short, alone or once the queue has its RAM; `disk` - its disk holds not even the
+smallest work VM now) is no candidate while a device that passed points (1)-(6)
 is not strained; when every such device is strained, all stay eligible; (8) **its starts do not keep failing while
 another device's do not** (rule E-78 point 6, `agent_hub.scheduler.health`): a device with at least three start
 failures in the last 30 minutes - main or child sessions that ended `failed` with `vm_start_failed`, `sandbox_failed`,
@@ -1693,7 +1704,7 @@ avoid=...)`, the log names `preferred=<device>:avoided`).
 A session that already worked and whose resume failed is not avoided either, except one whose resume the hub's watchdog ended (`stalled` with `resuming` before it, §4.6.6, task 01a29cae of 2026-12-22): its attempt avoids the device like a failed start, without being counted (`health.STALLED_RESUME`).
 The targets of ADR-631 (a move, a child) are judged without point (7): their own room test decides.
 The fit also
-gives the countdown estimate and nothing else: a running VM of the workgroup with room 2500 ms, a stopped one
+gives the countdown estimate and nothing else: a running VM of the workgroup 2500 ms, a stopped one
 6500 ms, a new VM with `pool_ready > 0` 3000 ms else 8000 ms.
 
 Every placement writes the hub's log line `scheduler.placed session= device= score= new_vm=yes|no pinned=yes|no
@@ -1702,7 +1713,8 @@ hub's log configuration writes to stderr): `candidates` names every eligible dev
 in the order of the decision (the first one is the chosen device); `not_eligible` every other device of the workgroup
 with the first point it failed on - `offline`, `keys`, `subscriptions` (point 2a; for a new main session and a
 rescheduled one only when the first choice opened none, so the choice was made again), `unpaid`, `none` (it never
-reported a score), `stale(<seconds>)`, `full`, `refused`, `strained(<strains joined by +>)`, `failing(<start
+reported a score), `stale(<seconds>)`, `full(<what is short, the need and what is free>)` with `cpu`, `memory` or
+`disk`, `refused`, `strained(<strains joined by +>)`, `failing(<start
 failures>)` - or `-`.
 In the same transaction the hub decides the model access of the session it places, and of every child session it
 creates (ADR-818 §1, §8; `agent_hub.models.access`): the access order in `hub.session_access`, the decision with every
@@ -1737,21 +1749,22 @@ scheduler when a device of the workgroup connects, reports capacity or is opened
 the browser shows the real reason.
 **Room, and several VMs per workgroup (ADR-075 §3):** candidates include devices assigned through the organization
 (`device_assign_org`).
-A device has room for the session while a running VM of the workgroup has room, or a stopped
-one, or a VM of it in another state, or a new VM is possible: a ready pool VM (`pool_ready > 0`) or
-`vm_slots_free > 0`; else it is not eligible (`full`).
-No fixed number bounds the sessions of a VM or the VMs of a workgroup
-(ADR-075 addendum 2): a current runner reports no `sessions_per_vm`, so every running VM has room for the hub and
-the runner measures it itself (`05-runner.md` §3.3); only for an older runner that still reports `sessions_per_vm`
-the room is that number minus its occupying sessions (states `requested` … `stopping` without `suspended`, after the
-workgroup's sessions placed there without a VM yet).
+Every device is asked the same question, whatever runs there (KONZEPT E-84 point 1, ADR-2928; `Candidate.fit`): do its really free CPU, its really free RAM and its really free disk hold one new session VM of the workgroup's size?
+
+- **CPU:** `cpus * (100 - cpu_use_pct) >= cores of the VM * 100`, from the fresh load measurement.
+- **RAM:** the measured free RAM beyond the host's reserve (`memory_measured_free_mib`, of an older runner `memory_free_mib`) less `memory_queued_mib` and less the RAM the hub promised there since the measurement holds the VM's RAM.
+- **Disk:** the measured free space of the container (`disk_container_free_mib`) less the reserve, a tenth of `disk_container_size_mib` and at least 20 GiB, and less the disk the hub promised there since the measurement holds what a VM takes at its start, its nominal disk but at most 16 GiB (`agent_hub.scheduler.diskroom`).
+
+Promised is what the hub granted, placed or saw created since the measurement; a placed session without a VM and a stopped VM it restarts count for at most 120 seconds after the placement (`diskroom.PENDING_SECONDS`).
+A figure the device does not report is not judged and never guessed.
+No number of slots, pool VMs, sessions or VMs decides (`vm_slots_free`, `pool_ready`, `sessions_per_vm` and the like are shown only), and no worst case: what the disks could still grow to decides nothing.
+A VM of the workgroup on the device, running or stopped, neither helps nor hinders.
+No fixed number bounds the sessions of a VM or the VMs of a workgroup (ADR-075 addendum 2); the runner measures the room of a running VM itself (`05-runner.md` §3.3).
 The former `AGENT_HUB_VMS_PER_WG` is ignored.
-Each placement of
-a re-scheduling round is booked on its device (a pending session and, when it needs a new VM, a slot): that is room,
-not order - no start in flight is counted for the order (ADR-819 §7).
+Each session of a re-scheduling round is judged with the occupancy and the promises read after the placement lock, so the sessions placed before it count (ADR-819 §7).
 A task with a chosen
 device (`placement`, a platform operator's preference, rule E-78 point 6) takes that device while it is eligible
-among all candidates (with a VM, only that VM's room counts there) - its score is logged and decides nothing; strain
+among all candidates - its score is logged and decides nothing; strain
 counts against it while another device is not strained, so a task placed by hand does not come back to a device the
 moves of §4.6.3 take it off; otherwise the decision is made among all candidates as without a choice, the chosen device judged
 without its VM, and the log names it (`preferred=<device>:<reason>`).
@@ -1776,8 +1789,7 @@ no fresh load score, ADR-819 §6) and `device_outdated` (the task's model is cho
 announced `task.model`: a device must be updated or the model cleared) → `waiting_for_device`; `credit_exhausted` (KOR-31: the org's credit is used up and
 only platform devices could take it) → `waiting_for_credit`.
 For the session of an active monitor, `keys_pending` also covers devices without a wrap of a workgroup key epoch its sealed check or newest state names, while an online device holds them all (`agent_hub.monitor.keys`, ADR-940 §5).
-A new VM also needs, when the device reports
-`disk_free_mib`, at least 20480 MiB free.
+A runner that reports only `disk_free_mib` is judged by it, less a reserve of 20 GiB and the promises.
 The device state no longer sends `vm_new_allowed` (absent = a new VM is
 allowed; the runner reads an older hub's value past).
 The hub re-runs the scheduler also after a placement change.
@@ -1795,10 +1807,8 @@ open task with `capacity_exhausted` and prompts are pending there, the hub creat
 *attempt*: its first transition `requested` carries the reason `capacity_exhausted`) in the same transaction, without
 showing the task `failed` in between; the attempt takes over the undelivered prompts (§4.6.3) and is placed by this
 scheduler.
-A device that refused is not eligible for the refused workgroup (`refused`), and counts with
-`vm_slots_free = 0` and no pool VM for every workgroup, **until its next heartbeat** after the refusal; then it is
-judged from its report like every other device (ADR-819 §5, point 7: one rule of one interval for both, in place of
-the former stay behind "until another session of the workgroup is placed there").
+A device that refused is not eligible for any workgroup (`refused`) **until its next heartbeat** after the refusal; then it is
+judged from its report like every other device (ADR-819 §5, point 7 as changed by ADR-2928: one rule of one interval for every workgroup).
 There is no last resort: the
 attempt goes to the first eligible device in the order above (the smallest occupancy, then the lowest score), and when no device is eligible it waits
 `scheduling` (`capacity_exhausted`) and is placed with the next report that makes one eligible.
@@ -1824,8 +1834,7 @@ Capacity warning: the device carries `capacity_low:true` in all device lists (UI
 for a new VM (`contracts/changes/CAPACITY-STATE.md`): less than 10 % of the RAM above the reserve free for a new VM
 once the work VMs waiting in its queue have their RAM (`(memory_free_mib - memory_queued_mib) * 10 <
 vm_memory_budget_mib`; a device without that RAM is short).
-The warning shows room, not load, and orders nothing
-(its reasons do make a device strained for a new session, point (7) of the eligibility above, ADR-910); the
+The warning shows room, not load, and decides no placement: only the short RAM behind `memory` and `queued` makes a device strained (point (7) of the eligibility above, ADR-910), never `promised` or `slots`; the
 CPU is no reason of it any more (`contracts/changes/E-71.md`: the reason `cpu` ended).
 Next to it every device list
 carries `capacity_reasons`, what the hub found short (`scheduler.core.Capacity.reasons`; each figure short below a
@@ -1904,13 +1913,13 @@ A waiting subagent is placed by the 15 s job once a device has room, or ended `s
 `PUT /v1/tasks/{task}/placement` runs no pass of the scheduler itself, with the switch on or off (ADR-2431, "Placements after the answer" in §4.6.2): after its commit its workgroup goes to the scheduler's signal thread (`agent_hub.scheduler.signals.on_waiting`, `on_workgroup`).
 While it is off (`agent_hub.operations.placement._beside_parent`, ADR-1284, ADR-1452), the request is denied when the parent's device does not run the task's chosen model or, for a subagent that takes the subagent setting, has not announced `model.access_order`.
 A task bound to its device, or a parent's device whose runner does not take a remote child (`capacity.move`), keeps the subagent on the parent's device, except in the two cases of denial named below.
-Otherwise the parent's device - never for a subagent that runs another program than its task - keeps it only while it has room and is not strained (`room_key`: a free VM slot or a ready pool VM, RAM that is not short and no VM waiting in its queue).
+Otherwise the parent's device - never for a subagent that runs another program than its task - keeps it only while it has room and is not strained (`room_key`: RAM that is not short, a disk that holds a work VM and no RAM its queue waits for).
 Even then the subagent goes elsewhere when the first other device with room whose runner takes a remote child - the least strained first - is as little strained and less occupied once it takes the subagent, or, at equal occupancy, freer when every eligible device reports its free figure (ML-22).
 When the parent's device does not keep it, the subagent goes to that other device; without one it stays on its parent's device, and the request is denied when the parent's device runs below the minimum runner version (KONZEPT E-89) or the subagent runs another program than its task (ADR-1882).
 That the parent's device comes first at all while the switch is off is today's state, an open deviation of E-78 (sharpened 2026-12-22) that ML-17 of ADR-2020 ends, never a rule.
 All of it always: the former hub switch `AGENT_HUB_CAPACITY_MOVE` is gone (ADR-1284, the owner's rule of 2026-12-15 that a bug fix never sits behind a switch), and a hub whose environment still sets it ignores it and names it once as retired.
 The queue rule of ADR-953 (decision 4, `agent_hub.capacity.stuck`) runs first in every round: a work start in a device's
-fresh VM start queue that had waited longer than 600 s (before the runner's time-out of 900 s), or longer than 60 s on a full device when another device is clearly less strained (ADR-1284), moves its task - its newest main session on
+fresh VM start queue that had waited longer than 600 s (before the runner's time-out of 900 s), or longer than 60 s on a full device (its really free RAM is short) when another device is clearly less strained (ADR-1284), moves its task - its newest main session on
 that device - to a device with room, by the same release (a cut of the turn that waits for it, or a release between
 turns), unless the task moved within `MOVE_COOLDOWN` (30 minutes); every hub sends `capacity_move: {api: 1}` and `queue_move: {api: 1}`.
 The audit row `task.queue_wait` records each request (`moving`)
@@ -3359,7 +3368,7 @@ Each row of `shared` also carries `address` (ADR-1892 §6c, `subscription_addres
 Of the owner only `owner_id` of an organization share; no name, no address, nothing of other people but the measured percentage |
 | `GET /v1/me/subscriptions/summary` | user | `?names[&since&until&step[&ahead][&cursor]][&variant=general\|fable]` → `{at,general,fable,history_page?}`,
 with `variant` the other one null (SUB-VARIANT),
-with a course `history_page:{next,counted,total,restarted,prepared}`: the course comes in pages of subscriptions summed by the hub, `history` the course of the `counted` subscriptions of the pages so far, `next` the `cursor` of the next page (null: complete; SUB-COURSE-PAGED, ADR-2469),
+with a course `history_page:{next,counted,total,restarted,prepared}`: the course comes in pages of subscriptions summed by the hub, `history` the course of the `counted` subscriptions of the pages so far, `next` the `cursor` of the next page (null: complete; SUB-COURSE-PAGED, ADR-2469); without `until` every page keeps the end of the first one,
 `prepared` false while the hub still prepares the course of older measurements (SUB-COURSE-PREPARED, ADR-2721: the hub reads prepared rows only, in steps of 300, 1800, 7200 and 21600 seconds; a span they do not hold as asked is answered on the nearest one they hold, which `history` names),
 each
 `{subscriptions:[{key,source,category,provider,verdict,measured_at,by_file,unreadable,state,release,figure:{free_percent,usable,at}\|null,factors:[{window,used_percent,resets_at,free,reset,binds}],uncounted:[{window,used_percent,resets_at}],entry?,program?:{need}}],orders:{least_free:[{key,rank}],usable_again:[{key,rank}]},sections:[{category,…totals,groups:[{provider,…totals}]}],preview:{from,to,x,lines:[{category,provider,values,milestones:[{mark,at}]\|null,held:[{reason,count}]}]},ahead:{…as
@@ -3967,7 +3976,10 @@ row a reader does not see.
   - Also in the response since ADR-063 §6: `proof` and `anchor` (see the notes below).
   - Also in the response since the ADR-063 §3 amendment of 2026-12-18: `reads_waiting {waiting, more, oldest_at}`, the first rows of reads that are committed in `hub.audit_read_wait` but not yet in the chain (`agent_hub.audit.readwait.status`); they are no part of `head`, `unverified` or `state` until appended.
     Since the amendment of 2026-12-19 the count includes the read log's `audit.repeat` rows that wait there.
-    Since ADR-1191 V51 it also includes the waiting audit rows of `PUT /v1/orgs/{org}/pull-overview` (its `org.pull_overview` and its write log's `request.write` and `request.refused`), and since the ADR-063 amendment of 2026-12-25 those of the write log for the pieces of a checkpoint and of an attachment (`readwait.PIECE_ROUTES`); no other write route's rows wait there.
+    Since ADR-1191 V51 it also includes the waiting audit rows of `PUT /v1/orgs/{org}/pull-overview` (its `org.pull_overview` and its write log's `request.write` and `request.refused`).
+    Since the ADR-063 amendment of 2026-12-25 it also includes those of the write log for the pieces of a checkpoint and of an attachment (`readwait.PIECE_ROUTES`).
+    Since ADR-1191 V23 and V66 it also includes those of the write log for a work start and for a placed test run's report and cancel (`readwait.WORK_START_ROUTES`).
+    `readwait.ROUTES` names every write route whose rows wait there.
     `waiting` is counted up to 10,000 (`readwait.STATUS_LIMIT`) and `more` is true when more wait, so the statement reads at most 10,001 waiting rows however many wait; `oldest_at` is the `at` of the oldest of them: a read's time, or for a repeat row the end of its window.
     Like `head`, `reads_waiting` covers the whole chain of the hub, the reads of every organization: a count and a time, no row and no organization of another.
   - Notes: the answer reads what the hub job `audit.verify` verified and stored (`hub.audit_verify`, ADR-1191 §4, `agent_hub.audit.verification`) and recomputes no hash, so it holds 100 ms at any length of the chain.
@@ -5228,6 +5240,24 @@ A record whose person no longer reads the workgroup is neither listed nor counte
 The link of a record and of its notification opens the web client's approval page `/deploy/<target>/<request ID>` (ADR-849 step 6).
 The agent tool's `deploy pending` and `deploy sign` (ADR-849 step 7) read the open requests from the entries of the targets the person reads and store a signature through `POST /v1/deploy-targets/{id}/signatures`.
 
+### 4.22 Measuring runs of develop **(new, ADR-2852)**
+
+A measuring run renews every row of the two lists of a core repository at one commit of develop (`agent_hub.measuring`).
+No feature switch: the repositories of `measuring/repositories.json` that the organization lists can be measured.
+A start writes only the run; the job `measuring.plan` plans its VMs outside of the request.
+
+- Method and path: `GET /v1/orgs/{org}/measuring-runs?before`
+  - Auth, right: browser, `org:member` (read resource `org.measuring_runs`)
+  - Answer: `{runs:[{id, repo, alias, head, night, started_by, state, reason, stopped_by, number, created_at, ended_at, vms:{waiting, placed, done, unfinished}, rows:{total, passed, failed}}], next_before, repositories:[{repo, alias}]}`, ten runs per page, the newest first;
+    `before` is the `next_before` of the page before (null on the last), `repositories` are the ones a run can be started for, `number` is the pull request a finished run ended with
+- Method and path: `POST /v1/orgs/{org}/measuring-runs`
+  - Auth, right: browser, `org:admin`
+  - Answer: `{repo}` (`owner/name` in any case, the alias, or null for every measured repository) → `{runs:[{repo, alias, id, joined, reason}]}`; `joined` true: a run of the repository was under way and no second one began;
+    `id` null with the reason `not_read`: the hub does not know the head of develop yet; a repository that is not measured `404 not_found`; audit `measuring_run.start` per run that began
+- Method and path: `POST /v1/orgs/{org}/measuring-runs/{id}/stop`
+  - Auth, right: browser, `org:admin`
+  - Answer: `{}` → `{id, stopped:true}` (the results it has stay, E-66); an unknown or ended run `404 not_found`; audit `measuring_run.stop`
+
 ## 5. Browser live channel
 
 `GET /v1/stream` (signed, read with `fetch` streaming; `Accept: text/event-stream`).
@@ -6142,7 +6172,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A plain read: nothing is stored, audited as an unchanged write (`request.write`)
 - Endpoint: `POST /v1/device/loki/query` **(LOKI-01, ADR-775 §1, §4, §5)**
   - Right: device:session
-  - Request → Response: `{operation_id, session_id, attempt, params}` (`attempt` 1–4, `params` of `loki.query`) → `{outcome:"ok", result}` or `{outcome:"failed", code, message, retryable}`: the hub runs one attempt of a session's `loki.query` with its own login at the log store.
+  - Request → Response: `{operation_id, session_id, attempt, params}` (`attempt` 1–4, `params` of `loki.query`) → `{outcome:"pending"}`, `{outcome:"ok", result}` or `{outcome:"failed", code, message, retryable}`: the hub runs one attempt of a session's `loki.query` with its own login at the log store.
     An operation that is unknown, not a `loki.query` of that session or not of the asking device is `404 not_found`.
     The hub refuses (`failed`, audit `loki.read` `denied`) an operation that is not `accepted`/`executing`, a session that ended or a closed task, a workgroup not released (`rights_denied`), a task with a session that has not ended outside the permitted provider families
     (an own `api_key` or `subscription` of the first program's family `claude` or the second program's family `openai`, `agent_hub.agents.combinations.LOG_PROVIDERS`, ADR-775 section 3 as amended on 2026-12-23; DFX access and every other family are outside),
@@ -6155,7 +6185,10 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     then it sends `GET {url}/loki/api/v1/query_range` (one total deadline of 20 s, no redirects, the answer read as a stream of at most 16 MiB - beyond: `upstream_error`), parses and shapes the answer in a worker thread, records the outcome and the number of entries and audits them in a second `loki.read` (`ok`/`failed`);
     before it relays an `ok` answer it checks the task's sessions again (ADR-775 §3): a session the hub by then knows to resume, run outside the permitted access or hold an open claim of a start outside it withholds the result - the answer is `failed` `rights_denied`, while the record and the second `loki.read` stay `ok` with the entry count, so `logs_read` stays set;
     the result passes through memory only.
-    With its call to the log store inside the request and the deadline of 20 s, this route is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
+    A device that announced `loki.pending` gets `pending` as soon as the attempt is admitted (contracts/changes/LOKI-PENDING.md, ADR-1191 section 4): the query runs after the request (`agent_hub.loki.pending`), and the device asks again with the same body.
+    The answer waits for it in the memory of the hub's process at most 60 s after the query ended and is handed out once, after the check of the task's sessions; afterwards, and after a restart of the hub, the attempt is one that ran already.
+    Every request of such a device is an ordinary call of rule [E-87](../KONZEPT.md#e-87).
+    The request of an older runner, which does not know `pending`, still waits for the log store, with the deadline of 20 s: for it this route is open under that rule ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6) until no such runner is left.
 - Endpoint: `POST /v1/device/loki/claim` **(LOKI-02, ADR-775 §3)**
   - Right: device:session
   - Request → Response: `{session_id, position}` (`position`: the device's outbox position at the claim) → `{granted}`: while the hub sends `outside_claims` in the desired state, the device claims a start or resume of its session on a model access outside the permitted one before it makes it.
@@ -6511,10 +6544,18 @@ Frames from device: `heartbeat {capacity,sessions:[{session_id,state}],vms:[{vm_
 Only the heartbeat of the 15 s period carries the load measurement (`cpu_use_pct`, `memory_use_pct` of the capacity, ADR-819 §2): the early one carries none and does not move the next regular one, and of a heartbeat split into several frames only the first frame carries it.
 A hint carries no content; the runner always fetches the data by signed HTTP.
 Frames of a placed run's stream (ADR-1776 section 4, `agent_hub.runplace.stream`; no hints): from the device `run.open`, `run.data`, `run.credit`, `run.close`, from the hub `run.paired`, `run.data`, `run.credit`, `run.closed`, each `{placement,phase,role}` with `data,more` (a fragment of at most 40 KiB of a record sealed between the two devices, base64url), `n` (credit, at most 16) or `reason`.
-The hub checks an end once, when it opens, against the attempt's recorded device, state and lease, and hands every `run.data` and `run.credit` to the other end's socket, behind that socket's hints (at most 136 waiting); a fragment beyond the receiver's credit, or a grant beyond the window of 16, ends the transfer (`flow`).
+The hub checks an end when it opens, against the attempt's recorded device, state and lease, and hands every `run.data` and `run.credit` to the other end's socket, behind that socket's hints (at most 136 waiting); a fragment beyond the receiver's credit, or a grant beyond the window of 16, ends the transfer (`flow`).
 One socket holds at most 4 ends; a further end gets `run.closed {reason: busy}`.
+An end that leaves with `run.close` gets no `run.closed` and may open the phase again at once; the other end gets `run.closed {reason: source_left | target_left}`.
 The phase `calls` (ML-18, `agent_hub.workplace.stream`) carries the calls of a work VM the hub placed on another device with the same frames.
-Its `placement` is a work placement, an end is admitted only for the placement's recorded source or target while it runs and its lease lives, and a source's end sends the target the hint `work.call`; the records inside (`call.open`, `call.data`, `call.out`, `call.close`) are sealed between the two devices and the hub sees fragments only.
+Its `placement` is a work placement, an end is admitted only for the placement's recorded source or target while it runs and its lease lives, and a source's end sends the target the hint `work.call`.
+The records inside (`agent_runner.workvm.remote`) are sealed between the two devices, and the hub sees fragments only: `call.open`, `call.data`, `call.out` and `call.close`, and for the browser's screencast and the relay of a job's SSH agent also `call.started`, `call.grant` and `call.end`.
+A `call.end` in place of the rest of a call's input gives that call up, and the target drops what came of it.
+A transfer of the phases `workspace` and `result` ends after an hour (`run.closed {reason: expired}`).
+One of the phase `calls` lasts as long as its placement runs, so that the relay of a job's SSH agent is not cut: every hour the hub repeats the check of the target's end, without a hint, and ends the transfer `expired` when the placement no longer runs, its lease ran out or the switch below is off.
+A check that fails, for example because the database does not answer, ends nothing, and the hub checks again after 60 s.
+An end ignores `run.data`, `run.credit` and a `run.closed` of the reasons `source_left`, `target_left`, `flow` and `expired` until its own `run.paired`: they belong to the transfer the device left before.
+The hub ends a transfer `flow` also before its pairing, when an end sends `run.data` or `run.credit` too early; an end of the runner sends neither before its `run.paired`, nor after it left.
 The phase exists only while the switch `work_vm_anywhere` is on: off, a frame naming it closes the socket as an invalid frame (1008), as before the phase existed, without a statement or a hint; switching the switch off thus ends the calls of every running placed VM, whose placement is then ended by the existing cancel path (the VM's release or stop, the session's end, `source_gone`) or its lease.
 A device acts on a record only after the peer device's signature and seal opened it.
 On (re)connect the runner first
@@ -7545,7 +7586,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     a head in the repository itself needs an identity that writes the repository: one that may only read it is replaced by an identity that signs and writes it, or refused `repo_read_only` when it was chosen or a default, or when there is no other (ADR-078, addendum of 2026-12-24);
     the base **tip** from its ref, the merge base from compare; `up_to_date` when the merge base is the tip (nothing else happens); the workspace directory must equal the head's tree or what the runner last put into or read from it (build artefacts the compared tree does not track left out, tracked ones count;
     HOT-43), else `workspace_dirty` (`discard: true` replaces it on purpose; where the directory holds git's modes a file whose mode alone differs from the head's is a change as well, HOT-62).
-    Executor: the three-way merge of the trees (merge base, head, base tip; Trees API; contents first from the pre-check's export of the workspace, then - while more than a few are missing - from the base's and the head's archives, downloaded once per commit and kept, HOT-52, checked against their blob SHAs,
+    Executor: the three-way merge of the trees (merge base, head, base tip; Trees API; contents first from the pre-check's export of the workspace, then - while more than a few are missing - from the base's and the head's archives, one download each, checked against their blob SHAs,
     single blobs otherwise) imported into `repos/<owner>/<name>` like `github.checkout` (a merged `100755` file keeps its execute bit); everything before the import within 10 minutes, else `timeout` (the workspace unchanged, the session calls it again; a started import is never cut off, HOT-43);
     text conflicts in the diff3 style with the common ancestor (`content`), conflicts without markers `binary`, `modify_delete`, `type`, `mode`, `protected`; the preparation is stored on the device for the merge commit (ADR-084 §4); conflicts listed up to 1000
 - Type: `github.list_reviews`

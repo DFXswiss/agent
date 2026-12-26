@@ -1779,6 +1779,11 @@ class Estate:
                 " VALUES (%s, 1800, '2026-11-21T12:00:00Z', %s, '2026-11-21T12:10:00Z', 42.5, NULL)",
                 (self.subscription, writer.id),
             ),
+            # that sample's steps left to the job (migration 20261226092037_subscription_step_gap)
+            (
+                "INSERT INTO hub.subscription_step_gap (credential_id, bucket) VALUES (%s, %s)",
+                (self.subscription, now),
+            ),
             # and the figures of its newest sample (migration 20261224221700_subscription_newest)
             (
                 "INSERT INTO hub.subscription_newest (credential_id, owner_id, at, starts, general, fable)"
@@ -1950,6 +1955,10 @@ class Estate:
                 "INSERT INTO hub.operator_step (device_id, label, step, ts, at, read, general, fable)"
                 " VALUES (%s, 'seat-a', 300, '2026-11-21T12:00:00Z', '2026-11-21T12:01:00Z', true, 10.0, 0.0)",
                 (device.id,),
+            ),
+            (
+                "INSERT INTO hub.operator_step_gap (device_id, label, bucket) VALUES (%s, 'seat-a', %s)",
+                (device.id, now),
             ),
             (
                 "INSERT INTO hub.operator_newest (device_id, label, read, at, starts, general, fable)"

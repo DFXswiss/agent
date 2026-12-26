@@ -1127,6 +1127,16 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " monitoring.session_counts and removed at 0; every session is in hub.session"
             " (20261222182519_session_active_order)",
         ),
+        "session_figure": (
+            "3c",
+            "one row per session with the sums of its usage_counter, charge, session and operation rows, kept by their"
+            " triggers and the job analysis.session_figures (20261226123000_session_figures)",
+        ),
+        "session_figure_delta": (
+            "3c",
+            "the changes of the sessions' figures the triggers insert, deleted when the job analysis.session_figures"
+            " folds them into session_figure; their rows are in usage_counter, charge, session and operation",
+        ),
         "session_open_delta": (
             "3c",
             "the changes of the open sessions' numbers the triggers of hub.session insert, deleted when the job"
@@ -1158,6 +1168,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the same per device and token file; the samples are in operator_sample and row_history"
             " (subscriptions.steps, 20261224091001_subscription_step)",
+        ),
+        "subscription_step_gap": (
+            "3c",
+            "the key of a record's sample whose steps a request wrote only near it, deleted when the job"
+            " subscriptions.fill_gaps has written the rest; the samples are in subscription_sample and row_history"
+            " (subscriptions.steps, 20261226092037_subscription_step_gap)",
+        ),
+        "operator_step_gap": (
+            "3c",
+            "the same per device's sample of a token file; the samples are in operator_sample and row_history"
+            " (subscriptions.steps, 20261226092037_subscription_step_gap)",
         ),
         "subscription_newest": (
             "3c",

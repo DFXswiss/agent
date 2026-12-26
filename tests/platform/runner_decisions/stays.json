@@ -176,13 +176,17 @@
     },
     "agent_runner.prompts.release": {
       "JOBS_S": "SE-33",
+      "Releaser._decide": "SE-33",
+      "Releaser._decide_saved": "SE-33",
+      "SAVE_S": "SE-33",
       "WITHDRAW_S": "SE-33"
     },
     "agent_runner.prompts.retention": {
       "RETAIN_S": "MI-19"
     },
     "agent_runner.reconcile.engine": {
-      "PERIOD_S": "SE-63"
+      "PERIOD_S": "SE-63",
+      "REST_S": "SE-63"
     },
     "agent_runner.requests.service": {
       "EXPIRY_S": "SE-62",
@@ -247,8 +251,13 @@
       "IDLE_POLL_S": "CT-25",
       "MIN_INTERVAL_S": "CT-25"
     },
+    "agent_runner.vm.diskfit": {
+      "RESERVE_DIVISOR": "VM-59"
+    },
     "agent_runner.vm.lifecycle": {
       "AGENT_PROBE_TIMEOUT_S": "VM-35",
+      "JOIN_WAIT_S": "VM-60",
+      "LOCK_WAIT_S": "VM-60",
       "RECONCILE_WAIT_S": "VM-28"
     },
     "agent_runner.vm.lima": {

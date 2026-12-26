@@ -15,7 +15,8 @@ done and the work VM task never fails on it again and again), everything else as
 Every `limactl` and `sudo` here starts through `agent_runner.spawner` (`posix_spawn`, never a `fork` of the runner).
 `VmShell` runs a command inside a work VM (`limactl shell`) with bounded output, optional stdin (bytes or a file) and
 optional output into a file; the file is read and written in the threads of `bulkio` (HOT-49), never in the event
-loop's thread. Output beyond the bound kills the command, and what it wrote before it died is read and dropped up to
+loop's thread, and each piece of it goes in the turn all transfers of the runner share (`bulkio.turn`).
+Output beyond the bound kills the command, and what it wrote before it died is read and dropped up to
 the end of its output, so the call ends with the kill and not with its time limit.
 
 A call ends at its time limit, also when the guest does not answer. asyncio's `Process.wait` returns only once every
@@ -304,9 +305,12 @@ async def _feed(process: asyncio.subprocess.Process, stdin: bytes | Path | None)
         return
     try:
         if isinstance(stdin, Path):
-            async with contextlib.aclosing(bulkio.read_chunks(stdin, CHUNK)) as chunks:
-                async for chunk in chunks:
-                    process.stdin.write(chunk)
+            async with (
+                contextlib.aclosing(bulkio.read_chunks(stdin, CHUNK)) as chunks,
+                contextlib.aclosing(bulkio.in_turn(chunks)) as pieces,
+            ):
+                async for piece in pieces:
+                    process.stdin.write(piece)
                     await process.stdin.drain()
         else:
             process.stdin.write(stdin)
