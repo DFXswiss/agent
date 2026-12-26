@@ -2214,6 +2214,18 @@
       "group": "read"
     },
     {
+      "action": "read.milestone.prs",
+      "group": "read"
+    },
+    {
+      "action": "read.milestone.tasks",
+      "group": "read"
+    },
+    {
+      "action": "read.milestone.items",
+      "group": "read"
+    },
+    {
       "action": "workflow.put",
       "group": "settings"
     },

@@ -1,9 +1,12 @@
 """The state of a milestone, computed in one place (ADR-1049 section 3).
 
-`evaluate(m, prs, items, now)` is the only code that computes the state of a milestone: every route, the job and the
-session operations call it with rows read in the same transaction, and no client computes a state. `due_at` computes
-the due time of a target when it is written. `pr_state` names what became of a linked pull request from what the
-platform keeps for its link row (the reads of `pr list`).
+`decide(m, figures, now)` is the one rule that computes the state of a milestone and its reasons, from its figures
+alone. `evaluate(m, prs, items, now)` counts the figures from the rows and adds what is missing: the milestone itself,
+every write and the session operations call it with rows read in the same transaction. The milestone list and the job
+`milestones.evaluate` give `decide` the figures the database counted (`agent_hub.milestones.service.counted`), and the
+job evaluates a milestone whose state changed from its rows before it records the transition. No client computes a
+state. `due_at` computes the due time of a target when it is written. `pr_state` names what became of a linked pull
+request from what the platform keeps for its link row (the reads of `pr list`).
 
 The rule, with `RISK = 72 hours`, in this order; the first that holds decides:
 
@@ -22,7 +25,7 @@ every boundary.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any
@@ -39,6 +42,8 @@ REASONS = ("due_soon", "pr_closed", "pr_missing", "empty", "prs_open", "items_op
 """The reason codes in their order (`contracts/enums/milestone-reasons.json`)."""
 NOT_MERGED_ORDER = (CLOSED, MISSING, PR_OPEN)
 """The order of the pull requests that are not merged in every list (ADR-1049 section 7), then the merged ones."""
+PR_RANK = {state: index for index, state in enumerate((*NOT_MERGED_ORDER, MERGED))}
+"""The place of a state in that order."""
 
 
 @dataclass(frozen=True)
@@ -94,45 +99,57 @@ def pr_state(*, exists: bool, outcome: str | None, watch: str | None) -> str:
 
 def ordered_prs(prs: Sequence[Pr]) -> list[Pr]:
     """Pull requests not merged first (closed, missing, open), then merged, each by `added_at`, then ID."""
-    rank = {state: index for index, state in enumerate((*NOT_MERGED_ORDER, MERGED))}
-    return sorted(prs, key=lambda pr: (rank[pr.state], pr.added_at, pr.id))
+    return sorted(prs, key=lambda pr: (PR_RANK[pr.state], pr.added_at, pr.id))
 
 
 def evaluate(m: Milestone, prs: Sequence[Pr], items: Sequence[Item], now: datetime, *, tasks: int = 0) -> State:
     """The state of a milestone at `now` from its live pull requests and items (module docstring); `tasks` is the
     number of its live tasks (a figure only: tasks do not decide)."""
     counts = {state: sum(1 for pr in prs if pr.state == state) for state in PR_STATES}
-    done = sum(1 for item in items if item.done)
-    figures = {
-        "prs": {"total": len(prs), **counts},
-        "items": {"total": len(items), "done": done},
-        "tasks": {"total": tasks},
-    }
+    given = figures(counts, len(items), sum(1 for item in items if item.done), tasks)
     missing = {
         "prs": [pr.id for pr in ordered_prs(prs) if pr.state != MERGED],
         "items": [item.id for item in sorted(items, key=lambda item: (item.position, item.id)) if not item.done],
     }
+    state, reasons = decide(m, given, now)
+    return State(state, reasons, given, missing)
+
+
+def figures(prs: Mapping[str, int], items: int, done: int, tasks: int) -> dict[str, Any]:
+    """The figures of a milestone: `prs` the number of its live pull requests per state (a state without one may be
+    absent), `items` and `done` its live items and those done, `tasks` its live tasks."""
+    counts = {state: prs.get(state, 0) for state in PR_STATES}
+    return {
+        "prs": {"total": sum(counts.values()), **counts},
+        "items": {"total": items, "done": done},
+        "tasks": {"total": tasks},
+    }
+
+
+def decide(m: Milestone, given: Mapping[str, Any], now: datetime) -> tuple[str, tuple[str, ...]]:
+    """The state and its reasons from the figures alone (`figures`): the whole rule of section 3."""
     if m.cancelled_at is not None:
-        return State(CANCELLED, (), figures, missing)
+        return CANCELLED, ()
     if m.reached_at is not None:
-        return State(REACHED, (), figures, missing)
-    live = len(prs) + len(items)
-    if live > 0 and counts[MERGED] == len(prs) and done == len(items):
-        return State(REACHED, (), figures, missing)
+        return REACHED, ()
+    prs, items = given["prs"], given["items"]
+    live = prs["total"] + items["total"]
+    if live > 0 and prs[MERGED] == prs["total"] and items["done"] == items["total"]:
+        return REACHED, ()
     holds = {
         "due_soon": now >= m.due_at - RISK,
-        "pr_closed": counts[CLOSED] > 0,
-        "pr_missing": counts[MISSING] > 0,
+        "pr_closed": prs[CLOSED] > 0,
+        "pr_missing": prs[MISSING] > 0,
         "empty": live == 0,
-        "prs_open": counts[PR_OPEN] > 0,
-        "items_open": done < len(items),
+        "prs_open": prs[PR_OPEN] > 0,
+        "items_open": items["done"] < items["total"],
     }
     reasons = tuple(reason for reason in REASONS if holds[reason])
     if now >= m.due_at:
-        return State(OVERDUE, reasons, figures, missing)
+        return OVERDUE, reasons
     if (holds["due_soon"] and live > 0) or holds["pr_closed"] or holds["pr_missing"]:
-        return State(AT_RISK, reasons, figures, missing)
-    return State(OPEN, reasons, figures, missing)
+        return AT_RISK, reasons
+    return OPEN, reasons
 
 
 def due_at(day: date, at: time | None, zone: tzinfo) -> datetime:

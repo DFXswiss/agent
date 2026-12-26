@@ -641,6 +641,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per pull request linked to a milestone, an ended link kept (E-66); at most 100 live per milestone",
         ),
+        "milestone_pr_check": (
+            "retention",
+            "one per new link and per row a trigger found held; the job milestones.evaluate removes them after 10"
+            " minutes (20261226105659_milestone_pr_state)",
+        ),
         "milestone_task": (
             "entity",
             "one per task linked to a milestone, an ended link kept (E-66); at most 100 live per milestone",

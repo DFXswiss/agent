@@ -14,19 +14,19 @@
     },
     "counts": {
       "type": "object",
-      "description": "ADR-1049 section 7: the hub's counts within the filters (wg, task, the workgroups the reader reads), independent of state, limit and cursor - the numbers of \"Show all {n}\", so no client counts",
+      "description": "ADR-1049 section 7: the hub's counts within the filters (wg, task, the workgroups the reader reads), independent of state, status, limit and cursor - the numbers of \"Show all {n}\", so no client counts",
       "properties": {
         "open": {
           "$ref": "../common.json#/$defs/count",
-          "description": "neither reached nor cancelled, state open now"
+          "description": "neither reached nor cancelled, state open now: the length of the list status=open"
         },
         "at_risk": {
           "$ref": "../common.json#/$defs/count",
-          "description": "neither reached nor cancelled, state at_risk now"
+          "description": "neither reached nor cancelled, state at_risk now: the length of the list status=at_risk"
         },
         "overdue": {
           "$ref": "../common.json#/$defs/count",
-          "description": "neither reached nor cancelled, state overdue now"
+          "description": "neither reached nor cancelled, state overdue now: the length of the list status=overdue"
         },
         "live": {
           "$ref": "../common.json#/$defs/count",
@@ -34,7 +34,7 @@
         },
         "ended": {
           "$ref": "../common.json#/$defs/count",
-          "description": "reached or cancelled: the length of the list state=ended"
+          "description": "reached or cancelled: the length of the list state=ended; counted up to 1001: 1001 means more than 1000"
         },
         "all": {
           "$ref": "../common.json#/$defs/count",

@@ -4,12 +4,16 @@ links, ending instead of deleting, the bounds, `milestone_ended`, what a reader 
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 
+from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, b64u_encode
 from agent_hub.milestones import service
+from agent_hub.milestones import state as rule
 from tests.platform.hub.kept import history
 from tests.platform.hub.milestones.support import Board, Link, tag
 from tests.platform.hub.orgs.support import new_id
@@ -207,6 +211,45 @@ def test_the_list_orders_filters_counts_and_pages(board: Board) -> None:
         assert response.json()["detail"]["pointers"] == [pointer]
 
 
+def test_the_list_by_the_state_now(board: Board) -> None:
+    scene = board.scene
+    late = [board.created(day=day) for day in ("2026-11-01", "2026-11-02", "2026-11-03")]  # past the hub clock
+    soon = board.created(day="2026-11-22")
+    board.item(scene.writer, soon)
+    in_wg = board.created(scene.writer, wg=board.wg, day="2026-12-15")
+    later = board.created(day="2027-06-01")
+    ended = board.created()
+    assert board.cancel(scene.admin, ended).status_code == 200
+    counts = {"open": 2, "at_risk": 1, "overdue": 3, "live": 6, "ended": 1, "all": 7}
+    for status, expected in (("open", [in_wg, later]), ("at_risk", [soon]), ("overdue", late)):
+        found = board.listed(scene.admin, status=status).json()
+        assert [item["id"] for item in found["items"]] == expected
+        assert {item["state"] for item in found["items"]} == {status}
+        assert found["counts"] == counts  # its number is the one of the same name
+        assert len(expected) == counts[status]
+    # by pages, and together with the workgroup
+    first = board.listed(scene.admin, state="open", status="overdue", limit="2").json()
+    rest = board.listed(scene.admin, status="overdue", limit="2", cursor=first["next_cursor"]).json()
+    assert [item["id"] for item in [*first["items"], *rest["items"]]] == late
+    assert rest["next_cursor"] is None
+    only_wg = board.listed(scene.admin, status="open", wg=board.wg).json()
+    assert ([item["id"] for item in only_wg["items"]], only_wg["counts"]["open"]) == ([in_wg], 1)
+    # no state of an open milestone, and none of the ended ones
+    for query in ({"status": "reached"}, {"status": "open", "state": "ended"}):
+        response = scene.admin.browser.get(board.base(), params=query, extensions={"contract": False})
+        assert response.status_code == 400
+        assert response.json()["detail"]["pointers"] == ["/status"]
+
+
+def test_the_ended_milestones_are_counted_up_to_their_bound(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
+    for _ in range(3):
+        assert board.cancel(board.scene.admin, board.created()).status_code == 200
+    board.created()
+    monkeypatch.setattr(service, "ENDED_TOTAL_MAX", 1)
+    counts = board.listed(board.scene.admin, state="ended").json()["counts"]
+    assert (counts["live"], counts["ended"], counts["all"]) == (1, 2, 3)  # 2: more than 1
+
+
 def test_the_list_by_task(board: Board) -> None:
     scene = board.scene
     task = board.task()
@@ -228,6 +271,108 @@ def test_the_list_by_task(board: Board) -> None:
     assert _error(board.listed(scene.writer, task=new_id())) == (404, "not_found")
     hidden_task = board.task(board.second_wg())
     assert _error(board.listed(scene.writer, task=hidden_task)) == (404, "not_found")
+
+
+# --- the parts by pages ----------------------------------------------------------------------------------------------
+
+
+def _filled(board: Board) -> str:
+    """A milestone with three pull requests (one merged), tasks and items (the first two done) and, of a workgroup only
+    the admin reads, one pull request and one task."""
+    scene = board.scene
+    milestone, hidden = board.created(), board.second_wg()
+    links = [board.link(number=number) for number in (31, 32, 33)]
+    for link in links:
+        assert board.add_pr(scene.writer, milestone, link).status_code == 200
+        assert board.add_task(scene.writer, milestone, board.task()).status_code == 200
+        board.hub.clock.advance(1)
+    items = [board.item(scene.writer, milestone) for _ in range(3)]
+    for item in items[:2]:
+        assert board.tick(scene.writer, milestone, item).status_code == 200
+    board.watch(links[0], "merged")
+    assert board.add_pr(scene.admin, milestone, board.link(wg=hidden, number=34)).status_code == 200
+    assert board.add_task(scene.admin, milestone, board.task(hidden)).status_code == 200
+    return milestone
+
+
+def test_the_first_rows_of_each_part_with_their_totals(board: Board) -> None:
+    writer, milestone = board.scene.writer, _filled(board)
+    whole = board.shown(writer, milestone)
+    assert not {"totals", "missing_items"} & set(whole)  # an older client's answer
+    response = board.show(writer, milestone, params={"limit": "1"})
+    assert response.status_code == 200, response.text
+    found = response.json()
+    for part in ("prs", "tasks", "items"):
+        assert found[part] == whole[part][:1]
+        assert found["totals"][part] == len(whole[part]) == 3
+    # the first missing pull request is the first of the list; the missing item is not among the first items
+    assert found["missing"] == {"prs": [whole["prs"][0]["id"]], "items": [whole["items"][2]["id"]]}
+    assert (found["totals"]["missing_prs"], found["totals"]["missing_items"]) == (2, 1)
+    assert found["missing_items"] == [whole["items"][2]]
+    texts = whole["item_texts"]
+    assert found["item_texts"] == {item["id"]: texts[item["id"]] for item in (whole["items"][0], whole["items"][2])}
+    assert (found["milestone"], found["hidden"]) == (whole["milestone"], {"prs": 1, "tasks": 1})
+    for limit in ("0", "51"):
+        refused = board.show(writer, milestone, params={"limit": limit}, extensions={"contract": False})
+        assert _error(refused) == (400, "request_invalid")
+
+
+@pytest.mark.parametrize("part", ["prs", "tasks", "items"])
+def test_a_part_is_read_by_pages(board: Board, part: str) -> None:
+    scene, milestone = board.scene, _filled(board)
+    whole = board.shown(scene.writer, milestone)
+    rows: list[Json] = []
+    texts: Json = {}
+    page: Json = {}
+    for size in (2, 1):
+        after = {"cursor": page["next_cursor"]} if page else {}
+        response = board.part(scene.writer, milestone, part, limit="2", **after)
+        assert response.status_code == 200, response.text
+        page = response.json()
+        assert (len(page[part]), page["total"]) == (size, 3)
+        rows += page[part]
+        texts |= page.get("item_texts", {})
+    assert page["next_cursor"] is None
+    assert rows == whole[part]
+    assert texts == (whole["item_texts"] if part == "items" else {})
+    # without parameters the first page; the admin reads the other workgroup as well
+    everything = board.part(scene.admin, milestone, part).json()
+    assert (everything["total"], everything["next_cursor"]) == (3 if part == "items" else 4, None)
+    # the rights of the milestone, and a limit out of bounds
+    only_admin = board.created(scene.admin, wg=board.second_wg())
+    assert _error(board.part(scene.writer, only_admin, part)) == (404, "not_found")
+    assert _error(board.part(scene.writer, new_id(), part)) == (404, "not_found")
+    refused = scene.writer.browser.get(
+        f"{board.base()}/{milestone}/{part}", params={"limit": "51"}, extensions={"contract": False}
+    )
+    assert _error(refused) == (400, "request_invalid")
+
+
+@pytest.mark.parametrize("part", ["", "?limit", "/prs", "/tasks", "/items"])
+def test_a_huge_limit_and_cursor_are_refused_before_they_are_read(board: Board, part: str) -> None:
+    """More digits than Python converts and more brackets than its JSON parser nests are a wrong request (400), never an
+    error of the hub: the list (``), the milestone (`?limit`) and each part."""
+    path = board.base() if not part else f"{board.base()}/{board.created()}{part.removeprefix('?limit')}"
+    nested = b64u_encode(b"[" * 48_000)
+    queries: list[tuple[dict[str, str], list[str] | None]] = [({"limit": "9" * 4_400}, None), ({"limit": "010"}, None)]
+    if part != "?limit":
+        longest = b64u_encode(b"[" * 192)
+        assert (len(longest), len(nested)) == (service.CURSOR_MAX, 64_000)
+        queries += [({"cursor": text}, ["/cursor"]) for text in (nested, longest, longest + "A")]
+    for query, pointers in queries:
+        response = board.scene.admin.browser.get(path, params=query, extensions={"contract": False})
+        assert _error(response) == (400, "request_invalid")
+        assert (response.json().get("detail") or {}).get("pointers") == pointers
+
+
+def test_every_cursor_the_hub_makes_is_far_shorter_than_the_bound() -> None:
+    """With the largest time and the longest ID a cursor can hold (the year 2255, the last exact integer)."""
+    last = UUID(int=2**128 - 1)
+    latest = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(microseconds=MAX_SAFE_INTEGER)
+    place = (len(rule.PR_RANK), MAX_SAFE_INTEGER, str(last))
+    listed, part = service._cursor(latest, last), service._place_cursor(place)
+    assert max(len(listed), len(part)) * 2 < service.CURSOR_MAX
+    assert (service.decode_cursor(listed), service.decode_place(part)) == ((latest, last), place)
 
 
 # --- edit and cancel -------------------------------------------------------------------------------------------------
