@@ -1,6 +1,6 @@
 {
   "title": "{owner}",
-  "intro": "Der Zustand der gepflegten Repositories: offene Pull Requests, Branches, Releases, Testläufe und Endpoints. Der Hub liest sie im Hintergrund bei GitHub. Zahlen ohne eigenen Branch gelten für develop, was einen Release nach main hält, für staging.",
+  "page.info": "Der Zustand der gepflegten Repositories: offene Pull Requests, Branches, Releases, Testläufe und Endpoints. Der Hub liest sie im Hintergrund bei GitHub. Zahlen ohne eigenen Branch gelten für develop, was einen Release nach main hält, für staging.",
   "open": "Auf GitHub",
   "loading": "Die Übersicht wird gelesen…",
   "failed": "Eine Organisation konnte nicht gelesen werden: {error}",

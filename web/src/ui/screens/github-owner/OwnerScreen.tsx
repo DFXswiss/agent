@@ -476,7 +476,7 @@ export function OwnerScreen() {
           title={t('github-owner.title', { owner })}
           info={
             <Info topic={owner} testId="github-owner.info">
-              {t('github-owner.intro')}
+              {t('github-owner.page.info')}
             </Info>
           }
           tools={

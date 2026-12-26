@@ -1,6 +1,6 @@
 {
   "title": "{owner}",
-  "intro": "The state of the maintained repositories: open pull requests, branches, releases, test runs and endpoints. The hub reads them from GitHub in the background. Figures without a branch of their own are those of develop, what holds a release into main is judged on staging.",
+  "page.info": "The state of the maintained repositories: open pull requests, branches, releases, test runs and endpoints. The hub reads them from GitHub in the background. Figures without a branch of their own are those of develop, what holds a release into main is judged on staging.",
   "open": "On GitHub",
   "loading": "Reading the overview…",
   "failed": "An organization could not be read: {error}",
