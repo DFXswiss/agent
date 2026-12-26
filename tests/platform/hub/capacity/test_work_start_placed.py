@@ -630,6 +630,31 @@ def test_switching_off_ends_a_placed_size_the_callers_class_does_not_offer(scene
     assert (target, closed, reason) == (None, True, starts.DISK)
 
 
+@pytest.mark.parametrize("switches", [True], indirect=True)
+def test_an_open_ticket_of_an_unoffered_size_that_was_never_placed_is_refused(scene: Moves) -> None:
+    """The switch off: an open ticket of 16 cores of the `M6` caller without any placement gives no evidence that the
+    hub placed it (`starts.PLACED_SQL`), so its poll stays `request_invalid` and the ticket is unchanged."""
+    _task, session = scene.task(state="working")
+    now = scene.now()
+    scene.desk.execute(
+        "INSERT INTO hub.work_start (session_id, caller, ticket, kind, cpus, memory_mib, disk_mib, created_at,"
+        " expires_at, retry_at) VALUES (%s, %s, %s, 'work', 16, %s, 61440, %s, %s, %s)",
+        session,
+        scene.short.id,
+        f"{7:016x}",
+        memory_mib(16, "M5"),
+        now,
+        now + starts.LEASE,
+        now,
+    )
+    ticket = "SELECT * FROM hub.work_start WHERE session_id = %s"
+    before = scene.desk.rows(ticket, session)
+    refused = scene.fleet.client(scene.short).post(PATH, json=sized(session, 7, 16))
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+    assert placements(scene, session) == []
+    assert scene.desk.rows(ticket, session) == before
+
+
 def test_report_ended_before_the_start_gives_the_grant_back(scene: Moves) -> None:
     """`ended` of a placement that has not started: it ends, and its ticket's grant goes back at once so the next poll
     places the start again (`_give_back`)."""
