@@ -1,0 +1,39 @@
+# LISTS-REPOSITORIES – the hub filters, orders and counts the repositories and their pull requests
+
+The owner's order of 2026-12-26: a list on a page that shows anything else as well has at most 10 entries, no more than these are read, and one link names the total and leads to the page of the list.
+Until now the page of the repositories read every repository to filter and order them in the browser, and the page of one repository read up to 1000 pull requests at once and could not name their number.
+
+Additive contract change (ADR-027 section 3) without a feature switch.
+A request without the new parameters gets exactly the answer of before.
+
+## Changed
+
+- Contract: `api/pulls-summary.request.json` (`GET /v1/orgs/{org}/pulls/summary`)
+  - Added: `show` (`blocked`, `superseded`), `repo`, `sort` and `limit` (`1` to `50`).
+- Contract: `api/pulls-summary.response.json`
+  - Added: the optional `repos_total`, `reader` and `blocked_repos`, on the answer of a request with `limit`.
+- Contract: `api/pulls.request.json` (`GET /v1/orgs/{org}/pulls`)
+  - Added: `limit` (`1` to `50`; without it a page holds 1000 as before) and `total` (`true`), only with `limit`.
+- Contract: `api/pulls.response.json`
+  - Added: the optional `total` on the first page of a request with `total`: the pull requests of the filter, at most 10,001, which says more than 10,000.
+- A malformed value is `400 request_invalid` at the name of the parameter.
+
+## Meaning
+
+- `totals`, `blocked` and `ignored` of the summary count every listed repository, whatever `show`, `repo` and `limit`: they are the total row and the tiles of the page.
+- `reader` and `blocked_repos` are what the notes above the list say about every repository, so a page of 10 rows still names a reader that does not read and a red `develop` or `staging` of a repository it does not show.
+- `sort` orders as the table of the page did: a name with its numbers read as numbers, equal figures in the order the repositories were listed, a repository without the figure last in both directions.
+
+## Hub
+
+- `agent_hub.pulls.read.summary` keeps its one statement and picks the repositories out of its rows: the totals need every one of them.
+- `agent_hub.pulls.read.pulls` counts the filter in a second statement, only when the first page does not hold every pull request and only up to 10,001, so no counter is stored and no migration is needed.
+  `total` goes only with `limit`: a page of 1000 rows is near the bound of 100 ms already (`docs/platform/hub-call-inventory/V37.md`), and a count beside it would add to it.
+- Tests: `tests/platform/hub/pulls/routes/test_pulls_limits.py`, the timing in `test_pulls_limits_timing.py`.
+
+## Fixtures
+
+- `api/pulls-summary.request/valid/preview.json`, `one.json`; `invalid/limit-above-fifty.json`, `sort-without-direction.json`, `show-unknown.json`; `invalid/basic.json` names another unknown parameter, because `repo` is one now.
+- `api/pulls-summary.response/valid/preview.json`; `invalid/total-negative.json`.
+- `api/pulls.request/valid/list-page.json`; `invalid/limit-above-a-page.json`, `total-false.json`.
+- `api/pulls.response/valid/total-above-the-bound.json`; `invalid/total-above-the-bound.json`.

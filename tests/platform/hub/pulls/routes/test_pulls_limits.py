@@ -1,0 +1,214 @@
+"""The filtered, ordered and cut lists of the repositories and of their pull requests
+(contracts/changes/LISTS-REPOSITORIES.md): `GET /v1/orgs/{org}/pulls/summary` with `show`, `repo`, `sort` and `limit`,
+and `GET /v1/orgs/{org}/pulls` with `limit` and `total` - the figures of every repository stay in the answer of a short
+page, the total is the number of rows the pages bring, and a request without the parameters is answered as before."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from agent_hub.pulls import read
+from tests.platform.hub.contexts.support import NOT_CONTRACT
+from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.pulls.routes.support import Seed
+
+Json = dict[str, Any]
+FIGURES = ("totals", "blocked", "ignored")
+
+
+def get(desk: Desk, path: str = "", status: int = 200, **params: str) -> Json:
+    """A read of the reader; a refused malformed request is outside the request contract on purpose."""
+    extensions = NOT_CONTRACT if status == 400 else {}
+    url = f"/v1/orgs/{desk.scene.org}/pulls{path}"
+    response = desk.scene.reader.browser.get(url, params=params, extensions=extensions)
+    assert response.status_code == status, response.text
+    return dict(response.json())
+
+
+def names(body: Json) -> list[str]:
+    return [str(repo["repo"] or repo["alias"]) for repo in body["repos"]]
+
+
+@pytest.fixture
+def seed(desk: Desk) -> Seed:
+    return Seed(desk.hub.pool, desk.scene.org, desk.hub.clock())
+
+
+@pytest.fixture
+def repos(seed: Seed) -> dict[str, str]:
+    """Five listed repositories in an order that is neither the one of their names nor of any figure: two blocked
+    ones, one of them only by an alias, one whose reader is throttled, two with superseded pull requests."""
+    reads: Json = {"reader": "ok", "reconcile_seconds": 60}
+    ten = seed.repo("dfxswiss/repo-10", open_issues=3, **reads)
+    two = seed.repo("dfxswiss/repo-2", open_issues=9, reader="throttled", reader_reset_at=seed.now)
+    alias = seed.repo(None, alias="zeta", open_issues=None, **reads)
+    api = seed.repo("dfxswiss/api", open_issues=1, **reads)
+    web = seed.repo("dfxswiss/web", open_issues=3, **reads)
+    seed.branch(ten, "develop", ci="failure")
+    seed.branch(alias, "staging", ci="failure")
+    seed.branch(api, "main", ci="failure")  # a red `main` blocks nothing
+    for repo, classes in (
+        (ten, ("waiting", "superseded", "red")),
+        (two, ("waiting", "conflict", "conflict", "draft")),
+        (api, ("superseded",)),
+        (web, ("waiting", "red", "red")),
+    ):
+        for number, name in enumerate(classes, 1):
+            seed.pull(repo, number, **{"class": name})
+    return {"ten": ten, "two": two, "alias": alias, "api": api, "web": web}
+
+
+LISTED = ["dfxswiss/repo-10", "dfxswiss/repo-2", "zeta", "dfxswiss/api", "dfxswiss/web"]
+BY_NAME = ["dfxswiss/api", "dfxswiss/repo-2", "dfxswiss/repo-10", "dfxswiss/web", "zeta"]
+
+
+@pytest.mark.usefixtures("repos")
+def test_a_short_summary_keeps_the_figures_of_every_repository(desk: Desk) -> None:
+    whole = get(desk, "/summary")
+    assert names(whole) == LISTED
+    assert not {"repos_total", "reader", "blocked_repos"} & whole.keys()  # without `limit` as before
+    short = get(desk, "/summary", limit="2")
+    assert short["repos"] == whole["repos"][:2]
+    assert [short[name] for name in FIGURES] == [whole[name] for name in FIGURES]
+    assert short["repos_total"] == len(LISTED)
+    # what the notes above the list need, also of the repositories the two rows leave out
+    assert short["reader"] == whole["repos"][1]["reader"]
+    assert short["blocked_repos"] == ["dfxswiss/repo-10", "zeta"]
+
+
+@pytest.mark.usefixtures("repos")
+@pytest.mark.parametrize(
+    ("params", "found"),
+    [
+        ({"show": "blocked"}, ["dfxswiss/repo-10", "zeta"]),
+        ({"show": "superseded"}, ["dfxswiss/repo-10", "dfxswiss/api"]),
+        ({"repo": "DFXswiss/Web"}, ["dfxswiss/web"]),
+        ({"repo": "zeta"}, ["zeta"]),
+        ({"repo": "dfxswiss/none"}, []),
+        ({"repo": "dfxswiss/web", "show": "blocked"}, []),
+    ],
+)
+def test_the_summary_answers_the_chosen_repositories(desk: Desk, params: dict[str, str], found: list[str]) -> None:
+    whole = get(desk, "/summary")
+    chosen = get(desk, "/summary", **params)
+    assert names(chosen) == found
+    assert [chosen[name] for name in FIGURES] == [whole[name] for name in FIGURES]
+    cut = get(desk, "/summary", **params, limit="1")
+    assert (names(cut), cut["repos_total"]) == (found[:1], len(found))
+
+
+@pytest.mark.usefixtures("repos")
+def test_the_summary_orders_by_name_and_by_every_figure(desk: Desk) -> None:
+    whole = get(desk, "/summary")
+    assert names(get(desk, "/summary", sort="name_asc")) == BY_NAME
+    assert names(get(desk, "/summary", sort="name_desc")) == BY_NAME[::-1]
+    # equal figures keep the order of the list, and the repository without the figure is last in both directions
+    assert names(get(desk, "/summary", sort="open_issues_asc")) == [
+        "dfxswiss/api",
+        "dfxswiss/repo-10",
+        "dfxswiss/web",
+        "dfxswiss/repo-2",
+        "zeta",
+    ]
+    assert names(get(desk, "/summary", sort="open_issues_desc")) == [
+        "dfxswiss/repo-2",
+        "dfxswiss/repo-10",
+        "dfxswiss/web",
+        "dfxswiss/api",
+        "zeta",
+    ]
+    for figure in read.SORTED:
+        for way, sign in (("asc", 1), ("desc", -1)):
+            known = [repo for repo in whole["repos"] if repo["counts"][figure] is not None]
+            known.sort(key=lambda repo, figure=figure, sign=sign: sign * repo["counts"][figure])
+            rest = [repo for repo in whole["repos"] if repo["counts"][figure] is None]
+            assert get(desk, "/summary", sort=f"{figure}_{way}")["repos"] == known + rest, (figure, way)
+    cut = get(desk, "/summary", sort="red_desc", limit="1")
+    assert (names(cut), cut["repos_total"]) == (["dfxswiss/web"], len(LISTED))
+
+
+def test_the_summary_names_at_most_ten_blocked_repositories(desk: Desk, seed: Seed) -> None:
+    for number in range(read.BLOCKED_NAMES + 1):
+        seed.branch(seed.repo(f"dfxswiss/red-{number}"), "develop", ci="failure")
+    body = get(desk, "/summary", limit="1")
+    assert body["blocked"] == read.BLOCKED_NAMES + 1
+    assert body["blocked_repos"] == [f"dfxswiss/red-{number}" for number in range(read.BLOCKED_NAMES)]
+    assert body["reader"] is not None  # the reader of a repository never read is not configured
+
+
+def pages(desk: Desk, limit: int, **params: str) -> tuple[list[tuple[str, int]], list[Json]]:
+    """Every pull request of the filter, page by page, and the pages."""
+    found: list[tuple[str, int]] = []
+    answers: list[Json] = []
+    cursor: dict[str, str] = {}
+    while True:
+        body = get(desk, "", **params, **cursor, limit=str(limit), total="true")
+        assert len(body["pulls"]) <= limit
+        answers.append(body)
+        found += [(item["repo"], item["number"]) for item in body["pulls"]]
+        if not body["more"]:
+            assert body["next"] is None
+            return found, answers
+        cursor = {"after": body["next"]}
+
+
+@pytest.mark.usefixtures("repos")
+@pytest.mark.parametrize(
+    "params", [{}, {"repo": "dfxswiss/repo-2"}, {"class": "conflict"}, {"task": "none"}, {"author": "nobody"}]
+)
+def test_the_pages_of_the_list_bring_as_many_rows_as_the_total_says(desk: Desk, params: dict[str, str]) -> None:
+    whole = get(desk, "", **params)
+    assert "total" not in whole
+    every = [(item["repo"], item["number"]) for item in whole["pulls"]]
+    for limit in (1, 2, len(every) + 1):
+        found, answers = pages(desk, limit, **params)
+        assert found == every
+        assert answers[0]["total"] == len(every)
+        assert not any("total" in answer for answer in answers[1:])  # only the first page counts
+
+
+def test_the_total_leaves_out_what_the_caller_ignores(desk: Desk, seed: Seed, repos: dict[str, str]) -> None:
+    whole = get(desk, "", limit="1", total="true")["total"]
+    ignored = seed.pull(repos["web"], 9)
+    seed.insert(
+        "core_pull_ignore",
+        {
+            "id": seed.id(),
+            "org_id": desk.scene.org,
+            "user_id": desk.scene.reader.id,
+            "core_pull_id": ignored,
+            "created_at": seed.now,
+        },
+    )
+    assert get(desk, "", limit="1", total="true")["total"] == whole
+    assert get(desk, "", ignored="1", limit="1", total="true")["total"] == 1
+
+
+@pytest.mark.usefixtures("repos")
+def test_the_total_ends_at_its_bound(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(read, "TOTAL_MAX", 3)
+    assert get(desk, "", limit="1", total="true")["total"] == 4  # more than three
+    assert get(desk, "", repo="dfxswiss/web", limit="1", total="true")["total"] == 3
+
+
+@pytest.mark.parametrize(
+    ("path", "params"),
+    [
+        ("/summary", {"limit": "0"}),
+        ("/summary", {"limit": "51"}),
+        ("/summary", {"limit": "05"}),
+        ("/summary", {"sort": "open"}),
+        ("/summary", {"show": "red"}),
+        ("/summary", {"repo": "a/b/c"}),
+        ("", {"limit": "0"}),
+        ("", {"limit": "51"}),
+        ("", {"limit": "x"}),
+        ("", {"total": "false"}),
+        ("", {"total": "true"}),  # a count goes only with a short page
+    ],
+)
+def test_a_malformed_value_is_refused_at_its_name(desk: Desk, path: str, params: dict[str, str]) -> None:
+    refused = {"error": "request_invalid", "detail": {"pointers": [f"/{next(iter(params))}"]}}
+    assert get(desk, path, 400, **params) == refused

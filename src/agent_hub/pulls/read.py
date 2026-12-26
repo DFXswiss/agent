@@ -9,10 +9,12 @@ formats what it read: the hub answers from no copy in memory, and the client com
   branches with their CI, `blocked` (a red `develop` or `staging`, ADR-1035 section 6) and the counts of its open
   pull requests: `open` (the counted ones), `draft`, `conflict`, `red`, `merge_ready`, `superseded` among the counted
   ones by class, `release` (the open release pull requests, never counted) and `open_issues`; the totals over the
-  repositories and the number of blocked repositories.
+  repositories and the number of blocked repositories. With a `Choice` (contracts/changes/LISTS-REPOSITORIES.md) the
+  repositories are filtered, ordered and cut; the totals stay those of every listed repository.
 - `pulls`: the pull requests of the listed repositories with every stored field of section 4 and their task, filtered
   (`Filter`), at most `PULLS_MAX` per page, newest repository row and number first; `next` names the last one for the
-  next page (`after`).
+  next page (`after`); `limit` makes a page shorter, and the first page can count the pull requests of the filter
+  (`total`, at most `TOTAL_MAX` + 1) in a second statement, only when it does not hold them all.
 - `pull`: one pull request of a listed repository, addressed by its `owner/name` and number, with the checks of its
   head and its A38 review comments; while the switches `pull_decision_read` and `e93_agent_db_authority` are both on
   also its stored decision (`hub.core_pull_decision`, ADR-1869 part 1), joined by its key into the same statement.
@@ -37,8 +39,9 @@ release or not) and only their changes. Each pull request says whether the calle
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, LiteralString
 from uuid import UUID
@@ -50,6 +53,14 @@ from agent_hub.pulls.ignores import IGNORED
 
 PULLS_MAX = 1000
 CHANGES_MAX = 1000
+TOTAL_MAX = 10_000
+"""The count of a filter (`total` of `pulls`) ends at one more, which says "more than" (as the rule runs count,
+`agent_hub.automation.store.RUNS_TOTAL_MAX`): the merged pull requests of a repository grow for ever."""
+ROWS_MAX = 50
+"""The most rows a `limit` of `summary` and of `pulls` asks for: a page that loads on by itself reads short pages, and a
+count (`total`) goes only with such a page, never with one of `PULLS_MAX` rows (ADR-1191)."""
+BLOCKED_NAMES = 10
+"""The names of blocked repositories an answer with `limit` carries (a list on a page has at most ten entries)."""
 CLASSES = ("release", "superseded", "draft", "conflict", "red", "merge_ready", "waiting")
 COUNTS = ("open", "draft", "conflict", "red", "merge_ready", "superseded", "release")
 BLOCKING = ("develop", "staging")
@@ -233,6 +244,56 @@ class Filter:
     after: UUID | None = None
 
 
+SHOWS = ("blocked", "superseded")
+SORTED = ("open", "merge_ready", "red", "conflict", "draft", "open_issues")
+SORTS = tuple(f"{name}_{way}" for name in ("name", *SORTED) for way in ("asc", "desc"))
+_DIGITS = re.compile(r"([0-9]+)")
+
+
+@dataclass(frozen=True)
+class Choice:
+    """The repositories `summary` answers (contracts/changes/LISTS-REPOSITORIES.md), every field optional. `show`:
+    only the blocked ones (a red `develop` or `staging`) or only those with superseded pull requests; `repo`: only
+    this one (`owner/name` in lower case, or an alias); `sort`: one of `SORTS`, without it the order they were listed
+    in; `limit`: at most so many, with `repos_total`, `reader` and `blocked_repos` in the answer."""
+
+    show: str | None = None
+    repo: str | None = None
+    sort: str | None = None
+    limit: int | None = None
+
+
+def _label(repo: Mapping[str, Any]) -> str:
+    """The name a repository is shown by: its `owner/name`, or the alias while it is not mapped."""
+    return str(repo["repo"] or repo["alias"] or "")
+
+
+def _name_key(repo: Mapping[str, Any]) -> list[tuple[int, int, str]]:
+    """The order by name with the numbers in it read as numbers (`repo-2` before `repo-10`)."""
+    parts = _DIGITS.split(_label(repo).lower())
+    return [(0, int(part), "") if part.isdigit() else (1, 0, part) for part in parts if part]
+
+
+def _chosen(repos: Sequence[dict[str, Any]], choice: Choice) -> list[dict[str, Any]]:
+    """The repositories of `choice` in its order, not yet cut. Equal ones keep the order they were listed in, and a
+    repository without the figure (`open_issues` never read) stands last in both directions."""
+    found = [
+        repo
+        for repo in repos
+        if (choice.show != "blocked" or repo["blocked"])
+        and (choice.show != "superseded" or repo["counts"]["superseded"] > 0)
+        and (choice.repo is None or choice.repo in (repo["repo"], repo["alias"]))
+    ]
+    if choice.sort is None:
+        return found
+    name, way = choice.sort.rsplit("_", 1)
+    if name == "name":
+        return sorted(found, key=_name_key, reverse=way == "desc")
+    known = [repo for repo in found if repo["counts"][name] is not None]
+    known.sort(key=lambda repo: int(repo["counts"][name]), reverse=way == "desc")
+    return known + [repo for repo in found if repo["counts"][name] is None]
+
+
 def _time(value: datetime | None) -> str | None:
     return None if value is None else format_time(value)
 
@@ -311,9 +372,12 @@ def _branch(item: Mapping[str, Any]) -> dict[str, Any]:
     return {**item, "read_at": _json_time(item["read_at"])}
 
 
-def summary(connection: Any, org: UUID, user: UUID, *, records: bool = False) -> dict[str, Any]:
+def summary(
+    connection: Any, org: UUID, user: UUID, *, records: bool = False, choice: Choice | None = None
+) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/pulls/summary` (module docstring): the counts of `user`, without what `user` ignores;
-    `records` is the switch `records_decide` (`review_source.params`)."""
+    `records` is the switch `records_decide` (`review_source.params`). `choice` picks the repositories out of the rows
+    the statement reads anyway: the totals need every one of them."""
     connection.execute(NO_JIT)
     rows = connection.execute(SUMMARY, {"org": org, "user": user, **review_source.params(records)}).fetchall()
     repos: list[dict[str, Any]] = []
@@ -342,11 +406,25 @@ def summary(connection: Any, org: UUID, user: UUID, *, records: bool = False) ->
                 "ignored": int(row[21]),
             }
         )
-    return {
+    blocked = [repo for repo in repos if repo["blocked"]]
+    answer: dict[str, Any] = {
         "repos": repos,
         "totals": totals,
-        "blocked": sum(1 for repo in repos if repo["blocked"]),
+        "blocked": len(blocked),
         "ignored": sum(repo["ignored"] for repo in repos),
+    }
+    if choice is None:
+        return answer
+    found = _chosen(repos, choice)
+    if choice.limit is None:
+        return {**answer, "repos": found}
+    return {
+        **answer,
+        "repos": found[: choice.limit],
+        "repos_total": len(found),
+        # what the notes above the list say about every repository, not only about the rows answered
+        "reader": next((repo["reader"] for repo in repos if repo["reader"]["state"] != "ok"), None),
+        "blocked_repos": [_label(repo) for repo in blocked[:BLOCKED_NAMES]],
     }
 
 
@@ -371,10 +449,8 @@ def _release(found: Filter) -> bool | None:
     return found.pull_class == "release"
 
 
-def pulls(connection: Any, org: UUID, user: UUID, found: Filter, *, records: bool = False) -> dict[str, Any]:
-    """`GET /v1/orgs/{org}/pulls` (module docstring): the list of `user`; `records` is the switch `records_decide`
-    (`review_source.params`). The filters `class` and `merge_ready` read the stored columns."""
-    _after(connection, KNOWN_PULL, org, found.after)
+def _filtered(org: UUID, user: UUID, found: Filter) -> tuple[LiteralString, dict[str, Any]]:
+    """The `FROM` and `WHERE` of the pull requests of a filter (`p`, `r`) and their parameters."""
     clauses: list[LiteralString] = [
         "r.org_id = %(org)s",
         "r.unlisted_at IS NULL",
@@ -386,8 +462,6 @@ def pulls(connection: Any, org: UUID, user: UUID, found: Filter, *, records: boo
         "org": org,
         "user": user,
         "state": found.state,
-        "limit": PULLS_MAX + 1,
-        **review_source.params(records),
     }
     optional: tuple[tuple[LiteralString, str, object], ...] = (
         ("p.release = %(release)s", "release", _release(found)),
@@ -408,13 +482,41 @@ def pulls(connection: Any, org: UUID, user: UUID, found: Filter, *, records: boo
             params[name] = value
     if found.no_task:
         clauses.append(NO_TASK)
+    where: LiteralString = " AND ".join(clauses)
+    return " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id WHERE " + where, params
+
+
+def _total(connection: Any, org: UUID, user: UUID, found: Filter) -> int:
+    """The pull requests of the filter, at most `TOTAL_MAX` + 1 (`total`)."""
+    source, params = _filtered(org, user, replace(found, after=None))
+    query: LiteralString = "SELECT count(*) FROM (SELECT 1" + source + " LIMIT %(most)s) c"
+    row = connection.execute(query, {**params, "most": TOTAL_MAX + 1}).fetchone()
+    return int(row[0])
+
+
+def pulls(
+    connection: Any,
+    org: UUID,
+    user: UUID,
+    found: Filter,
+    *,
+    records: bool = False,
+    limit: int = PULLS_MAX,
+    total: bool = False,
+) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/pulls` (module docstring): the list of `user`; `records` is the switch `records_decide`
+    (`review_source.params`). The filters `class` and `merge_ready` read the stored columns. A page holds at most
+    `limit` pull requests; with `total` the first page also says how many the filter has (a later page never)."""
+    _after(connection, KNOWN_PULL, org, found.after)
+    source, filtered = _filtered(org, user, found)
+    params = {**filtered, "limit": limit + 1, **review_source.params(records)}
     # the page first, the responsible task only of its rows: joined over the filter, the planner may find the task of
     # every pull request of the organization before it filters (`ignored=1`: 50,000 for 500, ADR-1137 section 7)
     query: LiteralString = (
         "SELECT "
         + PULL_COLUMNS
-        + " FROM (SELECT p.* FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id WHERE "
-        + " AND ".join(clauses)
+        + " FROM (SELECT p.*"
+        + source
         + " ORDER BY p.repo_id DESC, p.number DESC LIMIT %(limit)s) p JOIN hub.core_repo r ON r.id = p.repo_id"
         + SHOWN_JOIN
         + TASK_JOIN
@@ -422,12 +524,15 @@ def pulls(connection: Any, org: UUID, user: UUID, found: Filter, *, records: boo
     )
     connection.execute(NO_JIT)
     rows = connection.execute(query, params).fetchall()
-    page = rows[:PULLS_MAX]
+    page = rows[:limit]
     items = [
         {**_pull(row, counts), "ignored": found.ignored} for row, counts in zip(page, _ci_counts(page), strict=True)
     ]
-    more = len(rows) > PULLS_MAX
-    return {"pulls": items, "more": more, "next": items[-1]["id"] if more else None}
+    more = len(rows) > limit
+    answer: dict[str, Any] = {"pulls": items, "more": more, "next": items[-1]["id"] if more else None}
+    if total and found.after is None:
+        answer["total"] = _total(connection, org, user, found) if more else len(items)
+    return answer
 
 
 def _decision(row: Sequence[Any], head_sha: str) -> dict[str, Any] | None:

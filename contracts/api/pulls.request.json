@@ -77,6 +77,18 @@
     },
     "after": {
       "$ref": "../common.json#/$defs/uuid"
+    },
+    "limit": {
+      "description": "contracts/changes/LISTS-REPOSITORIES.md: at most this many pull requests per page, 1 to 50 (without it 1000)",
+      "type": "string",
+      "pattern": "^([1-9]|[1-4][0-9]|50)$"
+    },
+    "total": {
+      "description": "contracts/changes/LISTS-REPOSITORIES.md, only with limit (else 400 request_invalid): the first page also answers total; a page after another one never",
+      "type": "string",
+      "enum": [
+        "true"
+      ]
     }
   },
   "required": [],
