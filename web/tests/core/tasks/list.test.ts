@@ -80,6 +80,54 @@ describe('loadTasks', () => {
     ]);
   });
 
+  it.each(['small first', 'large first'])(
+    'reads a list opened while the few rows of a landing page load, whose answer is dropped (%s)',
+    async (order) => {
+      const t = await taskWorld();
+      const answers = new Map<string, (failed?: HubError) => void>();
+      t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+        const limit = new URL(target, 'https://hub').searchParams.get('limit')!;
+        return new Promise((resolve, reject) => {
+          answers.set(limit, (failed) =>
+            failed === undefined
+              ? resolve(page([taskRow(t, { task_id: `of ${limit}` })], `after ${limit}`))
+              : reject(failed),
+          );
+        });
+      });
+      const list = () => taskList(t.store.getState().tasks, t.wg, null);
+      const small = loadTasks(t.context, t.wg, null, false, false, 10);
+      const large = loadTasks(t.context, t.wg, null);
+      // no more rows than the running read asks for, and a further page: nothing is sent
+      expect(await loadTasks(t.context, t.wg, null)).toEqual([]);
+      expect(await loadTasks(t.context, t.wg, null, false, false, 10)).toEqual([]);
+      expect(await loadTasks(t.context, t.wg, null, true)).toEqual([]);
+      expect([...answers.keys()]).toEqual(['10', '50']);
+      if (order === 'small first') {
+        answers.get('10')!();
+        expect(await small).toEqual([]);
+        expect(list()).toMatchObject({ ids: [], status: 'loading' });
+        answers.get('50')!();
+        expect(await large).toHaveLength(1);
+      } else {
+        answers.get('50')!();
+        expect(await large).toHaveLength(1);
+        // a late failure of the dropped read is no failure of the list
+        answers.get('10')!(new HubError('unavailable', 503));
+        expect(await small).toEqual([]);
+      }
+      expect(list()).toMatchObject({ ids: ['of 50'], nextBefore: 'after 50', status: 'ready', code: null });
+      // a first page asked for while a further one loads sends nothing: the list has its first page
+      const more = loadTasks(t.context, t.wg, null, true);
+      const sent = t.client.calls.length;
+      expect(await loadTasks(t.context, t.wg, null)).toEqual([]);
+      expect(t.client.calls).toHaveLength(sent);
+      answers.get('50')!();
+      await more;
+      expect(list().status).toBe('ready');
+    },
+  );
+
   it('takes the attention record each row carries into the attention store, never into the task row', async () => {
     const t = await taskWorld();
     const other = 'o2';

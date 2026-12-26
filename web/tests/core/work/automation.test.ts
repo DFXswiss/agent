@@ -330,7 +330,7 @@ describe('the reads of the rules', () => {
     expect(t.client.of(route)[1]!.target).not.toContain('topic=');
     // a landing page asks for no more rules than it shows
     await readRulesPage(t.context, t.org, { limit: 10 });
-    expect(t.client.of(route)[2]!.target).toContain('limit=10');
+    expect(new URL(t.client.of(route)[2]!.target, 'https://hub').searchParams.get('limit')).toBe('10');
     expect(t.client.of(route)[1]!.target).not.toContain('before=');
     t.client.on(route, () => ({ rules: 'no' }));
     await expect(readRulesPage(t.context, t.org)).rejects.toMatchObject({ code: 'unavailable' });

@@ -371,7 +371,9 @@ describe('the organization page of the rules', () => {
     expect(screen.queryByTestId('automation.new.open')).toBeNull();
     expect(screen.getByTestId('automation.org.readonly')).toBeInTheDocument();
     expect(t.client.of(`GET /v1/orgs/${t.org}/rules`)[0]!.target).not.toContain('archived');
-    expect(t.client.of(`GET /v1/orgs/${t.org}/rules`).every((call) => call.target.includes('limit=10'))).toBe(true);
+    const asked = t.client.of(`GET /v1/orgs/${t.org}/rules`);
+    const limits = asked.map((call) => new URL(call.target, 'https://hub').searchParams.get('limit'));
+    expect(new Set(limits)).toEqual(new Set(['10']));
     expect(
       t.client.of(`GET /v1/scopes/${t.org}/events`).some((call) => call.target.includes('kinds=rule.profile')),
     ).toBe(true);

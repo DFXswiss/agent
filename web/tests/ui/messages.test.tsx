@@ -403,7 +403,9 @@ describe('a conversation', () => {
     expect(w.client.of('PUT /v1/direct-messages/read')).toHaveLength(0);
     expect(first.id).toBeTruthy();
     // the page asks for the five messages it shows, no more
-    expect(w.client.of('GET /v1/direct-messages').every((call) => call.target.includes('limit=5'))).toBe(true);
+    const asked = w.client.of('GET /v1/direct-messages');
+    const limits = asked.map((call) => new URL(call.target, 'https://hub').searchParams.get('limit'));
+    expect(new Set(limits)).toEqual(new Set(['5']));
   });
 
   it('marks the newest unread message of the other person read while the page is visible', async () => {

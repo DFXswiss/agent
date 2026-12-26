@@ -101,8 +101,12 @@ describe('the overview', () => {
   it('opens the full list with the search, the workgroup and the order of the page', async () => {
     const t = await milestoneWorld();
     const answer = await listAnswer(t, [milestoneRow(t)]);
-    const counts = { open: 9, at_risk: 2, overdue: 1, live: 12, ended: 0, all: 12 };
-    t.client.on(`GET ${listPath(t)}`, () => ({ ...answer, counts }));
+    // the hub counts within the chosen workgroup
+    const counts = (target: string) =>
+      new URL(target, 'https://hub').searchParams.get('wg') === t.wg
+        ? { open: 9, at_risk: 2, overdue: 1, live: 12, ended: 3, all: 15 }
+        : { open: 20, at_risk: 2, overdue: 1, live: 23, ended: 8, all: 31 };
+    t.client.on(`GET ${listPath(t)}`, (_body, target) => ({ ...answer, counts: counts(target) }));
     // the state of a tile stays: the hub lists the open milestones alone, whose number the link names
     open(t, `/o/${t.org}/milestones?wg=${t.wg}&sort=title&state=at_risk#q=pay`);
     const href = (await screen.findByTestId('milestones.open.show-all')).getAttribute('href')!;
@@ -110,6 +114,18 @@ describe('the overview', () => {
     expect(to.pathname).toBe(`/o/${t.org}/milestones/all`);
     expect(Object.fromEntries(to.searchParams)).toEqual({ wg: t.wg, sort: 'title' });
     expect(to.hash).toBe('#q=pay');
+    // the ended ones: their number in the workgroup, and the list the hub is asked for is that workgroup's
+    const link = screen.getByTestId('milestones.open.remainder');
+    expect(link).toHaveTextContent('Reached or cancelled: 3');
+    const ended = new URL(link.getAttribute('href')!, 'https://hub');
+    expect(ended.pathname).toBe(`/o/${t.org}/milestones/all`);
+    expect(Object.fromEntries(ended.searchParams)).toEqual({ wg: t.wg, sort: 'title', state: 'ended' });
+    expect(ended.hash).toBe('#q=pay');
+    const before = t.client.of(`GET ${listPath(t)}`).length;
+    fireEvent.click(link);
+    await waitFor(() => expect(t.client.of(`GET ${listPath(t)}`).length).toBeGreaterThan(before));
+    const asked = new URL(t.client.of(`GET ${listPath(t)}`)[before]!.target, 'https://hub').searchParams;
+    expect([asked.get('state'), asked.get('wg')]).toEqual(['ended', t.wg]);
   });
 
   it('says when no milestone is open, without tones for zero', async () => {

@@ -317,11 +317,11 @@ export function MilestonesScreen() {
       : found;
   }, [read.value, org, page.directory, query, sort, tile, name, locale]);
   // the full list opens with the filters of this page; the hub's list knows open and ended alone, so a tile's state at
-  // risk or overdue leads to the open ones, whose number the link names
-  const everyOpen = {
+  // risk or overdue leads to the open ones, whose number the link names; the ended ones are the same list by its state
+  const every = (state: string | null = null) => ({
     pathname: milestonePath(org, undefined, 'all'),
-    ...withAddress({ search: '', hash: '' }, { q: query, wg, sort }),
-  };
+    ...withAddress({ search: '', hash: '' }, { q: query, wg, sort, state }),
+  });
   // a failed read is the shared error page (06-web.md section 12.6): not found and forbidden alike "not available"
   if (read.code !== null) return <LoadError code={read.code} testId="milestones.error" retry={read.reload} />;
   return (
@@ -382,7 +382,7 @@ export function MilestonesScreen() {
                 {read.value.counts.live > OVERVIEW_LIMIT && (
                   <Link
                     className={MORE_LINK}
-                    to={everyOpen}
+                    to={every()}
                     data-testid="milestones.open.show-all"
                     data-total={read.value.counts.live}
                   >
@@ -392,7 +392,7 @@ export function MilestonesScreen() {
                 {read.value.counts.ended > 0 && (
                   <Link
                     className={MORE_LINK}
-                    to={milestonePath(org, undefined, 'all?state=ended')}
+                    to={every('ended')}
                     data-testid="milestones.open.remainder"
                   >
                     {t('milestone.overview.ended', { count: formatNumber(read.value.counts.ended, locale) })}

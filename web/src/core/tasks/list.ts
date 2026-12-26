@@ -14,6 +14,7 @@ import { isRecord } from '../registry';
 import {
   isTaskRow,
   listFailed,
+  listKey,
   listLoading,
   listPage,
   type TaskList,
@@ -73,13 +74,23 @@ export function listTarget(
   return `/v1/workgroups/${encodeURIComponent(wg)}/tasks?${params.toString()}`;
 }
 
+/** The newest running read of a list that is no refresh: the rows it asked for, `Infinity` for a further page, which only
+ *  a list that has its first one reads. */
+interface ListRead {
+  readonly generation: number;
+  readonly size: number;
+}
+
+const listReads = new WeakMap<Store, Map<string, ListRead>>();
+
 /**
  * Loads the first page (`more` false) or the next page of a list; a list that is loading, or that has no further
  * page, is left alone. Failures are recorded in the list (`status: error`, `code`), never thrown. `refresh` (after a
  * reconnect or resync of the live channel, KOR-11) loads the first page again even while another load runs (that one
  * may have been answered before the lost frames) and keeps the further pages already loaded and the list's state: a
  * failure leaves the rows as they are for the next round. `size` is the rows of the page: a page that shows only the
- * first rows of a list loads no more than these.
+ * first rows of a list loads no more than these. A first page of more rows than the running read asked for is loaded at
+ * once and takes that read's place, whose answer is then dropped: a list opened meanwhile never stays at the few rows.
  */
 export async function loadTasks(
   context: TasksContext,
@@ -91,9 +102,20 @@ export async function loadTasks(
 ): Promise<readonly TaskRow[]> {
   const { store } = context;
   const list = taskList(store.getState().tasks, wg, filter);
-  if (!refresh && (list.status === 'loading' || (more && list.nextBefore === null))) return [];
   const generation = store.generation;
-  if (!refresh) listLoading(store, wg, filter);
+  const key = listKey(wg, filter);
+  const reads = listReads.get(store) ?? new Map<string, ListRead>();
+  listReads.set(store, reads);
+  const running = reads.get(key);
+  const larger = !more && running !== undefined && running.generation === generation && running.size < size;
+  if (!refresh && ((list.status === 'loading' && !larger) || (more && list.nextBefore === null))) return [];
+  const read: ListRead = { generation, size: more ? Infinity : size };
+  if (!refresh) {
+    reads.set(key, read);
+    listLoading(store, wg, filter);
+  }
+  // the answer counts while the store is the same and no newer read took this one's place
+  const counts = () => store.generation === generation && (refresh || reads.get(key) === read);
   try {
     const before = more ? list.nextBefore : null;
     const body = await readWithZone(store.getState(), (tz) =>
@@ -105,7 +127,7 @@ export async function loadTasks(
       body.tasks.every(isTaskRow) &&
       (body.next_before === null || typeof body.next_before === 'string');
     if (!valid) throw new HubError('unavailable', 200);
-    if (store.generation !== generation) return [];
+    if (!counts()) return [];
     // each row brings its attention record (the hub's state of the row): it enters the `attention` slice, where
     // live frames keep it current; the task row is kept without it
     const listed = body.tasks as ListedRow[];
@@ -129,8 +151,10 @@ export async function loadTasks(
     );
     return rows;
   } catch (error) {
-    if (store.generation === generation && !refresh) listFailed(store, wg, filter, sendErrorCode(error));
+    if (counts() && !refresh) listFailed(store, wg, filter, sendErrorCode(error));
     return [];
+  } finally {
+    if (reads.get(key) === read) reads.delete(key);
   }
 }
 
