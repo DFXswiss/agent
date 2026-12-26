@@ -883,15 +883,21 @@ PUT /v1/orgs/{org}/milestones/{milestone},6.5,2026-12-24T18:25:47.691Z,
 
 POST /v1/orgs/{org}/milestones/{milestone}/cancel,3.9,2026-12-26T09:30:40.115Z,
 
+GET /v1/orgs/{org}/milestones/{milestone}/items,0,0,
+
 POST /v1/orgs/{org}/milestones/{milestone}/items,4.1,2026-12-26T09:30:42.333Z,
 
 PUT /v1/orgs/{org}/milestones/{milestone}/items/{item}/done,3.5,2026-12-26T09:30:40.937Z,
 
 POST /v1/orgs/{org}/milestones/{milestone}/items/{item}/end,3.6,2026-12-26T09:30:41.293Z,
 
+GET /v1/orgs/{org}/milestones/{milestone}/prs,0,0,
+
 POST /v1/orgs/{org}/milestones/{milestone}/prs,3.3,2026-12-26T09:30:42.321Z,
 
 POST /v1/orgs/{org}/milestones/{milestone}/prs/{link}/end,3.8,2026-12-26T09:30:41.993Z,
+
+GET /v1/orgs/{org}/milestones/{milestone}/tasks,0,0,
 
 POST /v1/orgs/{org}/milestones/{milestone}/tasks,4.7,2026-12-24T19:10:49.635Z,
 

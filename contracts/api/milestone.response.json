@@ -74,6 +74,43 @@
     },
     "item_texts": {
       "$ref": "objects.json#/$defs/milestone_events"
+    },
+    "totals": {
+      "type": "object",
+      "description": "only in the answer to limit: the number of rows of each part and of each list of missing, whatever the limit",
+      "properties": {
+        "prs": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "tasks": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "items": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "missing_prs": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "missing_items": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "prs",
+        "tasks",
+        "items",
+        "missing_prs",
+        "missing_items"
+      ],
+      "additionalProperties": false
+    },
+    "missing_items": {
+      "type": "array",
+      "description": "only in the answer to limit: the rows of missing.items, which items need not hold",
+      "items": {
+        "$ref": "objects.json#/$defs/milestone_item"
+      },
+      "maxItems": 50
     }
   },
   "required": [

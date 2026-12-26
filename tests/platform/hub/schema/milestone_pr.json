@@ -14,6 +14,7 @@
   ],
   "indexes": [
     "(milestone_id, wg_id, epoch, tag) WHERE (ended_at IS NULL)",
+    "(task_id) WHERE (ended_at IS NULL)",
     "(wg_id, epoch, tag) WHERE (ended_at IS NULL)"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"]

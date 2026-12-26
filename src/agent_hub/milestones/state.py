@@ -39,6 +39,8 @@ REASONS = ("due_soon", "pr_closed", "pr_missing", "empty", "prs_open", "items_op
 """The reason codes in their order (`contracts/enums/milestone-reasons.json`)."""
 NOT_MERGED_ORDER = (CLOSED, MISSING, PR_OPEN)
 """The order of the pull requests that are not merged in every list (ADR-1049 section 7), then the merged ones."""
+PR_RANK = {state: index for index, state in enumerate((*NOT_MERGED_ORDER, MERGED))}
+"""The place of a state in that order."""
 
 
 @dataclass(frozen=True)
@@ -94,8 +96,7 @@ def pr_state(*, exists: bool, outcome: str | None, watch: str | None) -> str:
 
 def ordered_prs(prs: Sequence[Pr]) -> list[Pr]:
     """Pull requests not merged first (closed, missing, open), then merged, each by `added_at`, then ID."""
-    rank = {state: index for index, state in enumerate((*NOT_MERGED_ORDER, MERGED))}
-    return sorted(prs, key=lambda pr: (rank[pr.state], pr.added_at, pr.id))
+    return sorted(prs, key=lambda pr: (PR_RANK[pr.state], pr.added_at, pr.id))
 
 
 def evaluate(m: Milestone, prs: Sequence[Pr], items: Sequence[Item], now: datetime, *, tasks: int = 0) -> State:

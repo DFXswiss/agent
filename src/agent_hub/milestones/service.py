@@ -44,7 +44,7 @@ import psycopg
 
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, DetailValue, append_audit
 from agent_hub.audit.recorder import unchanged
-from agent_hub.contexts.store import tag_link
+from agent_hub.contexts.store import tag_link, tag_links
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
@@ -63,7 +63,12 @@ ITEMS_MAX = 50
 OPEN_MAX = 500
 PAGE_DEFAULT = 20
 PAGE_MAX = 50
+ENDED_TOTAL_MAX = 1000
+"""How many reached and cancelled milestones the counts name: `ENDED_TOTAL_MAX` + 1 says "more than
+`ENDED_TOTAL_MAX`", so the count reads a bounded number of rows (ADR-1191); the open ones are bounded by `OPEN_MAX`."""
 OPEN, ENDED = "open", "ended"
+STATUSES = (rule.OPEN, rule.AT_RISK, rule.OVERDUE)
+"""The states now of a milestone that is neither reached nor cancelled: the filter `status` of the open list."""
 PROFILE_KIND = "milestone.profile"
 ITEM_KIND = "milestone.item"
 WRITE, JOB = "write", "job"
@@ -143,12 +148,18 @@ class Outcome:
     notices: list[Notification] = field(default_factory=list)
 
 
+PrRow = tuple[rule.Pr, tuple[Any, ...]]
+"""A live pull request with its state and its columns (`_PRS`)."""
+ItemRow = tuple[rule.Item, tuple[Any, ...]]
+"""A live checklist item with its columns (`_ITEMS`)."""
+
+
 @dataclass(frozen=True)
 class Inputs:
     """What the state of one milestone is computed from, read in one transaction."""
 
-    prs: list[tuple[rule.Pr, tuple[Any, ...]]]
-    items: list[tuple[rule.Item, tuple[Any, ...]]]
+    prs: list[PrRow]
+    items: list[ItemRow]
     tasks: list[tuple[Any, ...]]
 
 
@@ -251,10 +262,20 @@ def _check_responsible(connection: Connection, org_id: UUID, wg_id: UUID | None,
         raise _invalid("/responsible_id")
 
 
+_CANDIDATES = (
+    "SELECT w.id FROM hub.wg w WHERE w.org_id = %(org)s AND (EXISTS (SELECT 1 FROM hub.wg_access a"
+    " WHERE a.wg_id = w.id AND a.user_id = %(user)s AND a.revoked_seq IS NULL)"
+    " OR EXISTS (SELECT 1 FROM hub.support_release r JOIN hub.support_person p ON p.user_id = %(user)s AND p.active"
+    " WHERE r.wg_id = w.id))"
+)
+"""The workgroups of an organization the user may read: by an access of the user or, for an active support person, by a
+release; the right itself is asked of `agent_hub.orgs.rights`."""
+
+
 def _readable_wgs(connection: Connection, user: UUID, org_id: UUID) -> set[UUID]:
-    """The workgroups of the organization the user reads."""
-    rows = connection.execute("SELECT id FROM hub.wg WHERE org_id = %s", (org_id,)).fetchall()
-    return {wg for (wg,) in rows if rights.can(connection, user, rights.WG_READ, wg_id=wg)}
+    """The workgroups of the organization the user reads, in two statements for those the user's own access opens."""
+    rows = connection.execute(_CANDIDATES, {"org": org_id, "user": user}).fetchall()
+    return set(rights.readable_wgs(connection, user, [wg for (wg,) in rows]))
 
 
 # --- evaluation ----------------------------------------------------------------------------------------------------
@@ -278,15 +299,26 @@ _TASKS = (
 )
 
 
+def _live_prs(connection: Connection, ids: list[UUID]) -> list[PrRow]:
+    """The live pull requests of the milestones with their state."""
+    rows = connection.execute(_PRS, (ids,)).fetchall()
+    return [(rule.Pr(str(pr[0]), rule.pr_state(exists=pr[9], outcome=pr[10], watch=pr[11]), pr[6]), pr) for pr in rows]
+
+
+def _live_items(connection: Connection, ids: list[UUID]) -> list[ItemRow]:
+    """The live checklist items of the milestones."""
+    rows = connection.execute(_ITEMS, (ids,)).fetchall()
+    return [(rule.Item(str(item[0]), item[2], item[3] is not None), item) for item in rows]
+
+
 def inputs(connection: Connection, ids: Sequence[UUID]) -> dict[UUID, Inputs]:
     """The live pull requests, items and tasks of the milestones `ids`, three queries for all of them."""
     found = {milestone: Inputs([], [], []) for milestone in ids}
     listed = list(ids)
-    for pr in connection.execute(_PRS, (listed,)).fetchall():
-        state = rule.pr_state(exists=pr[9], outcome=pr[10], watch=pr[11])
-        found[pr[1]].prs.append((rule.Pr(str(pr[0]), state, pr[6]), pr))
-    for item in connection.execute(_ITEMS, (listed,)).fetchall():
-        found[item[1]].items.append((rule.Item(str(item[0]), item[2], item[3] is not None), item))
+    for pr in _live_prs(connection, listed):
+        found[pr[1][1]].prs.append(pr)
+    for item in _live_items(connection, listed):
+        found[item[1][1]].items.append(item)
     for task in connection.execute(_TASKS, (listed,)).fetchall():
         found[task[1]].tasks.append(task)
     return found
@@ -423,10 +455,9 @@ def milestone_json(row: Row, found: rule.State) -> dict[str, Any]:
     }
 
 
-def pr_json(connection: Connection, pr: rule.Pr, values: tuple[Any, ...]) -> dict[str, Any]:
+def pr_json(pr: rule.Pr, values: tuple[Any, ...], link: dict[str, Any] | None) -> dict[str, Any]:
     """The `milestone_pr` object: the milestone's row and the link row as `GET .../pr-links/{epoch}/{tag}` answers it
     (null when `missing`)."""
-    link = None if pr.state == rule.MISSING else tag_link(connection, values[2], values[3], values[4])
     return {
         "id": str(values[0]),
         "wg_id": str(values[2]),
@@ -439,6 +470,12 @@ def pr_json(connection: Connection, pr: rule.Pr, values: tuple[Any, ...]) -> dic
         "session_id": _text(values[8]),
         "link": link,
     }
+
+
+def prs_json(connection: Connection, prs: Sequence[PrRow]) -> list[dict[str, Any]]:
+    """The `milestone_pr` object of every row, their link rows read in one statement."""
+    links = tag_links(connection, [values[2:5] for pr, values in prs if pr.state != rule.MISSING])
+    return [pr_json(pr, values, links.get(values[2:5])) for pr, values in prs]
 
 
 def task_json(values: tuple[Any, ...]) -> dict[str, Any]:
@@ -513,9 +550,10 @@ def decode_cursor(text: str) -> tuple[datetime, UUID]:
 
 @dataclass(frozen=True)
 class Query:
-    """The filters of `GET /v1/orgs/{org}/milestones`."""
+    """The filters of `GET /v1/orgs/{org}/milestones`; `status` (`STATUSES`) only with the state `open`."""
 
     state: str = OPEN
+    status: str | None = None
     wg_id: UUID | None = None
     task_id: UUID | None = None
     limit: int = PAGE_DEFAULT
@@ -536,9 +574,8 @@ def _scope_filter(connection: Connection, user: UUID, org_id: UUID, query: Query
         if task is None or task[0] != org_id or not rights.can(connection, user, rights.TASK_READ, wg_id=task[1]):
             raise HubError("not_found")
         where += (
-            " AND (EXISTS (SELECT 1 FROM hub.milestone_task t WHERE t.milestone_id = m.id AND t.task_id = %s"
-            " AND t.ended_at IS NULL) OR EXISTS (SELECT 1 FROM hub.milestone_pr p WHERE p.milestone_id = m.id"
-            " AND p.task_id = %s AND p.ended_at IS NULL))"
+            " AND m.id IN (SELECT t.milestone_id FROM hub.milestone_task t WHERE t.task_id = %s AND t.ended_at IS NULL"
+            " UNION SELECT p.milestone_id FROM hub.milestone_pr p WHERE p.task_id = %s AND p.ended_at IS NULL)"
         )
         params += [query.task_id, query.task_id]
     return where, params
@@ -558,49 +595,95 @@ def states_of(connection: Connection, rows: Sequence[Row], now: datetime) -> dic
 def list_milestones(connection: Connection, user: UUID, org_id: UUID, query: Query, now: datetime) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/milestones` (ADR-1049 section 7): one page of the milestones the user reads, the counts and
     the newest profile of each listed one. `counts`, all within the filters (`wg`, `task`, the workgroups the user
-    reads) and independent of `state`, `limit` and `cursor`: `open`, `at_risk`, `overdue` - the milestones neither
-    reached nor cancelled by their state now -, `live` (all of those), `ended` (reached or cancelled) and `all`; the
-    numbers a page shows in "Show all {n}", so no client counts."""
+    reads) and independent of `state`, `status`, `limit` and `cursor`: `open`, `at_risk`, `overdue` - the milestones
+    neither reached nor cancelled by their state now, each the length of the list with that `status` -, `live` (all of
+    those), `ended` (reached or cancelled, up to `ENDED_TOTAL_MAX` + 1) and `all`; the numbers a page shows in "Show
+    all {n}", so no client counts. The open ones are read once, at most `OPEN_MAX`: their states make the counts, the
+    filter `status` and the page."""
     where, params = _scope_filter(connection, user, org_id, query)
+    after = None if query.cursor is None else decode_cursor(query.cursor)
     open_rows = [
         Row(*found)
-        for found in connection.execute(f"SELECT {_M_COLUMNS} FROM hub.milestone m WHERE {where} AND {_OPEN}", params)
-    ]
-    open_states = states_of(connection, open_rows, now)
-    counts = {name: sum(1 for found in open_states.values() if found.state == name) for name in ("open", "at_risk")}
-    counts["overdue"] = sum(1 for found in open_states.values() if found.state == rule.OVERDUE)
-    counts["live"] = len(open_rows)
-    counts["ended"] = _count(connection, f"SELECT count(*) FROM hub.milestone m WHERE {where} AND {_ENDED}", (*params,))
-    counts["all"] = counts["live"] + counts["ended"]
-    if query.state == OPEN:
-        page_where, order = f"{where} AND {_OPEN}", "m.due_at, m.id"
-        if query.cursor is not None:
-            at, after = decode_cursor(query.cursor)
-            page_where, params = page_where + " AND (m.due_at, m.id) > (%s, %s)", [*params, at, after]
-    else:
-        page_where, order = f"{where} AND {_ENDED}", "m.updated_at DESC, m.id DESC"
-        if query.cursor is not None:
-            at, after = decode_cursor(query.cursor)
-            page_where, params = page_where + " AND (m.updated_at, m.id) < (%s, %s)", [*params, at, after]
-    found_rows = [
-        Row(*found)
         for found in connection.execute(
-            f"SELECT {_M_COLUMNS} FROM hub.milestone m WHERE {page_where} ORDER BY {order} LIMIT %s",
-            (*params, query.limit + 1),
+            f"SELECT {_M_COLUMNS} FROM hub.milestone m WHERE {where} AND {_OPEN} ORDER BY m.due_at, m.id", params
         )
     ]
+    states = states_of(connection, open_rows, now)
+    counts = {name: sum(1 for found in states.values() if found.state == name) for name in STATUSES}
+    counts["live"] = len(open_rows)
+    counts["ended"] = _count(
+        connection,
+        f"SELECT count(*) FROM (SELECT 1 FROM hub.milestone m WHERE {where} AND {_ENDED} LIMIT %s) AS ended",
+        (*params, ENDED_TOTAL_MAX + 1),
+    )
+    counts["all"] = counts["live"] + counts["ended"]
+    if query.state == OPEN:
+        found_rows = [
+            row
+            for row in open_rows
+            if (query.status is None or states[row.id].state == query.status)
+            and (after is None or (row.due_at, row.id) > after)
+        ]
+    else:
+        page_where = f"{where} AND {_ENDED}"
+        if after is not None:
+            page_where, params = page_where + " AND (m.updated_at, m.id) < (%s, %s)", [*params, *after]
+        found_rows = [
+            Row(*found)
+            for found in connection.execute(
+                f"SELECT {_M_COLUMNS} FROM hub.milestone m WHERE {page_where} ORDER BY m.updated_at DESC, m.id DESC"
+                " LIMIT %s",
+                (*params, query.limit + 1),
+            )
+        ]
     page = found_rows[: query.limit]
-    page_states = states_of(connection, page, now)
-    last = page[-1] if len(found_rows) > query.limit else None
+    if query.state == ENDED:
+        states = states_of(connection, page, now)
     next_cursor = None
-    if last is not None:
+    if len(found_rows) > query.limit:
+        last = page[-1]
         next_cursor = _cursor(last.due_at if query.state == OPEN else last.updated_at, last.id)
     return {
-        "items": [milestone_json(row, page_states[row.id]) for row in page],
+        "items": [milestone_json(row, states[row.id]) for row in page],
         "counts": counts,
         "next_cursor": next_cursor,
         "profiles": profiles(connection, page),
     }
+
+
+Place = tuple[int, int, str]
+"""The place of a row in the list of its part: its group, its place in the group and its ID (no two rows share one)."""
+
+
+def _pr_place(pr: PrRow) -> Place:
+    """The pull requests not merged first (closed, missing, open), then the merged ones, each by the time added."""
+    return rule.PR_RANK[pr[0].state], (pr[0].added_at - _EPOCH) // timedelta(microseconds=1), pr[0].id
+
+
+def _task_place(task: tuple[Any, ...]) -> Place:
+    """The tasks by the time added."""
+    return 0, (task[3] - _EPOCH) // timedelta(microseconds=1), str(task[0])
+
+
+def _item_place(item: ItemRow) -> Place:
+    """The items by their position."""
+    return 0, item[0].position, item[0].id
+
+
+def _place_cursor(place: Place) -> str:
+    return b64u_encode(canonical({"group": place[0], "at": place[1], "id": place[2]}))
+
+
+def decode_place(text: str) -> Place:
+    """The place of a cursor `_place_cursor` made; anything else is `400 request_invalid` at `/cursor`."""
+    try:
+        data = json.loads(b64u_decode(text))
+        place = data["group"], data["at"], data["id"]
+        if [type(value) for value in place] == [int, int, str] and _place_cursor(place) == text:
+            return place
+    except (CryptoError, ValueError, TypeError, KeyError):
+        pass
+    raise _invalid("/cursor")
 
 
 @dataclass(frozen=True)
@@ -609,10 +692,20 @@ class Detail:
 
     row: Row
     state: rule.State
-    prs: list[tuple[rule.Pr, tuple[Any, ...]]]
+    prs: list[PrRow]
     tasks: list[tuple[Any, ...]]
-    items: list[tuple[rule.Item, tuple[Any, ...]]]
+    items: list[ItemRow]
     hidden: dict[str, int]
+
+
+def _visible_prs(prs: Sequence[PrRow], wgs: set[UUID]) -> list[PrRow]:
+    """The pull requests of the workgroups `wgs`, in list order (section 7)."""
+    return sorted((pr for pr in prs if pr[1][2] in wgs), key=_pr_place)
+
+
+def _visible_tasks(tasks: Sequence[tuple[Any, ...]], wgs: set[UUID]) -> list[tuple[Any, ...]]:
+    """The tasks of the workgroups `wgs`, in list order."""
+    return sorted((task for task in tasks if task[6] in wgs), key=_task_place)
 
 
 def detail(connection: Connection, user: UUID, row: Row, now: datetime) -> Detail:
@@ -621,33 +714,100 @@ def detail(connection: Connection, user: UUID, row: Row, now: datetime) -> Detai
     given = inputs(connection, [row.id])[row.id]
     found = evaluate(row, given, now)
     wgs = _readable_wgs(connection, user, row.org_id)
-    rank = {pr.id: index for index, pr in enumerate(rule.ordered_prs([pr for pr, _ in given.prs]))}
-    prs = sorted((pr for pr in given.prs if pr[1][2] in wgs), key=lambda pr: rank[pr[0].id])
-    tasks = sorted((task for task in given.tasks if task[6] in wgs), key=lambda task: (task[3], task[0]))
-    items = sorted(given.items, key=lambda item: (item[0].position, item[0].id))
+    prs, tasks = _visible_prs(given.prs, wgs), _visible_tasks(given.tasks, wgs)
     hidden = {"prs": len(given.prs) - len(prs), "tasks": len(given.tasks) - len(tasks)}
-    return Detail(row, found, prs, tasks, items, hidden)
+    return Detail(row, found, prs, tasks, sorted(given.items, key=_item_place), hidden)
 
 
-def show(connection: Connection, user: UUID, org_id: UUID, milestone_id: UUID, now: datetime) -> dict[str, Any]:
-    """`GET /v1/orgs/{org}/milestones/{milestone}` (ADR-1049 section 7)."""
+def show(
+    connection: Connection, user: UUID, org_id: UUID, milestone_id: UUID, now: datetime, limit: int | None = None
+) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/milestones/{milestone}` (ADR-1049 section 7). With a `limit` each part and each list of what
+    is missing holds its first `limit` rows, `totals` the number of rows of each, and `missing_items` the rows of the
+    missing items it names, which the first items need not hold; the missing pull requests are the first of `prs`."""
     row = readable(connection, user, org_id, milestone_id)
     found = detail(connection, user, row, now)
     visible = {pr.id for pr, _ in found.prs}
-    scope_id = row.scope[1]
+    missing = {
+        "prs": [pr for pr in found.state.missing["prs"] if pr in visible],
+        "items": found.state.missing["items"],
+    }
+    items = found.items[:limit]
+    listed = [item.id for item, _ in items]
+    more: dict[str, Any] = {}
+    if limit is not None:
+        open_items = [item for item in found.items if not item[0].done][:limit]
+        listed += [item.id for item, _ in open_items]
+        more["missing_items"] = [item_json(values) for _, values in open_items]
+        more["totals"] = {
+            "prs": len(found.prs),
+            "tasks": len(found.tasks),
+            "items": len(found.items),
+            "missing_prs": len(missing["prs"]),
+            "missing_items": len(missing["items"]),
+        }
     return {
         "milestone": milestone_json(row, found.state),
-        "prs": [pr_json(connection, pr, values) for pr, values in found.prs],
-        "tasks": [task_json(values) for values in found.tasks],
-        "items": [item_json(values) for _, values in found.items],
+        "prs": prs_json(connection, found.prs[:limit]),
+        "tasks": [task_json(values) for values in found.tasks[:limit]],
+        "items": [item_json(values) for _, values in items],
         "hidden": found.hidden,
-        "missing": {
-            "prs": [pr for pr in found.state.missing["prs"] if pr in visible],
-            "items": found.state.missing["items"],
-        },
+        "missing": {name: ids[:limit] for name, ids in missing.items()},
         "profiles": profiles(connection, [row]),
-        "item_texts": newest_events(connection, ITEM_KIND, scope_id, [item.id for item, _ in found.items]),
+        "item_texts": newest_events(connection, ITEM_KIND, row.scope[1], listed),
+        **more,
     }
+
+
+@dataclass(frozen=True)
+class PartQuery:
+    """The page of one part of a milestone a request names."""
+
+    limit: int = PAGE_DEFAULT
+    cursor: str | None = None
+
+
+def _part_page(
+    rows: Sequence[Any], place: Callable[[Any], Place], query: PartQuery
+) -> tuple[list[Any], dict[str, Any]]:
+    """The rows after the cursor, at most `limit`, of a part in its list order, and the fields every part answers: the
+    `total` of its rows and `next_cursor` (null at the end). A part holds at most `PRS_MAX`, `TASKS_MAX` or `ITEMS_MAX`
+    live rows, so all of them are read. A pull request whose state changes while a client reads on moves in the
+    order; the client keeps one entry per ID."""
+    after = None if query.cursor is None else decode_place(query.cursor)
+    rest = [row for row in rows if after is None or place(row) > after]
+    page = rest[: query.limit]
+    following = _place_cursor(place(page[-1])) if len(rest) > query.limit else None
+    return page, {"total": len(rows), "next_cursor": following}
+
+
+def list_prs(connection: Connection, user: UUID, org_id: UUID, milestone_id: UUID, query: PartQuery) -> dict[str, Any]:
+    """`GET .../{milestone}/prs`: one page of the pull requests `show` lists, in its order."""
+    row = readable(connection, user, org_id, milestone_id)
+    prs = _visible_prs(_live_prs(connection, [row.id]), _readable_wgs(connection, user, org_id))
+    page, fields = _part_page(prs, _pr_place, query)
+    return {"prs": prs_json(connection, page), **fields}
+
+
+def list_tasks(
+    connection: Connection, user: UUID, org_id: UUID, milestone_id: UUID, query: PartQuery
+) -> dict[str, Any]:
+    """`GET .../{milestone}/tasks`: one page of the tasks `show` lists, in its order."""
+    row = readable(connection, user, org_id, milestone_id)
+    tasks = connection.execute(_TASKS, ([row.id],)).fetchall()
+    page, fields = _part_page(_visible_tasks(tasks, _readable_wgs(connection, user, org_id)), _task_place, query)
+    return {"tasks": [task_json(values) for values in page], **fields}
+
+
+def list_items(
+    connection: Connection, user: UUID, org_id: UUID, milestone_id: UUID, query: PartQuery
+) -> dict[str, Any]:
+    """`GET .../{milestone}/items`: one page of the checklist items by position, with the newest text of each."""
+    row = readable(connection, user, org_id, milestone_id)
+    items = sorted(_live_items(connection, [row.id]), key=_item_place)
+    page, fields = _part_page(items, _item_place, query)
+    texts = newest_events(connection, ITEM_KIND, row.scope[1], [item.id for item, _ in page])
+    return {"items": [item_json(values) for _, values in page], "item_texts": texts, **fields}
 
 
 # --- writes --------------------------------------------------------------------------------------------------------
@@ -914,7 +1074,7 @@ def _pr_answer(connection: Connection, values: tuple[Any, ...]) -> dict[str, Any
         watch=None if watch is None else watch[0],
     )
     found = rule.Pr(str(values[0]), state, values[6])
-    return pr_json(connection, found, (*values[:9], None, None, None))
+    return pr_json(found, values, link)
 
 
 @dataclass(frozen=True)

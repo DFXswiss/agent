@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/milestone-tasks.response.json",
+  "title": "GET /v1/orgs/{org}/milestones/{milestone}/tasks response",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/milestones/{milestone}/tasks.",
+  "type": "object",
+  "properties": {
+    "tasks": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/milestone_task"
+      },
+      "maxItems": 50
+    },
+    "total": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "the tasks of the milestone (of workgroups the caller reads), the same on every page"
+    },
+    "next_cursor": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "tasks",
+    "total",
+    "next_cursor"
+  ],
+  "additionalProperties": false
+}

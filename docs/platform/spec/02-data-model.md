@@ -632,10 +632,12 @@ Size limits from `04-crypto.md` E8.
     the hub's fixed text with the task's number and times only; the outcome set once by the device; never deleted; exported with the org (a test message, without a task, belongs to no organization's export)
 - Table: `milestone`
   - Columns: `id` PK (UUIDv7 of the client, the `ref` of its sealed `milestone.profile`), `org_id`, `wg_id` NULL (an organization's milestone), `responsible_id`, `target_day` (1900–2999), `target_time` NULL (the end of the day), `target_zone`, `due_at`, `reached_at` NULL (set once, latched), `cancelled_at` NULL, `cancelled_by` NULL, `created_at`, `created_by`, `updated_at`, `updated_by`;
-    indexes (`org_id`,`due_at`,`id`) WHERE neither reached nor cancelled, (`org_id`,`updated_at` DESC,`id` DESC) WHERE reached or cancelled (hub migration `20261212151830_milestones`)
+    indexes (`org_id`,`due_at`,`id`) WHERE neither reached nor cancelled, (`org_id`,`updated_at` DESC,`id` DESC) WHERE reached or cancelled (hub migration `20261212151830_milestones`),
+    (`wg_id`,`updated_at` DESC,`id` DESC) WHERE reached or cancelled (hub migration `20261226103700_milestone_list_indexes`)
   - Notes: a dated goal of an organization decided by pull requests and checklist items (ADR-1049 §1, `agent_hub.milestones`); the workgroup never changes; title and goal sealed; the grants hold no DELETE, an overwritten target, responsible person or end is kept in `row_history` (E-66); exported with the org
 - Table: `milestone_pr`
-  - Columns: `id` PK, `milestone_id` FK, `wg_id`, `epoch`, `tag` (a link row of `pr_link`, no FK: a person may remove that row, the milestone then shows it `missing`), `task_id`, `added_at`, `added_by`, `session_id` NULL, `ended_at` NULL, `ended_by` NULL; unique (`milestone_id`,`wg_id`,`epoch`,`tag`) WHERE live, index (`wg_id`,`epoch`,`tag`) WHERE live
+  - Columns: `id` PK, `milestone_id` FK, `wg_id`, `epoch`, `tag` (a link row of `pr_link`, no FK: a person may remove that row, the milestone then shows it `missing`), `task_id`, `added_at`, `added_by`, `session_id` NULL, `ended_at` NULL, `ended_by` NULL; unique (`milestone_id`,`wg_id`,`epoch`,`tag`) WHERE live, index (`wg_id`,`epoch`,`tag`) WHERE live,
+    index (`task_id`) WHERE live (hub migration `20261226103700_milestone_list_indexes`)
   - Notes: the pull requests of a milestone; unlinking ends a row
 - Table: `milestone_task`
   - Columns: `id` PK, `milestone_id` FK, `task_id` FK `task`, `added_at`, `added_by`, `session_id` NULL, `ended_at` NULL, `ended_by` NULL; unique (`milestone_id`,`task_id`) WHERE live, index (`task_id`) WHERE live

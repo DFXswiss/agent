@@ -156,6 +156,24 @@ def test_a_cursor_of_another_form_is_refused(board: Board, cursor: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "place",
+    [
+        [],
+        {"group": 0, "at": 1},
+        {"group": 0, "at": "1", "id": "a"},
+        {"group": True, "at": 1, "id": "a"},
+        {"group": 0, "at": 1, "id": "a", "more": 1},
+    ],
+)
+@pytest.mark.parametrize("part", ["prs", "tasks", "items"])
+def test_a_cursor_of_a_part_of_another_form_is_refused(board: Board, part: str, place: Any) -> None:
+    cursor = base64.urlsafe_b64encode(json.dumps(place, separators=(",", ":"), sort_keys=True).encode()).decode()
+    response = board.part(board.scene.admin, board.created(), part, cursor=cursor.rstrip("="))
+    assert response.status_code == 400
+    assert response.json()["detail"]["pointers"] == ["/cursor"]
+
+
+@pytest.mark.parametrize(
     ("day", "at", "pointer"),
     [
         # forms ISO 8601 and `fromisoformat` know but the contract refuses (Review 1)

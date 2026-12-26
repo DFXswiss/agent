@@ -458,13 +458,16 @@ the contract index knows bodies only for `POST` and `PUT`.
   - Request: `{id, wg_id?, responsible_id, target {day, time?, zone}, event}` (`event`: the sealed `milestone.profile`, stored in the same transaction)
   - Answer: `{milestone}`; the same ID with the same content again answers it, other content `409 id_conflict`
 - Route: `GET /v1/orgs/{org}/milestones`
-  - Request: `state=open|ended` (default `open`), `wg?`, `task?` (the milestones the task, or one of its link rows, belongs to), `limit` 1–50 (default 20), `cursor`
+  - Request: `state=open|ended` (default `open`), `status?` (`open|at_risk|overdue`: only the open ones in that state now, not with `ended`), `wg?`, `task?` (the milestones the task, or one of its link rows, belongs to), `limit` 1–50 (default 20), `cursor`
   - Answer: `{items: [milestone], counts {open, at_risk, overdue, live, ended, all}, next_cursor, profiles {<id>: <newest milestone.profile event>}}`; `open` ordered by `due_at` ascending then `id`, `ended` by `updated_at` descending then `id` descending;
     `counts` over the readable milestones within the filters (`wg`, `task`), the same for `state=open` and `state=ended` and for every page:
-    `open`, `at_risk`, `overdue` the ones neither reached nor cancelled by their state now, `live` all of them (the length of the open list), `ended` the reached and cancelled ones (the length of the ended list), `all` both - the numbers of "Show all {n}", so no client counts
+    `open`, `at_risk`, `overdue` the ones neither reached nor cancelled by their state now, `live` all of them (the length of the open list), `ended` the reached and cancelled ones (the length of the ended list), `all` both - the numbers of "Show all {n}", so no client counts; `ended` is counted up to 1,001, which means more than 1,000
 - Route: `GET /v1/orgs/{org}/milestones/{milestone}`
-  - Request: –
+  - Request: `limit?` 1–50: only the first rows of each part and of each list of `missing`, with `totals {prs, tasks, items, missing_prs, missing_items}` and `missing_items` (the rows of `missing.items`)
   - Answer: `{milestone, prs: [pr], tasks: [task], items: [item], hidden {prs, tasks}, missing {prs, items}, profiles, item_texts {<item>: <newest milestone.item event>}}`; `missing`: the IDs of the visible pull requests that are not merged and of the items not done, in list order (section 3)
+- Route: `GET /v1/orgs/{org}/milestones/{milestone}/prs`, `.../tasks`, `.../items`
+  - Request: `limit` 1–50 (default 20), `cursor`
+  - Answer: `{prs|tasks|items, total, next_cursor}`, the items with `item_texts`: one page of a part in the order below, `total` its visible rows
 - Route: `PUT /v1/orgs/{org}/milestones/{milestone}`
   - Request: `{target?, responsible_id?, event?}` (at least one)
   - Answer: `{milestone}`

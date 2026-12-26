@@ -1804,6 +1804,12 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: milestones-overview, milestones-all, milestones-home, task-milestones
 - Route: `GET /v1/orgs/{org}/milestones/{milestone}`
   - Actions: milestone-detail, milestone-edit
+- Route: `GET /v1/orgs/{org}/milestones/{milestone}/prs`
+  - Actions: milestone-detail
+- Route: `GET /v1/orgs/{org}/milestones/{milestone}/tasks`
+  - Actions: milestone-detail
+- Route: `GET /v1/orgs/{org}/milestones/{milestone}/items`
+  - Actions: milestone-detail
 - Route: `PUT /v1/orgs/{org}/milestones/{milestone}`
   - Actions: milestone-edit
 - Route: `POST /v1/orgs/{org}/milestones/{milestone}/cancel`

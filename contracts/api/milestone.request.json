@@ -2,9 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/milestone.request.json",
   "title": "GET /v1/orgs/{org}/milestones/{milestone} request",
-  "description": "A milestone with its visible pull requests (not merged first: closed, missing, open, then merged, each by added_at), tasks (by added_at) and items (by position), the numbers of the pull requests and tasks of workgroups the caller cannot read (hidden), the IDs of what is missing (the visible pull requests not merged and the items not done, in list order), its newest profile and the newest text of each item (ADR-1049 section 7). 404 not_found for a milestone the caller cannot read.",
+  "description": "A milestone with its visible pull requests (not merged first: closed, missing, open, then merged, each by added_at), tasks (by added_at) and items (by position), the numbers of the pull requests and tasks of workgroups the caller cannot read (hidden), the IDs of what is missing (the visible pull requests not merged and the items not done, in list order), its newest profile and the newest text of each item (ADR-1049 section 7). 404 not_found for a milestone the caller cannot read. limit (1-50): only the first rows of each part and of missing, with totals and missing_items; without it every row.",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "limit": {
+      "type": "string",
+      "pattern": "^([1-9]|[1-4][0-9]|50)$"
+    }
+  },
   "required": [],
   "additionalProperties": false
 }

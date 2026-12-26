@@ -781,6 +781,7 @@
    "LIST_MAX": "page"
   },
   "src/agent_hub/milestones/service.py": {
+   "ENDED_TOTAL_MAX": "page",
    "ITEMS_MAX": "open",
    "OPEN_MAX": "open",
    "PAGE_MAX": "page",
@@ -3824,8 +3825,18 @@
   "contracts/api/modes-list.response.json": {
    "/properties/modes/maxItems": "answer"
   },
+  "contracts/api/milestone-items.response.json": {
+   "/properties/items/maxItems": "page"
+  },
+  "contracts/api/milestone-prs.response.json": {
+   "/properties/prs/maxItems": "page"
+  },
+  "contracts/api/milestone-tasks.response.json": {
+   "/properties/tasks/maxItems": "page"
+  },
   "contracts/api/milestone.response.json": {
    "/properties/items/maxItems": "open",
+   "/properties/missing_items/maxItems": "page",
    "/properties/missing/properties/items/maxItems": "open",
    "/properties/missing/properties/prs/maxItems": "open",
    "/properties/prs/maxItems": "open",

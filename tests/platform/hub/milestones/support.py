@@ -117,6 +117,10 @@ class Board:
         assert response.status_code == 200, response.text
         return dict(response.json())
 
+    def part(self, actor: Actor, milestone: str, part: str, **query: str) -> httpx.Response:
+        """One page of the pull requests (`prs`), tasks (`tasks`) or items (`items`) of a milestone."""
+        return actor.browser.get(f"{self.base()}/{milestone}/{part}", params=query)
+
     def listed(self, actor: Actor, **query: str) -> httpx.Response:
         return actor.browser.get(self.base(), params=query)
 

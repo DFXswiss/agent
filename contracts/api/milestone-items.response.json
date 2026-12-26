@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/milestone-items.response.json",
+  "title": "GET /v1/orgs/{org}/milestones/{milestone}/items response",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/milestones/{milestone}/items.",
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/milestone_item"
+      },
+      "maxItems": 50
+    },
+    "item_texts": {
+      "$ref": "objects.json#/$defs/milestone_events"
+    },
+    "total": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "the checklist items of the milestone (live ones), the same on every page"
+    },
+    "next_cursor": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "items",
+    "item_texts",
+    "total",
+    "next_cursor"
+  ],
+  "additionalProperties": false
+}
