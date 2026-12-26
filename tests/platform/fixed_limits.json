@@ -3621,7 +3621,9 @@
    "/oneOf/1/properties/early_stop_rule_version/maximum": "integer"
   },
   "contracts/api/device-work-start.response.json": {
-   "/oneOf/5/properties/cpus/maximum": "integer"
+   "/oneOf/3/properties/poll_after_ms/maximum": "time",
+   "/oneOf/5/properties/cpus/maximum": "integer",
+   "/oneOf/6/properties/poll_after_ms/maximum": "time"
   },
   "contracts/api/device-subscriptions-list.response.json": {
    "/properties/subscriptions/maxItems": "open"

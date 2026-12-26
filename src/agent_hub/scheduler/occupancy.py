@@ -65,11 +65,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from fractions import Fraction
-from typing import Any
+from typing import Any, cast
 
 import psycopg
 
-from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.audit.chain import AUDIT_LOCK, TRY_AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.features import CENTRAL_IMAGES, Switches
 from agent_hub.images.states import LIVE as IMAGE_LIVE
 
@@ -162,6 +162,32 @@ def lock(connection: Connection) -> None:
     """Take the transaction lock of the placements (module docstring); a second call in the same transaction waits
     for nothing."""
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
+
+
+def lock_within(connection: Connection, wait_ms: int) -> bool:
+    """Take the same lock, waiting at most `wait_ms` for it (ADR-1191); False when another transaction still holds it
+    then: the caller's transaction goes on without it and decides nothing that needs it. A free lock costs one
+    statement. Otherwise the wait stands in the lock's own queue (`lock_timeout` of that one statement), so it gets its
+    turn after the writers before it, which a repeated try never does while others wait; the savepoint keeps the
+    transaction usable when the time is over and takes the setting back with it. A transaction that holds the lock
+    already gets it again at once."""
+    if cast(tuple[bool], connection.execute(TRY_AUDIT_LOCK, (LOCK,)).fetchone())[0]:
+        return True
+    try:
+        with connection.transaction():
+            before = cast(
+                tuple[str],
+                connection.execute(
+                    "SELECT b.before, pg_catalog.set_config('lock_timeout', %s, true) FROM"
+                    " (SELECT pg_catalog.current_setting('lock_timeout') AS before OFFSET 0) b",
+                    (f"{wait_ms}ms",),
+                ).fetchone(),
+            )[0]
+            connection.execute(WAIT_AUDIT_LOCK, (LOCK,))
+            connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (before,))
+    except psycopg.errors.LockNotAvailable:
+        return False
+    return True
 
 
 def counts(

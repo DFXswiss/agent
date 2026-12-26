@@ -1,0 +1,14 @@
+# ML-19-WORK-START-POLL-AFTER – a waiting work start names when to ask again
+
+Spec: `docs/platform/spec/03-api.md` section 6.1, `docs/platform/spec/13-work-vm.md` section 2, ADR-1191 (every hub call within 100 ms), `docs/platform/hub-call-inventory/V23.md`, package ML-19 of `docs/platform/runner-host-inventory.md`.
+
+- `POST /v1/device/work-start` (`api/device-work-start.response.json`): the answers `waiting` and `unplaced` gain the optional added field `poll_after_ms`, an integer from 50 to 60,000.
+  Every answer valid before stays valid, and nothing else is new.
+- The hub sends it when the request was to be judged while another writer held the placement lock (the global audit lock).
+  The request then no longer waits for that lock: it answers that the ticket waits, and the hub judges the ticket right after the answer (`agent_hub.capacity.later`), so the next poll finds the grant.
+- The answer `waiting` with `poll_after_ms` carries no `held_back` (ML-16), because no judgement was made yet; the runner keeps the last one it got.
+- The hub decides the time (rule E-76): 250 ms today.
+  The runner asks the same ticket again after that time, never later than after its usual interval of 2 s and never sooner than after 50 ms.
+- **Deploy order: the hub first, then the runners.**
+  An older runner ignores the field and asks again after 2 s, so it collects the grant then; a new runner with an older hub gets no field and polls as before.
+  The runner part raises the runner version (`runner_raises/PR-2805.json`, kind `rule`); the minimum does not rise.

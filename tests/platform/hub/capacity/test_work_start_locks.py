@@ -10,7 +10,7 @@ outcome never depends on timing: a regression deadlocks (or times out) on every 
 from __future__ import annotations
 
 import time
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from uuid import UUID
 
@@ -18,7 +18,7 @@ import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.capacity import starts
+from agent_hub.capacity import later, starts
 from agent_hub.sessions import taskstate
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_work_start import PATH, request, waits
@@ -45,41 +45,50 @@ WAITING_FOR_AUDIT = (
 
 
 def _wait_for_audit_waiter(scene: Moves) -> None:
-    """Return once another transaction waits for the audit lock; fail after 10 s."""
+    """Return once another transaction waits for the audit lock (the hub's worker, again and again for
+    `later.WORKER_WAIT_MS`); fail after 10 s."""
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         if scene.desk.rows(WAITING_FOR_AUDIT, AUDIT_LOCK) == [(1,)]:
             return
-        time.sleep(0.02)
-    pytest.fail("the work start never waited for the audit lock")
+        time.sleep(0.005)
+    pytest.fail("no judgement ever waited for the audit lock")
 
 
 def _post(scene: Moves, body: dict[str, Any]) -> Any:
     return scene.fleet.client(scene.short).post(PATH, json=body)
 
 
+LEFT = {"state": "waiting", later.POLL_AFTER: later.POLL_AFTER_MS}
+"""The answer of a request that is to be judged while another transaction holds the audit lock (`later.left`)."""
+
+
 def test_a_writer_under_the_audit_lock_takes_the_task_a_waiting_start_wants(scene: Moves) -> None:
-    """The production cycle, step by step: a writer takes the audit lock; the start of the same task arrives and waits
-    for that lock; the writer then locks the task (`taskstate.lock_task`, the statement of the production log). The
-    start holds no row while it waits, so the writer gets the task at once and commits, and the start is granted."""
+    """The production cycle, step by step: a writer takes the audit lock; the start of the same task arrives and is
+    answered while the writer still holds it (V23), its judgement waits for that lock on the hub's worker; the writer
+    then locks the task (`taskstate.lock_task`, the statement of the production log). Neither the request nor the
+    worker holds a row while it waits, so the writer gets the task at once and commits, and the start is granted."""
     task, session = scene.task(state="working")
     scene.desk.offline(scene.room)
-    with ThreadPoolExecutor(max_workers=1) as worker, scene.desk.hub.pool.connection() as writer:
-        started: Future[Any] | None = None
-        with writer.transaction():
-            writer.execute("SET LOCAL lock_timeout = '5s'")  # a regression fails here, it never hangs
-            writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-            started = worker.submit(_post, scene, request(session))
-            _wait_for_audit_waiter(scene)
-            try:
-                locked = taskstate.lock_task(writer, task)
-            except (psycopg.errors.DeadlockDetected, psycopg.errors.LockNotAvailable) as exc:
-                pytest.fail(f"the waiting work start held the task row: {exc!r}")
-            assert locked is not None
-            assert locked.id == UUID(task)
-        answer = started.result(timeout=20)
-    assert answer.status_code == 200, answer.text
-    assert answer.json() == {"state": "grant"}
+    with (
+        ThreadPoolExecutor(max_workers=1) as worker,
+        scene.desk.hub.pool.connection() as writer,
+        writer.transaction(),
+    ):
+        writer.execute("SET LOCAL lock_timeout = '5s'")  # a regression fails here, it never hangs
+        writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        answer = worker.submit(_post, scene, request(session)).result(timeout=3)
+        assert answer.status_code == 200, answer.text
+        assert answer.json() == LEFT
+        _wait_for_audit_waiter(scene)
+        try:
+            locked = taskstate.lock_task(writer, task)
+        except (psycopg.errors.DeadlockDetected, psycopg.errors.LockNotAvailable) as exc:
+            pytest.fail(f"the waiting work start held the task row: {exc!r}")
+        assert locked is not None
+        assert locked.id == UUID(task)
+    later.wait()
+    assert _post(scene, request(session)).json() == {"state": "grant"}
 
 
 def test_a_start_never_waits_for_a_task_another_writer_holds(scene: Moves) -> None:
@@ -108,8 +117,9 @@ def test_a_start_never_waits_for_a_task_another_writer_holds(scene: Moves) -> No
 def test_polls_that_judge_nothing_never_wait_for_the_audit_lock(scene: Moves) -> None:
     """ADR-1191 (`starts._unjudged`): a writer holds the audit lock; the renewal of a live grant, a poll before its
     retry time and a `close` answer at once - each would hang until the writer commits if it took the lock, and the
-    answer's timeout fails the test long before. Once the waiting ticket is due, its poll is judged: it waits for the
-    audit lock while it holds no row, so the writer still takes that ticket's task."""
+    answer's timeout fails the test long before. Once the waiting ticket is due, its poll is to be judged: it answers
+    at once as well, and its judgement waits for the audit lock on the hub's worker while it holds no row, so the writer
+    still takes that ticket's task."""
     _task, granted = scene.task(state="working")
     waiting_task, waiting = scene.task(state="working")
     scene.desk.offline(scene.room)
@@ -126,16 +136,18 @@ def test_polls_that_judge_nothing_never_wait_for_the_audit_lock(scene: Moves) ->
             closed = worker.submit(_post, scene, request(granted, 3, action="close")).result(timeout=3)
             assert closed.json() == {"state": "closed"}
             scene.desk.hub.clock.advance(3)  # the waiting ticket is due: it is judged under the placement lock
-            due = worker.submit(_post, scene, request(waiting, 2))
+            due = worker.submit(_post, scene, request(waiting, 2)).result(timeout=3)
+            assert due.json() == LEFT
             _wait_for_audit_waiter(scene)
             try:
                 locked = taskstate.lock_task(writer, waiting_task)
             except (psycopg.errors.DeadlockDetected, psycopg.errors.LockNotAvailable) as exc:
                 pytest.fail(f"the judged poll held its task row while it waited: {exc!r}")
             assert locked is not None
-        answer = due.result(timeout=20)
-    assert answer.status_code == 200, answer.text
-    assert waits(answer.json()) == ("waiting", "busy")  # the device's one grant is still the first session's
+    later.wait()
+    judged = scene.desk.rows("SELECT target, reason, retry_at FROM hub.work_start WHERE session_id = %s", waiting)
+    # the device's one grant is still the first session's
+    assert judged == [(None, "busy", scene.now() + starts.RETRY)]
 
 
 def test_a_held_poll_answers_moving_and_ends_at_the_backstop_without_the_audit_lock(scene: Moves) -> None:
@@ -294,9 +306,9 @@ def test_a_ticket_that_became_due_while_the_unlocked_path_waited_is_judged(scene
     ],
 )
 def test_a_due_poll_answers_what_a_judgement_made_meanwhile_decided(scene: Moves, change: str, answer: str) -> None:
-    """The race of the judged path: a due poll is handed over (`_Judge`) and waits for the audit lock while it holds no
-    row; another request of the same ticket is judged meanwhile. Under the lock the poll reads the ticket again and
-    answers what that judgement decided instead of judging it a second time."""
+    """The race of the judged path: a due poll meets the held audit lock and its judgement is left to the hub's worker;
+    another request of the same ticket is judged meanwhile. Under the lock the worker reads the ticket again and keeps
+    what that judgement decided instead of judging it a second time, and the next poll answers it."""
     _, granted = scene.task(state="working")
     _, session = scene.task(state="working")
     scene.desk.offline(scene.room)
@@ -308,11 +320,13 @@ def test_a_due_poll_answers_what_a_judgement_made_meanwhile_decided(scene: Moves
         with writer.transaction():
             writer.execute("SET LOCAL lock_timeout = '5s'")
             writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-            polled = worker.submit(_post, scene, request(session, 2))
+            polled = worker.submit(_post, scene, request(session, 2)).result(timeout=3)
+            assert polled.json() == LEFT
             _wait_for_audit_waiter(scene)
             judged = f"UPDATE hub.work_start SET {change} WHERE session_id = %(session)s"
             writer.execute(judged, {**values, "session": session})
-        assert polled.result(timeout=10).json() == {"state": answer}
+    later.wait()
+    assert _post(scene, request(session, 2)).json() == {"state": answer}
 
 
 def test_a_start_never_waits_for_a_session_another_writer_holds(scene: Moves) -> None:

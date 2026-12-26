@@ -162,6 +162,27 @@ def test_a_run_nobody_can_take_in_time_fails_retryable_and_closes_its_start(tmp_
     assert logs == ["runner.runplace close_failed error=HubTransportError"]
 
 
+def test_a_run_the_hub_judges_right_after_its_answer_is_asked_again_when_the_hub_says() -> None:
+    """ML-19: an `unplaced` with `poll_after_ms` is asked again after that time, every other one after `poll`."""
+    hub = Hub(
+        [
+            {"state": "unplaced", "reason": "pending", "poll_after_ms": 250},
+            {"state": "unplaced", "reason": "busy"},
+            {"state": "closed"},
+        ]
+    )
+    made, _logs = make(hub)
+    slept: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        slept.append(seconds)
+
+    made.sleep = sleep
+    with pytest.raises(OperationFailed):
+        go(made, Path("unused"))
+    assert slept == [0.25, made.poll]
+
+
 def test_the_work_start_names_the_operation_and_the_declaration() -> None:
     hub = Hub([{"state": "closed"}])
     made, _logs = make(hub)

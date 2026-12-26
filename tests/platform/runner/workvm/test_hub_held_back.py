@@ -70,6 +70,56 @@ def test_the_link_hands_the_hubs_held_back_on_and_an_old_answer_as_its_state() -
     assert asyncio.run(link({"state": "grant"}).start_request({})) == "grant"
 
 
+def test_the_link_hands_on_how_soon_the_hub_is_to_be_asked_again() -> None:
+    """ML-19 (contracts/changes/ML-19-WORK-START-POLL-AFTER.md): the hub judges the ticket right after its answer."""
+    soon = {"state": "waiting", "poll_after_ms": 250}
+    assert asyncio.run(link(soon).start_request({})) == soon
+    both = {**soon, "held_back": HELD}
+    assert asyncio.run(link(both).start_request({})) == both
+
+
+@pytest.mark.parametrize(
+    ("answer", "seconds"),
+    [
+        ({"state": "waiting", "poll_after_ms": 250}, 0.25),
+        ({"state": "waiting", "poll_after_ms": 1}, manager_module.POLL_AFTER_MIN),
+        ({"state": "waiting", "poll_after_ms": 60_000}, manager_module.QUEUE_POLL),
+        ({"state": "waiting", "poll_after_ms": True}, manager_module.QUEUE_POLL),
+        ({"state": "waiting", "poll_after_ms": "250"}, manager_module.QUEUE_POLL),
+        ({"state": "waiting", "held_back": HELD}, manager_module.QUEUE_POLL),
+        ("waiting", manager_module.QUEUE_POLL),
+        (manager_module.NO_ANSWER, manager_module.QUEUE_POLL),
+    ],
+)
+def test_the_next_poll_comes_when_the_hub_names_it_and_never_later_than_usual(answer: Any, seconds: float) -> None:
+    assert manager_module.poll_after(answer) == seconds
+
+
+def test_a_start_left_to_the_hubs_worker_is_asked_again_at_once(world: World) -> None:
+    """The start whose request met the held placement lock learns its grant after the time the hub named, not after the
+    usual interval; the next wait without that field keeps the usual one."""
+    slept: list[float] = []
+
+    async def body(vms: WorkVms) -> None:
+        answers: list[Any] = [{"state": "waiting", "poll_after_ms": 250}, "waiting"]
+        before = vms.deps.sleep
+
+        async def sleep(seconds: float) -> None:
+            slept.append(seconds)
+            await before(seconds)
+
+        async def send(data: Any) -> Any:
+            if data["action"] == "close":
+                return "closed"
+            return answers.pop(0) if answers else "grant"
+
+        vms.deps.start_request, vms.deps.sleep = send, sleep
+        assert (await vms.request(session(), {"cpus": 4}))["created"]
+
+    world.run(body)
+    assert slept[:2] == [0.25, manager_module.QUEUE_POLL]
+
+
 def test_the_waiter_keeps_what_the_hub_said_last() -> None:
     waiter = Waiter("0" * 16)
     assert manager_module._hub_held(waiter, {"state": "waiting", "held_back": HELD}) == "waiting"

@@ -5,7 +5,7 @@ follows the answer. One path for every placement, also one on this device itself
 
 1. **Ask** (`_ask`): `POST /v1/device/work-start` with a fresh ticket, the cores, the kind `run`, the operation and
    the command's resource declaration (`declared`: the hub places the run only on a class whose table holds it), every
-   `QUEUE_POLL` seconds. `unplaced` waits (the hub names why); `impossible` ends the run with the hub's message;
+   `QUEUE_POLL` seconds, or as soon as the hub names it. `unplaced` waits (the hub names why); `impossible` ends the run with the hub's message;
    `placed` names the attempt and its target. A cancel of the run (its session ended, its task closed, the credit ran
    out) is told to the hub (`POST /v1/device/run-placements/cancel`) and ends the run `cancelled`.
 2. **Transfer** (`_transfer`), once the target accepted the attempt (it holds the VM) and while it waits for it: the
@@ -52,7 +52,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.runplace import seal, stream
 from agent_runner.workvm import resultfiles
-from agent_runner.workvm.manager import QUEUE_POLL  # the same interval as every other ticket of the work VM queue
+from agent_runner.workvm.manager import QUEUE_POLL, poll_after  # asked as every other ticket of the work VM queue
 
 FOLLOW_POLL = 5.0
 """Seconds between two asks while the run is placed elsewhere and runs."""
@@ -214,7 +214,7 @@ class Source:
                         retry_after=60,
                         message=f"No device could take the test run in time ({answer.get('reason')}).",
                     )
-                await self.sleep(self.poll)
+                await self.sleep(poll_after(answer, self.poll))
                 continue
             raise OperationFailed("upstream_error", retryable=True, message="The run's start was closed.")
 
