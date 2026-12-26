@@ -208,8 +208,8 @@ def test_the_orders_and_the_keyset_pages(desk: Desk, seed: Seed, monkeypatch: py
 
 
 def test_a_short_page_names_the_total_of_the_whole_list_and_its_next_page(desk: Desk, seed: Seed) -> None:
-    """The preview of a page (contracts/changes/LISTS-OPEN-PULLS.md): `limit` rows, the total of the whole list under the
-    same filters, and the pages after it in the same order; a page that holds the whole list has no next one."""
+    """The preview of a page (contracts/changes/LISTS-OPEN-PULLS.md): `limit` rows, the total of the whole list under
+    the same filters, and the pages after it in the same order; a page that holds the whole list has no next one."""
     states_world(seed)
     put(desk, ["Example-Org/App", "example-org/unread"])
     whole = read(desk)
