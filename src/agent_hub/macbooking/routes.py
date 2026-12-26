@@ -5,7 +5,8 @@ from here (KONZEPT E-58): the client computes none.
 - `GET /v1/workgroups/{wg}/mac-booking` (`wg:read`): the workgroup's live booking (`store.view`: state, device, minimum
   period, end, whether the minimum was charged, the newest `store.HOLDERS_MAX` holders in order with
   `holders_truncated`), `null` without one; whether a member may end
-  it now (`can_end`: active and its minimum period passed - the client computes nothing); the agents a member may
+  it now (`can_end`, `store.can_end`: active and its minimum period passed, or a member's booking still waiting for its
+  box - the client computes nothing); the agents a member may
   give the Mac to (`store.agents`); the bounds of a booking's hours; and the prices of the list in force now
   (`mac_hour_micro_usd`, `minimum_charge_micro_usd` - for the live booking its own minimum, else the minimum of a new
   booking; both null while no price list is in force: nothing is charged then). Read-logged
@@ -22,8 +23,10 @@ from here (KONZEPT E-58): the client computes none.
   while the booking waits for the `mac.request` that created it (`store.pending_request`; asked again after it). Audited
   `mac_booking.assign`, also when the agent already holds it (nothing changes then).
 - `POST /v1/workgroups/{wg}/mac-booking/end` (`wg:write`, body `{booking_id}`): a member ends the live booking now;
-  only once its minimum period passed (`409 conflict`, reason `minimum_not_passed`, before). Audited
-  `mac_booking.end` `{booking_id, minimum_until}`.
+  only once its minimum period passed (`409 conflict`, reason `minimum_not_passed`, before). A member's booking that
+  still waits for its box is cancelled at once (state `void`, nothing charged; `store.cancellable`); one pending on the
+  `mac.request` that created it is `409 conflict` with `booking_pending` (asked again after it). Audited
+  `mac_booking.end` `{booking_id, minimum_until, cancelled}`.
 
 The writes answer `404 not_found` for any booking ID but the workgroup's live booking, and `403 forbidden` for a member
 without write access or on an archived workgroup (`rights.require` of a write).
@@ -38,7 +41,7 @@ from uuid import UUID
 
 from pydantic import Field
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.auth.fields import Strict, Uuid7
 from agent_hub.billing import mac, prices
 from agent_hub.crypto.encoding import format_time
@@ -99,7 +102,7 @@ def _prices(connection: Any, booking: store.Booking | None, now: datetime) -> di
 def _answer(connection: Any, wg: UUID, booking: store.Booking | None, now: datetime) -> dict[str, Any]:
     return {
         "booking": None if booking is None else store.view(connection, booking),
-        "can_end": booking is not None and booking.state == "active" and now >= booking.minimum_until,
+        "can_end": store.can_end(booking, now),
         "agents": store.agents(connection, wg, booking),
         "hours": {"minimum": store.minimum_hours(connection, now), "maximum": MAX_HOURS},
         **_prices(connection, booking, now),
@@ -140,11 +143,20 @@ def _agent(connection: Any, wg: UUID, session_id: UUID) -> store.Session:
     return found[0]
 
 
+def _locked_live(connection: Any, wg: UUID, now: datetime) -> store.Booking | None:
+    """The workgroup's live booking, locked in the one lock order of the bookings: the global audit lock first, then
+    the booking's row ("Lock order" of `agent_hub.macbooking.store`), as the registration of `mac.request` and the
+    operation handler take them, so a member's write never waits for a `mac.request` of the workgroup that waits for
+    it."""
+    connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+    return store.live(connection, wg, now, lock=True)
+
+
 def book(context: HubContext, user: UUID, wg: UUID, body: BookRequest) -> dict[str, Any]:
     now = context.clock()
     with context.pool.connection() as connection, connection.transaction():
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
-        if store.live(connection, wg, now, lock=True) is not None:
+        if _locked_live(connection, wg, now) is not None:
             raise HubError("conflict", detail={"reason": EXISTS})
         session = _agent(connection, wg, UUID(body.session_id))
         if str(session.device_id) not in store.ready_devices(connection, [session.device_id]):
@@ -158,7 +170,7 @@ def assign(context: HubContext, user: UUID, wg: UUID, body: AssignRequest) -> di
     now = context.clock()
     with context.pool.connection() as connection, connection.transaction():
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
-        booking = store.live(connection, wg, now, lock=True)
+        booking = _locked_live(connection, wg, now)
         if booking is None or booking.id != UUID(body.booking_id):
             raise HubError("not_found")
         session = _agent(connection, wg, UUID(body.session_id))
@@ -178,14 +190,19 @@ def end(context: HubContext, user: UUID, wg: UUID, booking_id: UUID) -> dict[str
     with context.pool.connection() as connection, connection.transaction():
         # a member without write access or an archived workgroup `403`, an unknown workgroup `404`
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
-        booking = store.live(connection, wg, now, lock=True)
+        booking = _locked_live(connection, wg, now)
         if booking is None or booking.id != booking_id:
             raise HubError("not_found")
+        if store.pending_request(booking):
+            raise HubError("conflict", detail={"reason": BOOKING_PENDING})
+        cancelled = store.cancellable(booking)
         try:
             ended = store.end(connection, booking, user, now)
         except store.MinimumNotPassed:
             raise HubError("conflict", detail={"reason": MINIMUM_NOT_PASSED}) from None
-        _audit(connection, END, user, booking, now, minimum_until=format_time(booking.minimum_until))
+        _audit(
+            connection, END, user, booking, now, minimum_until=format_time(booking.minimum_until), cancelled=cancelled
+        )
         return {"booking": store.view(connection, ended)}
 
 
