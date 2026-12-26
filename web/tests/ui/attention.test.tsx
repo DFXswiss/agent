@@ -1546,9 +1546,7 @@ describe('the one overview of all tasks', () => {
     expect(router.state.location.search).toBe('?show=merge');
     const merge = await screen.findByTestId('attention.group.situation:merge');
     await waitFor(() => expect(within(merge).getAllByTestId('attention.item')).toHaveLength(1));
-    expect(screen.getByTestId('home.situation.hint')).toHaveTextContent(
-      /^The pull request is finished, only a person's merge is missing$/,
-    );
+    expect(screen.getByTestId('home.situation.hint')).toHaveTextContent(/^Finished, only a person's merge is missing$/);
     // the card says what the tile says (#376: one state per card)
     expect(within(entry('m')).getByTestId('attention.item.state')).toHaveTextContent(/^Waiting for the merge$/);
     expect(t.client.calls.map((call) => call.target)).toContain(`/v1/orgs/${t.org}/attention?situation=merge&limit=50`);
