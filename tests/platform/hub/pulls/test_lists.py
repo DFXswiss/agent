@@ -140,7 +140,7 @@ def test_a_row_that_stands_twice_is_unreadable() -> None:
         "endpoint,duration_ms\nGET /a,1\n",
         TIME_HEADER + ",1,0,\n",
         TIME_HEADER + "GET /\x00,1,0,\n",
-        TIME_HEADER + "x" * 201 + ",1,0,\n",
+        TIME_HEADER + "x" * 1025 + ",1,0,\n",
         TIME_HEADER + '"GET /a"b,0,0,\n',
     ],
     ids=["empty", "header", "no name", "nul", "name too long", "quote"],
@@ -149,6 +149,16 @@ def test_a_file_out_of_form_is_refused_as_a_whole(text: str) -> None:
     with pytest.raises(ListUnreadable) as refused:
         lists.parse(TIMES, text)
     assert refused.value.code == "unreadable"
+
+
+def test_a_long_name_holds_no_other_row_back() -> None:
+    """A name no repair can take (over 200 bytes) is kept with every row beside it."""
+    long = "GET /" + "x" * 1019
+    assert lists.parse(TIMES, TIME_HEADER + f"GET /a,0,0,\n{long},0,0,\nGET /b,0,0,\n") == (
+        Row("GET /a", NEVER),
+        Row(long, NEVER),
+        Row("GET /b", NEVER),
+    )
 
 
 def test_a_file_with_too_many_rows_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:

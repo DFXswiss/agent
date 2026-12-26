@@ -459,7 +459,23 @@ def test_the_lists_on_staging_hold_a_release_into_main(desk: Desk, seed: Seed) -
     assert holds(desk) == [
         {"kind": "entries", "list": lists.TESTS, "red": 1, "due": 2, "never": 1, "invalid": 0},
         {"kind": "list", "list": lists.TIMES, "state": "waiting"},
-        {"kind": "entries", "list": lists.TIMES, "red": 0, "due": 0, "never": 0, "invalid": 1},
+    ]
+    seed.run("UPDATE hub.core_list SET seen_sha = blob_sha", {})
+    assert holds(desk)[1:] == [{"kind": "entries", "list": lists.TIMES, "red": 0, "due": 0, "never": 0, "invalid": 1}]
+
+
+def test_a_list_that_is_not_current_hides_no_item_of_the_gate(desk: Desk, seed: Seed) -> None:
+    """The last figures of a list whose newer file is not read yet say nothing about the gate, which judges that newer
+    file: its item stays."""
+    one = repo(seed)
+    release(seed, one)
+    held(seed, one, branch="staging", seen_sha=SHA_B)
+    entry(seed, one, "red", branch="staging", result="fail")
+    check(seed, one, owner.GATE, None)
+    check(seed, one, f"{owner.GATE} / heavy test runs", None)
+    assert holds(desk) == [
+        {"kind": "list", "list": lists.TESTS, "state": "waiting"},
+        {"kind": "gate", "item": "heavy test runs", "state": "running"},
     ]
 
 
