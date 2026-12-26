@@ -7,7 +7,9 @@ One entry per repository of the section "Core repositories" of `docs/a38.md`, in
   `agent_hub.config`), so no private name enters this public repository;
 - `branches`: the listed branches of the row (`Branches:`), in its order;
 - `heavy_suites`: the names of its heavy suites, the code spans of its row `Heavy suites ...:` that are no file path
-  (no `/`), in their order; `none` is the empty list.
+  (no `/`), in their order; `none` is the empty list;
+- `when` (optional, only `reached`): the repository is listed only while the platform's GitHub App reaches it
+  (`agent_hub.pulls.sync`), the row's line `Listed: once the App reaches it`; without the key it is always listed.
 
 `tests/platform/hub/pulls/test_core_repos_doc.py` fails when the file and the document differ in a repository, a branch
 or a heavy suite name. `load` refuses every form error (`CoreReposInvalid`); the job `pulls.sync_repos` loads the file
@@ -29,7 +31,9 @@ REPO_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}")
 ALIAS_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 BRANCH_RE = re.compile(r"[A-Za-z0-9._/-]{1,255}")
 MAX_SUITE_CHARS = 200
-_ENTRY_KEYS = frozenset({"repo", "alias", "branches", "heavy_suites"})
+_ENTRY_KEYS = frozenset({"repo", "alias", "branches", "heavy_suites", "when"})
+REACHED = "reached"
+"""The one value of `when`."""
 
 
 class CoreReposInvalid(ValueError):
@@ -44,6 +48,8 @@ class CoreRepo:
     alias: str | None
     branches: tuple[str, ...]
     heavy_suites: tuple[str, ...]
+    when_reached: bool = False
+    """Whether the repository is listed only while the App reaches it (`when`)."""
 
     @property
     def key(self) -> str:
@@ -97,7 +103,10 @@ def _entry(value: object, index: int) -> CoreRepo:
     branches = _names(value["branches"], "branches", where, BRANCH_RE)
     if not branches:
         raise CoreReposInvalid(f"{where} lists no branch")
-    return CoreRepo(repo, alias, branches, _names(value["heavy_suites"], "heavy_suites", where, None))
+    if "when" in value and (value["when"] != REACHED or repo is None):
+        raise CoreReposInvalid(f"{where}: when is only {REACHED!r}, and only with repo")
+    suites = _names(value["heavy_suites"], "heavy_suites", where, None)
+    return CoreRepo(repo, alias, branches, suites, "when" in value)
 
 
 def parse(document: object) -> tuple[CoreRepo, ...]:

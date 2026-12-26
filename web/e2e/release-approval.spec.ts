@@ -2,9 +2,11 @@
 // virtual authenticator: a person with a live release grant sets up an approval key, registers the deploy target
 // agent-core/agent-hub in the workgroup's settings, and a simulated receiving device proposes the release of the pull
 // request staging -> main through the hub's device API. On the pull request's page:
+// - the release review and the security review are offered, and a start of one shows it as running;
 // - a key that is registered but not in the trusted allowlist is refused (`key_not_allowlisted`), nothing is ordered;
 // - an unsafe trusted configuration is refused (`trust_unavailable`) and the page keeps the signed approval;
-// - an approval of a head that was replaced meanwhile is refused (`stale_head`) and orders nothing;
+// - an approval of a head that was replaced meanwhile is refused (`stale_head`) and orders nothing, and
+//   with its next read the page itself locks the old head;
 // - the device's next proposal is a new request without an approval;
 // - its one approval orders exactly one merge request (origin release);
 // - a lost reply of each write (the sealed signature entry, the approval at the hub) is sent again from the page's
@@ -172,6 +174,25 @@ test('one allowlisted approval key releases once; a refused key, a new head and 
   await expect(page.getByTestId('release.approve.line')).toHaveCount(13);
   await expect(count).toHaveAttribute('data-count', '0');
 
+  // the two reviews of the release beside it (`ui/release/ReleaseReviews.tsx`): both offered to the person with the
+  // grant on a phone, a tablet and a desktop; one start is one running task, and the other review stays as it is
+  const review = (type: string) => page.locator(`[data-testid="release.reviews.row"][data-type="${type}"]`);
+  const size = page.viewportSize()!;
+  for (const width of [390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const type of ['release_review', 'security_review']) {
+      await expect(review(type)).toHaveAttribute('data-state', 'not_started');
+      await expect(review(type).getByTestId('release.reviews.start')).toBeVisible();
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  await page.setViewportSize(size);
+  await review('release_review').getByTestId('release.reviews.start').click();
+  await expect(review('release_review')).toHaveAttribute('data-state', 'running');
+  await expect(review('release_review').getByTestId('release.reviews.start')).toHaveCount(0);
+  await expect(review('release_review').getByTestId('release.reviews.task')).toBeVisible();
+  await expect(review('security_review')).toHaveAttribute('data-state', 'not_started');
+
   const resend = page.getByTestId('release.approve.resend');
   const pullPage = `/github/DFXswiss/agent/pull/${PULL}`;
   const approvalsPath = `/v1/workgroups/${wg}/release-approvals`;
@@ -204,16 +225,26 @@ test('one allowlisted approval key releases once; a refused key, a new head and 
   await expect(give).toHaveCount(0);
   await expect(resend).toHaveAttribute('data-credential', key.credential_id);
 
-  // (3) staging gets a new head, then the trust is safe again: the kept approval of the old head orders nothing
-  releasePull(target, user.org, HEAD_2, TREE_2);
+  // (3) the trust is safe again, then staging gets a new head right after the page read the release (it reads again only
+  // every 30 seconds): the approval of the old head, sent again before the page knows the new one, orders nothing
   trust(trustDir, target, receiver.bareLine, [line]);
+  releasePull(target, user.org, HEAD_1); // read again meanwhile, as the hub's reader keeps its facts young
   await page.waitForTimeout(TRUST_RELOAD_MS);
+  await page.waitForResponse((answer) => new URL(answer.url()).pathname === `/v1/workgroups/${wg}/release-overview`);
+  await expect(resend).toBeVisible();
+  releasePull(target, user.org, HEAD_2, TREE_2);
   await resend.click();
   await expect(notice).toHaveAttribute('data-reason', 'stale_head', { timeout: 30_000 });
   await expect(notice).toContainText('Staging has a new head');
   expect(await gestures(page, key.credential_id)).toBe(before + 1);
   expect(await merges()).toHaveLength(0);
   expect((await approvals()).filter((item) => item.state === 'ordered')).toHaveLength(0);
+  // with its next read the page sees the new head itself and offers no approval of the old one any more
+  await expect(page.getByTestId('release.approve.withheld')).toHaveAttribute('data-reason', 'stale_head', {
+    timeout: 40_000,
+  });
+  await expect(give).toHaveCount(0);
+  await expect(resend).toHaveCount(0);
 
   // the device proposes anew; the page offers the new request without an approval
   expect((await propose(receiver, origin, target, reader, releaseText(HEAD_2, TREE_2))).seq).toBeGreaterThan(1);

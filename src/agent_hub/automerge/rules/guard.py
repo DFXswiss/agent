@@ -64,6 +64,8 @@ class Guarded:
     """While the switch `records_decide` is on (`guarded` with `records`): the time a person set the pull request to
     draft for a hold that holds (`draft_hold.held_since`), which the Review 1 record of exactly the head releases at the
     decision; None otherwise."""
+    carried_review: bool = False
+    """A counted review names an earlier head the visual baseline carry keeps (`guard_reviews.GuardReviews`)."""
 
 
 @dataclass(frozen=True)
@@ -245,6 +247,7 @@ async def guarded(
             reviews.bodies,
             draft_hold.ready_hold(events),
             held_at,
+            carried_review=reviews.carried_review,
         )
     hold = draft_hold.draft_hold(
         events,
@@ -255,7 +258,13 @@ async def guarded(
         first_created_at=reviews.first_created_at,
     )
     return Guarded(
-        hold, reviews.review1, reviews.review2, reviews.people, reviews.bodies, draft_hold.ready_hold(events)
+        hold,
+        reviews.review1,
+        reviews.review2,
+        reviews.people,
+        reviews.bodies,
+        draft_hold.ready_hold(events),
+        carried_review=reviews.carried_review,
     )
 
 

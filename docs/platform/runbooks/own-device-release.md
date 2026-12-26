@@ -160,13 +160,20 @@ feed whose package is missing), each file under a temporary name and renamed, so
 - Until then, and for a release that raises the runner minimum (ADR-2207 section 4a), every package is copied by hand:
   a change of a running system, done only by an operator with the deployment access to the device, by the operations
   runbook of the infrastructure, and only with the owner's go for that one action.
+
 Check:
 `curl -fsS https://<hub>/downloads/runner/latest.json` (the feed as published) and
 `curl -fsSI https://<hub>/downloads/runner/DFX-Agent-Runner-<version>.pkg` (`HEAD`, nothing downloaded): `200`,
 `Cache-Control: public, max-age=31536000, immutable` and a `Content-Length` equal to the size of
 `<out>/DFX-Agent-Runner-<version>.pkg` (`stat -f %z`).
-Re-sign the feed with a new build of the same commit (`--expires-days`, default 90) before its `expires` (at most 120
-days) and publish it the same way: an expired feed stops all updates and shows `feed_expired`.
+A feed expires after `--expires-days` (default 90, at most 120): an expired feed stops all updates and shows
+`feed_expired`.
+Keep it from expiring by publishing a release of a newer commit before its `expires`: the version is the commit time
+(`YYYY.MM.DD.HHMM`), so only a newer commit gives a newer version.
+A new build of the same commit does not re-sign the published release: it has the same version, which the publication
+timer does not publish (ADR-2207 section 3, only a newer version) and devices do not install again, and a build with
+identities writes other package bytes under a file name the hub serves as `immutable`.
+The build has no mode that writes a new feed for a package already published.
 
 ## 5. What devices do
 
@@ -188,35 +195,38 @@ Install only after one of these holds on the device itself:
 
 - Apple's check: the package is notarised, `pkgutil --check-signature` names the Developer ID Installer of the DFX team
   (`DFX AG (Y4QBY6387T)`) and `spctl --assess --type install` accepts it;
-- or the signing key's fingerprint, compared with its holder outside the platform, verifies the feed's signature, and
-  the package's digest is the feed's `package_sha256`.
+- or the signing key itself, its public key compared with its holder outside the platform, verifies the feed's
+  signature, and the package's digest is the feed's `package_sha256`.
+
+Each block below runs `installer` only when its checks pass, so it may be pasted whole; a failed check stops it before
+the install and prints why.
 
 With Apple's check:
 
 ```sh
-V=<version>
-curl -fsSLO "https://agent.dfx.swiss/downloads/runner/DFX-Agent-Runner-$V.pkg"
-pkgutil --check-signature "DFX-Agent-Runner-$V.pkg"
-spctl --assess --type install -vv "DFX-Agent-Runner-$V.pkg"
-sudo installer -pkg "DFX-Agent-Runner-$V.pkg" -target /
+V=<version>; P="DFX-Agent-Runner-$V.pkg"
+curl -fsSLO "https://agent.dfx.swiss/downloads/runner/$P" \
+  && pkgutil --check-signature "$P" | grep -qF 'Developer ID Installer: DFX AG (Y4QBY6387T)' \
+  && A=$(spctl --assess --type install -vv "$P" 2>&1) && printf '%s\n' "$A" | grep -qx 'source=Notarized Developer ID' \
+  && sudo installer -pkg "$P" -target / \
+  || echo "not installed: a download or a check failed"
 ```
 
-Run `installer` only when `pkgutil` names `Developer ID Installer: DFX AG (Y4QBY6387T)` and `spctl` answers `accepted`
-with the source `Notarized Developer ID`; otherwise install nothing.
-
-With the signing key instead, in a checkout of the repository with its `.venv` on the device: `KEY` is the public key
-its holder read out to the owner outside the platform (by phone or in person), never one taken from the hub, a task or
-a pull request.
-The command prints `ok` only when that key signed the feed and the package's digest is the feed's:
+With the signing key instead, in a checkout of the repository with its `.venv` on the device (`python3 -m venv .venv &&
+.venv/bin/pip install -e .` in the checkout makes it): `KEY` is the public key its holder read out to the owner outside
+the platform (by phone or in person), never one taken from the hub, a task or a pull request.
+The check prints `ok` and lets the install run only when that key signed the feed and the package's digest is the
+feed's; otherwise it prints `mismatch`, `release_signature_invalid` (another key signed the feed) or
+`release_keys_invalid` (the key was mistyped) and stops:
 
 ```sh
-V=<version>; KEY=<public key confirmed with its holder>; B=https://agent.dfx.swiss/downloads/runner
-curl -fsSLO "$B/DFX-Agent-Runner-$V.pkg" && curl -fsSLO "$B/latest.json" && curl -fsSLO "$B/latest.json.sig"
-.venv/bin/python -c 'import sys; from agent_runner.install import release; f=release.verify(open("latest.json","rb").read(), open("latest.json.sig").read(), [sys.argv[1]]); ok=f["package"]==sys.argv[2] and f["package_sha256"]==release.sha256_file(__import__("pathlib").Path(sys.argv[2])); print("ok" if ok else "mismatch")' "$KEY" "DFX-Agent-Runner-$V.pkg"
-sudo installer -pkg "DFX-Agent-Runner-$V.pkg" -target /
+V=<version>; KEY=<public key confirmed with its holder>; B=https://agent.dfx.swiss/downloads/runner; P="DFX-Agent-Runner-$V.pkg"
+curl -fsSLO "$B/$P" && curl -fsSLO "$B/latest.json" && curl -fsSLO "$B/latest.json.sig" \
+  && .venv/bin/python -c 'import sys; from agent_runner.install import release; f=release.verify(open("latest.json","rb").read(), open("latest.json.sig").read(), [sys.argv[1]]); ok=f["package"]==sys.argv[2] and f["package_sha256"]==release.sha256_file(__import__("pathlib").Path(sys.argv[2])); print("ok" if ok else "mismatch"); sys.exit(0 if ok else 1)' "$KEY" "$P" \
+  && sudo installer -pkg "$P" -target / \
+  || echo "not installed: a download or a check failed"
 ```
 
-Run `installer` only after `ok`; `release_signature_invalid` or `mismatch` means install nothing.
 Then `agent-platform device list` shows the new version for the device within minutes.
 
 ## 6. Faults

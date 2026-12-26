@@ -40,14 +40,21 @@ def make(context: Any, org: UUID, records: Sequence[UUID]) -> None:
 
 
 def later(context: Any, org: UUID, records: Sequence[UUID]) -> None:
-    """Hand the records over whose check is missing; it never blocks the caller, a request's event loop."""
+    """Hand the records over whose check is missing; it never blocks the caller, a request's event loop. A hand-over the
+    thread does not take is logged like a check that failed and gives the organization free again: its records stay
+    named, and the next read hands them over anew."""
     with _OPEN_LOCK:
         if not records or org in _open:
             return
         _open.add(org)
     _pending[:] = [future for future in _pending if not future.done()]  # keep only the running ones
-    # the thread carries no context: its statements count under `signal subscriptions` (agent_hub.http.timing)
-    _pending.append(_worker.submit(timing.owned("signal", "subscriptions", make), context, org, records))
+    try:
+        # the thread carries no context: its statements count under `signal subscriptions` (agent_hub.http.timing)
+        _pending.append(_worker.submit(timing.owned("signal", "subscriptions", make), context, org, records))
+    except Exception as error:  # `make` never runs, so it does not give the organization free
+        with _OPEN_LOCK:
+            _open.discard(org)
+        verdict.LOG.warning("%s hand_over_failed owner=%s error=%s", verdict.CHECK_NAME, org, type(error).__name__)
 
 
 async def answered(context: Any, org: UUID, records: Sequence[UUID]) -> None:

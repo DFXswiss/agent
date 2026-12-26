@@ -130,6 +130,66 @@ def test_drain_waits_for_a_call_whose_caller_was_cancelled() -> None:
 
 
 @pytest.mark.parametrize("fails", [False, True])
+@pytest.mark.parametrize("cancels", [1, 2])
+def test_a_cancelled_caller_of_a_settled_call_leaves_after_its_end(cancels: int, fails: bool) -> None:
+    """`lima.settled` runs under a lock: the caller gives the lock back only once the call ended, however often it is
+    cancelled meanwhile and whether the call fails."""
+    order: list[str] = []
+    began, release = threading.Event(), threading.Event()
+
+    def call() -> None:
+        began.set()
+        assert release.wait(10)
+        order.append("call-ended")
+        if fails:
+            raise RuntimeError("call failed")
+
+    async def scenario() -> None:
+        caller = asyncio.ensure_future(lima.settled(call))
+        while not began.is_set():
+            await asyncio.sleep(0.01)
+        for _ in range(cancels):
+            caller.cancel()
+            await asyncio.sleep(0.05)
+        assert not caller.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+        order.append("caller-left")
+
+    asyncio.run(scenario())
+    assert order == ["call-ended", "caller-left"]
+
+
+def test_a_settled_call_that_has_not_begun_is_taken_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    release, ran = threading.Event(), list[str]()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        monkeypatch.setattr(lima, "_pool", pool)
+        pool.submit(release.wait, 10)
+
+        async def scenario() -> None:
+            caller = asyncio.ensure_future(lima.settled(ran.append, "ran"))
+            await asyncio.sleep(0.05)
+            caller.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(caller, 5)
+            release.set()
+            await lima.drain()
+
+        asyncio.run(scenario())
+    assert ran == []
+
+
+def test_a_settled_call_answers_its_result_or_its_failure() -> None:
+    async def scenario() -> int:
+        with pytest.raises(ValueError, match="invalid literal"):
+            await lima.settled(int, "x")
+        return await lima.settled(int, "12", base=3)
+
+    assert asyncio.run(scenario()) == 5
+
+
+@pytest.mark.parametrize("fails", [False, True])
 def test_the_daemon_ends_its_loop_only_after_the_calls_still_running(fails: bool) -> None:
     """The daemon's `serve` (`lifecycle._drained`) returns its code - or raises - only after a `limactl` call whose
     caller was cancelled has ended (KOR-03: the deletion behind an abandoned start), as `asyncio.run` waited for it in

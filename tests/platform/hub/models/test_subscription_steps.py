@@ -22,6 +22,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.subscriptions import history, jobs, steps, summary
+from tests.platform.hub.models.steps_support import drained
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_quotas import _subscription
 from tests.platform.hub.models.test_subscription_history import _further, _reading
@@ -53,10 +54,14 @@ def _record_sample(rng: random.Random, at: datetime, device: str) -> tuple[dict[
     return reading, state, fable
 
 
-def _store(keys: Keys, record: str, owner: str, at: datetime, values: tuple[dict[str, Any], ...]) -> bool:
+def _store(
+    keys: Keys, record: str, owner: str, at: datetime, values: tuple[dict[str, Any], ...], *, drain: bool = True
+) -> bool:
+    """Keep a sample through the write path and, with `drain`, let the job `subscriptions.fill_gaps` write the steps the
+    request left (`drained`), so the table is what the hub holds once its next pass is done."""
     reading, state, fable = values
     with transaction(keys.hub.pool) as connection:
-        return history.store_sample(
+        kept = history.store_sample(
             connection,
             UUID(record),
             UUID(owner),
@@ -67,6 +72,20 @@ def _store(keys: Keys, record: str, owner: str, at: datetime, values: tuple[dict
             state=state,
             fable=fable,
         )
+    if drain:
+        drained(keys.hub)
+    return kept
+
+
+def _store_file(
+    keys: Keys, device: str, label: str, at: datetime, entry: dict[str, Any], *, drain: bool = True
+) -> bool:
+    """The same of a device's token file."""
+    with transaction(keys.hub.pool) as connection:
+        kept = history.store_file_sample(connection, UUID(device), label, at, entry)
+    if drain:
+        drained(keys.hub)
+    return kept
 
 
 def _table(meter: Meter, record: str, owner: str) -> Steps:
@@ -351,15 +370,13 @@ def test_a_token_file_keeps_its_steps_per_device_and_a_read_sample_beats_one_nev
         resets = format_time(moment + timedelta(minutes=rng.randint(5, 300)))
         windows = [window("five_hour", rng.randint(0, 100), resets), window("seven_day", rng.randint(0, 100))]
         entry = _subscription("seat-a", "usable", windows=windows, fetched_at=format_time(moment) if read else None)
-        with transaction(keys.hub.pool) as connection:
-            assert history.store_file_sample(connection, UUID(device), "seat-a", moment, entry)
+        assert _store_file(keys, device, "seat-a", moment, entry)
         assert _file_table(meter, device, "seat-a") == _file_reference(meter, device, "seat-a")
         assert _newest_table(meter) == _newest_expected(meter)
     # another device's file of the same label keeps its own steps
     moment = moments[-1]
     entry = _subscription("seat-a", "usable", fetched_at=format_time(moment))
-    with transaction(keys.hub.pool) as connection:
-        history.store_file_sample(connection, UUID(other), "seat-a", moment, entry)
+    _store_file(keys, other, "seat-a", moment, entry)
     assert _file_table(meter, device, "seat-a") == _file_reference(meter, device, "seat-a")
     assert _file_table(meter, other, "seat-a") == _file_reference(meter, other, "seat-a")
 
@@ -377,8 +394,7 @@ def _store_files(keys: Keys, rng: random.Random, start: datetime, order: tuple[t
     device = new_id()
     for seconds, read in order:
         moment = start + timedelta(seconds=seconds)
-        with transaction(keys.hub.pool) as connection:
-            assert history.store_file_sample(connection, UUID(device), "seat-a", moment, _file_entry(rng, moment, read))
+        assert _store_file(keys, device, "seat-a", moment, _file_entry(rng, moment, read))
         assert _file_table(meter, device, "seat-a") == _file_reference(meter, device, "seat-a"), (order, seconds)
         assert _newest_table(meter) == _newest_expected(meter), (order, seconds)
 
@@ -430,8 +446,7 @@ def test_a_late_sample_writes_only_the_steps_kept_from_the_newest_sample(keys: K
     newest, late = clock - timedelta(minutes=10), bucket_start(clock) - timedelta(days=90) + timedelta(seconds=40)
     device = new_id()
     for moment, read in ((newest, False), (late, True), (late + timedelta(seconds=90), False)):
-        with transaction(keys.hub.pool) as connection:
-            assert history.store_file_sample(connection, UUID(device), "seat-a", moment, _file_entry(rng, moment, read))
+        assert _store_file(keys, device, "seat-a", moment, _file_entry(rng, moment, read))
         found = _file_table(meter, device, "seat-a")
         _within_kept(found, newest)
         assert found == _kept(_file_reference(meter, device, "seat-a"), newest), (moment, read)

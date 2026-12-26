@@ -1,0 +1,130 @@
+"""E-87 / ADR-1191 for the overview page of a GitHub owner (ADR-2895): `GET /v1/orgs/{org}/github/{owner}` and
+`GET /v1/orgs/{org}/github/{owner}/entries` with each kind of filter, at its first page and one from the end, within
+100 ms, each single request and each statement.
+
+The volume, seeded as marked fixture setup: `REPOS` repositories of the owner with both lists on both branches (`ROWS`
+rows each, 4,800 of one branch together, where production holds about 1,350, and as many rows that are gone), an
+assignment for every fifth row, `PULLS` pull requests for each repository, a tenth of them open, and an open release
+pull request with `CHECKS` checks at its head for each. The figures go to the job summary and to the log.
+
+Marked `timing`: CI runs it without the coverage tracer (CONTRIBUTING, "Tests marked `timing`")."""
+
+from __future__ import annotations
+
+from functools import partial
+
+import pytest
+
+from agent_hub.http import timing
+from agent_hub.pulls import lists, owner
+from tests.platform.hub import statement_budget
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.operations.test_task_todos_timing import BOUND_MS, V7, Clock
+from tests.platform.hub.pulls.routes.support import SHA_A, Seed
+from tests.platform.hub.pulls.timing_links import job_summary
+from tests.platform.hub.quiet import quiet
+
+OVERVIEW = "GET /v1/orgs/{org}/github/{owner}"
+ENTRIES = "GET /v1/orgs/{org}/github/{owner}/entries"
+OWNER = "invented"
+RUNS, REPOS, ROWS, PULLS, CHECKS = 15, 8, 300, 3_000, 150
+_FILES = (
+    "INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, seen_sha, seen_at, blob_sha, written_at)"
+    " SELECT r.org_id, r.id, b, l, 'docs/' || l || '.csv', %(sha)s, %(now)s, %(sha)s, %(now)s FROM hub.core_repo r"
+    " CROSS JOIN unnest(ARRAY['develop', 'staging']) b CROSS JOIN unnest(%(lists)s::text[]) l"
+)
+_ROWS = (
+    "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at, duration, result, ignored_until,"
+    " gone_at) SELECT f.org_id, f.repo_id, f.branch, f.list, 'entry number ' || i, 'run',"
+    " %(now)s::timestamptz - (i %% 100) * interval '1 hour', i %% 130, CASE WHEN f.list = 'test-results' THEN"
+    " CASE WHEN i %% 9 = 0 THEN 'fail' ELSE 'pass' END END,"
+    " CASE WHEN i %% 4 = 0 THEN %(now)s::timestamptz + (1 + i %% 600) * interval '1 hour' END,"
+    " CASE WHEN i > %(rows)s THEN %(now)s::timestamptz END"
+    " FROM hub.core_list f CROSS JOIN generate_series(1, 2 * %(rows)s) i"
+)
+_PULLS = (
+    "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+    " created_at, updated_at, closed_at, class, counted, merge_ready, release, read_at, written_by)"
+    f" SELECT {V7}, r.org_id, r.id, i, 'Pull ' || i, 'someone', i %% 3 = 0,"
+    " CASE WHEN i %% 10 = 0 THEN 'open' ELSE 'closed' END, 'develop', 'feature-' || i, md5(i::text) || '00000000',"
+    " %(now)s, %(now)s, CASE WHEN i %% 10 <> 0 THEN %(now)s::timestamptz END, 'waiting', true, false, false, %(now)s,"
+    " 'reconcile' FROM hub.core_repo r CROSS JOIN generate_series(1, %(pulls)s) i"
+)
+_CHECKS = (
+    "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id,"
+    f" read_at) SELECT {V7}, r.org_id, r.id, %(sha)s, 'check_run', 'ci', 'check ' || i, 'completed', 'success', i,"
+    " %(now)s FROM hub.core_repo r CROSS JOIN generate_series(1, %(checks)s) i"
+)
+_REPAIRS = (
+    "INSERT INTO hub.entry_repair (org_id, repo_id, list, entry, number, asking_task_id, operation_id, assigned_at)"
+    f" SELECT r.org_id, r.id, l, 'entry number ' || i, 10 * (1 + i %% 100), {V7}, {V7}, %(now)s FROM hub.core_repo r"
+    " CROSS JOIN unnest(%(lists)s::text[]) l CROSS JOIN generate_series(5, %(rows)s, 5) i"
+)
+TABLES = ("hub.core_list", "hub.core_list_row", "hub.core_pull", "hub.core_check", "hub.entry_repair", "hub.core_repo")
+
+
+@pytest.fixture
+def volume(desk: Desk) -> Seed:
+    seed = Seed(desk.hub.pool, desk.scene.org, desk.hub.clock())
+    values = {
+        "sha": SHA_A,
+        "now": seed.now,
+        "lists": list(lists.LISTS),
+        "rows": ROWS,
+        "pulls": PULLS,
+        "checks": CHECKS,
+    }
+    with statement_budget.fixture_setup("volume"):
+        for index in range(REPOS):
+            made = seed.repo(f"{OWNER}/repo-{index}", private=False, read_at=seed.now, reconciled_at=seed.now)
+            for branch in lists.BRANCHES:
+                seed.branch(made, branch, head_sha=SHA_A, ci="success", read_at=seed.now)
+            facts = {"head": "staging", "base": "main", "counted": False, "release": True}
+            seed.pull(made, PULLS + 1, **facts, **{"class": "release"})
+        with desk.hub.pool.connection() as connection:
+            for statement in (_FILES, _ROWS, _PULLS, _CHECKS, _REPAIRS):
+                connection.execute(statement, values)
+            connection.commit()
+            connection.execute("ANALYZE " + ", ".join(TABLES))
+    return seed
+
+
+@pytest.mark.timing
+def test_the_page_and_its_lists_answer_within_100_ms_at_volume(
+    desk: Desk, volume: Seed, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    quiet(migrated_db, *TABLES)  # the seed's checkpoints and autovacuum before the timed calls
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    clock, reader = Clock(), desk.scene.reader.browser
+    path = f"/v1/orgs/{desk.scene.org}/github/{OWNER}"  # both addresses as `measure_response_time.py` looks for them
+    rows = f"/v1/orgs/{desk.scene.org}/github/{OWNER}/entries"
+    last = str(REPOS * ROWS * len(lists.LISTS) - owner.PAGE)
+    filters: dict[str, dict[str, str]] = {
+        "first": {},
+        "last": {"after": last},
+        "one repository": {"repo": "repo-1", "list": lists.TESTS},
+        **{state: {"state": state} for state in owner.FILTERS},
+    }
+    for _run in range(RUNS):
+        assert clock(OVERVIEW, partial(reader.get, path))["totals"]["repos"] == REPOS
+        for name, params in filters.items():
+            found = clock(f"{ENTRIES} {name}", partial(reader.get, rows, params=params))
+            assert found["entries"] or name in ("never", "invalid"), name
+    statements = [kept for kept in figures.snapshot().statements if kept.owner in {OVERVIEW, ENTRIES}]
+    assert {kept.owner for kept in statements} == {OVERVIEW, ENTRIES}
+    lines = [
+        f"E-87 {call}: {len(ms)} requests, slowest {max(ms):.1f} ms, median {sorted(ms)[len(ms) // 2]:.1f} ms"
+        for call, ms in sorted(clock.ms.items())
+    ]
+    for call in (OVERVIEW, ENTRIES):
+        longest = max((kept for kept in statements if kept.owner == call), key=lambda kept: kept.largest)
+        lines.append(f"E-87 {call}: longest statement {longest.largest * 1000:.1f} ms ({longest.shape.text!r})")
+    for line in lines:
+        print(line)  # `pytest -s`
+        job_summary(line)
+    over = {call: max(ms) for call, ms in clock.ms.items() if max(ms) > BOUND_MS}
+    assert not over, over
+    slow = [kept for kept in statements if kept.largest * 1000 > BOUND_MS]
+    assert not slow, slow

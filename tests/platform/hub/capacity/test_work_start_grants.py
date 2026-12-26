@@ -34,13 +34,13 @@ NEED_DISK = disk.need_mib(1, "M6")
 """The RAM and the disk of a work VM of one core of the class sold (M6)."""
 TWO = {
     **ROOM,
-    disk.CONTAINER_FREE: 2 * NEED_DISK + 5 * GIB,
+    disk.CONTAINER_FREE: diskroom.reserve_mib() + 2 * NEED_DISK + 5 * GIB,
     disk.CONTAINER_GROWTH: 0,
     disk.RECLAIM: 0,
     disk.MAX: 188 * GIB,
 }
-"""Measured disk for two work VMs of one core, and the RAM of `ROOM` for many: room for both starts."""
-ONE_DISK = {**TWO, disk.CONTAINER_FREE: NEED_DISK + 5 * GIB}
+"""Measured disk above the reserve for two work VMs of one core, and the RAM of `ROOM` for many."""
+ONE_DISK = {**TWO, disk.CONTAINER_FREE: diskroom.reserve_mib() + NEED_DISK + 5 * GIB}
 """Measured disk for one of them only."""
 ONE_RAM = {**TWO, "vm_memory_budget_mib": 4 * NEED_MIB, "memory_free_mib": NEED_MIB + NEED_MIB // 2}
 """The disk for both, the free RAM for one of them only (the capacity warning off: a tenth of the budget is free)."""

@@ -17,15 +17,15 @@ reason) and nothing more is asked of it (E-71: the hub decides, the device repor
   - the stuck start included - plus everything booked there) and, with a candidate, asks for the release exactly as the
   job of ADR-631 does (`rebalance.consider`: a cut of the turn that waits for the start, or a release between turns;
   the same locks, bookings and bound per device and round);
-- on a device reporting queued starts, from the first sample of an actual waiting work request, even with
-  free agent slots. Without a reported queue count, on a **full** device (no free VM slot
-  and no ready pool VM, `full`) already from `EARLY_QUEUE_SECONDS` (60 s, the
-  runner's alarm bound) instead of 600 s - an early move (`Stuck.early`, ADR-1284 addendum of 2026-12-15, the owner's
-  rule "always where the device is least loaded"): its candidates are only the devices with a free slot or a ready
-  pool VM that are strictly less strained than the full device by the scheduler's order (`early_candidates`,
-  `agent_hub.scheduler.core.strain_key`), so the move never goes to a device about as full and two devices never trade
-  a task (with the cooldown); without such a device, while the task moved lately or its last request went unanswered,
-  an early start records nothing and is judged again next round, and from 600 s on by the rule below as before;
+- on a device that reports RAM its queue waits for (`memory_queued_mib`), from the first sample of an actual waiting
+  work request. Without it, on a **full** device (its really free RAM is short, `full`) already from
+  `EARLY_QUEUE_SECONDS` (60 s, the runner's alarm bound) instead of 600 s - an early move (`Stuck.early`, ADR-1284
+  addendum of 2026-12-15, the owner's rule "always where the device is least loaded"): its candidates are only the
+  devices whose RAM is not short that are strictly less strained than the full device by the scheduler's order
+  (`early_candidates`, `agent_hub.scheduler.core.strain_key`), so the move never goes to a device about as full and two
+  devices never trade a task (with the cooldown); without such a device, while the task moved lately or its last request
+  went unanswered, an early start records nothing and is judged again next round, and from 600 s on by the rule below as
+  before;
 - records the outcome as the audit row `task.queue_wait {device, waited_s, outcome, need_mib, to_device}` of the task
   (`record`): `moving` with every request (its target in `to_device`; the device state lists the request with the
   session, `marks.listing`), and once per task and outcome within
@@ -79,7 +79,7 @@ from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
 from agent_hub.features import Switches
-from agent_hub.scheduler.core import STRAIN_SLOTS, Capacity, strain_key
+from agent_hub.scheduler.core import Capacity, strain_key
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, ROW_LOCK, TaskRow, audit
 from agent_hub.workplace import store as work
@@ -103,7 +103,7 @@ OUTCOMES = (MOVING, NO_ROOM, MOVED_LATELY, HELD)
 WAITING = ("idle", "suspended", "working")
 """States of a main session the rule may ask to release (between turns, or a turn that waits for the start)."""
 EARLY_QUEUE_SECONDS = room.SLOW_QUEUE_SECONDS
-"""A work start on a full device (no free VM slot and no ready pool VM, `full`) that had waited longer than this (60
+"""A work start on a full device (its really free RAM is short, `full`) that had waited longer than this (60
 s, the runner's own alarm bound) moves before `STUCK_QUEUE_SECONDS` when another device is clearly less strained
 (ADR-1284 addendum; `early_candidates`): a confirmed backlog uses the first fresh sample."""
 FLAGGED_HELD_SQL = (
@@ -142,21 +142,21 @@ class Stuck:
 
 
 def full(capacity: Capacity | None) -> bool:
-    """The device has neither a free VM slot nor a ready pool VM (strained `slots`, `Capacity.strain`): every start in
-    its queue waits for a VM to end. False without a capacity."""
-    return capacity is not None and STRAIN_SLOTS in capacity.strain()
+    """The device's really free RAM is short (`Capacity.ram_short`): every start in its queue waits for a VM to end.
+    False without a capacity."""
+    return capacity is not None and capacity.ram_short
 
 
 def early_candidates(chosen: room.Plan, source: Capacity) -> room.Plan:
-    """The candidates of a plan for an early move (`Stuck.early`, module docstring): only a device with a free VM slot
-    or a ready pool VM that is strictly less strained than the full device the start waits on, by the scheduler's order
+    """The candidates of a plan for an early move (`Stuck.early`, module docstring): only a device whose RAM is not
+    short and that is strictly less strained than the full device the start waits on, by the scheduler's order
     of strained devices (`strain_key`; a device that is not strained at all comes first) - so a move never goes to a
     device that is about as full, and two devices never trade a task back and forth (with `marks.MOVE_COOLDOWN`)."""
     before = strain_key(source)
     kept = [
         (placement, item)
         for placement, item in zip(chosen.candidates, chosen.judged, strict=True)
-        if (after := strain_key(item.capacity, item.fit().slots_free))[0] == 0 and after < before
+        if (after := strain_key(item.capacity))[0] == 0 and after < before
     ]
     return replace(
         chosen,
@@ -181,9 +181,8 @@ def stuck_starts(device: room.Device) -> list[Stuck]:
     sampled, entries = device.queue
     if not isinstance(entries, list):
         return []
-    # A work VM can be blocked even with free agent VM slots. The first fresh queue
-    # report is enough when the heartbeat independently confirms a backlog.
-    queued = device.capacity is not None and device.capacity.optional.get("vms_queued", 0) > 0
+    # the first fresh queue report is enough when the heartbeat independently confirms a backlog
+    queued = device.capacity is not None and device.capacity.optional.get("memory_queued_mib", 0) > 0
     bound = EARLY_QUEUE_SECONDS if full(device.capacity) else STUCK_QUEUE_SECONDS
     found: dict[str, Stuck] = {}
     for entry in entries:

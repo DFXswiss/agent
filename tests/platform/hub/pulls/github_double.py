@@ -170,6 +170,8 @@ class FakeRepo:
     """The blob IDs whose text GitHub cuts."""
     binary: set[str] = field(default_factory=set)
     """The blob IDs GitHub answers without a text."""
+    lost: set[str] = field(default_factory=set)
+    """The blob IDs GitHub answers null for."""
 
 
 @dataclass
@@ -272,7 +274,7 @@ class GitHub:
         held = {blob_id(text): text for text in repo.files.values()}
         return {
             name: {"isTruncated": sha in repo.truncated, "text": None if sha in repo.binary else held[sha]}
-            if sha in held
+            if sha in held and sha not in repo.lost
             else None
             for name, sha in variables.items()
             if name.startswith("list")

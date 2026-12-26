@@ -139,13 +139,13 @@ def test_status_with_pool_vms(status: Any) -> None:
 
 
 def test_refill_states() -> None:
-    assert cli_pool.refill_state(0, 0, "g", 1) == "disabled"
-    assert cli_pool.refill_state(1, 0, None, 1) == "no_golden"
-    assert cli_pool.refill_state(1, 1, "g", 0) == "full"
-    assert cli_pool.refill_state(1, 0, "g", 1) == "pending"
-    assert cli_pool.refill_state(1, 0, "g", 0) == "no_capacity"
+    assert cli_pool.refill_state(0, 0, "g", True) == "disabled"
+    assert cli_pool.refill_state(1, 0, None, True) == "no_golden"
+    assert cli_pool.refill_state(1, 1, "g", False) == "full"
+    assert cli_pool.refill_state(1, 0, "g", True) == "pending"
+    assert cli_pool.refill_state(1, 0, "g", False) == "no_capacity"
     # ADR-1824: the hub's switch off, or not known yet
-    assert cli_pool.refill_state(1, 0, "g", 1, "off") == "off"
-    assert cli_pool.refill_state(1, 0, "g", 1, "unknown") == "held"
-    assert cli_pool.refill_state(0, 0, "g", 1, "off") == "disabled"
-    assert cli_pool.refill_state(1, 0, "g", 1, "unreadable") == "off"
+    assert cli_pool.refill_state(1, 0, "g", True, "off") == "off"
+    assert cli_pool.refill_state(1, 0, "g", True, "unknown") == "held"
+    assert cli_pool.refill_state(0, 0, "g", True, "off") == "disabled"
+    assert cli_pool.refill_state(1, 0, "g", True, "unreadable") == "off"

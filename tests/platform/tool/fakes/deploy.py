@@ -11,13 +11,18 @@ installed by `HubFake.start`:
 - `PUT /v1/deploy-targets/{id}/ask` at the stored version (`409 version_conflict`) and
   `POST /v1/deploy-targets/{id}/retire`;
 - `GET /v1/deploy-targets/{id}/entries?after=&limit=`: the entries of `entries[target]` as `{entries, more, next}`;
+- `POST /v1/deploy-targets/{id}/signatures`: an entry the hub's own check takes (`agent_hub.deploy.mailbox.check_entry`,
+  `400 header_invalid` otherwise) appended to `entries[target]`, answering `201 {"seq"}`; an entry whose `id` the target
+  holds already answers its `seq` again with `200` when it is the same entry, `409 event_conflict` when it is another;
 - `GET /v1/workgroups/{wg}/release-approvals?repo=&number=`: the requests of `approvals[(wg, number)]` and
   `target`, the ID of the target an operator bound: `bound`, by default the newest target of the workgroup in use;
 - `GET /v1/workgroups/{wg}/release-overview?repo=&number=`: `overviews[(wg, number)]`, `404` without one.
 
-`answers` replaces the answer of a route by its name (`create`, `list`, `get`, `ask`, `retire`, `entries`, `approvals`,
-`overview`)
-with `(status, body)`; every request body is kept in `bodies` and every query in `queries`.
+`answers` replaces the answer of a route by its name (`create`, `list`, `get`, `ask`, `retire`, `entries`, `signatures`,
+`approvals`, `overview`)
+with `(status, body)`, and `once` answers the next requests of a route from its list before the route itself (a
+`403 confirmation_required` of a step of the person, ADR-1750); every request body is kept in `bodies` and every
+query in `queries`.
 """
 
 from __future__ import annotations
@@ -25,6 +30,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, cast
 
+from agent_hub.crypto.errors import CryptoError as HubCryptoError
+from agent_hub.deploy.mailbox import check_entry
 from agent_platform import deploy
 from agent_runner.crypto import signed
 from agent_runner.crypto.errors import CryptoError
@@ -43,6 +50,7 @@ class Deploy:
     overviews: dict[tuple[str, int], Json] = field(default_factory=dict)
     bound: str | None = "newest"
     answers: dict[str, tuple[int, Any]] = field(default_factory=dict)
+    once: dict[str, list[tuple[int, Any]]] = field(default_factory=dict)
     bodies: list[tuple[str, Json]] = field(default_factory=list)
     queries: list[tuple[str, dict[str, str]]] = field(default_factory=list)
 
@@ -63,6 +71,9 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
     found = state_of(hub)
 
     def answered(name: str) -> tuple[int, Any] | None:
+        queued = found.once.get(name)
+        if queued:
+            return queued.pop(0)
         return found.answers.get(name)
 
     def readable(request: Request, wg: str) -> bool:
@@ -173,6 +184,28 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         shown = listed[:limit]
         return 200, {"entries": shown, "more": len(listed) > limit, "next": shown[-1]["seq"] if shown else after}
 
+    def signatures(request: Request, body: Json, target: str) -> tuple[int, Any]:
+        found.bodies.append(("signature", body))
+        if (answer := answered("signatures")) is not None:
+            return answer
+        row = target_of(request, target)
+        if isinstance(row, tuple):
+            return row
+        if row["retired_at"] is not None:
+            return 404, {"error": "not_found"}
+        try:
+            check_entry(body, kind="signature", target=target)
+        except HubCryptoError:  # the hub's own class, which `check_entry` raises
+            return 400, {"error": "header_invalid"}
+        listed = found.entries.setdefault(target, [])
+        for seq, stored in enumerate(listed, start=1):
+            if stored["header"]["id"] == body["header"]["id"]:
+                # the hub's repeat of an entry ID (`agent_hub.deploy.entries.append`): the same entry answers its seq
+                # again, another entry under that ID is refused
+                return (200, {"seq": seq}) if stored == body else (409, {"error": "event_conflict"})
+        listed.append(body)
+        return 201, {"seq": len(listed)}
+
     def approvals(request: Request, body: Any, wg: str) -> tuple[int, Any]:
         found.queries.append(("approvals", dict(request.query)))
         if (answer := answered("approvals")) is not None:
@@ -198,5 +231,6 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
     hub.add_route("PUT", rf"/v1/deploy-targets/(?P<target>{UUID})/ask", ask)
     hub.add_route("POST", rf"/v1/deploy-targets/(?P<target>{UUID})/retire", retire)
     hub.add_route("GET", rf"/v1/deploy-targets/(?P<target>{UUID})/entries", entries)
+    hub.add_route("POST", rf"/v1/deploy-targets/(?P<target>{UUID})/signatures", signatures)
     hub.add_route("GET", rf"/v1/workgroups/(?P<wg>{UUID})/release-approvals", approvals)
     hub.add_route("GET", rf"/v1/workgroups/(?P<wg>{UUID})/release-overview", overview)

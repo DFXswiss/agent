@@ -1,4 +1,10 @@
-"""Routes of the release approvals of DFXswiss/agent (ADR-1821; feature `merge_requests`):
+"""Routes of a release: the reviews of a release pull request of any core repository
+
+- `GET /v1/orgs/{org}/release-reviews?repo=&number=` (`org:member`): `review_page.view`, the state of its release review
+  and its security review and what the next start of each reviews; a person starts one with `release_review` of
+  `POST /v1/tasks`.
+
+and the release approvals of DFXswiss/agent (ADR-1821; feature `merge_requests`):
 
 - `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (`wg:read`): `approvals.list_requests` and `canary`,
   whether a canary task of the caller would have a model access (`canary.access`, section 13), so the page can say so
@@ -29,7 +35,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.modes.choice import session_agent
 from agent_hub.orgs import rights
-from agent_hub.release import approvals, canary, exception, gate, overview, parts, update
+from agent_hub.release import approvals, canary, exception, gate, overview, parts, review_page, update
 from agent_hub.release.models import ApprovalBody, UpdateReport
 from agent_hub.stream.publish import hint
 from agent_hub.workgroups.routes import path_id
@@ -37,6 +43,7 @@ from agent_hub.workgroups.routes import path_id
 router = HubRouter()
 APPROVALS = "/v1/workgroups/{wg}/release-approvals"
 OVERVIEW = "/v1/workgroups/{wg}/release-overview"
+REVIEWS = "/v1/orgs/{org}/release-reviews"
 UPDATE = "/v1/device/release-update"
 Repo = Annotated[str, Query(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")]
 Number = Annotated[int, Query(ge=1, le=2_147_483_647)]
@@ -89,6 +96,19 @@ async def get_release_overview(
 ) -> dict[str, Any]:
     ask, user = parts.asked(part, before, limit), cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_overview, context, user, path_id(wg), repo, number, ask=ask)
+
+
+def _reviews(context: HubContext, user: UUID, org: UUID, repo: str, number: int) -> dict[str, Any]:
+    switches = context.config.features
+    with context.pool.connection() as connection:
+        return review_page.view(connection, org, user, repo=repo, number=number, now=context.clock(), switches=switches)
+
+
+@router.get(REVIEWS, auth="browser", right="org:member", read_resource="org.release_reviews")
+async def get_release_reviews(
+    context: Context, principal: CurrentPrincipal, org: str, repo: Repo, number: Number
+) -> dict[str, Any]:
+    return await asyncio.to_thread(_reviews, context, cast(UUID, principal.principal_id), path_id(org), repo, number)
 
 
 def _approve(context: HubContext, principal: Principal, wg: UUID, body: ApprovalBody) -> dict[str, Any]:

@@ -47,9 +47,9 @@ RESOURCES = (DISK, MEMORY, CORES)
 
 def disk_free_mib(capacity: Capacity, reserved: disk.Reserved) -> int | None:
     """The disk a new work VM may still be promised on the device, as `disk.judge` weighs it: the binding room of its
-    measured volumes less what the hub granted there since (`reserved`) plus what a start takes back by itself
-    (`RECLAIM`), or the room an older runner reports (`ROOM`, plus `RECLAIM`); None while it reports neither or
-    incomplete figures (`disk.incomplete`). Never below 0."""
+    measured volumes less their reserve and what the hub granted there since (`reserved`), or the room an older runner
+    reports (`ROOM`) with what a start takes back by itself (`RECLAIM`); None while it reports neither or incomplete
+    figures (`disk.incomplete`). Never below 0."""
     figures = capacity.optional
     room = disk.binding_room_mib(
         figures, work=True, reserved_container_mib=reserved.container_mib, reserved_work_mib=reserved.work_mib
@@ -57,8 +57,8 @@ def disk_free_mib(capacity: Capacity, reserved: disk.Reserved) -> int | None:
     if room is None:
         if any(key in figures for key in disk.MEASURED) or disk.ROOM not in figures:
             return None
-        room = figures[disk.ROOM]
-    return max(room + figures.get(disk.RECLAIM, 0), 0)
+        room = figures[disk.ROOM] + figures.get(disk.RECLAIM, 0)
+    return max(room, 0)
 
 
 def _gib(mib: int | None) -> str:
@@ -79,9 +79,9 @@ def held_back(
     measurement. `short` names the resources whose figure is below the need: the disk also whenever the hub's reason
     is `disk` (incomplete figures wait for the disk as well, `disk.judge_measured`). A `disk` wait whose free figure
     holds the need says that the figures are being measured again (`AGAIN`)."""
-    disk_need = disk.clone_mib(capacity, disk_mib)
+    disk_need = disk.start_mib(disk.clone_mib(capacity, disk_mib))  # as `disk.judge` weighs it
     disk_free = disk_free_mib(capacity, reserved)
-    memory_free = capacity.host_free_mib if "memory_free_mib" in capacity.optional else None
+    memory_free = None if capacity.measured_ram_mib is None else capacity.host_free_mib
     cores = capacity.optional.get("cpus")
     short = [
         name

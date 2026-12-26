@@ -168,17 +168,18 @@ async def post_test(context: Context, principal: CurrentPrincipal, _body: Empty)
     (`notice_now`); while that session has ended, it is placed again as the monitor sweep does
     (`agent_hub.monitorops.orchestrator.place`).
 
-    Lock order: the orchestrator's task row first (`lock_tasks` of the candidates), then the audit row of the test
-    message (the global audit lock), then `place` under the task's lock it already holds - the order of every other
-    writer of that task (the monitor sweep's `place`, prompts, session changes). An orchestrator whose session ends only
-    after the candidates were read is placed by the next sweep."""
+    Lock order: the global audit lock and the orchestrator's task row (`lock_tasks` of the candidates takes the audit
+    lock right before the rows), then the audit row of the test message, then `place` under the locks it already holds -
+    the one order of `agent_hub.sessions.taskstate` that every other writer of that task keeps (the monitor sweep's
+    `place`, prompts, session changes). An orchestrator whose session ends only after the candidates were read is placed
+    by the next sweep."""
     user: UUID = user_id(principal)
     now = context.clock()
     online = context.config.device_online_seconds
 
     def work(connection: Any) -> tuple[UUID, bool, Effects]:
         ended = orchestrator.candidates_of(connection, user)
-        lock_tasks(connection, [task_id for _owner, task_id in ended])  # task -> audit, as every other writer
+        lock_tasks(connection, [task_id for _owner, task_id in ended])  # audit lock -> task rows, as every writer
         message, ordered = messages.order_test(connection, user, now)
         effects = Effects()
         if not ordered:

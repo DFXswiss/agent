@@ -1,0 +1,11 @@
+"""The measuring run of develop (ADR-2852): every heavy test run and every endpoint of a core repository at one fixed
+commit, without a session or a model, and one pull request with the new values.
+
+- `repositories`: the measured repositories, the file `repositories.json`.
+- `rules`: the states of a run and of its VMs, without a database.
+- `store`: the rows of a run; `settings`: the task and the free share an administrator sets.
+- `plan`: the start of a run and its VMs, from the lists the hub keeps.
+- `place`: the VMs on the runner devices; `orders`, `device_state`: what a device reads of them.
+- `jobs`: the jobs that plan and place; `read`: the runs of an organization for its members.
+- `routes`: start, stop, setting and read for people, start and end of a VM for its device.
+"""

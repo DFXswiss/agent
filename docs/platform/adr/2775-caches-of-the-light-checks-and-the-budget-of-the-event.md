@@ -3,7 +3,7 @@
 Status: Proposed.
 It amends [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) decision 6 of the amendment on runners of their own (the job `check` compares the whole event with the budget, no longer its own run with a share) and its decision 3 (the part `platform` also posts the status of the static checks).
 It amends [ADR-902](902-no-ci-before-review-1.md) (the pinned actions of the light jobs include `actions/cache/restore` and `actions/cache/save`, and the job `static` uses none).
-It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) (the part `platform` of `platform-pr-check` posts the status `platform-static / static (workflow_dispatch)`).
+It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) (the part `platform` of `platform-pr-check` posts the status `platform-static / static (workflow_dispatch)`, whose `pending` names no usual time, since the usual time of the script is that of whole runs of the workflow).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -51,6 +51,8 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) (the part `
 8. The rule of the scope:
    - A run reads only keys its own ref wrote and, on a branch other than `develop`, `staging` and `main`, also those of `develop`; a run on one of those three reads only its own.
    - Every key names the ref that wrote it, ended by `~`, which no ref name may hold, so the prefix of `develop` matches no key of a branch `develop-next`.
+   - A ref that holds only `A-Z`, `a-z`, `0-9`, `.`, `_`, `/` and `-` and fits is named as it is, as `develop`, `staging` and `main` are; every other ref is named by those of its characters, the rest replaced by `_`, cut, and followed by `+` and the SHA-256 of the ref.
+   - No plain ref holds `+`, so two refs never share a key, and every key holds no comma and at most 512 characters, the limits of `actions/cache`; a base of the key over 200 characters is shortened the same way.
    - GitHub scopes every cache to the ref that wrote it as well: a run reads only caches of its own ref and of the default branch, `develop`, never those of another branch.
    - A run saves only under its own ref, only with `actions/cache/save` after every check of its job passed, and never on a failed run.
    - A push saves when its exact key missed; a dispatch saves only when it restored nothing at all; the merge queue never saves.
@@ -66,7 +68,7 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) (the part `
     Each runs `main` alone, with no `pre` and no `post` hook, so nothing runs before the first step and nothing saves at the end of a job by itself.
 11. The job `check` compares the whole event with the budget: the running time of the jobs of its run so far, the static checks of the part `platform` included, the jobs of the newest run of `platform-static` for the same head and event, read from the API with the job's `actions: read`, and the longest measured other automatic work of the event.
     The other work is 13 s for a dispatch and the merge queue (the gate's dispatch) and 71 s for a push (the release pull request, the release source check and the release gate on `staging`).
-    Where the run of `platform-static` cannot be read, its figure counts: 2 s measured for a dispatch and the merge queue, an estimate of 5 s for a push.
+    Where the run of `platform-static` cannot be read, its figure counts: 2 s for a dispatch, measured, and for the merge queue, which is off and so unmeasured, the same figure of a dispatch; an estimate of 5 s for a push.
     It warns when that total passes 540 s, the budget less a margin of 60 s; it never fails or cancels a job, and a failed read of its own run's jobs leaves the comparison out.
 12. No check is dropped or added, and no limit changes: the `timeout-minutes` of every light job stays 10, a safety net against a hung job.
 
@@ -79,16 +81,24 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) (the part `
   - The job `static`: 2 s (runs 51930693701 and 51934544641).
   - The sum: 13 + 308 + 194 + 9 + 2 = 526 s, within the warning limit of 540 s; the two cold runs themselves took 438 s and 480 s of their own jobs and static.
 - The part `platform` of run 51930691708 ended red at its last step, `scripts/due_tests.py check` (a stale row), after every test had run, so it saved no cache and the run 51934542603 was cold too.
-- A pull request update, warm: the run of the next head of the branch measures it, since the dispatch 51934542603 passed and saved the branch's caches.
+- A pull request update, warm: the dispatch at 4a30657d, the next head of the branch, restored the caches the run 51934542603 at 1cab3c27 had saved.
+  - The part `platform` 193 s, the part `web` 150 s and the job `check` 6 s (run 51945072520), the job `static` 2 s (run 51945074512).
+  - The sum: 351 s of jobs, 364 s with the 13 s of the dispatch.
+  - `INVENTORY` keeps the longest measurement of each job, the cold ones, so the warm run is named beside it and changes no figure.
+- Why `static` went from 111 s to 2 s and `platform tests` got a new basis, although a shorter measurement never lowers a figure of `INVENTORY`: both jobs changed in kind with this decision.
+  - The job `static` no longer runs the static checks, only its head check and one shell step; the 111 s measured the checks it no longer runs, so its figure is that of the new job, not a shorter run of the old one.
+  - The part `platform` runs the static checks since this decision, so its runs before it measured a smaller job; its figure is the longest run of the new part, 308 s, longer than every run before (273 s).
+  - The rule that a shorter measurement never lowers a figure holds for runs of the same job; a job that does other work since a decision starts with the measurements of that work.
 - A push to `develop` 426 s, to `staging` 443 s and to `main` 273 s, each an estimate of a cold run, since no push has run yet: 265 s, 250 s and 151 s measured for `platform tests` and 109 s for `static` before this decision, less the setup of 31 s the static checks no longer make, plus 20 s for saving both caches; `static` 5 s.
   A push writes mypy's cache of its head on every run.
 
 ## Measurement
 
-- The first light run at a head of this pull request was cold: its branch had no cache and `develop` has none yet.
-  It measured what a miss costs, the work of today and the saves.
+- The first two light runs at heads of this pull request were cold: its branch had no cache and `develop` had none yet.
+  They measured what a miss costs and the work of today.
+- The first, 51930691708 at 7e93b781, ended red and saved nothing; the second, 51934542603 at 1cab3c27, passed and measured the saves of both caches.
 - A dispatch that restored nothing saves under its branch's own ref, which only that branch reads, so the next run on the branch is warm.
-  That next run is the run of the next head of the branch; no run is started again for it.
+  That next run was the run of the next head of the branch, 51945072520 at 4a30657d; no run was started again for it.
 - The figures go into `tests/platform/test_ci_budget.py`: the cold runs replaced the estimates of each job of a pull request update in `INVENTORY`, and the warm run is named with its run beside it.
 - The first push runs after the merge measure the figures of a push and replace their estimates.
 - After the merge, a pull request's run reads the caches of `develop`, so a run is cold only after a change of `pyproject.toml`, of the Python or of the runner image, and for the environment once a week.
@@ -97,7 +107,8 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) (the part `
 
 - One runner and one setup fewer per event; the static checks and the platform consistency tests share a runner, so the part `platform` takes longer in wall time and the event less in runner time.
 - A failure of the static checks hides the result of the platform consistency tests of that head, which then do not run; both are fixed before `check` is green, as before.
-- The gate prints for each dispatch of `platform-static` that its file posts no commit status; that line is no status and no annotation.
+- The gate prints for each dispatch of `platform-static` that its file posts no commit status itself and that the part `platform` of `platform-pr-check` posts its context; that line is no status and no annotation.
+- The pending status of that context says since when the part runs and names no usual time: the usual time the script reads is that of whole runs of `platform-pr-check`, which only the context `platform-pr-check / check (workflow_dispatch)` names.
 - A warm run installs nothing new and checks only the modules mypy cannot take from its cache; the seconds it saves are measured as above, not assumed.
 - A cold run costs the saves on top of today's work, a few seconds each.
 - The warning of `check` fires only when the whole event nears the budget; it does not fire for an event that stays within 540 s, as the measured cold update does.

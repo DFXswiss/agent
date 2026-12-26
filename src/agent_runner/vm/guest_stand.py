@@ -19,7 +19,7 @@ VM instead), and the switch to the newest golden may replace such a VM without t
 per golden version named by a golden row or by a VM that is not `deleted` - its guest version, state, number of VMs,
 whether its guest is supported, and the space its instance takes on disk (`allocated_bytes`: the allocated blocks of
 the instance directory, so the sparse disk images count with what they really use; None when the directory cannot be
-read). `unused` are the goldens the clean-up removes (`vm.golden_cleanup`): neither the current nor the previous one,
+read). `unused` are the goldens the clean-up removes (`vm.golden_cleanup`): not the current one,
 not `building` and named by no VM. `allocated_bytes` lives in `vm.capacity`, which stays free of the store's driver, so
 the agent tool's imports never reach `psycopg` (#1283).
 """
@@ -107,22 +107,19 @@ class GoldenUse:
     vms: int
     supported: bool
     current: bool
-    previous: bool
     bytes: int | None
     """Space of its instance on disk; None when unknown (no own instance, or unreadable)."""
 
     @property
     def unused(self) -> bool:
-        """What the clean-up removes: no VM, not current or previous, not being built, a row of the store."""
-        return self.vms == 0 and not self.current and not self.previous and self.state not in ("building", "unknown")
+        """What the clean-up removes: no VM, not current, not being built, a row of the store."""
+        return self.vms == 0 and not self.current and self.state not in ("building", "unknown")
 
     @property
     def role(self) -> str:
-        """`current`, `previous`, `unused` (removed by the clean-up) or `kept` (in use, being built, or no row)."""
+        """`current`, `unused` (removed by the clean-up) or `kept` (in use, being built, or no row)."""
         if self.current:
             return "current"
-        if self.previous:
-            return "previous"
         return "unused" if self.unused else "kept"
 
 
@@ -131,12 +128,6 @@ def newest_first(rows: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     return sorted(
         rows, key=lambda row: (row["built_at"] is not None, row["built_at"] or 0, row["version"]), reverse=True
     )
-
-
-def previous_of(rows: Sequence[Mapping[str, Any]], current: str | None) -> str | None:
-    """The previous golden: the newest row that is neither the current one nor being built."""
-    candidates = [row for row in newest_first(rows) if row["version"] != current and row["state"] != "building"]
-    return str(candidates[0]["version"]) if candidates else None
 
 
 def golden_uses(conn: Any, lima_home: Path) -> list[GoldenUse]:
@@ -150,7 +141,6 @@ def golden_uses(conn: Any, lima_home: Path) -> list[GoldenUse]:
     current = None if ready is None else str(ready[0])
     vms = {str(version): int(count) for version, count in conn.execute(_VMS).fetchall()}
     guests = {row["version"]: row["guest_version"] for row in rows}
-    previous = previous_of(rows, current)
 
     def use(version: str, state: str, size: int | None) -> GoldenUse:
         return GoldenUse(
@@ -160,7 +150,6 @@ def golden_uses(conn: Any, lima_home: Path) -> list[GoldenUse]:
             vms=vms.get(version, 0),
             supported=not below(guests.get(version)),
             current=version == current,
-            previous=version == previous,
             bytes=size,
         )
 
