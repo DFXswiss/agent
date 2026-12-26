@@ -130,6 +130,12 @@ def program_pin(build: str) -> Any:
     return ru.ProgramPin(PROGRAM_VERSION, url, hashlib.sha256(data).hexdigest(), ru.program_member(url))
 
 
+def git_checksum(text: str) -> str:
+    """What Git itself names a file of this text (`git hash-object`)."""
+    argv = ["git", "hash-object", "--stdin", "--no-filters"]
+    return subprocess.run(argv, input=text, capture_output=True, text=True, check=True).stdout.strip()
+
+
 class FakeDevice:
     """The device as the script sees it (module docstring)."""
 
@@ -230,6 +236,8 @@ class FakeDevice:
         self.admin: str | None = "admin"
         self.installs: list[list[str]] = []
         """Every `workvm install` (as root)."""
+        self.sources: list[list[str]] = []
+        """Every checkout of the update service's own clone (as root)."""
         self.workvm_rc = 0
         self.accounts = {"HOME": "/var/runner-home", "USER": "runner", "LOGNAME": "runner", "SHELL": "/bin/zsh"}
         """What launchd sets for the runner account (`System.account`)."""
@@ -260,6 +268,8 @@ class FakeDevice:
         """The directory of the update service (`System.update_base`), with its LaunchDaemon beside it."""
         self.service_script = "# self_update.py\n"
         """`scripts/release/self_update.py` of every commit, at GitHub and in the device's clone."""
+        self.service_checksum: str | None = None
+        """The checksum the clone names for it: its own (None), another one, or none ("")."""
         self.service_loaded = False
         self.service_calls: list[str] = []
         """The `launchctl` actions on the update service that change something."""
@@ -364,7 +374,13 @@ class FakeDevice:
             assert argv[2:5] == ["runner", "-H", "--"]
             return self.as_user(argv[5:])
         if argv[:2] == ["/usr/bin/env", "-i"]:  # `workvm install` as root with the daemon's settings
+            if "read-tree" in argv:  # the source a device that updates itself installs from
+                self.sources.append(argv)
+                return ru.Done(self.fail.get("read-tree", 0))
             assert f"AGENT_RUNNER_HOME={self.home}" in argv
+            if ru.INSTALL_BOOT in argv:
+                self.installs.append(argv[argv.index(sys.executable) :])
+                return ru.Done(self.workvm_rc)
             self.installs.append(argv[argv.index("agent_runner") + 1 :])
             return ru.Done(self.workvm_rc)
         assert argv[0] == "launchctl"
@@ -419,7 +435,7 @@ class FakeDevice:
             return ru.Done(failed)
         if word == "git":
             sub = argv[3] if argv[1] == "-C" else argv[1]
-            if sub == "clone":
+            if sub in ("clone", "init"):
                 Path(argv[-1]).mkdir(parents=True)
             elif sub == "worktree" and argv[4] == "add":  # a release of this change: it has the drain
                 (Path(argv[-2]) / ru.DRAIN_MODULE).parent.mkdir(parents=True)
@@ -440,6 +456,10 @@ class FakeDevice:
                 if self.pin_text == "":
                     return ru.Done(128, "", "path does not exist")
                 return ru.Done(0, self.pin_text if self.pin_text is not None else json.dumps({"claude_code": self.pin}))
+            elif sub == "rev-parse" and argv[-1].endswith(":" + ru.UPDATE_SCRIPT):
+                if self.service_checksum == "":
+                    return ru.Done(128, "", "path does not exist")
+                return ru.Done(0, (self.service_checksum or git_checksum(self.service_script)) + "\n")
             elif sub == "rev-parse":  # the checkout of the installation the legacy daemon runs from
                 return ru.Done(0, self.source_sha + "\n")
             elif sub == "status":
@@ -751,6 +771,20 @@ def test_a_release_touches_only_what_it_changes(
             # the plan, which every release runs on every device, says so before anything else
             assert main(device, "plan", "--commit", NEW) == 3
             assert device.lines[-1] == "release.red phase=plan reason=current_not_running exit=3"
+
+
+def test_an_exact_release_switches_a_runner_it_does_not_change(device: FakeDevice) -> None:
+    """The device's own update service: afterwards the runner names the release commit itself."""
+    device.changes = {"runner": False, "golden": False, "workvm": False}
+    assert main(device, "all", "--commit", NEW, "--exact") == 0
+    assert current(device) == NEW
+    assert any("drain" in call for call in device.calls)
+    assert line(device, "release.plan").startswith(f"release.plan commit={NEW[:12]} runner=switch golden=keep")
+    device.lines.clear()
+    device.calls.clear()
+    assert main(device, "all", "--commit", NEW, "--exact") == 0  # the runner is on it: no second restart
+    assert line(device, "release.switch").startswith(f"release.switch commit={NEW[:12]} state=current")
+    assert not any(call[:2] == ["launchctl", "bootout"] for call in device.calls)
 
 
 def with_workvms(device: FakeDevice, quota: str = "400") -> None:
@@ -1176,6 +1210,102 @@ def test_the_host_gets_the_pinned_program_login_of_its_architecture(
     assert main(device, "images", "--commit", NEW) == 0
     assert "release.host workvm=not_installed claude=current program=current" in stripped(device)
     assert device.fetched == [PROGRAM_URLS[build]]
+
+
+def test_a_device_that_updates_itself_gets_no_other_program_from_github(device: FakeDevice) -> None:
+    """KONZEPT E-93 point 11: with `--exact` the second program's login program stays as it is, missing or older; the
+    release command brings it to the pin."""
+    with_workvms(device, "")
+    remove_program(device)
+    assert main(device, "all", "--commit", NEW, "--exact") == 0
+    assert current(device) == NEW
+    assert "program=left" in line(device, "release.host workvm=")
+    assert not program_link(device).exists()
+    assert device.fetched == []
+    device.lines.clear()
+    assert main(device, "plan", "--commit", NEW, "--exact") == 0
+    assert "host=keep" in line(device, "release.plan ")
+    assert main(device, "images", "--commit", NEW) == 0
+    assert device.fetched == [PROGRAM_URLS["darwin-arm64"]]
+    assert program_link(device).exists()
+
+
+def test_a_device_that_updates_itself_loads_no_other_branch(device: FakeDevice) -> None:
+    """KONZEPT E-93 point 11: without a clone, `--exact` starts an empty one and fetches the release commit alone; the
+    release command clones as before."""
+    shutil.rmtree(device.base / "repo.git", ignore_errors=True)
+    device.known.clear()
+    assert main(device, "plan", "--commit", NEW, "--exact") == 0
+    git = [call[5:] for call in device.calls if call[5:6] == ["git"]]
+    assert ["git", "init", "--bare", "--quiet", str(device.base / "repo.git")] in git
+    assert not any("clone" in call for call in git)
+    [fetched] = [call for call in git if "fetch" in call]
+    assert fetched[-1] == NEW
+
+
+def test_a_device_that_updates_itself_runs_no_file_of_the_runner_account_as_root(device: FakeDevice) -> None:
+    """`workvm install` runs from the update service's own clone, in a directory of root's that goes afterwards."""
+    with_workvms(device)
+    device.service.mkdir(exist_ok=True)
+    assert main(device, "all", "--commit", NEW, "--exact") == 0
+    [source], [install] = device.sources, device.installs
+    folder = source[source.index("--work-tree") + 1]
+    assert source[source.index("--git-dir") + 1] == str(device.service / "repo.git")
+    assert source[-1] == f"{NEW}:src"
+    assert Path(folder).is_relative_to(device.service)
+    assert install == [sys.executable, "-I", "-c", ru.INSTALL_BOOT, folder, "--runner-account", "runner"]
+    assert not any(str(device.base) in word for word in [*source, *install])
+    assert not Path(folder).exists()
+    assert "workvm=installed" in line(device, "release.host workvm=")
+
+
+@pytest.mark.parametrize("trouble", ["git", "directory"])
+def test_a_source_that_cannot_be_read_installs_nothing(device: FakeDevice, trouble: str) -> None:
+    with_workvms(device)
+    if trouble == "git":
+        device.service.mkdir(exist_ok=True)
+        device.fail["read-tree"] = 128
+    assert main(device, "all", "--commit", NEW, "--exact") == 4
+    assert device.lines[-1] == "release.red phase=all reason=workvm_source exit=4"
+    assert device.installs == []
+    assert current(device) == NEW
+
+
+def test_the_source_of_the_commit_runs_without_the_packages_of_the_release(tmp_path: Path) -> None:
+    """With real Git and Python: exactly the commit's files run, and the repository's own module needs no package."""
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", str(tmp_path / "work")]
+    package = tmp_path / "work/src/agent_runner/workvm"
+    package.mkdir(parents=True)
+    (package.parent / "__init__.py").touch()
+    (package / "__init__.py").touch()
+    said = tmp_path / "said"
+    module = "import os\nfrom pathlib import Path\ndef main(argv):\n    Path({!r}).write_text({!r} + ' '.join(argv))\n"
+    (package / "cli.py").write_text(module.format(str(said), "approved "), encoding="utf-8")
+    subprocess.run(["git", "init", "--quiet", str(tmp_path / "work")], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "--quiet", "-m", "release"], check=True)
+    sha = subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    base = tmp_path / "service"
+    base.mkdir()
+    subprocess.run(["git", "clone", "--quiet", "--bare", str(tmp_path / "work"), str(base / "repo.git")], check=True)
+    device = ru.Device(
+        conf=ru.load_conf([]),
+        system=ru.System(update_base=base),
+        user="runner",
+        env={"PATH": "/usr/bin"},
+        plist=tmp_path / "plist",
+        base=tmp_path / "runner",
+        python="python3",
+        exact=True,
+    )
+    ru.workvm_install(device, sha)
+    assert said.read_text(encoding="utf-8") == "approved --runner-account runner"
+    assert [path.name for path in base.iterdir()] == ["repo.git"]
+    boot = [sys.executable, "-I", "-S", "-c", ru.INSTALL_BOOT, str(ROOT / "src"), "--runner-account", "runner"]
+    # as another account than root: the module loads, then refuses
+    other = None if os.geteuid() else 65534
+    done = subprocess.run(boot, env={}, capture_output=True, text=True, check=False, user=other)
+    assert (done.returncode, done.stderr) == (1, "runner.error code=workvm_root_required\n")
 
 
 def test_a_download_whose_digest_is_not_the_pin_is_refused(device: FakeDevice) -> None:
@@ -3526,6 +3656,14 @@ def _no_download(mac: FakeDevice) -> None:
     mac.fail["download"] = 1
 
 
+def _another_checksum(mac: FakeDevice) -> None:
+    mac.service_checksum = git_checksum("# another self_update.py\n")
+
+
+def _no_checksum(mac: FakeDevice) -> None:
+    mac.service_checksum = ""
+
+
 def _no_bootstrap(mac: FakeDevice) -> None:
     mac.fail["service_bootstrap"] = 1
 
@@ -3537,6 +3675,8 @@ def _no_bootstrap(mac: FakeDevice) -> None:
         (_path_of_the_runner, "update_path", False),
         (_no_device, "update_device_unknown", False),
         (_no_download, "update_download", False),
+        (_another_checksum, "update_checksum", False),
+        (_no_checksum, "update_checksum", False),
         (_no_bootstrap, "update_bootstrap", False),
     ],
 )
@@ -3548,6 +3688,7 @@ def test_a_service_that_cannot_be_installed_is_red_and_the_new_runner_stays(
     assert f"reason={reason}" in line(mac, "release.red ")
     assert current(mac) == NEW
     assert mac.service_loaded is loaded
+    assert (mac.service / "self_update.py").exists() is (reason == "update_bootstrap")  # nothing unproven is written
 
 
 RUNNER_UID, ADMIN_UID, OTHER_UID, OTHER_GID = 501, 502, 503, 20

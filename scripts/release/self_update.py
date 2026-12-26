@@ -26,7 +26,8 @@ own ID and where the runner keeps its order and its active release.
 | `tree_mismatch` | its files are not the approved ones |
 | `installed_unknown`, `older_than_installed` | the installed release is unreadable, or the commit does not contain it |
 
-Then `runner_update.py` of exactly that commit runs as `all --commit <commit>`, without any other argument: it waits for
+Then `runner_update.py` of exactly that commit runs as `all --commit <commit> --exact`, without any other argument: the
+runner ends on this commit, also when the release changes nothing it loads (the hub asks for exactly it). It waits for
 the operations, keeps the running VMs and sessions and goes back to the previous release by itself when the new one does
 not come up. The commit is the floor of every later order from that moment on (`floor`), whatever becomes of the update;
 so is the last release a release command started to install (`Place.floor`, written by `runner_update.py`).
@@ -86,6 +87,7 @@ names the update."""
 KEPT = "refs/release/approved"
 """The last fetched commit, so the next fetch loads only what is new."""
 SKEW = timedelta(minutes=5)
+"""How far the clock of this device may be behind the one that dated the approval."""
 SHA = re.compile(r"[0-9a-f]{40}")
 REQUEST = re.compile(r"[0-9a-f]{64}")
 FINGERPRINT = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
@@ -545,8 +547,7 @@ def installed(config: Config) -> str:
 
 
 def running(config: Config) -> str | None:
-    """The commit of the runner after an update: the release's, or the one before it when the release changes nothing
-    the runner loads."""
+    """The commit `current` names after an update, for the record at the hub, which proves the update by itself."""
     try:
         return installed(config)
     except Refused:
@@ -577,6 +578,15 @@ def check_commit(place: Place, config: Config, order: Order, release: Release, f
 # --- one run ------------------------------------------------------------------------------------------------------
 
 
+def in_time(place: Place, release: Release) -> None:
+    """That the approval counts now; `run` asks again right before the installation, after the download."""
+    now = place.now()
+    if release.issued > now + SKEW:
+        raise Refused("approval_future")
+    if now >= release.not_after:
+        raise Refused("approval_expired")
+
+
 def check(place: Place, config: Config, content: bytes, last: Mapping[str, Any]) -> tuple[Order, bytes]:
     """Every check of an order (module docstring); the order and the release's `runner_update.py`."""
     order = parse_order(content)
@@ -584,11 +594,8 @@ def check(place: Place, config: Config, content: bytes, last: Mapping[str, Any])
         raise Refused("other_device")
     if order.request == last.get("ran"):
         raise Refused("already_run")
-    release, now = parse_release(order.text), place.now()
-    if release.issued > now + SKEW:
-        raise Refused("approval_future")
-    if now >= release.not_after:
-        raise Refused("approval_expired")
+    release = parse_release(order.text)
+    in_time(place, release)
     check_signatures(place, config, order)
     script = check_commit(place, config, order, release, last.get("floor"))
     if place.now() >= release.not_after:  # it may have expired while the commit was fetched
@@ -597,11 +604,11 @@ def check(place: Place, config: Config, content: bytes, last: Mapping[str, Any])
 
 
 def install(place: Place, commit: str, script: bytes) -> None:
-    """Run the release's `runner_update.py` for exactly the approved commit, without any other argument, for at most
+    """Run the release's `runner_update.py` for exactly the approved commit, with no argument of the order, for at most
     `INSTALL_S` (`update_timeout`)."""
     write_file(place.script, script, 0o600)
     env = {name: place.env[name] for name in ("PATH", "SUDO_USER") if name in place.env}
-    argv = [sys.executable, "-I", str(place.script), "all", "--commit", commit]
+    argv = [sys.executable, "-I", str(place.script), "all", "--commit", commit, "--exact"]
     done = bounded(argv, env, Path("/"), INSTALL_S)
     if done is None:
         raise Refused("update_timeout")
@@ -651,6 +658,7 @@ def run(place: Place) -> dict[str, Any] | None:
         order, script = check(place, config, content, last)
         if confirmed(place, config.order) != content:
             return None  # the hub gave it up or changed it during the checks; the next run looks again
+        in_time(place, parse_release(order.text))
         result = {**result, "ran": order.request, "request": order.request, "state": "started", "floor": order.commit}
         store_result(place, result)
         install(place, order.commit, script)

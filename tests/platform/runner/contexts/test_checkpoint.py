@@ -14,6 +14,7 @@ import pytest
 
 from agent_guest import contract_version
 from agent_hub.contexts.device_state import EXCLUDE
+from agent_runner.contexts import archive as archive_module
 from agent_runner.contexts import store, vm_retire
 from agent_runner.contexts.archive import PIECE_BYTES
 from agent_runner.contexts.checkpoint import (
@@ -393,6 +394,39 @@ def test_upload_failures_are_retried_or_refused_and_a_missing_commit_is_resumed(
         assert await worker.upload_round() == 1
         assert len([t for m, t in ck.hub.targets if m == "PUT"]) == puts
         assert (await objects(ck))[0].state == "committed"
+
+    run(rig, body)
+
+
+def test_an_upload_begun_with_the_large_pieces_of_an_older_runner_goes_on(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cache keeps the pieces as they were sealed: an upload an older runner began with pieces of 2 MiB goes on
+    after the update with the pieces that are missing, each at its old size, and the commit names them all."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, data=bulky(random.Random(11).randbytes(3 * crypto.CHUNK_BYTES)))
+        with monkeypatch.context() as older:
+            older.setattr(archive_module, "PIECE_BYTES", crypto.CHUNK_BYTES)
+            assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "taken"
+        [obj] = await objects(ck)
+        assert obj.manifest["chunks"] == 4
+        path = f"/v1/device/contexts/{obj.object_id}/chunks"
+        ck.hub.target_errors[f"{path}/1"] = [transport_error()]
+        worker = Checkpointer(ck.contexts)
+        await worker.upload_round()
+        [obj] = await objects(ck)
+        assert (obj.state, obj.uploaded) == ("sealed", 1)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.context_object SET next_at = NULL")
+        assert await worker.upload_round() == 1
+        [obj] = await objects(ck)
+        assert obj.state == "committed"
+        sent = [target for method, target in ck.hub.targets if method == "PUT"]
+        assert sent == [f"{path}/{index}" for index in (0, 1, 1, 2, 3)]  # the one that failed again, the first not
+        sizes = [len(b64u_decode(ck.store.chunks[(obj.object_id, index)])) for index in range(4)]
+        assert sizes[:3] == [crypto.CHUNK_CT_BYTES] * 3
+        assert sum(sizes) == obj.manifest["size"]
 
     run(rig, body)
 

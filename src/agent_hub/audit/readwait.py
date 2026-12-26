@@ -91,6 +91,12 @@ record is `hub.vm_image_build` and `hub.vm_image` with their history).
 So do the rows `pr.release_approval` of a device's update in a production rollout and the write log's first rows of its
 report (ADR-1821 section 14; `RELEASE_ROUTE`, migration `20261225105448_release_update`), ordered per release request.
 
+The write log's first rows of the two routes that take one sealed piece of an object (`PIECE_ROUTES`: a checkpoint of
+a session and a file attached to a prompt, the check widened in migration `20261225094600_audit_wait_pieces`) wait the
+same way: the row of a refused piece, and the row that names every accepted piece of an object in a window when the
+sweep that writes it finds the lock held (`agent_hub.audit.pieces.write_ended`). The commit of the object writes its own
+row in its transaction as before.
+
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
 and since when.
 """
@@ -164,6 +170,12 @@ migration `20261223114500_vm_images`)."""
 RELEASE_ROUTE = ("POST", "/v1/device/release-update/report")
 """The report of a device's own update, whose write log rows wait here (ADR-1821 section 14,
 `agent_hub.release.update`, migration `20261225105448_release_update`)."""
+PIECE_ROUTES = (
+    ("PUT", "/v1/device/contexts/{object}/chunks/{index}"),
+    ("PUT", "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}"),
+)
+"""The routes that take one sealed piece of an object, whose write log rows wait here (ADR-1191; `agent_hub.contexts`,
+`agent_hub.attachments`, migration `20261225094600_audit_wait_pieces`)."""
 ROUTES = (
     ROUTE,
     HEAD_READ_ROUTE,
@@ -173,6 +185,7 @@ ROUTES = (
     *GUEST_LINK_ROUTES,
     *IMAGE_ROUTES,
     RELEASE_ROUTE,
+    *PIECE_ROUTES,
 )
 """Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`
 and `TARGETED`; the routes of a placed CI check write none)."""

@@ -128,12 +128,22 @@ def test_a_device_that_came_back_may_be_away_for_a_moment(ordered: Rollout) -> N
     assert ordered.update()[0] == RED
 
 
-def test_a_release_that_changes_nothing_the_runner_loads_counts_with_the_runner_of_before(ordered: Rollout) -> None:
-    """The runner stays on its release then: the update and the canary go by the one the device reported."""
+@pytest.mark.parametrize("said", [COMMIT, BEFORE, "d" * 40, None])
+@pytest.mark.parametrize("connected", [BEFORE, "d" * 40])
+def test_no_word_of_the_device_makes_another_runner_count(ordered: Rollout, said: str | None, connected: str) -> None:
+    """The runner of before and one of an unrelated commit pass neither the update nor the canary, whatever the device
+    reports about them; the ordered commit does."""
     release = ordered.release.create()
-    ordered.report("done", exit=0, runner=BEFORE)
-    assert ordered.update()[0] == 0
     release.settle()
+    ordered.report("done", exit=0, runner=said)
+    ordered.runs(connected)
+    code, line = ordered.update()
+    assert (code, connected[:12] in line) == (RUNNING, True)
+    refused = release.bind()
+    assert (refused.done, refused.running) == (False, False)
+    assert refused.text == "The runner of the device does not run this release."
+    ordered.runs(COMMIT)
+    assert ordered.update()[0] == 0
     assert release.bind().running
     assert release.place() == ordered.device.id
 

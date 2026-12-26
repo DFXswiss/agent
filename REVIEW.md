@@ -289,7 +289,10 @@ Each of these is a defect:
 - A change that loses work silently instead: what a checkpoint does not hold is named to the restored session and on
   the task (`unsaved`, ADR-072 addendum 2026-12-12).
 
-Not a defect: paths, counts, sizes and commit or blob IDs; the conversation a checkpoint carries - the transcript with
+Not a defect: paths, counts, sizes and commit or blob IDs; by the owner's decision of 2026-12-26 the read values of
+exactly two lists per core repository, its test runs and its response times, never the file itself and no other file
+([ADR-2784](docs/platform/adr/2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md));
+the conversation a checkpoint carries - the transcript with
 its tool results and tool inputs, and the session metadata: by the owner's decision a checkpoint holds what the hub
 needs to continue a session, and this is the only place where file contents the session read or wrote remain; reading
 a checkpoint that was stored before the rule (rule E-66 forbids deleting it); plaintext the runner holds only in its
@@ -561,6 +564,8 @@ Each of these is a defect of a change:
 - The change cites an older text (ADR-695 section 3, ADR-1660, ADR-1316 D-7) as a permission for a read, or adds an exception the owner did not decide.
 
 Not a defect of a change: the gaps listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) that the change leaves as they are.
+Not a defect either: the owner's own exception of 2026-12-26 ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93) point 11, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14): a runner device of the platform downloads its own approved release directly from GitHub, checks its signature and checksum before it installs, and gets nothing else from GitHub.
+Anything wider is a defect.
 
 ## No work below the minimum runner version (E-89)
 

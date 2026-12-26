@@ -781,6 +781,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # who repairs an ignored entry of a repository's lists (ADR-2778, 20261225111114_entry_repair): taken over by
         # the entry's next target once its target is closed or merged, never deleted
         "entry_repair": (Kept(ORG, ("repo_id", "list", "entry")),),
+        # the measuring runs (ADR-2852, 20261226105500_measuring_runs): a run and its VMs move from state to state, a
+        # row gets its report once
+        "measuring_run": (Kept(ORG, ("id",)),),
+        "measuring_job": (Kept(ORG, ("id",)),),
+        "measuring_row": (Kept(ORG, ("run_id", "list", "entry")),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted
         "wg_merge_constraints": (Kept(WG, ("wg_id",)),),
@@ -805,6 +810,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # 20261222193000_pr_link_pull): a new list is kept, an answer or failed ask that moves only its times is not
         "installation_reach": (Kept(ORG, ("org_id",), bumped=("read_at", "failed_at")),),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # the lists of test runs and response times (ADR-2784, 20261226090000_core_lists): only a changed file or row is
+        # written
+        "core_list": (Kept(ORG, ("repo_id", "branch", "list"), bumped=("asked_at",)),),
+        "core_list_row": (Kept(ORG, ("repo_id", "branch", "list", "entry")),),
         # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed), `changed_at`
         # from the writes of the row, its checks and its review comments (20261215213012_core_pull_facts)
         # `claimed` and `responsible_task` are derived by the database (20261214231556_core_pull_claimed,
@@ -1147,6 +1156,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the same per device and token file; the samples are in operator_sample and row_history"
             " (subscriptions.steps, 20261224091001_subscription_step)",
         ),
+        "subscription_newest": (
+            "3c",
+            "the figures of an owner's newest sample of a record from its time on, replaced only by a sample that is"
+            " not older; the samples are in subscription_sample and row_history (subscriptions.steps,"
+            " 20261224221700_subscription_newest)",
+        ),
+        "operator_newest": (
+            "3c",
+            "the same per device, token file and whether the sample read it; the samples are in operator_sample and"
+            " row_history (subscriptions.steps, 20261224221700_subscription_newest)",
+        ),
         "runner_usage_entity": (
             "3c",
             "a session's or work VM's first and last measured 5-minute bucket and its person, widened only by the"
@@ -1334,6 +1354,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never deleted (no DELETE grant); chained_seq is set once when the read log's sweeper appends the row to"
             " the audit chain (ADR-063 section 3 amendment of 2026-12-18, agent_hub.audit.readwait)",
+        ),
+        "audit_piece_window": (
+            "additive",
+            "an accepted piece only adds its position; ended_at and written_at are set once, with the audit row that"
+            " names every position; the trigger audit_piece_window_kept refuses every other change and every delete"
+            " (ADR-063 section 1, amendment of 2026-12-25, agent_hub.audit.pieces)",
         ),
         "review_claim": (
             "kept",

@@ -6,7 +6,7 @@ stub that writes down how it was called; every refusal is proven by that it was 
 
 | Case | Expected |
 |---|---|
-| an approved release | `runner_update.py` of exactly that commit runs as `all --commit <commit>`; `done` |
+| an approved release | `runner_update.py` of exactly that commit runs as `all --commit <commit> --exact`; `done` |
 | no signature, a broken one, one over another text, a deploy approval, another origin, no verified person | refused |
 | a key the operators did not name, also beside the allowed one's broken signature | refused |
 | an expired approval, one from the future | refused |
@@ -203,7 +203,7 @@ def bench(tmp_path: Path) -> Bench:
 def test_an_approved_release_is_installed_by_its_own_script_without_a_free_argument(bench: Bench) -> None:
     found = bench.run(bench.ask())
     [(arguments, env, isolated)] = bench.calls()
-    assert arguments == ["all", "--commit", bench.merge]
+    assert arguments == ["all", "--commit", bench.merge, "--exact"]
     assert set(env) - {"LC_CTYPE"} == {"PATH", "SUDO_USER"}
     assert isolated == 1
     assert (found["state"], found["reason"], found["exit"], found["floor"]) == ("done", None, 0, bench.merge)
@@ -319,6 +319,25 @@ def test_an_approval_from_the_future(bench: Bench) -> None:
     bench.refused(bench.ask(), "approval_future")
 
 
+def test_an_approval_that_runs_out_during_the_checks_starts_nothing(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The download may take minutes: the approval must still count when the installation starts."""
+    checked = su.check
+
+    def slow(*args: Any) -> Any:
+        found = checked(*args)
+        bench.now = ISSUED + timedelta(hours=24)
+        bench.confirm()  # the hub still names the order
+        return found
+
+    monkeypatch.setattr(su, "check", slow)
+    bench.now = ISSUED + timedelta(hours=24) - timedelta(minutes=5)
+    found = bench.run(bench.ask())
+    assert (found["state"], found["reason"], found["floor"]) == ("failed", "approval_expired", None)
+    assert bench.calls() == []
+
+
 def test_the_last_second_of_an_approval_counts(bench: Bench) -> None:
     bench.now = ISSUED + timedelta(hours=24) - timedelta(seconds=1)
     assert bench.run(bench.ask())["state"] == "done"
@@ -370,7 +389,7 @@ def test_a_runner_account_that_moves_current_back_opens_no_way_to_an_older_relea
     bench.switch(bench.installed)
     found = bench.run(bench.ask())
     assert (found["state"], found["reason"], found["floor"]) == ("failed", "older_than_installed", newer)
-    assert [arguments[-1] for arguments, _env, _isolated in bench.calls()] == [newer]
+    assert [arguments[2] for arguments, _env, _isolated in bench.calls()] == [newer]
 
 
 def test_a_release_command_opens_no_way_to_an_older_release(bench: Bench) -> None:

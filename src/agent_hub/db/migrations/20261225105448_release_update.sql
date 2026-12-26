@@ -1,18 +1,18 @@
 -- 20261225105448_release_update: the update of a runner device in a production rollout (ADR-1821 section 14)
 -- requires: 20261224114757_release_canary
--- requires: 20261223114500_vm_images
+-- requires: 20261225094600_audit_wait_pieces
 --
 -- `release_update` is the one update of one runner device for one release request (`agent_hub.release.update`):
 -- `agent-hub release update` orders it (`ordered`), the device's own update service fetches it, checks the approval and
 -- the commit by itself and reports `started`, then `done` or `failed` with its reason and the exit code of
--- `runner_update.py`. `runner_sha` is the release commit the device's runner runs after a done update: this commit, or
--- the one before it when the release changes nothing the runner loads. An update that ended is never ordered again.
+-- `runner_update.py`. `runner_sha` is the release commit the device names for its runner after a done update: its report
+-- alone, which proves nothing (the hub goes by `hub.device.runner_commit`). An update that ended is never ordered again.
 --
 -- The rows `pr.release_approval` of these updates and the write log's first row of `POST
 -- /v1/device/release-update/report` never wait for the global audit lock (ADR-1191): appended at once while the lock is
 -- free, else stored in `hub.audit_read_wait` to wait for their place (`readwait.TARGETED`, `readwait.RELEASE_ROUTE`).
--- The check of that table admits them here: exactly the check of 20261223114500_vm_images plus these two, added NOT
--- VALID like the earlier widenings (it only widens).
+-- The check of that table admits them here: exactly the check of 20261225094600_audit_wait_pieces plus these two, added
+-- NOT VALID like the earlier widenings (it only widens).
 --
 -- The hub deletes no row (rule E-66). Additive: the previous hub code neither reads nor writes the table and writes no
 -- waiting row of these kinds.
@@ -78,6 +78,13 @@ ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check
         OR (
           detail->>'method' = 'POST'
           AND detail->>'route' IN ('/v1/device/image-builds/{{id}}/report', '/v1/platform/image-builds')
+        )
+        OR (
+          detail->>'method' = 'PUT'
+          AND detail->>'route' IN (
+            '/v1/device/contexts/{{object}}/chunks/{{index}}',
+            '/v1/workgroups/{{wg}}/attachments/{{object}}/chunks/{{index}}'
+          )
         )
         OR (detail->>'method' = 'POST' AND detail->>'route' = '/v1/device/release-update/report')
       )
