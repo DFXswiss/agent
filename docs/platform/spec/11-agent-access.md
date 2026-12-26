@@ -491,8 +491,8 @@ A local session declares its name (`--as`, `AGENT_PLATFORM_LEAD`, header `Agent-
 While one of them leads a task or a pull request, the request pipeline refuses every write of the others on it (`409 conflict` `led_by_other` with the holder and the end); `agent_hub.orchestration.gate` lists these writes, and a new route on a task or a pull request fails its test until it is listed.
 A pull request's own lead decides, without one that of its task.
 The person in the web, an agent without a name and an ordinary session are never held back by a lead.
-What the hub does not see it cannot refuse: a write a local agent makes at GitHub with its own login, and the sealed text of a prompt; there the agent's rules hold.
-The hosted orchestrator has no write at GitHub of its own, so each of its writes on a pull request passes the hub.
+What the hub does not see it cannot refuse: a write a local agent makes at GitHub with its own login, the sealed parameters of a GitHub operation of the hosted orchestrator's session, and the sealed text of a prompt.
+There the agent's rules hold: it asks `mission lead list --pr <owner>/<name>#<n>` first.
 
 **The person's step confirmation** (ADR-1750 gap G1, feature `step_confirmation` of `src/agent_hub/features.json`).
 While the switch is on, an active agent of an account with a passkey - a local agent and the hosted orchestrator alike - takes a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` and the trust entry of an organization only with the person's single-use confirmation of exactly that request.

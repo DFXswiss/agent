@@ -3001,7 +3001,8 @@ agent-platform mission lead list [--pr <owner>/<name>#<n>]                      
 
 While another orchestrator leads a task or a pull request, the hub refuses your writes on it - a prompt, a close, a stop, an edit, a merge, auto-merge - with `led_by_other`, its `holder` and `until`, and `pr ready` answers `blocked`.
 A pull request's own lead decides; without one the lead of its task does.
-Leave such a task or pull request alone everywhere, also at GitHub with your own login, which the hub does not see: wake, answer, comment and merge nothing there, only report that it is led by the other one.
+Leave such a task or pull request alone everywhere: wake, answer, comment and merge nothing there, only report that it is led by the other one.
+What you do at GitHub, with your own login or with an operation of your session, the hub does not see: ask `mission lead list --pr` first.
 It is yours to take after a handover, its end or its expiry.
 `--force` sets, hands over or ends the lead of another one: only on your user's word, and the audit names it.
 Your user can instruct either of you at any time; a lead never holds the web client back.
