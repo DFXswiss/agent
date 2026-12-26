@@ -47,10 +47,11 @@ devices (the newest enrolments; `truncated: true` when cut, the candidates are r
 the stable order `enrolled_at DESC, id DESC` with `next_before` (a page of candidates keeps that order: presence and
 capacity change between two pages and would make a ranked page skip or repeat devices).
 
-`org_devices` also takes the filter `retired` (`RETIRED`), and every page of it names the `total` of the devices the
-filter leaves, the same on every page and counted in the statement of the rows up to `DEVICES_TOTAL_MAX`: a client
-shows the hub's figure and counts nothing (LISTS-ORG-DEVICES). The list without `before`/`limit` names none. The VMs
-are read for the devices of the answer only.
+`org_devices` also takes the filter `retired` (`RETIRED`) and `candidates` the filter `search`, a part of the device ID
+(`device_search`), so a chooser asks for the few devices that match instead of reading every page. Every page of both
+names the `total` of the devices the filter leaves, the same on every page and counted in the statement of the rows up
+to `DEVICES_TOTAL_MAX`: a client shows the hub's figure and counts nothing (LISTS-ORG-DEVICES). The list without
+`before`/`limit` names none. The VMs of `org_devices` are read for the devices of the answer only.
 """
 
 from __future__ import annotations
@@ -74,11 +75,15 @@ from agent_hub.vmswitch.service import shown
 Connection = psycopg.Connection[Any]
 DEVICES_MAX = paging.CAP_LARGE
 DEVICES_TOTAL_MAX = paging.CAP_LARGE
-"""The most devices `total` of a page of `org_devices` counts exactly: a total of `DEVICES_TOTAL_MAX` + 1 says "more
-than `DEVICES_TOTAL_MAX`" (the contract's `maximum`, as `agent_hub.automation.store.RUNS_TOTAL_MAX`)."""
+"""The most devices `total` of a page counts exactly: a total of `DEVICES_TOTAL_MAX` + 1 says "more than
+`DEVICES_TOTAL_MAX`" (the contract's `maximum`, as `agent_hub.automation.store.RUNS_TOTAL_MAX`)."""
+SEARCH_MAX = 64
+"""The longest `search` of `GET /v1/workgroups/{wg}/device-candidates` in characters (a device ID has 36)."""
 RETIRED = {"none": " AND d.retired_at IS NULL", "only": " AND d.retired_at IS NOT NULL"}
 """The values of the query parameter `retired` of `GET /v1/orgs/{org}/devices` and the condition of each: the list
 without the devices a platform operator retired, or only those (ADR-1006)."""
+SEARCHED = " AND strpos(d.id::text, %(search)s) > 0"
+"""The condition of `search` of `candidates`: the text anywhere in the device ID, taken as it is (no pattern)."""
 
 
 def retired_filter(text: str | None) -> str | None:
@@ -86,6 +91,17 @@ def retired_filter(text: str | None) -> str | None:
     if text is not None and text not in RETIRED:
         raise HubError("request_invalid", detail={"pointers": ["/retired"]})
     return text
+
+
+def device_search(text: str | None) -> str | None:
+    """The value of `search` of a request as the device IDs are written, in small letters; None without it
+    (`400 request_invalid` for an empty or longer text than `SEARCH_MAX` and for a NUL, which no text of the database
+    holds)."""
+    if text is None:
+        return None
+    if not 0 < len(text) <= SEARCH_MAX or "\0" in text:
+        raise HubError("request_invalid", detail={"pointers": ["/search"]})
+    return text.lower()
 
 
 def device_window(before: str | None, limit: str | None) -> paging.Window:
@@ -189,25 +205,26 @@ def vm_per_task(connection: Connection, wg_id: UUID) -> bool:
 
 
 def candidates(
-    connection: Connection, wg_id: UUID, now: datetime, online_seconds: int, window: paging.Window
+    connection: Connection,
+    wg_id: UUID,
+    now: datetime,
+    online_seconds: int,
+    window: paging.Window,
+    search: str | None = None,
 ) -> dict[str, Any]:
-    """The platform devices the browser may assign to the workgroup (module docstring)."""
-    params: dict[str, Any] = {"online": online_after(now, online_seconds), "wg": wg_id, "limit": window.limit + 1}
-    found, more = paging.cut(
-        connection.execute(
-            "SELECT d.id, d.certified_seq, d.kem_pub, d.sig_pub, COALESCE(p.disconnected_at IS NULL"
-            " AND p.last_heartbeat_at > %(online)s, false),"
-            f" d.capacity, d.enrolled_at, {LOAD_COLUMNS}"
-            " FROM hub.device d LEFT JOIN hub.device_presence p ON p.device_id = d.id"
-            " WHERE d.kind = 'platform' AND d.state = 'active' AND d.certified_seq IS NOT NULL"
-            " AND EXISTS (SELECT 1 FROM hub.wg w JOIN hub.org o ON o.id = w.org_id WHERE w.id = %(wg)s"
-            " AND o.platform_access) AND NOT EXISTS (SELECT 1 FROM hub.wg_device a WHERE a.wg_id = %(wg)s"
-            f" AND a.device_id = d.id AND a.unassigned_seq IS NULL){_keyset(window, params)}"
-            " ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %(limit)s",
-            params,
-        ).fetchall(),
-        window.limit,
-    )
+    """The platform devices the browser may assign to the workgroup (module docstring). `search`: a value of
+    `device_search`, None for every device."""
+    params: dict[str, Any] = {
+        "online": online_after(now, online_seconds),
+        "wg": wg_id,
+        "limit": window.limit + 1,
+        "bound": DEVICES_TOTAL_MAX + 1,
+        "search": search,
+    }
+    sql = _candidates_sql(_keyset(window, params), "" if search is None else SEARCHED)
+    counted = connection.execute(sql, params).fetchall()
+    # the one row of the total stands without a device when the page is empty
+    found, more = paging.cut([row[1:] for row in counted if row[1] is not None], window.limit)
     items = []
     for row in found:
         capacity = Capacity.of(row[5])
@@ -226,7 +243,28 @@ def candidates(
     if not window.paged:
         items.sort(key=lambda pair: pair[0])
     last = (found[-1][6], str(found[-1][0])) if more else None
-    return {"candidates": [item for _key, item in items], **window.extra(last)}
+    total = {"total": int(counted[0][0])} if window.paged else {}
+    return {"candidates": [item for _key, item in items], **window.extra(last), **total}
+
+
+def _candidates_sql(page: str, searched: str) -> str:
+    """The statement of `candidates`: the bounded total and one page, as `_org_devices_sql`. `listed` holds the sort key
+    of every device the workgroup may take that the search leaves; every other column is read for the page only."""
+    return (
+        "WITH listed AS MATERIALIZED (SELECT d.id, d.enrolled_at FROM hub.device d"
+        " WHERE d.kind = 'platform' AND d.state = 'active' AND d.certified_seq IS NOT NULL"
+        " AND EXISTS (SELECT 1 FROM hub.wg w JOIN hub.org o ON o.id = w.org_id WHERE w.id = %(wg)s"
+        " AND o.platform_access) AND NOT EXISTS (SELECT 1 FROM hub.wg_device a WHERE a.wg_id = %(wg)s"
+        f" AND a.device_id = d.id AND a.unassigned_seq IS NULL){searched}),"
+        " page AS MATERIALIZED (SELECT d.id, d.enrolled_at FROM listed d WHERE true"
+        f"{page} ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %(limit)s)"
+        " SELECT t.total, r.* FROM (SELECT count(*) AS total FROM (SELECT 1 FROM listed LIMIT %(bound)s) AS c) AS t"
+        " LEFT JOIN (SELECT d.id AS device, d.certified_seq, d.kem_pub, d.sig_pub,"
+        " COALESCE(p.disconnected_at IS NULL AND p.last_heartbeat_at > %(online)s, false) AS online,"
+        f" d.capacity, d.enrolled_at AS enrolled, {LOAD_COLUMNS}"
+        " FROM page q JOIN hub.device d ON d.id = q.id LEFT JOIN hub.device_presence p ON p.device_id = d.id"
+        ") AS r ON true ORDER BY r.enrolled DESC, r.device DESC"
+    )
 
 
 def org_devices(

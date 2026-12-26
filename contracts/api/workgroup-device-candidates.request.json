@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-device-candidates.request.json",
   "title": "GET /v1/workgroups/{wg}/device-candidates request",
-  "description": "query parameters; `before`/`limit` (ADR-086 section 2, KOR-35) read one page newest first",
+  "description": "query parameters; `before`/`limit` (ADR-086 section 2, KOR-35) read one page newest first; `search` keeps the devices whose ID holds the text (anywhere, capital and small letters alike)",
   "type": "object",
   "properties": {
     "before": {
@@ -10,6 +10,11 @@
     },
     "limit": {
       "$ref": "../common.json#/$defs/q_limit_list"
+    },
+    "search": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
     }
   },
   "additionalProperties": false

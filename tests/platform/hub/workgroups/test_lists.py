@@ -451,3 +451,54 @@ def test_candidates_page_in_enrolment_order_and_are_capped(
     capped = founder.get(url).json()
     assert capped["truncated"] is True
     assert sorted(item["device_id"] for item in capped["candidates"]) == sorted(enrolled[:2])
+
+
+def test_every_page_of_the_candidates_names_the_total(
+    world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """LISTS-ORG-DEVICES: as for the devices of an organization, the same `total` on every page, never on the answer
+    without a page, and at most one device more than `DEVICES_TOTAL_MAX` counted."""
+    draft = world.private_org()
+    desk = Desk.build(world)
+    for _ in range(3):
+        platform_ready(fleet, desk, 1)
+    founder = draft.founder.browser
+    url = f"/v1/workgroups/{draft.default_wg}/device-candidates"
+    assert "total" not in founder.get(url).json()
+    first = founder.get(url, params={"limit": "2"}).json()
+    rest = founder.get(url, params={"limit": "2", "before": first["next_before"]}).json()
+    assert (first["total"], rest["total"], len(rest["candidates"]), rest["next_before"]) == (3, 3, 1, None)
+    past = encode_cursor(desk.hub.clock() - timedelta(days=3650), new_id())
+    assert founder.get(url, params={"before": past}).json() == {"candidates": [], "next_before": None, "total": 3}
+    # an organization without platform access has none
+    none = desk.scene.admin.browser.get(f"/v1/workgroups/{desk.wg}/device-candidates", params={"limit": "2"}).json()
+    assert none == {"candidates": [], "next_before": None, "total": 0}
+    monkeypatch.setattr(read, "DEVICES_TOTAL_MAX", 1)
+    assert founder.get(url, params={"limit": "1"}).json()["total"] == 2
+
+
+def test_candidates_are_searched_by_their_id(world: World, fleet: Fleet) -> None:
+    """LISTS-ORG-DEVICES: `search` keeps the devices whose ID holds the text anywhere, capital and small letters alike
+    and never as a pattern, and the total counts them alone; an empty or too long text and a NUL are refused."""
+    draft = world.private_org()
+    desk = Desk.build(world)
+    ids = [platform_ready(fleet, desk, 1)[0].id for _ in range(3)]
+    founder = draft.founder.browser
+    url = f"/v1/workgroups/{draft.default_wg}/device-candidates"
+
+    def found(search: str, **params: str) -> tuple[list[str], int | None]:
+        body = founder.get(url, params={"search": search, **params}).json()
+        return sorted(item["device_id"] for item in body["candidates"]), body.get("total")
+
+    assert found(ids[0], limit="10") == ([ids[0]], 1)
+    assert found(ids[1][-12:].upper(), limit="10") == ([ids[1]], 1)
+    assert found("-", limit="10") == (sorted(ids), 3)
+    assert len(found("-", limit="1")[0]) == 1
+    assert found("-", limit="1")[1] == 3
+    for nothing in ("%", "_", "mac mini"):
+        assert found(nothing, limit="10") == ([], 0)
+    assert found(ids[2]) == ([ids[2]], None)
+    for bad in ("", "0" * (read.SEARCH_MAX + 1), "a\0b"):
+        refused = founder.get(url, params={"search": bad}, extensions={"contract": False})
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+        assert refused.json()["detail"] == {"pointers": ["/search"]}

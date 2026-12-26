@@ -1,7 +1,7 @@
 """Routes of the workgroups area (03-api.md section 4.5): `GET /v1/workgroups/{wg}` (`wg:read`),
 `GET /v1/workgroups/{wg}/device-candidates` (`wg:write`) and `GET /v1/orgs/{org}/devices` (`org:member`); both device
-lists take the optional `before`/`limit` of ADR-086 section 2 (`agent_hub.workgroups.read`), the devices of an
-organization also `retired`, with their `total` on every page.
+lists take the optional `before`/`limit` of ADR-086 section 2 (`agent_hub.workgroups.read`), with their `total` on
+every page; the candidates also take `search`, the devices of an organization `retired`.
 
 While the feature `multi_agent` is on (ADR-1027) `GET /v1/workgroups/{wg}` also answers the workgroup's default
 combination (`agent_default`) and the table of allowed combinations (`agent_combinations`), and
@@ -67,10 +67,10 @@ def _agent_default(context: HubContext, user: UUID, wg: UUID, body: AgentDefault
         return defaults.set_default(connection, user, wg, combination, model=model, now=context.clock())
 
 
-def _candidates(context: HubContext, user: UUID, wg: UUID, window: paging.Window) -> dict[str, Any]:
+def _candidates(context: HubContext, user: UUID, wg: UUID, window: paging.Window, search: str | None) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg)
-        return read.candidates(connection, wg, context.clock(), context.config.device_online_seconds, window)
+        return read.candidates(connection, wg, context.clock(), context.config.device_online_seconds, window, search)
 
 
 def _org_devices(
@@ -110,11 +110,17 @@ async def put_agent_default(
     read_resource="workgroup.device_candidates",
 )
 async def get_device_candidates(
-    context: Context, principal: CurrentPrincipal, wg: str, before: str | None = None, limit: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    wg: str,
+    before: str | None = None,
+    limit: str | None = None,
+    search: str | None = None,
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     wg_id = path_id(wg)
-    return await asyncio.to_thread(_candidates, context, user, wg_id, read.device_window(before, limit))
+    window = read.device_window(before, limit)
+    return await asyncio.to_thread(_candidates, context, user, wg_id, window, read.device_search(search))
 
 
 @router.get("/v1/orgs/{org}/devices", auth="browser", right="org:member", read_resource="org.devices")
