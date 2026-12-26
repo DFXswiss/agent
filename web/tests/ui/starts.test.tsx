@@ -1753,7 +1753,7 @@ describe('the memo of the rows', () => {
     row: { node: tree, depth: 0 },
     counts,
     org: 'o',
-    main: { id: 't', title: 'Title', state: 'waiting' },
+    main: { id: 't', title: 'Title', state: 'waiting', reason: null },
     linked: true,
     label: 'Name',
     unnamed: false,
