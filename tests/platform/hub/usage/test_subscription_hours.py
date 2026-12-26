@@ -233,8 +233,10 @@ def test_the_workspace_counts_the_use_of_its_organizations(meter: Meter, monkeyp
     # the writer's unreleased record verifies (the hub's verdict, here given): "view only", as in the summary
     real = verdict_rule.verdicts
 
-    def verified(connection: Any, owner: UUID, identities: Any, platform: Any) -> dict[UUID, str]:
-        found = real(connection, owner, identities, platform)
+    def verified(
+        connection: Any, owner: UUID, identities: Any, platform: Any, *, check: bool = True
+    ) -> dict[UUID, str]:
+        found = real(connection, owner, identities, platform, check=check)
         return {**found, UUID(measured): verdict_rule.VERIFIED} if UUID(measured) in found else found
 
     monkeypatch.setattr(verdict_rule, "verdicts", verified)
