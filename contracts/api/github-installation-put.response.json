@@ -33,12 +33,38 @@
           "type": "null"
         }
       ]
+    },
+    "further": {
+      "description": "the further installations as the hub keeps them now (ADR-2842), sorted by installation; empty without one",
+      "type": "array",
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "properties": {
+          "installation_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "account_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "installation_id",
+          "account_id"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [
     "app_id",
     "installation_id",
-    "account_id"
+    "account_id",
+    "further"
   ],
   "additionalProperties": false
 }

@@ -56,6 +56,7 @@ from agent_hub.http.pipeline import HubPipeline
 from agent_hub.http.readlog import READ_WINDOW_SECONDS, ReadLog
 from agent_hub.http.routing import HubRouter, route_spec, served_routes
 from agent_hub.jobs import Job, JobRunner, check_jobs
+from agent_hub.loki import pending as log_answers
 from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import jobs as merging_jobs
 from agent_hub.merging import policy as merging_policy
@@ -63,6 +64,7 @@ from agent_hub.notifications import kinds as notification_kinds
 from agent_hub.notifications import preferences
 from agent_hub.operations import limits as operation_limits
 from agent_hub.orgs import logs as org_logs
+from agent_hub.platform import fleet_store
 from agent_hub.prflow import ready_writer
 from agent_hub.registry import (
     DECISION_FIELDS,
@@ -80,6 +82,7 @@ from agent_hub.scheduler import load as scheduler_load
 from agent_hub.scheduler import occupancy as scheduler_occupancy
 from agent_hub.sessions import rows as session_rows
 from agent_hub.stream.service import StreamService
+from agent_hub.subscriptions.rehearsal import Rehearsal
 from agent_hub.tasks import completion
 from agent_hub.tasks import days as task_days
 from agent_hub.tasks import fields as task_fields
@@ -205,8 +208,8 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
         # from memory: the executor claims no other organization's request (`merging.policy.hand_over_orgs`)
         writable=merging_jobs.writable_of(context, config),
     )
-    # the Ready-only writer of the installation's organization, while the hub acts outside the core repositories
-    # (switch `pull_records_outside_hub`); off, no writer is registered, as before
+    # the writer of the installation's organization: the full one of the orchestration while the switch `hub_pr_live` is
+    # on, else the Ready-only one while the hub marks a pull request ready itself; without the one App none
     ready_writer.register(config, wanted=ready_writer.wanted)
     return run_jobs and merge_engine.install(context)
 
@@ -235,13 +238,19 @@ def _context_started(app: FastAPI, context: HubContext) -> None:
     runplace_store.started()
 
 
-async def _pools(given: Pool | None, config: HubConfig) -> tuple[Pool, HubPool | None]:
+async def _pools(given: Pool | None, config: HubConfig, clock: Clock) -> tuple[Pool, HubPool | None]:
     """The pool the hub works with, and the same pool once more when the hub opened it itself and closes it at its
     stop: None for a pool of the caller."""
     if given is not None:
         return given, None
     # the device calls and every other borrower each get their own connections (`agent_hub.db.pool.HubPool`)
-    own_pool = await asyncio.to_thread(open_served_pool, config.database, timeout=POOL_OPEN_TIMEOUT_SECONDS)
+    # and what the summary reads is read once before the hub serves (ADR-2721)
+    own_pool = await asyncio.to_thread(
+        open_served_pool,
+        config.database,
+        timeout=POOL_OPEN_TIMEOUT_SECONDS,
+        rehearse=Rehearsal(config, clock),
+    )
     return own_pool, own_pool
 
 
@@ -281,7 +290,7 @@ def create_app(
 
     @asynccontextmanager
     async def serving(app: FastAPI) -> AsyncIterator[None]:
-        active, own_pool = await _pools(pool, config)
+        active, own_pool = await _pools(pool, config, clock)
         read_log = ReadLog(active, window=read_log_window, clock=clock)
         context = HubContext(
             config=config,
@@ -319,9 +328,11 @@ def create_app(
         finally:
             await _shutdown_begun(context, stream)
             dfx_socket_key.stop()  # a pending key delivery ends now, not at its deadline (ADR-1759 section 5)
+            await log_answers.stop()  # the accepted log queries record their outcome while the pool is open
             await runner.stop()
             _merging_stopped(installed=installed)
             await read_log.stop()
+            await fleet_store.stop(app.state)  # a running build of the fleet's answer ends before its pool closes
             if own_pool is not None:
                 await asyncio.to_thread(own_pool.close)
 

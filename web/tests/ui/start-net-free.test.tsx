@@ -91,6 +91,7 @@ const COUNTERS = {
   open_decision: 4,
   open_stuck: 5,
   open_paused: 6,
+  open_pull: 0,
   open_result: 7,
   open_todo: 8,
   open_total: 45,
@@ -394,6 +395,22 @@ describe('the start page of net free', () => {
     await waitFor(() => expect(within(card).getAllByTestId('home.availability.trend.line')).toHaveLength(1));
   });
 
+  it('draws no trend from a course the hub still prepares (SUB-COURSE-PREPARED)', async () => {
+    const t = await world();
+    const served = t.client.routes.get(SUMMARY)!;
+    let read = false;
+    t.client.on(SUMMARY, async (body, target) => {
+      const found = (await served(body, target)) as Record<string, unknown>;
+      read = true;
+      return { ...found, history_page: { next: null, counted: 1, total: 1, restarted: false, prepared: false } };
+    });
+    start(t);
+    const card = await screen.findByTestId('home.availability');
+    await waitFor(() => expect(read).toBe(true));
+    await waitFor(() => expect(within(card).getByTestId('home.availability.trend')).toBeInTheDocument());
+    expect(within(card).queryAllByTestId('home.availability.trend.line')).toHaveLength(0);
+  });
+
   it('says that no workspace quota is read yet without a headline of DFX Workspace', async () => {
     const t = await world({ headline: false });
     start(t);
@@ -540,7 +557,18 @@ describe('the card "My tasks" of the start page', () => {
     by_status: { todo: 2, inProgress: 1, completed: 4 },
     by_urgency: { low: 0, normal: 6, high: 0, urgent: 1 },
     by_overview: { working: 1, waiting: 2, no_agent: 0 },
-    by_situation: { answer: 1, person: 0, merge: 1, decision: 0, stuck: 0, paused: 0, result: 0, todo: 0, working: 1 },
+    by_situation: {
+      answer: 1,
+      person: 0,
+      merge: 1,
+      decision: 0,
+      stuck: 0,
+      paused: 0,
+      pull: 0,
+      result: 0,
+      todo: 0,
+      working: 1,
+    },
     by_work_state: { merge: 1, waiting: 1, working: 1, noagent: 0, done: 4 },
     done_today: 1,
     total,

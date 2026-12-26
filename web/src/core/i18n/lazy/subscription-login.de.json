@@ -91,6 +91,8 @@
   "org.load-failed": "Die Abos der Organisation konnten nicht gelesen werden: {reason}",
   "org.rotation-due": "Der Schlüssel der Organisation wartet auf eine Rotation, weil ein früherer Inhaber ihn noch hat; Anmeldungen und Prüfungen gehen derweil weiter. Ein Admin rotiert ihn mit dem Agent-Tool.",
   "org.rotation-copy": "Befehl für die Rotation kopieren",
+  "org.checks-open": "Noch offene Signaturprüfungen: {count}. Ob eines dieser Abos auf dich wartet, zeigt das nächste Lesen.",
+  "org.read-again": "Erneut lesen",
   "org.manage": "Abos der Organisation",
   "org.search": "Organisationen suchen",
   "org.choose": "Organisation wählen",

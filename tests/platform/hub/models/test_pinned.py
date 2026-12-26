@@ -1056,7 +1056,7 @@ def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its
         "with_room",
         lambda _connection, items, _now: [item for item in items if item.device_id != keys.device.id],
     )
-    room_fit = Fit(level=3, new_vm=True, slots_free=1, pending_new_vms=0)
+    room_fit = Fit(level=3, new_vm=True)
     monkeypatch.setattr(capacity_room, "eligible", lambda found, _now: [(item, room_fit) for item in found])
     parent = UUID(keys.device.id)
 
@@ -1378,7 +1378,7 @@ def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its
         "with_room",
         lambda _connection, items, _now: [item for item in items if item.device_id != keys.device.id],
     )
-    room_fit = Fit(level=3, new_vm=True, slots_free=1, pending_new_vms=0)
+    room_fit = Fit(level=3, new_vm=True)
     monkeypatch.setattr(capacity_room, "eligible", lambda found, _now: [(item, room_fit) for item in found])
     parent = UUID(keys.device.id)
 

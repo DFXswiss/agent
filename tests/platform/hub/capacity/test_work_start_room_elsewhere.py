@@ -17,6 +17,7 @@ import pytest
 
 from agent_hub.capacity import disk, room, starts
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
+from tests.platform.hub.capacity.test_run_placement import operation
 from tests.platform.hub.capacity.test_work_start import PATH, waits
 from tests.platform.hub.capacity.test_work_start_disk import GIB, MINI_FULL, NEW_MINI, ROOMY, child, m6, sized
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -73,6 +74,103 @@ def test_a_subagent_on_a_full_device_records_the_room_of_another(scene: Moves) -
     assert elsewhere(scene, sub) == [True]
     assert scene.mark(session).requested_at is None  # no move of the task for a subagent's start
     assert figure(scene, started) == 1
+
+
+BACKSTOP_S = int(starts.BACKSTOP.total_seconds())
+BOUND = (
+    " s for 15 GiB of disk on the device of its session, the only device it may start on, and that device had no room"
+    " for it."
+)
+ROOM_THERE = " Another device had room, but this start is not placed there."
+ONE_CORE_ADVICE = " End work VMs you no longer need, or ask again later."
+
+
+def started_run(scene: Moves, session: str, state: str = "executing") -> None:
+    """A `test.run` of the session on its own device, decided now as `agent_hub.operations.register` decides one: a
+    running turn with it is never cut (`marks.cut_prompt` reads the operations decided in the turn)."""
+    found = operation(scene, session, state=state)
+    scene.desk.execute("UPDATE hub.operation SET decided_at = %s WHERE id = %s", scene.now(), found)
+
+
+@pytest.mark.parametrize("state", ["working", "idle"])
+def test_a_test_vm_of_a_full_device_ends_with_the_true_reason(scene: Moves, state: str) -> None:
+    """The case of production on 2026-12-26: a main session's `test.run` waits for the disk of its full device while
+    another device has room. The running operation itself keeps the task from a move, so none is asked, the ticket
+    records the room elsewhere, and the refusal names the binding instead of saying that no device came free. It never
+    advises fewer cores for one core."""
+    _, session = scene.task(state=state)
+    started_run(scene, session)
+    scene.desk.online(scene.short, MINI_FULL, load=(5, 10))
+    scene.desk.online(scene.room, ROOMY, load=(55, 30))
+    client = scene.fleet.client(scene.short)
+    assert waits(client.post(PATH, json=sized(session, 1, 1)).json()) == ("waiting", "disk")
+    assert elsewhere(scene, session) == [True]
+    scene.desk.hub.clock.advance(BACKSTOP_S)
+    scene.desk.online(scene.short, MINI_FULL, load=(5, 10))
+    scene.desk.online(scene.room, ROOMY, load=(55, 30))
+    answer = client.post(PATH, json=sized(session, 1, 1)).json()
+    assert (answer["state"], answer["reason"]) == ("impossible", "wait")
+    assert answer["message"] == f"A VM of 1 cores waited {BACKSTOP_S}{BOUND}{ROOM_THERE}{ONE_CORE_ADVICE}"
+    assert scene.mark(session).requested_at is None  # never a move while the run executes
+
+
+def test_a_refusal_without_room_elsewhere_names_no_other_device(scene: Moves) -> None:
+    _, session = scene.task(state="working")
+    started_run(scene, session)
+    scene.desk.offline(scene.room)
+    scene.desk.online(scene.short, MINI_FULL)
+    client = scene.fleet.client(scene.short)
+    assert waits(client.post(PATH, json=sized(session, 1, 1)).json()) == ("waiting", "disk")
+    scene.desk.hub.clock.advance(BACKSTOP_S)
+    scene.desk.online(scene.short, MINI_FULL)
+    message = client.post(PATH, json=sized(session, 1, 1)).json()["message"]
+    assert message == f"A VM of 1 cores waited {BACKSTOP_S}{BOUND}{ONE_CORE_ADVICE}"
+
+
+def session_state(scene: Moves, session: str, state: str) -> None:
+    scene.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, session)
+
+
+@pytest.mark.parametrize("state", ["suspended", "vm_assigning", "agent_starting"])
+def test_a_suspended_or_resuming_session_keeps_its_waiting_test_vm(scene: Moves, state: str) -> None:
+    """The refusals "The central VM request ended." of 2026-12-26: the session was suspended for being idle while its
+    `test.run` waited. The ticket now stays open, polled before its retry time and judged after it, and is granted once
+    the device has the disk."""
+    _, session = scene.task(state="working")
+    started_run(scene, session)
+    scene.desk.online(scene.short, MINI_FULL)
+    scene.desk.online(scene.room, ROOMY)
+    client = scene.fleet.client(scene.short)
+    assert waits(client.post(PATH, json=sized(session, 1, 1)).json()) == ("waiting", "disk")
+    session_state(scene, session, state)
+    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "waiting"}  # before its retry time
+    scene.desk.hub.clock.advance(4)
+    assert waits(client.post(PATH, json=sized(session, 1, 1)).json()) == ("waiting", "disk")
+    scene.desk.hub.clock.advance(4)
+    scene.desk.online(scene.short, {**MINI_FULL, disk.ROOM: 40 * GIB})  # VMs ended: the disk came free
+    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "grant"}
+
+
+@pytest.mark.parametrize(
+    ("state", "running"),
+    [("suspended", None), ("suspended", "succeeded"), ("stopping", "executing"), ("stopped", "executing")],
+    ids=["no-test-run", "test-run-ended", "session-stopping", "session-stopped"],
+)
+@pytest.mark.parametrize("wait", [0, 4], ids=["before-retry", "judged"])
+def test_every_other_waiting_start_of_such_a_session_still_ends(
+    scene: Moves, state: str, running: str | None, wait: int
+) -> None:
+    """Only a running `test.run` keeps the ticket, and only while the session has not ended."""
+    _, session = scene.task(state="working")
+    if running is not None:
+        started_run(scene, session, state=running)
+    scene.desk.offline(scene.room)
+    scene.desk.online(scene.short, MINI_FULL)
+    client = scene.fleet.client(scene.short)
+    assert waits(client.post(PATH, json=sized(session, 1, 1)).json()) == ("waiting", "disk")
+    session_state(scene, session, state)
+    scene.desk.hub.clock.advance(wait)
+    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "closed"}
 
 
 def test_without_another_device_with_room_the_record_is_false(scene: Moves) -> None:

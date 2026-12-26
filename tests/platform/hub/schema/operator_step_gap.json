@@ -1,0 +1,22 @@
+{
+  "columns": [
+    ["device_id", "uuid"],
+    ["label", "text"],
+    ["bucket", "timestamp with time zone"]
+  ],
+  "primary_key": ["device_id", "label", "bucket"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the key of a device's sample of a token file whose steps a request wrote only near it",
+      "(20261226092037_subscription_step_gap)"
+    ],
+    "primary_key": [
+      "migration 20261226092037_subscription_step_gap"
+    ],
+    "writer": [
+      "derived, written by the sample-insert transaction, deleted by the job subscriptions.fill_gaps",
+      "(20261226092037_subscription_step_gap)"
+    ]
+  }
+}

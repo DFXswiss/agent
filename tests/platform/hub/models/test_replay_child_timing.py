@@ -27,6 +27,7 @@ from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_pinned import _desk, _obeying, _pooled
 from tests.platform.hub.models.test_review_child_timing import (  # noqa: F401 - the fixtures of the volume
     BOUND,
+    ROOM,
     TRIES,
     bound,
     estate,
@@ -57,6 +58,10 @@ def scene(request: pytest.FixtureRequest, keys: Keys) -> tuple[str, str]:
     with statement_budget.fixture_setup("scene"):
         _pooled(keys)
         _obeying(keys, CAPACITY_MOVE)
+        # room for every child the test registers: without it the later ones wait for a device, and a task with as many
+        # live sessions as `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` allows gets no further waiting child
+        desk.online(keys.device, ROOM)
+        desk.set_capacity(keys.device, ROOM)
         task, session = desk.started()
         desk.walk(session, "vm_assigning", "prompt_delivering", "working")
         keys.bill.scene.sessions[session] = (task, desk.wg)
@@ -78,6 +83,13 @@ def test_the_repetition_of_a_registration_answers_within_100_ms_at_production_vo
         response = ops.register(body)
         assert response.status_code == 200, response.text
         kept.append(body)
+        child = response.json().get("child_session_id")
+        if child is not None:
+            # the child ends as a finished subagent does (the test's own step, unmeasured): the task keeps fewer
+            # sessions that have not ended than the hub setting `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` (20 by default,
+            # #2046), which refuses a child that has to wait for a device beyond it; the repetition names the child
+            # all the same (`children.child_of` reads its operation, not its state)
+            ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", child)
 
     for _ in range(TRIES):
         register(refused, child_model="vendor/unknown-model")  # outside the task's pin: refused

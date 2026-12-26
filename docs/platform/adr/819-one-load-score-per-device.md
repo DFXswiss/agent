@@ -19,6 +19,7 @@ Amended by [ADR-1284](1284-the-least-strained-device-first.md) (2026-12-15): whe
 Amended by [ADR-1452](1452-all-work-symmetric-across-eligible-runners.md) (2026-12-16, the owner's change of rule E-71): the order of §4 is the occupancy once the device takes the work first, the score second and a turn of the devices instead of the smallest device ID; the burst of §7 and open decision 3 are resolved by counting placements one after another.
 §11 names the occupancy (`occupied=`) and the decision's round (`round=`).
 Where §4, §7 and §11 below say otherwise, ADR-1452 applies.
+Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) (2026-12-26): section 5, a device has room when its really free CPU, RAM and disk hold the VM, and no slot decides.
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§3](../KONZEPT.md#k-3)
 - Deviates from DESIGN.md: no
@@ -818,3 +819,4 @@ statement (REVIEW.md, "A changed rule, an old text"):
     person may assign to a workgroup, is still ordered by availability (online first, then the most free VM slots,
     the most free VM memory, the device ID; `agent_hub.workgroups.read.candidates`): it is a display list, not the
     placement - the placement follows the score - and whether it should be ordered by the score as well is open.
+    Amended 2026-12-26 ([ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md)): after the online devices it follows the stored free figure while every online device has one, then the free RAM; no VM slots.

@@ -10,11 +10,13 @@ The primary record is made by a login on a device as before (`_primary`), a furt
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -24,13 +26,14 @@ from psycopg.types.json import Jsonb
 from agent_hub.credentials import records
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
 from agent_hub.device.features import PROGRAM_RECORDS
 from agent_hub.errors import HubError
 from agent_hub.features import MULTI_AGENT, ORG_PROGRAM_SUBSCRIPTIONS, ORG_SUBSCRIPTIONS, Switches
 from agent_hub.health import subscriptions as health_subscriptions
 from agent_hub.models import limits
 from agent_hub.orgs.logs import platform_state
-from agent_hub.subscriptions import refusals
+from agent_hub.subscriptions import checks, refusals, verdict
 from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.credentials.test_device import LOGIN_BODY, PROGRAM_LOGIN, program_device
 from tests.platform.hub.github.support import Studio
@@ -418,13 +421,210 @@ def test_a_record_that_waits_for_a_login_is_listed_to_every_admin(desk: Any) -> 
     assert _waits(studio, admin) == ([], 0, 0)
 
 
+def _checking_threads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The name of the thread of every signature check the hub really makes from now on, with no check kept."""
+    names: list[str] = []
+    real = verdict.verify_stored
+
+    def named(header: Any, ct: bytes, sig: bytes, key: bytes) -> Any:
+        names.append(threading.current_thread().name)
+        return real(header, ct, sig, key)
+
+    monkeypatch.setattr(verdict, "verify_stored", named)
+    with verdict._SIGNED_LOCK:
+        verdict._SIGNED.clear()
+    return names
+
+
+def _asked(studio: Studio, query: str = "") -> tuple[list[str], list[str]]:
+    """The records the list names as waiting and those it names as not checked yet."""
+    found = _list(studio, query=query)
+    for name in ("owner_requests", "unchecked"):
+        assert found[name]["count"] == len(found[name]["subscriptions"])
+    return sorted(found["owner_requests"]["subscriptions"]), sorted(found["unchecked"]["subscriptions"])
+
+
+@pytest.mark.parametrize("query", ["", "?records=sealed"])
+def test_the_list_checks_no_signature_in_its_request(desk: Any, monkeypatch: pytest.MonkeyPatch, query: str) -> None:
+    """ADR-1882, "Built: a limit per program" point 7: without a kept check the list names the records of both programs
+    as not checked yet and none as waiting; the background thread alone makes the checks, and the next read names the
+    ones that verify as waiting and the forged one nowhere. The tile beside it still checks itself, as before."""
+    studio = _studio(desk)
+    primary, further, forged = _primary(studio), _created(studio), _created(studio)
+    mine = first_program._created(studio)
+    held = sorted([primary, further, forged, mine])
+    for record_id in held:
+        _need(studio, record_id, "manual")
+    studio.execute("UPDATE hub.credential SET sig = %s WHERE id = %s", bytes(64), forged)
+    threads = _checking_threads(monkeypatch)
+    assert _asked(studio, query) == ([], held)
+    checks.wait()
+    assert len(threads) == len(held)
+    assert all(name.startswith("subscriptions-check") for name in threads), threads
+    waiting = sorted([primary, further, mine])
+    assert _asked(studio, query) == (waiting, [])
+    assert len(threads) == len(held)
+    with verdict._SIGNED_LOCK:
+        verdict._SIGNED.clear()
+    tile = studio.scene.admin.browser.get("/v1/me/attention/summary").json()
+    assert tile["subscription_requests"] == len(waiting)
+    assert not any(name.startswith("subscriptions-check") for name in threads[len(held) :])
+    assert len(threads) == 2 * len(held)
+
+
+def test_the_checks_are_handed_over_once_the_answer_is_sent(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The thread never shares the interpreter with the request that names the records: the hand-over comes after the
+    last byte of the answer, so also after the record of the read."""
+    studio = _studio(desk)
+    record_id = _created(studio)
+    _checking_threads(monkeypatch)
+    events: list[Any] = []
+    stack = desk.hub.app.middleware_stack
+
+    async def watched(scope: Any, receive: Any, send: Any) -> None:
+        async def sent(message: Any) -> None:
+            await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                events.append("sent")
+
+        await stack(scope, receive, sent)
+
+    monkeypatch.setattr(desk.hub.app, "middleware_stack", watched)
+    monkeypatch.setattr(checks, "later", lambda _context, org, found: events.append((org, found)))
+    assert _asked(studio) == ([], [record_id])
+    assert events == ["sent", (UUID(studio.org), [UUID(record_id)])]
+
+
+def test_the_list_checks_none_after_a_changed_key_and_beyond_the_kept_checks(
+    desk: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The two cases a restart does not explain: an author whose signing key is another one now, and more records than
+    the hub keeps checks of. In both the list names the records as not checked yet, the thread checks them, and the
+    next read knows the outcome: under a key that did not sign them they verify no more, so none waits."""
+    studio = _studio(desk)
+    held = sorted([_created(studio), first_program._created(studio)])
+    for record_id in held:
+        _need(studio, record_id, "manual")
+    threads = _checking_threads(monkeypatch)
+    _asked(studio)
+    checks.wait()
+    assert _asked(studio) == (held, [])
+    with monkeypatch.context() as changed:
+        other = studio.scene.reader.identity.sig_public()
+        changed.setattr(verdict, "_author_key", lambda *_args: other)
+        assert _asked(studio) == ([], held)
+        checks.wait()
+        assert _asked(studio) == ([], [])
+    assert _asked(studio) == (held, [])
+    # two later checks of other records push both out of the ones kept
+    monkeypatch.setattr(verdict, "SIGNED_KEPT", len(held))
+    for index in range(len(held)):
+        verdict.keep("another record", b"ct", bytes([index]), b"k" * 32, 1)
+    assert _asked(studio) == ([], held)
+    checks.wait()
+    assert _asked(studio) == (held, [])
+    assert all(name.startswith("subscriptions-check") for name in threads), threads
+    assert len(threads) == 3 * len(held)
+
+
+def test_a_check_that_fails_leaves_its_records_named_and_is_made_after_the_next_read(
+    desk: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A failure of the thread is logged and never taken for a verdict: the records stay named as not checked yet, and
+    the read that names them hands them over again."""
+    studio = _studio(desk)
+    record_id = _created(studio)
+    _need(studio, record_id, "manual")
+    _checking_threads(monkeypatch)
+    with monkeypatch.context() as broken:
+
+        def unreadable(*_args: Any) -> Any:
+            raise RuntimeError("no platform state")
+
+        broken.setattr(verdict, "platform_state", unreadable)
+        assert _asked(studio) == ([], [record_id])
+        checks.wait()
+        assert "subscriptions.check_signatures platform_unreadable error=RuntimeError" in caplog.text
+
+        def closed() -> Any:
+            raise RuntimeError("no connection")
+
+        assert verdict.check(closed, b"", UUID(studio.org), [UUID(record_id)]) == 0
+        assert "subscriptions.check_signatures page_failed error=RuntimeError" in caplog.text
+    assert _asked(studio) == ([], [record_id])
+    checks.wait()
+    assert _asked(studio) == ([record_id], [])
+
+
+def test_a_hand_over_the_thread_does_not_take_is_made_again_by_the_next_read(
+    desk: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The work never starts, so nothing of it gives the organization free: the hand-over does it itself and logs the
+    failure, the answer is sent as before, and the next read hands the records over again."""
+    studio = _studio(desk)
+    record_id = _created(studio)
+    _need(studio, record_id, "manual")
+    threads = _checking_threads(monkeypatch)
+
+    def refused(*_args: Any) -> Any:
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(checks, "_worker", SimpleNamespace(submit=refused))
+        assert _asked(studio) == ([], [record_id])
+        logged = f"subscriptions.check_signatures hand_over_failed owner={studio.org} error=RuntimeError"
+        assert logged in caplog.text
+    assert UUID(studio.org) not in checks._open
+    assert _asked(studio) == ([], [record_id])
+    checks.wait()
+    assert _asked(studio) == ([record_id], [])
+    assert len(threads) == 1
+
+
+def test_the_checks_come_in_small_pages_with_a_pause_and_one_hand_over_per_organization(
+    desk: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The thread gives the requests beside it way between its pages, and it takes one hand-over of an organization at
+    a time; after a closed pool it does nothing."""
+    studio = _studio(desk)
+    held = [UUID(_created(studio)) for _ in range(3)]
+    context = studio.desk.hub.app.state.hub
+    org, pauses = UUID(studio.org), list[float]()
+    monkeypatch.setattr(verdict, "CHECK_PAGE", 2)
+    threads = _checking_threads(monkeypatch)
+    root = context.config.platform_root_key
+    assert verdict.check(lambda: transaction(context.pool), root, org, held, sleep=pauses.append) == len(held)
+    assert (pauses, len(threads)) == ([verdict.CHECK_PAUSE_SECONDS], len(held))
+    begun, release = threading.Event(), threading.Event()
+    made: list[Any] = []
+
+    def held_up(_connect: Any, _root: bytes, owner: UUID, found: Any) -> int:
+        begun.set()
+        release.wait(10)
+        made.append((owner, found))
+        return 0
+
+    monkeypatch.setattr(verdict, "check", held_up)
+    checks.later(context, org, [])
+    checks.later(context, org, held)
+    assert begun.wait(10)
+    checks.later(context, org, held[:1])
+    release.set()
+    checks.wait()
+    assert made == [(org, held)]
+    checks.make(SimpleNamespace(pool=SimpleNamespace(closed=True)), org, held)
+    assert len(made) == 1
+
+
 def test_the_contract_takes_every_record_that_can_wait() -> None:
-    """`owner_requests` can name every subscription an organization holds: the further ones of both programs up to their
-    limit and the primary one of the second program."""
+    """`owner_requests` and `unchecked` can name every subscription an organization holds: the further ones of both
+    programs up to their limit and the primary one of the second program."""
     contract = Path(__file__).resolve().parents[4] / "contracts" / "api" / "org-subscriptions.response.json"
-    found = json.loads(contract.read_text(encoding="utf-8"))["properties"]["owner_requests"]["properties"]
+    named = json.loads(contract.read_text(encoding="utf-8"))["properties"]
     most = 2 * records.MAX_SUBSCRIPTIONS + 1
-    assert (found["count"]["maximum"], found["subscriptions"]["maxItems"]) == (most, most)
+    for name in ("owner_requests", "unchecked"):
+        found = named[name]["properties"]
+        assert (found["count"]["maximum"], found["subscriptions"]["maxItems"]) == (most, most)
 
 
 def test_the_request_names_the_record_its_login_wrote(desk: Any) -> None:

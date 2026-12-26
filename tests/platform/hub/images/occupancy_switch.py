@@ -12,10 +12,12 @@ by a plan made before it (`room.pick`, `balance.consider`; `Switched.moves`, whi
 never. The calls are counted at the function itself
 (the fixture wraps it), not by the statement `occupancy.COUNTS`: a scene's own benchmark of that raw statement (as
 `test_run_placement_timing.py` measures it before and after its change) is no call of `occupancy.counts` and counts
-nothing. The scenes are marked `timing` and run only in the heavy suite platform-runner, which the owner decided is not
-started: none has run, so their values are not measured. The `conftest.py` of each scene's directory registers the
-fixture (its `__all__`), so a scene takes it as a parameter and imports only `Switched`. The twelve request paths that
-reach `occupancy.counts` and the scenes that take the fixture, each asserting every call within 100 ms off and on:
+nothing. The scenes are marked `timing` and run in the heavy test runs of their directories
+(`tests/platform/heavy-suites.json`); figures of some of them stand in the entries V23, V48 and M54 of
+docs/platform/hub-call-inventory. The `conftest.py` of each scene's directory
+registers the fixture (its `__all__`), so a scene takes it as a parameter and imports only `Switched`. The twelve
+request paths that reach `occupancy.counts` and the scenes that take the fixture, each asserting every call within
+100 ms off and on:
 
 - `POST /v1/tasks` and `POST /v1/tasks/{task}/prompts`: `tests/platform/hub/scheduler/test_placement_routes_timing.py`;
 - `POST /v1/device/work-start`: `test_work_start_timing.py`, `test_run_placement_timing.py` (the calls of placed runs),

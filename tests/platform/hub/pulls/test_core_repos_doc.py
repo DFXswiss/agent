@@ -7,7 +7,8 @@ to or removed from the file in the same pull request.
 How the section is read (`parse_section`): one entry per line `- Repository: ...`, in order. A repository named in a
 code span is `owner/name`; one the document names without its name is one of `ALIASES`. Its line `Branches:` lists the
 branches, comma-separated (`main only` is one branch). Its heavy suites are the code spans of its line `Heavy suites
-...:` that are no file path (no `/`); `none` is no suite. A name the document writes without a code span is no suite
+...:` that are no file path (no `/`); `none` is no suite. The line `Listed: once the App reaches it` is the
+file's `when: reached`. A name the document writes without a code span is no suite
 name of the file.
 """
 
@@ -29,6 +30,7 @@ _ENTRY = re.compile(r"^- Repository: (?:`([^`]+)`|(.+))$")
 _BRANCHES = re.compile(r"^  - Branches: (.+)$")
 _HEAVY = re.compile(r"^  - Heavy suites[^:]*: (.+)$")
 _SPAN = re.compile(r"`([^`]+)`")
+_REACHED = "  - Listed: once the App reaches it"
 
 
 def section(text: str) -> list[str]:
@@ -71,6 +73,9 @@ def parse_section(text: str) -> tuple[CoreRepo, ...]:
             else:
                 raise ValueError(f"unknown repository: {entry.group(2)}")
             continue
+        if line == _REACHED and entries:
+            entries[-1]["when_reached"] = True
+            continue
         branches, heavy = _BRANCHES.match(line), _HEAVY.match(line)
         if branches is not None and entries:
             entries[-1]["branches"] = _branches(branches.group(1))
@@ -99,6 +104,10 @@ SAMPLE = """# A38
 - Repository: the private API repository
   - Branches: main only
   - Heavy suites (by hand; mandatory in stage 3): none
+- Repository: `other/two`
+  - Branches: develop, main
+  - Listed: once the App reaches it
+  - Heavy suites (by hand; mandatory in stage 3): none
 
 ## Next
 - Repository: `DFXswiss/after`
@@ -109,6 +118,7 @@ def test_the_section_is_read_by_its_rules() -> None:
     assert parse_section(SAMPLE) == (
         CoreRepo("DFXswiss/one", None, ("develop", "staging", "main"), ("suite", "other", "web")),
         CoreRepo(None, "api", ("main",), ()),
+        CoreRepo("other/two", None, ("develop", "main"), (), when_reached=True),
     )
 
 
@@ -118,6 +128,7 @@ def test_the_section_is_read_by_its_rules() -> None:
         ("- Repository: `DFXswiss/one`", "- Repository: `DFXswiss/two`"),
         ("develop, staging, main", "develop, main"),
         ("`other`", "`renamed`"),
+        ("  - Listed: once the App reaches it\n", ""),
         ("\n\n## Next", "\n- Repository: `DFXswiss/new`\n  - Branches: main\n  - Heavy suites: none\n\n## Next"),
     ],
 )

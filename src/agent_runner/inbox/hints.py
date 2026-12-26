@@ -7,8 +7,10 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from agent_runner.inbox.pull import inbox_for
+from agent_runner.sync.hints import at_once
 
 
+@at_once
 async def events(context: Any, _hint: Mapping[str, object]) -> None:
     inbox = inbox_for(context)
     if inbox is not None:

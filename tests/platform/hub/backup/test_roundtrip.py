@@ -39,14 +39,15 @@ SEEDED_EXCLUDED_ROWS: dict[str, list[tuple[str]]] = {
         ('(compare_review,0,,,,f,,,,,,t,0,0,"")',),
         ('(projector,0,,,,f,,,,,,t,0,0,"")',),
     ],
-    "subscription_step_fill": [("(1,,,f,,,,,f)",)],
+    "subscription_step_fill": [("(1,,,f,,,,,f,,,f,,,f)",)],
 }
 """The rows a restored hub holds of a table no export carries (`tables.EXCLUDED_SEEDED`): as its migration seeded them
 - the relay's position at 0, before any delivery (ADR-1937), and the positions of the mirror's projector and comparison
 at their start (ADR-2032), with S4's columns `checks_since` and `checks_through` NULL, `checks_cleared` true and
 `checks_rebuilds` 0 (ADR-2032 S4, migration `20261223164829_github_mirror_checks`), and S3b's clearing cursor
 `cleared_attempt` 0 and `cleared_owner` empty (ADR-2032 S3b, migration `20261223224127_github_mirror_owner`), and the
-cursor of the step tables' backfill before its first step (migration `20261224093006_subscription_step_fill`)."""
+cursor of the step tables' backfill before its first step (migration `20261224093006_subscription_step_fill`; the
+place of its newest figures from `20261224221700_subscription_newest`)."""
 assert set(SEEDED_EXCLUDED_ROWS) == EXCLUDED_SEEDED
 RECOUNTED_EXCLUDED = ("session_open_count", "session_open_delta")
 """The tables no export carries that the triggers of a restored table count again while the restore inserts its rows:
@@ -65,6 +66,26 @@ OPEN_NUMBERS = (
     " ORDER BY 1, 2"
 )
 
+SUMMED_FIGURES = ("session_figure", "session_figure_delta")
+"""The figures per session, summed again from the restored sessions, counters, charges and operations by their triggers
+(migration `20261226123000_session_figures`); compared as the sum of both tables."""
+_FIGURES = (
+    *("requests", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cost_micro_usd"),
+    *("charged_micro_usd", "ended_ms", "operations", "failed_operations"),
+)
+FIGURE_SUMS = (
+    "SELECT f.session_id::text, f.wg_id::text, f.task_id::text, f.started_at, "
+    + ", ".join(f"(f.{name} + coalesce(sum(d.{name}), 0))::bigint" for name in _FIGURES)
+    + " FROM hub.session_figure f LEFT JOIN hub.session_figure_delta d ON d.session_id = f.session_id"
+    " GROUP BY f.session_id ORDER BY 1"
+)
+
+
+def figure_sums(database: HubDatabase) -> list[tuple[Any, ...]]:
+    """The figures of every session of `database` (`FIGURE_SUMS`)."""
+    with database.admin() as connection:
+        return connection.execute(FIGURE_SUMS).fetchall()
+
 
 def open_numbers(database: HubDatabase) -> list[tuple[Any, ...]]:
     """The open sessions per workgroup and VM of `database` (`OPEN_NUMBERS`)."""
@@ -74,9 +95,14 @@ def open_numbers(database: HubDatabase) -> list[tuple[Any, ...]]:
 
 def assert_excluded_restored(target: HubDatabase, source: HubDatabase, table: str) -> None:
     """A restored hub holds of a table no export carries the source's open numbers for a recounted table (non-empty:
-    the estate has open sessions, one of them on a VM), the source's rows for a refilled table (non-empty: the estate
+    the estate has open sessions, one of them on a VM), the source's figures
+    per session (non-empty as well), the source's rows for a refilled table (non-empty: the estate
     has a stored subscription address and a row of token use), else the seeded rows."""
-    if table in RECOUNTED_EXCLUDED:
+    if table in SUMMED_FIGURES:
+        figures = figure_sums(source)
+        assert any(any(row[4:]) for row in figures), table
+        assert figure_sums(target) == figures, table
+    elif table in RECOUNTED_EXCLUDED:
         expected = open_numbers(source)
         assert any(row[1] != "" for row in expected), table
         assert open_numbers(target) == expected, table

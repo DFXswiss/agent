@@ -75,6 +75,18 @@ def test_an_older_or_equally_old_measurement_never_replaces_a_row(tmp_path: Path
     assert text == held
 
 
+def test_a_time_in_the_future_never_holds_a_row(tmp_path: Path) -> None:
+    """It comes from a wrong clock: a real measurement replaces it, in any order of the lines, and never the reverse."""
+    late = line("2999-01-01T00:00:00Z", "GET", "/v1/me", "9.0")
+    real = line("2026-12-24T10:00:00Z", "GET", "/v1/me", "2.0")
+    want = HEADER + "GET /v1/me,2.0,2026-12-24T10:00:00.000Z,\n"
+    held = HEADER + "GET /v1/me,9.0,2999-01-01T00:00:00.000Z,\n"
+    assert run(tmp_path, held, real)[1] == want
+    assert run(tmp_path, None, late, real)[1] == want
+    assert run(tmp_path, None, real, late)[1] == want
+    assert run(tmp_path, want, late)[1] == want
+
+
 def test_a_row_from_the_future_gives_way_to_a_measurement(tmp_path: Path) -> None:
     held = HEADER + "GET /v1/config,18.0,2999-01-01T00:00:00.000Z,\nGET /v1/me,60.9,2999-01-01T00:00:00.000Z,\n"
     _, text, _ = run(tmp_path, held, line("2026-12-24T10:00:00Z", "GET", "/v1/config", "7.5"))
@@ -207,6 +219,7 @@ def test_a_file_of_another_shape_is_never_written(tmp_path: Path, capsys: pytest
         "measured_at,duration_ms,endpoint\n2026-12-24T08:58:08.685Z,60.9,GET /v1/me\n",
         HEADER + "GET /v1/me,60.9,2026-12-24T08:58:08.685Z,,extra\n",
         HEADER + "GET /v1/me,60.9,2026-12-24T08:58:08.685Z,\nGET /v1/me,1.0,2026-12-24T08:58:09.000Z,\n",
+        HEADER + f"GET /v1/me,{'1' * 200_000},2026-12-24T08:58:08.685Z,\n",  # over the limit of the CSV reader
     ):
         code, text, _ = run(tmp_path, held, new)
         assert code == 2

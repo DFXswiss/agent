@@ -1583,7 +1583,7 @@ def test_status_and_doctor_count_the_vms_per_guest_stand_and_the_disk_of_the_gol
         {"version": "2.1.330-0.12.0-20261130", "guest_version": "0.12.0", "state": "ready", "vms": 1,
          "supported": True, "role": "current"},
         {"version": "2.1.330-0.7.0-20261128", "guest_version": "0.7.0", "state": "retired", "vms": 0,
-         "supported": True, "role": "previous"},
+         "supported": True, "role": "unused"},
         {"version": "2.1.330-0.5.0-20261126", "guest_version": "0.5.0", "state": "retired", "vms": 0,
          "supported": True, "role": "unused"},
         {"version": "2.1.330-0.2.0-20261124-2", "guest_version": "0.2.0", "state": "retired", "vms": 2,
@@ -1597,14 +1597,14 @@ def test_status_and_doctor_count_the_vms_per_guest_stand_and_the_disk_of_the_gol
     [total] = [fact for fact in facts if fact["fact"] == "runner.status.goldens"]
     assert total["count"] == 6
     assert total["bytes"] == sized[0]["bytes"] + sized[1]["bytes"]
-    assert (total["unused"], total["unused_bytes"]) == (1, sized[1]["bytes"])
+    assert (total["unused"], total["unused_bytes"]) == (2, sized[1]["bytes"])
     assert (total["min_guest"], total["vms_unsupported"]) == ("0.3.0", 3)
     found = check_map(case.cli("doctor")[1])
     assert found["guest_stand"] == [("warn", "guest_unsupported", "3")]
-    assert found["golden_disk"] == [("warn", "unused", "1")]
-    # once the old VMs and the unused golden are gone: all supported, the space in MiB
+    assert found["golden_disk"] == [("warn", "unused", "2")]
+    # once the old VMs and the unused goldens are gone: all supported, the space in MiB
     case.sql("UPDATE runner.vm SET state = 'deleted' WHERE id <> 'vm-00000001'")
-    case.sql("DELETE FROM runner.golden WHERE version IN ('2.1.330-0.5.0-20261126', '2.1.330-0.2.0-20261124-2')")
+    case.sql("DELETE FROM runner.golden WHERE state = 'retired'")
     (lima / "golden-2.1.330-0.12.0-20261130" / "diffdisk").write_bytes(b"x" * (3 * checks.MIB))
     found = check_map(case.cli("doctor")[1])
     assert found["guest_stand"] == [("ok", "supported", "1")]
@@ -1616,13 +1616,13 @@ def test_status_shows_the_work_vm_slots(case: Case, monkeypatch: pytest.MonkeyPa
     device's admission sees free; the slots follow what the admission admits - the RAM above the reserve with the
     overcommit (no fixed number: a former `AGENT_RUNNER_WORKVM_SLOTS` is ignored); the host's base need is 4 GiB and
     every VM adds its host share (ADR-075 addendum 4)."""
-    monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 65536)  # 60 GiB, twice: 14 VMs of 8 GiB + 208
+    monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 65536)  # 60 GiB, twice: 54 VMs of 2 GiB + 208
     case.env["AGENT_RUNNER_WORKVM_SLOTS"] = "0"
     [unbounded] = lines(case.cli("status")[1], "runner.status.workvm")
-    assert (unbounded["slots"], unbounded["held"]) == ("14", "0")
+    assert (unbounded["slots"], unbounded["held"]) == ("54", "0")
     assert "disk_quota_gib" not in unbounded  # #1855: no work VM disk quota, the hub allocates the measured disk
     case.env["AGENT_RUNNER_MEMORY_RESERVE_MIB"] = "32768"  # a set reserve replaces the base need
-    assert lines(case.cli("status")[1], "runner.status.workvm")[0]["slots"] == "7"
+    assert lines(case.cli("status")[1], "runner.status.workvm")[0]["slots"] == "29"
     del case.env["AGENT_RUNNER_WORKVM_SLOTS"]
     case.env["AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB"] = "500"  # retired (#1855): ignored, never shown
     now = datetime(2026, 11, 26, 9, tzinfo=UTC)
@@ -1635,6 +1635,12 @@ def test_status_shows_the_work_vm_slots(case: Case, monkeypatch: pytest.MonkeyPa
             f"wvm-0000000{number}", f"wp-wvm-{number}", slot, scope_task, scope_task, pid("org"), pid("wg"), state,
             now, now,
         )  # fmt: skip
+    case.sql(  # ML-18: a session's VM the hub placed on another device holds nothing here
+        "INSERT INTO runner.workvm (id, lima_name, scope, task_id, requested_by, org_id, wg_id, cpus, memory_mib,"
+        " disk_gib, image, state, created_at, last_used_at, remote_placement, remote_target, remote_ticket) VALUES"
+        " ('wvm-0000000a', 'placed-a', 'task', %s, %s, %s, %s, 4, 8192, 50, '', 'running', %s, %s, %s, %s, 'a')",
+        pid("t9"), pid("t9"), pid("org"), pid("wg"), now, now, pid("placement"), pid("target"),
+    )  # fmt: skip
     case.sql(
         "INSERT INTO runner.workvm_pool (lima_name, slot, image, memory_mib, state, created_at)"
         " VALUES ('wp-wvm-pool', 2, 'img', 8192, 'ready', %s)",
@@ -1650,7 +1656,7 @@ def test_status_shows_the_work_vm_slots(case: Case, monkeypatch: pytest.MonkeyPa
     # (`cpu_load_pct`, `cpu_load_max_pct`, removed by ADR-819), so the fact does not carry their names
     load = int(found.pop("load_pct"))  # of the machine running the test
     cpu_max = str(round(admission.cpu_load_max(None) * 100))  # about 1-2 cores of the test machine stay free
-    assert found == {"slots": "7", "held": "2", "free": "5", "stopped": "2", "waiting": "2",
+    assert found == {"slots": "29", "held": "2", "free": "27", "stopped": "2", "waiting": "2",
                      "memory_free_mib": str(32768 - 2 * (8192 + 208)), "load_max_pct": cpu_max,
                      "disk_used_gib": "200"}  # fmt: skip
     assert 90 <= oldest < 150
@@ -1739,8 +1745,8 @@ def test_the_volume_check_follows_the_installed_work_vm_slots(monkeypatch: pytes
 
         return probe
 
-    # the admission admits three standard VMs: the RAM above the base need with the overcommit (twice 12700 MiB)
-    monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 4096 + 12700)
+    # the admission admits three work VMs of one core: the RAM above the base need with the overcommit (twice 3400 MiB)
+    monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 4096 + 3400)
     assert doctor_cli.workvm_slots(config(), installed(True)) == 3
     assert doctor_cli.workvm_slots(config(), installed(False)) == 0
     assert asked == [["dfx-wvm00", "dfx-wvm01", "dfx-wvm02"]] * 2

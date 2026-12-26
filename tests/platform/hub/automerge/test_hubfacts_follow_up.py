@@ -163,10 +163,12 @@ def test_a_commit_is_read_once_and_kept_across_passes_without_its_patches() -> N
     assert "patch" not in str(cache[next(iter(cache))])  # no code stays in the process (E-67)
 
 
-def test_the_files_of_a_pull_request_are_read_from_github_by_every_pass() -> None:
-    """The decision on #2617: GitHub lists the files of a pull request at whatever head it holds when asked, which no
+def test_githubs_own_list_of_the_files_is_read_again_by_every_pass() -> None:
+    """Without the pull's answer of the same build there is no pair of SHAs to compare (`AppRead._pair`).
+
+    The decision on #2617: GitHub lists the files of a pull request at whatever head it holds when asked, which no
     path names, and three reviews found three ways a kept list of one head served another (a push during the build, a
-    push away and back within it, a file named after the head's SHA). So the files are never kept across passes - one
+    push away and back within it, a file named after the head's SHA). So this list is never kept across passes - one
     counted read per rebuild, as before #2617 - and only the answers their own SHAs fix stay in `SETTLED`."""
     compare = f"/repos/{REPO}/compare/{OTHER}...{HEAD}"
     app = FakeApp({FILES: [{"filename": "a.py", "status": "modified", "patch": "+x"}], compare: {"files": []}})
