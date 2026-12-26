@@ -38,7 +38,7 @@ digest of the token, never the token, so an answer is only ever given to the tok
 installation tokens of a GitHub App share one key per installation, repository and permission set
 (`installation_key`, ADR-809 section 1): GitHub renews them every hour, and each new token reaches exactly what the
 one before reached. What carries over to the next token is what needs no request - objects named by their SHA, fresh
-answers, reads on their way and kept archives; GitHub's `ETag` follows the token, so the first conditional read of a
+answers and reads on their way; GitHub's `ETag` follows the token, so the first conditional read of a
 new token is counted (`200`) and keeps the new `ETag`. Every operation type of an App reads a repository with the one
 read token of its installation and repository (`app.AppTokens.reader`), so all of them share one such key, one
 `ETag` per answer and one fresh window. The repository's answer of an App is fresh whatever its `push` says (`keeps`
