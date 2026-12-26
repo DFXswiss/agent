@@ -100,4 +100,18 @@ Slowest single request / slowest single statement in ms at the hub, over three s
   `POST /v1/device/outbox` took at most 12.4 and 89.4 ms (60 pushes each), its slowest statement 3.1 and 14.7 ms.
 - **Late rows**: a step of the job that moves them took at most 2.0 ms, a write of a summed hour at most 2.0 and 17.1 ms.
 - **Deletion of a subscription** (three each): with its day rows at most 170.4 ms at 259,200 rows and 940.6 ms at 1,270,080, without them 149.9 and 878.3 ms.
-- **Not measured**: a request while the past is only partly summed, which happens only when the first pass ends after its 30 seconds.
+
+A second measurement holds for the first pass as it is now: runs tr-cca713177abb (259,200 rows per source) and tr-d22bdc6a031f (1,270,080 rows) on 2026-12-26 with the hub code of commit 5225452f, on the same kind of machine.
+
+- **The first pass again**: 4.6 s at 259,200 rows and 13.1 s at 1,270,080, 720 steps each.
+  Its slowest statement took 13.8 and 418.3 ms; no request waits for it, because the hub does not serve yet.
+- **A later start** with the past summed: 0.6 ms for this job.
+- **A first pass that is cut off**: the measurement ends the pass after 2 seconds instead of 30, which left 51 days of 90 unsummed at 259,200 rows and 75 days at 1,270,080.
+  At 1,270,080 rows a span that is summed stays fast: 24 hours and 7 days took at most 19.0 / 6.7 ms.
+  A span that reaches into the rest does not: 90 days took 1,027.1 / 946.0 ms for the workspace and 305.7 / 301.3 ms for the caller with one reader, 6,128.7 / 4,839.8 ms and 1,727.8 / 1,370.2 ms with six at once.
+  30 days took up to 977.9 / 738.1 ms.
+  At 259,200 rows, with the job at rest, only 90 days with six readers was over 100 ms: 445.9 / 240.6 ms and 253.5 / 193.1 ms.
+- **How that state ends**: with requests over 90 days running beside it, the job had summed the rest after 12.9 s and 29.4 s, and the last request over 100 ms came after 0.6 s and 24.5 s.
+  A new start instead summed the rest in 2.6 s and 9.2 s before it served.
+- **Same figures there too**: all 24 questions per volume were answered alike in every one of these states.
+- **Not measured**: the start of the production hub itself, and a first pass that runs into its 30 seconds; at the rate of the larger volume that takes about 2.9 million rows per source.

@@ -213,7 +213,7 @@ hub/stream,2026-12-26T18:12:29Z,165.177,4,fail,2027-01-10T00:00:00Z
 
 hub/stream: terminal,2026-12-25T03:53:59Z,15.366,4,pass,
 
-hub/subscriptions,2026-12-26T16:56:32Z,238.067,2,pass,
+hub/subscriptions,2026-12-26T19:37:29Z,223.160,2,pass,
 
 hub/supervision,2026-12-26T15:43:34Z,311.363,4,pass,
 
@@ -227,7 +227,7 @@ hub/telegram and telemetry,2026-12-25T19:35:36Z,79.670,2,pass,
 
 hub/urgency,2026-12-25T04:06:39Z,176.324,4,pass,
 
-hub/usage,2026-12-26T16:12:12Z,166.805,1,pass,
+hub/usage,2026-12-26T19:36:01Z,120.859,2,fail,2027-01-10T00:00:00Z
 
 hub/watchers and whiteboards,2026-12-25T14:37:54Z,66.177,2,pass,
 
