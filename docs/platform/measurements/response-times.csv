@@ -393,7 +393,7 @@ POST /v1/device/ci-placements/poll,2.7,2026-12-26T10:15:23.801Z,
 
 POST /v1/device/ci-placements/report,3.1,2026-12-26T10:15:23.351Z,
 
-POST /v1/device/ci-placements/room,8.0,2026-12-26T10:15:23.810Z,
+POST /v1/device/ci-placements/room,7.0,2026-12-26T21:04:41.020Z,
 
 GET /v1/device/ci-starts,2.3,2026-12-26T09:25:24.975Z,
 
@@ -437,17 +437,17 @@ GET /v1/device/github-identities/{id},3.5,2026-12-26T11:10:29.056Z,
 
 PUT /v1/device/github-identities/{id},5.4,2026-12-26T10:54:47.527Z,
 
-GET /v1/device/github-mirror/{owner}/{name}/actions/runs,0,0,
+GET /v1/device/github-mirror/{owner}/{name}/actions/runs,8.5,2026-12-26T22:13:32.951Z,
 
-GET /v1/device/github-mirror/{owner}/{name}/checks,0,0,
+GET /v1/device/github-mirror/{owner}/{name}/checks,7.3,2026-12-26T22:13:37.666Z,
 
-GET /v1/device/github-mirror/{owner}/{name}/issues/{number}/comments,0,0,
+GET /v1/device/github-mirror/{owner}/{name}/issues/{number}/comments,8.1,2026-12-26T22:13:42.413Z,
 
-GET /v1/device/github-mirror/{owner}/{name}/pulls,0,0,
+GET /v1/device/github-mirror/{owner}/{name}/pulls,7.1,2026-12-26T22:13:47.438Z,
 
-GET /v1/device/github-mirror/{owner}/{name}/pulls/{number},0,0,
+GET /v1/device/github-mirror/{owner}/{name}/pulls/{number},7.0,2026-12-26T22:13:52.159Z,
 
-GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews,0,0,
+GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews,8.4,2026-12-26T22:13:56.786Z,
 
 GET /v1/device/guest-links,2.9,2026-12-26T10:15:24.575Z,
 
@@ -1371,7 +1371,7 @@ GET /v1/workgroups/{wg}/deploy-targets,2.4,2026-12-26T10:53:08.488Z,
 
 POST /v1/workgroups/{wg}/deploy-targets,3.1,2026-12-26T10:53:38.757Z,
 
-GET /v1/workgroups/{wg}/device-candidates,4.2,2026-12-26T11:07:19.317Z,
+GET /v1/workgroups/{wg}/device-candidates,3.4,2026-12-26T21:04:34.831Z,
 
 PUT /v1/workgroups/{wg}/host,2.9,2026-12-26T09:27:04.050Z,
 
