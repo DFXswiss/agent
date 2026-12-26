@@ -6,10 +6,10 @@ for 38 VMs) and every task that started a subprocess failed with `EMFILE`.
 
 **Need** (`need`): what the largest build-out the runner allows can hold at once - `BASE_FILES` for the interpreter,
 its libraries, logs and hub connections, one per store connection (`store.pool.store_size`, write and read lane
-together), and `FILES_PER_VM` for every VM the host may ever run (`max_vms`: the count ceiling of `vm.capacity`,
-`MEMORY_OVERCOMMIT` times the memory in VMs of `MIN_VM_MIB` with their host share, which the admission keeps also on
-a measured host; session and work VMs alike). Measured: 38 VMs held about 100 descriptors beside the store, under 3
-per VM; `FILES_PER_VM` is 16.
+together), and `FILES_PER_VM` for every VM the host may ever run (`max_vms`:
+`MEMORY_OVERCOMMIT` times the memory in VMs of `MIN_VM_MIB` with their host share, session and work VMs alike; it only
+sizes this limit, the admission counts no VMs, ADR-2928). Measured: 38 VMs held about 100 descriptors beside the store,
+under 3 per VM; `FILES_PER_VM` is 16.
 **Limit** (`limit_for`): `RESERVE_FACTOR` times the need, at least `FLOOR`, rounded up to `STEP`.
 
 The daemon raises its own soft limit at start (`raise_limit`, so a runner started by hand gets the same; a soft limit
@@ -65,8 +65,8 @@ EXHAUSTED = {errno.EMFILE: "too_many_open_files", errno.ENFILE: "too_many_open_f
 
 
 def max_vms(memory_mib: int) -> int:
-    """The most VMs a host of `memory_mib` may ever run (at least 1): the count ceiling of the admission
-    (`vm.capacity.max_vms`), measured host or not."""
+    """The number of VMs the daemon's limits are sized for on a host of `memory_mib` (at least 1,
+    `vm.capacity.max_vms`)."""
     return capacity.max_vms(memory_mib)
 
 

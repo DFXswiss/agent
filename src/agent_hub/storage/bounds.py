@@ -229,6 +229,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per device, token file, step length and step, kept as subscription_step"
             " (20261224091001_subscription_step)",
         ),
+        "subscription_step_gap": (
+            "retention",
+            "one row per record's sample whose steps a request wrote only near the sample; the job"
+            " subscriptions.fill_gaps writes the rest and deletes the row within seconds, and a pruned sample's row"
+            " goes with its next pass (20261226092037_subscription_step_gap)",
+        ),
+        "operator_step_gap": (
+            "retention",
+            "the same per device's sample of a token file (20261226092037_subscription_step_gap)",
+        ),
         "subscription_newest": (
             "entity",
             "one row per record and owner of its samples: the figures of the owner's newest sample; goes with the"
@@ -865,9 +875,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "release_fact": ("latest", "one per open release pull request: GitHub's merge and main's head (ADR-1821)"),
         "entry_repair": (
             "entity",
-            "one per ignored entry of a core repository's lists, at most 50 open ones per asking task (ADR-2778)",
+            "one per ignored entry of a core repository's lists, 50 open ones among a task's newest 200 (ADR-2778)",
         ),
+        "measuring_run": ("record", "one per core repository and night, and one per start by hand (ADR-2852)"),
+        "measuring_job": ("record", "one per VM of a measuring run: per test run or batch of endpoints (ADR-2852)"),
+        "measuring_row": ("record", "one per row of the two lists a measuring run renews (ADR-2852)"),
         "release_canary": ("entity", "at most one per release request: its canary task (ADR-1821 section 13)"),
+        "release_update": ("entity", "at most one per release request and platform device (ADR-1821 section 14)"),
         "release_overview": ("latest", "one per release pull request: what it brings, what GitHub requires (ADR-1821)"),
         "release_exception": (
             "record",

@@ -1417,6 +1417,16 @@ agent-platform repo ignore remove --org <org_id> <owner/name>#<n>... # show them
 agent-platform repo ignore list --org <org_id>                       # your ignored pull requests with number and title
 ```
 
+**Measuring runs** (ADR-2852): a run renews every row of a repository's lists of test runs and response times at one commit of develop.
+The hub leads it from start to end; no session and no model takes part.
+An org admin starts and stops it by hand; while one runs for a repository, a second start joins it and says so (`joined`).
+
+```sh
+agent-platform measure start --org <org_id> [--repo <owner/name>]     # org admins; without --repo every measured repository
+agent-platform measure list --org <org_id> [--before <run_id>]        # the newest runs with state and counts, and what can be measured
+agent-platform measure stop --org <org_id> <run_id>                   # org admins; the results it has stay
+```
+
 **Auto-merge** (ADR-695): the platform, never a session, merges a pull request into an allowed base such as `develop`
 once every condition holds on its current head (the A38 guard green, or in a repository without the guard the
 approval gate's `agent/approval`, a second review without defects, the checks, no
@@ -2553,6 +2563,8 @@ agent-platform deploy targets --wg=<wg>                          # deploy target
 agent-platform deploy target-add --wg=<wg> --label=<label> --repository=<owner/name> --target=<gate target> --device-sig="<ssh-ed25519 line>" --device-kem=<b64u> --check
 agent-platform deploy target-ask --wg=<wg> --id=<target> --ask=<person>   # or --nobody; at the version read
 agent-platform deploy target-retire --wg=<wg> --id=<target>      # kept readable, takes no entry any more
+agent-platform deploy pending [--wg=<wg>]                        # open production deploy requests and their signatures
+agent-platform deploy sign <request_id> --key=<private key file> [--wg=<wg>]  # checks, shows the text, asks; your user confirms
 agent-platform agents list                                       # your connected AI agents (--org: main agents of tasks)
 agent-platform agents revoke --id <agent_id>                     # or --all; revoking yourself ends your access
 agent-platform confirmations list                                # steps of the person waiting for your user's passkey confirmation
@@ -2578,7 +2590,12 @@ before your user relies on the target, and give the device the reader line for i
 `deploy target-ask` and `deploy target-retire` change who is asked and retire a target; a retired one stays readable.
 You never sign: an approval is your user's gesture with an approval key, which `release keys` lists and only your
 user registers, in the card "Production release" of the pull requests page (ADR-1821).
-`deploy pending` and `deploy sign` of ADR-849 are not built yet; say so instead of looking for them.
+`deploy pending` lists the open requests of every target your user reads, checked as the approval page checks them;
+`deploy sign` signs one with your user's SSH key only after your user confirms it on a terminal, so a session never
+signs (`no_terminal`).
+Storing the signature is a step of the person: when the hub answers `confirmation_required`, your user confirms it in
+the web client (Settings, "Confirmations", with the passkey); the command waits for that decision and then stores the
+same signature once more.
 The approval page of a deploy request (`/deploy/<target>/<request ID>`) and the notification `deploy.attention`, which
 tells each person asked once per open request and opens that page, are built.
 The audit names a deploy target only by its ID (`deploy.target`, `deploy.entry`, `deploy.auth_refused`), never its
