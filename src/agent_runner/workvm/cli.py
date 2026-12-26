@@ -56,6 +56,10 @@ missing|unknown enabled=yes|no` first (HOT-60; the root maintenance builds a new
 device with work VMs), then `runner.workvm.image name=<name> state=<state> built_at=<UTC>` per row and
 `runner.workvm.images count=<n>`.
 
+A device that updates itself runs `install` through `main`, as root and from the approved commit's own source tree
+(`scripts/release/runner_update.py` `workvm_install`): this module and what `install` needs import only the standard
+library and the runner's own modules, never a package of the runner account's environment.
+
 Commands and file writes go through `Machine` (`default_machine()`, replaced by tests; legacy injection style,
 07-testing.md section 1); the effective UID comes from `Host.geteuid`.
 """
@@ -68,20 +72,20 @@ import dataclasses
 import hashlib
 import os
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
-from agent_runner.config import Config
+from agent_runner.config import Config, load_config
 from agent_runner.errors import RunnerError
-from agent_runner.identity import ensure_private_dir
-from agent_runner.vm import cli as vm_cli
 from agent_runner.vm.capacity import physical_memory_mib
-from agent_runner.workvm import accounts, firewall, image, service, unquota, volume
+from agent_runner.workvm import accounts, firewall, unquota, volume
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
@@ -174,7 +178,11 @@ def default_machine() -> Machine:
     )
 
 
-image_lima = vm_cli.make_lima  # the runner's own Lima (tests replace it)
+def image_lima(config: Config, env: Any) -> Any:
+    """The runner's own Lima (tests replace it)."""
+    from agent_runner.vm import cli as vm_cli  # noqa: PLC0415 - `main` runs without the runner's packages
+
+    return vm_cli.make_lima(config, env)
 
 
 def register(subparsers: Any) -> None:
@@ -186,7 +194,7 @@ def register(subparsers: Any) -> None:
     install.add_argument("--quota-gib", type=int, default=None, help=argparse.SUPPRESS)
     install.add_argument("--bandwidth-mbit", type=int, default=BANDWIDTH_MBIT, help="per slot and direction")
     install.add_argument("--plan", action="store_true", help="print what would change, change nothing")
-    install.set_defaults(handler=cmd_install)
+    install.set_defaults(handler=cmd_install, keep_running=False)
     uninstall = actions.add_parser("uninstall", help="remove everything install created and check it is gone (root)")
     uninstall.add_argument("--keep-volume", action="store_true", help="keep the APFS volume of the slot homes")
     uninstall.set_defaults(handler=cmd_uninstall)
@@ -487,7 +495,7 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
     _require_slots(config)
     machine = default_machine()
     run, out = machine.run, ctx.out
-    planned = _slot_accounts(config)
+    planned = _served(machine, _slot_accounts(config)) if args.keep_running else _slot_accounts(config)
     names = [account for _, account, _ in planned]
     sudoers_text = accounts.sudoers(args.runner_account, names)
     firewall.render([], None, args.bandwidth_mbit)  # validates the bandwidth before anything changes
@@ -534,6 +542,8 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
     # start there), then their processes - their VMs - end, while the old anchor still names them; the new anchor
     # blocks them entirely. The running daemon keeps its slot number until it restarts: starts there fail meanwhile.
     retired = _retired(config, run, len(planned))
+    if args.keep_running:
+        _refuse_running(machine, [account for account, _ in retired])
     wrapped = {slot.account: slot.uid for slot in slots}  # the UIDs written in: no lookup per call
     machine.write_file(accounts.WRAPPER_PATH, accounts.wrapper_script(wrapped), 0o755)
     out.fact("workvm.install", {"step": "wrapper", "path": accounts.WRAPPER_PATH})
@@ -562,6 +572,75 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
     return EXIT_OK
 
 
+def _unquota_host(machine: Machine) -> unquota.Host:
+    return unquota.Host(
+        run=machine.run,
+        read_file=lambda path: _read_or_none(machine, path),
+        write_file=machine.write_file,
+        repair=lambda: _repaired(machine),
+    )
+
+
+def _refuse_running(machine: Machine, retired: Sequence[str]) -> None:
+    """An installation no person started ends no VM: `workvm_slots_busy` while a retired account runs one (or anything
+    else but macOS's per-user services, `unquota.running`), also when that cannot be told."""
+    try:
+        busy = unquota.running(_unquota_host(machine), retired)
+    except RunnerError:
+        raise RunnerError("workvm_slots_busy", "unknown") from None
+    if busy:
+        raise RunnerError("workvm_slots_busy", busy[0])
+
+
+def _served(machine: Machine, planned: Sequence[tuple[int, str, int]]) -> Sequence[tuple[int, str, int]]:
+    """The slots an installation no person started keeps: those of `planned` a runner counts at its start
+    (`service.installed_slots`: from the first one on, as the installed wrapper names them, or beside a wrapper without
+    a table those whose account exists). A slot more would load an anchor the runner that just started does not know
+    (`anchor_mismatch`), and it would end every work VM; so more slots come only with `agent-runner workvm install`,
+    before a restart. All of `planned` on a device where none is installed yet, which is one without a wrapper; beside
+    a wrapper that names none of them (another `vm_prefix`, or no answer about the accounts) nobody can tell which
+    slots serve: `workvm_slots_busy unknown`."""
+    wrapper = _read_or_none(machine, accounts.WRAPPER_PATH)
+    named = accounts.wrapper_accounts(wrapper or "")
+    kept: list[tuple[int, str, int]] = []
+    for slot in planned:
+        if not (slot[1] in named if named is not None else _uid(machine.run, slot[1]) is not None):
+            break
+        kept.append(slot)
+    if not kept and wrapper is not None:
+        raise RunnerError("workvm_slots_busy", "unknown")
+    return kept or planned
+
+
+def check_slots(ctx: Any, *, restarts: bool = True) -> int:
+    """Read-only, before a device that updates itself restarts its runner: the new runner counts the installed slots
+    the settings on disk allow (`_served`; a changed memory reserve counts from a restart), and with fewer slots, or
+    with one the loaded anchor blocks as retired, it finds another boundary than its own (`anchor_mismatch`) and ends
+    every work VM until `install` ran. `workvm_slots_busy` while any slot account runs one, also when that cannot be
+    told. Settings that allow more slots than are installed change none (`_served`).
+
+    Without a restart (`restarts` false: the runner already runs the release) `install` would load an anchor the
+    runner, which still counts the slots of its start, does not know: it would end every work VM and start none until
+    a restart. So another number of slots is `workvm_slots_changed` then, whether a VM runs or not."""
+    if not _root(ctx):
+        raise RunnerError("workvm_root_required")
+    config: Config = ctx.config(require=frozenset())
+    _require_slots(config)
+    machine = default_machine()
+    planned = _served(machine, _slot_accounts(config))
+    slots = [(account, uid) for _, account, _ in planned if (uid := _uid(machine.run, account)) is not None]
+    retired = _retired(config, machine.run, len(planned))
+    blocked = firewall.retired_uids(_read_or_none(machine, firewall.ANCHOR_PATH) or "")
+    leaving = [account for account, uid in retired if uid not in blocked]
+    changed = [*leaving, *(account for account, uid in slots if uid in blocked)]
+    if changed and not restarts:
+        raise RunnerError("workvm_slots_changed", changed[0])
+    if changed:
+        _refuse_running(machine, [*(account for account, _ in slots), *leaving])
+    ctx.out.fact("workvm.check", {"result": "ok", "slots": len(slots), "leaving": len(leaving)})
+    return EXIT_OK
+
+
 def _retired(config: Config, run: firewall.Run, count: int) -> list[tuple[str, int]]:
     """The slot accounts beyond the first `count` that exist (account, UID): left by an earlier install with more."""
     found: list[tuple[str, int]] = []
@@ -584,12 +663,7 @@ def cmd_unquota(args: argparse.Namespace, ctx: Any) -> int:
     _require_slots(config)
     machine = default_machine()
     names = [account for _, account, _ in _slot_accounts(config)]
-    host = unquota.Host(
-        run=machine.run,
-        read_file=lambda path: _read_or_none(machine, path),
-        write_file=machine.write_file,
-        repair=lambda: _repaired(machine),
-    )
+    host = _unquota_host(machine)
     out = ctx.out
     if args.rollback:
         uuid = unquota.rollback(host, names)
@@ -742,6 +816,9 @@ def _left_over(machine: Machine, names: Sequence[str], group: str, *, with_volum
 
 
 def _image_log(config: Config) -> Callable[[str], None]:
+    from agent_runner.identity import ensure_private_dir  # noqa: PLC0415 - `main` runs without the runner's packages
+    from agent_runner.vm import cli as vm_cli  # noqa: PLC0415 - as above
+
     def log(text: str) -> None:
         ensure_private_dir(config.log_dir)
         descriptor = os.open(
@@ -754,6 +831,10 @@ def _image_log(config: Config) -> Callable[[str], None]:
 
 
 def cmd_image_build(args: argparse.Namespace, ctx: Any) -> int:
+    from agent_runner.identity import ensure_private_dir  # noqa: PLC0415 - `main` runs without the runner's packages
+    from agent_runner.vm import cli as vm_cli  # noqa: PLC0415 - as above
+    from agent_runner.workvm import image, service  # noqa: PLC0415 - as above
+
     config: Config = ctx.config(require=frozenset())
     ensure_private_dir(config.home)
     ensure_private_dir(config.tmp_dir)
@@ -790,6 +871,9 @@ def work_vms_enabled(config: Config) -> bool:
 
 
 def cmd_image_list(_args: argparse.Namespace, ctx: Any) -> int:
+    from agent_runner.vm import cli as vm_cli  # noqa: PLC0415 - `main` runs without the runner's packages
+    from agent_runner.workvm import image, service  # noqa: PLC0415 - as above
+
     config: Config = ctx.config(require=frozenset())
     with vm_cli.existing_store(config, ctx) as dsn:
         rows = [] if dsn is None else image.list_images(dsn)
@@ -816,3 +900,38 @@ def cmd_image_list(_args: argparse.Namespace, ctx: Any) -> int:
         )
     ctx.out.fact("workvm.images", {"count": len(rows)})
     return EXIT_OK
+
+
+def main(argv: Sequence[str]) -> int:
+    """`install` alone, without the runner's command line and its packages (module docstring): the facts on stdout, a
+    refusal as `runner.error code=<code> [name=<name>]` on stderr with exit 1. No person started it, so it ends no
+    running VM (`_refuse_running`) and adds no slot (`_served`). With `--check`, or `--check-running` when the
+    runner is not restarted, it changes nothing (`check_slots`)."""
+    parser = argparse.ArgumentParser(prog="workvm-install")
+    parser.add_argument("--runner-account", required=True)
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--check-running", action="store_true")
+    given = parser.parse_args(argv)
+    args = argparse.Namespace(
+        runner_account=given.runner_account,
+        quota_gib=None,
+        bandwidth_mbit=BANDWIDTH_MBIT,
+        plan=False,
+        keep_running=True,
+    )
+
+    def fact(name: str, fields: dict[str, object]) -> None:
+        print(f"runner.{name}", *(f"{key}={value}" for key, value in fields.items()), flush=True)
+
+    ctx = SimpleNamespace(
+        host=SimpleNamespace(geteuid=os.geteuid),
+        out=SimpleNamespace(fact=fact),
+        config=lambda require: load_config(os.environ, platform=sys.platform, require=require),
+    )
+    try:
+        if given.check or given.check_running:
+            return check_slots(ctx, restarts=not given.check_running)
+        return cmd_install(args, ctx)
+    except RunnerError as error:
+        print(f"runner.error code={error.code}" + (f" name={error.name}" if error.name else ""), file=sys.stderr)
+        return EXIT_FAILURE

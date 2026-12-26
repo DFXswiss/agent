@@ -296,10 +296,17 @@ export function FilterNotice({ state, id }: { readonly state: FilterState; reado
       data-testid="board.filters.refused"
       data-reason={state.reason}
     >
-      {state.reason === 'client' ? t('board.filters.client') : t('board.filters.problem', { problem: problem ?? '' })}
+      {problem === null ? t('board.filters.client') : t('board.filters.problem', { problem })}
     </p>
   );
 }
+
+/** The change `next` of what a list read, for the pages of the address `of` alone: an answer that arrives after the list
+ *  turned to another board or query, but before React ended the old read's effect, changes nothing. */
+export const onlyOf =
+  <T extends { readonly of: string }>(of: string, next: (was: T) => T) =>
+  (was: T): T =>
+    was.of === of ? next(was) : was;
 
 /** The hub's `query` of a read under the filter state, `undefined` while it is not settled (the read waits). */
 export function filterQuery(state: FilterState): string | null | undefined {

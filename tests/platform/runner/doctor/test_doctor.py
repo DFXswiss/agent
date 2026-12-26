@@ -1583,7 +1583,7 @@ def test_status_and_doctor_count_the_vms_per_guest_stand_and_the_disk_of_the_gol
         {"version": "2.1.330-0.12.0-20261130", "guest_version": "0.12.0", "state": "ready", "vms": 1,
          "supported": True, "role": "current"},
         {"version": "2.1.330-0.7.0-20261128", "guest_version": "0.7.0", "state": "retired", "vms": 0,
-         "supported": True, "role": "previous"},
+         "supported": True, "role": "unused"},
         {"version": "2.1.330-0.5.0-20261126", "guest_version": "0.5.0", "state": "retired", "vms": 0,
          "supported": True, "role": "unused"},
         {"version": "2.1.330-0.2.0-20261124-2", "guest_version": "0.2.0", "state": "retired", "vms": 2,
@@ -1597,14 +1597,14 @@ def test_status_and_doctor_count_the_vms_per_guest_stand_and_the_disk_of_the_gol
     [total] = [fact for fact in facts if fact["fact"] == "runner.status.goldens"]
     assert total["count"] == 6
     assert total["bytes"] == sized[0]["bytes"] + sized[1]["bytes"]
-    assert (total["unused"], total["unused_bytes"]) == (1, sized[1]["bytes"])
+    assert (total["unused"], total["unused_bytes"]) == (2, sized[1]["bytes"])
     assert (total["min_guest"], total["vms_unsupported"]) == ("0.3.0", 3)
     found = check_map(case.cli("doctor")[1])
     assert found["guest_stand"] == [("warn", "guest_unsupported", "3")]
-    assert found["golden_disk"] == [("warn", "unused", "1")]
-    # once the old VMs and the unused golden are gone: all supported, the space in MiB
+    assert found["golden_disk"] == [("warn", "unused", "2")]
+    # once the old VMs and the unused goldens are gone: all supported, the space in MiB
     case.sql("UPDATE runner.vm SET state = 'deleted' WHERE id <> 'vm-00000001'")
-    case.sql("DELETE FROM runner.golden WHERE version IN ('2.1.330-0.5.0-20261126', '2.1.330-0.2.0-20261124-2')")
+    case.sql("DELETE FROM runner.golden WHERE state = 'retired'")
     (lima / "golden-2.1.330-0.12.0-20261130" / "diffdisk").write_bytes(b"x" * (3 * checks.MIB))
     found = check_map(case.cli("doctor")[1])
     assert found["guest_stand"] == [("ok", "supported", "1")]

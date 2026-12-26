@@ -79,6 +79,9 @@ BOUNDS: dict[str, str] = {
     # (`CHANGES_MAX`, `more`)
     "/v1/orgs/{org}/repo-watches": "capped:50",
     "/v1/orgs/{org}/repo-overview": "capped:1000",
+    # ADR-2852: a page of `agent_hub.measuring.read.PAGE` (10) runs with its `next_before`, and the measured ones of the
+    # listed core repositories (a closed list of the repository)
+    "/v1/orgs/{org}/measuring-runs": "capped:100",
     # ADR-1137 section 7: the listed core repositories of `core_repos.json` (a closed list of the document), at most
     # 1000 pull requests or changes per page (`agent_hub.pulls.read.PULLS_MAX`, `CHANGES_MAX`, `more`, `next`), one
     # pull request with the checks of one head and its review comments
@@ -89,11 +92,15 @@ BOUNDS: dict[str, str] = {
     # pull request records: a page of `records.lists.PAGE` (50) records with its `next`, and the at most
     # `records.lists.MAX_FINDINGS` (50) findings of one record
     "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/records": "capped:50",
-    # the to-dos of a pull request and of a task: a page of `records.lists.PAGE` (50) to-dos with its `next`
+    # the to-dos of a pull request: a page of `records.lists.PAGE` (50) to-dos with its `next`; those of a task:
+    # `after` and `limit`, at most the same page (#2825)
     "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos": "capped:50",
-    "/v1/tasks/{task}/todos": "capped:50",
+    "/v1/tasks/{task}/todos": "paged",
     # ADR-2778: a page of the open assignments of a repository's ignored entries (`tasks.repairs.PAGE`) with its `next`
     "/v1/orgs/{org}/repairs/{owner}/{name}": "capped:200",
+    # ADR-2895: the ten ignored entries that count again first; a page of 100 rows of the lists with its `next`
+    "/v1/orgs/{org}/github/{owner}": "capped:10",
+    "/v1/orgs/{org}/github/{owner}/entries": "capped:100",
     "/v1/orgs/{org}/records/{record}/findings": "capped:50",
     # ADR-1516: the organization's one setting of at most `pulls.overview.MAX_REPOS` (50) repositories, and one count
     # per repository of that setting
@@ -117,6 +124,8 @@ BOUNDS: dict[str, str] = {
     "/v1/workgroups/{wg}/ci-starts": "capped:20",
     # ADR-2020 section 4 (ML-03): the device's queued orders, at most `agent_hub.launcher.orders.QUEUE_MAX` (32)
     "/v1/device/launcher/orders": "capped:32",
+    # ADR-1821 section 14: the device's one open update, at most `release.update.SIGNATURES` (16) approvals
+    "/v1/device/release-update": "capped:16",
     # ML-06, first part: the device's recent links, one per work VM, at most `agent_hub.guestlink.store.LINKS_MAX` (128)
     "/v1/device/guest-links": "capped:128",
     # ADR-2020 D-2020-8 (ML-05): the current and previous image of each kind and the 16 newest retired ones
@@ -404,6 +413,7 @@ BOUNDS: dict[str, str] = {
     # ADR-477: the breakdown holds at most 1000 sessions and 1000 work VMs; the summary covers all
     "/v1/tasks/{task}/consumption": "capped:1000",
     "/v1/tasks/{task}/contexts": "capped:1000",
+    # #2825: the links and the queue take a cursor and a `limit` too; without one they answer up to these bounds
     "/v1/tasks/{task}/links": "capped:1000",
     "/v1/tasks/{task}/operations": "paged",
     "/v1/tasks/{task}/queue": "capped:10000",

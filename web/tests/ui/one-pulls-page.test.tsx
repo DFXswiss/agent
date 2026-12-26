@@ -22,6 +22,7 @@ import { actors, idOf } from '../core/log/world';
 import { sealedRow } from '../core/pulls/rows';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { explained } from './explained';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
 const A = { repo: 'Org/App', number: 7 };
@@ -101,11 +102,12 @@ describe('the one page "Pull Requests" (switch on)', () => {
       'Open pull requests on GitHub per repository',
     );
     expect(screen.getByTestId('open-pulls.overview.figure.total')).toHaveTextContent('Open on GitHub');
-    // the workgroup's figures, labelled as what they count, and the sentence why the two "open" figures differ
+    // the workgroup's figures, labelled as what they count, and behind the (i) why the two "open" figures differ
     await waitFor(() => expect(screen.getByTestId('pulls.summary.figure.open')).toHaveTextContent('2'));
     expect(screen.getByTestId('pulls.summary.figure.open')).toHaveTextContent('Open, linked to tasks');
     expect(screen.getByTestId('pulls.summary.figure.stale')).toHaveTextContent('1');
-    expect(screen.getByTestId('pulls.one.differ')).toHaveTextContent('count different things');
+    expect(explained('open-pulls.section.info')).toContain('counts something else');
+    expect(screen.queryByText(/counts something else/)).toBeNull();
     // the filter at the very top with its choices and the hub's numbers per person (open, older than 24 h with
     // "should be 0" in the bad tone), and what it filters; no section "By responsible person" further down
     const chip = await screen.findByTestId('pulls.one.person');
@@ -118,7 +120,9 @@ describe('the one page "Pull Requests" (switch on)', () => {
     // jsdom has no layout, so its classes
     for (const name of ['min-h-11', 'min-w-11', 'justify-center']) expect(chip.classList).toContain(name);
     expect(chip.classList).not.toContain('min-w-0');
-    expect(screen.getByTestId('open-pulls.person.hint')).toHaveTextContent('filters everything this page shows');
+    expect(explained('open-pulls.person.info')).toContain(
+      'The filter applies to the chart, the figures and every list',
+    );
     expect(screen.queryByTestId('pulls.stale.people.table')).toBeNull();
     // the whole list; the merged ones with reviews or fixes pending; the lookup, the release and the link
     await waitFor(() => expect(within(screen.getByTestId('pulls.all')).getAllByTestId('pulls.item')).toHaveLength(2));
@@ -184,7 +188,7 @@ describe('the one page "Pull Requests" (switch on)', () => {
     await waitFor(() => expect(screen.getByTestId('pulls.summary.figure.open')).toHaveTextContent('0'));
     // the numbers of every person are gone while one is chosen, and stand again without a choice
     expect(screen.queryByTestId('pulls.one.people')).toBeNull();
-    expect(screen.getByTestId('open-pulls.person.hint')).toBeInTheDocument();
+    expect(screen.getByTestId('open-pulls.person.info')).toBeInTheDocument();
     await act(() => router.navigate(`/o/${t.org}/pulls`));
     expect(await screen.findByTestId('pulls.one.person')).toHaveAttribute('data-person', t.me.id);
     expect(t.store.getState().pulls.lists[figuresKey(t.wg)]?.openPeople).toEqual([{ person: t.me.id, count: 2 }]);
@@ -315,9 +319,9 @@ describe('the states of the one page', () => {
     });
     mount(t, ROUTES, `/o/${t.org}/pulls`);
     await waitFor(() => expect(within(screen.getByTestId('pulls.all')).getAllByTestId('pulls.item')).toHaveLength(1));
-    // without the hub's numbers per person the select of the filter stands alone, and its sentence with it
+    // without the hub's numbers per person the select of the filter stands alone, and its (i) with it
     expect(screen.queryByTestId('pulls.one.people')).toBeNull();
-    expect(screen.getByTestId('open-pulls.person.hint')).toBeInTheDocument();
+    expect(screen.getByTestId('open-pulls.person.info')).toBeInTheDocument();
     fail = true;
     fireEvent.click(screen.getByTestId('pulls.all.load-all'));
     // the failed read stands above the rows it could not extend

@@ -9,6 +9,7 @@ cover); it replaces and weakens no rule of them or of [ADR-863](863-heavy-suites
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) for `DFXswiss/agent`: fresh results of the heavy tests take the place of a heavy run on exactly the release head (section 4 item 2), the items per heavy suite and `release suites` are gone (sections 7 to 11).
 What a pull request and a release need says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone, since 2026-12-24 for every core repository: wherever this decision asks for heavy suites on the release head, fresh results of the heavy tests take their place.
 Section 3 stays as it is.
+Changed by the [amendment of 2026-12-26](#13-amendment-of-2026-12-26-the-release-gate-is-an-ordinary-check): the release gate runs like an ordinary check of the release pull request, and nothing repeats it by itself.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59) (its entry "Seit 2026-12-12 ADR-1065")
 - Deviates from DESIGN.md: no
@@ -17,7 +18,7 @@ Section 3 stays as it is.
   A feature pull request goes into `develop`; after the defect-free Review 1 comment of its head the light checks run as before and cover every light test the change touches, selected fail-closed.
   The release pull request `develop` -> `staging` runs only the light checks.
   Before every merge of the release pull request `staging` -> `main`, every heavy suite of the repository (full CI, end-to-end, visual and the others), each started by hand (in `DFXswiss/agent` through its release suites, sections 9 and 11), has passed on exactly its head, together with a release review and the Cloudflare security review of the released range.
-  A core repository without `staging` needs neither review for its release pull request `develop` -> `main` (owner decision of 2026-12-15).
+  A core repository without `staging` needs neither review for its release pull request `develop` -> `main` (owner decision of 2026-12-15); `DFXswiss/packages` has `staging` since 2026-12-26 (section 12).
   Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): in `DFXswiss/agent` fresh results of the heavy tests take the place of the heavy runs on a release head.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -76,6 +77,7 @@ Only the light checks as today: in `DFXswiss/agent` from the push run of its hea
 from the release pull request's own run.
 No review comments and no heavy suite: unchanged.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): nothing of it for `DFXswiss/agent`; the status `heavy results check` a person can post there informs and is required nowhere.
+Changed by section 12 for `DFXswiss/packages`.
 
 ### 4. Stage 3: release pull request into `main`
 
@@ -100,6 +102,7 @@ A core repository without `staging` (`DFXswiss/packages`, `DFXswiss/docs`) reach
 It needs only its own checks of that pull request: items 3 and 4 and the release gate (section 7) do not apply to it, and item 2 has nothing to run, since neither repository has a heavy suite.
 This is the owner's decision of 2026-12-15, asked whether to remove the release gate from `DFXswiss/packages` and whether that holds for `DFXswiss/docs` too: "ja, entfernen, auch für docs".
 Until then this section asked for both reviews there.
+Changed by section 12 for `DFXswiss/packages`, which has `staging` and a release gate since the owner's order of 2026-12-26; for `DFXswiss/docs` this stays.
 
 ### 5. The Cloudflare security review
 
@@ -158,7 +161,8 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): i
 
 ### 8. Amendment of 2026-12-16: green CI on the newest commit, the suites start by themselves
 
-Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the gate of `DFXswiss/agent` starts and requires no heavy suite on any head; its order without a cancelled check, its schedule and the rules of its records stay.
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the gate of `DFXswiss/agent` starts and requires no heavy suite on any head; its order without a cancelled check and the rules of its records stay.
+Changed by the [amendment of 2026-12-26](#13-amendment-of-2026-12-26-the-release-gate-is-an-ordinary-check): the gates of `DFXswiss/agent`, `DFXswiss/app` and `DFXswiss/wallet-api` run on no schedule and by no dispatch any more.
 
 The owner's words of 2026-12-16, in order:
 
@@ -261,7 +265,8 @@ So, changing only how section 7 shows the items:
 
 ### 11. Amendment of 2026-12-19: the default CI budget - the heavy suites start by hand again
 
-Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): `release suites` is removed, and no heavy suite is needed on the release head; the gate still starts none, and the budget, the light checks, the approvals and the schedule stay as written here.
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): `release suites` is removed, and no heavy suite is needed on the release head; the gate still starts none, and the budget, the light checks and the approvals stay as written here.
+Changed by the [amendment of 2026-12-26](#13-amendment-of-2026-12-26-the-release-gate-is-an-ordinary-check): no comment, no run of a light check and no schedule starts the gate of `DFXswiss/agent`, `DFXswiss/app` or `DFXswiss/wallet-api` any more, so the points here on what judges a head again no longer apply.
 
 The user's order of 2026-12-19: every push to `develop`, `staging` and `main`, with its release pull request updates
 and every automatic follow-up, stays at or under the default CI budget of `CONTRIBUTING.md` (600 runner-seconds),
@@ -303,6 +308,37 @@ So, superseding only the automatic starts of sections 8 and 9:
   so no gate file on `main`, `staging` or `develop` starts a suite.
 - Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): `platform-web` of the release suites also holds the checks that no push runs any more, the web and E2E static checks, the web consistency and UI tests and the release build checks of the web client, in its jobs `web`, `vitest` and the new `e2e static`.
   The gate requires `web` and `e2e static` by name (`REQUIRED_JOBS`), so a run of `platform-web` without one of them never passes; every job of the run must succeed, as before.
+
+### 12. Amendment of 2026-12-26: DFXswiss/packages releases through staging
+
+The owner's order of 2026-12-26: `DFXswiss/packages` gets the same release process as `DFXswiss/agent`.
+So the decision of 2026-12-15 in section 4 no longer holds for that repository; for `DFXswiss/docs` it stays.
+
+- Its changes reach `main` through `develop` -> `staging` -> `main`, and stage 3 asks there for the light checks, the release review and the Cloudflare security review of exactly the head.
+- In stage 2 its release pull request `develop` -> `staging` has only the source check `release source branch`; the merge into `staging` runs `PR CI` whole on the `staging` head, and stage 3 reads that run.
+  A merge through the hub also needs a green `PR CI` run of the `develop` head, which a person starts by hand on `develop` where the head has none.
+- Its gate, `.github/workflows/release-gate.yml`, has no item for heavy results, since the repository has no heavy suite.
+- It sets a commit status per item (`release gate / <item>`) next to `release gate`, as section 7 describes and the order asks; section 10 does not apply there.
+- The merge into `main` publishes nothing: the stable npm release stays a person's own dispatch.
+
+### 13. Amendment of 2026-12-26: the release gate is an ordinary check
+
+The owner's words: «Wiederholte Release-Prüfung soll es nicht geben, die soll prüfen wenn der commit gepusht wird, sonst nicht, einfach ganz normal wie immer»
+
+So the release gate of `DFXswiss/agent`, `DFXswiss/app` and `DFXswiss/wallet-api` runs when the release pull request `staging` -> `main` is opened or reopened, when a commit is pushed to it, and through GitHub's own re-run button.
+Nothing else starts it: no schedule, no comment, no run of another workflow, no dispatch and no poller in their place.
+
+- What relied on the other starts now needs a person's re-run of the check: the release review and the Cloudflare security review, which are recorded after the push;
+  a light check that ends after the gate's run or runs again; a run of the gate that broke or that GitHub dropped; and a result, a measurement or an ignored row whose time ended while the status was green.
+- Both reviews stay required on exactly the head.
+  Whoever merges re-runs the check once both are recorded and the light checks ended; until then the status is `pending` and holds the merge.
+- The 72 hours and `ignored_until` stay and are judged at the moment of the run.
+  A green status names no time and nothing ends it, so whoever merges long after the run re-runs the check first.
+- In `DFXswiss/agent` the newest run is the one to re-run: a re-run keeps the ID of its run, and an older run ends as superseded.
+- GitHub holds the first run of a release pull request the release automation opened until a person approves it or closes and reopens the pull request.
+- The gate of `DFXswiss/agent` runs the file and the scripts of the merge ref of the release pull request, whose tree is that of `staging`.
+  Every commit there came through a reviewed pull request, the gate judges no other head branch, and `release source branch` fails every pull request into `main` from another one.
+  So no pull request brings a gate of its own that lets it into `main`; what stays is the forged status of section 8.
 
 ## Consequences
 

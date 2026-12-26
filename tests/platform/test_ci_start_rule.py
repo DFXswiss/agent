@@ -67,6 +67,10 @@ CALLED_SUITES = HEAVY_SUITES | {"platform-guest-linux.yml", "platform-hub-volume
 volume run of the hub."""
 HEAVY_RESULTS_FILE = "heavy-results.yml"
 """The one workflow that runs every heavy suite, on a person's order, and enters the results (ADR-2559)."""
+DUE_TESTS_FILE = "due-tests.yml"
+"""The one workflow that runs single heavy test runs, the ones a branch touches, on a person's order (ADR-2968)."""
+BY_ORDER = CALLED_SUITES | {HEAVY_RESULTS_FILE, DUE_TESTS_FILE}
+"""Every workflow that runs heavy tests on a hosted runner; only an order of a person starts one."""
 HEAVY_RUNNER = {"group": "heavy-runner-${{ github.ref_name }}", "queue": "max"}
 """The group every job of a heavy workflow waits in: one hosted runner per branch, and so per pull request. Without
 `queue: max` a third waiting job would silently cancel the second one."""
@@ -157,18 +161,18 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "e3ac7fa9a82c44690d20f55ebd3d77842c6a33b750968779950522e2ba1546d2",
     "platform-release-source.yml": "8b467de2058f75b81628ae9d40d129013808f4a4be89d95a8545cf177d5152ed",
-    RELEASE_GATE_FILE: "9c9b1704fb7e944ddf6a226d7642c9258b5c2c0e961c544976a679420cf1c742",
+    RELEASE_GATE_FILE: "85a989d77406c472c6d7c75c7dc7e72d1f6ab21ad741b08705dfa468f952c5e6",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
 CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
-    "scripts/heavy_results_check.py": "f428e1c086bb10f532e2b0fe213474fb89560df900159b0a2dd2f53ab0d3d1ba",
+    "scripts/heavy_results_check.py": "3b66ba85ecc28d398036d1a0412872154b772cdb6808aa2087f5c258f42ce41a",
     "scripts/heavy_tests.py": "d74b82d9a50aa4b4917fe19ea4145044f6aa40dede17d17a6d3ef361e79f4b77",
     "scripts/last_test_results.py": "138a7eb941c4bb2b06f7af515e95a35bc11f64684774f7fe62c9b181a367beba",
-    "scripts/measure_response_time.py": "bd08b83de15ae5a27ffaa29f7a080fe55f3eb39f481da0cdd39e0eb2cbbd5e37",
-    "scripts/response_times.py": "c68200d4ad8a9cd91d24b009a55499071b14cc2a374518cba85d2f2a9718c3f8",
-    "scripts/response_times_check.py": "34a12ba5be07c963c35ee03d8e5ec28a76f3e6e6b767161134e30208626e573c",
+    "scripts/measure_response_time.py": "5ad4b0a397794c5129a13d604234d27929a83f9a4711831bf4f873bc11d39705",
+    "scripts/response_times.py": "5af0417e1414d5b45ab2b358e61939ec21ab983fc9bf02bf9272e01510f9fdbf",
+    "scripts/response_times_check.py": "641a06286f68c06a41cd4a7f47b3a887c579fb296c59a75bcf3bbdbb175e812e",
     "scripts/response_times_recorder.py": "29c0dc827adfc8fdb1283a9217da2361bede03b558ce17805e19436963decbb2",
     "tests/platform/hub_call_inventory.py": "a2c7f131311035e4c2af899f091b4d363050bab5eb095dad7fb5cdc5d29e317f",
 }
@@ -189,7 +193,7 @@ SCRIPT = re.compile(
 """A path of a repository script in a command."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "389077a7c5db695df250ec3ab2f822e5518db065e97a1cddeaefdcccf924dfd8",
+    f"{WF}ci-after-review-1.yml": "9281e6acb5b22d60b9e7a85c931f6d548d23194604a8d176ed02bf33079bfd23",
     f"{WF}ci-cancel.yml": "fd670803a0737b160a50c2133b68332ba166e8092f55e4a4ea2843efb803dde6",
     f"{WF}ci-cancel-test.yml": "c235e196adcce7163a125049754cce0d9492f04497aa64299f6876d8fb48dbcf",
     f"{WF}ci-cancel-platform-runner.yml": "a4b1e28bbccec9b0c7306e7cd03d699c425f76c8f53770ed64d6ab682775c14e",
@@ -199,8 +203,8 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
     f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
-    f"{WF}{RELEASE_GATE_FILE}": "85f433da315c8b6470a4d833dc07a0ba32691b7422e72b183d16ef76f44ec329",
-    f"{WF}{HEAVY_CHECK_FILE}": "cc0a053e4727b97ae5d64b2bbf1a114a95e089f18a71a8a51277883fcda9f022",
+    f"{WF}{RELEASE_GATE_FILE}": "304cfd07776bdb994c78a0a055420066036fa67de9fdd056a3c7d6f4bc27dfcb",
+    f"{WF}{HEAVY_CHECK_FILE}": "ca53e60fe493f4f455df0bd0e4c4047d0baf69d756ea732b987e6e9a527bb321",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -211,7 +215,7 @@ pin here is updated, so every change shows as a visible pin update in the pull r
 `platform-static` and `platform-pr-check` are not pinned whole; their structural checks stay."""
 RUNNERS = frozenset({"ubuntu-latest"})
 """The only runner of an automatically started light, control or gate job: a standard GitHub runner, no larger size."""
-GATE_SCRIPT_SHA256 = "c9aa56f5045d4e77e7387ccf789b35c2fbe286990ffed354fd7bd0de8bf68e18"
+GATE_SCRIPT_SHA256 = "cd8ca46eb2045df4831baffbfd93a2c0b3856521e1468f22e2fbd0bf0ad23a10"
 """SHA-256 of the exact text of the gate step's script (`run`, ADR-902): the whole script is pinned, so no part of it
 - its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - can change
 without the owner's review and a new pin here. Its behaviour is tested by running it with a fake `gh`."""
@@ -372,42 +376,16 @@ RELEASE_GATE = (
 )
 """The exact job condition of the release signal of the consumer example (`examples/a38-pr-event.yml`)."""
 RELEASE_GATE_CONDITION = (
-    "github.event_name == 'schedule' || "
-    "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || "
-    "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && "
-    "github.head_ref == 'staging' && github.base_ref == 'main') || "
-    "(github.event_name == 'issue_comment' && github.event.issue.pull_request && "
-    "(contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ') || "
-    "contains(github.event.changes.body.from, '<!-- A38-RELEASE-RECORD:v1 '))) || "
-    "(github.event_name == 'workflow_run' && "
-    "github.event.workflow_run.head_repository.full_name == github.repository && "
-    "github.event.workflow_run.head_branch == 'staging' && "
-    "!(github.event.workflow_run.event == 'push' && github.event.workflow_run.run_attempt == 1 && "
-    "(github.event.workflow_run.name == 'platform-static' || github.event.workflow_run.name == 'platform-pr-check')))"
+    "github.event.pull_request.head.repo.full_name == github.repository && "
+    "github.head_ref == 'staging' && github.base_ref == 'main'"
 )
-"""The exact job condition of the release gate: the schedule, a person's dispatch on main, the release pull request
-staging -> main of this repository, a comment on a pull request whose body holds the release-record marker or held it
-before the edit, or a requested, running or completed run of a light workflow on staging - except the
-first attempt of a light check's push run, which belongs to the staging push (default CI budget, ADR-1065 section 11);
-a re-run or a dispatched light run is judged, so no stale success stands. Any other
+"""The exact job condition of the release gate: the release pull request staging -> main of this repository. Any other
 pull request into main gets a skipped job, which posts no status; a skipped job counts as passed for a required
 workflow, so this job holds nothing for such a pull request by itself: the required workflow `release source branch`
 (`platform-release-source.yml`, `REFUSAL`), which runs on every pull request into main and fails for any head other
 than staging of this repository, blocks it. The status main requires stays missing only because the skipped job's check
 run (`release gate run`) carries no status context's name: a skipped check run named `release gate` would satisfy the
-required status `release gate`.
-A record comment on a pull request into
-develop takes a runner for seconds: the script judges the open release pull request again through the API (a stated
-deviation of ADR-902 like the gate's own review comments: it reads, builds nothing)."""
-RELEASE_GATE_FOLLOWS = [
-    "platform-static",
-    "platform-pr-check",
-]
-"""The workflows whose runs the release gate follows (`workflow_run`): the two light workflows it judges. It judges no
-run of a heavy suite (ADR-2559)."""
-RELEASE_GATE_FOLLOW_TYPES = ["requested", "in_progress", "completed"]
-"""The run events the release gate follows: a run that is requested, in progress or completed, so a light check shows
-`running` on the release head while it runs and its result once it ended (owner decision of 2026-12-14)."""
+required status `release gate`."""
 RELEASE_GATED: dict[tuple[str, str], str] = {(RELEASE_GATE_FILE, "gate"): RELEASE_GATE_CONDITION}
 """Every job that may take a runner on `pull_request`, with its exact condition."""
 REFUSAL = frozenset({("platform-release-source.yml", "source")})
@@ -644,6 +622,8 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     **{name: {"workflow_call": {}} for name in CANCEL_LINKS},
     # by hand only: every heavy suite on one commit of develop, and the pull request with their results
     "heavy-results.yml": {"workflow_dispatch": {"inputs": ["commit"]}},
+    # by hand only: the heavy test runs a branch touches, or the ones the input names (ADR-2968)
+    DUE_TESTS_FILE: {"workflow_dispatch": {"inputs": ["runs"]}},
     "platform-guest-linux.yml": HEAVY_TRIGGER_SET,
     # the volume run of the hub: by hand, with the ref it measures, or called by `heavy-results.yml`
     "platform-hub-volume.yml": {"workflow_dispatch": {"inputs": ["ref"]}, "workflow_call": CALL_TRIGGER},
@@ -653,15 +633,9 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
         # the dispatch of the release automation for the release pull request it opened (`SOURCE_DISPATCH`)
         "workflow_dispatch": {"inputs": ["pr"]},
     },
-    RELEASE_GATE_FILE: {
-        "pull_request": {"branches": ["main"], "types": SIGNAL_TYPES},
-        "issue_comment": {"types": ["created", "edited", "deleted"]},
-        "workflow_run": {"workflows": RELEASE_GATE_FOLLOWS, "types": RELEASE_GATE_FOLLOW_TYPES},
-        "workflow_dispatch": {},
-        # the fallback for a delayed or dropped event: the schedule judges the head again, often only after hours,
-        # off the full hour (ADR-1065 sections 8 and 11)
-        "schedule": {"cron": ["7,22,37,52 * * * *"]},
-    },
+    # an ordinary check of the release pull request: no schedule, no comment, no other run and no dispatch starts it
+    # (owner's order of 2026-12-26, ADR-1065 section 13)
+    RELEASE_GATE_FILE: {"pull_request": {"branches": ["main"], "types": ["opened", "reopened", "synchronize"]}},
     # by hand only: the heavy results check of the release pull request develop -> staging (ADR-2559)
     HEAVY_CHECK_FILE: {"workflow_dispatch": {}},
     # by hand also with the test files of a storage comparison
@@ -1295,20 +1269,13 @@ def _comment_and_run_breaches(name: str, jobs: dict[str, Any], on: dict[str, Any
     A38 guard, is removed (ADR-871 section 7, phase 3), and the approval gate of agent.dfx.swiss judges A38 on the
     platform, with no runner of this repository."""
     found: list[str] = []
-    allowed = {(GATE_FILE, GATE_JOB): GATE_CONDITION, (RELEASE_GATE_FILE, "gate"): RELEASE_GATE_CONDITION}
+    allowed = {(GATE_FILE, GATE_JOB): GATE_CONDITION}
     if "issue_comment" in on:
         for job_name, job in jobs.items():
             want = allowed.get((name, job_name))
             if want is None or normal(str(job.get("if") or "")) != normal(want):
                 found.append(f"{name}/{job_name}: takes a runner on issue_comment of an ordinary pull request")
-    if "workflow_run" in on and name == RELEASE_GATE_FILE:
-        # the release gate follows exactly the six workflows it judges, and only their runs on staging (its condition)
-        if (on.get("workflow_run") or {}) != {"workflows": RELEASE_GATE_FOLLOWS, "types": RELEASE_GATE_FOLLOW_TYPES}:
-            found.append(f"{name}: workflow_run follows {on.get('workflow_run')}, not the six judged workflows")
-        for job_name, job in jobs.items():
-            if (job_name, normal(str(job.get("if") or ""))) != ("gate", normal(RELEASE_GATE_CONDITION)):
-                found.append(f"{name}/{job_name}: takes a runner on workflow_run of an ordinary pull request")
-    elif "workflow_run" in on:
+    if "workflow_run" in on:
         follows = (on.get("workflow_run") or {}).get("workflows")
         found.append(f"{name}: workflow_run follows {follows}; no workflow of this repository follows another")
         for job_name in jobs:
@@ -1653,7 +1620,7 @@ def _job_group_breaches(name: str, where: str, job: dict[str, Any]) -> list[str]
     run."""
     if where == f"{name}/{dispatch_status.CANCELLED_JOB}":
         return [f"{where}: the status of a cancelled run waits in a group"] if "concurrency" in job else []
-    if name in CALLED_SUITES | {HEAVY_RESULTS_FILE}:
+    if name in BY_ORDER:
         return _heavy_runner_breaches(where, job, HEAVY_RUNNER_OF.get(name, HEAVY_RUNNER))
     if "concurrency" in job and name not in CANCEL_LINKS:
         return [f"{where}: job-level concurrency"]
@@ -1979,14 +1946,14 @@ def test_the_adr_s_rule_names_the_review_process_exception() -> None:
 def test_every_allowlisted_workflow_exists() -> None:
     names = set(committed())
     allowlisted = LIGHT_FILES | HEAVY_SUITES | CONTROL | DEPLOY | set(SERIALIZED_GROUPS) | CANCELLERS | {GATE_FILE}
-    assert allowlisted | CALLED_SUITES | {HEAVY_CHECK_FILE} <= names
+    assert allowlisted | BY_ORDER | {HEAVY_CHECK_FILE} <= names
 
 
 def test_only_an_order_of_a_person_starts_a_heavy_suite() -> None:
     """ADR-2559: by hand, or called by `heavy-results.yml`, which starts only by hand as well. No other workflow calls
     one, and no step of any workflow dispatches one."""
     workflows = committed()
-    for name in sorted(CALLED_SUITES | {HEAVY_RESULTS_FILE}):
+    for name in sorted(BY_ORDER):
         assert set(triggers(workflows[name])) <= MANUAL, name
     called: dict[str, set[str]] = {}
     for name, data in workflows.items():
@@ -1996,7 +1963,7 @@ def test_only_an_order_of_a_person_starts_a_heavy_suite() -> None:
                 called.setdefault(name, set()).add(file)
             for step in job.get("steps") or []:
                 run = str(step.get("run") or "")
-                named = [suite for suite in (*CALLED_SUITES, HEAVY_RESULTS_FILE) if suite in run]
+                named = [file for file in BY_ORDER if file in run]
                 assert not (named and STARTS.search(run)), (name, job_name)
     assert called == {
         HEAVY_RESULTS_FILE: CALLED_SUITES - {"platform-guest-linux.yml"},
@@ -2053,15 +2020,25 @@ OLD_GATE = (
 CHECKOUT_ACTION = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 SETUP_PYTHON_ACTION = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
 SETUP_NODE_ACTION = "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
+CACHE_RESTORE_ACTION = "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+CACHE_SAVE_ACTION = "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+"""The restore and the save half of actions/cache v6.1.0, the commit the heavy workflows pin: each one's `runs` is
+`main` alone, no `pre` and no `post` (ADR-2775)."""
 LIGHT_ACTIONS: dict[str, frozenset[str]] = {
-    # ADR-1998: static runs Python lint and types alone, so it needs no setup-node any more
-    "platform-static.yml/static": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION}),
-    # setup-python v7.1.0 for the fast consistency tests of the platform, setup-node v7.2.0 for those of the web client
-    # and the release build checks of the web client (each one's `runs`: `main` and `post`, no `pre`); each part runs
-    # on a runner of its own, and the job `check` after them checks out nothing (ADR-1998, amendment on runners of
-    # their own)
-    "platform-pr-check.yml/platform": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION}),
-    "platform-pr-check.yml/web": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION, SETUP_NODE_ACTION}),
+    # ADR-2775: the static checks run in the part `platform` of platform-pr-check; the job `static` checks out nothing
+    # and uses no action
+    "platform-static.yml/static": frozenset(),
+    # setup-python v7.1.0 for the static checks and the fast consistency tests of the platform, setup-node v7.2.0 for
+    # those of the web client and the release build checks of the web client (each one's `runs`: `main` and `post`, no
+    # `pre`); each part runs on a runner of its own, and the job `check` after them checks out nothing (ADR-1998,
+    # amendment on runners of their own). ADR-2775: the part `platform` restores and saves its Python environment and
+    # mypy's cache, the part `web` only restores the environment.
+    "platform-pr-check.yml/platform": frozenset(
+        {CHECKOUT_ACTION, SETUP_PYTHON_ACTION, CACHE_RESTORE_ACTION, CACHE_SAVE_ACTION}
+    ),
+    "platform-pr-check.yml/web": frozenset(
+        {CHECKOUT_ACTION, SETUP_PYTHON_ACTION, SETUP_NODE_ACTION, CACHE_RESTORE_ACTION}
+    ),
     "platform-pr-check.yml/check": frozenset(),
 }
 """The only actions each light job may use, by exact name and commit: the ones it uses today. None has a `pre`
@@ -2339,7 +2316,13 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     (
         "D-gate-follows-a-heavy-suite",
         RELEASE_GATE_FILE,
-        lambda d: d[True]["workflow_run"]["workflows"].append("test"),
+        lambda d: d[True].update({"workflow_run": {"workflows": ["test"], "types": ["completed"]}}),
+        "trigger set changed",
+    ),
+    (
+        "D-gate-on-a-schedule",
+        RELEASE_GATE_FILE,
+        lambda d: d[True].update({"schedule": [{"cron": "*/15 * * * *"}]}),
         "trigger set changed",
     ),
     (
@@ -3631,6 +3614,24 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "not in the group of the one heavy runner",
     ),
     (
+        "K-due-tests-without-the-group",
+        DUE_TESTS_FILE,
+        lambda d: d["jobs"]["due-tests"].pop("concurrency"),
+        "not in the group of the one heavy runner",
+    ),
+    (
+        "K-due-tests-beside-an-older-run-of-the-branch",
+        DUE_TESTS_FILE,
+        lambda d: d["concurrency"].update({"cancel-in-progress": False}),
+        "(cancel-in-progress)",
+    ),
+    (
+        "D-due-tests-on-pull-request",
+        DUE_TESTS_FILE,
+        lambda d: d[True].update({"pull_request": {"branches": ["develop"]}}),
+        "trigger set changed",
+    ),
+    (
         "K-heavy-job-that-cancels-a-waiting-one",
         HEAVY_RESULTS_FILE,
         lambda d: d["jobs"]["enter"]["concurrency"].pop("queue"),
@@ -4184,6 +4185,12 @@ def _status(workflow: str, state: str, description: str) -> list[str]:
 
 PENDING = "dispatched after Review 1; waiting for the run"
 REFUSED = "the gate's dispatch failed"
+REPORTING = frozenset(
+    name
+    for name in LIGHT_FILES
+    if f"CONTEXT: {dispatch_status.GATE_CONTEXTS[name]}" in (WORKFLOWS / name).read_text(encoding="utf-8")
+)
+"""The committed light workflows whose file names the context the gate posts, so the gate posts `pending` for them."""
 
 
 def test_each_dispatch_posts_pending_right_before_it_on_the_head(tmp_path: Path) -> None:
@@ -4194,8 +4201,12 @@ def test_each_dispatch_posts_pending_right_before_it_on_the_head(tmp_path: Path)
     assert _dispatched(calls) == sorted(LIGHT_FILES)
     expected: list[list[str]] = []
     for call in calls:
-        expected += [_status(call[2], "pending", PENDING), call]
+        # platform-static names no context since ADR-2775: the part `platform` of platform-pr-check posts it
+        if call[2] in REPORTING:
+            expected.append(_status(call[2], "pending", PENDING))
+        expected.append(call)
     assert writes == expected
+    assert sorted(REPORTING) == ["platform-pr-check.yml"]
 
 
 def test_a_refused_dispatch_posts_error_and_fails_the_gate(tmp_path: Path) -> None:
@@ -4218,12 +4229,12 @@ def test_an_already_dispatched_workflow_gets_no_status(tmp_path: Path) -> None:
         "head_repository": {"full_name": "DFXswiss/agent"},
         "head_branch": "feature",
         "head_sha": HEAD,
-        "display_title": f"platform-pr-check for {HEAD}",
+        "display_title": f"platform-static for {HEAD}",
     }
     writes: list[list[str]] = []
-    calls = run_gate(tmp_path, comments=[review_comment()], dispatches={"platform-pr-check.yml": [run]}, writes=writes)
-    assert _dispatched(calls) == ["platform-static.yml"]
-    assert writes == [_status("platform-static.yml", "pending", PENDING), calls[0]]
+    calls = run_gate(tmp_path, comments=[review_comment()], dispatches={"platform-static.yml": [run]}, writes=writes)
+    assert _dispatched(calls) == ["platform-pr-check.yml"]
+    assert writes == [_status("platform-pr-check.yml", "pending", PENDING), calls[0]]
 
 
 def test_a_skipped_workflow_and_a_stopped_gate_post_no_status(tmp_path: Path) -> None:
@@ -4239,10 +4250,11 @@ def test_a_skipped_workflow_and_a_stopped_gate_post_no_status(tmp_path: Path) ->
 
 def _without_report(name: str) -> str:
     """The committed light workflow as a branch from after ADR-902 but before ADR-2111 holds it: it declares the
-    input `head`, and no step posts the status of its dispatch."""
+    input `head`, and no step posts the status of its dispatch (platform-static posts none since ADR-2775)."""
     text = (WORKFLOWS / name).read_text(encoding="utf-8")
     kept = [line for line in text.splitlines(keepends=True) if not line.strip().startswith("CONTEXT: ")]
-    assert len(kept) == len(text.splitlines(keepends=True)) - 2
+    contexts = [job for file, job in dispatch_status.LIGHT_CONTEXTS if file == name]
+    assert len(kept) == len(text.splitlines(keepends=True)) - 2 * len(contexts)
     return "".join(kept)
 
 
@@ -4269,14 +4281,23 @@ def test_a_refused_dispatch_of_a_head_without_the_report_step_posts_no_status(tm
 
 def test_only_the_head_with_the_report_step_gets_the_pending(tmp_path: Path) -> None:
     writes: list[list[str]] = []
+    # the committed platform-static.yml names no context since ADR-2775, so it is its own copy without the report
     files = {"platform-static.yml": _without_report("platform-static.yml")}
-    calls = run_gate(tmp_path, comments=[review_comment()], workflow_files=files, writes=writes)
+    assert files["platform-static.yml"] == (WORKFLOWS / "platform-static.yml").read_text(encoding="utf-8")
+    output: list[str] = []
+    calls = run_gate(tmp_path, comments=[review_comment()], workflow_files=files, writes=writes, output=output)
     by_name = {call[2]: call for call in calls}
     assert writes == [
         _status("platform-pr-check.yml", "pending", PENDING),
         by_name["platform-pr-check.yml"],
         by_name["platform-static.yml"],
     ]
+    # the gate's line names who posts the context instead (ADR-2775), not a branch from before ADR-2111 alone
+    assert (
+        f"ci after review 1: platform-static.yml at {HEAD} posts no commit status itself: the part `platform` of "
+        f"platform-pr-check posts {dispatch_status.STATIC_CONTEXT} "
+        "(ADR-2775; a branch from before ADR-2111 posts none)"
+    ) in output[0]
 
 
 @pytest.mark.parametrize(
@@ -5203,8 +5224,10 @@ ACTIONS_RULE = (
     "No action may run before it either: an action's `pre` hook (`runs.pre` of a JavaScript action, "
     "`pre-entrypoint` of a container action) runs before the first step and could write `BASH_ENV` or `PATH` "
     "through `$GITHUB_ENV` and `$GITHUB_PATH` or start a container, so each light job may use only the actions it "
-    "uses today, pinned by exact name and commit (`actions/checkout` in both, `actions/setup-python` in both and "
-    "`actions/setup-node` in both for web checks; none has a `pre` hook), and every other `uses:` - another "
+    "uses today, pinned by exact name and commit (`actions/checkout` and `actions/setup-python` in the parts of "
+    "platform-pr-check, `actions/setup-node` in its part for web checks, and `actions/cache/restore` and "
+    "`actions/cache/save` for the caches of ADR-2775, while the job `static` of platform-static uses none since "
+    "ADR-2775; none has a `pre` hook), and every other `uses:` - another "
     "action or ref, a local `./` "
     "action, a `docker://` image or a called workflow - is refused."
 )
@@ -7381,19 +7404,9 @@ def test_the_required_light_check_runs_the_static_checks_of_the_web_client() -> 
     verdict = _named_step(None, "check", "Every part that had to run passed")
     assert "alone" not in verdict["run"]
     assert set(verdict["env"]) == {"PLATFORM", "WEB"}
-    static = committed()["platform-static.yml"]["jobs"]["static"]["steps"]
-    # the last step after the checks posts a dispatched run's result as its commit status (ADR-2111)
-    assert static[-1] == dispatch_status.light_final("platform-static.yml", "static")
-    assert static[-2] == {
-        "name": "Static checks for this branch",
-        "run": "make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint",
-    }
-    assert [step for step in static if "uses" in step and step["uses"] == SETUP_NODE_ACTION] == []
-    runs = [str(step.get("run") or "") for step in static]
-    assert not any("npm" in run or "platform-static-web" in run or "light_consistency" in run for run in runs)
     index = steps.index(step)
     assert any(item.get("uses") == SETUP_NODE_ACTION for item in steps[:index])
-    install = {"if": NEED_CONDITION, "run": 'python3 -m pip install -q -e ".[platform,platform-test]"'}
+    install = {"if": NEED_CONDITION, "run": 'python3 -m pip install -q -e ".[platform,platform-test,login]"'}
     assert install in steps[:index]
     makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
     assert _make_rule(makefile, "platform-static-web") == (" ".join(WEB_STATIC_RECIPES), ())
@@ -7412,6 +7425,32 @@ def test_the_required_light_check_runs_the_static_checks_of_the_web_client() -> 
     )
     assert not HEAVY_COMMAND.search(step["run"])
     assert violations(committed()) == []
+
+
+def test_the_part_platform_runs_the_static_checks_and_platform_static_none() -> None:
+    """ADR-2775: the static checks run in the part `platform`, right after its install and before its consistency tests;
+    its last step posts their result as the commit status of a dispatched run (ADR-2111), after the saves of the two
+    caches and the time of the part. platform-static runs its head check and one shell step."""
+    platform = _pr_check_steps(job="platform")
+    checks = {
+        "name": "Static checks for this branch",
+        "id": "static",
+        "run": "make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint",
+    }
+    at = platform.index(checks)
+    assert platform[at - 1] == {"run": 'python3 -m pip install -q -e ".[platform,platform-test,login]"'}
+    assert platform[at + 1]["name"] == "The fast consistency tests of the platform"
+    assert [step.get("uses") for step in platform[at + 2 : at + 4]] == [CACHE_SAVE_ACTION, CACHE_SAVE_ACTION]
+    assert platform[-2]["name"] == "The time of this part"
+    assert platform[-1] == dispatch_status.light_final("platform-pr-check.yml", "platform")
+    assert [step for step in platform if "uses" in step and step["uses"] == SETUP_NODE_ACTION] == []
+    runs = [str(step.get("run") or "") for step in platform]
+    assert not any("npm" in run or "platform-static-web" in run for run in runs)
+    static = committed()["platform-static.yml"]["jobs"]["static"]["steps"]
+    assert static[0] == RACE_STEP
+    assert len(static) == 2
+    assert set(static[1]) == {"name", "run"}
+    assert static[1]["run"].startswith("echo ")
 
 
 def test_without_the_web_static_step_the_pin_fails() -> None:
