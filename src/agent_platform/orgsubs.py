@@ -11,8 +11,9 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   name `title` (`subaddresses.own_title`: its address, else why there is none with its ID), the organization's
   subscriptions of the second agent program (`program_subscriptions`, ADR-1882 as amended on 2026-12-24: the primary
   one first, each with its name, note, status, state and need, `same_account_as` for a second login of one account;
-  managed by their ID as the others, a new one is `subscriptions add --for-org <org> --program`), `rotation_due`, and -
-  only while the
+  managed by their ID as the others, a new one is `subscriptions add --for-org <org> --program`), `rotation_due`,
+  `unchecked` (only while the hub has not checked the signature of some of them yet: their IDs; it makes the checks
+  right after the answer, ADR-1882 "Built: a limit per program" point 7), and - only while the
   organization holds a KAS login (ADR-418 as amended on 2026-12-23) - that login apart (`kas`: ID and version only,
   also while `org_kas` or `org_subscriptions` is off, when no command shows it); without one the answer is that of
   before.
@@ -111,7 +112,7 @@ from agent_platform.reader import excluded
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
 from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json
 from agent_runner.crypto.errors import CryptoError
-from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.log.state import DEVICE
 from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers, revoked_agents
 
@@ -119,6 +120,8 @@ KIND = subscriptions.KIND
 KAS = "kas"
 ORG = "org"
 DOMAIN_MAX = 253
+UNCHECKED_MAX = 401
+"""The most records `unchecked` names (`contracts/api/org-subscriptions.response.json`): the limits of both programs."""
 KEY_MISSING = subscriptions.KEY_MISSING
 """The code of an organization's epoch above every epoch of its key the caller holds (`with_keys`, `key_behind`)."""
 
@@ -497,6 +500,7 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     # one request: the rows with every record sealed as stored (`records=sealed`), opened here - never a read per row
     answer = account.call("GET", f"{_base(org)}/subscriptions?records=sealed")
     rows = rows_of(answer, "subscriptions")
+    open_checks = _open_checks(answer)
     records = answer.get("records")
     sealed = {
         str(item.get("id")): item.get("record")
@@ -549,7 +553,25 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     }
     if kas is not None:  # only while the organization holds a KAS login: without one the answer of before
         listed["kas"] = kas
+    if open_checks:  # only while a check is open, never from an older hub
+        listed["unchecked"] = open_checks
     return listed
+
+
+def _open_checks(answer: dict[str, Any]) -> list[str]:
+    """The subscriptions whose signature check the hub has not made yet (`unchecked`), none from an older hub, which
+    sends no such field; one that breaks the contract is `response_invalid`, as `rows_of` answers a malformed list."""
+    if "unchecked" not in answer:
+        return []
+    found = answer["unchecked"]
+    if not isinstance(found, dict) or set(found) != {"count", "subscriptions"}:
+        raise unverified("response_invalid")
+    count, named = found["count"], found["subscriptions"]
+    if not isinstance(named, list) or len(named) > UNCHECKED_MAX or not all(is_uuid7(record) for record in named):
+        raise unverified("response_invalid")
+    if type(count) is not int or count != len(named):  # `False == 0`: a boolean is no count
+        raise unverified("response_invalid")
+    return named
 
 
 def _program_list(account: Account, org: str, answer: dict[str, Any], keys: dict[int, bytes]) -> list[dict[str, Any]]:

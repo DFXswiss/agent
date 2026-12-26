@@ -144,6 +144,7 @@ With them the job `pulls.read` reconciles every listed repository every 60 secon
      `writer=yes` makes this installation the merge executor's token source where no shared provider is configured (ADR-1778 section 5); the read-only reader App of PRD gets `writer=no`.
      The record guards against a credential copied or configured by mistake; it is not signed, so whoever can set the hub's environment is trusted with it.
 5. Restart the hub; no line `agent-hub: github.credential_not_loaded` may appear, and the summary route `GET /v1/orgs/{org}/pulls/summary` names every core repository with its `read_at`, and an error per repository (`not_installed`, `forbidden`, `alias_unmapped`) says what is missing.
+   A repository whose entry of `core_repos.json` says `when: reached` (`21gifts/app`, `21gifts/api`) is missing there without an error until the App reaches it ([ADR-2869](../adr/2869-a-core-repository-of-a-second-organization-counts-once-the-app-reaches-it.md)).
 
 These settings are only for a hub without the one App of DFX Agent (ADR-1759): where `AGENT_HUB_DFX_APP_KEY_SOCKET` is set, the core pull reader, the glance and the central builds read through that App.
 The hub then refuses to start while any of `AGENT_HUB_GITHUB_APP_ID`, `AGENT_HUB_GITHUB_APP_INSTALLATION_ID` and `AGENT_HUB_GITHUB_APP_KEY` is set next to it (no parallel credentials).
@@ -406,6 +407,16 @@ It keeps the App's webhook on an `owner` hook; its only deadline is the one betw
   Such a choice is also the installation the hub would act with for that organization (ADR-1759 section 1), and the provider accepts only an installation on an account of type Organization, so an account of a person can be chosen for the deliveries but never acted with.
   From then on the acceptance query of step 5 of the steps 1 to 7 above names an acceptance an organization gives after this step, for a chosen installation; an acceptance given before it, in step 8, was refused and is never stored, and step 8's check at GitHub stays its only check.
 
+*A further installation of the App on another GitHub account ([ADR-2842](../adr/2842-the-hub-acts-through-further-installations-of-its-app.md)).*
+The hub then also acts for the repositories of that account; it needs no key, no setting and no restart, and it is independent of the steps above.
+
+1. The owner of the other account installs the App at GitHub for exactly the repositories the hub should reach ("Only select repositories") and notes the installation's ID, the number at the end of the address of its settings page.
+2. The ID of the account is `id` in `https://api.github.com/orgs/<login>`.
+3. An active admin of the provider's organization sends the choice as it stands (the choices query above) with the whole list of further installations, for example with `agent-platform api PUT /v1/github-identities/<id>/installation --body '{"installation_id": <unchanged>, "account_id": <unchanged>, "further": [{"installation_id": <new>, "account_id": <new>}]}'`.
+   The answer shows the choice and the list as the hub keeps them.
+4. Check, within five minutes, in the hub's log: `dfx_app.further ok installation_id=<new> account_id=<new> repositories=<count>`; `dfx_app.further refused` names the reason.
+   Way back: the same request with the list without that entry; the first installation is untouched either way.
+
 Never:
 
 - change or clear the installation choice of the provider's organization (`PUT /v1/github-identities/{id}/installation` on its company record of the App), and never give that organization a second company record of the App with another choice;
@@ -660,10 +671,11 @@ None of them holds a request's content, a path ID, a token, a client address or 
 - `hub.device_connections`: one line per start, before the hub listens (`agent_hub.device.rehearsal`): how many of the 10 connections of the device calls have the statements of `GET /v1/device/state` prepared.
   Example: `hub.device_connections prepared=7 unprepared=3 failed=0 devices=2 ms=5003 error=-` (WARNING).
   It is a WARNING on an error, when the limit of 5 s was reached, or when one stayed unprepared although there was a device to read; else INFO.
-  The hub serves in every case: an unprepared connection only makes its own first requests slower.
+  The hub serves in every case: the first request on an unprepared connection prepares its statements and is slower for it.
   `unprepared` without `failed` is the limit; the start then took about 5 s longer than without the preparation.
   `error` names the class and the SQLSTATE of the first failure: `55P03` is a lock not granted within 10 ms, for example during `agent-hub storage-reclaim`, `57014` a statement over 90 ms; another SQLSTATE that repeats is a defect of a statement of the device state.
-  The line counts the connections of the start alone: one the pool opens later, in place of an expired or broken one, is never prepared and not counted, and a request that rolls back drops what was prepared on its connection.
+  The line counts the connections of the start alone: one the pool opens later, in place of an expired or broken one, is not counted, and a request that rolls back drops what was prepared on its connection.
+  In both cases the next request that reads the state on that connection prepares its statements.
 
 Reading them for a period in which the health check failed:
 

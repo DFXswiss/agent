@@ -8,7 +8,8 @@
 name is `400 request_invalid`, checked by the route), in `hub.device.vm_class`, the device's one stored class
 (`agent_hub.vm_size.class_sql`; the hub derived it once from the chip, ADR-1085 D15), and writes the audit row
 `device.vm_class {vm_class, previous}` (`previous` the class the device had, null for none); the same choice again
-writes nothing (`changed: false`). The device row is locked while it changes.
+writes nothing (`changed: false`). The device row is locked while it changes
+(`agent_hub.platform.pause.DEVICE_ROW_LOCK`, before the audit lock).
 
 What the class does lies with its readers, on every placement and every booking: the device state names it to the
 runner with every session (`vm_class` next to `vm_cpus`, `agent_hub.sessions.device_state`), which creates a new VM with
@@ -30,7 +31,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.errors import HubError
 from agent_hub.platform.fleet import is_admin
-from agent_hub.platform.pause import OPERATOR_ROLES
+from agent_hub.platform.pause import DEVICE_ROW_LOCK, OPERATOR_ROLES
 
 Connection = psycopg.Connection[Any]
 ACTION = "device.vm_class"
@@ -41,7 +42,7 @@ def set_class(connection: Connection, user: UUID, device: UUID, *, vm_class: str
     if not is_admin(connection, user, OPERATOR_ROLES):
         raise HubError("forbidden")
     row = connection.execute(
-        f"SELECT {vm_size.class_sql('d')} FROM hub.device d WHERE d.id = %s AND d.state <> 'removed' FOR UPDATE",
+        f"SELECT {vm_size.class_sql('d')} FROM hub.device d WHERE d.id = %s AND d.state <> 'removed' {DEVICE_ROW_LOCK}",
         (device,),
     ).fetchone()
     if row is None:

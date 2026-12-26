@@ -3,16 +3,22 @@
 **`create_task`** (`POST /v1/tasks`, `wg:write`): the body is `{task_id, wg_id, events:[task.meta, prompt]}`; both
 events must be wg-scope events of that workgroup that name the task (`400 request_invalid` with the pointer
 otherwise). One transaction (03-api.md section 4.6.1 step 3): the events through `append_events`, the task
-(`scheduling`, first `task_transition`), the main session (`requested`, depth 0, `claude-code`), the scheduler's
-decision (device and `estimate_ms` and the task `starting`, or the task stays `scheduling` with a waiting reason of
-03-api.md section 4.6.2), the audit row `task.create`. The task is always created (ADR-075 section 7): a workgroup
-without any active assigned device waits with `no_device` or `platform_access_required`. An optional `placement`
+(`scheduling`, first `task_transition`), the main session (`requested`, depth 0, `claude-code`) waiting without a
+device and without a reason (`scheduler.core.AFTER_ANSWER`, the situation view's `queued`), the audit row
+`task.create`, and the internal signal `sessions.waiting` of its workgroup. The request decides no placement (ADR-2431
+decision 9 as amended, ADR-1191): right after the answer the scheduler's worker places the session by the rule of every
+waiting session (`agent_hub.scheduler.reschedule`: device and `estimate_ms`, the hint `session.start` and the task
+`starting`, or the task stays `scheduling` with a waiting reason of 03-api.md section 4.6.2), and the job
+`scheduler.reschedule` does so within 15 s when the hub process ended before its worker ran. The answer names the
+session as waiting; the placement follows as `session` and `task` frames. The task is always created (ADR-075 section
+7): a workgroup without any active assigned device waits with `no_device` or `platform_access_required`, which the
+worker sets. An optional `placement`
 (only from a platform operator, a preference, rule E-78; `"automatic"` and none: the scheduler chooses) is checked
 and stored with the task (`agent_hub.placement.service`: `403 placement_forbidden`, `409 placement_invalid`). The
 main session is triggered by the creating user (`triggered_by`, ADR-083 section 2). Creating a task notifies nobody:
 the creator sees the waiting reason with the task (a workgroup without devices may receive many tasks at once);
 `prompt.waiting_for_device` is only sent for follow-ups and when a device goes offline.
-After the commit: the event announcement, the hint `session.start`, the `task`/`session` frames and `task.state`.
+After the commit: the event announcement, the `task`/`session` frames, `task.state` and `sessions.waiting`.
 Idempotency over `task_id`: the same request again (same workgroup, owner, GitHub identity, byte-identical events and,
 when the request names one, the same stored `placement` - none for `"automatic"`; without one the stored choice
 is not compared)
@@ -28,12 +34,16 @@ then the hub time, always later than the newest main session), so of two concurr
 reach the new main session (A-09). The prompt goes to the main session: a live session gets the hint `prompt
 {session_id, scope_id, scope_seq}` from its device (idle: delivered; suspended: resumed first; still starting or
 working: queued by the runner); after `stopping`/`stopped`/`failed` (or on a closed task, which is reopened) the hub
-creates a new main session placed by the scheduler on any suitable device (triggered by the prompt's author). The hint
+creates a new main session (triggered by the prompt's author), waiting without a device like the main session of a new
+task: the scheduler's worker places it on any suitable device right after the answer (ADR-2431 decision 9 as amended;
+the placement after a move's release of ADR-631 section 4 stays in the request, below). The hint
 carries `via_agent: true` when the user's agent sent the prompt (ADR-083 section 1). A prompt that waits for a device
 (the main session has none and waits with a reason of the category `waiting_for_device`, or its device is offline)
-notifies its author once (`prompt.waiting_for_device`); so does a prompt to a started main session on a device below the
-minimum runner version, which gets no hint (KONZEPT E-89: its device state withholds the prompt, and the failover
-sweep continues the session on another device, `agent_hub.failover.outdated`). That session continues the **same
+notifies its author once (`prompt.waiting_for_device`) - for a new main session the worker does it when it leaves the
+session waiting with such a reason (`agent_hub.scheduler.reschedule`); so does a prompt to a started main session on a
+device below the minimum runner version, which gets no hint (KONZEPT E-89: its device state withholds the prompt, and
+the failover sweep continues the session on another device, `agent_hub.failover.outdated`). That session continues the
+**same
 conversation**: the device state names the previous main session (`resume_from`) and the task's newest context
 checkpoint (`context`), which the runner restores before it resumes the agent (03-api.md section 4.6.3, ADR-072);
 only when no checkpoint can be used does the session start a new conversation, and the runner reports that. Replays
@@ -105,8 +115,15 @@ from agent_hub.placement import service as placement
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.records import store as todo_store
 from agent_hub.release import canary
-from agent_hub.scheduler import load
-from agent_hub.scheduler.core import CATEGORIES, DEVICE_OFFLINE, WAITING_FOR_DEVICE, Decision, NoPlacement
+from agent_hub.scheduler.core import (
+    AFTER_ANSWER,
+    CATEGORIES,
+    DEVICE_OFFLINE,
+    WAITING_FOR_DEVICE,
+    Decision,
+    NoPlacement,
+    after_answer,
+)
 from agent_hub.sessions import prompts, recovery, rows
 from agent_hub.sessions.derive import ENDING, FINAL, IDLE, SCHEDULING, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
@@ -440,30 +457,28 @@ def _create_detail(
 
 
 def _placed(
-    context: HubContext,
     connection: Connection,
     *,
     user: UUID,
     wg_id: UUID,
     requested: placement.Requested,
-    now: datetime,
     captured: bool,
-    model: bool,  # the task's model is chosen (`load.with_model`)
-    combination: Combination | None = None,
     waits: bool = False,
 ) -> tuple[Any, Decision | None]:
     """The stored placement of a new task and the decision for its main session; a captured task has none
     (ADR-107), and the canary of a release (`waits`) gets no device before its rollout names one (ADR-1821 section
-    13, `agent_hub.scheduler.canary`). A pinned program that not every runner runs places only on a device that
-    announces its runtime (ADR-1027, `agent_hub.scheduler.load.inputs`)."""
+    13, `agent_hub.scheduler.canary`). Every other main session is left for the scheduler's worker right after the
+    answer (`scheduler.core.AFTER_ANSWER`, ADR-2431 decision 9 as amended): the request decides no placement, and the
+    worker places it by the rule of every waiting session (`agent_hub.scheduler.reschedule`), which reads what this
+    request stores - the chosen device (`load.task_pin`), the pinned program (`load.runtime_of`), the person's model
+    (`load.task_model`) and the hold of a canary (`load.held`). A chosen device is still checked here, so its refusal
+    stays the request's answer (`placement.for_new_task`)."""
     pin = placement.for_new_task(connection, user, wg_id, requested)
     if captured:
         return pin, None
     if waits:
         return pin, NoPlacement(DEVICE_OFFLINE)
-    runtime = None if combination is None else combination.runtime_feature
-    online = context.config.device_online_seconds
-    return pin, load.decide(connection, wg_id, now, online, pin=pin, owner=user, runtime=runtime, model=model)
+    return pin, AFTER_ANSWER
 
 
 def _org_handling(
@@ -699,19 +714,15 @@ def create_task(
         )
         if again is not None:
             return Outcome(body=again)
-        # only a person's model filters the placement; a role model is a preference (ADR-1012 section 4). Decided
-        # after `append_events`: the placement counts the occupancy under the audit lock (ADR-1452), which comes last in
-        # the one lock order, after the rows `append_events` locks (`agent_hub.workitems.store.LOCK_ORDER`)
+        # no placement in the request (ADR-2431 decision 9 as amended): the main session waits for the scheduler's
+        # worker, which places it right after the answer; only a person's model filters that placement, a role model is
+        # a preference (ADR-1012 section 4, `load.task_model` reads `model_by_role`)
         pin, decision = _placed(
-            context,
             connection,
             user=user,
             wg_id=wg_id,
             requested=requested,
-            now=now,
             captured=captured,
-            model=model_id is not None,
-            combination=pinned,
             waits=release is not None,
         )
         state = IDLE if captured else SCHEDULING
@@ -803,6 +814,8 @@ def create_task(
             effects=outcome.effects,
             triggered_by=user,
         )
+        if decision is AFTER_ANSWER:
+            after_answer(outcome.effects, wg_id)
         watched.created(connection, switches, task, fields_given.assignee_id, now=now, effects=outcome.effects)
         outcome.body = {
             "task": rows.task_json(connection, task_id),
@@ -1016,28 +1029,20 @@ def _follow_up_placement(
     task: TaskRow,
     main: SessionRow | None,
     now: datetime,
-    window: int,
     *,
     plan: room.Plan | None,
 ) -> tuple[prompts.Released | None, Decision]:
-    """Where a follow-up's new main session goes: the scheduler's decision as always, except within
-    `prompts.MOVE_COOLDOWN` after the end of a session a move released that created no next session (ADR-631 section
-    4, `prompts.pending_move`): then it is placed like that end would have placed it (the stored target first,
-    `prompts.moved_to` with the room `plan` computed before the locks), and the task page shows the move
-    (`prompts.follow_up`)."""
+    """Where a follow-up's new main session goes: left for the scheduler's worker right after the answer
+    (`scheduler.core.AFTER_ANSWER`, ADR-2431 decision 9 as amended), which places it by the rule of every waiting
+    session (`agent_hub.scheduler.reschedule`: the task's pin, program and model, as `load.decide` judged it in the
+    request before), except within `prompts.MOVE_COOLDOWN` after the end of a session a move released that created no
+    next session (ADR-631 section 4, `prompts.pending_move`): then it is placed like that end would have placed it (the
+    stored target first, `prompts.moved_to` with the room `plan` computed before the locks), and the task page shows the
+    move with the device it was placed on (`prompts.follow_up`), which only that placement knows."""
     move = None if main is None or task.state == "closed" else prompts.pending_move(connection, main.id, now)
     if move is not None:
         return move, prompts.moved_to(connection, task, move, now, plan=plan)
-    return None, load.decide(
-        connection,
-        task.wg_id,
-        now,
-        window,
-        pin=load.task_pin(connection, task.id),
-        owner=task.owner_id,
-        task=task.id,
-        model=load.task_model(connection, task.id),
-    )
+    return None, AFTER_ANSWER
 
 
 def _start_progress(
@@ -1186,7 +1191,7 @@ def add_prompt(
                 first=main is None,
                 catalog=context.config.model_catalog,
             )
-            move, decision = _follow_up_placement(connection, task, main, now, window, plan=planned)
+            move, decision = _follow_up_placement(connection, task, main, now, plan=planned)
             new_id = new_session_id(now)
             create_main_session(
                 connection,
@@ -1203,6 +1208,9 @@ def add_prompt(
                 prompts.follow_up(
                     connection, task, move, decision, now=now, ended=cast(SessionRow, main).id, session_id=new_id
                 )
+            if decision is AFTER_ANSWER:
+                # the worker that places it tells the prompt's author when it waits for a device (`reschedule._one`)
+                after_answer(outcome.effects, task.wg_id)
             session_id = str(new_id)
             waiting = waits_for_device(decision)
         else:

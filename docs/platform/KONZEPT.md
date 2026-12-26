@@ -1361,6 +1361,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   „Mehr laden“ hält die sichtbare Stelle.
   Dasselbe gilt für die Seite „Orchestrator“,
   die den Task des Orchestrators auf diesem Tab öffnet ([spec/06-web.md](spec/06-web.md) §5.2a).
+- **Änderung 2026-12-26 (kein „Mehr laden“):** „Mehr laden“ entfällt.
+  Ältere Zeilen des Protokolls kommen beim Scrollen von selbst, und die sichtbare Stelle bleibt dabei stehen ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) §12).
 
 <a id="e-45"></a>
 
@@ -2286,6 +2288,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Seit 2026-12-15 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Entscheid des Owners, wörtlich: „ja, entfernen, auch für docs“, auf die Frage, ob das Release-Gate aus `DFXswiss/packages` und auch aus `DFXswiss/docs` entfernt wird):
   Ein Kern-Repository ohne `staging` braucht für seinen Release-Pull-Request `develop` → `main` nur dessen eigene Prüfungen, kein Release-Review, kein Cloudflare-Security-Review und kein Release-Gate (Abschnitt 4).
   Für `staging` → `main` ändert sich nichts.
+  Seit 2026-12-26 (Abschnitt 12, Auftrag des Owners) gilt das nicht mehr für `DFXswiss/packages`: Es hat `staging` und ein Release-Gate wie `DFXswiss/agent`.
 - **Seit 2026-12-16 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Abschnitt 8, Entscheid des Owners, wörtlich: „das scheint mir ein fehler zu sein“ zu Suiten, die auf einen Start von Hand warten):
   In `DFXswiss/agent` startet das Release-Gate jede aufwendige Suite auf dem neuesten Head von `staging` selbst, einmal pro Head, auf GitHub Actions.
   Seit 2026-12-17 (Abschnitt 9) führt der Push nach `staging` die aufwendigen Suiten als aufgerufene Workflows eines Laufs von `release suites` aus, dessen Jobs in den Checks des Release-Pull-Requests stehen; der Start durch das Release-Gate bleibt der Rückfall.
@@ -2354,6 +2357,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Für Merges in `develop` von DFXswiss/agent genügen dabei Review 1 ohne Merge-Blocker und grüne Prüfungen am selben Head; Review 2 bleibt Pflicht und folgt dem Merge ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md), „Amendment (2026-12-24)“).
   Eine Person hält einen Merge weiter zurück: mit dem Freeze, mit „Aus“ beim Pull Request oder mit dem Draft-Hold.
   Das gilt, solange der Schalter `hub_self_merge` an ist ([Lebenslauf eines Pull Requests](../pull-request-lifecycle.md), „The hub merges by itself“).
+- **Nachtrag (Entscheid des Owners vom 2026-12-26):** Zum Satz „Einen Entwurf nimmt der Hub erst heraus, wenn keine Session mehr daran arbeitet“: „das ist falsch, sobald review 2 ohne merge blockierende mängel ist soll direkt gemerged werden, wenn der pr von mir kommt.“
+  „wichtig: das gilt für alle repos, auch für agent: das automatische mergen gilt nur, wenn der pr bzw die dazugehörende session von mir erstellt worden ist oder von“ dem anderen Admin der Organisation; „es gilt nicht für tasks und pr von“ einem Mitglied.
+  Von selbst merged der Hub nur noch den Pull Request, den ein Task eines Admins der Organisation erstellt hat, und nur den nimmt er von selbst aus dem Draft; die Rolle liest er im Moment des Entscheids aus der geprüften Mitgliedschaft.
+  Jeder andere wartet mit dem Grund `not_admin` auf eine Person, auch mit „an“, mit der Arbeitsweise `auto_merge` oder in einer Klasse; ein Merge-Auftrag eines Admins und der Merge durch eine Person bleiben.
+  Eine Session, die noch arbeitet, oder eine Eingabe, die noch nicht zugestellt ist, hält den Pull Request eines Admins nicht mehr auf; insoweit ist der Nachtrag vom 2026-12-24 überholt ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), Zusatz vom 2026-12-26).
 - **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
   er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
   und mergen nur noch releases nach main manuell.“
@@ -2832,6 +2840,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Umsetzung:** [ADR-080](adr/080-test-runs-as-operations.md), Nachtrag 2026-12-12 (mit dem Entscheid vom
     2026-12-14): kein Protokoll-Objekt, die Referenz nennt Grösse und Ort.
 - **Geändert durch [E-83](#e-83)** (2026-12-14): Den aktuellen Zustand jedes Pull Requests der Core-Repositories speichert der Hub, obwohl GitHub ihn hält; Texte, Diffs und Logs bleiben nur bei GitHub ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §4).
+- **Ausnahme vom 2026-12-26 – die Werte der Test- und Messlisten:** Der Hub speichert die gelesenen Werte genau dieser zwei Listen je Core-Repository (Testläufe und Antwortzeiten), nie die Datei selbst und keine andere Datei.
+  - **Frage:** „Darf der Hub die Werte der Test- und Messlisten speichern?
+    Die Regel E-67 verbietet bisher Kopien von Repo-Dateien, auch in Teilen.
+    Ich empfehle Ja, nur für diese beiden Listen (#2784).“
+  - **Wortlaut** des Entscheids vom 2026-12-26, auf drei offene Empfehlungen zusammen, darunter diese: „mach alles vollständig!“
+  - **Umsetzung:** [ADR-2784](adr/2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md).
 
 <a id="e-68"></a>
 
@@ -3021,6 +3035,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zugeklappt, die Diagramme stehen untereinander in voller Breite – Ausnahmen von C6 und C2 für diese Seite ([ADR-796](adr/796-calm-pages.md) §8, [E-30](#e-30)).
   **Geändert 2026-12-19** für die Übersicht der offenen Pull Requests (`/o/:org/open-pulls`, mit #1828 `/o/:org/pulls`): das Liniendiagramm „Offene Pull Requests im Verlauf“ steht offen ganz oben, über der Zusammenfassung – Ausnahmen von C6 und C14 für diese Seite ([ADR-796](adr/796-calm-pages.md) §10, [ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) §8).
   Wortlaut des Auftrags: „line chart at the very top of the unified Pull Requests page /o/:org/pulls“.
+  **Geändert 2026-12-26** für jede Liste der Web-App: Eine Liste auf einer Seite, die noch etwas anderes zeigt, hat höchstens 10 Einträge, und ein Link mit der Gesamtzahl führt auf ihre Listenseite.
+  Nur eine Seite, deren einziger Zweck eine Liste ist, und ein Gespräch haben diese Grenze nicht; ein Bedienelement für weitere Einträge gibt es nirgends ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) §12 mit dem Wortlaut, [ADR-796](adr/796-calm-pages.md) §12).
+  `/o/:org/pulls` darf höher sein, als C2 erlaubt – Ausnahme von C2 für diese Seite –, hat aber keine Ausnahme von C3.
 
 <a id="e-71"></a>
 
@@ -3095,8 +3112,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   no new sessions while others have room.“
   Umgesetzt als achter Punkt der Ja-Nein-Frage vor der
   Reihenfolge (ADR-819 §5) ([ADR-910](adr/910-a-strained-device-takes-no-new-session-while-another-has-room.md)): ein Gerät, auf
-  dem VMs warten, das keinen freien VM-Platz hat oder dessen RAM knapp ist, ist kein Kandidat, solange ein anderes
-  aufnahmefähiges Gerät nichts davon hat.
+  dem VMs auf RAM warten oder dessen RAM oder Festplatte knapp ist, ist kein Kandidat, solange ein anderes
+  aufnahmefähiges Gerät nichts davon hat; die Zahl freier VM-Plätze entscheidet seit dem 2026-12-26 nichts mehr (E-84 Punkt 1, [ADR-2928](adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md)).
   Die Reihenfolge bleibt die Auslastung allein.
 - **Geändert am 2026-12-22 (Auftraggeber):** „die agent api muss doch wissen wie stark die runner frei sind, dafür braucht es doch diese zahl“ – gesagt über eine Zahl der freien Kapazität eines Geräts (1 ganz frei, 0 an der Grenze), die auch die Festplatte zählt.
   Seither hat jedes Gerät alle 15 Sekunden neben der Auslastung diese Zahl: den kleinsten der drei freien Anteile von CPU, RAM und Festplatte ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), D-2020-15).
@@ -3557,6 +3574,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Jede VM ist austauschbar, Session-VMs, Arbeits-VMs, Test-, CI- und Browser-VMs und Kind-Sessions gleich: Auf welchem Gerät sie läuft, ist vollständig egal, und kein Start ist an das Gerät gebunden, auf dem seine Session schon läuft.
   Jeder Text, der eine solche Bindung als Regel nennt, beschreibt den heutigen Stand, eine offene Abweichung (Zeile zu E-78 unter [Offene Abweichungen](#d-offen)), nie eine Regel.
   Die Pakete der Platzierung von [runner-host-inventory.md](runner-host-inventory.md) kommen gleich nach ML-01 vor allen anderen ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), D-2020-14).
+  **Ausnahme zu Punkt 6 (Auftraggeber, 2026-12-25):** Die eine Testaufgabe eines Production-Rollouts bleibt an das Kanarie-Gerät gebunden, das sie prüft.
+  Nimmt das Gerät sie nicht an oder schlägt sie dort fehl, hält der Rollout mit sichtbarem Grund an; sie wandert nicht auf ein anderes Gerät.
+  Sie läuft in einer Lima-VM, nie direkt auf macOS ([ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) Abschnitt 13).
 - **Nachtrag 2026-12-14 (Auftraggeber, Entscheid A, Pull Requests #1069 und #1176):**
   Die offene Abweichung von [E-62](#e-62) wird auf die Familie `openai` erweitert (Punkt 8: das kann nur der Auftraggeber).
   Grundlage: Der Auftraggeber entschied „codex und claude vollständig identisch machen“.
@@ -3882,7 +3902,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Das ersetzt die frühere Fassung mit genau 12 Grössen von 1 bis 12 Kernen.
      Zu jedem Paket gehören gratis 15 GiB Festplatte: Eine VM mit N Paketen hat 15·N GiB.
      Die Festplatte folgt aus den Kernen, wird nie für sich gewählt und hat keinen eigenen Preis.
-     Auf Geräten der Klasse M6 wird sie nicht überbucht: Die Festplatten aller VMs, die ein solches Gerät vergibt, passen zusammen auf das Gerät (zur Klasse M5 Punkt 11).
+     **Es entscheidet, was wirklich frei ist, auf jeder Klasse gleich** (Entscheid des Auftraggebers vom 2026-12-26, intern#800, V1 und V2): Ein Gerät bekommt eine VM, wenn seine gemessene freie CPU, sein gemessener freier RAM und seine gemessene freie Festplatte sie halten.
+     Nie entscheidet eine Anzahl Plätze, Sitzungen oder VMs, und nie der schlimmste Fall, dass alle Festplatten zugleich voll werden.
+     Von der freien Festplatte bleibt eine feste Reserve frei, ein Zehntel und mindestens 20 GiB, und abgezogen wird, was seit der Messung zugesagt ist; eine neue VM zählt mit dem, was sie beim Start wirklich braucht, höchstens 16 GiB.
+     Die Summe der Nenngrössen darf damit grösser sein als das Gerät; an der Reserve kommt nichts Neues dazu, und das Gerät gibt Platz zurück ([ADR-2928](adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md)).
+     Das ersetzt den früheren Satz, dass die Festplatte auf der Klasse M6 nicht überbucht wird.
      Herleitung der 15 GiB (Messung auf dem Mac Mini M6 der Plattform, 2026-12-14): eine SSD von 256 GB gibt etwa 245 GB = 228 GiB; 12 × 15 = 180 GiB lassen 48 GiB (etwa 52 GB) für macOS, Images und den Runner.
      15 GiB ist die grösste ganze Zahl mit sicherer Reserve: 16 GiB liessen nur 36 GiB, ohne Platz für ein macOS-Update, und 20 GiB je Paket (240 GiB) passten nicht ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) D3).
   2. **Die einzige Grössenangabe sind die Kerne; ohne sie 1 Kern.**
@@ -3904,7 +3928,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Die Preisliste dafür gilt erst, wenn der Auftraggeber die Abrechnung einschaltet.
   6. **Noch kein Überbuchen.**
      Ein Gerät vergibt nicht mehr Pakete, als es hat; leichtes Überbuchen bei mehreren Kunden ist ausdrücklich noch nicht angeordnet.
-     Das ist entschieden, aber für die Kerne noch nicht gebaut: Die Zulassung eines Geräts zählt RAM (mit Reserve) und Festplatte, nicht die Kerne, und [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) ändert sie nicht; die VMs eines Geräts können zusammen mehr Kerne haben als das Gerät („What stays open“, Teil D).
+     Das ist entschieden, aber für die Kerne noch nicht gebaut: Die Zulassung eines Geräts prüft freie CPU, freien RAM und freie Festplatte (Punkt 1), nicht die Summe der vergebenen Kerne, und [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) ändert sie nicht; die VMs eines Geräts können zusammen mehr Kerne haben als das Gerät („What stays open“, Teil D).
   7. **Kein Überschuss im ersten Jahr.**
      Der Preis ist so kalkuliert, dass die Beschaffung eines Geräts plus der Strom eines Jahres gleich den Einnahmen eines Jahres bei 25 % Auslastung nach Abzug des Referrals sind; Steuern und alle übrigen Abgaben bleiben aussen vor.
      Herleitung: ein Mac Mini M6 (12 Kerne, 32 GB, 256 GB) kostet CHF 1'299 (Schweizer Listenpreis inkl. MWST) = USD 1'511.78 bei 1 CHF = 1.1638 USD (Kurs vom 2026-12-11).
@@ -3957,7 +3981,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
       Messung auf der laufenden Plattform am 2026-12-14 gegen 09:10 UTC: Session-VMs haben auf den beiden Mac Studio 12 vCPU und 8 GiB, auf dem Mac Mini M6 4 vCPU und 8 GiB; Arbeits-VMs meist 4 vCPU und 8 GiB, sonst 8/16 oder 16/32.
       Gleichzeitig liefen auf dem Mac Studio mit 256 GB 3 Session- und 18 Arbeits-VMs (etwa 152 vCPU auf 36 Kernen), auf dem mit 512 GB 6 und 41 (etwa 248 vCPU auf 36 Kernen), auf dem Mac Mini 2 und 4 (24 vCPU auf 12 Kernen).
       Über 1'392 Aufgaben seit dem 2026-12-02 waren 49'932 vCPU-Stunden und 71'039 GiB-Stunden reserviert, etwa 1,4 GiB je vCPU; mit 6 GiB je vCPU hätte der Mac Studio mit 512 GB nur etwa 81 vCPU gehalten, der mit 256 GB etwa 38.
-      Regel: Die Änderung darf nicht verringern, wie viele VMs die eigenen Geräte des Betreibers gleichzeitig halten; deshalb gilt die Prüfung der Festplattensumme (kein Überbuchen der Festplatte) nur für die Klasse M6.
+      Regel: Die Änderung darf nicht verringern, wie viele VMs die eigenen Geräte des Betreibers gleichzeitig halten; deshalb galt die Prüfung der Festplattensumme nur für die Klasse M6; seit dem 2026-12-26 gibt es sie auf keiner Klasse mehr (Punkt 1).
       Folgen: Session-VMs haben 4 Kerne und 8 GiB, also weniger vCPU als die 12, die sie heute auf den Mac Studio haben, bei gleichem RAM.
       Arbeits-VMs mit 16 Kernen gibt es weiter auf M5, auf M6 ist die grösste 12.
       Die Klasse M5 wird nie verrechnet, nie einer anderen Organisation angeboten, hat keinen Kundenpreis und steht nicht auf der Seite; sie bleibt dem DFX-Workspace.
@@ -4290,6 +4314,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
       Jeder Aufruf der Agent-API und jede Datenbankanweisung dahinter bleibt einzeln innerhalb von 100 ms ([E-87](#e-87), ADR-1191); strengere Grenzen bleiben.
       Die Synchronisierung läuft ausserhalb des Anfragepfads, und ein Verzug zeigt sich als Synchronisierungsgrund (Punkt 4), nie als Wartezeit eines Aufrufs und nie als angehobene Grenze.
       Zugangsdaten bleiben nach den Regimen von [E-92](#e-92): eigene Zugangsdaten von DFX allein nach dem Verfahren je Gerät (age-Dateien für den YubiKey des Geräts), kein Tresor, kein Geheimnis in einem Text, einem Log oder einem Beispiel.
+  11. **Das eigene Update eines Runner-Geräts (Auftraggeber, 2026-12-26).**
+      Einzige Ausnahme von den Punkten 1 bis 3 und 7: Ein Runner-Gerät der Plattform lädt seine eigene freigegebene Version direkt von GitHub, prüft vor der Installation ihre Signatur und ihre Prüfsumme und holt sonst nichts von GitHub.
+      Den Weg beschreibt [ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) Abschnitt 14; er ist auch die Ausnahme von [E-96](#e-96) Punkt 5.
+- **Wortlaut:** Zu Punkt 11, die Frage: „Dürfen die Runner-Geräte ihr freigegebenes Update direkt von GitHub holen?
+  Ich empfehle Ja, nur dafür (#2774).“ – die Antwort auf diese und zwei weitere Empfehlungen zusammen: „mach alles vollständig!“
+  (Entscheid des Auftraggebers vom 2026-12-26.)
 - **Bezug:** Schärft [E-83](#e-83) (der Hub hält den Zustand der Pull Requests in seiner Datenbank) von den Core-Repositories auf jede GitHub-Information der Plattform und macht die Datenbank zur einzigen Quelle für jeden Verbraucher.
   Schränkt [E-88](#e-88) ein: Der Hub liest GitHub für die Koordination nur noch mit seiner Hintergrundsynchronisierung; seine Entscheide und Ausführungen lesen nur die Datenbank, und ein Lesefehler wird als Synchronisierungsgrund ausgewiesen statt durch eine weitere Lesung behandelt.
   Das Schreiben bleibt beim Hub und seinen zentralen Executoren; es gibt weiter keinen Ausweichweg über ein Gerät.
@@ -4298,7 +4328,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   die Prüfung unmittelbar vor dem Merge-Aufruf von [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) D-7, soweit sie GitHub liest statt die Datenbank;
   und die Aussage in [pull-request-lifecycle.md](../pull-request-lifecycle.md), die Plattform habe einen Merge vollendet, sobald GitHub ihn als gemergt melde, soweit sie eine Lesung bei GitHub verlangt.
   Der erwartete Kopf (`sha`) im Merge-Befehl bleibt: er ist Teil des Schreibbefehls und keine Lesung.
-  Bestätigt [E-62](#e-62), [E-76](#e-76) und [E-78](#e-78): Ein Gerät liest GitHub für die Plattform nie.
+  Bestätigt [E-62](#e-62), [E-76](#e-76) und [E-78](#e-78): Ein Gerät liest GitHub für die Plattform nie, ausser für sein eigenes Update (Punkt 11).
   Hub-Aufrufe, die innerhalb der Anfrage bei GitHub nachlesen, sind zugleich Lücken von [E-87](#e-87) ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) Abschnitt 5), keine Ausnahmen.
 - **Umsetzung:** teilweise – [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) Teil 1 (Pull Request #1869) baut je offenem Pull Request der koordinierten Core-Repositories eine gespeicherte Entscheidung mit geprüftem Commit, Regelversion und allen Blockierungsgründen (`hub.core_pull_decision`).
   Der Job `evaluation.decide` bewertet sie periodisch allein aus der Agent-Datenbank neu (Punkte 5 und 6), nur hinter dem Schalter `e93_agent_db_authority`; seine Umgebungen stehen in `src/agent_hub/features.json`.
@@ -4381,10 +4411,30 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   4. **Keine Ausnahme.**
      Nur der Auftraggeber kann diese Regel ändern.
      Was heute widerspricht, ist eine offene Abweichung, die abgebaut wird: Sie ist keine Erlaubnis, wird nirgends neu eingerichtet und nicht erweitert.
+  5. **Das Update der eigenen Runner-Software (Auftraggeber, 2026-12-25).**
+     Einzige, eng begrenzte Ausnahme von Punkt 1: Ein Runner-Gerät der Plattform holt sich genau die freigegebene, signierte Version selbst und installiert sie, ohne Befehl eines Menschen auf dem Gerät.
+     Es prüft Signatur und Commit selbst; ohne gültige Freigabe passiert nichts.
+     Dafür läuft ein weiterer Dienst, der nichts anderes tut ([ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) Abschnitt 14).
+     Builds, Tests, Sessions und jede andere Arbeit bleiben ausgeschlossen, und es kommt kein SSH-Schlüssel dazu.
+- **Amendment of 2026-12-26 (owner):**
+  1. **One job.**
+     A runner device has exactly one job: to host Lima VMs.
+     The hub orders a VM, the device runs it, the work is done, the VM is ended.
+  2. **The same after every VM.**
+     After a VM ended the device is as it was before the VM started: its disk, directories, volumes, accounts and processes, and what the hub reserves on it.
+     A VM that ended leaves no disk, clone base, cache, log or record of its own on the device.
+  3. **A fixed base state.**
+     What must exist before a VM starts is the base state of the device: macOS, Lima, the one program of the platform, the service that updates it (point 5 of the rule above) and one current boot image per kind of VM.
+     It is listed with its size in [runner-host-inventory.md](runner-host-inventory.md), and it never grows with the number of VMs that ran.
+  4. **Only the packages of the job.**
+     Only the software that hosting a Lima VM needs is installed; everything else is uninstalled.
+  5. The target lies in points 1 to 4 and in the rule above; what an installation carries beyond it until its work package is an open deviation, named in [runner-host-inventory.md](runner-host-inventory.md), never a permission.
 - **Wortlaut:** „so ein hanger darf niemals passieren!“ – „die runner wie [a production runner device] dürfen auf dem macOS maximal eine ganz ganz kleine Software laufen haben die Lim VM Für Agent Hub startet und beendet bzw löscht. niemals mehr!“ –
   „die gesamte Agent Logik gehört wenn immer möglich in agent core in die Zentrale oder wenn nötig in die Lim VM hinein, nicht ins MacOS.“ –
   „Das ganze muss vollständig robust gebaut sein, so dass im schlimmsten Fall eine LIM VM Blockiert, aber eine Blockierung auf MacOS Ebene darf niemals passieren!“
   (Entscheid des Auftraggebers vom 2026-12-22, nach dem Hänger eines Runner-Geräts der Produktion.)
+  Zu Punkt 5: „doch, die runnergeräte sollen sich selbst updaten, zwingend!“ – „runnergeräte sind nur lim vm hoster, nichts anderes!“
+  (Entscheid des Auftraggebers vom 2026-12-25.)
 - **Bezug:** Anlass: Am 2026-12-22 ab 00:22 Uhr beantwortete der Verzeichnisdienst von macOS (`opendirectoryd`) auf einem Runner-Gerät der Produktion keine Abfrage von Benutzern und Gruppen mehr; Runner, `pg_ctl`, `sudo` und jede SSH-Anmeldung hingen, bis nach etwa 13 Stunden ein Neustart von Hand half (ADR-2020, Kontext; erste Behebung im Pull Request #2019).
   Schärft [E-62](#e-62) (nur Hardware), [E-76](#e-76) (entscheidet nichts), [E-78](#e-78) (reine VM-Hoster) und [E-88](#e-88) (Hub-Arbeit nur auf dem Hub) für das Betriebssystem des Geräts.
   Ändert [E-78](#e-78) Punkt 2: Die lokale Datenbank und ihr Abgleich liegen nicht auf macOS; was eine VM braucht, um ohne Hub weiterzulaufen, hält sie in sich selbst ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), D-2020-4).
@@ -4899,7 +4949,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: Der Live-Kanal `GET /v1/stream` und die WebSockets `/v1/device/ws`, `/v1/sessions/{session}/terminal/{request}`, `/v1/device/terminal/{request}`, `/v1/vnc/{request}` und `/v1/device/vnc/{request}` bleiben offen.
     Der Long Poll `POST /v1/me/host/poll` wartet bis zu 20 s; Terminal und Fernbildschirm warten bis zu 120 s auf ihr anderes Ende (`agent_hub.vnc.relay.PAIR_SECONDS`).
     `POST /v1/device/host/request` hält die Anfrage des Geräts nach der Zulassung bis zu 20 s, bis die Brücke geantwortet hat (`agent_hub.hostbridge.routes.HOLD`).
-    `POST /v1/device/loki/query` ruft den Log-Speicher innerhalb der Anfrage auf und wartet bis zu 20 s auf ihn (`agent_hub.loki.client.TIMEOUT_SECONDS`); es ist der einzige Aufruf eines anderen Systems innerhalb einer Anfrage des Hubs.
+    `POST /v1/device/loki/query` wartet seit #2868 nur noch für einen älteren Runner auf den Log-Speicher, bis zu 20 s (`agent_hub.loki.client.TIMEOUT_SECONDS`); das ist der einzige Aufruf eines anderen Systems innerhalb einer Anfrage des Hubs.
+    Ein Gerät mit `loki.pending` bekommt sofort `pending`, der Hub fragt den Log-Speicher nach der Anfrage, und das Gerät holt die Antwort mit eigenen Aufrufen ab (`agent_hub.loki.pending`).
     Ganze Dateien in einer Antwort, ohne Grenze ihrer Grösse: `GET /downloads/runner/{name}` und die Auslieferung des Web-Builds (`GET /assets/{name:path}`, `GET /build-manifest.json`, `GET /agents.md`, `GET /manifest.webmanifest`, `GET /sw.js`, `GET /icons/{name}`, die Seite `index.html` für jede Route von `SPA_ROUTES` und die Auffangroute `GET /{rest:path}`).
     Grosse Körper: die Chunks von Kontexten (bis 2 MiB), Anhängen (bis 1 MiB) und Laufprotokollen (bis 256 KiB), je mit 28 B Versiegelung.
     Ebenso 17 weitere Routen mit Körpern bis 4 MiB (`EVENT_BATCH_BYTES`), darunter `POST /v1/events`, `POST /v1/device/outbox`, `POST /v1/orgs/{org}/log`, `POST /v1/wraps` und `POST /v1/device/pr-watch`; der Bericht eines Monitor-Laufs (etwa 1,85 MiB).
@@ -4912,7 +4963,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: Eine Anweisung einer Aufgabenabfrage darf 10 s dauern (`agent_hub.tasks.query.STATEMENT_TIMEOUT_MS`, [03-api.md Abschnitt 4.6](spec/03-api.md#46-tasks-and-sessions), [ADR-906](adr/906-work-management.md) §6).
     Der Pool des Hub-Prozesses hat 10 Verbindungen (die Voreinstellung `max_size` von `agent_hub.db.pool.open_pool`), und eine Anfrage wartet bis zu 30 s auf eine (`agent_hub.app.POOL_OPEN_TIMEOUT_SECONDS`, als `timeout` an `open_pool` übergeben).
     Eine wiederholte Lesung wartet bis zu 30 s, bis die erste Zeile ihres Schlüssels im Leseprotokoll steht (`agent_hub.http.readlog.FIRST_WAIT_SECONDS`); `GET /v1/health` wartet bis zu 2 s auf eine Verbindung (`agent_hub.health.routes.PROBE_TIMEOUT_SECONDS`).
-    `POST /v1/device/loki/query` ruft den Log-Speicher innerhalb der Anfrage auf und wartet bis zu 20 s auf ihn (`agent_hub.loki.client.TIMEOUT_SECONDS`).
+    `POST /v1/device/loki/query` eines älteren Runners wartet bis zu 20 s auf den Log-Speicher (`agent_hub.loki.client.TIMEOUT_SECONDS`).
     Beratende Sperren (`pg_advisory_xact_lock`, 55 Stellen im Python-Code von `src/agent_hub` und zwei Trigger) warten ohne Grenze, denn kein Anfrageweg setzt einen `lock_timeout`; die Audit-Sperre `AUDIT_LOCK` (`agent_hub.audit.chain.append_audit`) nimmt jede schreibende Anfrage; alle Stellen stehen in ADR-1191 Abschnitt 9.
     Die erste Lesung jedes Schlüssels im Leseprotokoll nimmt sie seit #1653 nur, wenn sie frei ist (`pg_try_advisory_xact_lock`), und wartet sonst nicht (ADR-063 Abschnitt 3, Nachtrag vom 2026-12-18).
     Aus demselben Grund wartet eine Anfrage ohne Grenze auf jede Zeilensperre (`SELECT ... FOR UPDATE`/`FOR SHARE` ohne `NOWAIT` oder `SKIP LOCKED`, ein widersprechendes `UPDATE` oder `DELETE`); nur die Anweisungen einer Aufgabenabfrage enden bei beiden Sperren nach ihrer Zeitgrenze von 10 s.
@@ -5022,8 +5073,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-50](#e-50) Release der Plattform-Geräte ([ADR-618](adr/618-platform-release-in-minutes.md))
   - Gebauter Stand heute: Der Release-Befehl des Betreibers erreicht jedes Plattform-Gerät über SSH als Administrator mit `sudo` ohne Passwort.
     Dieser Zugang (Schlüssel, sudoers-Regel) wird einmal je Gerät bei der Installation eingerichtet ([runbooks/runner-installation.md](runbooks/runner-installation.md) §3 Schritt 5); der Schlüssel, die Geräteliste und die Einstellungen des Release liegen beim Release-Befehl auf dem Arbeitsplatz des Betreibers, nicht auf agent.dfx.swiss.
-    Ein Release selbst braucht keinen Handgriff auf einem Gerät
-  - Schließt: Signiertes Pull-Deployment nach D-1 (c) ([spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)): das Gerät holt sein Release selbst; Paket noch nicht vergeben
+    Ein Release selbst braucht keinen Handgriff auf einem Gerät.
+    Für die Produktion holt und prüft das Gerät sein Release seit dem 2026-12-25 selbst ([ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) Abschnitt 14), sobald ein Release-Befehl den Dienst dafür einmal eingerichtet hat; der Zugang bleibt für diese Einrichtung und für Störungen
+  - Schließt: Signiertes Pull-Deployment nach D-1 (c) ([spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)): offen sind die Geräte von DEV und STG und der Wegfall des Zugangs; Paket noch nicht vergeben
 - Regel / Stelle: [A13](#a-13) Default-Workgroup
   - Gebauter Stand heute: Das Schreibrecht in der Default-Workgroup lässt sich nicht herabsetzen
   - Schließt: KOR-55
@@ -5159,8 +5211,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Bei den anderen (Stand 2026-12-08, gemessen mit einer grossen echten Organisation bei 1470 × 923 px): Seiten sind beim Aufruf viele Bildschirmhöhen lang (Pull Requests 15, Einträge ohne Gerät im Monitoring 13, Audit 11, Konto und Sicherheit 9, Session 8,5, Benachrichtigungen 4,2, Workgroup-Einstellungen 3,5); Zeiten stehen mit Millisekunden;
     Zustände, Operationstypen und Audit-Aktionen stehen als roher Code; IDs stehen statt Namen; ein Befehl ist an mehreren Stellen der einzige Weg; Anrede, Begriffe und Schreibweise wechseln.
     Jede Route, die die Prüfung noch nicht besteht, steht in der Ausnahmeliste `web/e2e/volume/calm-allow.ts` mit ihrem Arbeitspaket; eine Route, die sie besteht, steht nicht darin (sonst schlägt der Lauf fehl), und die Liste wird nur kürzer.
-    Die Telefongrösse und die drei Support-Seiten sind im Browser noch nicht angesehen
-  - Schließt: Arbeitspakete WP-2 … WP-8 in [calm-pages-work-packages.md](calm-pages-work-packages.md); für Anrede und Begriffe (WP-7, WP-8) vorher die Entscheide D-796-1 und D-796-2 des Auftraggebers ([ADR-796](adr/796-calm-pages.md))
+    Die Telefongrösse und die drei Support-Seiten sind im Browser noch nicht angesehen.
+    Die Änderung vom 2026-12-26 (höchstens 10 Einträge je Liste neben anderem Inhalt, Listenseiten laden beim Scrollen, kein Bedienelement für weitere Einträge) ist festgelegt, aber noch nicht gebaut
+  - Schließt: für die Änderung vom 2026-12-26 die Pull Requests der einzelnen Bereiche; Arbeitspakete WP-2 … WP-8 in [calm-pages-work-packages.md](calm-pages-work-packages.md); für Anrede und Begriffe (WP-7, WP-8) vorher die Entscheide D-796-1 und D-796-2 des Auftraggebers ([ADR-796](adr/796-calm-pages.md))
 - Regel / Stelle: [E-71](#e-71) Eine Auslastung je Gerät
   - Gebauter Stand heute: Die Regel ist umgesetzt.
     Als einzige alte Form nimmt der Hub in einem Heartbeat noch die beiden entfernten Zähler `cpu_load_pct` und `cpu_load_max_pct` an und verwirft sie (nicht gespeichert, nicht gelesen, nicht ausgeliefert), damit ein Gerät mit dem Runner vor E-71 verbunden bleibt; ein solches Gerät meldet keine Messung und bekommt bis zu seiner Aktualisierung keine neue Session.
@@ -5196,7 +5249,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Arbeits-VM und Kind-Session nach gescheitertem Start auf einem anderen Gerät: ML-18 und ML-17; eine Session nach einem gescheiterten Fortsetzen, das der Runner selbst meldet, auf einem anderen Gerät: Paket noch nicht vergeben;
     Zuteilung an Organisationen und Workgroups und Checkpoints über der Grössengrenze: Pakete noch nicht vergeben; der Rest mit [ADR-538](adr/538-a-runner-is-only-hardware.md) P5–P7 und [ADR-820](adr/820-a-device-decides-nothing.md)
 - Regel / Stelle: [E-78](#e-78), [E-96](#e-96) Software auf dem macOS der Runner-Geräte
-  - Gebauter Stand heute (`develop` 5c5a013): Auf dem macOS jedes Runner-Geräts läuft der ganze Runner (LaunchDaemon `swiss.dfx.agent-runner`, 42 Aufgaben, seine eigene PostgreSQL), dazu der Wartungsdienst als root alle 15 Minuten, der Wächter des Paketfilters als root alle 2 Sekunden, auf einem Pool-Gerät der CI-Controller.
+  - Gebauter Stand heute (`develop` 5c5a013): Auf dem macOS jedes Runner-Geräts läuft der ganze Runner (LaunchDaemon `swiss.dfx.agent-runner`, 42 Aufgaben, seine eigene PostgreSQL), dazu der Wartungsdienst als root alle 15 Minuten, der Update-Dienst als root einmal je Minute (erlaubt nach E-96 Punkt 5), der Wächter des Paketfilters als root alle 2 Sekunden, auf einem Pool-Gerät der CI-Controller.
     Dazu kommen bis zu 250 Slot-Konten mit ihrer Gruppe, zwei sudo-Regeln mit ihren Wrappern, das APFS-Volume `AgentWorkVM` mit seinem Eintrag in `/etc/fstab`, die Anmeldeprogramme und der Profiler.
     Code auf dem Host fragt Benutzer und Gruppen ab (`id -u`, `pwd`, `grp`, `dscl`) und startet Prozesse als andere Konten (`sudo -n -u`); die vollständige Liste mit Stelle und Ziel steht in [runner-host-inventory.md](runner-host-inventory.md).
   - Schließt: die Arbeitspakete ML-01 bis ML-22 von [runner-host-inventory.md](runner-host-inventory.md) ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)); ML-01 ist der Pull Request #2019, ML-02 der Pull Request #2031; ML-07 wartet auf den Entscheid O-2020-2, ML-13 auf O-2020-3, und was vom Grundbetrieb bleibt, entscheidet O-2020-1
