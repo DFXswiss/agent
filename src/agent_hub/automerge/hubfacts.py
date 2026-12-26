@@ -87,9 +87,12 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   by `_RANK`, the least recently built first within a rank: a live merge request, then a pull request that may be
   finished by the reader's own rows (both reviews clean at the head, no failed check) or was taken out of draft, a head
   without facts (no build yet, a moved head), any other change since the build, and only then the rebuilds of facts that
-  merely aged, a finished pull request's first. At the start of each pass the reader builds the changes, up to
-  `URGENT_PER_PASS` (`urgent`), then, after its own reads, up to `PER_PASS` of all; `CONCURRENT` builds read at once,
-  and each takes the next due pull request when it starts, so a change written meanwhile is the next build (incident of
+  merely aged, a finished pull request's first. Every second build (`_RENEW_TURN`) takes a reviewed pull request whose
+  facts are older than `RENEW_S` before any mere change (`_RENEWAL_RANK`; incident of 2026-12-26: on a busy day the
+  changes never ended, so the facts of the finished ones expired and the hub merged none of them).
+  At the start of each pass the reader builds the changes, up to `URGENT_PER_PASS` (`urgent`), then, after its own
+  reads, up to `PER_PASS` of all; `CONCURRENT` builds read at once, and each takes the next due pull request when it
+  starts, so a change written meanwhile is the next build (incident of
   2026-12-22: least recently built first alone, about two builds a minute for 360 open pull requests that nearly all
   changed, left a finished pull request in a queue of an hour; incident of 2026-12-24: the rebuilds of the finished pull
   requests that merely aged came before every other change and filled every pass of seven builds one after another, so
@@ -1155,7 +1158,24 @@ every rebuild of facts that merely aged (incident of 2026-12-24: with the finish
 changes, the five-minute rebuilds of the finished pull requests filled every pass and the heads that changed waited
 behind them for an hour or had no facts at all - backend#7173 and #7174, front-api#108 and #109, agent#2550, #2561,
 #2567, #2569). Ranks up to `URGENT_RANK` are the changes: they are built first in every pass of the reader, before its
-queued reads (`build_due` with `urgent`)."""
+queued reads (`build_due` with `urgent`). Every second build goes by `_RENEWAL_RANK` instead."""
+RENEW_S = 420
+"""The facts of a reviewed pull request older than this are renewed in every second build, also before the changes of
+others (`_RENEWABLE`): three minutes before they are too old to decide on (`MAX_AGE_S`). They are due since `REBUILD_S`;
+until then a quiet time builds them anyway, and the changes keep every build."""
+_RENEWABLE = (
+    "(p.review1_on_head AND p.review1_result = 'no_defect' AND p.review2_on_head AND p.review2_result = 'no_defect'"
+    " AND f.built_at < %(renew)s)"
+)
+"""A pull request with two clean reviews of its current head whose facts expire soon or did (`RENEW_S`): whatever its
+checks say and whether it changed since, so its decision always names what holds it."""
+_RENEWAL_RANK = _RANK.replace(f" WHEN {_CHANGED} THEN 3", f" WHEN {_RENEWABLE} THEN 2.5 WHEN {_CHANGED} THEN 3", 1)
+"""`_RANK` with the renewals (`_RENEWABLE`) right before the mere changes (rank 3), for every second build
+(`_RENEW_TURN`). Under `_RANK` alone they wait until no change is left: on 2026-12-26 every push to a base changed all
+of its open pull requests, about 88 changed ones waited while at most 20 were built in five minutes, and the facts of 9
+of 12 finished pull requests were up to 70 minutes old, so every decision on them was `unknown` for want of facts. With
+the renewals always first the incident of 2026-12-24 (`_RANK`) would come back, so they take at most every second
+build."""
 URGENT_RANK = 3
 URGENT_PER_PASS = 24
 """The most builds of a change (ranks up to `URGENT_RANK`) at the start of each reader pass (`agent_hub.pulls.reader`):
@@ -1254,11 +1274,12 @@ class Due:
 
 
 def _params(now: datetime) -> dict[str, Any]:
-    """The times of `_STALE`, `_FAILED` and `_RETRYING`."""
+    """The times of `_STALE`, `_FAILED`, `_RETRYING` and `_RENEWABLE`."""
     return {
         "stale": now - timedelta(seconds=REBUILD_S),
         "stale_unmergeable": now - timedelta(seconds=REBUILD_UNMERGEABLE_S),
         "retry": now - timedelta(seconds=FAILED_RETRY_S),
+        "renew": now - timedelta(seconds=RENEW_S),
     }
 
 
@@ -1271,19 +1292,23 @@ def due(
     repos: Collection[UUID] | None = None,
     urgent: bool = False,
     skip: Collection[tuple[UUID, int]] = (),
+    renew: bool = False,
 ) -> list[Due]:
     """The pull requests whose facts are due, by `_RANK` and then the least recently built first (module docstring,
     "Due"); `prepared` (the switch `coordinator_base_merge` on) also asks whether each is `conflicted`, else none is;
     `repos` limits them to those repositories in the statement itself (`_IN_REPOS`), so the limit counts only them;
     `urgent` only those of ranks up to `URGENT_RANK` (the changes); `skip` leaves out the pull requests a build of the
-    pass already took (`_SKIP`); a review record of the head makes one due only while the switch `records_decide` is on
-    (`_RECORDED`, `review_columns.records`)."""
+    pass already took (`_SKIP`); `renew` goes by `_RENEWAL_RANK`, also for `urgent`; a review record of the head makes
+    one due only while the switch `records_decide` is on (`_RECORDED`, `review_columns.records`)."""
     statement = _DUE_CONFLICTED if prepared else _DUE
     if not review_columns.records():
         statement = statement.replace(_UNRECORDED, "", 1)
     params: dict[str, Any] = {**_params(now), "limit": limit}
+    rank = _RENEWAL_RANK if renew else _RANK
+    if renew:
+        statement = statement.replace(f" ORDER BY {_RANK}", f" ORDER BY {_RENEWAL_RANK}", 1)
     if urgent:
-        statement = statement.replace(" ORDER BY", f" AND {_RANK} <= {URGENT_RANK} ORDER BY", 1)
+        statement = statement.replace(" ORDER BY", f" AND {rank} <= {URGENT_RANK} ORDER BY", 1)
     if repos is not None:
         statement = statement.replace(" ORDER BY", _IN_REPOS, 1)
         params["repos"] = sorted(repos, key=str)
@@ -1418,15 +1443,19 @@ def slow(app: Any, now: datetime) -> bool:
 
 _LOOKED: dict[str, datetime] = {}
 """When the reader of this process last measured what waits (`look`, at most every `WAITING_EVERY_S`)."""
+_RENEW_TURN: dict[str, bool] = {}
+"""Whether the next build of this process goes by `_RENEWAL_RANK` (`_take`): every second one, across the calls of
+`build_due`, since a call makes only a build or two when each takes long (`PASS_S`)."""
 
 
 def reset() -> None:
-    """Forget the settled answers and what this process measured waiting (`SETTLED`, `_SEEN`, `_LOOKED`): the state a
-    process starts with, for a test."""
+    """Forget the settled answers, what this process measured waiting and whose turn it is (`SETTLED`, `_SEEN`,
+    `_LOOKED`, `_RENEW_TURN`): the state a process starts with, for a test."""
     with _SETTLED_LOCK:
         SETTLED.clear()
     _SEEN.clear()
     _LOOKED.clear()
+    _RENEW_TURN.clear()
 
 
 def look(connection: Connection, now: datetime, repos: Collection[UUID]) -> Waiting | None:
@@ -1497,6 +1526,8 @@ class _Pass:
     flying: int = 0
     most: int = 0
     began: float = 0.0
+    renewals: bool = True
+    """Whether every second build is a renewal (`_RENEW_TURN`): not while the guard is slow."""
 
     def going(self, limit: int) -> bool:
         """Whether a builder takes another pull request: no failure ended the call, something may still be due, fewer
@@ -1509,10 +1540,11 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
     changes, ranks up to `URGENT_RANK`, at most `URGENT_PER_PASS`), `at_once` at a time, new ones for at most
     `PASS_S`. Each build takes the next due pull request when it starts (`due` with `skip`, by `_RANK`), so a change
     written while the others build - a push, a check, a review record - is the next build, never behind a rebuild of
-    facts that merely aged. Each is kept in its own transaction at the time it was taken. While the reader's guard is
-    `slow` one build reads at a time and only changes are built. A failure of the budget (`rules.read.HOLDING`) ends the
-    builds of the pass - the builds in flight end and are kept, no other starts - and is raised to the reader; so does
-    any failure outside a build, also of taking the next pull request, once every builder ended; any other failure of a
+    facts that merely aged, except the renewals of every second build (`_RENEW_TURN`). Each is kept in its own
+    transaction at the time it was taken. While the reader's guard is `slow` one build reads at a time and only changes
+    are built. A failure of the budget (`rules.read.HOLDING`) ends the builds of the pass - the builds in flight
+    end and are kept, no other starts - and is raised to the reader; so does any failure outside
+    a build, also of taking the next pull request, once every builder ended; any other failure of a
     pull request is kept as its `failure`. Only pull requests of the repositories of `org_of` are due (the reader's
     repositories in its organization's scope, ADR-1778): any other is neither built nor kept, and takes no place of the
     pass. The links of the pull requests a build found finished are then decided by the hub at once
@@ -1525,7 +1557,7 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
         watch(context, org_of.keys())
     from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
 
-    state = _Pass(began=_monotonic())
+    state = _Pass(began=_monotonic(), renewals=not held_back)
     read = AppRead(app, context.clock, settled=SETTLED)
     limit = URGENT_PER_PASS if urgent else PER_PASS
     changes = urgent or held_back
@@ -1580,13 +1612,15 @@ class _Job:
 
 
 def _take(context: Any, org_of: Mapping[UUID, UUID], state: _Pass, *, changes: bool) -> _Job | None:
-    """The next due pull request of the pass (`due` with `skip`, the first by `_RANK`; `changes`: only a change), taken
-    for its build, with whether one of its tasks fell back (ADR-1882 amendment of 2026-12-23) and the visual review
-    records of its head (ADR-1525, while `visual_carry.on`), in one transaction; None when nothing is due."""
+    """The next due pull request of the pass (`due` with `skip`, the first by `_RANK`; `changes`: only a change;
+    every second one by `_RENEWAL_RANK` with `state.renewals`), taken for its build, with whether one
+    of its tasks fell back (ADR-1882 amendment of 2026-12-23) and the visual review records of its head (ADR-1525, while
+    `visual_carry.on`), in one transaction; None when nothing is due."""
     from agent_hub.agents import review2_fallback  # noqa: PLC0415 - the agents package imports the models area
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
 
     now = context.clock()
+    renew = state.renewals and _RENEW_TURN.get("next", False)
     with transaction(context.pool) as connection:
         found = due(
             connection,
@@ -1596,9 +1630,11 @@ def _take(context: Any, org_of: Mapping[UUID, UUID], state: _Pass, *, changes: b
             repos=org_of.keys(),
             urgent=changes,
             skip=state.taken,
+            renew=renew,
         )
         if not found:
             return None
+        _RENEW_TURN["next"] = not renew
         pull = found[0]
         key = (pull.repo_id, pull.number)
         state.taken.add(key)
