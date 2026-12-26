@@ -586,6 +586,18 @@ def test_a_failing_or_pending_head_is_never_green(writer: Connection) -> None:
         assert (found.state, found.counts) == ("pending", {"success": 1, "pending": 1})
 
 
+def test_the_hub_s_entry_of_the_light_checks_never_counts(writer: Connection) -> None:
+    """ADR-2915: a head with only `agent/light-checks` has no check, and beside a run the run alone decides."""
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("status", status(70, "failure", 9, context="agent/light-checks"))])
+        found = head(writer)
+        assert (found.state, found.reasons, found.as_of) == ("unknown", ("not_held",), None)
+        deliver(writer, [Sent("check_run", run(1, "completed", 3, conclusion="success"))])
+        found = head(writer)
+        assert (found.state, found.counts) == ("success", {"success": 1})
+        assert [item.context for item in found.statuses] == ["agent/light-checks"]
+
+
 @pytest.mark.parametrize("case", ["not_held", "switch_off", "unsettled", "projector_behind", "rebuilding"])
 def test_missing_or_outdated_data_is_unknown(writer: Connection, case: str) -> None:
     """E-93: checks that are missing or not current are `unknown` with their reason and no rows, never green."""

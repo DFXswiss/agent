@@ -32,6 +32,7 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
    A run by hand that comes before that refused run in those two minutes is left out in its place.
 6. It is no check of the head.
    Auto-merge, the merge executor, the approval gate, the release page and the Ready checks leave it out like `agent/hub`, `hub.core_pull.ci` does not count it, and it moves no `changed_at`.
+   The rollup of the mirror (`agent_hub.ghmirror.ci`) does not count it either, so both witnesses of a head's checks still agree and answer without GitHub.
    GitHub itself counts it: its word on the merge says `unstable` while the entry waits or is red.
    The fact `mergeable` of auto-merge and the merge executor therefore also takes `unstable`, only where every other check and status of the head passed (`checks.only_hub_statuses_open`).
    No rule may require it.
