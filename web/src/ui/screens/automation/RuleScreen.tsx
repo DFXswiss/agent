@@ -33,6 +33,7 @@ import {
 import { ActionGroup } from '../../calm/ActionGroup';
 import { Disclosure } from '../../calm/Disclosure';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { Info, InfoRow } from '../../calm/Info';
 import { Overview, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
@@ -356,10 +357,17 @@ function RunsSection({
           { total: runs.total, limit: RUNS_SHOWN, allTo: to };
   return (
     <section className={SECTION} aria-labelledby="automation-runs" data-testid="automation.runs">
-      <h2 id="automation-runs" className={SECTION_TITLE}>
-        {t('automation.runs.title')}
-      </h2>
-      <p className="text-sm text-theme-text-body">{t('automation.runs.intro')}</p>
+      <InfoRow
+        info={
+          <Info topic={t('automation.runs.title')} testId="automation.runs.info">
+            {t('automation.runs.intro')}
+          </Info>
+        }
+      >
+        <h2 id="automation-runs" className={SECTION_TITLE}>
+          {t('automation.runs.title')}
+        </h2>
+      </InfoRow>
       {wg === null ? (
         <p className="text-sm text-theme-text-body" data-testid="automation.runs.no-workgroup">
           {t('automation.runs.no-workgroup')}
@@ -499,6 +507,13 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
         <PageHead
           title={value === null ? t('automation.rule.title') : label}
           tools={tools}
+          info={
+            editable ? (
+              <Info topic={label} testId="automation.rule.edit-later">
+                {t('automation.rule.edit-later')}
+              </Info>
+            ) : undefined
+          }
           testId="automation.rule.head"
         />
       }
@@ -546,11 +561,6 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
           {value.state === 'archived' && (
             <p className="text-sm text-theme-text-body" data-testid="automation.rule.archived">
               {t('automation.rule.archived-text')}
-            </p>
-          )}
-          {page.admin && value.state !== 'archived' && (
-            <p className="text-sm text-theme-text-body" data-testid="automation.rule.edit-later">
-              {t('automation.rule.edit-later')}
             </p>
           )}
           <RunsSection org={org} rule={rule} wg={runsWg} wgs={chosen.wgs} choose={chosen.choose} runs={runs} />

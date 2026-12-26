@@ -3,7 +3,7 @@
   "loading": "Die Zeitleiste wird geladen …",
   "failed": "Die Zeitleiste konnte nicht gelesen werden: {reason}",
   "retry": "Erneut versuchen",
-  "empty": "Dieses Thema hat noch keine Epics. Gib einem Task dieses Themas den Typ Epic und seine Daten, damit er hier erscheint.",
+  "empty": "Dieses Thema hat noch keine Epics: Gib einem Task den Typ Epic und seine Daten, damit er hier erscheint.",
   "summary.epics": "Offene Epics",
   "summary.due": "Fällig in diesem Zeitraum",
   "summary.late": "Verspätete Abhängigkeiten",

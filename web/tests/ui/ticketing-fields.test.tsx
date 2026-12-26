@@ -60,6 +60,7 @@ import {
   TOPIC,
   TOPIC2,
 } from './ticketing-kit';
+import { explained } from './explained';
 
 const tt = (key: string, params?: Readonly<Record<string, string | number>>) =>
   params === undefined ? key : `${key} ${JSON.stringify(params)}`;
@@ -565,6 +566,7 @@ describe('fields of this topic', () => {
 
     // a new field: its type can still change - a choice another choice (options kept), an integer, a text
     expect(screen.getByTestId('fields.new.add')).toBeDisabled();
+    expect(explained('fields.info')).toContain('Every task of the topic offers these fields.');
     fireEvent.change(screen.getByTestId('fields.new.name'), { target: { value: ' Area ' } });
     fireEvent.change(screen.getByTestId('fields.new.type'), { target: { value: 'multi' } });
     fireEvent.click(screen.getByTestId('fields.new.add'));

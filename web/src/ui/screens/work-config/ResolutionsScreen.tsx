@@ -29,6 +29,7 @@ import {
 } from '../../../core/work/config';
 import { RESOLUTION_KIND } from '../../../core/work/names';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { Info, InfoRow } from '../../calm/Info';
 import { Overview, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
@@ -363,6 +364,11 @@ export function ResolutionsScreen() {
   const head = (
     <PageHead
       title={t('workconfig.resolutions.title')}
+      info={
+        <Info topic={t('workconfig.resolutions.title')} testId="workconfig.resolutions.info">
+          {t('workconfig.resolutions.intro')}
+        </Info>
+      }
       testId="workconfig.resolutions.head"
       tools={
         page.admin && page.scope === 'readable' && value !== null && !full ? (
@@ -375,7 +381,6 @@ export function ResolutionsScreen() {
   );
   return (
     <Page head={head} testId="workconfig.resolutions" data={{ 'data-read': String(page.read.status === 'ready') }}>
-      <p className="text-sm text-theme-text-body">{t('workconfig.resolutions.intro')}</p>
       {page.scope === 'none' ? (
         <NotOpen testId="workconfig.resolutions.not-open" />
       ) : value === null ? (
@@ -399,12 +404,17 @@ export function ResolutionsScreen() {
             aria-labelledby="workconfig-resolutions"
             data-testid="workconfig.resolutions.live"
           >
-            <h2 id="workconfig-resolutions" className={SECTION_TITLE}>
-              {t('workconfig.resolutions.live')}
-            </h2>
-            <p className="text-sm text-theme-text-body" data-testid="workconfig.resolutions.built-in">
-              {t('workconfig.resolutions.built-in')}
-            </p>
+            <InfoRow
+              info={
+                <Info topic={t('workconfig.resolutions.live')} testId="workconfig.resolutions.built-in">
+                  {t('workconfig.resolutions.built-in')}
+                </Info>
+              }
+            >
+              <h2 id="workconfig-resolutions" className={SECTION_TITLE}>
+                {t('workconfig.resolutions.live')}
+              </h2>
+            </InfoRow>
             <Overview
               total={shown.length}
               allTo={allPath(org)}

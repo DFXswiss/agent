@@ -208,7 +208,7 @@ describe('the timeline of a topic', () => {
     const w = await timelineWorld();
     w.pages[''] = [];
     await opened(w);
-    expect(screen.getByTestId('timeline.empty')).toHaveTextContent('This topic has no epics yet.');
+    expect(screen.getByTestId('timeline.empty')).toHaveTextContent('This topic has no epics yet:');
   });
 
   it('pages through time by whole periods and zooms, the period in the address', async () => {

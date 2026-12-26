@@ -353,7 +353,7 @@ describe('the dashboard by responsible person', () => {
     );
     expect(header(t.me.id)).toHaveTextContent('Ada: 5 open, 2 active now');
     expect(screen.getByTestId('tasks.group.person.narrowed')).toHaveTextContent(
-      "The figures per person count the open tasks under the hub's filters; the search, labels and the table's filters narrow only the rows below them.",
+      "The figures per person ignore the search, labels and the table's filters.",
     );
     // without a browser filter the person is a group again
     fireEvent.change(screen.getByTestId('tasks.filter.search'), { target: { value: '' } });

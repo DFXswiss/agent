@@ -23,6 +23,7 @@ import { navigateInApp, onboard } from './helpers/onboard.ts';
 import { PageUser } from './helpers/user.ts';
 import { writeOrgEvent } from './helpers/work.ts';
 import { calmCheck } from './volume/calm.ts';
+import { explained } from './helpers/explained';
 
 test.describe.configure({ timeout: 150_000 });
 
@@ -166,16 +167,14 @@ test('the settings of a topic: the workflow, the prefix, the types offered, hidd
   await dialog.getByTestId('topicconfig.key.save').click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByTestId('topicconfig.notice')).toHaveText('The key prefix is now PAY.');
-  await expect(page.getByTestId('topicconfig.key.state')).toHaveText(
-    'The key prefix of this topic is PAY: with the numbers of its keys started, its tasks are named PAY-1, PAY-2 and so on.',
-  );
+  await expect(page.getByTestId('topicconfig.key.state')).toHaveText('The key prefix of this topic is PAY.');
 
   // "Type 05" hidden (the own types follow the built-in ones, the newest first): the topic's own list starts, stored at
   // the hub
   const own = page.getByTestId('topicconfig.types.list.item').filter({ hasText: 'Type 05' });
   await choose(own, 'topicconfig.type.hide');
   await expect(page.getByTestId('topicconfig.notice')).toHaveText('Type 05 is hidden. Tasks that hold it keep it.');
-  await expect(page.getByTestId('topicconfig.types.intro')).toContainText('in this order');
+  expect(await explained(page, 'topicconfig.types.info')).toContain('in this order');
   const stored = (await seed.user.request('GET', `/v1/orgs/${seed.org}/topics/${seed.topic}/types`)) as {
     topic: { listed: boolean; hidden: number };
   };
@@ -252,7 +251,7 @@ test('the boards of a topic: the default board, a board added, its settings, col
   await dialog.getByTestId('topicconfig.board.name-field').fill('Delivery board');
   await dialog.getByTestId('topicconfig.board.mode').selectOption('scrum');
   await dialog.getByTestId('topicconfig.board.unit').selectOption('points');
-  await expect(dialog.getByTestId('topicconfig.board.start')).toContainText('one column per status');
+  expect(await explained(page, 'topicconfig.board.start')).toContain('one column per status');
   await checks(page);
   await picture(page, info, '06-board-new');
   await dialog.getByTestId('topicconfig.board.save').click();
@@ -300,7 +299,7 @@ test('the boards of a topic: the default board, a board added, its settings, col
   await act(rows.nth(0), 'topicconfig.board.edit');
   await expect(dialog).toBeVisible();
   await expect(dialog.getByTestId('topicconfig.board.name-field')).toHaveValue('Delivery board');
-  await expect(dialog.getByTestId('topicconfig.board.scrum')).toContainText('with the agent tool');
+  expect(await explained(page, 'topicconfig.board.scrum')).toContain('with the agent tool');
   await dialog.getByTestId('topicconfig.board.swimlane').selectOption('epic');
   await checks(page);
   await picture(page, info, '08-board-settings');

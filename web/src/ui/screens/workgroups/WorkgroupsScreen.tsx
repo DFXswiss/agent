@@ -44,6 +44,7 @@ import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { Card } from '../../calm/Card';
+import { Info, InfoField, InfoRow } from '../../calm/Info';
 import { type Column, ResponsiveTable, ROW_HIT } from '../../calm/ResponsiveTable';
 import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
 import { useTableSort } from '../../calm/useTableSort';
@@ -310,18 +311,27 @@ function OrgRenameDialog({
       onDone={onClose}
       onClose={onClose}
     >
-      <label htmlFor={nameId} className="font-medium">
-        {t('workgroups.name')}
-      </label>
-      <input
-        id={nameId}
-        className="min-h-11 rounded border border-gray-300 px-2"
-        value={name}
-        maxLength={200}
-        onChange={(event) => setName(event.target.value)}
-        data-testid="workgroups.org-rename.name"
-      />
-      <p className="text-sm text-gray-700">{t('workgroups.org-rename.note')}</p>
+      <InfoField
+        info={
+          <Info topic={t('workgroups.name')} testId="workgroups.org-rename.info">
+            {t('workgroups.org-rename.note')}
+          </Info>
+        }
+      >
+        <div className="flex min-w-0 flex-col gap-2">
+          <label htmlFor={nameId} className="font-medium">
+            {t('workgroups.name')}
+          </label>
+          <input
+            id={nameId}
+            className="min-h-11 rounded border border-gray-300 px-2"
+            value={name}
+            maxLength={200}
+            onChange={(event) => setName(event.target.value)}
+            data-testid="workgroups.org-rename.name"
+          />
+        </div>
+      </InfoField>
     </ActionDialog>
   );
 }
@@ -360,22 +370,35 @@ function PlacementDialog(props: {
   };
   return (
     <Dialog title={t('workgroups.placement.title')} testId="workgroups.placement" busy={busy} onClose={onClose}>
-      <p className="text-sm text-gray-700">{t('workgroups.placement.note')}</p>
+      <InfoRow
+        info={
+          <Info topic={t('workgroups.placement.auto')} testId="workgroups.placement.info">
+            {t('workgroups.placement.note')}
+          </Info>
+        }
+      >
+        <p className="text-sm">{t('workgroups.placement.auto')}</p>
+      </InfoRow>
       {devices === null && <p data-testid="workgroups.placement.loading">{t('workgroups.placement.loading')}</p>}
       {devices !== null && (
-        <label className="flex items-start gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={vmPerTask}
-            disabled={busy}
-            onChange={(event) => setPerTask(event.target.checked)}
-            data-testid="workgroups.placement.vm_per_task"
-          />
-          <span>
-            <span className="font-medium">{t('workgroups.placement.vm_per_task')}</span>
-            <span className="block text-gray-700">{t('workgroups.placement.vm_per_task_note')}</span>
-          </span>
-        </label>
+        <InfoField
+          info={
+            <Info topic={t('workgroups.placement.vm_per_task')} testId="workgroups.placement.vm_per_task.info">
+              {t('workgroups.placement.vm_per_task_note')}
+            </Info>
+          }
+        >
+          <label className="flex min-h-11 items-center gap-2 text-sm font-medium">
+            <input
+              type="checkbox"
+              checked={vmPerTask}
+              disabled={busy}
+              onChange={(event) => setPerTask(event.target.checked)}
+              data-testid="workgroups.placement.vm_per_task"
+            />
+            {t('workgroups.placement.vm_per_task')}
+          </label>
+        </InfoField>
       )}
       {devices !== null && admin && (cpus ?? current) !== null && (
         <div className="flex flex-col gap-1">
@@ -848,7 +871,18 @@ export function WorkgroupsScreen() {
           }}
           onClose={close}
         >
-          <p>{t('workgroups.vm-switch.body')}</p>
+          <InfoField
+            info={
+              <Info
+                topic={t('workgroups.vm-switch.title', { vm: open.vm.vm_id })}
+                testId="workgroups.vm-switch.dialog.info"
+              >
+                {t('workgroups.vm-switch.how')}
+              </Info>
+            }
+          >
+            <p>{t('workgroups.vm-switch.body')}</p>
+          </InfoField>
           <p data-testid="workgroups.vm-switch.dialog.sessions">
             {open.vm.upgrade.sessions.length === 0
               ? t('workgroups.vm-switch.sessions.none')

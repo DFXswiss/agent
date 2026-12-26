@@ -20,6 +20,7 @@ import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { putSealed, sealed } from '../../core/work/fixtures';
 import { mountWork, workWorld, type WorkWorld } from '../work/world';
 import { heard, held, named, stored, TASK } from './kit';
+import { explained } from '../explained';
 
 // the start of an agent (`startAgent` of the task page's "Start agent"): recorded and answered by the test; `posted`
 // says whether its request went out before it failed (`onPosting`, awaited, the moment `POST /v1/tasks/{task}/prompts`
@@ -495,6 +496,7 @@ describe('the start of an agent from an offer, and the section kept fresh', () =
     mount(t, row);
     fireEvent.click(await screen.findByTestId('task.automation.offer.start'));
     expect(screen.getByTestId('task.automation.offer.form')).toBeInTheDocument();
+    expect(explained('task.automation.offer.info')).toContain('the offer counts as taken');
     state.offer = offer({ state: 'dismissed', answered_by: SOMEONE, answered_at: LATER });
     // the reader's notification of the offer arrives (a live frame): the section reads again
     act(() => receive(t.store, frame(t, 'task.agent_offer', 1)));

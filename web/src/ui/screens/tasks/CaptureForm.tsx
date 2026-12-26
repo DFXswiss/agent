@@ -37,6 +37,7 @@ import type { OwnType } from '../../../core/store/slices/work';
 import { type CapturePreset, captureFields, NO_PRESET, offeredLevel } from '../../../core/work/capture';
 import { HandlingChoice, useHandling } from '../../composer/HandlingChoice';
 import { useStore } from '../../hooks/useStore';
+import { Info, InfoRow } from '../../calm/Info';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useWorkOn } from '../../work/hooks';
@@ -625,10 +626,17 @@ export function CaptureForm({
         }}
         data-testid="tickets.capture"
       >
-        <h2 id={`${wgId}-heading`} className="font-semibold">
-          {t('tickets.capture.heading')}
-        </h2>
-        <p className="text-sm text-gray-700">{t('tickets.capture.intro')}</p>
+        <InfoRow
+          info={
+            <Info topic={t('tickets.capture.heading')} testId="tickets.capture.info">
+              {t('tickets.capture.intro')}
+            </Info>
+          }
+        >
+          <h2 id={`${wgId}-heading`} className="font-semibold">
+            {t('tickets.capture.heading')}
+          </h2>
+        </InfoRow>
         {handling.on && (
           <HandlingChoice
             value={handling.value}

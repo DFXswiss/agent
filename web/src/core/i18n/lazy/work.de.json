@@ -114,7 +114,7 @@
   "page.children.loading": "Die Unter-Tasks werden geladen …",
   "page.children.failed": "Die Unter-Tasks konnten nicht gelesen werden: {reason}",
   "page.children.retry": "Unter-Tasks erneut lesen",
-  "page.children.empty": "Noch keine Unter-Tasks. Um einen hinzuzufügen, öffne einen Task eine Ebene darunter und wähle diesen Task als seinen Eltern-Task.",
+  "page.children.empty": "Noch keine Unter-Tasks: Öffne einen Task eine Ebene darunter und wähle diesen Task als seinen Eltern-Task.",
   "page.children.all": "Alle {count} Unter-Tasks anzeigen",
   "page.children.follow-running": "Die Unter-Tasks werden ins Thema dieses Tasks verschoben: noch {count} von {total}.",
   "page.children.follow-left": "{count} von {total} Unter-Tasks haben nicht das Thema dieses Tasks. Wird der Task noch einmal verschoben, folgen sie ihm.",

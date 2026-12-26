@@ -23,6 +23,7 @@ import { TOPIC } from '../../core/work/fixtures';
 import { named } from '../task-page/kit';
 import { task } from './timeline-kit';
 import { workWorld, type WorkWorld } from './world';
+import { explained } from '../explained';
 
 afterEach(() => {
   cleanup();
@@ -461,6 +462,7 @@ describe('the acts on a sprint', () => {
     await opened(w);
     fireEvent.click(screen.getByTestId('backlog.create'));
     const dialog = await screen.findByTestId('backlog.create.dialog');
+    expect(explained('backlog.create.name.info')).toBe('Without a name the sprint is named by its number.');
     fireEvent.change(within(dialog).getByTestId('backlog.create.goal'), { target: { value: 'Ship refunds' } });
     fireEvent.click(within(dialog).getByTestId('backlog.create.dialog.save'));
     expect(within(dialog).getByTestId('backlog.dialog.problem')).toHaveTextContent('A goal needs a name as well.');
@@ -474,8 +476,9 @@ describe('the acts on a sprint', () => {
     await opened(w);
     fireEvent.click(within(part(S2)).getByTestId('backlog.sprint.start'));
     const dialog = await screen.findByTestId('backlog.start.dialog');
-    // the hub's days are UTC days, and the dialog says so
-    expect(within(dialog).getByTestId('backlog.start.utc')).toHaveTextContent('UTC days');
+    // the hub's days are UTC days, and the (i) of the first day says so
+    const utc = explained('backlog.start.utc');
+    expect(utc).toContain('UTC days');
     // with the UTC day of today by the language, never raw
     const today = new Date(w.t.app.tasks.now()).toISOString().slice(0, 10);
     expect(within(dialog).getByTestId('backlog.start.utc')).toHaveTextContent(
@@ -735,7 +738,7 @@ describe('a board without sprints', () => {
     const w = await backlogWorld();
     w.mode = 'kanban';
     await opened(w);
-    expect(screen.getByTestId('backlog.kanban')).toHaveTextContent('has no sprints');
+    expect(explained('backlog.kanban')).toContain('A Kanban board has no sprints');
     expect(screen.getAllByTestId('backlog.part').map((entry) => entry.dataset.part)).toEqual(['backlog']);
     expect(screen.queryByTestId('backlog.create')).toBeNull();
     expect(within(item(B)).queryByTestId('backlog.task.handle')).toBeNull();

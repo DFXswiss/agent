@@ -16,6 +16,7 @@ import {
   writeFieldDefs,
 } from '../../../core/tasks/fields';
 import { sendErrorCode } from '../../../core/tasks/send';
+import { Info, InfoField } from '../../calm/Info';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { Dialog } from '../members/Dialog';
@@ -298,7 +299,6 @@ export function FieldsDialog({
       busy={working}
       onClose={requestClose}
     >
-      <p className="text-sm text-gray-700">{t('ticketing.fields.intro')}</p>
       {fields.length === 0 && (
         <p className="text-sm text-gray-700" data-testid="fields.empty">
           {t('ticketing.fields.empty')}
@@ -316,18 +316,28 @@ export function FieldsDialog({
         ))}
       </ul>
       <div className="flex flex-wrap items-end gap-2" data-testid="fields.new">
-        <div className="flex min-w-40 flex-1 flex-col gap-1">
-          <label htmlFor={`${id}-name`} className="text-xs text-gray-700">
-            {t('ticketing.fields.new.name')}
-          </label>
-          <input
-            id={`${id}-name`}
-            className={INPUT}
-            value={name}
-            disabled={busy}
-            onChange={(event) => setName(event.target.value)}
-            data-testid="fields.new.name"
-          />
+        <div className="min-w-40 flex-1">
+          <InfoField
+            info={
+              <Info topic={t('ticketing.fields.new.name')} testId="fields.info">
+                {t('ticketing.fields.intro')}
+              </Info>
+            }
+          >
+            <div className="flex min-w-0 flex-col gap-1">
+              <label htmlFor={`${id}-name`} className="text-xs text-gray-700">
+                {t('ticketing.fields.new.name')}
+              </label>
+              <input
+                id={`${id}-name`}
+                className={INPUT}
+                value={name}
+                disabled={busy}
+                onChange={(event) => setName(event.target.value)}
+                data-testid="fields.new.name"
+              />
+            </div>
+          </InfoField>
         </div>
         <div className="flex flex-col gap-1">
           <label htmlFor={`${id}-type`} className="text-xs text-gray-700">

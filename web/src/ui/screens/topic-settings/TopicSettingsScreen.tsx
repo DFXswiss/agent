@@ -46,6 +46,7 @@ import {
   putTopicTypes,
 } from '../../../core/work/topic-settings';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { Info, InfoField, InfoRow } from '../../calm/Info';
 import { Overview, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
@@ -330,29 +331,41 @@ function KeyDialog({
         data-testid="topicconfig.key.form"
       >
         <div className="flex min-w-0 flex-col gap-1">
-          <label htmlFor={`${topic}-prefix`} className="text-sm font-medium text-theme-text">
-            {t('topicconfig.key.prefix')}
-          </label>
-          <input
-            id={`${topic}-prefix`}
-            className={`${INPUT} font-mono uppercase`}
-            value={text}
-            maxLength={10}
-            disabled={busy}
-            autoCapitalize="characters"
-            aria-invalid={problem !== null ? true : undefined}
-            aria-describedby={`${topic}-prefix-rule`}
-            onChange={(event) => setText(event.target.value)}
-            data-testid="topicconfig.key.field"
-          />
-          <p
-            id={`${topic}-prefix-rule`}
-            className={`text-xs ${problem === null ? 'text-theme-text-muted' : 'text-theme-danger-text'}`}
-            data-testid="topicconfig.key.rule"
-            data-problem={problem ?? ''}
+          <InfoField
+            info={
+              <Info topic={t('topicconfig.key.prefix')} testId="topicconfig.key.prefix.info">
+                {t('topicconfig.key.rule')}
+              </Info>
+            }
           >
-            {t(problem === 'taken' ? 'topicconfig.key.taken' : 'topicconfig.key.rule')}
-          </p>
+            <div className="flex min-w-0 flex-col gap-1">
+              <label htmlFor={`${topic}-prefix`} className="text-sm font-medium text-theme-text">
+                {t('topicconfig.key.prefix')}
+              </label>
+              <input
+                id={`${topic}-prefix`}
+                className={`${INPUT} font-mono uppercase`}
+                value={text}
+                maxLength={10}
+                disabled={busy}
+                autoCapitalize="characters"
+                aria-invalid={problem !== null ? true : undefined}
+                aria-describedby={problem !== null ? `${topic}-prefix-rule` : undefined}
+                onChange={(event) => setText(event.target.value)}
+                data-testid="topicconfig.key.field"
+              />
+            </div>
+          </InfoField>
+          {problem !== null && (
+            <p
+              id={`${topic}-prefix-rule`}
+              className="text-xs text-theme-danger-text"
+              data-testid="topicconfig.key.rule"
+              data-problem={problem}
+            >
+              {t(problem === 'taken' ? 'topicconfig.key.taken' : 'topicconfig.key.rule')}
+            </p>
+          )}
         </div>
         {busy && (
           <p className="text-sm text-theme-text-body" role="status" data-testid="topicconfig.key.saving">
@@ -493,9 +506,17 @@ export function TopicSettingsScreen() {
             </p>
           </section>
           <section className={SECTION} aria-labelledby="topicconfig-key" data-testid="topicconfig.key">
-            <h2 id="topicconfig-key" className={SECTION_TITLE}>
-              {t('topicconfig.key.title')}
-            </h2>
+            <InfoRow
+              info={
+                <Info topic={t('topicconfig.key.title')} testId="topicconfig.key.info">
+                  {t('topicconfig.key.info')}
+                </Info>
+              }
+            >
+              <h2 id="topicconfig-key" className={SECTION_TITLE}>
+                {t('topicconfig.key.title')}
+              </h2>
+            </InfoRow>
             <p className="text-sm text-theme-text-body" data-testid="topicconfig.key.state" data-key={key.kind}>
               {key.kind === 'set'
                 ? t('topicconfig.key.set', { prefix: key.key })
@@ -528,18 +549,23 @@ export function TopicSettingsScreen() {
             )}
           </section>
           <section className={SECTION} aria-labelledby="topicconfig-types" data-testid="topicconfig.types">
-            <h2 id="topicconfig-types" className={SECTION_TITLE}>
-              {t('topicconfig.types.title')}
-            </h2>
-            <p className="text-sm text-theme-text-body" data-testid="topicconfig.types.intro">
-              {t(
-                !value.types.listed
-                  ? 'topicconfig.types.default'
-                  : offersLikeNoList(value.types, own)
-                    ? 'topicconfig.types.fallback'
-                    : 'topicconfig.types.listed',
-              )}
-            </p>
+            <InfoRow
+              info={
+                <Info topic={t('topicconfig.types.title')} testId="topicconfig.types.info">
+                  {t(value.types.listed ? 'topicconfig.types.listed' : 'topicconfig.types.default')}
+                </Info>
+              }
+            >
+              <h2 id="topicconfig-types" className={SECTION_TITLE}>
+                {t('topicconfig.types.title')}
+              </h2>
+            </InfoRow>
+            {/* a list that offers nothing usable is a state to act on: it stays on the page */}
+            {value.types.listed && offersLikeNoList(value.types, own) && (
+              <p className="text-sm text-theme-text-body" data-testid="topicconfig.types.fallback">
+                {t('topicconfig.types.fallback')}
+              </p>
+            )}
             <Overview total={entries.length} allTo={typesPath(org, topic)} testId="topicconfig.types.overview">
               <OverviewList<EntryItem>
                 items={settings.items()}

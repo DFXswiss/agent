@@ -25,6 +25,7 @@ import { putSealed, sealed, switched, TOPIC } from '../../core/work/fixtures';
 import { taskRow } from '../../core/tasks/world';
 import { held, named, titled, withoutOrgKey } from '../task-page/kit';
 import { workWorld, type WorkWorld } from './world';
+import { explained } from '../explained';
 
 afterEach(cleanup);
 
@@ -775,6 +776,17 @@ describe('"Create"', () => {
     fireEvent.change(screen.getByTestId('tickets.capture.topic'), { target: { value: OTHER } });
     await waitFor(() => expect(screen.getByTestId('tickets.capture.type')).toHaveValue('bug '));
     fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Signup mail' } });
+    expect(explained('tickets.capture.info')).toContain('No agent starts until someone starts it.');
+    // what the points take stands behind the (i); points that do not fit are said beside the field
+    const points = screen.getByTestId('tickets.capture.points');
+    expect(explained('tickets.capture.points.info')).toContain('A whole number from 0 to 999');
+    expect(points).not.toHaveAttribute('aria-describedby');
+    expect(screen.queryByTestId('tickets.capture.points.note')).toBeNull();
+    fireEvent.change(points, { target: { value: 'x' } });
+    expect(screen.getByTestId('tickets.capture.points.note')).toHaveAttribute('role', 'status');
+    expect(points).toHaveAttribute('aria-describedby', screen.getByTestId('tickets.capture.points.note').id);
+    fireEvent.change(points, { target: { value: '' } });
+    expect(screen.queryByTestId('tickets.capture.points.note')).toBeNull();
     fireEvent.submit(screen.getByTestId('tickets.capture'));
     expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
     expect(t.client.of('POST /v1/tasks')[0]!.body).toMatchObject({ topic_id: OTHER });

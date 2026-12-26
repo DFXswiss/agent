@@ -27,6 +27,7 @@ import {
 } from '../../../core/work/config';
 import { TYPE_KIND } from '../../../core/work/names';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { Info, InfoRow } from '../../calm/Info';
 import { Overview, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
@@ -252,12 +253,17 @@ function TypeDialog({
               ))}
             </select>
           ) : (
-            <>
+            <InfoRow
+              info={
+                <Info topic={t('workconfig.type.level')} testId="workconfig.type.level.info">
+                  {t('workconfig.type.level.fixed')}
+                </Info>
+              }
+            >
               <output id={`${id}-level`} className="text-sm text-theme-text" data-testid="workconfig.type.level-fixed">
                 {t(`workconfig.level.${row?.level ?? level}`)}
               </output>
-              <p className="text-xs text-theme-text-muted">{t('workconfig.type.level.fixed')}</p>
-            </>
+            </InfoRow>
           )}
         </div>
         <fieldset className="flex min-w-0 flex-col gap-2" disabled={busy} data-testid="workconfig.type.icons">
@@ -447,6 +453,11 @@ export function IssueTypesScreen() {
   const head = (
     <PageHead
       title={t('workconfig.types.title')}
+      info={
+        <Info topic={t('workconfig.types.title')} testId="workconfig.types.info">
+          {t('workconfig.types.intro')}
+        </Info>
+      }
       testId="workconfig.types.head"
       tools={
         page.admin && page.scope === 'readable' && value !== null && !full ? (
@@ -459,7 +470,6 @@ export function IssueTypesScreen() {
   );
   return (
     <Page head={head} testId="workconfig.types" data={{ 'data-read': String(page.read.status === 'ready') }}>
-      <p className="text-sm text-theme-text-body">{t('workconfig.types.intro')}</p>
       {page.scope === 'none' ? (
         <NotOpen testId="workconfig.types.not-open" />
       ) : value === null ? (
@@ -479,10 +489,17 @@ export function IssueTypesScreen() {
           />
           <NoticeLine notice={notice} testId="workconfig.types.notice" settled={page.read.status !== 'loading'} />
           <section className={SECTION} aria-labelledby="workconfig-built-in" data-testid="workconfig.types.built-in">
-            <h2 id="workconfig-built-in" className={SECTION_TITLE}>
-              {t('workconfig.types.built-in')}
-            </h2>
-            <p className="text-sm text-theme-text-body">{t('workconfig.types.built-in.intro')}</p>
+            <InfoRow
+              info={
+                <Info topic={t('workconfig.types.built-in')} testId="workconfig.types.built-in.info">
+                  {t('workconfig.types.built-in.intro')}
+                </Info>
+              }
+            >
+              <h2 id="workconfig-built-in" className={SECTION_TITLE}>
+                {t('workconfig.types.built-in')}
+              </h2>
+            </InfoRow>
             <OverviewList<BuiltInRow>
               items={value.builtIn}
               getKey={(type) => type.type}
