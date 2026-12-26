@@ -65,7 +65,8 @@ It amends [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §6 a
 - Each five-minute row costs one more trigger call per write; a write of a summed hour also inserts one row.
 - The day tables hold up to twelve rows per day and line, whatever the number of sessions.
 - The first start of the release takes longer by the first pass (Measured).
-  Only a hub whose past takes more than 30 seconds serves requests before it is summed; until then a long span costs what it did before for the part that is not summed.
+  Only a hub whose past takes more than 30 seconds serves requests before it is summed; until then a span that reaches into the part that is not summed reads its five-minute rows and can take over 100 ms (Measured, "A first pass that is cut off").
+  Every step is kept, so each later pass and each later start has less to sum, and that state ends by itself.
 - While the job stands still, the hours that end stay in the five-minute rows and leave no late row; only a write of an hour summed before does, one row per write.
 - The migration takes `SHARE ROW EXCLUSIVE` on `token_usage`, `subscription_usage` and `credential`: it waits for their open writers and holds new ones until it commits, never a reader.
 - A hub rolled back to the code before keeps the triggers: its writes are appended as late rows, and the next start of this code sums on.

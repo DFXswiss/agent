@@ -11,8 +11,8 @@ kind (of `hub.token_usage`), per subscription and organization, per person, subs
 **Who writes them.** The job `subscriptions.sum_usage_days` alone (`step`), one finished UTC hour per transaction, of
 the past `BACK_HOURS` at once, so no push waits for another one's sum. One row per source (`hub.usage_day_fill`) names
 the summed hours: every slot from `folded_from` to `folded_to`. The job moves `folded_to` forward as hours end and
-`folded_from` backward to the oldest stored slot (`fill_to`), the latter once. Before a hub serves a request, the job sums
-what is not summed yet, for a bounded time (`agent_hub.subscriptions.jobs.start_usage_days`).
+`folded_from` backward to the oldest stored slot (`fill_to`), the latter once. Before a hub serves a request, the job
+sums what is not summed yet, for a bounded time (`agent_hub.subscriptions.jobs.start_usage_days`).
 
 **A late row.** A write of a slot that is summed already adds only its difference as a row of `hub.token_usage_late` or
 `hub.subscription_usage_late` (a trigger, for every writer; an insert, so it waits for no other push). The job moves
