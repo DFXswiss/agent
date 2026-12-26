@@ -397,7 +397,7 @@ def release(seed: Seed, repo_id: str, base: str = "main", number: int = 9, **val
 
 
 def check(
-    seed: Seed, repo_id: str, name: str, conclusion: str | None, kind: str = "status", workflow: str = "ci"
+    seed: Seed, repo_id: str, name: str, conclusion: str | None, kind: str = "status", *, workflow: str = "ci"
 ) -> None:
     done = "completed" if conclusion is not None else "in_progress"
     row = {

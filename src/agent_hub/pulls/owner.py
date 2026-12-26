@@ -287,7 +287,8 @@ def _list_holds(lists: Mapping[str, Mapping[str, Any]]) -> tuple[list[dict[str, 
 
 def _gate_holds(repo: str, checks: Checks, known: set[str]) -> list[dict[str, Any]]:
     """What the release gate says beside what the hub names itself (`known`): each item that did not pass by its name.
-    The gate and its items are commit statuses; a check run of that name is the gate's own job and no item. A gate that did not pass and names no such item stands for itself, whatever else holds the release: only the gate
+    The gate and its items are commit statuses; a check run of that name is the gate's own job and no item.
+    A gate that did not pass and names no such item stands for itself, whatever else holds the release: only the gate
     knows all it waits for, for example the review comments of a release, which the hub does not judge."""
     states = {check.name: check.state for check in checks if check.run is None and _of_gate(check.name)}
     whole = states.pop(GATE, "missing" if GATE in declared(repo, "main") else None)
