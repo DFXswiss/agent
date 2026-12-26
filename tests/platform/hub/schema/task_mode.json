@@ -30,7 +30,7 @@
       "the working modes of tasks (KOR-75, migration 0057, ADR-098)"
     ],
     "indexes": [
-      "the tasks whose mode monitor is on, for the list of the monitors (migration 20261226114512_list_page_indexes)"
+      "the tasks whose mode monitor is on, for the list of the monitors (migration 20261226104311_list_page_indexes)"
     ]
   }
 }

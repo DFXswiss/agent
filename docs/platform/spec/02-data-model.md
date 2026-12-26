@@ -200,7 +200,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
   - Columns: `user_id` PK, `active` (in the support roster of the verified platform log), `name` NULL (1–64, set by the operator), `changed_at`
   - Notes: ADR-096, hub migration 0038; rebuilt from the platform log, the name kept
 - Table: `support_release` [P]
-  - Columns: `wg_id` PK, `org_id`, `access` CHECK in (`read`,`write`), `granted_seq`, `granted_at`; index (`granted_at` DESC, `wg_id`) (hub migration `20261226114512_list_page_indexes`)
+  - Columns: `wg_id` PK, `org_id`, `access` CHECK in (`read`,`write`), `granted_seq`, `granted_at`; index (`granted_at` DESC, `wg_id`) (hub migration `20261226104311_list_page_indexes`)
   - Notes: the active `support_grant` per workgroup (ADR-096), a projection of the membership log
 - Table: `support_access`
   - Columns: (`wg_id`,`user_id`,`granted_seq`) PK, `first_at`
@@ -597,7 +597,7 @@ Size limits from `04-crypto.md` E8.
 - Table: `task_mode`
   - Columns: (`task_id` FK `task`,`mode`) PK, `version`, `state` CHECK in (`on`,`off`), `chosen_by`, `way` CHECK in (`web`,`tool`,`sentence`,`inherited`,`hub`), `op_id` NULL (always set for `sentence`), `origin_task` NULL (set exactly for `inherited`), `changed_at`, `changed_by` NULL (the hub), `reason` CHECK in (`person`,`session`,`chooser_left`) NULL, `driver_state` jsonb NULL,
     `settings_sealed` jsonb NULL; index (`chosen_by`) WHERE `state` = `on` (hub migration 0057, KOR-75);
-    index `task_mode_monitor` (`changed_at` DESC, `task_id` DESC) WHERE `mode` = `monitor` and `state` = `on` (hub migration `20261226114512_list_page_indexes`)
+    index `task_mode_monitor` (`changed_at` DESC, `task_id` DESC) WHERE `mode` = `monitor` and `state` = `on` (hub migration `20261226104311_list_page_indexes`)
   - Notes: working modes of a task (ADR-098 §3, [18-working-modes.md](18-working-modes.md)); written only by `agent_hub.modes.store` through the ways of ADR-098 §3, never by a migration or by default; exported with the org
 - Table: `monitor`
   - Columns: `task_id` PK, `org_id`, `wg_id`, `state` CHECK in (`running`,`degraded`,`stale`,`paused`), `reason` NULL CHECK in (`person`,`wake_cap`,`cost_cap`,`error`,`timeout`) (set exactly for `paused` and `degraded`), `interval_s` (60–86400), `wakes_per_hour` (1–60), `daily_cost_cap_micro_usd`, `check_version` NULL, `last_started_at`, `last_ok_at`, `last_reported_at`, `last_hit_at`,

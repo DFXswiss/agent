@@ -15,7 +15,7 @@
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "indexes": [
-      "the pages of the releases, the newest first (migration 20261226114512_list_page_indexes)"
+      "the pages of the releases, the newest first (migration 20261226104311_list_page_indexes)"
     ]
   }
 }
