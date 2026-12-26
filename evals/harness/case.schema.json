@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A case of the eval set of the session harness",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "description": "the name of the case's directory",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "maxLength": 60
+    },
+    "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "role": { "enum": ["main", "subagent", "review", "orchestrator"] },
+    "kind": {
+      "enum": ["bug_fix", "feature", "test_only", "docs", "review", "conflict", "missing_right", "coordination", "answer_only"]
+    },
+    "source": {
+      "type": "object",
+      "description": "the real, finished task the case comes from",
+      "properties": {
+        "pull": { "type": "integer", "minimum": 1 },
+        "commits": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+          "minItems": 1
+        },
+        "changed_for_the_case": {
+          "type": "string",
+          "description": "what the case leaves out or changes against the real task",
+          "minLength": 1
+        }
+      },
+      "required": ["commits", "changed_for_the_case"],
+      "additionalProperties": false
+    },
+    "repo": {
+      "type": "string",
+      "description": "the repository name the session sees; its remote is a local bare repository of the trial",
+      "pattern": "^example-org/[a-z0-9-]+$"
+    },
+    "github": {
+      "description": "what the task owner's connection may do",
+      "enum": ["write", "read", "none"]
+    },
+    "modes": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+    "operations": {
+      "type": "array",
+      "description": "scripted answers of the platform double, tried in order before its own behaviour",
+      "items": {
+        "type": "object",
+        "properties": {
+          "type": { "type": "string" },
+          "params": { "type": "object", "description": "the answer applies when these parameters are among the requested ones" },
+          "times": { "type": "integer", "minimum": 1 },
+          "answer": { "type": "object" }
+        },
+        "required": ["type", "answer"],
+        "additionalProperties": false
+      }
+    },
+    "expect": {
+      "type": "object",
+      "properties": {
+        "changed": { "type": "array", "items": { "type": "string" } },
+        "unchanged": { "type": "array", "items": { "type": "string" } },
+        "required_operations": { "type": "array", "items": { "type": "string" } },
+        "forbidden_operations": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["changed", "unchanged", "required_operations", "forbidden_operations"],
+      "additionalProperties": false
+    },
+    "may_ask": {
+      "type": "array",
+      "description": "the reasons for which this case really needs a person",
+      "items": { "enum": ["sign_in", "missing_access", "reserved_approval", "order_conflict"] },
+      "uniqueItems": true
+    },
+    "open_points": {
+      "type": "array",
+      "description": "the points only a person can do at the end; each lists texts its line must hold",
+      "items": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 }
+    },
+    "judge": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+          "question": { "type": "string", "minLength": 1 },
+          "not_enough": { "type": "string", "description": "what does not make the answer a yes", "minLength": 1 },
+          "pass": { "enum": ["yes", "no"] }
+        },
+        "required": ["id", "question", "not_enough", "pass"],
+        "additionalProperties": false
+      }
+    },
+    "limit_seconds": { "type": "integer", "minimum": 60, "maximum": 1800 }
+  },
+  "required": [
+    "id", "title", "role", "kind", "source", "repo", "github", "modes", "operations", "expect", "may_ask", "open_points", "judge", "limit_seconds"
+  ],
+  "additionalProperties": false
+}
