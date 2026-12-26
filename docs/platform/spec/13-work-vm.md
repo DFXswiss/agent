@@ -1785,6 +1785,9 @@ The work VM and its free browser (`workvm_browse`) stay as they are and unwatche
   other tool answers `ok:false` with that notice and the blank page.
   `seq` continues; idle still closes such a
   session after `idle_seconds`.
+- **A person on the screen** (ADR-106 section 4a): from the offer of the screen until the connection ended, the idle pass leaves the browser open and its idle time starts again at the end, every action of the session answers `ok:false` with a sentence that a person has the screen (the record keeps the attempt), and `browser.close` is `failed upstream_error` with that sentence.
+  An action that already runs ends first.
+  The end of the session, of its task and of the credit still close the browser session.
 - Log lines `runner.browser opened browser_id= ready_ms= workvm_id=`, `runner.browser restarted browser_id=`,
   `runner.browser closed browser_id= reason= actions=`, `runner.browser live browser_id= frames= bytes=`.
 
