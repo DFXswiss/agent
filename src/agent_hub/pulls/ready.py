@@ -14,6 +14,10 @@ An event begins its pass at once (`agent_hub.jobs.wake`); its interval is only t
   one budget, and while the guard holds the reader this job builds nothing, too.
 - It asks for the repositories the reader reads (`Reader.permitted`), and does nothing before the reader has its client.
 - A build the budget refuses ends the pass; the pull requests stay due.
+- It builds nothing while less than `RESERVE` of the window's quota is left: the installation's quota is the one the
+  sessions' operations spend as well, and the reader builds these pull requests in its pass all the same. On 2026-12-26
+  from 23:00 to 23:17 UTC the job alone sent 4,681 counted requests of the 7,850 of the hour, and the quota had been
+  spent before the end of every hour since the job's release at 19:28 UTC.
 """
 
 from __future__ import annotations
@@ -34,6 +38,10 @@ INTERVAL_SECONDS = 5.0
 """The period without an event: the net for one that was lost."""
 GATHER_SECONDS = 0.2
 """How long a pass waits before it asks what is due: the deliveries of one change arrive together."""
+
+
+RESERVE = 0.5
+"""The share of the window's quota the job leaves to everything else (module docstring)."""
 
 
 class _Lane:
@@ -57,7 +65,10 @@ def run(context: Any) -> int:
     from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
 
     found = reader.current()
-    if found is None or found.app is None or found.app.guard.paused_until(context.clock().timestamp()) is not None:
+    if found is None or found.app is None:
+        return 0
+    now = context.clock().timestamp()
+    if found.app.guard.paused_until(now) is not None or found.app.guard.left_below(RESERVE, now):
         return 0
     app = _client(context, found)
     if app is None:
