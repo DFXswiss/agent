@@ -965,6 +965,37 @@ def test_diagnose_a_session_that_does_not_get_its_prompt(
         assert document["healthy"] is False
 
 
+@pytest.mark.parametrize(
+    ("sessions", "reason"),
+    [
+        # 2026-12-26: a session its device resumed for a notice stayed `resuming`, with no prompt in the queue
+        ([_session("resuming", _at(9000), ("suspended", _at(3000)), ("resuming", _at(700)))], "session_resume_stuck"),
+        # a subagent, or an older session of the task, counts as well: a replaced one has ended
+        (
+            [_session("resuming", _at(9000), ("resuming", _at(700))), _session("working", _at(100))],
+            "session_resume_stuck",
+        ),
+        # a slow but working resume, measured from the newest transition, never from the session's creation
+        ([_session("resuming", _at(9000), ("resuming", _at(500)))], "task_running"),
+        ([_session("resuming", _at(9000), ("resuming", _at(8000)), ("resuming", _at(60)))], "task_running"),
+        ([_session("resuming", _at(9000))], "task_running"),
+        # a session that came back
+        ([_session("idle", _at(9000), ("resuming", _at(700)), ("idle", _at(650)))], "task_running"),
+    ],
+)
+def test_diagnose_a_session_that_does_not_come_back(
+    tool: Tool, hub: HubFake, account: User, sessions: Any, reason: str
+) -> None:
+    task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"
+    hub.tasks[task_id] = {"task": {"state": "working"}, "sessions": _resolved(sessions), "transitions": []}
+    document = tool.run("diagnose", "--task", task_id)[1]
+    found = document["findings"][-1]
+    assert found["reason"] == reason
+    if reason == "session_resume_stuck":
+        assert "agent-platform session stop" in found["next"]
+        assert document["healthy"] is False
+
+
 _IDLE = "01a1ee56-5e00-7242-9e24-f87629ad2979"
 _WORKING = "01a1ee56-5e00-7242-9e24-f87629ad297a"
 _PAUSED = "01a1ee56-5e00-7242-9e24-f87629ad297b"

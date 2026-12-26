@@ -1349,6 +1349,13 @@ def test_log_says_every_situation_in_words(tool: Tool, hub: HubFake, account: Us
     mac = Mac(tmp_path)
     window.window_log(signed_in(tool), mac.make(), task, rounds=1)
     assert "== The session's start is stuck: The task's session has waited on its device" in mac.text()
+    # so is a resume that does not end
+    row.update(state="working")
+    since = [{"state": "resuming", "at": "2026-01-01T00:00:00.000Z"}]
+    hub.tasks[task]["sessions"] = [{"session": {**stuck, "state": "resuming"}, "transitions": since}]
+    mac = Mac(tmp_path)
+    window.window_log(signed_in(tool), mac.make(), task, rounds=1)
+    assert "== The session's resume is stuck: A paused session of the task has been resuming" in mac.text()
 
 
 def test_log_says_when_the_hub_is_unreachable_and_back(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:

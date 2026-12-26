@@ -4660,8 +4660,9 @@ prompt - a main session by the prompt delivery (`prompts.deliver.Deliverer.wake_
 controller with its limits and harness line (`subagents.turns.Turns.wake_child`), both through
 `prompts.resume.Resumer.wake` (a wake to be tried again before its request went to the guest puts the session back to
 `suspended` when that wake moved it out of `suspended`, never a session that was `resuming` already), its `resuming`
-transition with the reason `terminal_wake` (a resume by `prompts.wake.wake_vm` for a monitor run or a platform prompt
-carries `platform_wake` and ends the same way, ADR-1495 section 7), kept as the row's
+transition with the reason `terminal_wake` (a resume for a monitor run or a platform prompt, also a
+notice of the conflict watch or of a merge obligation, a fix order and the continuation after a model error, carries
+`platform_wake` and ends the same way, ADR-1495 section 7), kept as the row's
 `resume_reason` - and its pane awaited (180 s): once its guest reports the
 resumed agent ready (`prompt_delivering`, no transition from `resuming`) the journal makes it `idle`
 (`sessions/journal.py`), also when the window closed meanwhile; else `failed no_terminal`.

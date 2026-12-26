@@ -64,7 +64,8 @@ class Deliverer:
     def resumer(self) -> Deliverer:
         return self
 
-    async def resume(self, _session: Any) -> str:
+    async def resume(self, _session: Any, *, reason: str) -> str:
+        assert reason == records.PLATFORM_WAKE
         return self.answer
 
 

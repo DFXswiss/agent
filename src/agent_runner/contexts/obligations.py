@@ -54,7 +54,8 @@ from agent_runner.github.client import GitHubClient
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.deliver import HOLD_S
-from agent_runner.prompts.resume import RESUMED, vm_running
+from agent_runner.prompts.resume import vm_running
+from agent_runner.prompts.wake import wake_aside
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 
@@ -346,9 +347,9 @@ async def _waits(deliverer: Any, session_id: str) -> bool:
 
 async def _vm(deliverer: Any, session_id: str) -> Any:
     """The running VM of the session when the instruction may be handed over now - resumed for it when it was
-    suspended -, else None: a session not `idle` or `suspended`, one a credit or model pause holds, or a person's
-    waiting prompt (the delivery resumes the session for it and hands it over first; the instruction follows in a later
-    round)."""
+    suspended, and `notify` hands a session it resumed nothing before it is `idle` (`prompts.wake.wake_aside`) -, else
+    None: a session not `idle` or `suspended`, one a credit or model pause holds, or a person's waiting prompt (the
+    delivery resumes the session for it and hands it over first; the instruction follows in a later round)."""
     env: SessionEnv = deliverer.env
     async with env.transaction() as conn:
         session = await records.get(conn, session_id)
@@ -357,7 +358,7 @@ async def _vm(deliverer: Any, session_id: str) -> Any:
     if await _waits(deliverer, session_id):
         return None
     # the resume (a VM start) runs without the session's lock: an instruction never waits for it
-    if session.state == "suspended" and await deliverer.resumer.resume(session) != RESUMED:
+    if session.state == "suspended" and not await wake_aside(deliverer, session):
         return None
     async with env.transaction() as conn:
         current = await records.get(conn, session_id)

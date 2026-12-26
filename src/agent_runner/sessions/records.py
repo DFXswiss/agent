@@ -105,7 +105,9 @@ runner's queue, so nothing sends it to the resumed agent; once that agent is rea
 PLATFORM_WAKE = "platform_wake"
 """`resume_reason` (and the reason of the `resuming` transition) of a session resumed by `prompts.wake.wake_vm`: for a
 monitor run (`monitor.runs`, no prompt at all), a wake of a working mode (`modes.drivers`) or a wake for a subagent or
-an operation it waits for (`pings.wake`) - a prompt of the platform, never one of the runner's queue. Before it carried
+an operation it waits for (`pings.wake`) - a prompt of the platform, never one of the runner's queue. The conflict
+watch, the instruction of a merge obligation (both `prompts.wake.wake_aside`), a fix order (`github.autofix`) and the
+continuation after a model error (`model.retry`) resume with it as well (2026-12-26). Before it carried
 no reason, so the resumed agent's ready report was no transition and the session stayed `resuming` until the hub's
 watchdog failed it `stalled` 20 minutes later, although its VM ran (monitor task #1635, 2026-12-17; ADR-1495
 section 7)."""

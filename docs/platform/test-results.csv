@@ -299,7 +299,7 @@ runner/central,2026-12-25T05:32:24Z,46.821,2,pass,
 
 runner/ci,2026-12-24T21:50:06Z,80.644,4,pass,
 
-runner/contexts,2026-12-26T18:39:25Z,149.701,4,pass,
+runner/contexts,2026-12-26T19:47:47Z,188.365,4,pass,
 
 runner/credentials,2026-12-25T05:31:22Z,94.717,2,pass,
 
@@ -307,7 +307,7 @@ runner/crypto,2026-12-26T12:25:25Z,43.765,2,pass,
 
 runner/doctor and enroll,2026-12-26T10:27:00Z,114.687,4,pass,
 
-runner/github,2026-12-26T14:07:25Z,314.435,4,pass,
+runner/github,2026-12-26T20:01:07Z,288.478,4,pass,
 
 runner/github: a38 and approvals,2026-12-25T00:05:19Z,52.843,4,pass,
 
@@ -321,7 +321,7 @@ runner/github: pull requests and reviews,2026-12-25T12:08:24Z,119.408,4,pass,
 
 runner/github: quota and budgets,2026-12-26T15:57:59Z,198.380,2,pass,
 
-runner/github: watch,2026-12-25T04:32:20Z,69.892,4,pass,
+runner/github: watch,2026-12-26T19:51:28Z,95.090,4,pass,
 
 runner/guest link and inbox,2026-12-26T19:09:37Z,231.931,2,pass,
 
@@ -333,7 +333,7 @@ runner/logs and mail,2026-12-26T18:21:38Z,124.218,1,pass,
 
 runner/mac,2026-12-26T10:43:59Z,22.206,2,pass,
 
-runner/model,2026-12-26T10:20:12Z,300.260,2,pass,
+runner/model,2026-12-26T19:57:55Z,366.158,4,pass,
 
 runner/modes and profiles,2026-12-25T14:43:41Z,39.905,2,pass,
 
@@ -341,7 +341,7 @@ runner/operations,2026-12-26T18:37:58Z,272.217,2,pass,
 
 runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass,
 
-runner/prompts,2026-12-26T18:31:57Z,334.057,2,pass,
+runner/prompts,2026-12-26T19:41:13Z,335.625,4,pass,
 
 runner/queries,2026-12-26T17:12:31Z,133.410,2,pass,
 
@@ -349,7 +349,7 @@ runner/quota,2026-12-25T11:40:34Z,62.584,2,pass,
 
 runner/requests and reviews,2026-12-26T17:13:54Z,83.270,2,pass,
 
-runner/sessions,2026-12-24T13:34:30Z,163.356,4,pass,
+runner/sessions,2026-12-26T19:52:23Z,186.380,4,pass,
 
 runner/store pool,2026-12-25T20:33:09Z,80.890,2,pass,
 
@@ -381,7 +381,7 @@ runner/workvm: test runs and results,2026-12-26T18:38:11Z,111.129,4,pass,
 
 tool/agents and models,2026-12-24T13:38:41Z,344.025,4,pass,
 
-tool/attention and boards,2026-12-26T12:04:22Z,70.989,4,pass,
+tool/attention and boards,2026-12-26T19:55:24Z,65.792,4,pass,
 
 tool/basics,2026-12-26T14:28:02Z,40.834,2,pass,
 
@@ -399,7 +399,7 @@ tool/pull requests,2026-12-26T09:30:01Z,145.096,4,pass,
 
 tool/sessions,2026-12-26T12:05:16Z,158.181,4,pass,
 
-tool/setup,2026-12-25T00:03:43Z,156.046,4,pass,
+tool/setup,2026-12-26T19:54:03Z,145.593,4,pass,
 
 tool/subscriptions,2026-12-26T18:49:53Z,343.280,2,pass,
 

@@ -48,7 +48,7 @@ from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.operations.rules import branch_valid
 from agent_runner.prompts import speaker
 from agent_runner.prompts.deliver import deliverer_for
-from agent_runner.prompts.resume import RESUMED, vm_running
+from agent_runner.prompts.resume import PLATFORM_WAKE, RESUMED, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import session_event
@@ -281,7 +281,8 @@ async def _hand(deliverer: Any, order: Order, *, first_time: bool) -> str | None
             current = await records.get(conn, session_id)
         if current is None or current.state not in HELD | ACTIVE:
             return None
-        if current.state == "suspended" and await deliverer.resumer.resume(current) != RESUMED:
+        # a prompt of the platform: a resumed session whose agent does not take it is `idle`, never left `resuming`
+        if current.state == "suspended" and await deliverer.resumer.wake(current, reason=PLATFORM_WAKE) != RESUMED:
             return None
         async with env.transaction() as conn:
             current = await records.get(conn, session_id)
