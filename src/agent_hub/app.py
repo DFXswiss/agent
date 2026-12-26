@@ -56,6 +56,7 @@ from agent_hub.http.pipeline import HubPipeline
 from agent_hub.http.readlog import READ_WINDOW_SECONDS, ReadLog
 from agent_hub.http.routing import HubRouter, route_spec, served_routes
 from agent_hub.jobs import Job, JobRunner, check_jobs
+from agent_hub.loki import pending as log_answers
 from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import jobs as merging_jobs
 from agent_hub.merging import policy as merging_policy
@@ -326,6 +327,7 @@ def create_app(
         finally:
             await _shutdown_begun(context, stream)
             dfx_socket_key.stop()  # a pending key delivery ends now, not at its deadline (ADR-1759 section 5)
+            await log_answers.stop()  # the accepted log queries record their outcome while the pool is open
             await runner.stop()
             _merging_stopped(installed=installed)
             await read_log.stop()
