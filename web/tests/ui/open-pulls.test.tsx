@@ -886,7 +886,12 @@ describe('one entry "Pull Requests"', () => {
   /** 210 open pull requests in five pages; a read of a page waits while `gate.held` is set, until `release`, which
    *  may let it fail; `gate.down` fails the others. */
   function serveFive(t: TaskWorld) {
-    const gate = { reads: [] as (number | null)[], held: false, waiting: [] as ((down: boolean) => void)[], down: false };
+    const gate = {
+      reads: [] as (number | null)[],
+      held: false,
+      waiting: [] as ((down: boolean) => void)[],
+      down: false,
+    };
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-list`, async (_body: unknown, target: string) => {
       const value = new URL(target, 'https://hub.example').searchParams.get('after');
       const after = value === null ? 211 : Number(value);
