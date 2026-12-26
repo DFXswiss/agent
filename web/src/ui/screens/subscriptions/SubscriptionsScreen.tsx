@@ -164,13 +164,7 @@ function Availability({
         <Figures state={state} variant={variant} />
         {/* how many tasks the pause by urgency holds now, per organization, and its thresholds (ADR-1148 7.3) */}
         <UrgencyHoldsLine holds={state.read.summary?.urgencyHolds ?? null} />
-        <CategoryTotals
-          sections={variant.sections}
-          found={state.found}
-          asking={state.asking}
-          now={now}
-          fable={fable}
-        />
+        <CategoryTotals sections={variant.sections} found={state.found} asking={state.asking} now={now} fable={fable} />
         <AllLink total={variant.accounts.length} fable={fable} />
         {children}
       </div>

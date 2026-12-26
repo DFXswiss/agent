@@ -959,7 +959,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Diagramme („Netto frei im Verlauf“ und „Tokenverbrauch pro Stunde“) offen oben auf der Seite, darunter nur die (bis
   zu drei) Abos, die eine Anmeldung oder Prüfung brauchen; die Liste der Abos ist hinter einer Zeile „Abos anzeigen
   (n)“ zugeklappt, die volle Liste `/subscriptions/all` bleibt ([ADR-796](adr/796-calm-pages.md) §8, Ausnahmen von C6 und C2 für diese Seite: die beiden Diagramme stehen untereinander in voller Breite, die Seite darf höher sein).
-  **Geändert 2026-12-26** (der Owner zur Kachel „Abos“ auf dieser Seite: „diese Abos kachel hat auf dieser website nichts verloren, das gehört auf eine eigene website“): `/subscriptions` zeigt keine Liste mehr, nur die Kennzahlen, die Summen je Kategorie und Anbieter, wie viele Abos auf die Person warten, und die zwei Diagramme; alle Abos stehen in der einen Liste `/subscriptions/all` ([ADR-796](adr/796-calm-pages.md) §12).
+  **Geändert 2026-12-26** (der Owner zur Kachel „Abos“ auf dieser Seite: „diese Abos kachel hat auf dieser website nichts verloren, das gehört auf eine eigene website“): `/subscriptions` zeigt keine Liste mehr.
+  Die Seite zeigt nur die Kennzahlen, die Summen je Kategorie und Anbieter, wie viele Abos auf die Person warten, und die zwei Diagramme; alle Abos stehen in der einen Liste `/subscriptions/all` ([ADR-796](adr/796-calm-pages.md) §12).
   **Ausnahme von [E-61](#e-61)** (2026-12-14): Solange der Schalter `start_net_free` an ist, stehen die Kennzahl „Netto frei (DFX Workspace)“ und das Diagramm „Netto frei im Verlauf“ auch auf der Startseite; alles andere der Abos bleibt auf „Meine Abos“ ([ADR-1189](adr/1189-start-page-net-free.md)).
 
 <a id="e-31"></a>

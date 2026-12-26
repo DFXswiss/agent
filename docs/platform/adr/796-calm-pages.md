@@ -389,7 +389,8 @@ The sub-pages built here:
 
 - Landing page: `/subscriptions`
   - Sub-page: `/subscriptions/all`
-  - What it is: the one list of the subscriptions (section 12): one windowed list (`subscriptions.all`) with one row per subscription, the user's own and those of other owners, every one and never cut ([ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) §2 l), below the totals per category and provider, with "Fable", "Add subscription", "Sort by", the filters and a search over the names, which narrows the rows and never a total
+  - What it is: the one list of the subscriptions (section 12): one windowed list (`subscriptions.all`) with one row per subscription, the user's own and those of other owners, every one and never cut ([ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) §2 l).
+    It stands below the totals per category and provider, with "Fable", "Add subscription", "Sort by", the filters and a search over the names, which narrows the rows and never a total
 - Landing page: `/subscriptions`
   - Sub-page: `/subscriptions/limits/:subscription`
   - What it is: the refusals and limits of one own subscription, newest first, with what ended each (SUB-LIMITS); reached from the subscription's third level on the full list, so the landing page stays as it is

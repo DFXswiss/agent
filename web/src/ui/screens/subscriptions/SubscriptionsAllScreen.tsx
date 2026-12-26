@@ -201,7 +201,15 @@ function Intro({ state, only }: { readonly state: ListState; readonly only: bool
 }
 
 /** The list for the view of its address (module comment). */
-function ListBody({ state, view, only }: { readonly state: ListState; readonly view: ListView; readonly only: boolean }) {
+function ListBody({
+  state,
+  view,
+  only,
+}: {
+  readonly state: ListState;
+  readonly view: ListView;
+  readonly only: boolean;
+}) {
   const { t, locale, fullName } = useTexts();
   const stateText = useStateText();
   const { page, now, fable, onLogin } = state;
@@ -222,12 +230,15 @@ function ListBody({ state, view, only }: { readonly state: ListState; readonly v
   const items =
     page === null
       ? []
-      : inOrder(found, order, page.variant.orders, stateText, locale).map(
-          (entry): ListItem => ({ entry, now, fable, onLogin }),
-        );
+      : inOrder(found, order, page.variant.orders, stateText, locale).map((entry): ListItem => ({
+          entry,
+          now,
+          fable,
+          onLogin,
+        }));
   const narrowed = query !== '' || category !== '' || provider !== '';
   const count = (value: number) => formatNumber(value, locale);
-  const orgView = useMemo(() => (only ? { query, order } : null), [only, query, order]);
+  const orgView = only ? { query, order } : null;
   return (
     <>
       {/* the subscriptions of the user's organizations that wait for an admin's login or check (ADR-1892): with the
@@ -285,8 +296,7 @@ export function SubscriptionsAllScreen() {
   const [waitingValue] = useQueryParam(WAITING_KEY);
   const only = waitingValue === '1';
   const sorts = useMemo<readonly SortChoice[]>(
-    () =>
-      (only ? WAITING_ORDERS : LIST_ORDERS).map((id: ListOrder) => ({ id, label: t(`subscriptions.sort.${id}`) })),
+    () => (only ? WAITING_ORDERS : LIST_ORDERS).map((id: ListOrder) => ({ id, label: t(`subscriptions.sort.${id}`) })),
     [t, only],
   );
   const sections = page?.variant.sections ?? null;
