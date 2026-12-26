@@ -81,6 +81,35 @@ def test_an_uneven_start_converges_over_rounds(moves: Moves) -> None:
     ) == [(3,)]
 
 
+def test_a_session_whose_device_answered_busy_is_left_alone_and_the_next_one_is_asked(moves: Moves) -> None:
+    """A session that keeps files git does not hold answers `busy` every time. It is not asked again within the
+    cooldown, so its prompts are not held back every round and the other idle sessions get their turn."""
+    found = tasks(moves, 4)
+    calm(moves)
+    assert moves.run() == 1
+    [first] = marked(moves, found)
+    moves.answer(first, "busy")
+    assert not moves.mark(first).open
+    calm(moves, later=16)
+    assert moves.run() == 1
+    [second] = marked(moves, found)
+    assert second != first
+    moves.answer(second, "releasing")
+    moves.end(second)
+    for _task, session in found:  # only the first is left to ask
+        if session not in (first, second):
+            moves.desk.execute(
+                "UPDATE hub.task SET moved_at = %s WHERE id = (SELECT task_id FROM hub.session WHERE id = %s)",
+                moves.now() + marks.MOVE_COOLDOWN,
+                session,
+            )
+    calm(moves, later=16)
+    assert moves.run() == 0
+    calm(moves, later=marks.MOVE_COOLDOWN.total_seconds())
+    assert moves.run() == 1
+    assert marked(moves, found) == [first]
+
+
 def test_a_session_with_a_live_work_vm_stays(moves: Moves) -> None:
     found = tasks(moves, 3)
     calm(moves)

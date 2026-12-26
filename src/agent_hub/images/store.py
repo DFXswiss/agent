@@ -209,8 +209,8 @@ DEVICE_FEATURE = "vm.image_build"
 EXECUTOR_FEATURE = "central.images"
 """Announced by a central executor that keeps images and serves them on its archive channel (ML-05, second part)."""
 KEPT = 2
-"""The published images of a kind that are not retired: the current one and the one before (the golden clean-up of
-today's runner keeps the same two, `agent_runner.vm.golden_cleanup`)."""
+"""The published images of a kind that are not retired: the current one and the one before. Today's runner keeps
+only the current one on a device (rule E-96, amendment of 2026-12-26, `agent_runner.vm.golden_cleanup`)."""
 DEFAULT_MAX_BYTES = 16 * 1024**3
 """The size limit of an image an order names none of: a disk image of the VMs, larger than the image archive of a
 build rule (`buildrule.MAX_BYTES_DEFAULT`), within the same bound (`buildrule.MAX_BYTES_RANGE`). The time limit and both
@@ -271,9 +271,9 @@ PLACE_LIMIT = 2
 """Waiting builds one placement pass ranks at most, those tried longest ago first; the rest wait for the next pass. The
 placement reads the scheduler's candidates of each build's workgroup before it takes the audit lock and holds that lock
 only for the ranking of the plans on what is promised now, the claims and the writes (`place_pass`), so the bound keeps
-that span to two such rankings. The timing tests of `tests/platform/hub/images/` run only in the job `timing` of the
-heavy suite platform-runner, on a manual start or in an ordered run of all heavy suites; their figures of a test VM
-with 1 core are no measurement at the hub. The waiting builds that do not fit wait for the next passes, every 30 s."""
+that span to two such rankings. The timing tests of `tests/platform/hub/images/` run in the heavy test run of their
+directory (`tests/platform/heavy-suites.json`); figures of the placement pass stand in the entry F-PR2579 of
+docs/platform/hub-call-inventory. The waiting builds that do not fit wait for the next passes, every 30 s."""
 
 COLUMNS = (
     "id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes, state, reason, device_id, executor_id,"

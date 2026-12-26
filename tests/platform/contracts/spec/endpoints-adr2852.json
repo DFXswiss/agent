@@ -1,0 +1,36 @@
+{
+  "description": "Endpoints added by ADR-2852: the measuring runs of develop - the list, the start by hand and the stop; 03-api.md section 4.22.",
+  "rights": [
+    "org:admin",
+    "org:member"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/measuring-runs",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.22"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/measuring-runs",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.22"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/measuring-runs/{id}/stop",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.22"
+    }
+  ]
+}
