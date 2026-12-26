@@ -4,8 +4,9 @@
 - it writes only Ready and the way back to draft, for its organization, in a repository the installation reaches, with
   the node ID it is given and exactly the provider's lifecycle mutations (which equal what `prflow.live` sends);
 - every other write, organization or repository is refused before the provider is asked;
-- the start registers it only while the switch `pull_records_outside_hub` acts, `hub_pr_live` is off and the one App is
-  configured, never over a writer that can write, and the stop removes exactly it;
+- the start registers it only while the switch `pull_records_outside_hub` acts, `hub_pr_live` is off (on, the full
+  writer takes its place, `test_full_writer.py`) and the one App is configured, never over a writer that can write, and
+  the stop removes exactly it;
 - a caller's predicate (`wanted`) registers it with `pull_records_outside_hub` off, under the same other conditions."""
 
 from __future__ import annotations
@@ -28,7 +29,6 @@ ORG = UUID("01a2a490-eeb3-7f15-8710-acb6e2607e87")
 REPO = "example-org/outside"
 HEAD, NEWER = "a" * 40, "b" * 40
 NODE = "PR_kwDOexample"
-ON = features.Switches("local", frozenset(features.FEATURES))
 
 
 class Client:
@@ -167,7 +167,6 @@ def test_the_start_registers_it_only_while_the_hub_acts_outside_and_the_stop_rem
     for off in (
         config(without(features.HUB_PR_LIVE, features.PULL_RECORDS_OUTSIDE_HUB)),
         config(without(features.HUB_PR_LIVE, features.PULL_RECORDS_ALL_REPOSITORIES)),
-        config(ON),  # `prflow.live` would take the organization's other writes to it
         config(app=None),
         config(org=None),
     ):
@@ -185,7 +184,7 @@ def test_a_callers_predicate_registers_it_without_the_switch_and_keeps_the_other
     outside_off = config(without(features.HUB_PR_LIVE, features.PULL_RECORDS_OUTSIDE_HUB))
     assert not ready_writer.register(outside_off)  # the default is `outside_read.acting`
     assert live.WRITER[0].writer_of(ORG) is None
-    for guarded in (config(ON), config(app=None), config(org=None)):
+    for guarded in (config(app=None), config(org=None)):
         assert not ready_writer.register(guarded, wanted=lambda _switches: True)
         assert live.WRITER[0].writer_of(ORG) is None
     assert ready_writer.register(outside_off, wanted=lambda _switches: True)

@@ -140,7 +140,7 @@ describe('every open pull request on the one page', () => {
     const t = await taskWorld();
     switches(t);
     scene(t);
-    mount(t, ROUTES, `/o/${t.org}/pulls`);
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
     const section = await screen.findByTestId('pulls.every');
     expect(screen.getByTestId('pulls.every.title')).toHaveTextContent('Every open pull request');
     const feature = within(section).getByTestId('pulls.every.feature');
@@ -197,12 +197,14 @@ describe('every open pull request on the one page', () => {
     const t = await taskWorld();
     switches(t);
     const served = scene(t);
-    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls`);
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
     await screen.findByTestId('pulls.every');
     await waitFor(() => expect(reads(served).length).toBeGreaterThan(0));
     expect(reads(served)[0]!.toString()).toBe('');
     // the filter "Task" offers "No task" while no person is chosen
-    await act(() => router.navigate(`/o/${t.org}/pulls?ostate=red&oage=week&orepo=example-org%2Flib&otask=none`));
+    await act(() =>
+      router.navigate(`/o/${t.org}/pulls?person=all&ostate=red&oage=week&orepo=example-org%2Flib&otask=none`),
+    );
     await waitFor(() =>
       expect(reads(served).at(-1)!.toString()).toBe('repo=example-org%2Flib&state=red&age=week&person=none'),
     );
@@ -219,9 +221,9 @@ describe('every open pull request on the one page', () => {
     await act(() => router.navigate(`/o/${t.org}/pulls?person=${OTHER}&otask=none`));
     await waitFor(() => expect(reads(served).at(-1)!.get('person')).toBe(OTHER));
     // "Reset" clears the list's filters and order
-    await act(() => router.navigate(`/o/${t.org}/pulls?ostate=red&osort=oldest`));
+    await act(() => router.navigate(`/o/${t.org}/pulls?person=all&ostate=red&osort=oldest`));
     fireEvent.click(within(screen.getByTestId('pulls.every')).getByTestId('pulls.every.filter.reset'));
-    await waitFor(() => expect(router.state.location.search).toBe(''));
+    await waitFor(() => expect(router.state.location.search).toBe('?person=all'));
   });
 
   it('loads further pages on request, all of them with "Load all", and says when it shows a part', async () => {
@@ -233,7 +235,7 @@ describe('every open pull request on the one page', () => {
       const page = after === null ? 1 : Number(after.slice(-4)) + 1;
       return { total: 100, uncounted: 0, pulls: [row(page)], more: true, next: id(page) };
     });
-    mount(t, ROUTES, `/o/${t.org}/pulls`);
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
     const feature = await screen.findByTestId('pulls.every.feature');
     await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(1));
     expect(within(feature).getByTestId('pulls.every.feature.total')).toHaveTextContent('100 open');
@@ -265,7 +267,7 @@ describe('every open pull request on the one page', () => {
             next: null,
           },
     );
-    mount(t, ROUTES, `/o/${t.org}/pulls`);
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
     const feature = await screen.findByTestId('pulls.every.feature');
     const shown = () => within(feature).getAllByTestId('pulls.every.row');
     await waitFor(() => expect(shown().length).toBeGreaterThan(0));
@@ -298,7 +300,7 @@ describe('every open pull request on the one page', () => {
         ? { total: 0, uncounted: 0, pulls: [], more: false, next: null }
         : { total: 1, uncounted: 0, pulls: [row(1)], more: false, next: null };
     });
-    mount(t, ROUTES, `/o/${t.org}/pulls`);
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
     const feature = await screen.findByTestId('pulls.every.feature');
     expect(await within(feature).findByTestId('pulls.every.feature.failed')).toBeInTheDocument();
     fail = false;
@@ -325,7 +327,7 @@ describe('the list with the age filter at the top (ADR-1516 section 11)', () => 
     const t = await taskWorld();
     aged(t);
     const served = scene(t);
-    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?age=3d&oage=week`);
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all&age=3d&oage=week`);
     const section = await screen.findByTestId('pulls.every');
     // the page's age goes to the hub, the list's own `oage` of an old link counts for nothing
     await waitFor(() => expect(reads(served).at(-1)!.toString()).toBe('age=3d'));
@@ -348,7 +350,7 @@ describe('the list with the age filter at the top (ADR-1516 section 11)', () => 
     const t = await taskWorld();
     aged(t);
     const served = scene(t);
-    mount(t, ROUTES, `/o/${t.org}/pulls?age=stale`);
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all&age=stale`);
     await screen.findByTestId('pulls.every');
     await waitFor(() => expect(reads(served).at(-1)!.toString()).toBe('age=24h'));
   });

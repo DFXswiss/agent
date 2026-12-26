@@ -124,6 +124,10 @@ OTHER_BRACES = {
     # the check of the waiting audit rows widened again for the routes of a sealed piece (ADR-1191, #2770)
     "20261225094600_audit_wait_pieces": "'/v1/device/contexts/{object}/chunks/{index}'",
     "20261225101500_audit_piece_window": "`PUT /v1/device/contexts/{object}/chunks/{index}`",
+    # the quantifiers of the event and the linked commits of a mirrored workflow run and of a branch's newest pushed
+    # commit (ADR-1661, #2801)
+    "20261226095416_github_mirror_run_origin": "'^[a-z][a-z0-9_]{0,63}$'",
+    "20261226095417_core_branch_linear": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)
