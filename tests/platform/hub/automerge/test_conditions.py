@@ -106,11 +106,17 @@ def test_a_finished_draft_is_wanted_ready() -> None:
         {"base_listed": False},
         {"changes_requested": True},
         {"wording": False},
+        {"summary_both": False},
         {"merge_methods": ["rebase"]},
     ):
         held = replace(draft, **changes)
         assert ready_wanted(held, NONE, NOW, missing(held)) is False, changes
     assert ready_wanted(broken(draft=True, open=False), NONE, NOW, "closed") is False
+
+
+def test_a_missing_summary_block_holds_no_merge() -> None:
+    """ADR-702, amendment of 2026-12-26: only Ready asks `summary_both`; a ready pull request merges without it."""
+    assert missing(broken(summary_both=False)) is None
 
 
 def test_every_condition_met_orders_the_merge() -> None:

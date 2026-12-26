@@ -1,7 +1,8 @@
 # ADR-702: A pull request text may show the sections Production impact and Depends on
 
 Status: Accepted (2026-12-03); amended 2026-12-14 (owner decision): where the repository's `CONTRIBUTING.md` requires them, the sections, the title prefix and the docs-only impact are required and enforced on create, update, merge and auto-merge (section "Amendment of 2026-12-14");
-amended again 2026-12-14 (owner decision on pull request 1184): every line of the pull request template is answered (section "Amendment of 2026-12-14: every line of the template is answered")
+amended again 2026-12-14 (owner decision on pull request 1184): every line of the pull request template is answered (section "Amendment of 2026-12-14: every line of the template is answered");
+amended 2026-12-26: the summary is required in English and in German (section "Amendment of 2026-12-26: both summary blocks are required")
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-37](../KONZEPT.md#e-37)
 - Deviates from DESIGN.md: no
@@ -230,3 +231,28 @@ The concept [pull request records](../pull-request-records.md), section "The lin
    A session never writes it; a text without it keeps the rule as before, and with the switch off a text with it is judged as before.
 5. **No new refusal code.**
    The codes of `text_rules.CODES` stay as they are.
+
+## Amendment of 2026-12-26: both summary blocks are required
+
+Every pull request text starts with the same short summary in English and in German; until now the `DE:` block was optional, so most pull requests had none.
+
+1. **The line in `CONTRIBUTING.md`.**
+   A line that starts with ``Required summary: both `EN:` and `DE:` `` beside the line `Visible summary:` requires both blocks (`text_rules.Rule.both`); a repository without it keeps the rules above unchanged.
+   The line `Visible summary:` stays word for word, because a device or hub of an earlier release reads its limits from it.
+2. **The form.**
+   Under that rule a label starts its line in bold or plain, with its text behind it or on the next line: `**EN:** <text>`, a blank line, `**DE:** <the same in German>`, then the sections.
+   The labels alone on their lines stay valid.
+3. **What a missing `DE:` block holds.**
+   It is `summary_missing`, marked as holding no merge (`text_rules.Broken.holds` false).
+   A new text or a change of the text without it is refused, as for every broken rule.
+   The pull request does not leave draft: the hub keeps the fact `summary_both` (`hubfacts.SUMMARY_BOTH`), sets no Ready without it and refuses a requested one with `ready_rule=summary_missing`.
+   `github.merge`, auto-merge and the hub's own merge do not ask it, so a pull request that is ready already merges as before.
+   It is no review finding: the task that owns the pull request adds the block on the spot.
+   Every other broken rule holds the merge as before.
+4. **Open pull requests.**
+   The watch tells the task of a linked open pull request once per text and verdict, as point 8 of the amendment of 2026-12-14 says; its notice says that the pull request does not leave draft and that no merge waits.
+   The version of the check (`agent_hub.contexts.watch.TEXT_VERSION`) is part of `text_mark`, so every open pull request is judged once more when a release brings a new rule of the check.
+5. **What the check cannot judge.**
+   It finds the block, not its language or quality; that the German says the same as the English is the author's duty.
+
+*Rejected:* a new refusal code (it needs a migration of the codes the hub keeps, and `summary_missing` says it); holding the merge as well (wording alone would stop a merge every other rule allows).

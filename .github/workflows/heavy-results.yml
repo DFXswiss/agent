@@ -348,6 +348,9 @@ jobs:
             "EN:" \
             "This enters the results of the heavy suites on one commit of develop." \
             "" \
+            "DE:" \
+            "Trägt die Ergebnisse der schweren Testläufe für einen Commit von develop ein." \
+            "" \
             "## Production impact" \
             "" \
             "- Running processes: none, only the result file changes" \

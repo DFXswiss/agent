@@ -34,7 +34,8 @@ its base branch:
   `Guarded.draft_hold: str`, `Guarded.review1: str`, `Guarded.review2: str` in the words of the facts contract. The
   hub does not know the merge account's own user (sealed), so the guard's own events are those of a `Bot` actor.
 - `text` (piece 4, `agent_runner.github.pull_text`, `text_rules`, `merge.text_refusal`):
-  `async def keeps(read, repo: str, number: int, pull: Mapping[str, Any]) -> bool` - the fact `wording`.
+  `async def wording(read, repo: str, number: int, pull: Mapping[str, Any]) -> tuple[bool, bool]` - the facts `wording`
+  and `summary_both` (every required summary block is there; Ready alone asks it).
 - `gate` (piece 5, `agent_runner.github.checks_rule`, `review_rule`, the merge gate of `merge._decide`):
   `async def light_passes(read, repo: str, number: int, head: str, *, named: bool = False) -> bool` (`named` only for
   a repository of `hubfacts.NAMED_LIGHT`, which must require a light workflow, ADR-2869) and

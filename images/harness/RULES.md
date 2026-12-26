@@ -363,6 +363,13 @@ Operation types and parameter examples:
   comment and pull request text keeps the comment rules: one short English summary sentence visible (or the
   `EN:`/`DE:` summary a repository's CONTRIBUTING.md allows for a pull request text), everything else inside
   `<details>`.
+  In the coordinated DFX repositories every pull request text, also of a draft, starts with the same short summary in
+  English and in German: `**EN:** <what the change does, in plain sentences>`, a blank line, `**DE:** <the same in
+  German>`, then the sections.
+  The German says the same in natural German with correct umlauts, not word for word.
+  Where the repository's CONTRIBUTING.md requires both (its line `Required summary:`), a text without the `DE:` block is
+  refused, and the pull request does not leave draft without it (`ready_rule=summary_missing`); that block alone holds
+  no merge and is no review finding: add it on the spot when it is missing on your pull request.
   A pull request text may also show, after its summary and before `<details>`, the sections
   `## Production impact` and `## Depends on` (or `## Depends on / conflicts with`), in either order, each once and at
   most six sentences or lines; no other heading.

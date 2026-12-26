@@ -597,11 +597,17 @@ def _derived(
     return mergeable
 
 
+TEXT_VERSION = "summary-both"
+"""The version of the text check in `text_mark`: a new one has every open pull request judged once more, so the task of
+one that breaks a new rule is told although nothing of the pull request moved (ADR-702, amendment of 2026-12-26)."""
+
+
 def text_mark(head_sha: str, base: str, updated: datetime, base_sha: str | None) -> str:
     """What a judgement of the title and text of a pull request the hub's reader keeps depends on, as the hub sees it:
-    the head, the base branch, GitHub's `updated_at` (an edit of the title or text moves it) and the base tip (a rule
-    changed on the base), as one SHA-256 in hex (module docstring, "The state from the hub's reader")."""
-    seen = "\n".join((head_sha, base, format_time(updated), base_sha or ""))
+    the head, the base branch, GitHub's `updated_at` (an edit of the title or text moves it), the base tip (a rule
+    changed on the base) and the version of the check itself (`TEXT_VERSION`), as one SHA-256 in hex (module docstring,
+    "The state from the hub's reader")."""
+    seen = "\n".join((head_sha, base, format_time(updated), base_sha or "", TEXT_VERSION))
     return hashlib.sha256(seen.encode()).hexdigest()
 
 

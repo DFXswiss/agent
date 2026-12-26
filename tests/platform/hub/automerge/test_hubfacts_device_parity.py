@@ -309,8 +309,10 @@ def same(found: World) -> None:
     # ADR-1939), which the device judged in its own Ready rule, never in its facts of auto-merge, the details of the
     # checks the tree of the merge conditions shows, and what the lifecycle still waits for by name and GitHub's
     # two answers on the merge, for the release page alone (ADR-1821 section 12), and the earlier pull requests the text
-    # names (ADR-695, addendum of 2026-12-25)
-    own = {"class_check", hubfacts.FORK_APPROVAL, hubfacts.READY_HOLD, hubfacts.REVIEW2_MODEL_READ, check_details.KEY}
+    # names (ADR-695, addendum of 2026-12-25), and whether the text has both summary blocks, which Ready alone asks
+    # (ADR-702, amendment of 2026-12-26)
+    own = {hubfacts.SUMMARY_BOTH}
+    own |= {"class_check", hubfacts.FORK_APPROVAL, hubfacts.READY_HOLD, hubfacts.REVIEW2_MODEL_READ, check_details.KEY}
     own |= {hubfacts.LIGHT_UNREAD, checks.LIFECYCLE_OPEN, checks.IGNORED, hubfacts.GITHUB_MERGE, holds.AFTER_PULLS}
     assert set(hub) - own <= set(device), sorted(set(hub) - set(device))
     assert hub[hubfacts.READY_HOLD]["state"] in ("none", "held", "unavailable")
@@ -343,7 +345,7 @@ KEPT_BODY = (
     "## Depends on\n\n- Companion PRs: none - it ships alone.\n"
     "- PRs touching the same files or functions: none - no other open change.\n- Merge order: any.\n"
 )
-"""A text that keeps this repository's rule (the device's test of the rule, `KEPT_TEXT`)."""
+"""A text that keeps this repository's rule as far as it holds a merge: it has no German block, which only Ready asks."""
 HEAD_RUNS = f"/repos/{REPO}/commits/{HEAD}/check-runs"
 STATUSES = f"/repos/{REPO}/commits/{HEAD}/statuses"
 FILES = f"/repos/{REPO}/pulls/{NUMBER}/files"

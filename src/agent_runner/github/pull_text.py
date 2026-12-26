@@ -235,10 +235,11 @@ def judged(pull: Mapping[str, Any], facts: Facts) -> list[text_rules.Broken]:
 
 
 async def broken_of(client: GitHubClient, repo: str, number: int) -> list[text_rules.Broken]:
-    """The broken rules of the pull request's current title and text, read now (`GitHubError` when it does not
-    read): the check of `github.merge` and of auto-merge."""
+    """The broken rules of the pull request's current title and text that hold a merge (`text_rules.Broken.holds`: a
+    missing German block alone does not), read now (`GitHubError` when it does not read): the check of `github.merge`
+    and of auto-merge."""
     pull = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
-    return judged(pull, await facts_of(client, repo, number, pull))
+    return [item for item in judged(pull, await facts_of(client, repo, number, pull)) if item.holds]
 
 
 MERGE_LEAD = (

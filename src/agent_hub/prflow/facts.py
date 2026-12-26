@@ -25,6 +25,8 @@ The mapping:
   (`agent_hub.automerge.holds`, `conditions.waits`), read with the facts as they are now; it keeps Ready and the merge
   from being allowed and never sends a pull request back to draft either. One exception for both: a Ready of the hub
   that raced with a new head is taken back while the new head may not be ready (`prflow.ready._reviewed`).
+- `summary_both`: every summary block the repository requires is in the text (`hubfacts.SUMMARY_BOTH`); it keeps Ready
+  from being allowed, never the merge.
 - `ready_allowed`, `merge_allowed`: `conditions.ready_wanted` and `conditions.first_missing` with the link's default
   conditions (no extra approvals, checks or quiet time; no class while the switch `hub_self_merge` is on,
   `agent_hub.automerge.selfmerge`), the switch and the merge account taken as given. A person's
@@ -176,6 +178,7 @@ def assessment_of(
         merge_allowed=missing is None,
         holds=held,
         waits=conditions.waits(facts),
+        summary_both=facts.summary_both,
         explanation=missing or "",
         fork_approval_allowed=fork_approval_allowed(facts, kept or {}),
         review2_model_read=model_read if isinstance(model_read, bool) else None,

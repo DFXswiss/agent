@@ -7456,7 +7456,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     a refusal is `rejected` `rights_denied` with `ready_target: {refused: <reason>}`, which the session reads as
     `ready_rule=<reason>` (`not_own`, `not_coordinated`, `not_open`, `stale_head`, `facts_unavailable`, `draft_hold`,
     `waits_for` - a label `waits-for:<login>` -, `earlier_open` - an earlier pull request the line `Merge order` of
-    the text names is still open (ADR-695, addendum of 2026-12-25) -, `review_unreadable`, `review1_missing`, `review2_defects`, `review2_missing`, `hub_writer_unavailable`,
+    the text names is still open (ADR-695, addendum of 2026-12-25) -, `summary_missing` - the text lacks the English or
+    the German summary block its repository requires (ADR-702, amendment of 2026-12-26) -, `review_unreadable`, `review1_missing`, `review2_defects`, `review2_missing`, `hub_writer_unavailable`,
     `replayed`); an accepted one records the hub's Ready intent, which the hub's writer carries out
     (`agent_hub.prflow.ready`), and the device writes nothing - the result still shows the draft;
     behind the switch `pull_records_outside_hub` a pull request outside the core repositories with a row of

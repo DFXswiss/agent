@@ -44,7 +44,7 @@ def codes(
 
 def test_this_repository_requires_the_title_prefix_and_the_sections() -> None:
     assert RULE is not None
-    assert (RULE.en, RULE.de, RULE.title_prefix, RULE.sections) == (4, 4, True, True)
+    assert (RULE.en, RULE.de, RULE.both, RULE.title_prefix, RULE.sections) == (4, 4, True, True, True)
     assert codes(TITLE, GOOD) == []
 
 
@@ -65,16 +65,67 @@ def test_a_title_without_the_session_prefix_is_refused(title: str) -> None:
 
 def test_the_english_summary_holds_at_most_four_sentences() -> None:
     five = "EN:\nOne. Two. Three. Four. Five.\n\n"
-    assert codes(TITLE, five + IMPACT + DEPENDS + DETAILS) == ["summary_too_long"]
+    german = "DE:\nEins.\n\n"
+    assert codes(TITLE, five + german + IMPACT + DEPENDS + DETAILS) == ["summary_too_long"]
     four = "EN:\nOne. Two. Three. Four.\n\n"
-    assert codes(TITLE, four + IMPACT + DEPENDS + DETAILS) == []
+    assert codes(TITLE, four + german + IMPACT + DEPENDS + DETAILS) == []
     unlabeled = "The hub refuses texts.\n\n"
     assert codes(TITLE, unlabeled + IMPACT + DEPENDS + DETAILS) == ["summary_labels"]
 
 
-def test_the_german_summary_is_optional_and_holds_at_most_four_sentences() -> None:
+@pytest.mark.parametrize("markdown_only", [False, True])
+def test_a_text_without_the_german_block_is_refused_but_holds_no_merge(markdown_only: bool) -> None:
+    """ADR-702, amendment of 2026-12-26: the block is required in every text, and its absence alone holds no merge."""
+    rest = "Production impact: none - docs only\n" if markdown_only else IMPACT + DEPENDS + DETAILS
+
+    def judged(body: str) -> list[text_rules.Broken]:
+        return text_rules.pull_request(
+            TITLE, body, RULE or text_rules.TEAM, markdown_only=markdown_only, release=False
+        )
+
+    (missing,) = judged("EN:\nOne.\n\n" + rest)
+    assert (missing.code, missing.holds) == ("summary_missing", False)
+    assert "**DE:** <the same in German>" in missing.text
+    # an English block that is missing, or a German label without its text, is refused as before
+    for body in ("One.\n\n", "EN:\n\nDE:\nEins.\n\n", "EN:\nOne.\n\nDE:\n\n"):
+        assert [item.holds for item in judged(body + rest)] == [True], body
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        "**EN:** One.\n\n**DE:** Eins.\n\n",
+        "**EN**: One.\n\n**DE**: Eins.\n\n",
+        "__EN:__ One.\n\n__DE:__ Eins.\n\n",
+        "EN: One.\n\nDE: Eins.\n\n",
+        "**EN:**\nOne.\n\n**DE:**\nEins.\n\n",
+        "EN:\nOne.\n\n**DE:** Eins.\n\n",
+        "**EN:** One. Two.\nThree. Four.\n\n**DE:** Eins. Zwei.\nDrei. Vier.\n\n",
+    ],
+)
+def test_a_label_may_be_in_bold_with_its_text_behind_it(summary: str) -> None:
+    assert codes(TITLE, summary + IMPACT + DEPENDS + DETAILS) == []
+
+
+@pytest.mark.parametrize(
+    ("summary", "found"),
+    [
+        ("**EN:** One.\n\n**DE:** Eins. Zwei. Drei. Vier. Fünf.\n\n", ["summary_too_long"]),
+        ("**DE:** Eins.\n\n**EN:** One.\n\n", ["summary_labels"]),
+        ("**EN:** One.\n\n**EN:** Two.\n\n**DE:** Eins.\n\n", ["summary_labels"]),
+        ("**EN:** One.\n\n**DE:**\n\n", ["summary_missing"]),
+    ],
+)
+def test_a_bold_label_keeps_the_rules_of_a_plain_one(summary: str, found: list[str]) -> None:
+    assert codes(TITLE, summary + IMPACT + DEPENDS + DETAILS) == found
+
+
+def test_a_bold_german_block_after_a_section_is_a_misplaced_label() -> None:
+    assert "summary_labels" in codes(TITLE, "**EN:** One.\n\n" + IMPACT + "**DE:** Eins.\n\n" + DEPENDS + DETAILS)
+
+
+def test_the_german_summary_holds_at_most_four_sentences() -> None:
     english = "EN:\nOne.\n\n"
-    assert codes(TITLE, english + IMPACT + DEPENDS + DETAILS) == []
     five = english + "DE:\nEins. Zwei. Drei. Vier. Fünf.\n\n"
     assert codes(TITLE, five + IMPACT + DEPENDS + DETAILS) == ["summary_too_long"]
     first = "DE:\nEins.\n\nEN:\nOne.\n\n"

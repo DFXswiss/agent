@@ -148,6 +148,7 @@ Both review runs read the title and text of the pull request as they stand on Gi
 A title or text that breaks the rule in `CONTRIBUTING.md` ("Pull request text", read at the base revision) is a defect of the pull request, as a defect of its diff is.
 That includes a title without the session prefix, a summary over its bound or without its `EN:` label, a missing, empty or repeated `Production impact` or `Depends on` in a pull request that is not Markdown-only, a Markdown-only pull request without `Production impact: none — docs only`, and visible text after the sections outside `<details>`.
 It also includes a line of the pull request template that a section does not show once as `- <name>: <answer>`, a line without an answer or with the template's placeholder, and a `none` without a reason of at least three words.
+A missing `DE:` block of the summary is no finding: the task that owns the pull request adds it on the spot, and the platform keeps the pull request a draft until then.
 The finding names the part and the fix; the release pull requests of the release automation are exempt, as `CONTRIBUTING.md` says.
 
 ## The declared class of auto-merge (ADR-1276)

@@ -150,6 +150,7 @@ class Rules:
     judged: Any = None
     """The changed files the last call of `migrations.state` got."""
     wording: bool = True
+    summary_both: bool = True
     bodies: tuple[str | None, str | None] = (None, None)
     ready_hold: Any = field(default_factory=lambda: {"state": "none", "holder": None, "else": "none"})
 
@@ -194,8 +195,8 @@ class Rules:
                 draft_hold="none", review1="clean", review2="clean", bodies=rules.bodies, ready_hold=rules.ready_hold
             )
 
-        async def keeps(*_: Any) -> bool:
-            return rules.wording
+        async def wording(*_: Any) -> tuple[bool, bool]:
+            return rules.wording, rules.summary_both
 
         return {
             "guard_config": SimpleNamespace(trusted=trusted),
@@ -204,7 +205,7 @@ class Rules:
             "migrations": SimpleNamespace(state=state, files=files),
             "gate": SimpleNamespace(gate_passes=gate_passes, light_passes=light_passes),
             "guard": SimpleNamespace(guarded=guarded),
-            "text": SimpleNamespace(keeps=keeps),
+            "text": SimpleNamespace(wording=wording),
         }  # fmt: skip
 
 
@@ -252,7 +253,15 @@ EXPECTED = {
     "review2_model_read": True,
     "check_details": {"not_started": [], "helpers": [], "time_limit": []},
     "after_pulls": [],
+    "summary_both": True,
 }
+
+
+def test_a_missing_summary_block_is_a_fact_of_its_own(rules: Rules) -> None:
+    """ADR-702, amendment of 2026-12-26: a missing German block changes no fact of the merge."""
+    rules.summary_both = False
+    built = build(world())
+    assert built.facts == {**EXPECTED, "summary_both": False}
 
 
 def test_the_facts_of_a_finished_head(rules: Rules) -> None:

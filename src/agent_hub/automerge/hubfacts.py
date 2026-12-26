@@ -1013,6 +1013,11 @@ session acts as holds nothing. Kept facts built before it lack the key, read as 
 No part of auto-merge's facts key or decision (`facts_of`)."""
 
 
+SUMMARY_BOTH = "summary_both"
+"""The kept fact of every path to Ready (ADR-702, amendment of 2026-12-26): the pull request text has each summary block
+its repository requires, the English and the German one (`rules.text.wording`). False holds Ready alone
+(`conditions.ready_wanted`, `agent_hub.operations.readying.refusal_of`); a merge never asks it, so it is no part of the
+facts key (`facts_of`). Kept facts built before it lack it, which holds nothing."""
 GITHUB_MERGE = "github_merge"
 """The kept fact of GitHub's own two answers on the merge, `{mergeable, state}`: `mergeable` true (no conflict), false
 (a conflict) or None (not computed), and `state`, its word `mergeable_state` (`clean`, `unstable`, `blocked`, ...). Kept
@@ -1177,7 +1182,7 @@ async def build(
     facts["changes_requested"], facts["approvals"] = await _approvals(read, repo, number, head)
     # ADR-1821 section 7: whether only the missing review holds a release
     facts.update(await release_hold.fact(read, repo, number, pull, head, base=base_ref, facts=facts, now=now))
-    wording = await rules["text"].keeps(read, repo, number, pull)
+    wording, facts[SUMMARY_BOTH] = await rules["text"].wording(read, repo, number, pull)
     facts["protected"] = changed is None or paths.matches(changed, (*protected, *_listed(section, PROTECTED_KEY, ())))
     facts["head_at"] = await head_time(read, repo, head, _obj(pull.get("head")).get("ref"), now)
     migration_files = await rules["migrations"].files(read, repo, base_ref, changed)
@@ -2295,11 +2300,12 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     # the key, never the decision)
     known = {name for name in Facts.__dataclass_fields__ if name not in ("head_key", "facts_key", "head_sha")}
     # a hold is part of the key only while it stands: without one the key is that of the same facts before the two holds
-    # existed, so an attempt refused then is not ordered again; who wrote the pull request is no fact of its head
+    # existed, so an attempt refused then is not ordered again; who wrote the pull request is no fact of its head, and
+    # the summary blocks decide no merge
     keyed = {
         name: value
         for name, value in decided.items()
-        if name != admins.FROM_ADMIN and (name not in holds.NAMES or value is not False)
+        if name not in (admins.FROM_ADMIN, SUMMARY_BOTH) and (name not in holds.NAMES or value is not False)
     }
     return Facts(
         **{

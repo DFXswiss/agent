@@ -1,13 +1,15 @@
 """The fact `wording` of auto-merge, read through the backbone (ADR-1316 P5, piece 4): the hub's copy of
 `agent_runner.github.automerge.text_keeps` with the reads of `agent_runner.github.pull_text` (`contributing`,
-`markdown_only`, `facts_of`) over the backbone's `read.GitHubRead`; the backbone calls it as `text.keeps`.
+`markdown_only`, `facts_of`) over the backbone's `read.GitHubRead`; the backbone calls it as `text.wording`.
 
 The pull request's title and text are the backbone's `pull` (`GET /repos/{repo}/pulls/{number}`), judged under the rule
 of the `CONTRIBUTING.md` of its base (`pull_text.rule_with_digest`, the first of `pull_text.CONTRIBUTING` that exists)
 and, where the rule requires sections and it is no release pull request, its file list (Markdown-only). The title, the
-text and the file are held only while they are judged and never stored (KONZEPT E-67). `keeps` is true when nothing is
-broken; a read that fails or an answer out of form is false, as the device's `text_keeps` took it, except a
-`read.HOLDING` code, which is re-raised. `tests/platform/hub/automerge/rules/test_text_read_parity.py` compares it with
+text and the file are held only while they are judged and never stored (KONZEPT E-67). The fact `wording` is true when
+nothing is broken that holds a merge (`text.Broken.holds`); a read that fails or an answer out of form is false, as the
+device's `text_keeps` took it, except a `read.HOLDING` code, which is re-raised. The second fact, `summary_both`, is
+false when a required summary block is missing, which holds Ready and never the merge (ADR-702, amendment of
+2026-12-26). `tests/platform/hub/automerge/rules/test_text_read_parity.py` compares it with
 the device's `text_keeps` on the same answers of GitHub.
 
 Since 2026-12-22 (ahead of package S6 of ADR-2032, which later replaces this read by the mirror; inventory row H-45 of
@@ -98,8 +100,9 @@ async def files(read: GitHubRead, repo: str, number: int, changed: object) -> li
         raise
 
 
-async def keeps(read: GitHubRead, repo: str, number: int, pull: Mapping[str, Any]) -> bool:
-    """Whether the pull request's title and text keep the binding rule of its repository (module docstring)."""
+async def wording(read: GitHubRead, repo: str, number: int, pull: Mapping[str, Any]) -> tuple[bool, bool]:
+    """Whether the pull request's title and text keep the binding rule of its repository as far as it holds a merge, and
+    whether every required summary block is there (module docstring); a read that fails says nothing of the blocks."""
     try:
         base = pull_text._part(pull, "base").get("ref")
         ref = base if isinstance(base, str) and base else None
@@ -108,10 +111,11 @@ async def keeps(read: GitHubRead, repo: str, number: int, pull: Mapping[str, Any
         entries = None
         if pull_text.needs_files(rule, release):
             entries = await files(read, repo, number, pull.get("changed_files"))
-        return not pull_text.judged(pull, pull_text.facts_of(pull, repo, rule, entries))
+        broken = pull_text.judged(pull, pull_text.facts_of(pull, repo, rule, entries))
+        return not any(item.holds for item in broken), all(item.holds for item in broken)
     except GitHubAppError as error:
         if is_holding(error):
             raise
-        return False
+        return False, True
     except pull_text.Invalid:
-        return False
+        return False, True

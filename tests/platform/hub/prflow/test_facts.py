@@ -681,6 +681,9 @@ def test_the_assessment_carries_the_holds_of_the_ready_rule() -> None:
     assert facts.assessment_of(CLASSED, NOW).review2_model_read is None
     assert facts.assessment_of(CLASSED, NOW, {hubfacts.REVIEW2_MODEL_READ: True}).review2_model_read is True
     assert facts.assessment_of(CLASSED, NOW, {hubfacts.REVIEW2_MODEL_READ: False}).review2_model_read is False
+    # a missing summary block of the text (ADR-702, amendment of 2026-12-26); facts built before it hold nothing
+    assert facts.assessment_of(CLASSED, NOW).summary_both is True
+    assert facts.assessment_of(replace(CLASSED, summary_both=False), NOW).summary_both is False
 
 
 def _red_check(
