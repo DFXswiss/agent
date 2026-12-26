@@ -594,7 +594,9 @@ def _differs(
     derived = derive.derive(stored.facts(), counting_base)
     if (stored.pull_class, stored.merge_ready) != (derived.pull_class, derived.merge_ready):
         return True
-    if (stored.updated_at, stored.head_sha, stored.ci, stored.comments) != (
+    # GitHub's rollup counts the hub's own entry of the light checks, the stored CI does not (`derive.with_light`)
+    ci = derive.with_light(stored.ci, stored.light)
+    if (stored.updated_at, stored.head_sha, ci, stored.comments) != (
         listed.updated_at,
         listed.head_sha,
         rules.ci_of(listed.rollup),

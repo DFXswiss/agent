@@ -1080,11 +1080,12 @@ def test_the_state_of_checks() -> None:
     assert checks_state([], [{"context": "x", "state": "error"}]) == "failure"
 
 
+@pytest.mark.parametrize("context", ["agent/hub", "agent/light-checks"])
 @pytest.mark.parametrize("state", ["pending", "failure", "error"])
-def test_the_hub_s_explaining_status_is_no_check(state: str) -> None:
-    """ADR-1661 step 5: the status `agent/hub` explains the head; the state of its checks never counts it."""
+def test_the_hub_s_explaining_status_is_no_check(state: str, context: str) -> None:
+    """ADR-1661 step 5, ADR-2915: the hub's statuses explain the head; the state of its checks never counts them."""
     run = {"name": "ci", "status": "completed", "conclusion": "success"}
-    hub = {"context": "agent/hub", "state": state}
+    hub = {"context": context, "state": state}
     assert checks_state([run], [hub]) == "success"
     assert checks_state([], [hub]) == "none"
     assert checks_state([], [hub, {"context": "x", "state": "pending"}]) == "pending"

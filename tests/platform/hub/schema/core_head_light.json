@@ -1,0 +1,45 @@
+{
+  "columns": [
+    ["repo_id", "uuid"],
+    ["head_sha", "text"],
+    ["org_id", "uuid"],
+    ["number", "integer"],
+    ["workflows", "ARRAY"],
+    ["state", "text"],
+    ["description", "text"],
+    ["target_url", "text"],
+    ["run_id", "bigint"],
+    ["posted_at", "timestamp with time zone"],
+    ["tries", "integer"],
+    ["next_at", "timestamp with time zone"],
+    ["failure", "text"]
+  ],
+  "primary_key": ["repo_id", "head_sha"],
+  "indexes": [
+    "(posted_at) WHERE ((state = 'pending'::text) AND (run_id IS NOT NULL))"
+  ],
+  "plaintext_allowed": [
+    "repo_id",
+    "description",
+    "target_url"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the CI entry the hub posted last on a head of a pull request (PR-2915, migration 20261226132046_core_head_light)"
+    ],
+    "primary_key": [
+      "one per commit of a repository, since a commit status belongs to its commit (PR-2915)"
+    ],
+    "plaintext_allowed": [
+      "the repository's row ID, never a name; the fixed words of the entry and the public address it links, which GitHub",
+      "shows on the page of the pull request (PR-2915, migration 20261226132046_core_head_light)"
+    ],
+    "indexes": [
+      "the heads left behind while their run was going (PR-2915, prflow/cistatus.py _LEFT)"
+    ],
+    "writer": [
+      "overwritten, never deleted (E-66, migration 20261226132046_core_head_light)"
+    ]
+  }
+}

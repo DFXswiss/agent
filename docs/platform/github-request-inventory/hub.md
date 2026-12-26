@@ -96,6 +96,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   A delivery `pull_request` `opened` or `edited` whose text does not have the line first triggers it: at most one read and one write per judgement and at most `RETRY_MAX` 16 judgements.
   No new exit (the hub call inventory F-PR2319).
 - Amended on 2026-12-24: #2441 adds one caller to E2, the job `prflow.dispatch` (`agent_hub.prflow.dispatch.Dispatcher`), only while the switches `hub_pr_orchestration` and `records_decide` are on.
+- Amended on 2026-12-26: #2915 adds one caller to E2, the job `prflow.ci_status` (`agent_hub.prflow.cistatus.StatusWriter`), every 15 s while the switches `hub_pr_orchestration`, `records_decide`, `github_mirror` and `github_mirror_checks_model` are on.
 - Amended on 2026-12-24: #2549 adds one caller to E2, the job `records.outside_light` (`agent_hub.records.outside_light.Dispatches`, role `coordinator`, operation `actions.dispatch`), only while the switch `pull_records_outside_hub` acts; it sends H-77 for a pull request outside the core list.
   With the role `coordinator` and the existing operation `actions.dispatch` it sends H-77, `POST /repos/{o}/{r}/actions/workflows/{file}/dispatches`, once per light workflow of a marked intent `ci_dispatch` or `ci_recover`, and nothing else (`Dispatcher._call`); it reads nothing at GitHub.
   Each marked intent is sent at most once (`prflow.live` leaves it out), at most `LIMIT` 100 per page and `PAGES` 10 pages per pass every 30 s; no new exit.
@@ -237,6 +238,7 @@ One row per distinct call site: one endpoint in one function.
 | H-98 | src/agent_hub/automerge/release_hold.py | `_blocked` | REST | `GET …/rules/branches/main?per_page=100&page=` | Facts build of the release pull request into `main` of DFXswiss/agent while GitHub answers `blocked` (#2486) | Once per such build × pages ≤ `RULE_PAGES` 10 | Reader, core bucket, 304 free (note 1) | Fact `review_hold`: whether the missing review alone holds the merge | Minutes |
 | H-99 | src/agent_hub/automerge/release_hold.py | `_blocked` | REST | `GET …/pulls/{n}/reviews?per_page=100&page=` | The same build, only once its approvals reach what the rules require (#2486) | Once per such build × pages ≤ 10 | Reader, core bucket, 304 free (note 1) | Fact `review_hold`: whether the newest approval is younger than `SETTLE_SECONDS` 120 s | Seconds after a review |
 | H-100 | src/agent_hub/pulls/reader.py | `read_lists` | GraphQL | `Lists`: the content of the changed lists of test runs and response times by blob ID (note 17, #2784) | `pulls.read` pass, once H-10 named another blob ID | ≤ 12 per hour per repository with a list (`LISTS_SECONDS` 300) | Reader guard, GraphQL points (note 1) | The rows of `hub.core_list_row` | Minutes |
+| H-101 | src/agent_hub/prflow/cistatus.py | `StatusWriter.post` | REST | `POST /repos/{o}/{r}/statuses/{sha}` | `prflow.ci_status` 15 s, an entry that differs from the last one posted (#2915) | Once per change of the state of a head's light checks, about 4 per head; ≤ `POSTS` 15 per pass | WRITE; DFX Agent App `status.hub` | Status `agent/light-checks` on the head | Not replaceable |
 
 Notes:
 
@@ -312,6 +314,7 @@ Notes:
 | `HOLD_SECONDS`, `MAX_WAIT_SECONDS` | `pulls/github_app.py` | 60 s, 24 h | Hold after a rate-limit answer without a time; cap of a named time |
 | `GUARD_SECONDS` | `pulls/reader.py` | 600 s | The `guardFile` part of H-10 |
 | `LISTS_SECONDS` | `pulls/reader.py` | 300 s | H-100 per repository (#2784) |
+| `INTERVAL_SECONDS`, `POSTS`, `RETRY_FIRST`, `RETRY_MAX` | `prflow/cistatus.py` | 15 s, 15, 30 s, 15 min | H-101 (#2915) |
 | `MERGEABLE_DELAYS` | `pulls/reader.py` | 2, 4, 8, 16, 30 s, then 30 s | Re-read of a pull while `mergeable` is `UNKNOWN` |
 | `TAKE` | `pulls/reader.py` | 100 | Queue keys read per pass |
 | `DEFAULT_MIN_INTERVAL`, `DEFAULT_BOUND` | `pulls/queue.py` | 3.0 s, 10,000 | Minimum gap between two reads of one key; queue size |
@@ -443,6 +446,7 @@ A rebuild of a head that did not move sends none of the commit and comparison re
 | H-83 to H-92 | One per call of the named legacy route |
 | H-93 to H-96 | One per command |
 | H-100 | ≤ 12 per hour × repositories with a list, 0 while no list changes |
+| H-101 | About 4 per head of an open pull request: waits, started, runs, ended; ≤ 60 per minute |
 
 Notes to the formulas:
 
@@ -515,6 +519,8 @@ All writes are rows of the inventory table; none can be replaced by a delivery.
   - H-76: re-run failed jobs.
   - H-77: workflow dispatch.
   - H-82: approve a fork's run.
+- **The entry of the light checks** (#2915, `prflow.ci_status`):
+  - H-101: the commit status `agent/light-checks`.
 - **Legacy hub:**
   - H-87: create an issue.
   - H-90: add assignees.
@@ -631,6 +637,7 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-98 | `c-event` | `repository_ruleset`, `branch_protection_rule`, `branch_protection_configuration` | The kept read of H-53 | S6 |
 | H-99 | `a` | `pull_request_review` | The kept reviews of H-43 | S8 |
 | H-100 | `c-key` | No delivery carries a blob | Once per blob, its rows kept (#2784) | - |
+| H-101 | `write` | Its own `status` delivery confirms it | The write; it reads no GitHub answer, its runs come from the `workflow_run` deliveries of the mirror (#2915) | - |
 
 Notes to the verdicts:
 

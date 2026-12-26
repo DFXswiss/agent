@@ -1070,6 +1070,7 @@ A place that reads only what people write by hand stays, and its entry says so.
   The job `prflow.dispatch` sends them through the shared provider's role `coordinator` and its operation `actions.dispatch`, only for the provider's organization and the repositories of its scope, with the claim, revalidation and run rows of `prflow.live` (`src/agent_hub/prflow/dispatch.py`).
   The workflows are those of `light.LIGHT`, else the `lifecycle.light_workflows` of the repository's trusted `.github/pr-guard.json` that the reader keeps with the facts of the pull request (`src/agent_hub/mergepolicy/inputs.py`).
   A head planned in the shadow before the switch gets its marked start from the next pass after it, without a push (`test_a_head_planned_in_the_shadow_before_the_switch_gets_its_start_after_it`); a start the hub cannot send is held and tried again, and after `store.LIVE_WINDOW` it is recovered and then asked about with `ci_lost`.
+  The job `prflow.ci_status` shows the state of these checks as the commit status `agent/light-checks` on the page of the pull request (#2915, `src/agent_hub/prflow/cistatus.py`).
 - `src/agent_runner/workvm/full_suite.py:112`: a device holds the full suite until a succeeded `github.comment` of the head counted as a defect-free Review 1.
   Replaced by: the Review 1 record of the head, read from the hub.
   Precondition: the switch `records_decide`.

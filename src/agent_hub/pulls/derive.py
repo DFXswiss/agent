@@ -15,6 +15,8 @@ The counts (`ci_counts`) are the rows per result, for example `{"success": 4, "p
 Only the newest run of a name counts (`counted_results`): a check run whose name a run with a higher GitHub ID (a
 re-run) also carries, in the same workflow or where either row's workflow is unknown (`''`, a run the webhook hand-off
 stored), is left out. Runs of one name in two named workflows both count. A commit status is one row per context.
+The hub's own `LIGHT_STATUS` is no check of the head and never counts (`counts_as_check`); GitHub counts it, so the
+reconciliation compares GitHub's state with the stored one and that status together (`with_light`).
 
 **The derived fields** (`derive`), in the order of ADR-1035 section 6 as ADR-1137 section 5 amends it:
 
@@ -41,6 +43,10 @@ SUCCESS = frozenset({"success", "neutral", "skipped"})
 RELEASE_HEADS = frozenset({"develop", "staging"})
 ROLLUP_KINDS = ("check_run", "status")
 PENDING = "pending"
+LIGHT_STATUS = "agent/light-checks"
+"""The commit status in which the hub shows the state of the light checks on the page of the pull request
+(`agent_hub.prflow.cistatus`, PR-2915): no check of the head but what the hub says about its checks, so the stored CI
+(`hub.core_pull.ci`) leaves it out and every decision on it stays what it was (`counts_as_check`)."""
 
 
 class CheckRow(NamedTuple):
@@ -83,6 +89,22 @@ def rollup(results: Iterable[str | None]) -> tuple[str, dict[str, int]]:
     if all(key in SUCCESS for key in counts):
         return "success", counts
     return PENDING, counts
+
+
+def counts_as_check(kind: str, name: str) -> bool:
+    """Whether a check of a head counts in its stored CI: every check run and commit status but the hub's own
+    `LIGHT_STATUS`."""
+    return kind in ROLLUP_KINDS and not (kind == "status" and name == LIGHT_STATUS)
+
+
+def with_light(ci: str, light: str | None) -> str:
+    """The CI state GitHub's `statusCheckRollup` gives for a head whose stored CI is `ci` and whose `LIGHT_STATUS` has
+    the state `light` (None without one): GitHub counts that status, the stored CI does not, and the reconciliation
+    compares the two (`agent_hub.pulls.reader`)."""
+    if light is None:
+        return ci
+    states = {ci, "failure" if light in FAILURE else "success" if light in SUCCESS else PENDING}
+    return next(state for state in ("failure", PENDING, "success") if state in states)
 
 
 @dataclass(frozen=True)

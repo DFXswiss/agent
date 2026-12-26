@@ -1005,9 +1005,9 @@ def _slug(kind: str, workflow: str, name: str) -> str:
 
 
 def _no_check(check: Check, details: Details | None, *, passed: bool) -> bool:
-    """The hub's own status and the helper jobs, which are no checks and are not shown (`check_details`). Without the
+    """The hub's own statuses and the helper jobs, which are no checks and are not shown (`check_details`). Without the
     details only the documented skips are known; one the decision's rule still counts as failed stays visible."""
-    if check.name == check_rules.HUB_STATUS:
+    if check.name in check_rules.HUB_STATUSES:
         return True
     if check.kind != "check_run":
         return False

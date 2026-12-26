@@ -1,0 +1,178 @@
+"""U-HUB-prflow ci_status (timing, ADR-1191): every statement of the job `prflow.ci_status` stays within 100 ms on each
+single call, on a real PostgreSQL, at a volume above the core repositories' real one.
+
+Seeded: `PULLS` open pull requests with their kept facts, a stored entry, `STARTS` recorded starts each with a claim and
+an outcome and `RUNS` runs of the mirror on every head; `CLOSED` closed ones; `KEPT` entries of heads left behind, of
+which `LEFT` still say that they run. Measured, each call and never an average: a page of the heads (`_HEADS`) from the
+start and from the middle, the heads left behind (`_LEFT`), the runs of a page of heads (`_RUNS`), and the store of a
+posted and of a failed entry (`_POSTED`, `_FAILED`)."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_hub.crypto.ids import uuid7
+from agent_hub.mergepolicy import inputs
+from agent_hub.prflow import cistatus, store
+from tests.platform.hub.conftest import FixedClock, HubDatabase
+from tests.platform.hub.quiet import quiet
+
+BOUND = 0.100
+CALLS = 20
+PULLS = 3_000
+CLOSED = 30_000
+STARTS = 3
+RUNS = 4
+KEPT = 50_000
+LEFT = 500
+ORG = UUID("01930000-0000-7000-8000-000000000005")
+FULL_NAME = "invented-org/invented-volume"
+SHA = "lpad(to_hex(n), 40, '0')"
+SEEDED = (
+    "hub.core_repo",
+    "hub.core_pull",
+    "hub.core_pull_facts",
+    "hub.core_pull_intent",
+    "hub.core_pull_intent_run",
+    "hub.core_head_light",
+    "hub.gh_repo",
+    "hub.gh_workflow_run",
+)
+
+
+def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
+    now = clock()
+    repo = UUID(str(uuid7()))
+    owner.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
+        " VALUES (%s, %s, %s, now(), 'ok', 60, false)",
+        (repo, ORG, FULL_NAME),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, closed_at, class, counted, merge_ready, release, read_at, written_by)"
+        " SELECT gen_random_uuid(), %s, %s, n, 'Invented change', 'dev-one', true,"
+        " CASE WHEN n > %s THEN 'closed' ELSE 'open' END, 'develop', 'feature', " + SHA + ", %s, %s,"
+        " CASE WHEN n > %s THEN %s::timestamptz END, 'draft', true, false, false, %s, 'reconcile'"
+        " FROM generate_series(1, %s::integer) AS n",
+        (ORG, repo, PULLS, now, now, PULLS, now, now, PULLS + CLOSED),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT %s, n, %s, " + SHA + ", 'develop', '{\"fork\": false}', true, %s, %s"
+        " FROM generate_series(1, %s::integer) AS n",
+        (repo, ORG, now, now, PULLS),
+    )
+    # the starts of the head and one of another head of each pull request
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " SELECT gen_random_uuid(), %s, %s, n, lpad(to_hex(CASE WHEN k = 1 THEN n + 1000000 ELSE n END), 40, '0'),"
+        " 'ci_dispatch', encode(sha256((n || '-' || k)::bytea), 'hex'), 'live', '{\"records\": \"true\"}', %s"
+        " FROM generate_series(1, %s::integer) AS n, generate_series(1, %s::integer) AS k",
+        (ORG, repo, now, PULLS + CLOSED, STARTS),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+        " SELECT gen_random_uuid(), %s, encode(sha256((n || '-' || k)::bytea), 'hex'), outcome, %s"
+        " FROM generate_series(1, %s::integer) AS n, generate_series(1, %s::integer) AS k,"
+        " unnest(ARRAY['claimed', 'done']) AS outcome",
+        (ORG, now, PULLS + CLOSED, STARTS),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived, default_ref,"
+        " fact_digest, seq, as_of, written_at, source) VALUES (70, 'invented-org', 70, 'invented-org', %s, false,"
+        " false, false, 'develop', %s, 1, %s, %s, 'delivery')",
+        (FULL_NAME, b"\x00" * 32, now, now),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status,"
+        " conclusion, linked_numbers, created_at, event, owner, fact_digest, seq, as_of, written_at, source)"
+        " SELECT n * 10 + k, 70, " + SHA + ", 1, '.github/workflows/' || CASE WHEN k = 1 THEN 'ci' ELSE 'heavy-' || k"
+        " END || '.yml', n * 10 + k, 'completed', 'success', '{}', %s, 'workflow_dispatch', 'invented-org',"
+        " sha256(n::text::bytea), 1, %s, %s, 'delivery'"
+        " FROM generate_series(1, %s::integer) AS n, generate_series(1, %s::integer) AS k",
+        (now, now, now, PULLS + CLOSED, RUNS),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_head_light (repo_id, head_sha, org_id, number, workflows, state, description, target_url,"
+        " run_id, posted_at) SELECT %s, " + SHA + ", %s, n, '{ci.yml}', CASE WHEN n > %s THEN 'pending' ELSE 'success'"
+        " END, 'runs', 'https://github.com/invented-org/invented-volume/actions/runs/1', n * 10 + 1, %s"
+        " FROM generate_series(1, %s::integer) AS n",
+        (repo, ORG, KEPT - LEFT, now, KEPT),
+    )
+    return repo
+
+
+def _each_call(label: str, call: Callable[[], object]) -> None:
+    call()  # the first call warms the plan cache, as the job's first pass does
+    slowest = 0.0
+    for index in range(CALLS):
+        started = time.perf_counter()
+        call()
+        took = time.perf_counter() - started
+        slowest = max(slowest, took)
+        assert took <= BOUND, f"{label} call {index} took {took * 1000:.1f} ms (ADR-1191)"
+    print(f"slowest {slowest * 1000:6.1f} ms  {label}")
+
+
+@pytest.mark.timing
+def test_every_statement_of_the_job_stays_within_100_ms(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
+) -> None:
+    repo = _seed(owner, clock)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    now, timed = clock(), set()
+
+    def fetched(statement: str, params: dict[str, Any]) -> list[Any]:
+        timed.add(statement)
+        return writer.execute(statement, params).fetchall()
+
+    first = {"policy": inputs.KEY, "repo": store.FIRST[0], "number": store.FIRST[1], "limit": cistatus.PAGE}
+    middle = {**first, "repo": repo, "number": PULLS // 2}
+    for label, params in (("first page", first), ("middle page", middle)):
+        rows = fetched(cistatus._HEADS, params)
+        assert len(rows) == cistatus.PAGE
+        assert all(row[17] is not None and row[20] is not None and row[21] == "success" for row in rows)
+        _each_call(f"heads, {label}", lambda params=params: fetched(cistatus._HEADS, params))  # type: ignore[misc]
+
+    left = {"since": now - cistatus.FOLLOW, "limit": cistatus.PAGE}
+    assert len(fetched(cistatus._LEFT, left)) == cistatus.PAGE
+    plan = " ".join(str(row[0]) for row in writer.execute("EXPLAIN " + cistatus._LEFT, left).fetchall())
+    assert "core_head_light_running" in plan
+    _each_call("heads left behind", lambda: fetched(cistatus._LEFT, left))
+
+    heads = [f"{number:040x}" for number in range(1, cistatus.PAGE + 1)]
+    runs = {
+        "repos": [70] * len(heads),
+        "heads": heads,
+        "owners": ["invented-org"] * len(heads),
+        "files": [".github/workflows/ci.yml"],
+    }
+    assert len(fetched(cistatus._RUNS, runs)) == cistatus.PAGE
+    _each_call("runs of a page", lambda: fetched(cistatus._RUNS, runs))
+
+    counter = iter(range(1, 10_000))
+
+    def posted() -> None:
+        timed.add(cistatus._POSTED)
+        with writer.transaction():
+            sha = f"{next(counter):040x}"
+            url = "https://github.com/invented-org/invented-volume/actions/runs/2"
+            writer.execute(cistatus._POSTED, (repo, sha, ORG, 7, ["ci.yml"], "pending", "runs", url, 2, now))
+
+    def failed() -> None:
+        timed.add(cistatus._FAILED)
+        with writer.transaction():
+            sha, again = f"{next(counter):040x}", now + timedelta(seconds=30)
+            writer.execute(cistatus._FAILED, (repo, sha, ORG, 7, ["ci.yml"], 1, again, "held:unreachable"))
+
+    _each_call("a posted entry", posted)
+    _each_call("a failed entry", failed)
+    assert timed == set(cistatus.STATEMENTS)

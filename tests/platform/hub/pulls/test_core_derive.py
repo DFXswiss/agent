@@ -111,3 +111,31 @@ def test_the_counting_base_is_develop_where_listed_else_the_default_branch() -> 
     assert derive.counting_base(["main", "develop"], "main") == "develop"
     assert derive.counting_base(["main"], "main") == "main"
     assert derive.counting_base([], None) is None
+
+
+@pytest.mark.parametrize(
+    ("ci", "light", "state"),
+    [
+        ("success", None, "success"),
+        ("none", None, "none"),
+        ("none", "pending", "pending"),
+        ("none", "success", "success"),
+        ("success", "success", "success"),
+        ("success", "pending", "pending"),
+        ("success", "failure", "failure"),
+        ("pending", "error", "failure"),
+        ("failure", "success", "failure"),
+        ("pending", "success", "pending"),
+    ],
+)
+def test_github_s_state_of_a_head_is_the_stored_one_and_the_hub_s_own_entry(
+    ci: str, light: str | None, state: str
+) -> None:
+    """ADR-2915: the stored CI leaves the entry of the light checks out, GitHub's `statusCheckRollup` counts it."""
+    assert derive.with_light(ci, light) == state
+
+
+def test_only_the_hub_s_own_entry_is_no_check() -> None:
+    assert not derive.counts_as_check("status", derive.LIGHT_STATUS)
+    assert derive.counts_as_check("check_run", derive.LIGHT_STATUS)  # a check run of that name is somebody's check
+    assert derive.counts_as_check("status", "agent/hub")

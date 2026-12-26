@@ -25,7 +25,7 @@ reads them as before, with its own handling of a refusal) when the query cannot 
 does: an error at a part of the answer (a token without `checks` or `statuses` read), a head commit other than the
 pull request's head, more check suites or check runs than one page, more status contexts than REST's one page
 (`client.PER_PAGE`, as `merge.checks_of` asks), a state word outside GitHub's documented ones, or a status without
-its context (the hub's own `merge.HUB_STATUS` is left out by its context).
+its context (the hub's own `merge.HUB_STATUSES` are left out by their contexts).
 """
 
 from __future__ import annotations
@@ -149,7 +149,7 @@ def _statuses(commit: dict[str, Any]) -> list[dict[str, Any]] | None:
     items = [item if isinstance(item, dict) else {} for item in listed]
     if any(item.get("state") not in STATUS_STATES or not isinstance(item.get("context"), str) for item in items):
         return None
-    # the context counts: the hub's own status `merge.HUB_STATUS` is no check of the head (`merge.checks_state`)
+    # the context counts: the hub's own statuses `merge.HUB_STATUSES` are no checks of the head (`merge.checks_state`)
     return [{"context": item["context"], "state": str(item["state"]).lower()} for item in items]
 
 

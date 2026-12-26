@@ -655,6 +655,13 @@ class Estate:
                 ),
             ),
             (
+                # the CI entry the hub posted on the head of that pull request (PR-2915)
+                "INSERT INTO hub.core_head_light (repo_id, head_sha, org_id, number, workflows, state, description,"
+                " target_url, run_id, posted_at) VALUES (%s, %s, %s, 7, '{ci.yml}', 'pending', 'runs',"
+                " 'https://github.com/invented-org/invented-core/actions/runs/1', 1, %s)",
+                (core_repo, "b" * 40, org, now),
+            ),
+            (
                 "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
                 " VALUES (%s, %s, %s, 7, %s, 'opened', 'open', 'reconcile')",
                 (new_id(), org, core_repo, now),

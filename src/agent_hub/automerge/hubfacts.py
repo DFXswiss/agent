@@ -574,10 +574,11 @@ def _labels(pull: Mapping[str, Any]) -> frozenset[str]:
 def _without_hub_status(
     lists: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
-    """The lists without the hub's own status `HUB_STATUS`, which is no check of the head (its docstring)."""
+    """The lists without the hub's own statuses (`checks.HUB_STATUSES`: `HUB_STATUS` and the entry of the light checks),
+    which are no checks of the head (their docstrings)."""
     if lists is None:
         return None
-    return lists[0], [status for status in lists[1] if status.get("context") != HUB_STATUS]
+    return lists[0], [status for status in lists[1] if status.get("context") not in checks.HUB_STATUSES]
 
 
 async def _check_facts(

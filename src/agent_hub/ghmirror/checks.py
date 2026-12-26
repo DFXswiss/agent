@@ -12,7 +12,8 @@ carries the whole object, so every documented action is projected and the order 
 Only the fields a reader of the hub reads are kept (the pull reader's rollup, the merge facts and the rules of
 `agent_hub.automerge`): of a check run its name, suite, App, status and conclusion; of a status its context, state and
 the account that posted it; of a workflow run its attempt, workflow file, check suite, status, conclusion, the pull
-requests it names and its creation time. Texts are no facts: a run's output, a status's description, every URL.
+requests it names, its creation time and the event that triggered it (`agent_hub.prflow.cistatus`). Texts are no facts:
+a run's output, a status's description, every URL.
 
 **The rank** of a status (`RANK`): requested 0, pending and waiting 1, queued 2, in_progress 3, completed 4. A status
 GitHub adds later has no rank: the payload is refused as `field_missing` with the field `<object>.status`.
@@ -123,6 +124,9 @@ class WorkflowRunFact:
     linked_numbers: tuple[int, ...]
     """The numbers of the pull requests the run names (`pull_requests[].number`)."""
     created_at: datetime | None
+    event: str | None
+    """The event that triggered the run (`workflow_dispatch`, `pull_request`, ...); None for a row the mirror wrote before
+    it kept the event."""
     as_of: datetime
 
     @property
@@ -245,6 +249,7 @@ def _workflow_run(payload: Mapping[str, Any], repository_id: int) -> WorkflowRun
         _conclusion(item, status),
         _numbers(item.get("pull_requests")),
         _time(item.get("created_at")),
+        _word(item.get("event")),
         need(_time(item.get("updated_at")), "updated_at"),
     )
 

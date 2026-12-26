@@ -260,12 +260,13 @@ def test_the_facts_of_a_finished_head(rules: Rules) -> None:
     )
 
 
+@pytest.mark.parametrize("context", ["agent/hub", "agent/light-checks"])
 @pytest.mark.parametrize("state", ["pending", "failure", "error"])
-def test_the_hub_s_own_explaining_status_is_no_check_of_the_head(rules: Rules, state: str) -> None:
-    """ADR-1661 step 5: the status `agent/hub` the orchestration writes never counts against the head it explains."""
+def test_the_hub_s_own_explaining_status_is_no_check_of_the_head(rules: Rules, state: str, context: str) -> None:
+    """ADR-1661 step 5, ADR-2915: the statuses the hub writes never count against the head they explain."""
     assert hubfacts.HUB_STATUS == prflow_plan.CONTEXT
     read = world()
-    own = {"context": hubfacts.HUB_STATUS, "state": state}
+    own = {"context": context, "state": state}
     for sha in (HEAD, MERGE):
         listed = read.answers[f"/repos/{REPO}/commits/{sha}/status"]
         read.answers[f"/repos/{REPO}/commits/{sha}/status"] = {

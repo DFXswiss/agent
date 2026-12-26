@@ -167,7 +167,7 @@ MIRROR = {
     "gh_status": "SELECT id, repository_id, sha, context, state, creator_login, as_of, source FROM hub.gh_status"
     " ORDER BY id",
     "gh_workflow_run": "SELECT id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status, conclusion,"
-    " linked_numbers, created_at, fact_digest, as_of, source FROM hub.gh_workflow_run ORDER BY id, attempt",
+    " linked_numbers, created_at, fact_digest, as_of, source, event FROM hub.gh_workflow_run ORDER BY id, attempt",
     "open_reasons": "SELECT kind, object_id, repository_id, cause, detail FROM hub.gh_sync_reason"
     " WHERE closed_at IS NULL ORDER BY kind, object_id, cause",
 }
@@ -236,6 +236,18 @@ OWNED = {
 
 def owned(writer: Connection, owner: str = OWNER) -> dict[str, list[str]]:
     return {table: [row[0] for row in writer.execute(query, (owner,)).fetchall()] for table, query in OWNED.items()}
+
+
+def test_a_workflow_run_keeps_the_event_that_started_it_outside_its_digest(writer: Connection) -> None:
+    """ADR-2915: the event decides no tie, so a row mirrored before it was kept is no other fact."""
+    flow = workflow_run(1, "completed", 2, conclusion="success")
+    rows = []
+    for event in ("workflow_dispatch", "pull_request", 7):
+        with writer.transaction(force_rollback=True):
+            deliver(writer, [Sent("workflow_run", {**flow, "workflow_run": {**flow["workflow_run"], "event": event}})])
+            rows.append(writer.execute("SELECT event, fact_digest FROM hub.gh_workflow_run").fetchone())
+    assert [row[0] for row in rows if row is not None] == ["workflow_dispatch", "pull_request", None]
+    assert len({bytes(row[1]) for row in rows if row is not None}) == 1
 
 
 def test_another_owner_s_hook_changes_no_check_of_the_owner(writer: Connection) -> None:

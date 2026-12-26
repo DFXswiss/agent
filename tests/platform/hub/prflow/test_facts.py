@@ -249,6 +249,7 @@ def test_the_hub_s_own_status_coming_back_keeps_the_facts_fresh_and_writes_no_se
     assert decide() >= 1
     assert statuses() == ["merge_allowed"]
     _deliver(owner, pull, "status", "agent/hub")
+    _deliver(owner, pull, "status", "agent/light-checks")
     assert facts.FactsAssessor().assess(owner, pull) is not None
     assert decide() == 0
     assert statuses() == ["merge_allowed"]
@@ -289,6 +290,12 @@ def test_the_hub_s_own_status_through_the_webhook_hand_off_moves_no_change_but_c
         return str(found[0]), str(found[1]), found[2]
 
     before = row()
+    # the entry of the light checks (ADR-2915) is stored but is no part of the rollup, whatever it says
+    for seq, state in ((11, "pending"), (12, "failure"), (13, "success")):
+        deliver("agent/light-checks", state, seq)
+        assert row() == before
+    stored = owner.execute("SELECT conclusion FROM hub.core_check WHERE name = 'agent/light-checks'").fetchall()
+    assert stored == [("success",)]
     # the first appearance of the hub's status (always `success`) changes the rollup once: counted as GitHub counts
     # it, and nothing moved
     deliver("agent/hub", "success", 1)
@@ -684,6 +691,7 @@ def test_a_head_is_timed_out_only_when_the_time_limit_ended_every_red_check(owne
     _red_check(owner, pull, "unit 2", 41)
     _red_check(owner, pull, "cancel older runs", 43)
     _red_check(owner, pull, "agent/hub", 44, kind="status")
+    _red_check(owner, pull, "agent/light-checks", 46, kind="status")
     assert limited() == (41, 42)
     assert limited({}) == ()  # a build that names none
     assert limited({"check_details": {"time_limit": [41]}}) == ()  # another red run beside it

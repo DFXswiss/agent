@@ -111,14 +111,14 @@ _RED = (
 def time_limited(connection: Any, repo_id: UUID, head: str, base: str, kept: Mapping[str, Any]) -> tuple[int, ...]:
     """GitHub's IDs of the red check runs of the head, sorted, when only the time limit of their job ended every one of
     them (the kept fact `DETAILS`); empty when another check run or status of the head is red as well, or when the build
-    names none. The verdicts on A38, the hub's own status and the helper jobs are no checks here either."""
+    names none. The verdicts on A38, the hub's own statuses and the helper jobs are no checks here either."""
     details = kept.get(DETAILS)
     if not isinstance(details, Mapping):
         return ()
     limited = {item for item in details.get(TIME_LIMIT) or () if type(item) is int}
     if not limited:
         return ()
-    ignored = policy.own_verdicts(base) | {checks.HUB_STATUS} | {str(name) for name in details.get(HELPERS) or ()}
+    ignored = policy.own_verdicts(base) | checks.HUB_STATUSES | {str(name) for name in details.get(HELPERS) or ()}
     rows = connection.execute(_RED, (repo_id, head, list(checks.GOOD_CONCLUSIONS), list(checks.BAD_STATUSES)))
     red = [(str(row[0]), int(row[2])) for row in rows.fetchall() if row[1] not in ignored]
     if not red or any(kind != "check_run" or ident not in limited for kind, ident in red):

@@ -1130,6 +1130,17 @@ def test_commit_status_pending_blocks():
     assert fake.transitions == [True]
 
 
+@pytest.mark.parametrize("state", ["pending", "failure", "error"])
+def test_the_hubs_entry_of_the_light_checks_does_not_block(state):
+    """ADR-2915: the status `agent/light-checks` says how the checks are and is none of them."""
+    fake = LifecycleAPI()
+    fake.statuses.append({"sha": HEAD, "context": "agent/light-checks", "state": state})
+    reconcile_pull(fake.api(), REPO, 1)
+    other = LifecycleAPI()
+    reconcile_pull(other.api(), REPO, 1)
+    assert fake.transitions == other.transitions == [False]
+
+
 @pytest.mark.parametrize("labels,base,expected", [([], "develop", False), (["full"], "develop", True), ([], "release", True)])
 def test_conditional_required_workflow_uses_repo_branch_or_label(labels, base, expected):
     from agent_cli.pr_lifecycle import ci_state

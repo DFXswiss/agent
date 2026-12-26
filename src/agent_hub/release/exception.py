@@ -240,7 +240,7 @@ def _counts(row: Sequence[Any], newest: _Newest, required: Collection[str]) -> b
     replaced (`pulls.derive`): of its workflow, or where one of the two names none."""
     sha, kind, workflow, name, status, conclusion, ident = row
     if kind == "status":
-        return name != rules.HUB_STATUS or name in required
+        return name not in rules.HUB_STATUSES or name in required
     run = {"name": name, "status": status, "conclusion": conclusion}
     if kind != "check_run" or rules.documented_skip(run, frozenset()):
         return False
