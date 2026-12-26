@@ -122,9 +122,10 @@ copy either (Cloudflare shows the secret only when the token is created), and ar
   desired state, so a session of the task there may resume onto another access after that fetch.
   The hub checks the
   task's sessions twice: at the admission and again before it relays the store's answer
-  (`agent_hub.loki.routes._still_permitted`); a session whose resume or move outside the permitted access the hub
+  (`agent_hub.loki.service.withheld`); a session whose resume or move outside the permitted access the hub
   already knows at that moment withholds the result (`rights_denied`; the attempt stays recorded `ok`, so `logs_read`
   stays set).
+  The second check covers every condition of the admission that may have ended meanwhile: a release that was revoked, an operation that is no longer open, a session that ended and a task that was closed withhold the result the same way, each with the refusal of the admission.
   Both checks see only what the other device has reported: it queues the `resuming` state in its outbox
   after it chose the access, and the report reaches the hub asynchronously (later still while that device is
   offline).
@@ -214,12 +215,15 @@ copy either (Cloudflare shows the secret only when the token is created), and ar
   Refusals of the hub at the admission are audited once with result `denied` and the refusal's code; a result
   withheld by the second check after the store answered (§3) keeps the record and both audit rows of an admitted
   attempt (`ok` with the entry count) and only the answer is `rights_denied`.
+  An ask for the answer of an accepted query changes nothing: the windowed `request.write` of the request is its audit ([ADR-063](063-audit-completeness-and-volume.md) section 1).
   The runner maps a refusal
   of the hub's endpoint itself (`404` for an operation the hub does not know, `400`, `403`) to `upstream_error`, not
   retried; `429`/`5xx` and transport errors to `hub_unreachable`, retried.
 - **Pass-through.**
   The hub holds a result only in the memory of its process - of the request that relays it, or until the device took it, at most 60 s after the query ended (`agent_hub.loki.pending`): no table, cache, log
   line, metric label or error text receives it.
+  One process holds at most 64 accepted queries and their answers (at most 12.5 MiB): the admission reserves the place first and answers `limit_exceeded`, retryable, when none is free, so no kept answer is dropped for a newer one.
+  A hub that stops in order ends its running queries first, and each one still records its outcome.
   The session's history keeps it sealed under the workgroup key like
   every result (04-crypto.md section 4.3).
 
