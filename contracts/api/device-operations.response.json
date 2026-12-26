@@ -467,6 +467,10 @@
               "additionalProperties": false
             }
           ]
+        },
+        "capture": {
+          "$ref": "../ops/objects.json#/$defs/result_task_capture",
+          "description": "task.capture (ADR-2778): the open target of the entry, computed when the hub accepted the registration; the executor returns it as the result"
         }
       },
       "required": [

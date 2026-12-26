@@ -1,4 +1,5 @@
-"""The task a session captures for another person: the operation `person.request` (ADR-351, 03-api.md section 9).
+"""The tasks a session captures: the operations `person.request` (ADR-351) and `task.capture` (ADR-2778), 03-api.md
+section 9.
 
 A session reaches a person of its organization only through the platform. The runner registers `person.request` with
 the plaintext `person_request` of the registration: the new task's ID, the person (`assignee_id`), the urgency and the
@@ -19,6 +20,10 @@ session on behalf of the owner. Its attention record is
 watches the task as its creator and the person as its assignee from that moment (ADR-906 section 9,
 `agent_hub.watchers.changes.requested`); nobody is told `task.assigned` beside `task.attention`. The decision
 answers the task's ID (`request_task_id`), a repetition the same ID (`request_task`).
+
+`task.capture` captures its new task through the same `create` (`agent_hub.tasks.repairs`, ADR-2778): in the workgroup
+of the asking session's task, for that task's owner, without an assignee. A subagent may ask too: nobody is asked or
+told.
 """
 
 from __future__ import annotations
@@ -30,11 +35,13 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.attention import store as attention_store
+from agent_hub.audit.agents import agent_kind
 from agent_hub.auth.fields import Strict, Uuid7
 from agent_hub.boards import ranks
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.handling.settings import TODO
+from agent_hub.operations.types import PERSON_REQUEST
 from agent_hub.orgs import rights
 from agent_hub.sessions import rows
 from agent_hub.sessions.derive import IDLE
@@ -44,6 +51,7 @@ from agent_hub.tasks import fields
 
 Connection = psycopg.Connection[Any]
 POINTER = "/person_request"
+CAPTURE_POINTER = "/task_capture/new"
 
 
 class PersonRequest(Strict):
@@ -52,6 +60,13 @@ class PersonRequest(Strict):
     task_id: Uuid7
     assignee_id: Uuid7
     urgency: Literal["low", "normal", "high", "urgent"] | None = None
+    meta_event: dict[str, Any]
+
+
+class NewTask(Strict):
+    """`task_capture.new` of a registration: the task a `task.capture` captures (`agent_hub.tasks.repairs`)."""
+
+    task_id: Uuid7
     meta_event: dict[str, Any]
 
 
@@ -67,22 +82,23 @@ def refusal(connection: Connection, request: PersonRequest | None, task: TaskRow
     return None
 
 
-def check_meta(request: PersonRequest, wg_id: UUID) -> None:
+def check_meta(request: PersonRequest | NewTask, wg_id: UUID) -> None:
     """The sealed `task.meta` names the new task in the workgroup's scope and no session (`400 request_invalid` with
     the pointer otherwise); the registration stores it with its `operation.params`, before any lock of a task."""
+    pointer = CAPTURE_POINTER if isinstance(request, NewTask) else POINTER
     header = request.meta_event.get("header")
     expected = {"kind": "task.meta", "task": request.task_id, "scope": "wg", "scope_id": str(wg_id), "session": ""}
     if not isinstance(header, dict):
-        raise HubError("request_invalid", detail={"pointers": [f"{POINTER}/meta_event/header"]})
+        raise HubError("request_invalid", detail={"pointers": [f"{pointer}/meta_event/header"]})
     for name, value in expected.items():
         if header.get(name) != value:
-            raise HubError("request_invalid", detail={"pointers": [f"{POINTER}/meta_event/header/{name}"]})
+            raise HubError("request_invalid", detail={"pointers": [f"{pointer}/meta_event/header/{name}"]})
 
 
 def create(
     connection: Connection,
     task: TaskRow,
-    request: PersonRequest,
+    request: PersonRequest | NewTask,
     *,
     operation: UUID,
     session: UUID,
@@ -91,9 +107,15 @@ def create(
     now: datetime,
     effects: Effects,
     switches: Switches,
+    depth: int = 0,
 ) -> UUID:
-    """Capture the task of an accepted request (module docstring; its `task.meta` is stored already); its ID."""
+    """Capture the task of an accepted request (module docstring; its `task.meta` is stored already); its ID. `depth`
+    is the asking session's: a `task.capture` may come of a subagent."""
     task_id = UUID(request.task_id)
+    assignee, urgency = None, "normal"
+    if isinstance(request, PersonRequest):
+        assignee, urgency = UUID(request.assignee_id), request.urgency or "normal"
+    actor = Actor(agent_kind(depth), session)
     if connection.execute("SELECT 1 FROM hub.task WHERE id = %s", (task_id,)).fetchone() is not None:
         raise HubError("id_conflict")
     # neither topic nor parent: the triggers `task_tree` and `task_key_assign` take no lock on this insert, so it
@@ -114,8 +136,8 @@ def create(
                 now,
                 now,
                 fields.TODO,
-                request.urgency or "normal",
-                UUID(request.assignee_id),
+                urgency,
+                assignee,
                 operation,
                 TODO,  # a captured task is a to-do (ADR-1012 section 1); its first prompt makes it a session
             ),
@@ -127,15 +149,11 @@ def create(
     created = TaskRow(task_id, task.org_id, task.wg_id, owner, IDLE, None)
     audit(
         connection,
-        Actor("main_agent", session),
+        actor,
         "task.create",
         created,
         now,
-        detail={
-            "origin": "device",
-            "captured": True,
-            **fields.initial(request.urgency or "normal", UUID(request.assignee_id), None),
-        },
+        detail={"origin": "device", "captured": True, **fields.initial(urgency, assignee, None)},
         session_id=session,
         device_id=device,
         on_behalf_of=owner,
@@ -144,9 +162,7 @@ def create(
     # the owner and the person watch it from that moment; the attention record tells the person (ADR-906 section 9)
     from agent_hub.watchers import changes as watched  # noqa: PLC0415 - the watchers area imports this module
 
-    watched.requested(
-        connection, switches, created, UUID(request.assignee_id), actor=Actor("main_agent", session), now=now
-    )
+    watched.requested(connection, switches, created, assignee, actor=actor, now=now)
     effects.org_frame(task.org_id, "task", rows.task_json(connection, task_id) or {})
     return task_id
 
@@ -158,12 +174,12 @@ def request_task(connection: Connection, operation: UUID) -> UUID | None:
 
 
 def asking_session(connection: Connection, task_id: UUID) -> tuple[UUID, UUID | None, UUID] | None:
-    """`(session, its device, its task)` of the session that requested the task, while that session is active
-    (not `stopping`, `stopped` or `failed`); None for any other task."""
+    """`(session, its device, its task)` of the session that requested the task with `person.request`, while that
+    session is active (not `stopping`, `stopped` or `failed`); None for any other task."""
     found = connection.execute(
         "SELECT s.id, s.device_id, s.task_id FROM hub.task t JOIN hub.operation o ON o.id = t.request_operation_id"
-        " JOIN hub.session s ON s.id = o.session_id WHERE t.id = %s"
+        " JOIN hub.session s ON s.id = o.session_id WHERE t.id = %s AND o.type = %s"
         " AND s.state NOT IN ('stopping', 'stopped', 'failed')",
-        (task_id,),
+        (task_id, PERSON_REQUEST),
     ).fetchone()
     return None if found is None else (found[0], found[1], found[2])

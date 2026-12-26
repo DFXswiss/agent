@@ -174,7 +174,7 @@ export const KIND_RULES: readonly KindRule[] = [
     [DEVICE],
     DEVICE_ASSIGNED_WG,
     WG_TASK,
-    'only as result of the operation task.set_title or person.request',
+    'only as result of the operation task.set_title, person.request or task.capture',
   ),
   // the custom values and labels of a task (ADR-455 section 2)
   rule('task.fields', 'wg', [USER], WG_WRITE, WG_TASK),

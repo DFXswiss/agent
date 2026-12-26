@@ -52,6 +52,17 @@ organization is `404 not_found` like an unknown one.
   `404 not_found`): three rows by key (the record, its repository, its organization) and one range of the key of
   `hub.pull_finding`.
 
+Who repairs the ignored entries of a core repository's lists (ADR-2778; no switch):
+
+| Route | Right |
+|---|---|
+| `GET /v1/orgs/{org}/repairs/{owner}/{name}?after` | `org:member`: read resource `org.repairs` |
+
+It answers `{repairs, next}`, the open assignments by list and entry (`agent_hub.tasks.repairs.page`): the workgroups
+the caller reads (`pulls.overview.readable`), the repository by name (`404 not_found` with the reason `repo` for one
+that is no listed and coordinated core repository of the organization) and one range of the key of `hub.entry_repair`
+with the states of its targets by key. `after` is the `next` of the page before, `<list>,<entry>` (`REPAIR_CURSOR_RE`).
+
 Outside the core repositories (switch `pull_records_all_repositories`, `agent_hub.records.outside`): for a pull request
 of no listed coordinated core repository, `records` probes whether the organization lists the repository at all
 (`outside.listed`; one listed for the overview only is `404 not_found`, also with a row kept from before), reads its
@@ -69,7 +80,7 @@ is off such a pull request is `404 not_found`, as before.
 The extension of `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (`counts`, `head_records`) is
 `agent_hub.records.store.pull_extension`, which `agent_hub.pulls.routes.get_pull` calls in its transaction while the
 switch is on. Each record route observes the time of its transaction, the right's check included, in
-`agent_hub.pulls.metrics.READ_SECONDS` (labels `records`, `findings`).
+`agent_hub.pulls.metrics.READ_SECONDS` (labels `records`, `findings`), and so does `repairs`.
 """
 
 from __future__ import annotations
@@ -91,9 +102,11 @@ from agent_hub.features import PULL_RECORDS, TASK_TODOS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
+from agent_hub.pulls import overview
 from agent_hub.pulls import routes as pull_routes
 from agent_hub.records import contained, operations, outside, store, todos
 from agent_hub.sessions.taskstate import TaskRow
+from agent_hub.tasks import repairs
 from agent_hub.tasks.links import readable_task
 from agent_hub.tasks.service import writable
 from agent_hub.workgroups.routes import path_id
@@ -408,3 +421,25 @@ def _shown(connection: Any, org_id: UUID, found: store.Record, *, every: bool) -
         return False
     name = store.outside_names(connection, [found.repo]).get(found.repo)
     return name is not None and outside.listed(connection, org_id, name) is None
+
+
+REPAIR_CURSOR_RE = re.compile(rf"({'|'.join(repairs.LISTS)}),({repairs.ENTRY_RE[1:-1]})")
+"""`after` of the open assignments: the list and the entry of the last row the page before read (`next`)."""
+
+
+@router.get("/v1/orgs/{org}/repairs/{owner}/{name}", auth="browser", right="org:member", read_resource="org.repairs")
+async def get_repairs(
+    context: Context, principal: CurrentPrincipal, *, org: str, owner: str, name: str, after: str | None = None
+) -> dict[str, Any]:
+    if OWNER_RE.fullmatch(owner) is None or NAME_RE.fullmatch(name) is None:
+        raise HubError("not_found")
+    found = None if after is None else REPAIR_CURSOR_RE.fullmatch(after)
+    if after is not None and found is None:
+        raise _invalid("after")
+    cursor = ("", "") if found is None else (found.group(1), found.group(2))
+
+    def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
+        readable = overview.readable(connection, org_id, user)
+        return repairs.page(connection, org_id, f"{owner}/{name}", cursor, readable)
+
+    return await pull_routes.read_route(context, principal, org, "repairs", work)
