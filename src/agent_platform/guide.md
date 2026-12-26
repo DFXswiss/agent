@@ -2696,6 +2696,8 @@ login to another organization - then a new transfer releases it.
 subscriptions of that program whose records do not open here (`id`, and why in `unverifiable`): whether one of them is
 of the same account is unknown, so tell your user; an admin whose tool opens them sees it in `subscriptions org`
 (`same_account_as`).
+`address_fallback` (`token_unreadable`) in an answer that names, stores or compares a login of that program: its
+token could not be decoded, so the address is the one its record keeps and may be of an earlier account; tell your user.
 When `subscriptions org` answers `rotation_due` (an admin was removed or demoted), an admin runs
 `subscriptions org-rotate --org`.
 It seals every record of the organization again - its KAS login too, and then the answer counts them by kind
