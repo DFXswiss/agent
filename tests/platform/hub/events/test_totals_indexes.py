@@ -1,5 +1,6 @@
-"""The indexes that keep the totals of the platform invitations and of the account audit within 100 ms (ADR-1191): the
-migrations `20261226103900_invite_platform_index` and `20261226104000_audit_account_total`."""
+"""The indexes that keep the invitation lists and the account audit with their totals within 100 ms (ADR-1191): the
+migrations `20261226103900_invite_platform_index`, `20261226104000_audit_account_total` and
+`20261226163626_invite_org_kind_index`."""
 
 from __future__ import annotations
 
@@ -10,19 +11,37 @@ from agent_hub.db import migrate
 from agent_hub.db.migrate import load_migrations, run_migrate
 from tests.platform.hub.conftest import HubDatabase
 
-INVITES, AUDIT = "20261226103900_invite_platform_index", "20261226104000_audit_account_total"
+STEMS = (
+    "20261226103900_invite_platform_index",
+    "20261226104000_audit_account_total",
+    "20261226163626_invite_org_kind_index",
+)
 REPLACED = "audit_agent_at"
 _LISTED = "NOT ((action = 'task.rank'::text) AND (COALESCE((detail ->> 'cause'::text), ''::text) = 'spread'::text))"
-_NEWEST_BY_DAY = "(((at AT TIME ZONE 'UTC'::text))::date), ((- seq))) INCLUDE (at, seq)"
+_DAY = "(((at AT TIME ZONE 'UTC'::text))::date)"
+_MONTH = "((date_trunc('month'::text, (at AT TIME ZONE 'UTC'::text)))::date)"
 _PLATFORM = "WHERE ((scope = 'platform'::text) AND (kind = 'user'::text))"
+
+
+def _account(name: str, whose: str, period: str, only: str) -> str:
+    return (
+        f"CREATE INDEX {name} ON hub.audit USING btree ({whose}, {period}, ((- seq))) INCLUDE (at, seq)"
+        f" WHERE ({only} AND ({_LISTED}))"
+    )
+
+
+_OWN = "(org_id IS NULL) AND (actor_kind <> 'device'::text)"
+_AGENT = "(agent_id IS NOT NULL)"
 DEFINITIONS = {
     "invite_platform": f"CREATE INDEX invite_platform ON hub.invite USING btree (created_at DESC) {_PLATFORM}",
     "invite_platform_by": "CREATE INDEX invite_platform_by ON hub.invite USING btree (created_by, created_at DESC)"
     f" {_PLATFORM}",
-    "audit_account_own": f"CREATE INDEX audit_account_own ON hub.audit USING btree (actor_id, {_NEWEST_BY_DAY}"
-    f" WHERE ((org_id IS NULL) AND (actor_kind <> 'device'::text) AND ({_LISTED}))",
-    "audit_account_agent": f"CREATE INDEX audit_account_agent ON hub.audit USING btree (agent_id, {_NEWEST_BY_DAY}"
-    f" WHERE ((agent_id IS NOT NULL) AND ({_LISTED}))",
+    "invite_org_kind": "CREATE INDEX invite_org_kind ON hub.invite USING btree"
+    ' (org_id, kind, created_at DESC, id COLLATE "C" DESC) WHERE (org_id IS NOT NULL)',
+    "audit_account_own": _account("audit_account_own", "actor_id", _DAY, _OWN),
+    "audit_account_own_month": _account("audit_account_own_month", "actor_id", _MONTH, _OWN),
+    "audit_account_agent": _account("audit_account_agent", "agent_id", _DAY, _AGENT),
+    "audit_account_agent_month": _account("audit_account_agent_month", "agent_id", _MONTH, _AGENT),
 }
 
 
@@ -38,18 +57,18 @@ def _indexes(db: HubDatabase) -> dict[str, tuple[bool, str]]:
 
 
 def test_the_migrations_build_valid_indexes_and_drop_the_one_they_replace(hub_db: HubDatabase, tmp_path: Path) -> None:
-    """Both run outside a transaction, so nothing that writes the two tables waits for a build, and a second run changes
+    """All run outside a transaction, so nothing that writes the two tables waits for a build, and a second run changes
     nothing."""
-    both = [item for item in load_migrations() if item.stem in (INVITES, AUDIT)]
-    assert len(both) == 2
-    assert all(migrate.outside_transaction(item) for item in both)
+    ours = [item for item in load_migrations() if item.stem in STEMS]
+    assert len(ours) == len(STEMS)
+    assert all(migrate.outside_transaction(item) for item in ours)
     before = tmp_path / "before"
     before.mkdir()
     for path in Path(migrate.__file__).with_name("migrations").glob("*.sql"):
-        if path.stem not in (INVITES, AUDIT):
+        if path.stem not in STEMS:
             shutil.copy(path, before / path.name)
     count = len(load_migrations())
-    assert run_migrate(hub_db.migrate_env(), directory=before) == (f"applied {count - 2}", 0)
+    assert run_migrate(hub_db.migrate_env(), directory=before) == (f"applied {count - len(STEMS)}", 0)
     assert set(_indexes(hub_db)) == {REPLACED}
     assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
     built = _indexes(hub_db)

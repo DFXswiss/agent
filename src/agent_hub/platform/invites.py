@@ -40,6 +40,8 @@ MAX_HOURS = LIMITS["invite_max_seconds"] // 3600
 
 
 OPEN_INVITES = "open_platform_invites"
+_LISTED = "id, created_by, created_at, expires_at, registered_user, used_at, revoked_at"
+"""The columns of an invitation `listing` reads, in this order."""
 
 
 def holds_role(connection: psycopg.Connection[Any], user: UUID) -> bool:
@@ -172,8 +174,9 @@ def listing(connection: psycopg.Connection[Any], user: UUID, now: datetime, wind
         window,
         params,
         count=f"SELECT 1 FROM hub.invite WHERE {listed}",
-        rows="SELECT id, created_by, created_at, expires_at, registered_user, used_at, revoked_at FROM hub.invite"
+        rows=f"SELECT {_LISTED} FROM hub.invite"
         f' WHERE {listed}{keyset} ORDER BY created_at DESC, id COLLATE "C" DESC LIMIT %(limit)s',
+        columns=_LISTED,
         order='r.created_at DESC, r.id COLLATE "C" DESC',
     )
     rows, more = page.rows, page.more

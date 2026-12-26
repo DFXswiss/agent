@@ -47,12 +47,13 @@ def bounded_limit(text: str | None) -> str | None:
     return text
 
 
-def joined(count: str, rows: str, order: str) -> str:
+def joined(count: str, rows: str, columns: str, order: str) -> str:
     """One statement of the total of `count` (a `SELECT` with its own bound) and the rows of `rows` (a `SELECT` with
-    its order and limit), read by `split`. `order` orders the rows again by the columns of `rows`, named `r.<column>`:
-    a join keeps no order."""
+    its order and limit), read by `split`. `columns` names the columns of `rows` in the order the caller reads them,
+    separated by commas. `order` orders the rows again by these columns, named `r.<column>`: a join keeps no order."""
+    named = ", ".join(f"r.{name.strip()}" for name in columns.split(","))
     return (
-        f"SELECT t.total, r.* FROM (SELECT count(*) AS total FROM ({count}) AS c) AS t"
+        f"SELECT t.total, r.listed, {named} FROM (SELECT count(*) AS total FROM ({count}) AS c) AS t"
         f" LEFT JOIN (SELECT true AS listed, p.* FROM ({rows}) AS p) AS r ON true ORDER BY {order}"
     )
 
@@ -63,15 +64,22 @@ def split(records: Sequence[tuple[Any, ...]]) -> tuple[int, list[tuple[Any, ...]
 
 
 def read(
-    connection: Connection, window: paging.Window, params: dict[str, Any], *, count: str, rows: str, order: str
+    connection: Connection,
+    window: paging.Window,
+    params: dict[str, Any],
+    *,
+    count: str,
+    rows: str,
+    columns: str,
+    order: str,
 ) -> Page:
     """One answer of a list. `rows` takes `%(limit)s` and the cursor, `count` selects what is counted without a bound
-    of its own; both are filled in here."""
+    of its own; both are filled in here. `columns` and `order`: as `joined` takes them."""
     values = {**params, "limit": window.limit + 1, "bound": TOTAL_MAX + 1}
     if not window.paged:
         found, more = paging.cut(connection.execute(rows, values).fetchall(), window.limit)
         return Page(found, more, {})
-    statement = joined(f"{count} LIMIT %(bound)s", rows, order)
+    statement = joined(f"{count} LIMIT %(bound)s", rows, columns, order)
     total, listed = split(connection.execute(statement, values).fetchall())
     found, more = paging.cut(listed, window.limit)
     return Page(found, more, {"total": total})

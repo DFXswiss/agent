@@ -191,7 +191,7 @@ async def list_profiles(
         if not context.config.features.enabled(TASK_HANDLING):
             # the feature off: its built-in profile is shown nowhere (ADR-1012 section 6)
             listing = [item for item in listing if item["name"] != model.TASK_ORCHESTRATOR]
-        total = {} if first is None else {"total": len(listing)}
+        total = {} if first is None else {"total": min(len(listing), totals.TOTAL_MAX + 1)}
         # the rights are chosen like types (ADR-912)
         return {"profiles": listing[:first], "classes": {**CLASSES, **RIGHTS}, **total}
 

@@ -11,13 +11,16 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg import sql
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.query import (
     HIDDEN,
     NO_JIT,
+    READ_AHEAD,
     SEQ_MAX,
     Window,
+    account_rows_statement,
     account_statement,
     decode_before,
     encode_before,
@@ -213,6 +216,9 @@ class Recording:
         self.statements.append(statement)
         return self.connection.execute(statement, params)
 
+    def transaction(self) -> Any:
+        return self.connection.transaction()
+
 
 def test_from_after_to_is_answered_without_a_query(watch: Watch) -> None:
     """An empty window reads no audit row; the rights and the cursor are still checked first."""
@@ -269,21 +275,49 @@ def test_the_time_window_has_its_indexes(watch: Watch, owner: psycopg.Connection
     assert "audit_org_at" in found, found
 
 
-def account_plan(watch: Watch, user: UUID, *, cursor: int | None = None, window: Window = EVERY_TIME) -> str:
-    """The plan of a page of the account audit, run once as the hub runs it."""
-    statement, params = account_statement(user, cursor=cursor, limit=10, window=window)
+def account_plans(
+    watch: Watch, user: UUID, *, cursor: int | None = None, window: Window = EVERY_TIME, counted: bool = True
+) -> tuple[str, str, int]:
+    """The plans of the two statements of a page of the account audit, each run as the hub runs it, and the number of
+    the page's rows. The second is explained as a prepared statement: only so `EXPLAIN` shows the generic plan the hub
+    runs it with (`READ_AHEAD`)."""
+    statement, params = account_statement(user, cursor=cursor, limit=10, window=window, counted=counted)
     with watch.hub.pool.connection() as connection, connection.transaction():
         connection.execute(NO_JIT)
         found = connection.execute(f"EXPLAIN (ANALYZE, TIMING OFF) {statement}", params).fetchall()
-    return "\n".join(str(line[0]) for line in found)
+        keys = connection.execute(statement, params).fetchall()
+        keys = (totals.split(keys)[1] if counted else keys)[:10]
+        assert keys
+        rows, values = account_rows_statement(user, keys)
+        connection.execute(READ_AHEAD)
+        connection.execute("SET LOCAL enable_seqscan = off")  # the audit of this test is small
+        numbered = "".join(part + f"${n}" for n, part in enumerate(rows.split("%s")[:-1], 1)) + rows.split("%s")[-1]
+        connection.execute(f"PREPARE account_rows AS {numbered}")
+        try:
+            given = sql.SQL(", ").join(sql.Literal(value) for value in values)
+            read = connection.execute(
+                sql.SQL("EXPLAIN (ANALYZE, TIMING OFF) EXECUTE account_rows ({})").format(given)
+            ).fetchall()
+        finally:
+            connection.execute("DEALLOCATE account_rows")
+    return "\n".join(str(line[0]) for line in found), "\n".join(str(line[0]) for line in read), len(keys)
 
 
-def test_the_account_audit_reads_its_two_indexes_and_the_rows_of_its_page(
+ACCOUNT_INDEXES = {
+    "audit_account_own",
+    "audit_account_own_month",
+    "audit_account_agent",
+    "audit_account_agent_month",
+}
+
+
+def test_the_account_audit_reads_its_indexes_and_the_rows_of_its_page(
     watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The rows of the account audit are found through `audit_account_own` and `audit_account_agent` alone and those of
-    the page read by their `seq`, whatever the window, the cursor and the number of the account's rows: no plan walks
-    the audit of everyone (`account_statement`)."""
+    """The rows of the account audit are found from the entries of its four indexes alone, and those of the page are
+    read from the table in one bitmap scan, each by the entry that found it, whatever the window, the cursor and the
+    number of the account's rows: no plan walks the audit of everyone (`account_statement`,
+    `account_rows_statement`)."""
     now = watch.now()
     user = UUID(watch.admin.id)
     agent = stored_agent(watch.hub, user).agent_id
@@ -298,13 +332,26 @@ def test_the_account_audit_reads_its_two_indexes_and_the_rows_of_its_page(
     for bound in (totals.TOTAL_MAX, 5):
         monkeypatch.setattr(totals, "TOTAL_MAX", bound)
         for window in (EVERY_TIME, past, ended):
-            for cursor in (None, newest, newest // 2):
-                found = account_plan(watch, user, cursor=cursor, window=window)
-                used = re.findall(r"(?:using|Bitmap Index Scan on) (audit_\w+)", found)
-                assert set(used) == {"audit_account_own", "audit_account_agent", "audit_pkey"}, found
-                assert used.count("audit_pkey") == 1, found
-                assert "Index Cond: (seq = ANY (" in found, found
-                assert "Seq Scan on audit" not in found, found
+            for cursor in (None, newest) if window is past else (None, newest, newest // 2):
+                found, read, count = account_plans(watch, user, cursor=cursor, window=window)
+                assert set(re.findall(r"(?:using|Index Scan on) (audit_\w+)", found)) == ACCOUNT_INDEXES, found
+                assert re.search(r"(?<!Only )Scan (?:Backward )?(?:using \w+ )?on audit\b", found) is None, found
+                used = re.findall(r"(?:using|Index Scan on) (audit_\w+)", read)
+                assert len(used) == count and set(used) <= ACCOUNT_INDEXES, read
+                assert count == 1 or read.count("Bitmap Heap Scan on audit") == 1, read
+
+
+def test_the_account_audit_counts_only_when_the_total_is_asked_for(watch: Watch) -> None:
+    """A request without `before` and `limit` names no `total`, so nothing is counted for it."""
+    user = UUID(watch.member.id)
+    seq = add(watch, "auth.login", watch.member, account=True)
+    with watch.hub.pool.connection() as connection:
+        for counted in (False, True):
+            recording: Any = Recording(connection)
+            page = list_account_audit(recording, user, before=None, limit=10, window=EVERY_TIME, counted=counted)
+            assert seq in seqs(page["rows"])
+            assert ("total" in page) == counted
+            assert any("AS total" in statement for statement in recording.statements) == counted
 
 
 ACCOUNT_DEFINITION = f"""
@@ -342,6 +389,8 @@ def test_the_account_audit_answers_what_its_definition_names(watch: Watch) -> No
         assert newest is not None
         for _ in range(300):
             ends = sorted(base + timedelta(seconds=draw.randrange(-10 * 86400, 11 * 86400)) for _ in range(2))
+            if draw.random() < 0.3:  # the very start of a day or a month, where the periods a window is read by change
+                ends[1] = ends[1].replace(day=draw.choice([1, ends[1].day]), hour=0, minute=0, second=0)
             window = Window(draw.choice([None, ends[0]]), draw.choice([None, ends[1]]))
             if window.empty:
                 continue

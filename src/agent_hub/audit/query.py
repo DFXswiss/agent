@@ -34,9 +34,10 @@ read of the table, so the window's size `TARGET_SCAN` bounds the random reads of
 user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, passkeys, recovery, agents) and every row
 written by a request of one of the user's agents (`agent_id`), in an org or not; the time window applies as for the
 org audit. A request with `before` or `limit` also gets `total`, the rows of the time window, whatever the cursor, and
-bounded (`agent_hub.events.totals`). Count and page are found from two indexes that hold only such rows
-(`account_statement`): a row of the audit read from the table is one random read on a cold cache, and no account walks
-the audit of everyone else, whatever its rows and its window.
+bounded (`agent_hub.events.totals`); no other request counts. Count and page are found from four indexes that hold only
+such rows (`account_statement`), then the page's rows are read from the table (`account_rows_statement`): a row of the
+audit read from the table is one random read on a cold cache, and no account walks the audit of everyone else, whatever
+its rows and its window.
 
 **Verify.** `verify` is the full check of the operator's `agent-hub audit verify` (`agent_hub.audit.cli`); the route
 `GET /v1/orgs/{org}/audit/verify` (admin) answers the stored verification of `agent_hub.audit.verification` instead,
@@ -61,7 +62,7 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -362,88 +363,172 @@ def _target_window(
 
 
 NO_JIT = "SET LOCAL jit = off"
-"""The account's statement reads a few thousand index entries in some milliseconds; compiling it would take longer."""
-_DAY = "((at AT TIME ZONE 'UTC')::date)"
-"""The UTC day of a row, as `audit_account_own` and `audit_account_agent` hold it."""
+"""The account's page reads a few thousand index entries in some milliseconds; compiling it would take longer."""
+READ_AHEAD = "SET LOCAL plan_cache_mode = force_generic_plan; SET LOCAL effective_io_concurrency = 64"
+"""Run before the statement of a page's rows (`account_rows_statement`)."""
+_AT = "(at AT TIME ZONE 'UTC')"
+_DAY = f"({_AT}::date)"
+_MONTH = f"(date_trunc('month', {_AT})::date)"
+"""The UTC day of a row and the first day of its UTC month, as the four indexes of the account audit hold them."""
 _OWN = f"actor_id = %(user)s AND org_id IS NULL AND actor_kind <> 'device' AND {HIDDEN}"
-"""The user's own rows outside any org (`audit_account_own`); a user's row is never a device's."""
+"""The user's own rows outside any org (`audit_account_own`, `audit_account_own_month`); a user's row is never a
+device's."""
 _AGENTS = "(SELECT id AS agent_id FROM hub.agent WHERE user_id = %(user)s)"
-_AGENT = f"agent_id = d.agent_id AND {HIDDEN}"
-"""Every row of one of the user's agents `d` (`audit_account_agent`). A row of both sets is listed and counted once."""
+_AGENT = f"agent_id = s.agent_id AND {HIDDEN}"
+"""Every row of one of the user's agents `s` (`audit_account_agent`, `audit_account_agent_month`). A row of both sets is
+listed and counted once."""
+_KEYS = "seq, agent_id, by_day, period"
+"""What the page's statement answers of a row: its place and the entry that found it - the agent (null for a row of the
+user's own), and its day (`by_day`) or its month."""
 
 
-def account_statement(user: UUID, *, cursor: int | None, limit: int, window: Window) -> tuple[str, dict[str, Any]]:
-    """The one statement of a page of the account audit and its parameters: `limit` + 1 rows and the `total`
-    (`totals.joined`).
+def _next_month(month: date) -> date:
+    return (month + timedelta(days=31)).replace(day=1)
+
+
+def _periods(window: Window) -> tuple[date | None, date | None, list[date]]:
+    """The periods a window is read by (`account_statement`): the first and the last month that lie wholly in it, None
+    where it has no bound, and its days in the months it begins and ends in."""
+    first = None if window.since is None else window.since.astimezone(UTC).date()
+    last = None if window.before is None else (window.before.astimezone(UTC) - timedelta(microseconds=1)).date()
+    begins = None if first is None else first.replace(day=1)
+    ends = None if last is None else last.replace(day=1)
+    days = list[date]()
+    if first is not None and begins is not None:
+        until = _next_month(begins) - timedelta(days=1)
+        until = until if last is None else min(until, last)
+        days += [first + timedelta(days=n) for n in range((until - first).days + 1)]
+    if last is not None and ends is not None and ends != begins:
+        days += [ends + timedelta(days=n) for n in range((last - ends).days + 1)]
+    return (
+        None if begins is None else _next_month(begins),
+        None if ends is None else (ends - timedelta(days=1)).replace(day=1),
+        days,
+    )
+
+
+def account_statement(
+    user: UUID, *, cursor: int | None, limit: int, window: Window, counted: bool
+) -> tuple[str, dict[str, Any]]:
+    """The statement that finds a page of the account audit, and its parameters: the `_KEYS` of `limit` + 1 rows, newest
+    first, and, `counted`, the `total` (`totals.joined`). It reads index entries only.
 
     A page is ordered by `seq` and its window bounds `at`. Neither follows from the other: a row that waited for its
-    place in the chain keeps its old `at` (`agent_hub.audit.readwait`), however long it waited. So the two indexes hold
-    an account's rows by day and, within a day, newest first:
+    place in the chain keeps its old `at` (`agent_hub.audit.readwait`), however long it waited. So the indexes hold an
+    account's rows by a period and, within it, newest first: the months that lie wholly in the window are read by month,
+    the days of the months it begins and ends in by day (`_periods`).
 
-    - `own_days`, `agent_days`: the days of the window with a row of the user, or of an agent; one probe finds the next.
-    - `heads`: the newest row of each of these days inside the window and below the cursor.
-    - `floor`: the oldest of the `limit` + 1 newest heads. When there are so many, no older row is on the page, and no
-      day with an older head holds a row of it.
-    - `page`: the rows of the other days from the floor on, at most `limit` + 1 of each; the newest are read by `seq`.
+    - `heads`: the newest row of each period inside the window and below the cursor, one probe each: at most 62 days and
+      the months from the account's oldest row to its newest, for the user and for each agent.
+    - `newest`: the first `limit` + 1 rows of the period with the newest head.
+    - `floor`: the oldest row the page can hold, by these rows or by the `limit` + 1 newest heads. The page is certain
+      from here on: no period with an older head holds a row of it.
+    - `open`: the other periods with a head from the floor on, for most pages none or one. Only their rows are read.
+    - `page`: the newest `limit` + 1 of the rows found.
 
-    Every read, also the one of the total, asks for an order only its index yields, so no plan takes another way.
-
-    The first and the last day of the window hold rows outside it, and the day of the cursor's row newer ones; the index
+    Every read, also the one of the total, asks for an order only its index yields, so no plan takes another way. The
+    first and the last day of the window hold rows outside it, and the period of the cursor's row newer ones; the index
     entries of these are read and left out, never a row of the table and never one of another account."""
-    params = {
+    whole_from, whole_to, days = _periods(window)
+    params: dict[str, Any] = {
         "user": user,
         "cursor": cursor,
         "since": window.since,
         "until": window.before,
+        "first_day": min(days, default=None),
+        "last_day": max(days, default=None),
+        "whole_from": whole_from,
+        "whole_to": whole_to,
+        "days": days,
         "limit": limit + 1,
         "bound": totals.TOTAL_MAX + 1,
     }
-    days, inside = "", ""
-    if window.since is not None:
-        days += f" AND {_DAY} >= (%(since)s::timestamptz AT TIME ZONE 'UTC')::date"
-        inside += " AND at >= %(since)s"
-    if window.before is not None:
-        days += f" AND {_DAY} <= (%(until)s::timestamptz AT TIME ZONE 'UTC')::date"
-        inside += " AND at < %(until)s"
+    inside = "" if window.since is None else " AND at >= %(since)s"
+    inside += "" if window.before is None else " AND at < %(until)s"
     below = "" if cursor is None else " AND (- seq) > - %(cursor)s::bigint"
 
-    def next_day(rows: str, more: str = "") -> str:
-        return f"(SELECT {_DAY} FROM hub.audit WHERE {rows}{days}{more} ORDER BY {_DAY} DESC LIMIT 1)"
+    def edge(rows: str, order: str) -> str:
+        """The oldest or the newest month with one of `rows` that lies wholly in the window."""
+        bounds = "" if whole_from is None else f" AND {_MONTH} >= %(whole_from)s::date"
+        bounds += "" if whole_to is None else f" AND {_MONTH} <= %(whole_to)s::date"
+        return f"(SELECT {_MONTH} FROM hub.audit WHERE {rows}{bounds} ORDER BY {_MONTH}{order} LIMIT 1)::timestamp"
 
-    def newest(source: str, rows: str, more: str, most: str) -> str:
+    def newest(source: str, rows: str, period: str, more: str, most: str) -> str:
+        """The first `most` of `rows` in each period of `source`."""
         return (
-            f"SELECT d.agent_id, d.day, r.seq FROM {source} AS d CROSS JOIN LATERAL (SELECT seq FROM hub.audit"
-            f" WHERE {rows} AND {_DAY} = d.day{inside}{below}{more} ORDER BY (- seq) LIMIT {most}) AS r"
+            f"SELECT s.agent_id, s.by_day, s.period, r.seq FROM {source} AS s CROSS JOIN LATERAL (SELECT seq"
+            f" FROM hub.audit WHERE {rows} AND {period} = s.period{inside}{below}{more}"
+            f" ORDER BY (- seq) LIMIT {most}) AS r"
         )
 
-    def bounded(rows: str) -> str:
-        return f"(SELECT seq FROM hub.audit WHERE {rows}{days}{inside} ORDER BY {_DAY} LIMIT %(bound)s)"
+    def heads(accounts: str, rows: str) -> str:
+        months = (
+            f"(SELECT s.agent_id, false AS by_day, m.period::date AS period FROM {accounts} AS s CROSS JOIN LATERAL"
+            f" generate_series({edge(rows, '')}, {edge(rows, ' DESC')}, interval '1 month') AS m(period))"
+        )
+        found = newest(months, rows, _MONTH, "", "1")
+        if not days:
+            return found
+        single = (
+            f"(SELECT s.agent_id, true AS by_day, d.period FROM {accounts} AS s, unnest(%(days)s::date[]) AS d(period))"
+        )
+        return f"{found} UNION ALL {newest(single, rows, _DAY, '', '1')}"
 
-    counted = (
+    def rows_of(source: str, more: str) -> str:
+        """The first `limit` + 1 rows of each period of `source`, read through the index that holds it."""
+        reads = list[str]()
+        for rows, whose in ((_OWN, "IS NULL"), (_AGENT, "IS NOT NULL")):
+            for period, by_day in ((_MONTH, "NOT s.by_day"), (_DAY, "s.by_day")):
+                if days or period is _MONTH:
+                    held = f"(SELECT * FROM {source} AS s WHERE s.agent_id {whose} AND {by_day})"
+                    reads.append(newest(held, rows, period, more, "%(limit)s"))
+        return " UNION ALL ".join(reads)
+
+    nobody = "(SELECT NULL::uuid AS agent_id)"
+    certain = " AND (- seq) <= (SELECT - f.seq FROM floor AS f)"
+    page = (
+        f"WITH heads AS MATERIALIZED ({heads(nobody, _OWN)} UNION ALL {heads(_AGENTS, _AGENT)}),"
+        " top AS MATERIALIZED (SELECT h.agent_id, h.by_day, h.period FROM heads AS h ORDER BY h.seq DESC LIMIT 1),"
+        f" newest AS MATERIALIZED ({rows_of('top', '')}),"
+        " floor AS MATERIALIZED (SELECT greatest(1,"
+        " (SELECT min(n.seq) FROM newest AS n HAVING count(*) = %(limit)s),"
+        " (SELECT min(n.seq) FROM (SELECT DISTINCT seq FROM heads ORDER BY seq DESC LIMIT %(limit)s) AS n"
+        " HAVING count(*) = %(limit)s)) AS seq),"
+        " open AS MATERIALIZED (SELECT h.agent_id, h.by_day, h.period FROM heads AS h, floor AS f WHERE h.seq >= f.seq"
+        " EXCEPT SELECT t.agent_id, t.by_day, t.period FROM top AS t),"
+        " page AS MATERIALIZED (SELECT DISTINCT ON (r.seq) r.seq, r.agent_id, r.by_day, r.period"
+        f" FROM (SELECT * FROM newest UNION ALL {rows_of('open', certain)}) AS r ORDER BY r.seq DESC LIMIT %(limit)s)"
+    )
+    if not counted:
+        return f"{page} SELECT {_KEYS} FROM page ORDER BY seq DESC", params
+
+    def bounded(rows: str) -> str:
+        span = "" if window.since is None else f" AND {_DAY} >= %(first_day)s::date"
+        span += "" if window.before is None else f" AND {_DAY} <= %(last_day)s::date"
+        return f"(SELECT seq FROM hub.audit WHERE {rows}{span}{inside} ORDER BY {_DAY} LIMIT %(bound)s)"
+
+    count = (
         f"{bounded(_OWN)} UNION"
-        f" (SELECT r.seq FROM {_AGENTS} AS d CROSS JOIN LATERAL {bounded(_AGENT)} AS r LIMIT %(bound)s)"
+        f" (SELECT r.seq FROM {_AGENTS} AS s CROSS JOIN LATERAL {bounded(_AGENT)} AS r LIMIT %(bound)s)"
+        " LIMIT %(bound)s"
     )
-    floor = " AND (- seq) <= (SELECT - f.seq FROM floor AS f)"
-    kept = "(SELECT h.agent_id, h.day FROM heads AS h WHERE h.agent_id {} AND h.seq >= (SELECT f.seq FROM floor AS f))"
-    sets = (
-        f"WITH RECURSIVE own_days AS (SELECT NULL::uuid AS agent_id, {next_day(_OWN)} AS day"
-        f" UNION ALL SELECT d.agent_id, {next_day(_OWN, f' AND {_DAY} < d.day')} FROM own_days AS d"
-        " WHERE d.day IS NOT NULL),"
-        f" agent_days AS (SELECT d.agent_id, {next_day(_AGENT)} AS day FROM {_AGENTS} AS d"
-        f" UNION ALL SELECT d.agent_id, {next_day(_AGENT, f' AND {_DAY} < d.day')} FROM agent_days AS d"
-        " WHERE d.day IS NOT NULL),"
-        f" heads AS MATERIALIZED ({newest('own_days', _OWN, '', '1')}"
-        f" UNION ALL {newest('agent_days', _AGENT, '', '1')}),"
-        " floor AS MATERIALIZED (SELECT CASE WHEN count(*) = %(limit)s THEN min(n.seq) ELSE 1 END AS seq"
-        " FROM (SELECT DISTINCT seq FROM heads ORDER BY seq DESC LIMIT %(limit)s) AS n),"
-        f" page AS MATERIALIZED ({newest(kept.format('IS NULL'), _OWN, floor, '%(limit)s')}"
-        f" UNION ALL {newest(kept.format('IS NOT NULL'), _AGENT, floor, '%(limit)s')})"
-    )
-    rows = (
-        f"SELECT {COLUMNS} FROM hub.audit"
-        " WHERE seq = ANY(ARRAY(SELECT DISTINCT seq FROM page ORDER BY seq DESC LIMIT %(limit)s))"
-    )
-    return f"{sets} {totals.joined(f'{counted} LIMIT %(bound)s', rows, 'r.seq DESC')}", params
+    return f"{page} {totals.joined(count, f'SELECT {_KEYS} FROM page', _KEYS, 'r.seq DESC')}", params
+
+
+def account_rows_statement(user: UUID, keys: list[tuple[Any, ...]]) -> tuple[str, list[Any]]:
+    """The statement that reads the rows of `keys` (`_KEYS`) from the table, newest first, and its parameters.
+
+    The rows of an account lie scattered over the audit, so on a cold cache each is one random read: 200 of them one
+    after the other took over 100 ms. A bitmap scan names its reads to the system ahead (`effective_io_concurrency`),
+    and one scan holds the whole page: each row is a condition of its own on the index entry that found it, joined by
+    OR. `READ_AHEAD` keeps the plan generic: a plan for the values would draw the conditions the rows share out of the
+    OR and could then read every row of a month to filter it by `seq`."""
+    conditions, params = list[str](), list[Any]()
+    for seq, agent, by_day, period_start in keys:
+        whose = "actor_id = %s AND org_id IS NULL AND actor_kind <> 'device'" if agent is None else "agent_id = %s"
+        conditions.append(f"({whose} AND {_DAY if by_day else _MONTH} = %s::date AND (- seq) = %s::bigint)")
+        params += [user if agent is None else agent, period_start, -seq]
+    return f"SELECT {COLUMNS} FROM hub.audit WHERE {HIDDEN} AND ({' OR '.join(conditions)}) ORDER BY seq DESC", params
 
 
 def list_account_audit(
@@ -457,16 +542,22 @@ def list_account_audit(
 ) -> dict[str, Any]:
     """A page of the user's account audit (`GET /v1/me/audit`, KOR-24): the rows the user wrote outside any org
     (`actor_id` = the user, no org) and every row written by a request of one of the user's agents, newest first,
-    inside the time window (`parse_window`); `counted`: with the `total` of the window (module docstring)."""
+    inside the time window (`parse_window`); `counted`: with the `total` of the window (module docstring), which is
+    counted only then."""
     cursor = None if before is None else decode_before(before)
-    total, found = 0, list[tuple[Any, ...]]()
+    total, keys, found = 0, list[tuple[Any, ...]](), list[tuple[Any, ...]]()
     if not window.empty:
-        statement, params = account_statement(user, cursor=cursor, limit=limit, window=window)
+        statement, params = account_statement(user, cursor=cursor, limit=limit, window=window, counted=counted)
         with connection.transaction():
             connection.execute(NO_JIT)
-            total, found = totals.split(connection.execute(statement, params).fetchall())
-    rows = [row(record) for record in found[:limit]]
-    page = {"rows": rows, "next_before": encode_before(rows[-1]["seq"]) if len(found) > limit else None}
+            keys = connection.execute(statement, params).fetchall()
+            if counted:
+                total, keys = totals.split(keys)
+            if keys:
+                connection.execute(READ_AHEAD)
+                found = connection.execute(*account_rows_statement(user, keys[:limit])).fetchall()
+    rows = [row(record) for record in found]
+    page = {"rows": rows, "next_before": encode_before(rows[-1]["seq"]) if len(keys) > limit else None}
     return {**page, "total": total} if counted else page
 
 

@@ -99,8 +99,7 @@ Decisions taken where `08-monitoring.md` sections 4, 6 and 7, `03-api.md` sectio
     It is the half-open period `from <= at < to + 1 ms` of
     `agent_hub.audit.period`, the rule the process analysis' audit read uses as well (`agent_hub.analysis.reads`);
     `from` after `to` is an empty page answered without a query, and the indexes `audit_org_at` (hub migration
-    `0084_audit_time_window`), `audit_account_own` and `audit_account_agent` (`20261226104000_audit_account_total`) find
-    the rows of a window in the past without walking every newer row.
+    `0084_audit_time_window`) and the four `audit_account_*` (`20261226104000_audit_account_total`) find the rows of a window in the past without walking every newer row.
     The web client sends them and no longer filters loaded
     rows; the agent tool offers `audit --from/--to`.
     The page's `actors` carry `handle`/`main_handle` computed by the

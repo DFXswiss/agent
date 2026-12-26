@@ -32,7 +32,9 @@ from tests.platform.hub.scheduler.test_runner_version_timing import V7, HubTime,
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
 INVITED = 50_000
-"""Invitations of the organization, and as many of the platform, one a minute."""
+"""Invitations of each of the two organizations, and as many of the platform, one a minute."""
+RARE = 20
+"""The device invitations of the organization that invited none since: its oldest."""
 QUERIED = 50_000
 AUDITED = 1_000_000
 FEW = 100
@@ -43,11 +45,11 @@ MORE = TOTAL_MAX + 1
 """The total of a list with more rows than it counts."""
 SEEDED = ("hub.invite", "hub.log_query", "hub.audit", "hub.agent")
 
-_CODE = "translate(rtrim(encode(decode(md5(%(scope)s::text || i), 'hex'), 'base64'), '='), '+/', '-_')"
+_BYTES = "decode(md5(concat(%(scope)s::text, %(org)s::text, i)), 'hex')"
+_CODE = f"translate(rtrim(encode({_BYTES}, 'base64'), '='), '+/', '-_')"
 _INVITES = f"""
 INSERT INTO hub.invite (id, scope, kind, org_id, log_seq, created_by, created_at, expires_at, revoked_at)
-SELECT {_CODE}, %(scope)s::text, CASE WHEN %(scope)s::text = 'org' AND i %% 2 = 0 THEN 'device' ELSE 'user' END,
-  %(org)s::uuid,
+SELECT {_CODE}, %(scope)s::text, CASE WHEN {{device}} THEN 'device' ELSE 'user' END, %(org)s::uuid,
   CASE WHEN %(scope)s::text = 'org' THEN 1 END, CASE WHEN i %% 2 = 0 THEN %(first)s ELSE %(second)s END::uuid,
   %(now)s - i * interval '1 minute', %(now)s - i * interval '1 minute' + interval '3 days',
   CASE WHEN i %% 5 = 0 THEN %(now)s END
@@ -91,8 +93,14 @@ class Estate:
         )
         owner.execute("INSERT INTO hub.platform_policy (name, \"on\", seq) VALUES ('open_platform_invites', true, 1)")
         shared = {"now": now, "first": self.founder.id, "second": self.heavy.id, "count": INVITED}
-        owner.execute(_INVITES, {**shared, "scope": "org", "org": org})
-        owner.execute(_INVITES, {**shared, "scope": "platform", "org": None})
+        owner.execute(_INVITES.format(device="i %% 2 = 0"), {**shared, "scope": "org", "org": org})
+        # an organization that invited devices only long ago: the oldest of its invitations
+        self.settled: OrgDraft = world.public_org(self.founder)
+        owner.execute(
+            _INVITES.format(device="i > %(count)s - %(rare)s"),
+            {**shared, "scope": "org", "org": self.settled.id, "rare": RARE},
+        )
+        owner.execute(_INVITES.format(device="false"), {**shared, "scope": "platform", "org": None})
         owner.execute(
             _QUERIES,
             {"org": org, "wg": self.draft.default_wg, "user": self.founder.id, "now": now, "count": QUERIED},
@@ -134,6 +142,16 @@ def _invitations(estate: Estate, measure: Measure) -> None:
     measure(estate.founder, org, "invites", 10, standing, limit="10", state="open")
     measure(estate.founder, org, "invites", 200, standing, limit="200", state="current")
     measure(estate.founder, org, "invites", 1000, None)
+    # one kind in every state: a kind of half the invitations, one of a few old ones, and one of nearly all
+    first = measure(estate.founder, org, "invites", 10, MORE, limit="10", kind="device")
+    measure(estate.founder, org, "invites", 200, MORE, limit="200", kind="device", before=first["next_before"])
+    settled = f"/v1/orgs/{estate.settled.id}/invites"
+    first = measure(estate.founder, settled, "invites", 10, RARE, limit="10", kind="device")
+    measure(
+        estate.founder, settled, "invites", RARE - 10, RARE, limit="200", kind="device", before=first["next_before"]
+    )
+    measure(estate.founder, settled, "invites", RARE, None, kind="device")
+    measure(estate.founder, settled, "invites", 10, MORE, limit="10", kind="user")
     platform = "/v1/platform/invites"
     first = measure(estate.founder, platform, "invites", 10, MORE, limit="10")
     measure(estate.founder, platform, "invites", 200, MORE, limit="200", before=first["next_before"])
@@ -173,6 +191,11 @@ def _account_audit(estate: Estate, measure: Measure) -> None:
     measure(estate.sparse, audit, "rows", FEW - 10, FEW, limit="200", before=first["next_before"], **until)
     measure(estate.sparse, audit, "rows", 50, None, **until)
     measure(estate.nobody, audit, "rows", 0, 0, limit="10", **until)
+    # without a window, as the client asks first; the reads this test writes are then the newest rows of these users
+    for user in (estate.heavy, estate.medium):
+        first = measure(user, audit, "rows", 10, MORE, limit="10")
+        measure(user, audit, "rows", 200, MORE, limit="200", before=first["next_before"])
+        measure(user, audit, "rows", 50, None)
 
 
 @pytest.mark.timing

@@ -31,7 +31,7 @@ def read(hub: HubHarness, window: paging.Window, *, size: int, after: int = 0) -
     with hub.pool.connection() as connection:
         recording: Any = Recording(connection)
         params = {"size": size, "after": after}
-        page = totals.read(recording, window, params, count=COUNT, rows=ROWS, order="r.n DESC")
+        page = totals.read(recording, window, params, count=COUNT, rows=ROWS, columns="n, text", order="r.n DESC")
         return page, recording.statements
 
 

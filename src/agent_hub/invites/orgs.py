@@ -357,6 +357,8 @@ def listing(
         " i.used_by, i.revoked_at, EXISTS (SELECT 1 FROM hub.org_member m WHERE m.org_id = i.org_id"
         " AND m.principal_id = i.registered_user AND m.removed_seq IS NULL) AS member"
         f' FROM hub.invite i WHERE {listed}{keyset} ORDER BY i.created_at DESC, i.id COLLATE "C" DESC LIMIT %(limit)s',
+        columns="id, kind, log_seq, created_by, created_at, expires_at, registered_user, used_at, used_by, revoked_at,"
+        " member",
         order='r.created_at DESC, r.id COLLATE "C" DESC',
     )
     rows, more = page.rows, page.more

@@ -31,6 +31,11 @@ from agent_hub.orgs import rights
 Connection = psycopg.Connection[Any]
 QUERIES_CAP = 200
 """The rows of the capped answer of an old client (no `before`, no `limit`)."""
+_LISTED = (
+    "operation_id, attempt, task_id, session_id, owner_id, triggered_by, logql, range_start, range_end, row_limit,"
+    " direction, outcome, entries, started_at, finished_at"
+)
+"""The columns of a log query as `_query` reads them."""
 
 
 def _time(moment: datetime | None) -> str | None:
@@ -95,9 +100,9 @@ def view(connection: Connection, wg: UUID, *, configured: bool, page: paging.Win
         page,
         params,
         count="SELECT 1 FROM hub.log_query WHERE wg_id = %(wg)s",
-        rows="SELECT operation_id, attempt, task_id, session_id, owner_id, triggered_by, logql, range_start,"
-        " range_end, row_limit, direction, outcome, entries, started_at, finished_at FROM hub.log_query"
+        rows=f"SELECT {_LISTED} FROM hub.log_query"
         f" WHERE wg_id = %(wg)s{keyset} ORDER BY started_at DESC, operation_id DESC, attempt DESC LIMIT %(limit)s",
+        columns=_LISTED,
         order="r.started_at DESC, r.operation_id DESC, r.attempt DESC",
     )
     last = found.rows[-1] if found.more else None
