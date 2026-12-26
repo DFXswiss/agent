@@ -556,6 +556,18 @@ def test_the_status_names_what_a_finished_pull_request_waits_for(wait: str) -> N
         assert plan(view(draft=draft), held, FULL, Done(), now=NOW, budget=10).explanation == wait
 
 
+def test_the_status_names_a_pull_request_the_hub_does_not_merge_by_itself() -> None:
+    """The owner's decision of 2026-12-26: once nothing else is missing, the status says a person merges it; what its
+    session still has to do comes first."""
+    held = assessment(ready_allowed=False, merge_allowed=False, explanation="not_admin")
+    for draft in (True, False):
+        result = plan(view(draft=draft), held, FULL, Done(), now=NOW, budget=10)
+        assert result.explanation == "not_admin"
+        assert not {"ready", "merge"} & {intent.kind for intent in result.intents}
+    missing = replace(held, review2="missing")
+    assert plan(view(), missing, FULL, Done(), now=NOW, budget=10).explanation == "review2_missing"
+
+
 def test_a_changed_explanation_is_a_new_status() -> None:
     first = plan(view(), assessment(review1="missing"), FULL, Done(), now=NOW, budget=10)
     done = Done(keys=frozenset(intent.key for intent in first.intents))

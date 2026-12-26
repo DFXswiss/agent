@@ -252,6 +252,7 @@ nothing is recorded, written, audited or told for that head.
 Amended on 2026-12-24 ([KONZEPT E-60](../KONZEPT.md#e-60), switch `hub_self_merge`): the hub's own pass without a device (`automerge.hubdecide`) wants such a Ready again by itself before the bound, so a finished draft needs no device's report for it.
 It does so only while the facts of the head still want the Ready (`conditions.ready_wanted`), as for the first attempt.
 The task is not told of that attempt; its audited `readied` names the code of the one before, and the failure that reaches the bound is still told through a device's report.
+Since 2026-12-26 the hub wants such a Ready only for a pull request of an admin ([ADR-695](695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-26).
 A Ready that happened is never told as failed: when any hub Ready of the head was written (`done`, also an older one
 than the newest), or the reader's row no longer shows an open draft at that head (a person marked it ready
 meanwhile), `readying.failed` finds no failure.

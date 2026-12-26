@@ -23,9 +23,9 @@ The same registration makes the hub's own Ready of the core repositories writabl
 
 Which switches register the writer is the caller's predicate (`register`, keyword `wanted`, called with the hub's
 switches): None is `outside_read.acting`. The hub's start passes `wanted`: the hub acts outside the core repositories,
-or it merges every finished pull request by itself (switch `hub_self_merge`, `agent_hub.automerge.selfmerge`) and so
-takes finished drafts of the core repositories out of draft. Every other condition - the organization, the one App and
-no writer that can write already in place - holds for every predicate.
+or it merges every finished pull request of an admin by itself (switch `hub_self_merge`,
+`agent_hub.automerge.selfmerge`) and so takes finished drafts of the core repositories out of draft. Every other
+condition - the organization, the one App and no writer that can write already in place - holds for every predicate.
 
 While the switches `hub_pr_orchestration` and `hub_pr_live` are on, `register` puts the full writer
 (`agent_hub.prflow.full_writer`) in place of this one, whatever the predicate says: it writes Ready and its compensation
