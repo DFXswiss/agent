@@ -330,9 +330,7 @@ def _by_order(
     # without their disk reservations: nothing before `refreshed` judges them, and it reads them (as `load.decide`)
     found = load.for_model(
         connection,
-        load.inputs(
-            connection, task.wg_id, now, online_seconds, owner=task.owner_id, task=task.id, reserved_now=False
-        ),
+        load.inputs(connection, task.wg_id, now, online_seconds, owner=task.owner_id, task=task.id, reserved_now=False),
         load.task_model(connection, task.id),
     )
     candidates = _for_setting(connection, found.candidates) if setting else found.candidates
@@ -544,9 +542,7 @@ def _beside_parent(
     # without their disk reservations: nothing before `refreshed` judges them, and it reads them (as `load.decide`)
     found = load.for_model(
         connection,
-        load.inputs(
-            connection, task.wg_id, now, online_seconds, owner=task.owner_id, task=task.id, reserved_now=False
-        ),
+        load.inputs(connection, task.wg_id, now, online_seconds, owner=task.owner_id, task=task.id, reserved_now=False),
         load.task_model(connection, task.id),
     )
     candidates = _for_setting(connection, found.candidates) if setting else found.candidates
