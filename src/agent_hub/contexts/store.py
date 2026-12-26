@@ -904,11 +904,6 @@ def _place(text: str, sort: str) -> Place:
     return found
 
 
-def decode_cursor(text: str) -> tuple[datetime, int, str]:
-    """`(created_at, epoch, tag)` of a cursor `_cursor` made for the order newest first (`_place`)."""
-    return _place(text, NEWEST)[:3]
-
-
 OPEN_FILTER = (
     " AND pr_link.outcome IS NULL AND NOT EXISTS (SELECT 1 FROM hub.pr_link_watch w WHERE w.wg_id = pr_link.wg_id"
     " AND w.epoch = pr_link.epoch AND w.tag = pr_link.tag AND w.state IN ('merged', 'closed'))"
@@ -1127,7 +1122,6 @@ def _conditions(
     *,
     task_id: UUID | None,
     open_only: bool,
-    obligation_only: bool,
     person: UUID | None,
     bound: datetime | None,
 ) -> tuple[str, list[object]]:
@@ -1145,8 +1139,6 @@ def _conditions(
         params = [*params, task_id, task_id, task_id]
     if open_only and task_id is not None:
         where += OPEN_FILTER
-    if obligation_only:
-        where, params = where + obligations.OPEN_FILTER, [*params, wg_id, wg_id]
     if person is not None:
         where, params = where + person_filter(), [*params, person]
     if bound is not None:
@@ -1192,12 +1184,12 @@ def _items(
     ]
 
 
-def _total(connection: Connection, source: str, where: str, params: Sequence[object], order: str) -> int:
-    """The number of the links of a list that is no task's, `LINKS_TOTAL_MAX` + 1 for every number above
-    `LINKS_TOTAL_MAX`: the count ends there, however many links a workgroup ever had (ADR-1191). `order` is the order of
-    the list of every link, whose index the count then reads: without it the planner reads the table from its start
-    until the next vacuum, past the links of others. The few links with an open obligation name none (empty)."""
-    statement = f"SELECT count(*) FROM (SELECT 1 FROM {source} WHERE {where}{order} LIMIT %s) counted"
+def _total(connection: Connection, where: str, params: Sequence[object]) -> int:
+    """The number of the links of the list of every link of a workgroup, `LINKS_TOTAL_MAX` + 1 for every number above
+    `LINKS_TOTAL_MAX`: the count ends there, however many links a workgroup ever had (ADR-1191). It names the order of
+    the list, whose index it then reads: without it the planner reads the table from its start until the next vacuum,
+    past the links of others."""
+    statement = f"SELECT count(*) FROM (SELECT 1 FROM hub.pr_link WHERE {where}{_LINK_ORDER} LIMIT %s) counted"
     found = cast(tuple[int], connection.execute(statement, (*params, LINKS_TOTAL_MAX + 1)).fetchone())
     return found[0]
 
@@ -1231,7 +1223,7 @@ def list_links(
     `untold` and the task's `blocked/conflict_untold` belong to that task), each marked `watching_task_id` (the task):
     its body stays bound to the task that opened it. Every row shows what its merge left open (`obligation`, ADR-1153:
     `obligations.views`), and `obligation_only` keeps only the links whose obligation is open
-    (`obligations.OPEN_FILTER`, `GET .../pr-links?state=obligation`): the owner's list of "merged, review pending" and
+    (`obligations.OPEN_LINKS`, `GET .../pr-links?state=obligation`): the owner's list of "merged, review pending" and
     "merged, fix pending". `by_person` (the feature `pulls_stale_by_person`) adds each row's responsible person
     (`person_id`, `responsible_sql`) and to the first page of a workgroup's open list `stale_people`, read in the same
     statement as the rows and figures it belongs to (`stale_people`). `person` (the query `person` of the feature
@@ -1253,12 +1245,12 @@ def list_links(
     bound = None if older is None else now - timedelta(hours=cast(int, age.hours(older)))
     place = None if cursor is None else _place(cursor, choice.sort)
     of_workgroup = open_only and task_id is None
-    where, params = _conditions(
-        wg_id, task_id=task_id, open_only=open_only, obligation_only=obligation_only, person=person, bound=bound
-    )
+    where, params = _conditions(wg_id, task_id=task_id, open_only=open_only, person=person, bound=bound)
     source = "hub.pr_link"
-    if of_workgroup or total:
+    if of_workgroup or obligation_only or total:
         connection.execute(NO_JIT)
+    if obligation_only:
+        source, params = obligations.OPEN_LINKS, [wg_id, wg_id, *params]
     if of_workgroup:
         # a pull request linked under several key epochs is one row of the workgroup's open list: the link that stands
         # for it (`same.counted_link`), with the age of its oldest link that has not ended (`same.opened`) as the row's
@@ -1300,9 +1292,9 @@ def list_links(
         rows = every[: limit + 1]
     else:
         after = "" if place is None else ' AND (created_at, epoch, tag COLLATE "C") < (%s, %s, %s)'
-        # a task's list is counted by the statement of its rows (index 11), so its condition is answered once; the
-        # other lists can hold every link of a workgroup, whose count ends early (`_total`)
-        with_total = total and cursor is None and task_id is not None
+        # a task's list and the open obligations are counted by the statement of their rows (index 11), so their
+        # condition is answered once; the list of every link of a workgroup has a count that ends early (`_total`)
+        with_total = total and cursor is None and (task_id is not None or obligation_only)
         columns = f"{_LINK_COLUMNS}, assignee_id, {column}{', count(*) OVER ()' if with_total else ''}"
         rows = every = connection.execute(
             f"SELECT {columns} FROM {source} WHERE {where}{after}{_LINK_ORDER} LIMIT %s",
@@ -1333,8 +1325,7 @@ def list_links(
             answer.update(_people(every, now=now, limit=people, open_too=open_people_too))
     if total and cursor is None:
         if matching is None:  # a list that ends on its first page is counted by its rows
-            order = "" if obligation_only else _LINK_ORDER
-            matching = len(rows) if last is None else _total(connection, source, where, params, order)
+            matching = len(rows) if last is None else _total(connection, where, params)
         answer["total"] = min(matching, LINKS_TOTAL_MAX + 1)
     return answer
 

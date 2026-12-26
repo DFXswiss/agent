@@ -701,6 +701,12 @@ class Estate:
                 (merge_obligation, now),
             ),
             (
+                # the link a device's report attached to it: the obligation is open, so `merge_obligation_open` holds it
+                "INSERT INTO hub.merge_obligation_step (obligation_id, seq, at, kind, epoch, tag)"
+                " VALUES (%s, 2, %s, 'linked', 1, 'merged-link')",
+                (merge_obligation, now),
+            ),
+            (
                 # a merged link whose review facts the device has not read yet (ADR-1153)
                 "INSERT INTO hub.merge_review (wg_id, epoch, tag, seq, at) VALUES (%s, 1, 'merged-link', 1, %s)",
                 (wg, now),

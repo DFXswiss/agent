@@ -7,7 +7,7 @@ two hub calls ADR-1153 adds to or changes answer every single request within 100
   device asks again for a task that stays open). Each page reports every pull request of its tasks, so each task is
   judged to the end of the rule (its obligations, `obligations.holds`).
 - `GET /v1/workgroups/{wg}/pr-links` (`agent_hub.contexts.store.list_links` with `obligations.views`): every page of
-  the whole list and every page of `?state=obligation` (`obligations.OPEN_FILTER`).
+  the whole list and every page of `?state=obligation` (`obligations.OPEN_LINKS`).
 - `POST /v1/device/pr-outcomes` whose tasks complete: a page of `MAX_ITEMS` merged items over 5, 25 and 50 tasks
   (`COMPLETING`), with and without `reviews`, each of which the system books as completed - its close, the stop of its
   session, their transitions, frames, signals and audit rows (`completion.complete_all`) - in a workgroup with the
@@ -131,7 +131,7 @@ FROM seeded_noise CROSS JOIN generate_series(1, 4) s;
 INSERT INTO hub.merge_review (wg_id, epoch, tag, seq, at, review1, review2)
 SELECT wg_id, 1, substr(md5(i::text), 1, 42) || 'w', 1, now(), 'ok', 'clean' FROM seeded_noise;
 ANALYZE hub.task, hub.pr_link, hub.core_repo, hub.core_pull, hub.merge_obligation, hub.merge_obligation_step,
-  hub.merge_review;
+  hub.merge_obligation_open, hub.merge_review;
 """
 SEEDED = (
     "hub.task",
@@ -141,6 +141,7 @@ SEEDED = (
     "hub.core_pull",
     "hub.merge_obligation",
     "hub.merge_obligation_step",
+    "hub.merge_obligation_open",
     "hub.merge_review",
 )
 """The tables `seed`, the report's tasks and sessions (`checkpoints.outbox.session`) and its own links fill, quieted

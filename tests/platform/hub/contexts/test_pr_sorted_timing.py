@@ -15,7 +15,9 @@ the index instead and the number of the looks decides the time. `MORE` further e
 are measured, so the count of every link meets its end (`agent_hub.contexts.store.LINKS_TOTAL_MAX`): with them in the
 table the planner no longer chose the first plan, and the open lists would not be held to it. Last, one open task gets
 links of its own and works on links of closed tasks (`task_links`), more than a page holds, so the `total` of its list
-and of the open part of it is counted. The obligations are the volume of `test_merge_obligations_timing`.
+and of the open part of it is counted. The obligations are the volume of `test_merge_obligations_timing`, and once
+more with `ENDED` further ended obligations of the workgroup itself, in random order of the rows: 20,000 obligations of
+one workgroup, 200 of them open, whose list and total never read the ended ones (`hub.merge_obligation_open`).
 
 Each request is measured once, from the client's call to its answer through the hub app, and every single one must hold
 the bound - no percentile and no second round (ADR-1191 section 2); one read of the preview before is checked and not
@@ -64,6 +66,8 @@ ADOPTED = 100
 """Open links of closed tasks the measured task worked on last, so its list holds them as well."""
 ROUTE = "GET /v1/workgroups/{wg}/pr-links"
 PREVIEW = {"state": "open", "limit": "10", "total": "true", "people": "10"}
+ENDED = 17_000
+"""Ended obligations the workgroup gets beside the 3,000 of `obligations_seed`, each with its merged link."""
 Read = Callable[[dict[str, str]], tuple[dict[str, Any], float]]
 
 
@@ -160,6 +164,27 @@ def task_links(owner: psycopg.Connection[Any], checkpoints: Checkpoints, task: s
     )
 
 
+def ended_obligations(owner: psycopg.Connection[Any], checkpoints: Checkpoints) -> None:
+    """`ENDED` further merged links of the workgroup, each with an obligation that is met, in random order."""
+    for statement in (
+        "CREATE TEMP TABLE past AS SELECT overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid AS id,"
+        " substr(md5('past' || i) || md5(i::text), 1, 42) || 'w' AS tag, i FROM generate_series(1, %(ended)s) i",
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at, outcome, outcome_at,"
+        " outcome_seen_at) SELECT %(wg)s::uuid, 1, p.tag, t.id, p.id, now() - make_interval(mins => p.i), 'merged',"
+        " now(), now() FROM past p JOIN (SELECT id, row_number() OVER (ORDER BY id) AS n, count(*) OVER () AS tasks"
+        " FROM hub.task WHERE wg_id = %(wg)s::uuid) t ON t.n = 1 + p.i %% t.tasks ORDER BY p.tag",
+        "INSERT INTO hub.merge_obligation (id, org_id, wg_id, task_id, epoch, tag, opened_at) SELECT p.id, t.org_id,"
+        " l.wg_id, l.task_id, 1, p.tag, now() FROM past p JOIN hub.pr_link l ON l.wg_id = %(wg)s::uuid AND l.epoch = 1"
+        " AND l.tag = p.tag JOIN hub.task t ON t.id = l.task_id ORDER BY p.tag",
+        "INSERT INTO hub.merge_obligation_step (obligation_id, seq, at, kind, source, review1, review2)"
+        " SELECT id, s, now(), (ARRAY['facts', 'instructed', 'facts', 'met'])[s],"
+        " CASE WHEN s IN (1, 3) THEN 'device' END, CASE WHEN s IN (1, 3) THEN 'ok' END,"
+        " CASE s WHEN 1 THEN 'missing' WHEN 3 THEN 'clean' END FROM past, generate_series(1, 4) s ORDER BY tag, s",
+        "ANALYZE hub.pr_link, hub.merge_obligation, hub.merge_obligation_step, hub.merge_obligation_open",
+    ):
+        owner.execute(statement, {"wg": checkpoints.scene.wg, "ended": ENDED})
+
+
 def reader(checkpoints: Checkpoints) -> Read:
     path = f"/v1/workgroups/{checkpoints.scene.wg}/pr-links"
 
@@ -173,13 +198,13 @@ def reader(checkpoints: Checkpoints) -> Read:
     return read
 
 
-def pages(read: Read, query: dict[str, str]) -> tuple[int, list[float]]:
+def pages(read: Read, query: dict[str, str], limit: int = LIMIT) -> tuple[int, list[float]]:
     """The number of the rows of a list and the time of each of its pages; the first page's `total` is that number."""
     count, total = 0, 0
     took: list[float] = []
     cursor: str | None = None
     while True:
-        params = {**query, "limit": str(LIMIT), "total": "true", **({"cursor": cursor} if cursor else {})}
+        params = {**query, "limit": str(limit), "total": "true", **({"cursor": cursor} if cursor else {})}
         answer, ms = read(params)
         took.append(ms)
         count += len(answer["items"])
@@ -288,7 +313,8 @@ def test_the_preview_of_the_open_obligations_answers_within_100_ms(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`?state=obligation&limit=10&total=true`, alone, with the person responsible for all of them and with an age some
-    of them pass, on 200 open obligations beside 20,000 of other workgroups."""
+    of them pass, and every page of the list with pages of 10 and of `LIMIT` rows, on 200 open obligations beside
+    20,000 of other workgroups, then beside `ENDED` further ended ones of the workgroup as well."""
     scene = checkpoints.scene
     obligations_seed(checkpoints, owner, [])
     # the seed's links are all of the last two hours: about half of them become two days older than the hub's time
@@ -305,13 +331,26 @@ def test_the_preview_of_the_open_obligations_answers_within_100_ms(
     assert (len(first["items"]), first["total"]) == (10, owed)
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
-    measured: dict[str, list[float]] = {"previews": [], "of a person": [], "of an age": []}
-    for _ in range(RUNS):
-        measured["previews"].append(read(preview)[1])
-        aged, ms = read({**preview, "age": "24h"})
-        assert 10 < aged["total"] < owed
-        measured["of an age"].append(ms)
-        of_writer, ms = read({**preview, "person": scene.writer.id})
-        assert of_writer["total"] == owed
-        measured["of a person"].append(ms)
+    measured: dict[str, list[float]] = {"previews": [], "of a person": [], "of an age": [], "pages": []}
+
+    def lists() -> None:
+        for _ in range(RUNS):
+            answer, ms = read(preview)
+            assert answer["total"] == owed
+            measured["previews"].append(ms)
+            aged, ms = read({**preview, "age": "24h"})
+            assert 10 < aged["total"] < owed
+            measured["of an age"].append(ms)
+            of_writer, ms = read({**preview, "person": scene.writer.id})
+            assert of_writer["total"] == owed
+            measured["of a person"].append(ms)
+        for limit in (10, LIMIT):
+            count, took = pages(read, {"state": "obligation"}, limit)
+            assert count == owed
+            measured["pages"] += took
+
+    lists()
+    ended_obligations(owner, checkpoints)
+    quiet(migrated_db, *OBLIGATIONS_SEEDED)
+    lists()
     hold(figures, measured)

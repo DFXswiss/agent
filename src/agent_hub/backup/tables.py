@@ -811,6 +811,10 @@ EXCLUDED: Mapping[str, str] = {
         " 20261224090137_subscription_address_head), derived: the insert trigger of subscription_address fills it"
         " again from the restored rows"
     ),
+    "merge_obligation_open": (
+        "the links of the open rows of merge_obligation (migration 20261226171500_merge_obligation_open), derived: the"
+        " insert triggers of merge_obligation and merge_obligation_step fill it again from the restored rows"
+    ),
     "subscription_usage_hour": (
         "the sums of subscription_usage per UTC hour (migration 20261225031248_subscription_usage_hour), derived: the"
         " trigger of subscription_usage fills them again from the restored rows"

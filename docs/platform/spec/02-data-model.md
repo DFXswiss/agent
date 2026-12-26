@@ -2167,6 +2167,12 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `obligation_id` (no foreign key), `seq`, `at`, `kind` (`facts`, `linked`, `instructed`, `fixed`, `met`), `source` NULL (`device`, `hub`; exactly for `facts`), `review1` NULL and `review2` NULL (exactly for `facts`), `epoch` NULL and `tag` NULL (the link of `linked` or of a `fixed` link), `number` NULL (the core pull request of a `fixed` one)
   - Keys: PK (`obligation_id`, `seq`), index (`epoch`, `tag`) WHERE `kind` = `linked`
   - Notes: every change of a merge obligation in order: new review facts of a source, the link a device's report joined, the instruction handed, the fix pull request, the close; its state is derived from them (`agent_hub.tasks.obligations`); append-only (`hub.refuse_change()`, E-66).
+- Table: `merge_obligation_open` **(new, ADR-1191)**
+  - Columns: `obligation_id` (no foreign key), `wg_id`, `epoch`, `tag` (a link of `pr_link`)
+  - Keys: PK (`obligation_id`, `epoch`, `tag`), index (`wg_id`, `epoch`, `tag`)
+  - Notes: the links of every obligation that is not `met`, its own and the attached ones (hub migration `20261226171500_merge_obligation_open`), written only by the insert triggers of `merge_obligation` and `merge_obligation_step`, which remove them with the step `met`.
+    `GET /v1/workgroups/{wg}/pr-links?state=obligation` reads its links by it, so no request reads the ended obligations.
+    Derived (E-66 class 3c): no export carries it, a restore fills it again from the restored rows.
 - Table: `merge_review` [AO] **(new, ADR-1153)**
   - Columns: `wg_id`, `epoch`, `tag` (the link of `pr_link`), `seq`, `at`, `review1` NULL and `review2` NULL (both or neither; `none` for a base without A38 reviews)
   - Keys: PK (`wg_id`, `epoch`, `tag`, `seq`)
