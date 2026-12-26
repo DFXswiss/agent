@@ -189,7 +189,7 @@ def admit(
 ) -> tuple[Verdict, dict[str, Any] | None]:
     """A start of kind `work` placed on any eligible device (module docstring): the same checks for every device, the
     caller's own among them, in the order of ADR-1452 (`ranked`) - it offers the size in its own class and may take a
-    grant beside its open ones (`starts._offering`, "Several grants per device"), is not strained, holds the disk of
+    grant beside its open ones (`starts._offering`, "Several grants per device"), has the CPU free, holds the disk of
     the size in its class now (`disk.judge` with every reservation of the hub, its own workgroup's pending session VMs
     included: a work VM is no session placement), and its reported RAM covers the size and everything booked on it
     (`room.has_room` with `booked`, read for every ranked device at once). The first device that passes gets the
@@ -197,7 +197,7 @@ def admit(
 
     Without a device now the ticket waits with its reason - `turn` (an older due ticket of the caller), `ineligible` (no
     device may take it: the feature, the keys, the class), `refused` (only a device held back after its refusal could),
-    `disk` (no eligible device holds the disk now), `busy` (one does, but its grant, strain or RAM holds it back) - and
+    `disk` (no eligible device holds the disk now), `busy` (one does, but its grant, CPU or RAM holds it back) - and
     is judged again after the retry time; `impossible` only when no eligible device can ever hold the disk. Nothing of
     this moves a session or a task."""
     from agent_hub.capacity import starts  # noqa: PLC0415 - starts calls this module from its dispatch
@@ -232,7 +232,7 @@ def admit(
         if disk.judge(item.capacity, target_disk, reserved=reserved.get(item.device_id, disk.NONE)) != disk.FITS:
             continue
         fits_somewhere = True
-        if item.device_id in offering and not item.capacity.strain():
+        if item.device_id in offering and not item.cpu_short(cpus):
             sizes[item.device_id] = (memory_mib(cpus, cls), target_disk)
     order_ = ranked([item for item in fresh if item.device_id in sizes], now)
     bookings = booked(db, [item.device_id for item in order_], now)
@@ -581,7 +581,8 @@ def unjudged(db: Connection, device: UUID, req: Any, now: datetime, *, task_id: 
         with db.transaction():
             task, session = starts._lock_owner(db, device, req, task_id)
             _task_id, state, task_state, _depth, _moved, _held = session
-            if state not in starts.LIVE or task_state == "closed":
+            # a suspended or resuming session keeps the ticket of its running `test.run`, as `starts.dispatch` does
+            if task_state == "closed" or not starts._live(db, device, req, task_id, state):
                 return close(db, key, now)
             return dispatch(db, device, req, now, 0, task=task, key=key, effects=None, judge=False)
     except starts._Judge:

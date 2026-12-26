@@ -172,7 +172,9 @@ copy either (Cloudflare shows the secret only when the token is created), and ar
   Parsing and shaping run in a worker thread, never on the hub's event
   loop.
   There is no other path and no other method.
-  With its call to the log store inside the request and the deadline of 20 s, `POST /v1/device/loki/query` is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6).
+  Since #2868 the request does not wait for the log store: a device that announced `loki.pending` gets `{outcome: "pending"}` as soon as the attempt is admitted, the hub runs the query after the request, and the device asks again with the same body.
+  See `contracts/changes/LOKI-PENDING.md`, rule [E-87](../KONZEPT.md#e-87), [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 4.
+  The request of an older runner still waits for it, up to the deadline of 20 s, until no such runner is left.
 - The result `{result_type, entries: [{ts, labels, line}], series: [{labels, values}], rows_total, truncated}`: the
   streams merged and ordered by time in the requested direction (each line cut to 2000 characters, at most `limit`),
   or the series of a metric query; at most 200 KiB.
@@ -216,7 +218,7 @@ copy either (Cloudflare shows the secret only when the token is created), and ar
   of the hub's endpoint itself (`404` for an operation the hub does not know, `400`, `403`) to `upstream_error`, not
   retried; `429`/`5xx` and transport errors to `hub_unreachable`, retried.
 - **Pass-through.**
-  The hub holds a result only in the memory of the request that relays it: no table, cache, log
+  The hub holds a result only in the memory of its process - of the request that relays it, or until the device took it, at most 60 s after the query ended (`agent_hub.loki.pending`): no table, cache, log
   line, metric label or error text receives it.
   The session's history keeps it sealed under the workgroup key like
   every result (04-crypto.md section 4.3).

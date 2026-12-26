@@ -134,6 +134,8 @@ TOOLS: list[dict[str, Any]] = [
             "never a session, merge the task's pull requests once every condition holds; since the owner decision of "
             "2026-12-14 the hub merges every finished pull request into develop by default, also without the mode, "
             "unless a person set the pull request's auto-merge off or stopped the workgroup's auto-merge; since the "
+            "owner's decision of 2026-12-26 only a pull request that a task of an admin of the organization created, "
+            "every other one waits not_admin for a person; since the "
             "owner's rule of 2026-12-15 (ADR-1276, corrected by the owner on 2026-12-16) only a pull request that "
             "changes nothing in production: tests only, a bug fix with its test, or a feature behind a feature switch "
             "that stays off on staging and production, the last two declared in the pull request's text, confirmed by "
