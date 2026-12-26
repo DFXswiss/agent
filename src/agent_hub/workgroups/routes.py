@@ -70,7 +70,9 @@ def _agent_default(context: HubContext, user: UUID, wg: UUID, body: AgentDefault
 def _candidates(context: HubContext, user: UUID, wg: UUID, window: paging.Window, search: str | None) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg)
-        return read.candidates(connection, wg, context.clock(), context.config.device_online_seconds, window, search)
+        return read.candidates(
+            connection, wg, context.clock(), context.config.device_online_seconds, window, search=search
+        )
 
 
 def _org_devices(
@@ -121,6 +123,7 @@ async def get_device_candidates(
     context: Context,
     principal: CurrentPrincipal,
     wg: str,
+    *,
     before: str | None = None,
     limit: str | None = None,
     search: str | None = None,
@@ -136,6 +139,7 @@ async def get_org_devices(
     context: Context,
     principal: CurrentPrincipal,
     org: str,
+    *,
     before: str | None = None,
     limit: str | None = None,
     retired: str | None = None,

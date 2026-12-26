@@ -230,6 +230,7 @@ def candidates(
     now: datetime,
     online_seconds: int,
     window: paging.Window,
+    *,
     search: str | None = None,
 ) -> dict[str, Any]:
     """The platform devices the browser may assign to the workgroup (module docstring). `search`: a value of
