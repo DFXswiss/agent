@@ -31,7 +31,9 @@ A read GitHub refuses (401, 403 or 404) is recorded as `unreadable`, never as "n
 
 - A merge is one call of the Agent's GitHub App (`PUT /repos/{repo}/pulls/{number}/merge` with the pinned head as the expected head SHA); GitHub applies every ruleset of the base to it as it does to a person's merge.
 - Where the rulesets of a base require a pull request and no approval (`develop` of most repositories), an App with Contents and Pull requests write merges there without any bypass.
-- `packages` has no active ruleset and no branch protection on `develop` and `main` today, so GitHub holds nothing there; a release into its `main` is held only by the person's release grant and the hub's assessment.
+- `packages` has no active ruleset on `develop`, so GitHub holds nothing there.
+  Its ruleset of `staging` forbids deletion and force-push and requires a pull request without an approval, a merge commit and the status `release source branch`; its ruleset of `main` forbids only deletion and force-push (both since the owner's order of 2026-12-26 about its release process, not for hub-only merges).
+  So a release into its `main` is held only by the person's release grant and the hub's assessment.
 - Where the rulesets require an approving review (`develop` of `front-api`, and `staging` and `main` of every other repository that has them), GitHub counts it only from an account with write access, so the hub's merge waits for that person's approval, exactly as a person's merge does today.
 - `main` stays a person's merge (`merge: human` in `src/agent_runner/github/approval-policy.json`), and the hub merges into `staging` or `main` only on a person's request under a release grant (ADR-1660), never on its own paths.
 - No ruleset of `develop` of DFXswiss/agent requires a merge queue or a status check, and none is applied (owner order of 2026-12-21, the correction of [ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)); should such a ruleset exist nevertheless, a person switches it off, since GitHub would also refuse a person's direct merge.

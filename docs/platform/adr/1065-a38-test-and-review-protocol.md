@@ -313,6 +313,7 @@ So the decision of 2026-12-15 in section 4 no longer holds for that repository; 
 
 - Its changes reach `main` through `develop` -> `staging` -> `main`, and stage 3 asks there for the light checks, the release review and the Cloudflare security review of exactly the head.
 - In stage 2 its release pull request `develop` -> `staging` has only the source check `release source branch`; the merge into `staging` runs `PR CI` whole on the `staging` head, and stage 3 reads that run.
+  A merge through the hub also needs a green `PR CI` run of the `develop` head, which a person starts by hand on `develop` where the head has none.
 - Its gate, `.github/workflows/release-gate.yml`, has no item for heavy results, since the repository has no heavy suite.
 - It sets a commit status per item (`release gate / <item>`) next to `release gate`, as section 7 describes and the order asks; section 10 does not apply there.
 - The merge into `main` publishes nothing: the stable npm release stays a person's own dispatch.
