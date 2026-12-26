@@ -31,5 +31,6 @@ The session's prompt carries the name and the description of every skill, and th
 ## Order
 Hub, then the runners, then the goldens (guest change `ADR-433-on-demand`, runner raise `ADR-433`).
 - A runner without this change refuses the journal records of `read_skill` and goes on: the session reads its skills, but the reads are in no event and no audit row.
+  With a guest that has the change, a set within the old limits but over the new ones (names and descriptions over 16 384 characters, or paths of one skill over 17 000 bytes) fails the start `sandbox_failed` without the admins being told, which this order avoids.
 - A hub without it refuses the audit action `read.session.read_skill`.
 - A guest without it keeps pasting every `SKILL.md`; the runner fails a set over that guest's bounds `guest_outdated`.

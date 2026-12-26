@@ -364,5 +364,8 @@ The sections above state the decision as amended; this section names what change
 - Roll-out: hub (the audit action), then the runners (the journal records), then the goldens (guest change
   `ADR-433-on-demand`).
   A guest of the change on an older runner works, but its reads of skills reach no event and no audit row.
+  On such a pair a set within the old limits but over the new ones (names and descriptions over 16 384 characters, or
+  paths of one skill over 17 000 bytes) fails the start `sandbox_failed` without the admins being told, which the order
+  hub, runners, goldens avoids.
   An older guest on a newer runner keeps pasting every `SKILL.md`; a set over that guest's bounds fails the start
   `guest_outdated` (`manifest.fits_pasting_guest`) instead of a refused request.

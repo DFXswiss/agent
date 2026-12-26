@@ -989,7 +989,11 @@ rule yet, it holds all the same.
 - **How to run.**
   On the finished state of your change and before Review 1: run, enter the rows, push, so that no entry makes a new head
   after the review.
-  In a test VM with `test.run`, never on a GitHub runner, one run at a time.
+  In a test VM with `test.run`, or on one GitHub runner through the workflow the repository has for exactly these runs
+  (in DFXswiss/agent `due-tests.yml`), one run at a time.
+  A person starts that workflow, or you on a person's order; never start it by yourself, and never a whole suite in its
+  place.
+  Enter the lines it prints through the repository's script and commit the rows, as after `test.run`.
   Each run is complete in itself: it names its tests by file or test ID and needs no other run.
   A whole test directory that is no run of the list, `agent a38 run`, `agent a38 job`, the command of a job of the A38
   manifest and a CI script that runs them, under any file name, are a whole suite.
@@ -1054,8 +1058,8 @@ rule yet, it holds all the same.
   defect either.
   Never merge or ask for the merge of a pull request whose light checks did not pass on its head.
   Never
-  set a label to start a heavy suite, and never start one yourself unless a person asks for it: the runs your pull
-  request touches go through `test.run` (section "What a pull request tests and measures").
+  set a label to start a heavy suite, and never start one yourself unless a person asks for it: how the runs your pull
+  request touches run says the section "What a pull request tests and measures".
 - The platform's own CI checks of a pull request head, light and heavy, are released by a Review 1 comment of that head
   posted through `github.comment`, or by a defect-free first-run Review 1 comment of the pull request's author on exactly
   that head that the A38 guard counts, whichever device posted it.
