@@ -108,15 +108,16 @@ def test_the_sign_in_with_the_same_credential_goes_on_after_the_approval(checkpo
     held = FakeCredential(key.credential, key.key, b"", secrets.token_bytes(32))
     browser.authenticator.credentials[key.credential] = held
     account = Account(writer.id, key.credential, writer.identity, b"", b"")
+    counter = "SELECT sign_count FROM hub.passkey WHERE credential_id = %s"
     assert browser.login(account).response["user_id"] == writer.id
     key.counter = held.counter
     assert approve(checkpoints, writer, device, key, release)[1]["state"] == "ordered"
     # the approval leaves the stored counter, and the next sign-in brings a higher one
-    assert desk.rows("SELECT sign_count FROM hub.passkey") == [(1,)]
+    assert desk.rows(counter, key.credential) == [(1,)]
     assert key.counter == 2
     held.counter = key.counter
     assert browser.login(account).response["user_id"] == writer.id
-    assert desk.rows("SELECT sign_count FROM hub.passkey") == [(3,)]
+    assert desk.rows(counter, key.credential) == [(3,)]
     assert _refusal(checkpoints) is None
 
 
