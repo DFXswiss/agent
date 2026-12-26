@@ -31,6 +31,7 @@ import { at, record } from '../core/attention/rows';
 import { sessionRow, taskRow, type TaskWorld, taskWorld, type WorldOptions } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 import { closeSessionSheet, sessionSheet } from './session-sheet';
+import { readOn, toEnd } from './reach';
 
 const ANNA = '0190f000-0000-7000-8000-0000000000c1';
 const ZOE = '0190f000-0000-7000-8000-0000000000c2';
@@ -490,7 +491,7 @@ describe('windows', () => {
     expect(screen.getAllByTestId('agents.person')[0]!.tagName).toBe('DIV');
     expect(screen.getAllByTestId('agents.person')[0]!).toHaveClass('border-b');
     expect(screen.getAllByTestId('agents.person')[0]!.parentElement).toHaveAttribute('data-key', owners[0]);
-    expect(within(page).queryByTestId('home.people.rows.load-more')).toBeNull();
+    expect(within(page).queryByTestId('home.people.rows.older')).toBeNull();
     expect(t.client.of(`GET /v1/orgs/${t.org}/people/agents`)).toHaveLength(1);
   });
 
@@ -500,7 +501,7 @@ describe('windows', () => {
     mountHome(t);
     await waitFor(() => expect(screen.getAllByTestId('agents.person').length).toBeGreaterThan(0));
     expect(screen.queryByTestId('home.people.count')).toBeNull();
-    expect(screen.getByTestId('home.people.rows.load-more')).toBeInTheDocument();
+    expect(screen.getByTestId('home.people.rows.older')).toBeInTheDocument();
   });
 
   it('list every person on the sub-page: pages of the hub on request, the search by name and the order', async () => {
@@ -545,7 +546,7 @@ describe('windows', () => {
     expect(await within(personRow(ANNA)).findByTestId('agents.empty')).toBeInTheDocument();
   });
 
-  it('page the people of the sub-page from the hub with "Load more" and report a failed read', async () => {
+  it('page the people of the sub-page from the hub as the reader scrolls and report a failed read', async () => {
     const t = await world();
     paged(t, 120);
     mountHome(t, '/people');
@@ -561,15 +562,14 @@ describe('windows', () => {
     expect(screen.getByTestId('home.people.none-loaded')).toHaveTextContent(
       'No entry loaded so far matches this selection.',
     );
-    expect(control('load-more')).toHaveTextContent('Load more');
+    expect(control('older')).toBeInTheDocument();
     expect(screen.queryByTestId('home.people.count')).toBeNull();
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
     expect(total()).toBe('50');
-    // the window of the shared list first, then the next page of the hub – on request only
-    while (control('older') !== null) fireEvent.click(control('older')!);
+    // the window of the shared list first, then the next page of the hub
+    toEnd('home.people.rows');
     expect(t.client.of(`GET /v1/orgs/${t.org}/people/agents`)).toHaveLength(1);
-    expect(control('load-more')).toHaveTextContent('Load more');
-    fireEvent.click(control('load-more')!);
+    readOn('home.people.rows');
     await waitFor(() => expect(total()).toBe('100'));
     expect(t.client.of(`GET /v1/orgs/${t.org}/people/agents`).at(-1)!.target).toContain(`after=${owners[49]}`);
     expect(screen.queryByTestId('home.people.count')).toBeNull();
@@ -578,8 +578,8 @@ describe('windows', () => {
     t.client.on(`GET /v1/orgs/${t.org}/people/agents`, () => {
       throw new HubError('unavailable', 503);
     });
-    while (control('older') !== null) fireEvent.click(control('older')!);
-    fireEvent.click(control('load-more')!);
+    toEnd('home.people.rows');
+    readOn('home.people.rows');
     expect(await screen.findByTestId('agents.people.error')).toBeInTheDocument();
     expect(screen.getByTestId('home.people.intro')).toContainElement(screen.getByTestId('agents.people.error'));
     expect(total()).toBe('100');

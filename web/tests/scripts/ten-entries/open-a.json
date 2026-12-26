@@ -1,0 +1,89 @@
+[
+  { "file": "src/ui/cistart/CiStartSection.tsx", "kind": "request", "what": "src/core/merges/api.ts", "count": 1 },
+  { "file": "src/ui/merges/MergeGrantsSection.tsx", "kind": "limit", "what": "rest.length", "count": 1 },
+  { "file": "src/ui/merges/MergeManagersSection.tsx", "kind": "limit", "what": "rest.length", "count": 1 },
+  { "file": "src/ui/merges/MergeRequestSection.tsx", "kind": "limit", "what": "older.length", "count": 1 },
+  { "file": "src/ui/pulls/Involved.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
+  { "file": "src/ui/pulls/LinkList.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
+  { "file": "src/ui/records/PullRecords.tsx", "kind": "control", "what": "records.load_more", "count": 1 },
+  { "file": "src/ui/records/PullRecords.tsx", "kind": "limit", "what": "items.length", "count": 1 },
+  { "file": "src/ui/records/PullRecords.tsx", "kind": "limit", "what": "load.items.length", "count": 1 },
+  { "file": "src/ui/release/ApprovalKeys.tsx", "kind": "limit", "what": "MAX_KEYS", "count": 1 },
+  { "file": "src/ui/release/DeployTargetsSection.tsx", "kind": "limit", "what": "entries.length", "count": 1 },
+  { "file": "src/ui/release/DeployTargetsSection.tsx", "kind": "limit", "what": "MAX_ASK", "count": 1 },
+  {
+    "file": "src/ui/release/DeployTargetsSection.tsx",
+    "kind": "request",
+    "what": "src/core/deploy/targets.ts",
+    "count": 1
+  },
+  { "file": "src/ui/release/ReleaseOverview.tsx", "kind": "control", "what": "release.overview.more", "count": 1 },
+  { "file": "src/ui/release/ReleaseOverview.tsx", "kind": "limit", "what": "items.length", "count": 2 },
+  { "file": "src/ui/release/ReleaseOverview.tsx", "kind": "limit", "what": "names.length", "count": 1 },
+  { "file": "src/ui/release/ReleaseOverview.tsx", "kind": "limit", "what": "rest.length", "count": 1 },
+  { "file": "src/ui/release/ReleaseSection.tsx", "kind": "limit", "what": "given.length", "count": 1 },
+  { "file": "src/ui/release/ReleaseSection.tsx", "kind": "limit", "what": "places.length", "count": 1 },
+  { "file": "src/ui/release/ReleaseSection.tsx", "kind": "limit", "what": "request.lines.length", "count": 1 },
+  { "file": "src/ui/release/ReleaseSection.tsx", "kind": "request", "what": "src/core/deploy/targets.ts", "count": 1 },
+  { "file": "src/ui/release/ReleaseSection.tsx", "kind": "request", "what": "src/core/merges/api.ts", "count": 1 },
+  {
+    "file": "src/ui/screens/deploy/DeployApprovalScreen.tsx",
+    "kind": "control",
+    "what": "deploy.keys.rest",
+    "count": 2
+  },
+  {
+    "file": "src/ui/screens/github-accounts/CompanyAccountsScreen.tsx",
+    "kind": "limit",
+    "what": "sorted.rows.length",
+    "count": 1
+  },
+  { "file": "src/ui/screens/home/AttentionGroup.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
+  {
+    "file": "src/ui/screens/home/DeployApprovals.tsx",
+    "kind": "request",
+    "what": "src/core/deploy/attention.ts",
+    "count": 1
+  },
+  { "file": "src/ui/screens/home/OrgCard.tsx", "kind": "form", "what": "TaskTable", "count": 1 },
+  {
+    "file": "src/ui/screens/home/people/AgentList.tsx",
+    "kind": "control",
+    "what": "mainagent.agents.earlier",
+    "count": 1
+  },
+  {
+    "file": "src/ui/screens/home/people/AgentList.tsx",
+    "kind": "control",
+    "what": "mainagent.agents.later",
+    "count": 1
+  },
+  {
+    "file": "src/ui/screens/home/people/AgentList.tsx",
+    "kind": "control",
+    "what": "mainagent.agents.more",
+    "count": 1
+  },
+  { "file": "src/ui/screens/home/SessionTree.tsx", "kind": "control", "what": "attention.tree.more", "count": 2 },
+  {
+    "file": "src/ui/screens/open-pulls/EveryOpenPull.tsx",
+    "kind": "control",
+    "what": "pulls.one.list.all",
+    "count": 1
+  },
+  { "file": "src/ui/screens/open-pulls/EveryOpenPull.tsx", "kind": "form", "what": "WindowedList", "count": 1 },
+  { "file": "src/ui/screens/open-pulls/EveryOpenPull.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
+  { "file": "src/ui/screens/open-pulls/OnePullsPage.tsx", "kind": "control", "what": "pulls.one.list.all", "count": 1 },
+  { "file": "src/ui/screens/open-pulls/OnePullsPage.tsx", "kind": "form", "what": "FullListSection", "count": 2 },
+  { "file": "src/ui/screens/open-pulls/OnePullsPage.tsx", "kind": "limit", "what": "answer.repos.length", "count": 1 },
+  { "file": "src/ui/screens/open-pulls/OnePullsPage.tsx", "kind": "limit", "what": "open.length", "count": 1 },
+  { "file": "src/ui/screens/open-pulls/OnePullsPage.tsx", "kind": "list", "what": "FullListSection", "count": 2 },
+  {
+    "file": "src/ui/settings/sections/github/Accounts.tsx",
+    "kind": "markup",
+    "what": "list-markup.test.ts",
+    "count": 1
+  },
+  { "file": "src/ui/task-tabs/ci/CiTab.tsx", "kind": "limit", "what": "CHECKS_MAX", "count": 1 },
+  { "file": "src/ui/task-tabs/ci/CiTab.tsx", "kind": "list", "what": "WindowedList", "count": 1 }
+]

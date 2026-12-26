@@ -37,10 +37,11 @@
 // (the query `person`, contracts/changes/PULLS-ONE-PAGE.md), each a list of its own in the store; the client counts
 // nothing (CONTRIBUTING "The frontend shows what the database holds"). The page is the page that shows everything
 // (`Page` with `fullList`, the owner's order in place of the calm overview of ADR-1516 section 4); its long lists stay
-// windowed with "Load more", each rendering at most `ONE_PAGE_MAX_ROWS` rows at once, so the stacked lists keep the
-// page's element budget together (KOR-35). An address with a section in its fragment (`#list`, `#people`, `#obligations`, `#repos`,
-// `#open`; the former pages lead to the first four, `onePage.ts`) shows that section once the page stands, and so does
-// every new address the person opens; a filter written into the address scrolls nothing.
+// windowed, each rendering at most `ONE_PAGE_MAX_ROWS` rows at once, so the stacked lists keep the page's element
+// budget together (KOR-35), and bring further rows on request only (`byHand`), so the sections below them stay in
+// place. An address with a section in its fragment (`#list`, `#people`, `#obligations`, `#repos`, `#open`; the former
+// pages lead to the first four, `onePage.ts`) shows that section once the page stands, and so does every new address
+// the person opens; a filter written into the address scrolls nothing.
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigationType, useParams } from 'react-router-dom';
 import { SORT_KEY, withAddress } from '../../../core/calm/query';
@@ -642,7 +643,7 @@ function PullList({ scope, links }: { readonly scope: PullsScope; readonly links
     ],
     [t],
   );
-  // a failure after rows were loaded (a failed "Load more" or new read) stands above them
+  // a failure after rows were loaded (a failed further page or new read) stands above them
   const failedAbove = list.status === 'error' && items.length > 0;
   const title = t('pulls.every.linked.title', { wg: scope.wgName(wg) });
   return (
@@ -681,14 +682,16 @@ function PullList({ scope, links }: { readonly scope: PullsScope; readonly links
       maxRows={ONE_PAGE_MAX_ROWS}
       hasMore={list.nextCursor !== null}
       loading={list.status === 'loading'}
+      failed={list.status === 'error'}
       onLoadMore={more}
+      byHand
       testId="pulls.all"
     />
   );
 }
 
 /** The merged pull requests whose reviews or fixes are pending (module comment, part 9; ADR-1153), which the open list
- *  never holds: the hub's list `state=obligation` of the workgroup, with "Load more". The search of the list above is
+ *  never holds: the hub's list `state=obligation` of the workgroup, page by page. The search of the list above is
  *  the one search of the page (the fragment holds one search text, D-796-4): it takes these rows as well, and the
  *  section shows no second field for it. */
 function Obligations({ scope, links }: { readonly scope: PullsScope; readonly links: Links }) {
@@ -725,7 +728,9 @@ function Obligations({ scope, links }: { readonly scope: PullsScope; readonly li
       maxRows={ONE_PAGE_MAX_ROWS}
       hasMore={list.nextCursor !== null}
       loading={list.status === 'loading'}
+      failed={list.status === 'error'}
       onLoadMore={links.more}
+      byHand
       testId="pulls.obligations"
     />
   );

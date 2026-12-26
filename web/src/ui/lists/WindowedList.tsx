@@ -3,19 +3,37 @@
 //
 // - Rows are `React.memo` with the list's own comparison (`same`), so new items render only the new rows; rows off
 //   screen skip layout and paint (`content-visibility: auto` with an intrinsic size).
-// - Both ends show what is not rendered as a button with its count ("4 812 more entries – show"), "Jump to the newest"
-//   and – when the window reaches the loaded end and the server has more – "Load more" (server paging), also below the
-//   empty state of a list without a row to show. Real buttons of at least 44 × 44 px.
-// - Live inflow never takes focus away: when follow mode would drop the row that has focus (or a dialog it opened, such
-//   as an (i) sheet), the window becomes
-//   anchored (`keepRow`). When the focused row leaves the list itself (its item was deleted), focus moves to the
-//   nearest row still shown (the next one, else the previous one), else to the first control of the list, and the
-//   list forgets the row (no anchor on a row that is gone).
-// - After a move, focus goes to the first newly shown row in display (DOM) order; the reading position is kept by
-//   correcting the scroll offset when rows are added or dropped above the first row in view (no reliance on
-//   `overflow-anchor`, which Safari before 27 lacks).
-// - Rows carry `aria-setsize`/`aria-posinset` of the whole list; the shown range is announced in a polite live region
-//   after a user action only, never on live inflow.
+// - Further rows come by themselves: when the reader comes near an end (`ends.ts`) or the focus reaches the first or
+//   last row shown, the window moves by a page there, and at the loaded end the next page is read from the hub, one
+//   request at a time. There is no control for it. A page that brings no row to show (a filter leaves none of it) is
+//   followed by the next one: the first `EAGER_PAGES` at once, then one per `PAUSE_MS`. A read the caller reports as
+//   `failed` says so with "Try again" and is never repeated by itself; the list never guesses a failure. A request the
+//   caller does not take up (it reads its first page anew just then), and one whose list was replaced meanwhile, is
+//   forgotten, and the end asks again.
+// - A list that ascends below the head of its page (`headAbove`: the page opens at its head, the oldest row shown stands
+//   right below it) brings older rows only when the reader comes back to that end from below, one page each time, and
+//   they go in below the head: the page opens at its head and the head is never pushed out of reach.
+// - `byHand` is the form of a page that shows something below the list: rows that come by themselves would push that
+//   away while the reader scrolls or tabs to it, so nothing comes unasked there. Controls at the ends ("… more entries
+//   – show", "Load more") bring the rows, one page each, and the focus goes to the first row they bring. A page has to
+//   name the form; it is no default. Such a list still owes its ten entries and a list page of its own
+//   (`tests/scripts/ten-entries/`, kind `form`), and the form goes with the last of them.
+// - The window holds at most `maxRows` rows. A move never drops a row in or near the visible part: on a screen that
+//   shows more than `maxRows` rows the window grows instead, so its two ends never take turns.
+// - Focus is never moved or lost by a move: a focused row (or a row whose dialog has the focus, such as an (i) sheet)
+//   that the window leaves stays in the document at the window's edge, with its own position. Live inflow that would
+//   drop it anchors the window (`keepRow`). When the focused row leaves the list itself (its item was deleted), focus
+//   moves to the nearest row still shown (the next one, else the previous one), else to the first row, and the list
+//   forgets the row (no anchor on a row that is gone).
+// - The end behind which older rows wait is a stop of the Tab key ("Loading…"), so a keyboard user who is faster than
+//   the hub does not walk out of the list: the focus brings the next rows, waits there and goes to the nearest new row
+//   once they are there, or to the last row when it was the end of the list. The next Tab leaves the list.
+// - "Jump to the newest" stands at the newest end while newer rows are hidden and stays in view.
+// - The reading position is kept by correcting the scroll offset when rows are added or dropped above the first row in
+//   view (no reliance on `overflow-anchor`, which Safari before 27 lacks). A reader at the start of a newest-first list
+//   stays at its start instead, so live inflow never carries the reader away from the newest rows.
+// - Rows carry `aria-setsize`/`aria-posinset` of the whole list; a polite live region says that a page is read and
+//   which rows are shown after a move, never on live inflow.
 import '../../core/i18n/lazy/lists';
 import {
   Component,
@@ -40,12 +58,14 @@ import {
   showNewer,
   showNewest,
   showOlder,
+  type WindowConfig,
   windowConfig,
   type WindowState,
   windowRange,
 } from '../../core/lists/window';
 import { LiveRegion } from '../a11y/LiveRegion';
 import { useI18n } from '../i18n';
+import { type EndName, endMark, nearView, scrollParent, watchEnds, watchReturn } from './ends';
 
 export interface RowProps<T> {
   readonly item: T;
@@ -54,19 +74,18 @@ export interface RowProps<T> {
 /** Extra attributes of a row's `<li>`: classes and `data-*` test hooks. */
 export type RowAttributes = Readonly<{ className?: string } & Record<`data-${string}`, string | number | boolean>>;
 
-/** Catalog keys of the texts (with `{count}`), defaults in `lists.*`. */
-export interface ListLabels {
-  readonly older?: string;
-  readonly newer?: string;
-  readonly newest?: string;
-}
-
-export type ListControl = 'older' | 'newer' | 'newest' | 'loadMore' | 'status';
+/** The two ends of the list (they show that a page is read, or why not), "Jump to the newest" and the live region. */
+export type ListPart = EndName | 'newest' | 'status';
 
 export interface WindowRenderContext {
-  readonly from: number;
+  /** The position of each given item in the whole list, counted from 1: a focused row the window left is among them. */
+  readonly positions: readonly number[];
   readonly setsize: number;
 }
+
+/** Pages without a row to show that are followed by the next one at once, and the pause before each later one. */
+export const EAGER_PAGES = 5;
+export const PAUSE_MS = 1000;
 
 /** Estimated row heights for `contain-intrinsic-size` (static classes: Tailwind compiles them from the source). */
 const HEIGHT = {
@@ -78,7 +97,14 @@ const HEIGHT = {
 
 const ROW =
   '[content-visibility:auto] focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 scroll-mt-4';
-const BUTTON = 'min-h-11 min-w-11 py-2 text-left text-sm text-blue-800 underline disabled:text-gray-500';
+const BUTTON = 'min-h-11 min-w-11 py-2 text-left text-sm text-blue-800 underline';
+const MOVE = `${BUTTON} disabled:text-gray-500`;
+const END =
+  'flex min-h-px flex-wrap items-center gap-x-4 text-sm text-gray-600 ' +
+  'focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
+const NEWEST =
+  'sticky z-10 min-h-11 self-center rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 ' +
+  'hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
 
 export interface WindowedListProps<T> {
   readonly listId: ListId;
@@ -94,12 +120,13 @@ export interface WindowedListProps<T> {
   readonly size?: number;
   /** Rows added by a move. */
   readonly page: number;
-  /** The most rows ever rendered. */
+  /** The most rows rendered (more only where the screen shows more at once; and a focused row the window left). */
   readonly maxRows: number;
-  /** Test id of the list; the controls are `<testId>.older` and so on unless `testIds` names them. */
+  /** Test id of the list; its parts are `<testId>.older` and so on unless `testIds` names them. */
   readonly testId: string;
-  readonly testIds?: Partial<Record<ListControl, string>>;
-  readonly labels?: ListLabels;
+  readonly testIds?: Partial<Record<ListPart, string>>;
+  /** Catalog key of "Jump to the newest" (default `lists.newest`). */
+  readonly newestLabel?: string;
   readonly as?: 'ol' | 'ul';
   readonly className?: string;
   readonly rowClassName?: string;
@@ -107,11 +134,21 @@ export interface WindowedListProps<T> {
   readonly rowHeight?: keyof typeof HEIGHT;
   /** Server paging: more items exist beyond the oldest loaded one. */
   readonly hasMore?: boolean;
+  /** A page is being read (always given with `onLoadMore`, so that the list knows when its request began and ended). */
   readonly loading?: boolean;
+  /** Reads the next page; the list calls it by itself. */
   readonly onLoadMore?: () => void;
+  /** Whether the last read failed (always given with `onLoadMore`): only the caller knows it, the list never guesses. */
+  readonly failed?: boolean;
+  /** The items read so far when the caller leaves some of them out (a filter of the page); default: `items`. */
+  readonly loaded?: number;
+  /** An ascending list (`newest` "end") below the head of a page that opens at that head (module comment). */
+  readonly headAbove?: boolean;
+  /** The page shows something below the list: rows come on request only (module comment; an open place, never new). */
+  readonly byHand?: boolean;
   /** Size of the whole list when the server says it (else the loaded items, or unknown while `hasMore`). */
   readonly total?: number;
-  /** Shown instead of the list when there are no items; "Load more" follows it while `hasMore` (with `onLoadMore`). */
+  /** Shown instead of the list when there are no items; the list reads on below it while `hasMore`. */
   readonly empty?: ReactNode;
   /** Renders the shared window in a presentation other than rows (for example a board). */
   readonly renderWindow?: (items: readonly T[], context: WindowRenderContext) => ReactNode;
@@ -122,19 +159,14 @@ interface Snapshot {
   readonly top: number;
 }
 
-/** The element that scrolls `node`: the nearest scrollable ancestor, else the page. */
-export function scrollParent(node: Element): Element | Window {
-  for (let parent = node.parentElement; parent !== null; parent = parent.parentElement) {
-    const { overflowY } = getComputedStyle(parent);
-    if ((overflowY === 'auto' || overflowY === 'scroll') && parent.scrollHeight > parent.clientHeight) return parent;
-  }
-  return window;
-}
-
 interface KeeperProps {
   readonly list: RefObject<HTMLElement | null>;
   /** Keys of the rows shown after this update. */
   readonly shown: readonly string[];
+  /** The newest row is the first one and the window follows it. */
+  readonly follows: boolean;
+  /** The list stands below the head of its page (`headAbove`). */
+  readonly head: boolean;
   readonly children: ReactNode;
 }
 
@@ -151,6 +183,11 @@ function sameStart(previous: readonly string[], next: readonly string[]): boolea
  * else of the first row that stays; after the change it scrolls by the distance that row moved. The row in view counts,
  * not the first row of the list: rows may come in below a row above the view (older lines of a session load below its
  * header, pull request #1014), and browsers without scroll anchoring (Safari before 27) move nothing themselves.
+ *
+ * A reader at the start of a newest-first list (its newest row begins in or below the view) stays there: held at the
+ * row in view, live inflow would carry the reader down to the oldest row shown, where the window moves on to older rows
+ * and drops the newest ones. So does a reader at the head above an ascending list (`head`): older rows go in below the
+ * head, unless the focus on the first row brought them, which then stays where it is.
  */
 class ScrollKeeper extends Component<KeeperProps> {
   override getSnapshotBeforeUpdate(previous: KeeperProps): Snapshot | null {
@@ -160,7 +197,14 @@ class ScrollKeeper extends Component<KeeperProps> {
     const parent = scrollParent(list);
     const edge = parent === window ? 0 : (parent as Element).getBoundingClientRect().top;
     let first: Snapshot | null = null;
-    for (const row of list.querySelectorAll<HTMLElement>('[data-key]')) {
+    const rows = [...list.querySelectorAll<HTMLElement>('[data-key]')];
+    // a window of its own may hold no row with a key
+    const start = rows[0]?.getBoundingClientRect();
+    if (start !== undefined && start.top >= edge && previous.follows && this.props.follows) return null;
+    if (this.props.head && start !== undefined && start.top >= edge && !rows[0]!.contains(document.activeElement)) {
+      return null;
+    }
+    for (const row of rows) {
       if (!stays.has(row.dataset.key!)) continue;
       const box = row.getBoundingClientRect();
       if (box.bottom > edge) return { row, top: box.top };
@@ -183,12 +227,30 @@ class ScrollKeeper extends Component<KeeperProps> {
 const rowElement = (list: HTMLElement, key: string): HTMLElement | undefined =>
   [...list.querySelectorAll<HTMLElement>('[data-key]')].find((row) => row.dataset.key === key);
 
+/** Focuses a row, or its first control where the row itself takes no focus (a row of a card table). */
+function focusRow(row: HTMLElement, options?: FocusOptions): void {
+  row.focus(options);
+  if (document.activeElement !== row) row.querySelector<HTMLElement>('a[href], button, [tabindex]')?.focus(options);
+}
+
+/** A page that was asked for: what the list held then, and whether the caller was seen reading it. */
+interface Asked {
+  readonly known: ReadonlySet<string>;
+  readonly loaded: number;
+  begun: boolean;
+}
+
+type Move = (keys: readonly string[], state: WindowState, config: WindowConfig) => WindowState;
+
 export function WindowedList<T>(props: WindowedListProps<T>) {
-  const { items, getKey, Row, same, newest, page, maxRows, testId, labels = {}, hasMore = false } = props;
+  const { items, getKey, Row, same, newest, page, maxRows, testId, hasMore = false, loading = false } = props;
+  const byHand = props.byHand === true;
   const { t, locale } = useI18n();
+  /** Rows beyond `maxRows` the window holds because the screen shows that many (module comment). */
+  const [extra, setExtra] = useState(0);
   const config = useMemo(
-    () => windowConfig({ size: props.size ?? page * 2, page, maxRows, newest }),
-    [props.size, page, maxRows, newest],
+    () => windowConfig({ size: props.size ?? page * 2, page, maxRows: maxRows + extra, newest }),
+    [props.size, page, maxRows, extra, newest],
   );
   const keys = useMemo(() => items.map(getKey), [items, getKey]);
   const MemoRow = useMemo(
@@ -199,14 +261,28 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   const [message, setMessage] = useState('');
   const list = useRef<HTMLOListElement & HTMLUListElement>(null);
   const root = useRef<HTMLDivElement>(null);
-  const focus = useRef<ReadonlySet<string> | null>(null);
+  const olderRef = useRef<HTMLDivElement>(null);
+  const newerRef = useRef<HTMLDivElement>(null);
   const jump = useRef(false);
-  /** The keys when "Load more" was used, until its page arrived. */
-  const pending = useRef<ReadonlySet<string> | null>(null);
+  /** The rows a control brought (`byHand`): the focus goes to the first of them in the document. */
+  const aimed = useRef<ReadonlySet<string> | null>(null);
+  /** The page that was asked for, until its answer. */
+  const pending = useRef<Asked | null>(null);
+  /** The time a caller has to take the request up. */
+  const untaken = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The reader is below the older end of a list with its head above (`watchReturn`). */
+  const below = useRef(false);
+  /** The pages in a row that brought no row to show. */
+  const fruitless = useRef(0);
+  /** The pause before the next page after `EAGER_PAGES` of them; its end (`round`) watches the ends anew. */
+  const pause = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [round, setRound] = useState(0);
   // the row that holds focus (from focus events of the list)
   const [focused, setFocused] = useState<string | null>(null);
   /** The rows shown by the last commit (the neighbours of a removed focused row). */
   const lastShown = useRef<readonly string[]>([]);
+  /** The rows shown when the focus came to the older end, while it waits there. */
+  const waits = useRef<ReadonlySet<string> | null>(null);
   /** The removed focused row focus was already moved away from (once per row). */
   const moved = useRef<string | null>(null);
   // a focused row whose item left the list holds nothing any more (the effect below moves focus on)
@@ -217,80 +293,146 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   if (!sameWindow(settled, state)) setState(settled);
   const range = windowRange(keys, settled, config);
   const n = keys.length;
-  const id = (control: ListControl, fallback: string) => props.testIds?.[control] ?? `${testId}.${fallback}`;
+  const loaded = props.loaded ?? n;
+  const reads = hasMore && props.onLoadMore !== undefined;
+  const failed = reads && !loading && props.failed === true;
+  const id = (part: ListPart) => props.testIds?.[part] ?? `${testId}.${part}`;
   const count = (value: number) => formatNumber(value, locale);
+  // the rows in the document: the window, and the focused row when the window left it
+  const shown = Array.from({ length: range.to - range.from }, (_, index) => range.from + index);
+  const held = holding === null ? -1 : keys.indexOf(holding);
+  if (held >= 0 && held < range.from) shown.unshift(held);
+  if (held >= range.to) shown.push(held);
+  const shownKeys = shown.map((index) => keys[index]!);
 
-  const announce = (next: WindowState) => {
-    const shown = windowRange(keys, next, config);
-    const total = props.total ?? n;
+  const announce = (next: WindowState, by: WindowConfig) => {
+    const { from, to } = windowRange(keys, next, by);
     setMessage(
       t(hasMore && props.total === undefined ? 'lists.range.loaded' : 'lists.range', {
-        from: count(shown.from + 1),
-        to: count(shown.to),
-        total: count(total),
+        from: count(from + 1),
+        to: count(to),
+        total: count(props.total ?? n),
       }),
     );
   };
 
-  /**
-   * Moves the window and focuses the first row in display (DOM) order that the move shows and that was not shown
-   * before; when the move shows no such row (a loaded page that fit into the window), the first displayed row that is
-   * not in `known`. A custom window may reorder or hide rows, and a loaded page may insert its rows anywhere in the
-   * list (an order by time, not by the server's paging key), so the candidates always come from the rows the new
-   * window shows – never an index outside it (KOR-35).
-   */
-  const move = (next: WindowState, known: ReadonlySet<string>) => {
-    const shown = windowRange(keys, next, config);
-    const target = keys.slice(shown.from, shown.to);
-    const was = new Set(keys.slice(range.from, range.to));
-    const added = target.filter((key) => !was.has(key));
-    focus.current = new Set(added.length > 0 ? added : target.filter((key) => !known.has(key)));
-    // a user move may drop the focused row (it moves focus itself); only live inflow keeps it
+  /** After a control moved the window (`byHand`): the focus goes to the rows shown that were not shown before, else to
+   *  those that are not in `known`. A page may insert its rows anywhere, so they come from the window itself. */
+  const aim = (next: WindowState, by: WindowConfig, known: ReadonlySet<string>) => {
+    const { from, to } = windowRange(keys, next, by);
+    const now = keys.slice(from, to);
+    const added = now.filter((key) => !shownKeys.includes(key));
+    aimed.current = new Set(added.length > 0 ? added : now.filter((key) => !known.has(key)));
     setFocused(null);
-    setState(next);
-    announce(next);
+    setRound((value) => value + 1);
   };
 
-  const toNewest = () => {
-    const next = showNewest(config);
-    jump.current = true;
-    focus.current = null;
-    setFocused(null);
+  /** Moves the window by a page; the focus stays where it is, but for `byHand` (module comment). */
+  const move = (by: Move, known: ReadonlySet<string> = new Set(keys)) => {
+    let used = config;
+    let next = by(keys, settled, used);
+    const stays = windowRange(keys, next, used);
+    const dropped = new Set([
+      ...keys.slice(range.from, Math.max(range.from, stays.from)),
+      ...keys.slice(Math.min(range.to, stays.to), range.to),
+    ]);
+    const rows = [...list.current!.querySelectorAll<HTMLElement>('[data-key]')];
+    if (rows.some((row) => dropped.has(row.dataset.key!) && nearView(row))) {
+      used = windowConfig({ ...config, maxRows: config.maxRows + page });
+      next = by(keys, settled, used);
+      setExtra(extra + page);
+    }
+    // back at the newest end the window follows new items again; not while it left the focused row behind, which a
+    // following window would go back to (`keepRow`)
+    const { from, to } = windowRange(keys, next, used);
+    if (byHand) aim(next, used, known);
+    else if (held >= 0 && (held < from || held >= to)) next = { ...next, mode: 'anchored' };
     setState(next);
-    announce(next);
+    announce(next, used);
   };
 
-  const loadMore = () => {
-    pending.current = new Set(keys);
+  /** The page that was asked for is answered, or nobody reads it. */
+  const forget = () => {
+    pending.current = null;
+    if (untaken.current !== null) clearTimeout(untaken.current);
+    untaken.current = null;
+  };
+
+  const read = () => {
+    forget();
+    pending.current = { known: new Set(keys), loaded, begun: false };
+    below.current = false;
+    setMessage(t('lists.loading'));
+    // a caller that names no loading state gives no sign that it took the request up
+    if (props.loading !== undefined) {
+      untaken.current = setTimeout(() => {
+        forget();
+        below.current = true;
+        setMessage('');
+        setRound((value) => value + 1);
+      }, PAUSE_MS);
+    }
     props.onLoadMore!();
   };
 
-  // after a user move: focus the first candidate in display (DOM) order, or the newest row after a jump
-  useLayoutEffect(() => {
-    if (jump.current) {
-      jump.current = false;
-      const shown = [...list.current!.querySelectorAll<HTMLElement>('[data-key]')];
-      const row = newest === 'end' ? shown.at(-1) : shown[0];
-      if (row === undefined) return;
-      row.scrollIntoView({ block: newest });
-      row.focus({ preventScroll: true });
-      return;
+  /** One step towards an end the reader is near; whether there was one to take. */
+  const step = (end: EndName): boolean => {
+    if (end === 'newer') {
+      if (range.newer === 0) return false;
+      move(showNewer);
+      return true;
     }
-    if (focus.current === null) return;
-    // a custom window may reorder or hide candidates, and live inflow may drop them again: focus then stays
-    const candidates = focus.current;
-    const row = [...list.current!.querySelectorAll<HTMLElement>('[data-key]')].find((element) => {
-      const key = element.dataset.key;
-      return key !== undefined && candidates.has(key);
-    });
-    row?.focus({ preventScroll: true });
-    focus.current = null;
+    if (range.older > 0) {
+      move(showOlder);
+      return true;
+    }
+    if (!reads || loading || failed || pending.current !== null || pause.current !== null) return false;
+    read();
+    return true;
+  };
+
+  const retry = () => {
+    fruitless.current = 0;
+    if (pending.current === null) read();
+    // the button goes while the page is read: the focus stays in the list, at the row the page follows
+    const rows = [...root.current!.querySelectorAll<HTMLElement>('[data-key]')];
+    focusRow((newest === 'end' ? rows[0] : rows.at(-1)) ?? root.current!, { preventScroll: true });
+  };
+
+  const toNewest = () => {
+    const base = windowConfig({ size: props.size ?? page * 2, page, maxRows, newest });
+    jump.current = true;
+    setExtra(0);
+    setFocused(null);
+    setState(showNewest(base));
+    announce(showNewest(base), base);
+  };
+
+  // after a jump: the newest row is in view and has the focus
+  useLayoutEffect(() => {
+    if (!jump.current) return;
+    jump.current = false;
+    const rows = [...list.current!.querySelectorAll<HTMLElement>('[data-key]')];
+    const row = newest === 'end' ? rows.at(-1) : rows[0];
+    if (row === undefined) return;
+    row.scrollIntoView({ block: newest });
+    focusRow(row, { preventScroll: true });
   });
 
-  // the focused row left the list: focus goes to the nearest row still shown, else to a control (module comment)
+  // after a control (`byHand`): the first row it brought has the focus
+  useLayoutEffect(() => {
+    if (aimed.current === null) return;
+    const brought = aimed.current;
+    aimed.current = null;
+    const rows = [...(list.current?.querySelectorAll<HTMLElement>('[data-key]') ?? [])];
+    const row = rows.find((shownRow) => brought.has(shownRow.dataset.key!));
+    if (row !== undefined) focusRow(row, { preventScroll: true });
+  });
+
+  // the focused row left the list: focus goes to the nearest row still shown (module comment)
   useLayoutEffect(() => {
     const previous = lastShown.current;
-    lastShown.current = keys.slice(range.from, range.to);
+    lastShown.current = shownKeys;
     if (focused === null || holding !== null || moved.current === focused) return;
     const key = focused;
     moved.current = key;
@@ -299,141 +441,289 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     for (let distance = 1; distance < previous.length; distance += 1) {
       for (const near of [previous[index + distance], previous[index - distance]]) {
         const row = near === undefined || list.current === null ? undefined : rowElement(list.current, near);
-        if (row !== undefined) return row.focus({ preventScroll: true });
+        if (row !== undefined) return focusRow(row, { preventScroll: true });
       }
     }
-    root.current?.querySelector<HTMLElement>('button:not([disabled])')?.focus({ preventScroll: true });
+    const first = list.current?.querySelector<HTMLElement>('[data-key]') ?? null;
+    if (first !== null) focusRow(first, { preventScroll: true });
   });
 
-  // a page loaded by "Load more" is shown as soon as it arrived (its rows may lie anywhere in the list)
+  // the focus that waits at the end goes on to the nearest new row; an end that is gone (the whole list is read) hands
+  // it to the row beside it
+  useLayoutEffect(() => {
+    if (waits.current === null) return;
+    const known = waits.current;
+    // from the newest row to the oldest one; what comes in at the newest end meanwhile does not count
+    const order = newest === 'end' ? [...shownKeys].reverse() : shownKeys;
+    const next = order[order.map((key) => known.has(key)).lastIndexOf(true) + 1];
+    if (next === undefined && olderRef.current !== null) return;
+    waits.current = null;
+    const key = next ?? order.at(-1);
+    const row = key === undefined ? undefined : rowElement(list.current!, key);
+    if (row !== undefined) focusRow(row);
+  });
+
+  // the answer to a request: its rows are shown (they may lie anywhere in the list), or the caller says that it failed,
+  // or it brought nothing to show. A list that was replaced meanwhile (a filter, a first page read anew) answers
+  // nothing: its request is forgotten
   useEffect(() => {
-    if (pending.current === null || props.loading === true) return;
-    const known = pending.current;
-    pending.current = null;
-    // a page that arrives into the empty list is the list's first window: the window does not move, and focus goes to
-    // its first row; below rows the window moves on to the older end
-    if (keys.some((key) => !known.has(key))) move(known.size === 0 ? settled : showOlder(keys, settled, config), known);
-    // `move` and `settled` belong to this render; the effect runs when the loaded items arrive
+    const asked = pending.current;
+    if (asked === null) return;
+    if (loading) {
+      asked.begun = true;
+      if (untaken.current !== null) clearTimeout(untaken.current);
+      untaken.current = null;
+      return;
+    }
+    const { known, loaded: before, begun } = asked;
+    if (reads && props.failed === true) {
+      forget();
+      setMessage(t('lists.failed'));
+      return;
+    }
+    const brought = keys.some((key) => !known.has(key));
+    const replaced =
+      loaded < before || (brought && loaded === before) || (known.size > 0 && !keys.some((key) => known.has(key)));
+    if (brought && !replaced) {
+      forget();
+      fruitless.current = 0;
+      // a page that arrives into the empty list is the list's first window; below rows the window moves on
+      if (known.size > 0 && range.older > 0) move(showOlder, known);
+      else {
+        announce(settled, config);
+        if (byHand) aim(settled, config, known);
+      }
+      return;
+    }
+    // nothing happened yet: the caller did not take the request up (`untaken` ends the wait)
+    if (!replaced && !begun && loaded === before && hasMore && props.loading !== undefined) return;
+    forget();
+    setMessage('');
+    setRound((value) => value + 1);
+    if (replaced || byHand) return;
+    // no row to show: the end asks again without the reader's coming back to it
+    below.current = true;
+    fruitless.current += 1;
+    if (fruitless.current < EAGER_PAGES) return;
+    pause.current = setTimeout(() => {
+      pause.current = null;
+      setRound((value) => value + 1);
+    }, PAUSE_MS);
+    // the values of this render; the effect runs when an answer arrives
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [keys, props.loading, hasMore]);
-
-  const loadButton = range.older === 0 && hasMore && props.onLoadMore !== undefined && (
-    <button
-      type="button"
-      className={BUTTON}
-      onClick={loadMore}
-      disabled={props.loading === true}
-      aria-busy={props.loading === true}
-      data-testid={id('loadMore', 'load-more')}
-    >
-      {t(props.loading === true ? 'lists.loading' : 'lists.load-more')}
-    </button>
+  }, [keys, loaded, loading, hasMore, props.failed]);
+  useEffect(
+    () => () => {
+      if (pause.current !== null) clearTimeout(pause.current);
+      pause.current = null;
+      if (untaken.current !== null) clearTimeout(untaken.current);
+      untaken.current = null;
+    },
+    [],
   );
 
-  // no row to show: the empty state and, while the server has more, "Load more" – the next page stays reachable
-  if (n === 0) {
-    return (
-      <>
-        {props.empty ?? null}
-        {loadButton}
-      </>
-    );
-  }
+  // the ends are watched anew after every change of what an end could bring (`ends.ts`)
+  const current = useRef(step);
+  useLayoutEffect(() => {
+    current.current = step;
+  });
+  const head = props.headAbove === true && newest === 'end';
+  const olderWaits = range.older > 0 || reads;
+  const newerWaits = range.newer > 0;
+  const changes = [range.from, range.to, n, loaded, loading, failed, olderWaits, newerWaits, round];
+  useEffect(() => {
+    if (byHand) return undefined;
+    const marks = new Map<EndName, Element>();
+    const older = olderWaits ? endMark(list.current, olderRef.current!, newest === 'end') : null;
+    if (older !== null && !head) marks.set('older', older);
+    if (newerWaits) marks.set('newer', endMark(list.current, newerRef.current!, newest === 'start'));
+    const leaveEnds = watchEnds(marks, (end) => current.current(end));
+    if (older === null || !head) return leaveEnds;
+    const rows = [...(list.current?.querySelectorAll('[data-key]') ?? [])];
+    const leaveHead = watchReturn(older, rows.at(-1) ?? null, below, () => current.current('older'));
+    return () => {
+      leaveEnds();
+      leaveHead();
+    };
+    // `changes` names what the marks depend on
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newest, head, byHand, ...changes]);
+  // the keyboard's way: the focus that comes to the row at an end brings the rows behind it. Only its coming counts: a
+  // row that keeps the focus while the reader scrolls away must not pull the window back
+  useEffect(() => {
+    if (holding === null || byHand) return;
+    const [first, last] = [keys[range.from], keys[range.to - 1]];
+    if (holding === (newest === 'start' ? last : first)) current.current('older');
+    else if (holding === (newest === 'start' ? first : last)) current.current('newer');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [holding]);
 
-  const olderButton = range.older > 0 && (
-    <button
-      type="button"
-      className={BUTTON}
-      onClick={() => move(showOlder(keys, settled, config), new Set(keys))}
-      data-testid={id('older', 'older')}
-    >
-      {t(labels.older ?? 'lists.older', { count: count(range.older) })}
+  // no row to show and nothing further to read
+  if (n === 0 && !reads) return <>{props.empty ?? null}</>;
+
+  const reading = loading && range.older === 0;
+  const retryNote = (
+    <>
+      <span className="px-4 text-red-800">{t('lists.failed')}</span>
+      <button type="button" className={`${BUTTON} px-4`} onClick={retry} data-testid={`${testId}.retry`}>
+        {t('lists.retry')}
+      </button>
+    </>
+  );
+  const newestByHand = (
+    <button type="button" className={MOVE} onClick={toNewest} data-testid={id('newest')}>
+      {t(props.newestLabel ?? 'lists.newest')}
     </button>
   );
-  const newerButton = range.newer > 0 && (
-    <button
-      type="button"
-      className={BUTTON}
-      onClick={() => move(showNewer(keys, settled, config), new Set(keys))}
-      data-testid={id('newer', 'newer')}
-    >
-      {t(labels.newer ?? 'lists.newer', { count: count(range.newer) })}
-    </button>
-  );
-  const newestButton = (
-    <button type="button" className={BUTTON} onClick={toNewest} data-testid={id('newest', 'newest')}>
-      {t(labels.newest ?? 'lists.newest')}
-    </button>
-  );
-  // "Jump to the newest" sits at the newest end while newer rows are hidden, else at the oldest end
-  const newerBar = range.newer > 0 && (
-    <div className="flex flex-wrap gap-x-4">
-      {newerButton}
-      {newestButton}
+  const olderByHand = olderWaits && (
+    <div className="flex flex-wrap items-center gap-x-4">
+      {range.older > 0 ? (
+        <button type="button" className={MOVE} onClick={() => move(showOlder)} data-testid={id('older')}>
+          {t('lists.older', { count: count(range.older) })}
+        </button>
+      ) : failed ? (
+        retryNote
+      ) : (
+        <button
+          type="button"
+          className={MOVE}
+          onClick={() => step('older')}
+          disabled={loading}
+          aria-busy={loading}
+          data-testid={id('older')}
+        >
+          {t(loading ? 'lists.loading' : 'lists.load-more')}
+        </button>
+      )}
+      {range.newer === 0 && range.older > 0 && newestByHand}
     </div>
   );
-  const olderBar = (range.older > 0 || loadButton !== false) && (
-    <div className="flex flex-wrap gap-x-4">
-      {olderButton}
-      {loadButton}
-      {range.newer === 0 && range.older > 0 && newestButton}
+  const newerByHand = newerWaits && (
+    <div className="flex flex-wrap items-center gap-x-4">
+      <button type="button" className={MOVE} onClick={() => move(showNewer)} data-testid={id('newer')}>
+        {t('lists.newer', { count: count(range.newer) })}
+      </button>
+      {newestByHand}
     </div>
   );
+  const olderMark = olderWaits && (
+    <div
+      ref={olderRef}
+      className={END}
+      // a stop of the Tab key (module comment); after a failed read "Try again" is the stop
+      tabIndex={failed ? -1 : 0}
+      role={failed ? undefined : 'group'}
+      aria-label={failed ? undefined : t('lists.loading')}
+      onFocus={(event) => {
+        if (event.target !== event.currentTarget) return;
+        waits.current ??= new Set(shownKeys);
+        step('older');
+      }}
+      onBlur={(event) => {
+        // the browser window that loses the focus leaves it at the element
+        if (document.activeElement !== event.currentTarget) waits.current = null;
+      }}
+      data-list-end="older"
+      data-testid={id('older')}
+    >
+      {failed && range.older === 0 && retryNote}
+      {reading && <span className="inline-flex min-h-11 items-center px-4">{t('lists.loading')}</span>}
+    </div>
+  );
+  const newerMark = newerWaits && (
+    <div ref={newerRef} className="min-h-px" data-list-end="newer" data-testid={id('newer')} />
+  );
+  const newestButton = newerWaits && !byHand && (
+    <button
+      type="button"
+      // above the bottom navigation of a phone, which lies over the page
+      className={`${NEWEST} ${newest === 'end' ? 'bottom-20 md:bottom-2' : 'top-2'}`}
+      onClick={toNewest}
+      data-testid={id('newest')}
+    >
+      {t(props.newestLabel ?? 'lists.newest')}
+    </button>
+  );
+  const olderEnd = byHand ? olderByHand : olderMark;
+  const newerEnd = byHand ? newerByHand : newerMark;
   const setsize = props.total ?? (hasMore ? -1 : n);
   const List = props.as ?? 'ul';
-  const shownKeys = keys.slice(range.from, range.to);
-  const shownItems = items.slice(range.from, range.to);
+  const shownItems = shown.map((index) => items[index]!);
   return (
-    <div ref={root} className="flex flex-col gap-4" data-list={props.listId}>
-      {newest === 'end' ? olderBar : newerBar}
-      <ScrollKeeper list={list} shown={shownKeys}>
-        <List
-          ref={list}
-          className={props.className}
-          // a window of its own (a card table, the board) is no list of rows: the element holds it without list
-          // semantics, so assistive technology meets the window's own structure (axe: a list holds list items only)
-          role={props.renderWindow === undefined ? undefined : 'presentation'}
-          data-testid={testId}
-          data-total={n}
-          data-shown={shownKeys.length}
-          data-mode={settled.mode}
-          onBlur={() => setFocused(null)}
-          onFocusCapture={
-            props.renderWindow === undefined
-              ? undefined
-              : (event) => setFocused((event.target as Element).closest<HTMLElement>('[data-key]')?.dataset.key ?? null)
-          }
+    <div ref={root} tabIndex={-1} className="flex flex-col gap-4 focus:outline-none" data-list={props.listId}>
+      {newest === 'end' ? (
+        olderEnd
+      ) : (
+        <>
+          {newerEnd}
+          {newestButton}
+        </>
+      )}
+      {n === 0 ? (
+        (props.empty ?? null)
+      ) : (
+        <ScrollKeeper
+          list={list}
+          shown={shownKeys}
+          follows={newest === 'start' && settled.mode === 'follow'}
+          head={head}
         >
-          {props.renderWindow !== undefined ? (
-            <li role="presentation" className="list-none">
-              {props.renderWindow(shownItems, { from: range.from, setsize })}
-            </li>
-          ) : (
-            shownItems.map((item, index) => {
-              const key = shownKeys[index]!;
-              const { className: extra = '', ...data } = props.rowAttributes?.(item) ?? {};
-              return (
-                <li
-                  key={key}
-                  data-key={key}
-                  tabIndex={-1}
-                  // the row that holds the focus, also in a dialog the row opened (its (i) sheet, a portal into the
-                  // document body: React passes its focus on to the row, the DOM does not)
-                  onFocus={() => setFocused(key)}
-                  aria-setsize={setsize}
-                  aria-posinset={range.from + index + 1}
-                  className={`${ROW} ${HEIGHT[props.rowHeight ?? 'md']} ${props.rowClassName ?? ''} ${extra}`}
-                  {...data}
-                >
-                  <MemoRow item={item} />
-                </li>
-              );
-            })
-          )}
-        </List>
-      </ScrollKeeper>
-      {newest === 'end' ? newerBar : olderBar}
-      <LiveRegion text={message} testId={id('status', 'status')} />
+          <List
+            ref={list}
+            className={props.className}
+            // a window of its own (a card table, the board) is no list of rows: the element holds it without list
+            // semantics, so assistive technology meets the window's own structure (axe: a list holds list items only)
+            role={props.renderWindow === undefined ? undefined : 'presentation'}
+            data-testid={testId}
+            data-total={n}
+            data-shown={shownKeys.length}
+            data-mode={settled.mode}
+            onBlur={() => setFocused(null)}
+            onFocusCapture={
+              props.renderWindow === undefined
+                ? undefined
+                : (event) =>
+                    setFocused((event.target as Element).closest<HTMLElement>('[data-key]')?.dataset.key ?? null)
+            }
+          >
+            {props.renderWindow !== undefined ? (
+              <li role="presentation" className="list-none">
+                {props.renderWindow(shownItems, { positions: shown.map((index) => index + 1), setsize })}
+              </li>
+            ) : (
+              shownItems.map((item, index) => {
+                const key = shownKeys[index]!;
+                const { className: extraClass = '', ...data } = props.rowAttributes?.(item) ?? {};
+                return (
+                  <li
+                    key={key}
+                    data-key={key}
+                    tabIndex={-1}
+                    // the row that holds the focus, also in a dialog the row opened (its (i) sheet, a portal into the
+                    // document body: React passes its focus on to the row, the DOM does not)
+                    onFocus={() => setFocused(key)}
+                    aria-setsize={setsize}
+                    aria-posinset={shown[index]! + 1}
+                    className={`${ROW} ${HEIGHT[props.rowHeight ?? 'md']} ${props.rowClassName ?? ''} ${extraClass}`}
+                    {...data}
+                  >
+                    <MemoRow item={item} />
+                  </li>
+                );
+              })
+            )}
+          </List>
+        </ScrollKeeper>
+      )}
+      {newest === 'end' ? (
+        <>
+          {newestButton}
+          {newerEnd}
+        </>
+      ) : (
+        olderEnd
+      )}
+      <LiveRegion text={message} testId={id('status')} />
     </div>
   );
 }

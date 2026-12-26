@@ -2081,6 +2081,7 @@ function Group(props: {
             size={VM_FIRST}
             page={VM_PAGE}
             maxRows={VM_MAX_ROWS}
+            byHand
             testId={`platform-fleet.vms.${entry.group}`}
             className="flex min-w-0 flex-col divide-y divide-gray-100"
             rowClassName="min-w-0 py-2"

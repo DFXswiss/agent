@@ -7,7 +7,19 @@
 // - C3 rows, for every landing page without exception (the owner's decision of 2026-12-18 on release #1560): no list
 //   inside `main` with more than 10 rendered, visible direct items (`ul`, `ol`, `tbody`, `[role=list]`,
 //   `[role=rowgroup]`, `[data-calm-list]`; the rows of the shared `WindowedList` count by `data-shown`), and no more
-//   than 10 siblings that share one `data-testid` and stand in at least three rows (cards without list markup);
+//   than 10 siblings that share one `data-testid` and stand in at least three rows (cards without list markup); the
+//   same for a list in an open dialog, on every page;
+// - no "more" control, on every page and in every open dialog: no button brings further entries of a list ("Load
+//   more", "50 more entries – show"; `more-controls.ts`). The texts and the lists in dialogs still open
+//   (`tests/scripts/ten-entries/`) are let through until their areas are converted;
+// - nothing below a list that brings further rows by itself, on every page and in every open dialog: the rows would
+//   push it away while the reader scrolls or tabs to it. Such a list is the last thing of its page, its dialog or its
+//   own scroll box; elsewhere it has at most ten entries, or still the form `byHand` (an open place). What stands
+//   beside the list or is fixed to the window is not below it;
+// - no more than ten entries asked for: a landing page asks no endpoint of the hub for more than it may show
+//   (`limit=` of every request it made under its path, `instrumentation` of `budget.ts`), whatever module or variable
+//   the number comes from. What is still open stands in the same files (kind `asked`). The signed log of a
+//   scope is no list: the client reads it whole to verify it (`WHOLE`);
 // - C12 overflow: the document never scrolls sideways (`horizontalOverflow` of `helpers/layout-checks.ts`), and no box
 //   inside `main` holds more than it shows sideways, except `pre`, `.xterm`, Markdown and `[data-scroll-ok]`; a line cut
 //   with an ellipsis is a visible cut, not a hidden one, and does not count;
@@ -18,7 +30,8 @@
 // A full-list sub-page (C4: the page a person opens on purpose with "show all n") is no landing page: it may be long
 // and list more than 10 items. The guard knows it from the page itself, never from a list of routes: the building
 // block `FullListPage` (`src/ui/calm/`) marks its root with `data-calm-page="full-list"`, and only that directory may
-// write the marker (`tests/scripts/calm-allow.test.ts`). Such a page is checked for C7, C8, C9 and C12 only and
+// write the marker (`tests/scripts/calm-allow.test.ts`). Such a page is checked for C7, C8, C9, C12, its dialogs and
+// "more" controls only and
 // recorded with `kind: 'full-list'`; every other route is a landing page.
 //
 // Like `layout-checks.ts`, each check returns readable problems instead of failing, so one run lists every problem of
@@ -38,6 +51,16 @@ import {
   calmFailures,
   calmFile,
 } from './calm-allow.ts';
+import {
+  AREAS,
+  openAsked,
+  openDialogLists,
+  openPlaces,
+  type OpenPlace,
+  openTexts,
+  plain,
+  saysMore,
+} from './more-controls.ts';
 
 /** The viewport of each size and its largest document height (C2). */
 export const CALM: Readonly<
@@ -69,6 +92,8 @@ export const C9_ACCEPTED: Readonly<Record<string, string>> = {
 };
 /** The most rows a list of a landing page shows (C3). */
 export const MAX_ROWS = 10;
+/** The endpoints that are no lists of entries: a signed log is read whole to be verified. */
+export const WHOLE: ReadonlySet<string> = new Set(['/v1/scopes/*/events']);
 /** Boxes that may scroll sideways (C12): code, the terminal, Markdown and what a screen marks on purpose. */
 const SCROLL_OK = 'pre, .xterm, [data-testid="markdown"], [data-scroll-ok]';
 /** What is a list by its markup (C3): its direct items are its rows. */
@@ -123,11 +148,19 @@ interface Raw {
   readonly list: string | null;
   /** Lists over the bound: `<name> shows <n> rows`. */
   readonly long: string[];
+  /** Lists over the bound in open dialogs, as `long`. */
+  readonly dialogLong: string[];
+  /** The visible texts of the buttons of the page and of open dialogs. */
+  readonly buttons: readonly { readonly text: string; readonly where: string }[];
+  /** Lists that bring further rows by themselves with something below them. */
+  readonly pushes?: readonly string[];
   readonly boxes: string[];
   readonly milliseconds: string[];
   readonly states: string[];
   /** Every text with a UUID; `problemsOf` leaves out the accepted sentences. */
   readonly uuids: IdText[];
+  /** The most entries the page asked each endpoint of the hub for, where that is more than ten (`budget.ts`). */
+  readonly asked?: Readonly<Record<string, number>>;
 }
 
 /** Reads the page as it is now (runs in the page: no reference to anything outside). */
@@ -164,14 +197,70 @@ function read(input: {
   let list: string | null = null;
   const long: string[] = [];
   const lists = main.querySelectorAll<HTMLElement>(input.lists);
-  for (const element of lists) {
-    if (!shown(element)) continue;
+  const rowsOf = (element: HTMLElement): number => {
     const direct = [...element.children].filter(
       (item) => shown(item) || (item.firstElementChild !== null && shown(item.firstElementChild)),
     ).length;
-    const count = Math.max(direct, Number(element.dataset.shown) || 0);
+    return Math.max(direct, Number(element.dataset.shown) || 0);
+  };
+  for (const element of lists) {
+    if (!shown(element)) continue;
+    const count = rowsOf(element);
     if (count > rows) [rows, list] = [count, nameOf(element)];
     if (count > input.maxRows) long.push(`${nameOf(element)} shows ${count} rows`);
+  }
+  // the lists of open dialogs (often outside `main`); the choices of a field and the items of a menu are no list
+  const dialogs = [...document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"], dialog[open]')];
+  const dialogLong: string[] = [];
+  for (const dialog of dialogs.filter((element) => shown(element))) {
+    for (const element of dialog.querySelectorAll<HTMLElement>(input.lists)) {
+      if (!shown(element) || element.closest('[role="listbox"], [role="menu"]')) continue;
+      const count = rowsOf(element);
+      if (count > input.maxRows) dialogLong.push(`${nameOf(element)} shows ${count} rows`);
+    }
+  }
+  const buttons = [main, ...dialogs]
+    .flatMap((part) => [...part.querySelectorAll<HTMLElement>('button, [role="button"], summary')])
+    .filter((element) => shown(element))
+    .map((element) => ({ text: (element.textContent ?? '').trim().slice(0, 200), where: nameOf(element) }));
+  // what stands below a list that brings further rows by itself: the first text or control after the list in its own
+  // scroll box, its dialog or `main` that lies under it. An end above the rows is left out: there the rows shown keep
+  // their place (a conversation, newer rows)
+  const pushes: string[] = [];
+  const belowOf = (root: HTMLElement): HTMLElement | undefined => {
+    let scope: Element = root.closest('[role="dialog"], [role="alertdialog"], dialog') ?? main;
+    for (let box = root.parentElement; box !== null && box !== scope; box = box.parentElement) {
+      const scrolls = ['auto', 'scroll'].includes(getComputedStyle(box).overflowY);
+      if (!scrolls || box.scrollHeight <= box.clientHeight) continue;
+      scope = box;
+      break;
+    }
+    const own = root.getBoundingClientRect();
+    const inFlow = (element: Element): boolean => {
+      for (let at: Element | null = element; at !== null && at !== scope; at = at.parentElement)
+        if (['fixed', 'sticky'].includes(getComputedStyle(at).position)) return false;
+      return true;
+    };
+    return [...scope.querySelectorAll<HTMLElement>('*')].find((element) => {
+      if (root.contains(element) || !(root.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING))
+        return false;
+      const says = [...element.childNodes].some(
+        (node) => node.nodeType === Node.TEXT_NODE && (node.nodeValue ?? '').trim() !== '',
+      );
+      if (!says && !element.matches('a[href], button, input, select, textarea, summary, img, canvas')) return false;
+      if (!shown(element) || element.closest('[aria-hidden="true"]') !== null) return false;
+      const box = element.getBoundingClientRect();
+      return box.top >= own.bottom - 1 && box.left < own.right && box.right > own.left && inFlow(element);
+    });
+  };
+  for (const end of document.querySelectorAll<HTMLElement>('[data-list-end]')) {
+    const root = end.closest<HTMLElement>('[data-list]');
+    if (root === null || !shown(root)) continue;
+    const held = root.querySelector('[data-shown]');
+    if (held !== null && !(held.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+    const below = belowOf(root);
+    if (below !== undefined)
+      pushes.push(`${nameOf(root)} above "${(below.textContent ?? '').trim().slice(0, 80)}" (${nameOf(below)})`);
   }
   // C3, lists without list markup: repeated siblings that share one `data-testid` (cards in a `div`; an item's own ID
   // or number in the test id does not make it another kind). They count as a
@@ -239,10 +328,16 @@ function read(input: {
     rows,
     list,
     long: some(long),
+    dialogLong: some(dialogLong),
+    buttons,
+    pushes: some(pushes),
     boxes: some(boxes),
     milliseconds: some(milliseconds),
     states: some(states),
     uuids,
+    asked:
+      (window as unknown as { __asked?: Record<string, Record<string, number>> }).__asked?.[window.location.pathname] ??
+      {},
   };
 }
 
@@ -276,9 +371,39 @@ function uuidProblems(texts: readonly IdText[]): string[] {
   return [...found.slice(0, SAMPLES), ...(more > 0 ? [`… ${more} more`] : [])].map((item) => `C9 UUID ${item}`);
 }
 
+/** The texts of the "more" controls and the lists in dialogs that may still be shown (see the head of this file). */
+const OPEN_TEXTS = openTexts(WEB_DIR);
+const OPEN_PLACES = AREAS.flatMap((area) => openPlaces(WEB_DIR, area));
+const OPEN_LISTS = openDialogLists(OPEN_PLACES);
+
+/** The findings about lists in dialogs, "more" controls and what stands below a list that reads on by itself, of every
+ *  page whatever it is. */
+export function moreProblems(
+  raw: Pick<Raw, 'dialogLong' | 'buttons' | 'pushes'>,
+  open: ReadonlySet<string> = OPEN_TEXTS,
+  lists: ReadonlySet<string> = OPEN_LISTS,
+): string[] {
+  const more = raw.buttons.filter(({ text }) => saysMore(text) && !open.has(plain(text)));
+  const long = raw.dialogLong.filter((item) => !lists.has(item.replace(/ shows \d+ rows$/, '')));
+  return [
+    ...long.map((item) => `C3 list in a dialog ${item} > ${MAX_ROWS}`),
+    ...[...new Set(more.map(({ text, where }) => `"more" control "${text}" (${where})`))].slice(0, SAMPLES),
+    ...(raw.pushes ?? []).map((item) => `a list brings rows by itself with something below it: ${item}`),
+  ];
+}
+
+/** The findings about what the view `id` asked the hub for: every endpoint it asked for more entries than a landing
+ *  page shows, but the places still open. */
+export function askedProblems(raw: Pick<Raw, 'asked'>, id: string, open: readonly OpenPlace[] = OPEN_PLACES): string[] {
+  const allowed = openAsked(open, id);
+  return Object.entries(raw.asked ?? {})
+    .filter(([endpoint, limit]) => !WHOLE.has(endpoint) && limit > (allowed.get(endpoint) ?? MAX_ROWS))
+    .map(([endpoint, limit]) => `C3 asks ${endpoint} for ${limit} entries > ${MAX_ROWS}`);
+}
+
 /** The readable problems of what a page showed at `size` (`sideways`: the document's `horizontalOverflow`): C2, C3,
- *  C12, C7, C8 and C9 of a landing page (C2 not for the view `id` of `C2_ACCEPTED`); a full-list sub-page (C4) may be long and list every item, so only C12, C7, C8
- *  and C9 of it. */
+ *  C12, C7, C8 and C9 of a landing page (C2 not for the view `id` of `C2_ACCEPTED`); a full-list sub-page (C4) may be
+ *  long and list every item, so only C12, C7, C8 and C9 of it. Lists in dialogs and "more" controls of both. */
 export function problemsOf(size: CalmSize, raw: Raw, sideways: readonly string[] | null, id = ''): string[] {
   const { width, height, max } = CALM[size];
   return [
@@ -286,6 +411,8 @@ export function problemsOf(size: CalmSize, raw: Raw, sideways: readonly string[]
       ? [`C2 height ${raw.height} px > ${max} at ${width} × ${height}`]
       : []),
     ...(raw.fullList ? [] : raw.long.map((item) => `C3 list ${item} > ${MAX_ROWS}`)),
+    ...(raw.fullList ? [] : askedProblems(raw, id)),
+    ...moreProblems(raw),
     ...(sideways === null ? [] : [`C12 the document scrolls sideways at ${width} px: ${sideways.join(', ')}`]),
     ...raw.boxes.map((item) => `C12 box scrolls sideways: ${item}`),
     ...raw.milliseconds.map((item) => `C7 milliseconds ${item}`),
@@ -317,15 +444,9 @@ async function loaded(page: Page): Promise<void> {
   }
 }
 
-/** The figures of the page at one size (the viewport stays at that size) and whether it is a full-list sub-page. */
-async function figuresAt(
-  page: Page,
-  size: CalmSize,
-  id: string,
-): Promise<CalmFigures & { readonly fullList: boolean }> {
-  await page.setViewportSize({ width: CALM[size].width, height: CALM[size].height });
-  await settled(page);
-  const raw = await page.evaluate(read, {
+/** What a page shows now, for the checks of this file. */
+const rawOf = (page: Page): Promise<Raw> =>
+  page.evaluate(read, {
     scrollOk: SCROLL_OK,
     lists: LISTS,
     fullList: FULL_LIST,
@@ -334,9 +455,26 @@ async function figuresAt(
     maxRows: MAX_ROWS,
     samples: SAMPLES,
   });
+
+/** The findings of a view that is not opened by its route (a tab, a list, a dialog a test opened): only its lists in
+ *  dialogs and its "more" controls, at the size it is shown at. */
+export async function viewCheck(page: Page): Promise<string[]> {
+  return moreProblems(await rawOf(page));
+}
+
+/** The figures of the page at one size (the viewport stays at that size) and whether it is a full-list sub-page. */
+async function figuresAt(
+  page: Page,
+  size: CalmSize,
+  id: string,
+): Promise<CalmFigures & { readonly fullList: boolean; readonly asked: Readonly<Record<string, number>> }> {
+  await page.setViewportSize({ width: CALM[size].width, height: CALM[size].height });
+  await settled(page);
+  const raw = await rawOf(page);
   const sideways = await horizontalOverflow(page);
   return {
     fullList: raw.fullList,
+    asked: raw.asked ?? {},
     height: raw.height,
     rows: raw.rows,
     list: raw.list,
@@ -360,9 +498,12 @@ export async function calmCheck(page: Page, info: Pick<TestInfo, 'project'>, id:
   // the page says what it is at each size (the marker is in both, or in neither); a view that could not be read
   // counts as a landing page
   let kind: CalmKind = 'landing';
+  let asked: Readonly<Record<string, number>> = {};
   const at = async (size: CalmSize) => {
-    const { fullList, ...figures } = await figuresAt(page, size, id);
+    const { fullList, asked: limits, ...figures } = await figuresAt(page, size, id);
     if (fullList) kind = 'full-list';
+    // counted since the view was opened, so the later size holds what the earlier one asked for
+    asked = limits;
     sizes[size] = figures;
   };
   const both = async () => {
@@ -393,6 +534,7 @@ export async function calmCheck(page: Page, info: Pick<TestInfo, 'project'>, id:
     kind,
     desktop: sizes.desktop ?? unread(failed ?? 'not checked'),
     phone: sizes.phone ?? unread(failed ?? 'not checked'),
+    asked,
     allowed: CALM_ALLOW[id]?.wp ?? null,
   };
   const file = calmFile(WEB_DIR);

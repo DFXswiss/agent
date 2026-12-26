@@ -1,0 +1,168 @@
+[
+  { "file": "src/core/i18n (devices)", "kind": "text", "what": "devices.invites.more", "count": 1 },
+  { "file": "src/core/i18n (members)", "kind": "text", "what": "members.access.more", "count": 1 },
+  { "file": "src/ui/screens/audit/AuditView.tsx", "kind": "control", "what": "lists.newer", "count": 1 },
+  { "file": "src/ui/screens/audit/AuditView.tsx", "kind": "control", "what": "lists.older", "count": 1 },
+  { "file": "src/ui/screens/audit/AuditView.tsx", "kind": "control", "what": "WindowMoves", "count": 1 },
+  { "file": "src/ui/screens/audit/AuditView.tsx", "kind": "limit", "what": "window.rows.length", "count": 1 },
+  { "file": "src/ui/screens/costs/parts.tsx", "kind": "limit", "what": "shown", "count": 1 },
+  { "file": "src/ui/screens/devices/DevicesScreen.tsx", "kind": "form", "what": "DeviceList", "count": 1 },
+  { "file": "src/ui/screens/devices/DevicesScreen.tsx", "kind": "form", "what": "WindowedList", "count": 1 },
+  { "file": "src/ui/screens/devices/DevicesScreen.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
+  { "file": "src/ui/screens/devices/DeviceTable.tsx", "kind": "control", "what": "devices.list.more", "count": 1 },
+  { "file": "src/ui/screens/devices/DeviceTable.tsx", "kind": "control", "what": "WindowMoves", "count": 1 },
+  { "file": "src/ui/screens/devices/DeviceTable.tsx", "kind": "limit", "what": "window.rows.length", "count": 1 },
+  { "file": "src/ui/screens/devices/dialogs.tsx", "kind": "control", "what": "lists.load-more", "count": 1 },
+  { "file": "src/ui/screens/members/AccessParts.tsx", "kind": "limit", "what": "rows.length", "count": 2 },
+  { "file": "src/ui/screens/members/AccessParts.tsx", "kind": "request", "what": "src/core/org/access.ts", "count": 1 },
+  { "file": "src/ui/screens/members/InviteSection.tsx", "kind": "control", "what": "members.invites.more", "count": 1 },
+  { "file": "src/ui/screens/members/InviteSection.tsx", "kind": "control", "what": "WindowMoves", "count": 1 },
+  { "file": "src/ui/screens/members/InviteSection.tsx", "kind": "limit", "what": "window.rows.length", "count": 1 },
+  { "file": "src/ui/screens/members/MembersScreen.tsx", "kind": "control", "what": "members.list.more", "count": 1 },
+  { "file": "src/ui/screens/members/MembersScreen.tsx", "kind": "control", "what": "WindowMoves", "count": 1 },
+  { "file": "src/ui/screens/members/MembersScreen.tsx", "kind": "limit", "what": "window.rows.length", "count": 1 },
+  { "file": "src/ui/screens/members/OpenInvites.tsx", "kind": "control", "what": "WindowMoves", "count": 1 },
+  { "file": "src/ui/screens/members/OpenInvites.tsx", "kind": "limit", "what": "window.rows.length", "count": 1 },
+  { "file": "src/ui/screens/members/WindowMoves.tsx", "kind": "control", "what": "lists.load-more", "count": 1 },
+  { "file": "src/ui/screens/monitoring/view.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
+  {
+    "file": "src/ui/screens/platform-fleet/PlatformFleetScreen.tsx",
+    "kind": "form",
+    "what": "WindowedList",
+    "count": 1
+  },
+  {
+    "file": "src/ui/screens/platform-fleet/PlatformFleetScreen.tsx",
+    "kind": "list",
+    "what": "WindowedList",
+    "count": 1
+  },
+  {
+    "file": "src/ui/screens/platform-invites/PlatformInvitesScreen.tsx",
+    "kind": "control",
+    "what": "platform-invites.list.more",
+    "count": 1
+  },
+  {
+    "file": "src/ui/screens/platform-invites/PlatformInvitesScreen.tsx",
+    "kind": "control",
+    "what": "WindowMoves",
+    "count": 1
+  },
+  {
+    "file": "src/ui/screens/platform-invites/PlatformInvitesScreen.tsx",
+    "kind": "limit",
+    "what": "window.rows.length",
+    "count": 1
+  },
+  {
+    "file": "src/ui/screens/subscriptions/SubscriptionsScreen.tsx",
+    "kind": "list",
+    "what": "WindowedList",
+    "count": 1
+  },
+  {
+    "file": "src/ui/screens/wg-settings/ProductionLogsSection.tsx",
+    "kind": "form",
+    "what": "WindowedList",
+    "count": 1
+  },
+  {
+    "file": "src/ui/screens/wg-settings/ProductionLogsSection.tsx",
+    "kind": "list",
+    "what": "WindowedList",
+    "count": 1
+  },
+  {
+    "file": "src/ui/screens/wg-settings/ProfilesSection.tsx",
+    "kind": "limit",
+    "what": "(list?.profiles ?? []).length",
+    "count": 1
+  },
+  { "file": "src/ui/screens/workgroups/WorkgroupsScreen.tsx", "kind": "control", "what": "WindowMoves", "count": 1 },
+  {
+    "file": "src/ui/screens/workgroups/WorkgroupsScreen.tsx",
+    "kind": "control",
+    "what": "workgroups.list.more",
+    "count": 1
+  },
+  {
+    "file": "src/ui/screens/workgroups/WorkgroupsScreen.tsx",
+    "kind": "limit",
+    "what": "window.rows.length",
+    "count": 1
+  },
+  {
+    "file": "src/ui/screens/workgroups/WorkgroupsScreen.tsx",
+    "kind": "markup",
+    "what": "list-markup.test.ts",
+    "count": 1
+  },
+  { "file": "src/ui/settings/ReleaseChoice.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
+  { "file": "src/ui/settings/sections/agents/index.tsx", "kind": "limit", "what": "entries.length", "count": 1 },
+  {
+    "file": "src/ui/settings/sections/agents/SecurityActivity.tsx",
+    "kind": "list",
+    "what": "WindowedList",
+    "count": 1
+  },
+  {
+    "file": "src/ui/settings/sections/billing/index.tsx",
+    "kind": "limit",
+    "what": "billing.credits.length",
+    "count": 1
+  },
+  { "file": "src/ui/settings/sections/billing/index.tsx", "kind": "limit", "what": "lines.length", "count": 1 },
+  { "file": "src/ui/settings/sections/billing/index.tsx", "kind": "limit", "what": "prices.length", "count": 1 },
+  { "file": "src/ui/settings/sections/billing/index.tsx", "kind": "limit", "what": "props.rows.length", "count": 1 },
+  {
+    "file": "src/ui/settings/sections/confirmations/index.tsx",
+    "kind": "markup",
+    "what": "list-markup.test.ts",
+    "count": 1
+  },
+  {
+    "file": "src/ui/settings/sections/mailboxes/MailboxCard.tsx",
+    "kind": "markup",
+    "what": "list-markup.test.ts",
+    "count": 1
+  },
+  {
+    "file": "src/ui/settings/sections/mailboxes/MailboxesView.tsx",
+    "kind": "markup",
+    "what": "list-markup.test.ts",
+    "count": 1
+  },
+  {
+    "file": "src/ui/settings/sections/passkeys/PasskeyList.tsx",
+    "kind": "limit",
+    "what": "passkeys.length",
+    "count": 1
+  },
+  { "file": "src/ui/settings/sections/push/PushView.tsx", "kind": "limit", "what": "devices.items.length", "count": 1 },
+  { "file": "src/ui/subscriptions/AddSeveral.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
+  { "file": "src/ui/subscriptions/NotComparedNote.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
+  { "file": "src/ui/subscriptions/OrgManager.tsx", "kind": "limit", "what": "limit", "count": 1 },
+  { "file": "src/ui/subscriptions/OrgSubscriptions.tsx", "kind": "form", "what": "WindowedList", "count": 1 },
+  { "file": "src/ui/subscriptions/OrgSubscriptions.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
+  { "file": "src/ui/subscriptions/ProviderList.tsx", "kind": "form", "what": "WindowedList", "count": 1 },
+  { "file": "src/ui/subscriptions/ProviderList.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
+  { "file": "src/ui/subscriptions/ProviderList.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
+  { "file": "src/ui/subscriptions/SubscriptionManager.tsx", "kind": "limit", "what": "limit", "count": 1 },
+  {
+    "file": "src/ui/subscriptions/SubscriptionRequests.tsx",
+    "kind": "markup",
+    "what": "list-markup.test.ts",
+    "count": 1
+  },
+  {
+    "file": "src/ui/subscriptions/UrgencyHolds.tsx",
+    "kind": "control",
+    "what": "subscriptions.urgency.more",
+    "count": 2
+  },
+  { "file": "src/ui/subscriptions/UsagePeople.tsx", "kind": "form", "what": "WindowedList", "count": 1 },
+  { "file": "src/ui/subscriptions/UsagePeople.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
+  { "file": "src/ui/subscriptions/Why.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
+  { "file": "src/ui/vm-queue/VmQueue.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 }
+]

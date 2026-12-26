@@ -195,6 +195,14 @@ export function SupportScreen() {
       {area.status === 'ready' && area.releases.length === 0 && (
         <p data-testid="support.area.empty">{t('support.area.empty')}</p>
       )}
+      <button
+        type="button"
+        className={BUTTON + ' self-start'}
+        onClick={() => void loadReleases(app.tasks)}
+        data-testid="support.area.reload"
+      >
+        {t('support.area.reload')}
+      </button>
       <WindowedList
         listId="support.releases"
         items={area.releases}
@@ -209,14 +217,6 @@ export function SupportScreen() {
         rowAttributes={releaseAttributes}
         testId="support.releases"
       />
-      <button
-        type="button"
-        className={BUTTON + ' self-start'}
-        onClick={() => void loadReleases(app.tasks)}
-        data-testid="support.area.reload"
-      >
-        {t('support.area.reload')}
-      </button>
     </Frame>
   );
 }
@@ -306,6 +306,7 @@ export function SupportWorkgroupScreen() {
             testId="support.tasks"
             hasMore={list.nextBefore !== null}
             loading={list.status === 'loading'}
+            failed={list.status === 'error'}
             onLoadMore={() => void loadTasks(app.tasks, wg, null, true)}
             empty={<p data-testid="support.tasks.empty">{t('support.wg.empty')}</p>}
           />
@@ -411,7 +412,7 @@ export function SupportTaskScreen() {
         <>
           <Header org={org} wg={wg} />
           <AuthorNames.Provider value={author}>
-            <Timeline listId="task.chat" items={items} empty={t('support.task.empty')} />
+            <Timeline listId="task.chat" items={items} headAbove empty={t('support.task.empty')} />
           </AuthorNames.Provider>
           {access === 'write' ? (
             <Composer org={org} wg={wg} task={task} />

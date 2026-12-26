@@ -3,7 +3,7 @@
 // `core/pulls/autoFix.ts`), which the workgroup's landing page, its full list (calm pages WP-6) and the task's tab
 // share, and shown by
 // `LinkList` in the task's tab: one `PullRow` each in the design's card table (`PullHead`), the load state (`LinkState`: the load error with "Try again", the
-// loading and the empty text), and "Load more" while the hub has further pages. The rows are a `WindowedList` (ADR-086
+// loading and the empty text), read on while the hub has further pages. The rows are a `WindowedList` (ADR-086
 // section 1, list `task.pulls`): at most `MAX_ROWS` rendered – and only the rendered rows read their state from the
 // device – over the hub's cursor pages.
 import { useCallback, useEffect, useMemo } from 'react';
@@ -93,7 +93,7 @@ export function useLinks(
   return { list, items, more, reload };
 }
 
-/** The load error with "Try again" (also above rows loaded before, after a failed "Load more" or a failed new read). */
+/** The load error with "Try again" (also above rows loaded before, when a further page or a new read failed). */
 export function LinkError({ links }: { readonly links: Links }) {
   const { t, error } = useI18n();
   const { list } = links;
@@ -179,13 +179,13 @@ export function LinkList({
             page={PAGE}
             maxRows={MAX_ROWS}
             testId="pulls.list"
-            testIds={{ loadMore: 'pulls.more' }}
             className="flex flex-col divide-y divide-gray-200"
             rowHeight="md"
             // a row whose action menu is open (`ActionGroup`) paints beyond its own box (as in `FullListPage`)
             rowClassName={ROW}
             hasMore={list.nextCursor !== null}
             loading={list.status === 'loading'}
+            failed={list.status === 'error'}
             onLoadMore={links.more}
           />
         </div>

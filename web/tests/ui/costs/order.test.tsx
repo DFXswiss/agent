@@ -18,6 +18,7 @@ import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { BOB, ORG, overview, personAnswer, personTask } from '../../core/costs/fixtures';
 import { open, paramsOf, reconnect, showPage } from './world';
 import { appStandIn } from '../app-stand-in';
+import { readOn } from '../reach';
 
 vi.mock('../../../src/ui/charts/UPlotChart', () => ({ default: () => <p data-testid="uplot" /> }));
 vi.mock('../../../src/ui/pulls/hooks', () => ({ useTaskTitle: () => ({ status: 'missing' }) }));
@@ -326,16 +327,16 @@ describe('the cases of the review', () => {
     });
     await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #1'));
     // a further page fails ("Reload" appears), the next one is asked and is still on its way when "Reload" is chosen
-    fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
+    readOn('costs.person.page.rows');
     await act(async () => more[0]!.reject(new HubError('unavailable', 503)));
     await screen.findByTestId('costs.failed');
-    fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
+    readOn('costs.person.page.rows');
     fireEvent.click(screen.getByTestId('costs.reload'));
     await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #2'));
     // the page asked before "Reload" arrives: not appended to the reloaded first page
     await act(async () => more[1]!.resolve(personAnswer(BOB, [personTask(task(9), 9, true)], null)));
     expect(screen.getAllByTestId('costs.task.row')).toHaveLength(1);
-    expect(screen.getByTestId('costs.person.page.rows.load-more')).toHaveTextContent('Load more');
+    expect(screen.getByTestId('costs.person.page.rows.older')).toBeEmptyDOMElement();
     // and the page goes on reading by itself
     const before = targets().length;
     act(() => void vi.advanceTimersByTime(REFRESH_MS));
@@ -357,13 +358,13 @@ describe('the cases of the review', () => {
     // the automatic re-read is on its way when "Load more" is clicked
     act(() => void vi.advanceTimersByTime(REFRESH_MS));
     await waitFor(() => expect(firsts).toHaveLength(2));
-    fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
+    readOn('costs.person.page.rows');
     await act(async () => releaseMore(personAnswer(BOB, [personTask(task(2), 2, true)], null)));
     await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(2));
     // the re-read lands later: the list the viewer loaded stays
     await act(async () => firsts[1]!(personAnswer(BOB, [personTask(task(5), 5, true)], 'c5')));
     expect(screen.getAllByTestId('costs.task.link').map((link) => link.textContent)).toEqual(['Task #1', 'Task #2']);
-    expect(screen.queryByTestId('costs.person.page.rows.load-more')).toBeNull();
+    expect(screen.queryByTestId('costs.person.page.rows.older')).toBeNull();
   });
 
   describe('4: a further page that arrives clears the failure line above the list', () => {
@@ -374,11 +375,11 @@ describe('the cases of the review', () => {
         return personAnswer(BOB, [personTask(task(1), 1, true)], 'c1');
       });
       await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #1'));
-      fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
+      readOn('costs.person.page.rows');
       await act(async () => more[0]!.reject(new HubError('unavailable', 503)));
       await screen.findByTestId('costs.failed');
       // the retry answers
-      fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
+      readOn('costs.person.page.rows');
       await act(async () => more[1]!.resolve(personAnswer(BOB, [personTask(task(2), 2, true)], null)));
       await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(2));
       expect(screen.queryByTestId('costs.failed')).toBeNull();
@@ -399,7 +400,7 @@ describe('the cases of the review', () => {
       await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #1'));
       act(() => void vi.advanceTimersByTime(REFRESH_MS));
       await screen.findByTestId('costs.failed');
-      fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
+      readOn('costs.person.page.rows');
       await act(async () => releaseMore(personAnswer(BOB, [personTask(task(2), 2, true)], null)));
       await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(2));
       expect(screen.queryByTestId('costs.failed')).toBeNull();

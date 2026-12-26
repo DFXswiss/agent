@@ -216,15 +216,15 @@ async function burst(
   expect(Math.max(nodes, after.nodes)).toBeLessThan(maxNodes);
   // the window: far more rows than rendered
   expect(await rows(page)).toBeGreaterThan(await page.getByTestId('chat.item').count());
-  await expect(page.getByTestId('chat.earlier')).toBeVisible();
+  await expect(page.getByTestId('chat.timeline.older')).toBeAttached();
   await usable(page, `${label} live`, files);
 
-  // history: the same task opened anew shows its newest page first (ADR-086 §1) and offers the earlier ones
+  // history: the same task opened anew shows its newest page first (ADR-086 §1) and reads the earlier ones at its start
   await page.reload();
   const loaded = Date.now();
   await page.getByTestId('login.submit').click();
   await newest(page);
-  await expect(page.getByTestId('chat.earlier').or(page.getByTestId('chat.load-more')).first()).toBeVisible();
+  await expect(page.getByTestId('chat.timeline.older')).toBeAttached();
   console.log(`HOT-05 ${label} history: shown after ${Date.now() - loaded} ms`);
   await usable(page, `${label} history`, files);
 }
@@ -298,8 +298,9 @@ async function mixed(page: Page, baseURL: string, label: string): Promise<void> 
     });
   };
   await burst(page, `${label} mixed`, post, done, newest, false);
-  // the last tool call opens with the facts of its input and the line count of its result, nothing to clip
-  const last = page.getByTestId('chat.tool').last();
+  // the last tool call (the chat shows the newest first) opens with the facts of its input and the line count of its
+  // result, nothing to clip
+  const last = page.getByTestId('chat.tool').first();
   await last.locator('summary').click();
   await expect(last.getByTestId('chat.tool.input')).toHaveText(
     `{"command":"cat","command_lines":1,"description":"cat ${TOOLS}"}`,

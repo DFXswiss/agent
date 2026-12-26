@@ -33,7 +33,6 @@ export function PullsTab({ orgId, taskId }: TaskTabProps) {
   const writer = userId !== null && state.canWriteWg(userId, row.wg_id);
   return (
     <section className="flex flex-col gap-4" aria-label={t('pulls.tab')} data-testid="task.pulls">
-      <LinkList org={orgId} wg={row.wg_id} task={taskId} writer={writer} />
       {glance !== null && glance.pulls_total > 0 && (
         <Link
           className={`${QUIET} -ml-2 self-start`}
@@ -44,6 +43,8 @@ export function PullsTab({ orgId, taskId }: TaskTabProps) {
         </Link>
       )}
       {writer && <LinkForm org={orgId} wg={row.wg_id} task={taskId} />}
+      {/* last: the table reads on while it is scrolled, so nothing stands below it */}
+      <LinkList org={orgId} wg={row.wg_id} task={taskId} writer={writer} />
     </section>
   );
 }

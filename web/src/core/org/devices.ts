@@ -305,9 +305,9 @@ export interface DeviceRow {
 
 /**
  * The rows a device list shows while the hub's list is read only in part (`more`: older pages exist): the devices the
- * loaded pages name. Both orders are newest first, so the rows end where the loaded pages end and "Load more" (at the
- * window's end) reads the presence of the next ones. Once the hub's list is complete every row of the log is shown –
- * a device the hub does not name with presence unknown.
+ * loaded pages name. Both orders are newest first, so the rows end where the loaded pages end and reading on (at
+ * the window's end) brings the presence of the next ones. Once the hub's list is complete every row of the log is shown
+ * – a device the hub does not name with presence unknown.
  */
 export function listedRows(rows: readonly DeviceRow[], more: boolean): readonly DeviceRow[] {
   return more ? rows.filter((row) => row.hub !== null) : rows;

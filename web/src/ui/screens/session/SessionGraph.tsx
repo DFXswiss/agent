@@ -111,7 +111,7 @@ export function SessionGraph({ entry }: { readonly entry: SessionEntry }) {
       )}
       {/* expanded: the whole tree, the one implementation of the task tab "Sessions" */}
       <div id={treeId} hidden={!open} data-testid="session.graph.tree">
-        {open && <TaskSessionTree orgId={org} taskId={task} current={current} />}
+        {open && <TaskSessionTree orgId={org} taskId={task} current={current} byHand />}
       </div>
     </Card>
   );

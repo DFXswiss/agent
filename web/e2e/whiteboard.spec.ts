@@ -66,8 +66,8 @@ test('the admin writes the org board; a member reads it live without controls @R
   await expect(versions.nth(0).getByTestId('whiteboard.history.action')).toHaveText('Edited');
   await expect(versions.nth(1).getByTestId('whiteboard.history.action')).toHaveText('Created');
   await expect(versions.nth(0).getByTestId('whiteboard.history.author')).toHaveText('Ada Admin');
-  // every page of versions is read: no "Load more"
-  await expect(history.getByTestId('whiteboard.history.list.load-more')).toHaveCount(0);
+  // every page of versions is read: nothing further to read
+  await expect(history.getByTestId('whiteboard.history.list.older')).toHaveCount(0);
   const toggle = versions.nth(0).getByTestId('whiteboard.history.diff.toggle');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(history.getByTestId('whiteboard.diff')).toHaveCount(0);
@@ -107,7 +107,7 @@ test('the admin writes the org board; a member reads it live without controls @R
   const rows = (await ada.user.request('GET', `/v1/whiteboards?org=${org}&level=org`)) as { entries: unknown[] };
   expect(rows.entries).toHaveLength(1);
   // the board read its rows as one page (nothing older to load)
-  await expect(page.getByTestId('whiteboard.list.load-more')).toHaveCount(0);
+  await expect(page.getByTestId('whiteboard.list.older')).toHaveCount(0);
 });
 
 test('workgroup boards follow wg write and read; no project level @R-12.1 @R-12.2 @R-12.3 @R-12.4', async ({

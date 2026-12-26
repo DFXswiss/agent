@@ -34,6 +34,7 @@ import type { PlatformConfig } from '../../src/core/config/check';
 import { setConfig } from '../../src/core/store/slices/config';
 import { DEVICE, deviceJson, NO_GROUPS, retiredJson, sample, vmJson } from '../core/platform/fleet-fixtures';
 import { mount, names } from './org-world';
+import { readOn } from './reach';
 
 const at = [
   {
@@ -1139,7 +1140,7 @@ describe('platform overview: one device', () => {
     expect(odd).toHaveAttribute('data-tone', 'neutral');
     expect(busy).toHaveTextContent(/^Assigning$/);
     expect(busy).toHaveAttribute('data-tone', 'busy');
-    fireEvent.click(within(group('agent')).getByTestId('platform-fleet.vms.agent.older'));
+    readOn('platform-fleet.vms.agent', group('agent'));
     expect(list).toHaveAttribute('data-shown', String(VM_FIRST + VM_PAGE - 1));
     // the organization of the fixture is not the admin's and the hub did not describe it
     openValues(within(list).getAllByTestId('platform-fleet.vm')[0]!);

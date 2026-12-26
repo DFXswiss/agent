@@ -6,6 +6,7 @@ import { expect } from '@playwright/test';
 import { appendPlatform } from '../helpers/platform.ts';
 import { PageUser } from '../helpers/user.ts';
 import { orgPath, test } from './fixtures.ts';
+import { opensAtItsHead } from './opening.ts';
 import { openView } from './views.ts';
 
 export const COVERS = [
@@ -67,4 +68,11 @@ test('route:/support/:org/:wg/:task', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('chat.item').first(),
     primary: (page) => page.getByTestId('support.task.back'),
   });
+});
+
+// the conversation reads downwards, the newest item last: with far more than a window of items the page still opens at
+// its head (review of pull request 2819)
+test('route:/support/:org/:wg/:task opens at its head', async ({ volume }) => {
+  await volume.open(`/support/${volume.data.org}/${volume.data.wg}/${volume.data.big_task}`);
+  await opensAtItsHead(volume.page.getByTestId('chat.timeline'), volume.page.getByTestId('support.task.back'));
 });

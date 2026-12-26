@@ -44,6 +44,7 @@ import listReply from '../../../contracts/fixtures/api/direct-messages-list.resp
 import textInClear from '../../../contracts/fixtures/api/direct-messages-list.response/invalid/text-in-clear.json';
 import { mount, names } from './org-world';
 import { appStandIn } from './app-stand-in';
+import { readOn } from './reach';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -272,13 +273,13 @@ describe('the full list of the conversations', () => {
     expect(w.client.of('GET /v1/direct-messages/conversations')[0]!.target).toBe(
       `/v1/direct-messages/conversations?org=${w.org}&limit=100`,
     );
-    fireEvent.click(screen.getByTestId('direct.all.rows.load-more'));
+    readOn('direct.all.rows');
     await waitFor(() => expect(screen.getAllByTestId('direct.conversation')).toHaveLength(2));
     expect(w.client.of('GET /v1/direct-messages/conversations')[1]!.target).toBe(
       `/v1/direct-messages/conversations?org=${w.org}&limit=100&before=${conversationsPaged.next_before}`,
     );
     // the last page has nothing more
-    expect(screen.queryByTestId('direct.all.rows.load-more')).toBeNull();
+    expect(screen.queryByTestId('direct.all.rows.older')).toBeNull();
   });
 
   it('says when "Load more" failed, keeps the rows and loads the page on the next try', async () => {
@@ -293,7 +294,7 @@ describe('the full list of the conversations', () => {
     open(w, `/o/${w.org}/messages/all`);
     expect(await screen.findAllByTestId('direct.conversation')).toHaveLength(1);
     expect(screen.queryByTestId('direct.all.more-error')).toBeNull();
-    fireEvent.click(screen.getByTestId('direct.all.rows.load-more'));
+    readOn('direct.all.rows');
     const alert = await screen.findByTestId('direct.all.more-error');
     // the error catalog's title of the code, as the paged lists of the members and devices say it
     expect(alert).toHaveAttribute('data-code', 'unavailable');
@@ -301,7 +302,7 @@ describe('the full list of the conversations', () => {
     expect(alert.textContent).not.toBe('');
     expect(screen.getAllByTestId('direct.conversation')).toHaveLength(1);
     fail = false;
-    fireEvent.click(screen.getByTestId('direct.all.rows.load-more'));
+    readOn('direct.all.rows');
     await waitFor(() => expect(screen.getAllByTestId('direct.conversation')).toHaveLength(2));
     expect(screen.queryByTestId('direct.all.more-error')).toBeNull();
   });
@@ -820,7 +821,7 @@ describe('the full list of a conversation', () => {
       );
     expect(await texts()).toHaveLength(5);
     expect(screen.queryByTestId('direct.message.reply')).toBeNull();
-    fireEvent.click(screen.getByTestId('direct.thread.all.rows.load-more'));
+    readOn('direct.thread.all.rows');
     await waitFor(async () => expect(await texts()).toHaveLength(6));
     expect(w.client.of('GET /v1/direct-messages')[1]!.target).toContain('before=page-2');
     fireEvent.change(screen.getByTestId('direct.thread.all.sort'), { target: { value: 'oldest' } });
@@ -848,7 +849,7 @@ describe('the full list of a conversation', () => {
     });
     open(w, `/o/${w.org}/messages/${w.bob.id}/all`);
     expect(await screen.findAllByTestId('direct.message')).toHaveLength(1);
-    fireEvent.click(screen.getByTestId('direct.thread.all.rows.load-more'));
+    readOn('direct.thread.all.rows');
     expect(await screen.findByTestId('direct.thread.all.more-error')).toHaveAttribute('data-code', 'unavailable');
     expect(screen.getAllByTestId('direct.message')).toHaveLength(1);
     // a new read of the newest page (a live frame) starts the pages again, without the failure of the one before

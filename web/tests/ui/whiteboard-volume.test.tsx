@@ -26,6 +26,7 @@ import { LineDiff } from '../../src/ui/whiteboard/LineDiff';
 import { selectBoardEvents } from '../../src/ui/whiteboard/select';
 import { type BoardWorld, boardWorld } from '../core/whiteboards/world';
 import { mount } from './chat-world';
+import { readOn } from './reach';
 
 const empty = { events: [], next_after: null, head: 0 };
 
@@ -86,22 +87,19 @@ describe('board window', () => {
     expect(list).toHaveAttribute('data-total', '500');
     expect(items()).toHaveLength(WINDOW);
     expect(items()[0]).toHaveAttribute('data-entry', 'ref-500');
-    expect(screen.getByTestId('whiteboard.list.older')).toHaveTextContent(`${500 - WINDOW} more entries – show`);
-    fireEvent.click(screen.getByTestId('whiteboard.list.older'));
+    readOn('whiteboard.list');
     expect(items()).toHaveLength(WINDOW + PAGE);
-    fireEvent.click(screen.getByTestId('whiteboard.list.older'));
+    readOn('whiteboard.list');
     expect(items()).toHaveLength(MAX_ROWS);
     expect(screen.getByTestId('whiteboard.list.newer')).toBeInTheDocument();
-    // with every row listed there is no "Load more"
-    expect(screen.queryByTestId('whiteboard.list.load-more')).toBeNull();
   });
 
   it('reads further pages of rows and versions from the hub on demand', async () => {
     const w = await board('c1');
     put(w, entries(w, 3));
     expect(w.client.of('GET /v1/whiteboards')).toHaveLength(1);
-    fireEvent.click(screen.getByTestId('whiteboard.list.load-more'));
-    await waitFor(() => expect(screen.queryByTestId('whiteboard.list.load-more')).toBeNull());
+    readOn('whiteboard.list');
+    await waitFor(() => expect(screen.queryByTestId('whiteboard.list.older')).toBeNull());
     expect(w.client.of('GET /v1/whiteboards')[1]!.target).toContain('before=c1');
     w.client.on('GET /v1/whiteboards/ref-3/history', (_body, target) => ({
       events: [],
@@ -110,8 +108,9 @@ describe('board window', () => {
     fireEvent.click(within(items()[0]!).getByTestId('whiteboard.note.more'));
     fireEvent.click(within(items()[0]!).getByTestId('whiteboard.item.history'));
     const dialog = await screen.findByTestId('whiteboard.history');
-    fireEvent.click(await within(dialog).findByTestId('whiteboard.history.list.load-more'));
-    await waitFor(() => expect(within(dialog).queryByTestId('whiteboard.history.list.load-more')).toBeNull());
+    await within(dialog).findByTestId('whiteboard.history.list.older');
+    readOn('whiteboard.history.list', dialog);
+    await waitFor(() => expect(within(dialog).queryByTestId('whiteboard.history.list.older')).toBeNull());
     expect(w.client.of('GET /v1/whiteboards/ref-3/history').map((call) => call.target)).toEqual([
       '/v1/whiteboards/ref-3/history?limit=50',
       '/v1/whiteboards/ref-3/history?limit=50&before=1',
@@ -123,7 +122,10 @@ describe('board window', () => {
     class Never {
       observe() {}
       unobserve() {}
+      disconnect() {}
     }
+    // the observer the tests before share is dropped
+    resetNearViewport();
     globalThis.IntersectionObserver = Never as unknown as typeof IntersectionObserver;
     try {
       const w = await board();
@@ -158,13 +160,9 @@ describe('history window', () => {
     const versions = () => within(dialog).getAllByTestId('whiteboard.history.version');
     expect(versions()).toHaveLength(HISTORY_WINDOW);
     expect(within(versions()[0]!).getByTestId('whiteboard.history.action')).toHaveTextContent('Edited');
-    expect(within(dialog).getByTestId('whiteboard.history.list.older')).toHaveTextContent(
-      `${100 - HISTORY_WINDOW} older versions – show`,
-    );
-    for (let move = 0; move < 3; move += 1)
-      fireEvent.click(within(dialog).getByTestId('whiteboard.history.list.older'));
+    for (let move = 0; move < 3; move += 1) readOn('whiteboard.history.list', dialog);
     expect(versions()).toHaveLength(HISTORY_MAX);
-    expect(within(dialog).getByTestId('whiteboard.history.list.newer')).toHaveTextContent(/newer versions – show/);
+    expect(within(dialog).getByTestId('whiteboard.history.list.newer')).toBeInTheDocument();
     fireEvent.click(within(dialog).getByTestId('whiteboard.history.list.newest'));
     expect(scroll).toHaveBeenCalledOnce();
     expect(versions()).toHaveLength(HISTORY_WINDOW);

@@ -273,6 +273,8 @@ function cellClass<T>(column: Column<T>, kit: boolean, menu: boolean, rounded: b
 
 interface BodyRowProps<T> {
   readonly row: T;
+  /** The key of the row, as `WindowedList` marks its rows (`data-key`). */
+  readonly id: string;
   readonly columns: readonly Column<T>[];
   readonly rowAttributes: ((row: T) => RowAttributes) | undefined;
   readonly kit: boolean;
@@ -299,7 +301,7 @@ function sameRowProps<T>(before: BodyRowProps<T>, after: BodyRowProps<T>): boole
  *  with `same`, a row the caller built anew with the same content (a further hub page read) does not render again
  *  either. */
 const BodyRow = memo(function BodyRow<T>(props: BodyRowProps<T>) {
-  const { row, columns, kit, menu, rounded, testId } = props;
+  const { row, id, columns, kit, menu, rounded, testId } = props;
   const { className = '', ...data } = props.rowAttributes?.(row) ?? {};
   return (
     <tr
@@ -312,6 +314,7 @@ const BodyRow = memo(function BodyRow<T>(props: BodyRowProps<T>) {
           : `flex min-w-0 flex-col rounded-lg border border-gray-200 bg-white px-4 py-2 md:table-row md:rounded-none md:border-0 md:p-0 ${className}`
       }
       data-calm-item=""
+      data-key={id}
       data-testid={`${testId}.row`}
       {...data}
     >
@@ -413,6 +416,7 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
         {shown.map((row) => (
           <BodyRow
             key={getKey(row)}
+            id={getKey(row)}
             row={row}
             columns={columns}
             rowAttributes={props.rowAttributes}

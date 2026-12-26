@@ -26,7 +26,7 @@
 //
 // The table renders at most `MAX_ROWS` rows (ADR-086 section 1); the detail's card and the rows of its open VMs are one
 // `WindowedList` (at most `DEVICE_MAX_ROWS`), memoized on their content. The hub's list is read page by page (pages of 200, newest enrolment first): while older pages exist
-// the rows end with the last device the loaded pages name and "Load more" reads the next page (`listedRows`); the log
+// the rows end with the last device the loaded pages name and reading on brings the next page (`listedRows`); the log
 // change and the presence poll read the whole loaded range again (one request per loaded page), so every shown row has
 // current presence. A capped answer of an old hub says so.
 import '../../../core/i18n/lazy/devices';
@@ -98,7 +98,7 @@ const hubKey = (row: HubDevice) => row.device_id;
 
 /**
  * The hub's device list page by page (`usePagedList`, pages of 200), read again on every log change and every
- * `POLL_MS` while visible (module comment): a re-read covers the pages loaded so far, so "Load more" keeps the presence
+ * `POLL_MS` while visible (module comment): a re-read covers the pages loaded so far, so reading on keeps the presence
  * of the older devices current as well.
  */
 function useHubDevices(org: string, head: string | null): PagedList<HubDevice> {
@@ -193,11 +193,13 @@ export const listTotal = (devices: number, shown: number, items: number): number
 export function DeviceList(props: {
   readonly items: readonly DeviceListRow[];
   readonly actions: TreeActions;
-  /** "Load more" of the hub's next page, and the number of all devices while only some are shown. */
+  /** The hub's next page, and the number of all devices while only some are shown. */
   readonly paging?: ListPaging;
   readonly total?: number;
+  /** Something stands below the list (a dialog's button): rows come on request only (`WindowedList`, an open place). */
+  readonly byHand?: boolean;
 }) {
-  const { items, actions, paging, total } = props;
+  const { items, actions, paging, total, byHand = false } = props;
   return (
     <TreeContext.Provider value={actions}>
       <WindowedList
@@ -209,11 +211,17 @@ export function DeviceList(props: {
         newest="start"
         page={PAGE}
         maxRows={DEVICE_MAX_ROWS}
+        byHand={byHand}
         testId="devices.list"
-        labels={{ older: 'devices.list.more', newer: 'devices.list.above', newest: 'devices.list.top' }}
+        newestLabel="devices.list.top"
         rowAttributes={listRowAttributes}
         rowHeight="lg"
-        {...(paging !== undefined && { hasMore: paging.hasMore, loading: paging.loading, onLoadMore: paging.loadMore })}
+        {...(paging !== undefined && {
+          hasMore: paging.hasMore,
+          loading: paging.loading,
+          failed: paging.failed,
+          onLoadMore: paging.loadMore,
+        })}
         {...(total !== undefined && { total })}
       />
     </TreeContext.Provider>
@@ -441,7 +449,7 @@ export function DevicesScreen() {
         >
           {/* the measured values' state (not loaded, stale) belongs to them: in the detail, not above the table */}
           <OverviewNotes view={monitoring} />
-          <DeviceList items={items} actions={monitoring.actions} />
+          <DeviceList items={items} actions={monitoring.actions} byHand />
         </Dialog>
       )}
       {admin && <DeviceInvites org={org} state={state} directory={directory} />}

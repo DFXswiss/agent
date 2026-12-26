@@ -7,7 +7,7 @@
 //   the status line below it; no terminal screen, no recording (E-46); no layout, touch-target or accessibility
 //   problem on the desktop and both phones, no runtime <style> (CSP fixture).
 // - Place (pull request #1014): it opens at the newest line and follows new lines; scrolled up it stays put and offers
-//   "Jump to the latest item"; "Load more" keeps the visible lines in place; "Full screen" lays it over the whole
+//   "Jump to the latest item"; older lines keep the visible ones in place; "Full screen" lays it over the whole
 //   window, and the same button or Esc brings it back (Esc then interrupts nothing).
 // - Use: Enter sends a signed prompt (it appears in the protocol and the chat), Shift+Enter starts a line, Esc
 //   interrupts the turn (`interrupt` control); a failed send and being offline are lines above the input (the browser
@@ -146,12 +146,12 @@ test('looks like Claude Code: the text protocol in the page frame and one docked
   expect(await page.locator('html').getAttribute('data-style-injections')).toBeNull();
 });
 
-test('opens at the newest line, follows it, stays put when scrolled up, and "Load more" keeps the lines', async ({
+test('opens at the newest line, follows it, stays put when scrolled up, and older lines keep the place', async ({
   page,
   baseURL,
 }) => {
   const { session } = await openTask(page, baseURL!);
-  // more lines than one page of the protocol (200 events): opened again, the oldest are behind "Load more"
+  // more lines than one page of the protocol (200 events): opened again, the oldest are read at the start of the protocol
   await sessionEvents(session, lines(0, 260));
   await page.reload();
   await page.getByTestId('login.submit').click();
@@ -187,23 +187,24 @@ test('opens at the newest line, follows it, stays put when scrolled up, and "Loa
   await sessionEvents(session, lines(268, 2));
   await expect(protocol).toContainText('Line 269');
   await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
-  // "Load more" at the start of the loaded lines keeps the lines in view where they are
-  const earlier = protocol.getByTestId('chat.earlier');
-  const loadMore = protocol.getByTestId('chat.load-more');
-  for (let step = 0; step < 6 && (await loadMore.count()) === 0; step += 1)
-    await earlier.evaluate((b) => (b as HTMLButtonElement).click());
-  await expect(loadMore).toBeVisible();
-  await protocol.evaluate((box) => {
-    box.scrollTop = 300;
-  });
+  // scrolled towards the start, older lines come by themselves, those of the hub too, and the lines in view stay where
+  // they are; no control asks for them
+  const timeline = protocol.getByTestId('chat.timeline');
+  const total = Number(await timeline.getAttribute('data-total'));
+  const loaded = async () => Number(await timeline.getAttribute('data-total'));
+  const firstShown = () => timeline.locator('[data-key]').first().getAttribute('data-key');
+  let kept = await firstVisibleRow(page);
+  for (let step = 0; step < 12 && (await loaded()) === total; step += 1) {
+    const start = await firstShown();
+    // near the start (`NEAR_END_MARGIN`: within half the height of the box), but not at it
+    await protocol.evaluate((box) => {
+      box.scrollTop = Math.round(box.clientHeight / 4);
+    });
+    kept = await firstVisibleRow(page);
+    await expect.poll(async () => (await loaded()) > total || (await firstShown()) !== start).toBe(true);
+  }
   await expect(protocol).toHaveAttribute('data-follow', 'away');
-  const total = Number(await protocol.getByTestId('chat.timeline').getAttribute('data-total'));
-  const kept = await firstVisibleRow(page);
-  // a click without Playwright's scrolling into view: the position is the person's
-  await loadMore.evaluate((button) => (button as HTMLButtonElement).click());
-  await expect
-    .poll(async () => Number(await protocol.getByTestId('chat.timeline').getAttribute('data-total')))
-    .toBeGreaterThan(total);
+  expect(await loaded()).toBeGreaterThan(total);
   await expect.poll(async () => Math.abs((await rowOffset(page, kept.key)) - kept.offset)).toBeLessThanOrEqual(2);
 });
 

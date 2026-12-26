@@ -65,6 +65,7 @@ import { sealedRow } from '../core/pulls/rows';
 import { WEB_DIR } from '../helpers';
 import { sessionRow, taskRow, type TaskWorld, taskWorld, type WorldOptions } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { readBack, readOn } from './reach';
 
 const OP = '0190f000-0000-7000-8000-0000000000b1';
 const DEVICE = '0190f000-0000-7000-8000-0000000000d1';
@@ -1386,7 +1387,7 @@ describe('agent tree', () => {
 });
 
 describe('window', () => {
-  it('shows the full list in the shared windowed list: 50 entries, moved by 25, the next page on request', async () => {
+  it('shows the full list in the shared windowed list: 50 entries, moved by 25, the next page at its end', async () => {
     const t = await taskWorld();
     const all = Array.from({ length: 120 }, (_, index) =>
       item(t, `t${String(index).padStart(3, '0')}`, { since: at(0) }),
@@ -1422,31 +1423,27 @@ describe('window', () => {
     expect(first.parentElement).toHaveAttribute('aria-posinset', '1');
     expect(within(group()).queryByTestId('attention.overview')).toBeNull();
     expect(group()).toHaveAttribute('data-total', '50');
-    expect(control('older')).toBeNull();
+    expect(control('older')).toBeEmptyDOMElement();
     expect(control('newer')).toBeNull();
-    expect(control('load-more')).toHaveTextContent('Load more');
-    // "Load more" reads the next page of the hub on request – never by itself –, and the window moves by 25
-    fireEvent.click(control('load-more')!);
+    // the end of the list reads the next page of the hub, and the window moves by 25
+    readOn('attention.list', group());
     await waitFor(() => expect(group()).toHaveAttribute('data-total', '100'));
     await waitFor(() => expect(shown()[0]).toBe('t025'));
     expect(shown()).toHaveLength(50);
-    expect(control('older')).toHaveTextContent('25 more entries – show');
-    expect(control('newer')).toHaveTextContent('25 newer entries – show');
-    expect(control('load-more')).toBeNull();
+    expect(control('newer')).toBeInTheDocument();
     // enough entries loaded: the window moves without a request
     const before = requests();
-    fireEvent.click(control('older')!);
+    readOn('attention.list', group());
     expect(shown()[0]).toBe('t050');
     expect(shown()).toHaveLength(50);
     expect(requests()).toBe(before);
     // the loaded end again: the last page of the hub, then nothing more to load
-    fireEvent.click(control('load-more')!);
+    readOn('attention.list', group());
     await waitFor(() => expect(group()).toHaveAttribute('data-total', '120'));
     await waitFor(() => expect(shown()[0]).toBe('t070'));
     expect(shown().at(-1)).toBe('t119');
-    expect(control('load-more')).toBeNull();
     expect(control('older')).toBeNull();
-    fireEvent.click(control('newer')!);
+    readBack('attention.list');
     expect(shown()[0]).toBe('t045');
     // "Jump to the newest" returns to the first entries (jsdom has no `scrollIntoView`)
     Element.prototype.scrollIntoView = vi.fn();
@@ -1803,20 +1800,19 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
     await waitFor(() => expect(shown()).toEqual(ids(50)));
     expect(group()).toHaveAttribute('data-total', '50');
     const control = (name: string) => within(group()).queryByTestId(`attention.list.${name}`);
-    expect(control('load-more')).toHaveTextContent('Load more');
-    // the loaded entries run out: the next page of the hub joins the list, and the window moves with this first click
-    fireEvent.click(control('load-more')!);
+    // the loaded entries run out: the next page of the hub joins the list, and the window moves on
+    readOn('attention.list', group());
     await waitFor(() => expect(group()).toHaveAttribute('data-total', '60'));
     expect(t.client.of(`GET /v1/orgs/${t.org}/attention`).map((call) => call.target)).toContainEqual(
       expect.stringContaining('before=50'),
     );
     await waitFor(() => expect(shown()).toEqual(ids(60).slice(10)));
-    expect(control('load-more')).toBeNull();
-    fireEvent.click(control('newer')!);
+    expect(control('older')).toBeNull();
+    readBack('attention.list');
     expect(shown()).toEqual(ids(50));
   });
 
-  it('moves the searched window with the first click, also past an entry whose task row is not known yet', async () => {
+  it('moves the ordered window with the first page, also past an entry whose task row is not known yet', async () => {
     const t = await taskWorld();
     paged(t, ids(60), 50);
     serve(t, () => SUMMARY);
@@ -1841,16 +1837,14 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
     const even = ids(60).filter((_, index) => index % 2 === 0);
     const odd = ids(60).filter((_, index) => index % 2 === 1);
     await waitFor(() => expect(shown()).toEqual([...even.slice(0, 25), ...odd.slice(0, 25), 'zz'].slice(0, 50)));
-    // the window at the loaded end offers the next page of the hub
-    const control = (name: string) => within(group()).queryByTestId(`attention.list.${name}`);
-    expect(control('load-more')).toBeNull();
-    fireEvent.click(control('older')!);
-    fireEvent.click(control('load-more')!);
+    // the window moves to the loaded end, which reads the next page of the hub
+    readOn('attention.list', group());
+    readOn('attention.list', group());
     await waitFor(() => expect(group()).toHaveAttribute('data-total', '61'));
-    // one click: the page is loaded and the window stands at its end, arranged with the entries just loaded
+    // one step: the page is loaded and the window stands at its end, arranged with the entries just loaded
     await waitFor(() => expect(shown()).toEqual([...even, ...odd, 'zz'].slice(11)));
     expect(entry('zz')).toHaveAttribute('data-loading', 'true');
-    expect(control('load-more')).toBeNull();
+    expect(within(group()).queryByTestId('attention.list.older')).toBeNull();
   });
 
   it('arranges the loaded entries: the search, the order of the hub or by title with unreadable titles last', () => {

@@ -50,6 +50,8 @@ export type PullsStatus =
       readonly next: string | null;
       /** A further page is being read. */
       readonly more: boolean;
+      /** The last read of a further page failed: the pull requests read before it stay. */
+      readonly failed: boolean;
     };
 
 export interface Pulls {
@@ -64,7 +66,7 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
   const { app } = useAppEnv();
   const changes = useChanges(org);
   const [status, setStatus] = useState<PullsStatus>({ kind: 'loading' });
-  // the status as last set (before React renders it): "Load more" reads from it, never from an older render
+  // the status as last set (before React renders it): a further page reads from it, never from an older render
   const latest = useRef<PullsStatus>(status);
   const put = useCallback((next: PullsStatus) => {
     latest.current = next;
@@ -88,7 +90,7 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
       (page) => {
         if (generation.current !== mine) return;
         listed.current = mine;
-        put({ kind: 'ready', pulls: page.pulls, next: page.next, more: false });
+        put({ kind: 'ready', pulls: page.pulls, next: page.next, more: false, failed: false });
       },
       (failure: unknown) => {
         if (generation.current === mine) put({ kind: 'error', code: sendErrorCode(failure) });
@@ -100,17 +102,18 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
     if (now.kind !== 'ready' || now.next === null || now.more) return;
     if (listed.current !== generation.current || shown.current !== filter) return;
     const mine = generation.current;
-    const asked: PullsStatus = { ...now, more: true };
+    const asked: PullsStatus = { ...now, more: true, failed: false };
     put(asked);
     // a further page lands only on the list it extends: a newer read (a new filter or a live frame) replaces that
     // list, and the further page is dropped then, in whichever order the answers arrive
     const extending = () => latest.current === asked && generation.current === mine && shown.current === filter;
     loadPulls(app.tasks, org, { repo, cls, author, withoutTask, release, ignored, after: now.next }).then(
       (page) => {
-        if (extending()) put({ kind: 'ready', pulls: [...now.pulls, ...page.pulls], next: page.next, more: false });
+        if (!extending()) return;
+        put({ kind: 'ready', pulls: [...now.pulls, ...page.pulls], next: page.next, more: false, failed: false });
       },
-      (failure: unknown) => {
-        if (extending()) put({ kind: 'error', code: sendErrorCode(failure) });
+      () => {
+        if (extending()) put({ ...now, more: false, failed: true });
       },
     );
   }, [app, org, repo, cls, author, withoutTask, release, ignored, filter, put]);

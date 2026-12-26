@@ -1,7 +1,7 @@
 // The shell of a calm sub-page (ADR-796): the whole list a landing page shows only the first rows of. The link back
 // to the landing page, the heading, an optional introduction of the caller (the scope of the list, the facts of the
 // thing it belongs to), the filter bar (search and filters), the number of results, the order and the rows
-// in the shared windowed list (a window, "Load more" only on request), or the empty state. Search, order and filters
+// in the shared windowed list (a window that brings further rows by itself), or the empty state. Search, order and filters
 // live in the address (`?sort=`, a key per filter, the search text in the fragment `#q=`, which a browser never sends:
 // D-796-4), so a link leads to the same view; a page with `localSearch` keeps its search text in its own state
 // only, never in the address, because the text may be an e-mail address (the subscription pages). The shell
@@ -131,10 +131,12 @@ export interface FullListPageProps<T> extends ShellProps {
   readonly maxRows?: number;
   /** Server paging of the windowed list. While `hasMore` is true the loaded items are not the whole list, so the page
    *  states no number of results, and where none of them is shown it says so of the loaded ones only (never `empty`)
-   *  and keeps "Load more". */
+   *  and reads on. */
   readonly hasMore?: boolean;
   readonly loading?: boolean;
   readonly onLoadMore?: () => void;
+  /** Whether the last read of a page failed (always given with `onLoadMore`): the list never guesses it. */
+  readonly failed?: boolean;
   /** The head of the columns of a list whose rows lay their cells out as a table (the design's card table): the rows
    *  and this head stand in one card, the head on its surface with a line below it. Absent: the plain list. */
   readonly tableHead?: ReactNode;
@@ -282,6 +284,8 @@ export interface FullListSectionProps<T> extends Omit<FullListPageProps<T>, 'bac
   readonly bar?: boolean;
   /** The text the search matches: a section always has the page's search. */
   readonly text: (item: T) => string;
+  /** The page shows something below the section: rows come on request only (`WindowedList`, an open place). */
+  readonly byHand?: boolean;
 }
 
 /** The whole list as a section of a page that shows everything itself (a `Page` with `fullList`, the one page "Pull
@@ -348,6 +352,7 @@ function Listed<T>(
     readonly query: string;
     readonly values: Readonly<Record<string, string>>;
     readonly filtered: boolean;
+    readonly byHand?: boolean;
   },
 ) {
   const { items, text, matches, sorts, query, values, testId = 'calm.list' } = props;
@@ -404,11 +409,14 @@ function Listed<T>(
           {...(props.hasMore !== undefined && { hasMore: props.hasMore })}
           {...(props.loading !== undefined && { loading: props.loading })}
           {...(props.onLoadMore !== undefined && { onLoadMore: props.onLoadMore })}
+          {...(props.failed !== undefined && { failed: props.failed })}
+          {...(props.byHand !== undefined && { byHand: props.byHand })}
+          loaded={items.length}
           empty={
             partial ? (
               // no loaded item is shown while the hub has a further page: the page says nothing about the whole list
-              // (neither "no entry matches" nor the caller's "no item at all"); the windowed list keeps its "Load more"
-              // below this text, so the next page stays reachable
+              // (neither "no entry matches" nor the caller's "no item at all"); the windowed list
+              // reads on below this text
               items.length > 0 && (
                 <p className="text-sm text-gray-600" data-testid={`${testId}.none-loaded`}>
                   {t('calm.list.none.loaded')}

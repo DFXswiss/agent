@@ -3,10 +3,10 @@
 // - `loadBoard`: once per store generation the whiteboard events of the board's scope (`GET /v1/scopes/{scope}/events`,
 //   task boards filtered by `task`; newest first, at most `BOARD_PAGES` pages, ADR-086), then the first page of the
 //   entry rows (`GET /v1/whiteboards?org|wg|task&level&limit`, newest first); `loadBoardPage` reads the next older page
-//   on demand ("Load more", ADR-086 section 2) – never every page in a loop. An entry whose row is on a page not read
-//   yet is not taken for unlisted (`project.ts`, paged rows). The texts come only from the events, read by the event
-//   reader; live events arrive over the channel (03-api.md section 5, `event`), so a second browser sees new entries at
-//   once;
+//   as the reader reaches the loaded end (ADR-086 section 2) – never every page in a loop. An entry whose row is on a
+//   page not read yet is not taken for unlisted (`project.ts`, paged rows). The texts come only from the events, read
+//   by the event reader; live events arrive over the channel (03-api.md section 5, `event`), so a second browser sees
+//   new entries at once;
 // - `loadHistory`: the newest page of an entry's history (`GET /v1/whiteboards/{entry}/history?limit`, newest first)
 //   into the reader; `loadHistoryPage` the next older page on demand. A hub without paging answers `before`/`limit`
 //   with `400 request_invalid`: the request is repeated once without them (the whole history, capped by the hub) and
@@ -135,6 +135,7 @@ export function boardPaging(context: TasksContext, location: BoardLocation, load
   return {
     hasMore: load !== null && load.next !== null,
     loading: load?.status === 'loading',
+    failed: load?.status === 'error',
     loadMore: () => void loadBoardPage(context, location),
   };
 }
@@ -231,6 +232,7 @@ export function historyPaging(
   return {
     hasMore: load !== null && load.next !== null,
     loading: load?.status === 'loading',
+    failed: load?.status === 'error',
     loadMore: () => void loadHistoryPage(context, location, entry),
   };
 }

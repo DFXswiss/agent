@@ -56,6 +56,7 @@ import { mount } from './chat-world';
 import { names } from './org-world';
 import { addresses, memberKey, missingAddress, sealedAddress } from './addresses-world';
 import { epochKey, ORG as LOG_ORG } from '../../src/core/log/state';
+import { readOn } from './reach';
 
 const IMAGE = { width: 960, height: 600, data: '/9j/4AAQSkZJRgABAQ==' };
 
@@ -1719,7 +1720,7 @@ describe('the page', () => {
     expect(within(workspace).getByTestId('subscriptions.section.total')).toHaveTextContent('150 subscriptions');
     toggle(workspace, true);
     const list = screen.getByTestId('subscriptions.shared.list');
-    // windowed (ADR-086 section 1): 100 rows rendered at first, the rest behind a button that names how many
+    // windowed (ADR-086 section 1): 100 rows rendered at first, the rest as the reader comes near the end
     expect(list).toHaveAttribute('data-total', '150');
     expect(list).toHaveAttribute('data-shown', '100');
     expect(within(list).getAllByTestId('subscriptions.account')).toHaveLength(100);
@@ -1729,9 +1730,7 @@ describe('the page', () => {
       await within(account(keys[0]!)).findByRole('button', { name: 'Copy the ID of shared-0@example.com' }),
     ).toBeInTheDocument();
     expect(list).not.toHaveTextContent(keys[0]!);
-    const more = screen.getByTestId('subscriptions.shared.list.older');
-    expect(more).toHaveTextContent('50');
-    fireEvent.click(more);
+    readOn('subscriptions.shared.list');
     expect(list).toHaveAttribute('data-shown', '150');
     expect(
       within(list)

@@ -99,8 +99,8 @@ export function useTodoPages(org: string, wg: string, task: string): TodoPages {
     };
   }, [app, org, wg, task, attempt]);
 
-  // "Load more" and its "Read again" are offered only while a further page is left and none is read (the button is
-  // disabled while `more.busy`, the failure with its retry is shown only after the read ended)
+  // a further page is asked for only while one is left and none is read (the list asks for nothing while
+  // `more.busy`, the failure with its retry is shown only after the read ended)
   const next = list.next;
   const loadMore = useCallback(() => {
     setMore({ busy: true, code: null });

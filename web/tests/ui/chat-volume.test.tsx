@@ -1,6 +1,6 @@
 // U-WEB-ui-chat-volume (HOT-05): a long chat stays small in the DOM – runs of file changes are one group whose list
 // is rendered only when opened (paged; a patch only of an event stored before 2026-12-12, bounded), the timeline
-// renders a window at the end with "Show earlier items" and "Jump to the latest item", and unknown kinds are skipped without breaking a run.
+// renders a window at the end that moves as the reader scrolls, "Jump to the latest item", and unknown kinds are skipped without breaking a run.
 // The browser proof with 5 000 file events is `e2e/devices/chat-volume.spec.ts`.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -13,6 +13,7 @@ import { LINE_CHARS } from '../../src/ui/chat-items/session.tool';
 import { ChatTab } from '../../src/ui/task-tabs/chat/ChatTab';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
+import { readOn } from './reach';
 
 async function chat() {
   const t = await taskWorld();
@@ -61,9 +62,9 @@ describe('file groups', () => {
     expect(toggle).toHaveTextContent('Hide files');
     expect(document.getElementById(toggle.getAttribute('aria-controls')!)).not.toBeNull();
     expect(screen.getAllByTestId('chat.file')).toHaveLength(FILES_PAGE);
-    fireEvent.click(screen.getByTestId('chat.files.more'));
+    readOn('chat.files.list');
     expect(screen.getAllByTestId('chat.file')).toHaveLength(FILES_PAGE + 3);
-    expect(screen.queryByTestId('chat.files.more')).toBeNull();
+    expect(screen.queryByTestId('chat.files.list.older')).toBeNull();
     // every file shows its path and size; only the stored older event has a patch, behind its button, rendered only
     // while open and at most CLIP_CHARS characters at a time (the frontend shows what the database holds)
     const sizes = screen.getAllByTestId('chat.file.size').map((size) => size.textContent);
@@ -92,12 +93,12 @@ describe('file groups', () => {
       Array.from({ length: FILES_MAX + 60 }, (_, index) => fileEvent(t, index)),
     );
     fireEvent.click(screen.getByTestId('chat.files.toggle'));
-    for (let step = 0; step < 4; step += 1) fireEvent.click(screen.getByTestId('chat.files.more'));
-    // past the cap the first files drop: "Show previous files" and "Back to the first files" at the start
+    for (let step = 0; step < 4; step += 1) readOn('chat.files.list');
+    // past the cap the first files drop: they wait at the start, with "Back to the first files"
     expect(screen.getAllByTestId('chat.file')).toHaveLength(FILES_MAX);
     expect(screen.getAllByTestId('chat.file.path')[0]).not.toHaveTextContent('src/f0.txt');
-    expect(screen.getByTestId('chat.files.previous')).toHaveTextContent(`Show previous files (${FILES_PAGE} more)`);
-    expect(screen.getByTestId('chat.files.more')).toHaveTextContent('Show more files (10 more)');
+    expect(screen.getByTestId('chat.files.list.newer')).toBeInTheDocument();
+    expect(screen.getByTestId('chat.files.list.older')).toBeInTheDocument();
     Element.prototype.scrollIntoView = vi.fn();
     fireEvent.click(screen.getByTestId('chat.files.first'));
     expect(screen.getAllByTestId('chat.file')).toHaveLength(FILES_PAGE);
@@ -173,20 +174,20 @@ describe('long chats', () => {
     expect(texts()[0]).toBe(`p${WINDOW + 29}`);
     expect(texts().at(-1)).toBe('p30');
     expect(screen.getByTestId('chat.timeline')).toHaveAttribute('data-total', String(WINDOW + 30));
-    expect(screen.getByTestId('chat.earlier')).toHaveTextContent('Show earlier items (30 more)');
+    expect(screen.getByTestId('chat.timeline.older')).toBeEmptyDOMElement();
     // new items: the oldest rendered row stays
     put(t, prompts(WINDOW + 30, 10));
     expect(texts().at(-1)).toBe('p30');
     expect(texts()[0]).toBe(`p${WINDOW + 39}`);
     expect(screen.getAllByTestId('chat.item')).toHaveLength(WINDOW + 10);
     // earlier items
-    fireEvent.click(screen.getByTestId('chat.earlier'));
+    readOn('chat.timeline');
     expect(texts().at(-1)).toBe('p0');
-    expect(screen.queryByTestId('chat.earlier')).toBeNull();
-    // focus went to a newly shown row; more new items than the budget allows would drop it in follow mode, so the
+    expect(screen.queryByTestId('chat.timeline.older')).toBeNull();
+    // the focus did not move; with it on the oldest row, more new items than the budget allows would drop it in follow mode, so the
     // window is anchored instead and keeps the focused row (ADR-086 section 1)
-    const focused = document.activeElement;
-    expect(screen.getAllByTestId('chat.item')).toContain(focused);
+    expect(document.activeElement).toBe(document.body);
+    act(() => screen.getAllByTestId('chat.item').at(-1)!.focus());
     put(t, prompts(WINDOW + 40, 2 * PAGE));
     expect(screen.getAllByTestId('chat.item')).toHaveLength(WINDOW + 40);
     expect(texts().at(-1)).toBe('p0');
@@ -206,7 +207,7 @@ describe('long chats', () => {
     expect(texts()[0]).toBe(`p${WINDOW + 40 + 2 * PAGE - 1}`);
   });
 
-  it('reads the newest page when it opens and older pages on "Load more"', async () => {
+  it('reads the newest page when it opens and older pages as the reader scrolls up', async () => {
     const t = await taskWorld();
     const targets: string[] = [];
     t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => {
@@ -216,12 +217,12 @@ describe('long chats', () => {
     act(() => putTasks(t.store, [taskRow(t, {}) as TaskRow]));
     mount(t, [{ path: '/t', element: <ChatTab taskId={TASK} orgId={t.org} /> }], '/t');
     put(t, [verified(t, 'prompt', { text: 'newest' })]);
-    const more = await screen.findByTestId('chat.load-more');
+    await screen.findByTestId('chat.timeline.older');
     expect(targets[0]).toContain(`task=${TASK}`);
-    fireEvent.click(more);
+    readOn('chat.timeline');
     await waitFor(() => expect(targets).toHaveLength(2));
     expect(targets[1]).toContain('before=500');
-    await waitFor(() => expect(screen.queryByTestId('chat.load-more')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('chat.timeline.older')).toBeNull());
   });
 
   it('shows the empty text when every item is of an unknown kind', async () => {

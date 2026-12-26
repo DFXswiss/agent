@@ -19,6 +19,7 @@ import { boardWorld } from '../core/whiteboards/world';
 import { notification } from '../core/notifications/rows';
 import { mount } from './chat-world';
 import basic from '../../../contracts/fixtures/api/config.response/valid/basic.json';
+import { readOn } from './reach';
 
 afterEach(() => vi.useRealTimers());
 
@@ -84,9 +85,9 @@ describe('notification center', () => {
     );
     expect(within(items()[2]!).queryByTestId('notifications.item.time')).toBeNull();
     expect(within(items()[0]!).getByTestId('notifications.item.time')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('notifications.more'));
+    readOn('notifications.list');
     await waitFor(() => expect(items()).toHaveLength(4));
-    expect(screen.queryByTestId('notifications.more')).toBeNull();
+    expect(screen.queryByTestId('notifications.list.older')).toBeNull();
     // mark all: a failure, then success
     w.client.on('POST /v1/notifications/read', () => {
       throw new HubError('rate_limited', 429);
@@ -125,15 +126,14 @@ describe('notification center', () => {
     // newest first, and only the window is rendered
     expect(within(list).getAllByRole('listitem')).toHaveLength(WINDOW);
     expect(items()[0]!.closest('li')).toHaveAttribute('data-key', 'n0250');
-    expect(screen.queryByTestId('notifications.more')).toBeNull();
-    fireEvent.click(screen.getByTestId('notifications.list.older'));
+    readOn('notifications.list');
     expect(items()).toHaveLength(150);
-    fireEvent.click(screen.getByTestId('notifications.more'));
+    readOn('notifications.list');
     await waitFor(() => expect(items()).toHaveLength(150 + PAGE));
-    fireEvent.click(screen.getByTestId('notifications.list.older'));
+    readOn('notifications.list');
     expect(items()).toHaveLength(MAX_ROWS);
     expect(items()[0]!.closest('li')).toHaveAttribute('data-key', 'n0200');
-    expect(screen.queryByTestId('notifications.more')).toBeNull();
+    expect(screen.queryByTestId('notifications.list.older')).toBeNull();
   });
 
   it('opens a support row in the organization for its members, in the support area for everybody else', async () => {

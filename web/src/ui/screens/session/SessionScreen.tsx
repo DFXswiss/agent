@@ -9,8 +9,8 @@
 // section 6). The page of the task's main session has the task's composer on top of its chat for writers, as the
 // design's session page (a prompt goes to the task and so to its main session); a subagent's page has none. The session row comes from
 // `GET /v1/sessions/{id}`, the task (title, sibling and child rows) from `GET /v1/tasks/{task}`; the chat events of the
-// session are read newest page first, older pages on "Load more" (`useChatPaging`). In the DFX Work design the page is
-// a stack of cards below its head: "Sessions" (`SessionGraph`), "Overview" (the session's facts as tiles,
+// session are read newest page first, older pages as the chat is scrolled (`useChatPaging`). In the DFX Work design the
+// page is a stack of cards below its head: "Sessions" (`SessionGraph`), "Overview" (the session's facts as tiles,
 // `SessionOverview`), then side by side "Subscriptions" - the Claude subscriptions that served the session with their
 // figures (`SessionServed`, ADR-103 section 5) and why it runs on its model access (`SessionAccess`, ADR-818 section 8)
 // - and "Work VM" with the runtimes (`WorkvmPanel`), and last the card of the tabs.

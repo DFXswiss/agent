@@ -43,6 +43,7 @@ import { cardValuesOpen, mount, names } from './org-world';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { taskRow } from '../core/tasks/world';
 import { names as workNames, putSealed, setSwitch, TOPIC as WORK_TOPIC } from '../core/work/fixtures';
+import { readOn } from './reach';
 
 /** The org devices dev1 and dev2 of the world (their IDs come with the world, `setup`). */
 let DEV = '';
@@ -1230,11 +1231,10 @@ describe('monitoring tree volume', () => {
     expect(list).toHaveAttribute('data-total', String(LARGE));
     expect(list.children).toHaveLength(TREE_SIZE);
     expect(first()).toBe('01930000-0000-7000-8000-000000000000');
-    expect(screen.getByTestId('monitoring.tree.more')).toHaveTextContent(`${LARGE - TREE_SIZE} more rows – show`);
-    for (let move = 0; move < 3; move += 1) fireEvent.click(screen.getByTestId('monitoring.tree.more'));
+    for (let move = 0; move < 3; move += 1) readOn('monitoring.unassigned.list');
     expect(list.children).toHaveLength(TREE_MAX_ROWS);
     expect(first()).toBe('01930000-0000-7000-8000-000000000050');
-    expect(screen.getByTestId('monitoring.tree.above')).toHaveTextContent('50 rows above – show');
+    expect(screen.getByTestId('monitoring.unassigned.list.newer')).toBeInTheDocument();
     const scroll = vi.fn();
     const original = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = scroll;

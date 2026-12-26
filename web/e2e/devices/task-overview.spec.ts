@@ -6,6 +6,7 @@
 import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { addAuthenticator } from '../helpers/authenticator.ts';
+import { scrollToListEnd } from '../helpers/lists.ts';
 import { joinWithCode } from '../helpers/members.ts';
 import { navigateInApp, onboard } from '../helpers/onboard.ts';
 import { closeMoreFilters, freshUser, openMoreFilters, sendPrompt } from '../helpers/tasks.ts';
@@ -353,10 +354,11 @@ test('the overview loads the next page across workgroups when the end of the lis
   await expect(rows).toHaveCount(50);
   await expect(rows.first().getByTestId('tasks.row.title')).toHaveText('#56 Research 55');
   await expect(rows.first().getByTestId('tasks.row.wg')).toHaveText('Research');
-  // no infinite scroll (ADR-086 section 1): the next page loads on "Load more"
-  await page.getByTestId('tasks.more').click();
+  // the next page comes by itself at the end of the list, without a control for it
+  await expect(page.getByTestId('tasks.more')).toHaveCount(0);
+  await scrollToListEnd(page.locator('body'), 'tasks.list', 'older');
   await expect(rows).toHaveCount(56);
   await expect(rows.last().getByTestId('tasks.row.title')).toHaveText('#1 Task 0');
   await expect(rows.last().getByTestId('tasks.row.wg')).toHaveText('Privat Ada Lovelace');
-  await expect(page.getByTestId('tasks.more')).toHaveCount(0);
+  await expect(page.getByTestId('tasks.list.older')).toHaveCount(0);
 });

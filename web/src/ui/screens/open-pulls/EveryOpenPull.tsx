@@ -15,11 +15,11 @@
 // - Each row: the repository and number as the link to the pull request on GitHub (a link the person follows; the page
 //   reads only the Agent API), the title, the author, the responsible task and person or "No task", when it was opened
 //   and changed last, its state in words with its tone, what blocks it in plain words and who acts next.
-// - Each list loads pages of 50: "Load more" reads one more, "Load all" every page up to `MAX_PAGES`; every read of the
-//   page (a live frame `pulls`, "Reload", the fallback every 20 s) reads the pages asked for again, one after the
+// - Each list loads pages of 50: the control at its end reads one more, "Load all" every page up to `MAX_PAGES`; every
+//   read of the page (a live frame `pulls`, "Reload", the fallback every 20 s) reads the pages asked for again, one after the
 //   other, and keeps nothing of an earlier answer (`useOrgRead`, `readOpenAll`). A new filter starts again at one page.
-// - Each list renders at most `ONE_PAGE_MAX_ROWS` of the rows it loaded at once and moves that window with its
-//   controls (`WindowedList`), so the one page stays within its element budget however many pages a list loaded
+// - Each list renders at most `ONE_PAGE_MAX_ROWS` of the rows it loaded at once and moves that window with the
+//   reader (`WindowedList`), so the one page stays within its element budget however many pages a list loaded
 //   (KOR-35).
 //
 // The client computes no figure, state or order (CONTRIBUTING "The frontend shows what the database holds").
@@ -227,7 +227,9 @@ function OpenList({
   const pages = paging.search === search ? paging.pages : 1;
   const load = useCallback((tasks: TasksContext) => readOpenAll(tasks, org, query, pages), [org, query, pages]);
   // the read is the list's: a further page keeps the rows on screen and reads the pages again with one more
-  const read = useOrgRead<OpenPages>(org, `open-all\n${search}`, ready ? load : null);
+  const read = useOrgRead<OpenPages>(org, `open-all\n${search}`, ready ? load : null, (held) => {
+    return held.next !== null && held.pages < pages;
+  });
   const { reload } = read;
   // more pages of the same list read again; a new list reads by its new key already
   const asked = useRef({ search, pages });
@@ -238,10 +240,14 @@ function OpenList({
   }, [search, pages, reload]);
   const answer = read.answer;
   const release = query.kind === 'release';
-  // "Load more" is busy while the newest answer covers fewer pages than asked for and the hub has more
-  const loading = answer !== null && answer.next !== null && answer.pages < pages;
-  const more = answer !== null && answer.next !== null && pages < MAX_PAGES;
-  const capped = answer !== null && answer.next !== null && pages >= MAX_PAGES && !loading;
+  // a further page is on its way, or failed, while the answer covers fewer pages than asked for and the hub has more
+  const next = answer !== null && answer.next !== null;
+  const short = next && answer.pages < pages;
+  const failed = short && read.error !== null;
+  const loading = short && !failed;
+  const all = next && pages < MAX_PAGES;
+  const more = all || short;
+  const capped = next && !more;
   // more pages asked for while a read runs are read by its one follow-up (`useOrgRead`)
   const ask = (next: number) => setPaging({ search, pages: next });
   const testId = release ? 'pulls.every.release' : 'pulls.every.feature';
@@ -293,12 +299,14 @@ function OpenList({
               newest="start"
               page={25}
               maxRows={ONE_PAGE_MAX_ROWS}
+              byHand
               testId={`${testId}.rows`}
               className="flex flex-col divide-y divide-gray-200"
               rowClassName="min-w-0 px-4 py-3"
               hasMore={more}
               loading={loading}
-              onLoadMore={() => ask(pages + 1)}
+              failed={failed}
+              onLoadMore={() => (failed ? reload() : ask(pages + 1))}
               empty={
                 <p className="px-4 py-3 text-sm text-gray-600" data-testid={`${testId}.empty`}>
                   {t(release ? 'pulls.every.release.empty' : 'pulls.every.empty')}
@@ -306,7 +314,7 @@ function OpenList({
               }
             />
           </div>
-          {more && (
+          {all && (
             <div className="flex min-w-0 justify-end">
               <button type="button" className={BUTTON} onClick={() => ask(MAX_PAGES)} data-testid={`${testId}.all`}>
                 {t('pulls.one.list.all')}

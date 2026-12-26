@@ -28,7 +28,13 @@ import type { TaskItemData } from '../../src/ui/screens/tasks/TaskItem';
 import { TaskBoard } from '../../src/ui/screens/tasks/TaskTable';
 import { TaskCardTable } from '../../src/ui/screens/tasks/TaskCardTable';
 import { record } from '../core/attention/rows';
+import { readOn } from './reach';
 
+/** The board of a list whose rows are all read. */
+const board = {
+  listId: 'tasks.overview',
+  paging: { hasMore: false, loading: false, failed: false, loadMore: () => undefined },
+} as const;
 const wrap = (node: ReactNode) => <I18nProvider value={createI18n('en')}>{node}</I18nProvider>;
 const item = (id: string, state: WorkState | null): TaskItemData => ({
   org: 'o',
@@ -55,7 +61,7 @@ describe('task board presentation', () => {
     const view = render(
       wrap(
         <MemoryRouter>
-          <TaskBoard items={[]} from={0} setsize={0} />
+          <TaskBoard items={[]} {...board} />
         </MemoryRouter>,
       ),
     );
@@ -64,7 +70,7 @@ describe('task board presentation', () => {
     view.rerender(
       wrap(
         <MemoryRouter>
-          <TaskBoard items={[working]} from={0} setsize={1} />
+          <TaskBoard items={[working]} {...board} />
         </MemoryRouter>,
       ),
     );
@@ -77,7 +83,7 @@ describe('task board presentation', () => {
     view.rerender(
       wrap(
         <MemoryRouter>
-          <TaskBoard items={[item('waiting-task', 'waiting'), working]} from={0} setsize={2} />
+          <TaskBoard items={[item('waiting-task', 'waiting'), working]} {...board} />
         </MemoryRouter>,
       ),
     );
@@ -87,11 +93,51 @@ describe('task board presentation', () => {
     view.rerender(
       wrap(
         <MemoryRouter>
-          <TaskBoard items={[item('unknown', null)]} from={0} setsize={1} />
+          <TaskBoard items={[item('unknown', null)]} {...board} />
         </MemoryRouter>,
       ),
     );
     expect(screen.queryByTestId('tasks.board.card')).toBeNull();
+  });
+
+  it('holds and reads on a phone only what the chosen column shows', () => {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    );
+    const loadMore = vi.fn();
+    const paging = { hasMore: true, loading: false, failed: false, loadMore };
+    const counts = { merge: 0, waiting: 1, working: 60, noagent: 0, done: 0 } as const;
+    const many = (state: WorkState | null, count: number) =>
+      Array.from({ length: count }, (_, index) => item(`${state}-${index}`, state));
+    const page = [...many('working', 2), ...many(null, 60)];
+    const shown = (items: readonly TaskItemData[]) =>
+      wrap(
+        <MemoryRouter>
+          <TaskBoard listId="tasks.overview" items={items} paging={paging} counts={counts} />
+        </MemoryRouter>,
+      );
+    const view = render(shown(page));
+    // rows without a column are not among the rows of the window
+    const list = () => screen.getByTestId('tasks.board.window');
+    expect(list()).toHaveAttribute('data-shown', '2');
+    expect(list()).toHaveAttribute('data-total', '2');
+    readOn('tasks.board.window');
+    expect(loadMore).toHaveBeenCalledTimes(1);
+    // a later page with a row of an earlier column leaves the reader's column; with as many running tasks as the
+    // hub counts the column is complete, and nothing more is read for it
+    const later = [...many('working', 60), item('waiting-late', 'waiting')];
+    view.rerender(shown(later));
+    expect(screen.getByTestId('tasks.board.column.working')).toBeInTheDocument();
+    expect(list()).toHaveAttribute('data-shown', '60');
+    expect(screen.queryByTestId('tasks.board.window.older')).toBeNull();
+    // another column is a window of its own, and an empty one says so
+    fireEvent.click(screen.getByRole('button', { name: 'Waiting' }));
+    expect(list()).toHaveAttribute('data-shown', '1');
+    fireEvent.click(screen.getByRole('button', { name: 'No agent' }));
+    expect(screen.getByTestId('tasks.board.empty.noagent')).toBeInTheDocument();
+    expect(screen.queryByTestId('tasks.board.window.older')).toBeNull();
+    expect(loadMore).toHaveBeenCalledTimes(1);
   });
 
   it("names the hub's tasks per state in each column, not the rows of the loaded window", () => {
@@ -104,7 +150,7 @@ describe('task board presentation', () => {
     render(
       wrap(
         <MemoryRouter>
-          <TaskBoard items={[item('working-task', 'working')]} from={0} setsize={1} counts={counts} />
+          <TaskBoard items={[item('working-task', 'working')]} {...board} counts={counts} />
         </MemoryRouter>,
       ),
     );
@@ -122,7 +168,7 @@ describe('task board presentation', () => {
     render(
       wrap(
         <MemoryRouter>
-          <TaskBoard items={[item('working-task', 'working')]} from={0} setsize={1} />
+          <TaskBoard items={[item('working-task', 'working')]} {...board} />
         </MemoryRouter>,
       ),
     );
@@ -172,7 +218,7 @@ describe('task board presentation', () => {
     render(
       wrap(
         <MemoryRouter>
-          <TaskBoard items={[item('a', 'waiting')]} from={0} setsize={1} onSelect={onSelect} />
+          <TaskBoard items={[item('a', 'waiting')]} {...board} onSelect={onSelect} />
         </MemoryRouter>,
       ),
     );
@@ -194,7 +240,7 @@ describe('task board presentation', () => {
     const view = render(
       <I18nProvider value={i18n}>
         <MemoryRouter>
-          <TaskBoard items={[a, b]} from={0} setsize={2} />
+          <TaskBoard items={[a, b]} {...board} />
         </MemoryRouter>
       </I18nProvider>,
     );
@@ -204,8 +250,7 @@ describe('task board presentation', () => {
         <MemoryRouter>
           <TaskBoard
             items={[{ ...a }, { ...b, attention: record('b', { work_state: 'working', situation: 'stuck' }) }]}
-            from={0}
-            setsize={2}
+            {...board}
           />
         </MemoryRouter>
       </I18nProvider>,

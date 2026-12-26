@@ -2,13 +2,14 @@
 // pages of a long list while rows arrive live. The hub orders by its exact time (microseconds), the client by the
 // millisecond time it receives and the ID – rows of one millisecond may come in another order, so a loaded page can
 // insert rows above the oldest shown one; live rows arrive at the newest end meanwhile.
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { receive } from '../../src/core/store/slices/notifications';
 import { MAX_ROWS, NotificationsScreen } from '../../src/ui/screens/notifications/NotificationsScreen';
 import { boardWorld } from '../core/whiteboards/world';
 import { notification } from '../core/notifications/rows';
 import { mount } from './chat-world';
+import { readOn } from './reach';
 
 const ROUTES = [{ path: '/notifications', element: <NotificationsScreen /> }];
 const empty = { events: [], next_after: null, head: 0 };
@@ -34,15 +35,15 @@ describe('a long notification list', () => {
       return { notifications: page, next_before: from + page.length < rows.length ? String(from + page.length) : null };
     });
     mount(w, ROUTES, '/notifications');
-    await screen.findByTestId('notifications.more');
+    await screen.findByTestId('notifications.list.older');
+    const reads = () => w.client.of('GET /v1/notifications').length;
     const moves: string[] = [];
     let live = 0;
     for (let step = 0; step < 60; step += 1) {
-      const control = screen.queryByTestId('notifications.list.older') ?? screen.queryByTestId('notifications.more');
-      if (control === null) break;
-      moves.push(control.dataset.testid!);
+      if (screen.queryByTestId('notifications.list.older') === null) break;
+      const before = reads();
       await act(async () => {
-        fireEvent.click(control);
+        readOn('notifications.list');
         // a live row arrives while the page loads
         live += 1;
         receive(
@@ -54,15 +55,14 @@ describe('a long notification list', () => {
         );
         await Promise.resolve();
       });
-      // the page arrived ("Load more" is enabled again or gone)
-      await waitFor(() =>
-        expect(screen.queryByTestId('notifications.more')?.hasAttribute('disabled') ?? false).toBe(false),
-      );
+      moves.push(reads() > before ? 'read' : 'move');
+      // the page arrived
+      await waitFor(() => expect(screen.queryByTestId('notifications.list.older')?.textContent ?? '').toBe(''));
       expect(screen.getByTestId('notifications.screen')).toBeInTheDocument();
       const shown = screen.getAllByTestId('notifications.item');
       expect(shown.length).toBeGreaterThan(0);
       expect(shown.length).toBeLessThanOrEqual(MAX_ROWS);
     }
-    expect(moves.filter((name) => name === 'notifications.more').length).toBeGreaterThan(5);
+    expect(moves.filter((name) => name === 'read').length).toBeGreaterThan(5);
   });
 });

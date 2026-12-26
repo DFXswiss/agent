@@ -44,6 +44,7 @@ import { mount } from './chat-world';
 import { names } from './org-world';
 import { appStandIn } from './app-stand-in';
 import { explained } from './explained';
+import { readOn } from './reach';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
 const OTHER = '0190f000-0000-7000-8000-000000000002';
@@ -329,13 +330,12 @@ describe('Pull requests screen', () => {
     expect(await screen.findByTestId('pulls.all')).toBeInTheDocument();
     // the next page, on the full list (once it read its first page again)
     await waitFor(() => {
-      const next = screen.queryByTestId('pulls.all.rows.load-more');
-      if (next !== null) fireEvent.click(next);
+      if (screen.queryByTestId('pulls.all.rows.older') !== null) readOn('pulls.all.rows');
       expect(screen.getAllByTestId('pulls.item')).toHaveLength(3);
     });
     expect(within(item(null)).getByTestId('pulls.unavailable')).toHaveAttribute('data-code', 'legacy');
     expect(within(item(null)).getByTestId('pulls.task')).toBeInTheDocument();
-    expect(screen.queryByTestId('pulls.all.rows.load-more')).toBeNull();
+    expect(screen.queryByTestId('pulls.all.rows.older')).toBeNull();
     fireEvent.click(within(item(A)).getByTestId('pulls.task'));
     expect(await screen.findByTestId('task-page')).toBeInTheDocument();
   });
@@ -2009,9 +2009,8 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
     await waitFor(() => expect(shown()).toHaveLength(2));
     // a failed further page stands above the rows already loaded, with "Try again"
-    const more = await screen.findByTestId('pulls.obligations.rows.load-more');
-    await waitFor(() => expect(more).toBeEnabled());
-    fireEvent.click(more);
+    await waitFor(() => expect(screen.getByTestId('pulls.obligations.rows.older')).toBeEmptyDOMElement());
+    readOn('pulls.obligations.rows');
     const failed = await screen.findByTestId('pulls.error.list');
     expect(failed).toHaveAttribute('data-code', 'unavailable');
     expect(within(screen.getByTestId('pulls.obligations.intro')).getByTestId('pulls.error.list')).toBe(failed);
@@ -2019,9 +2018,8 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     fail = false;
     fireEvent.click(screen.getByTestId('pulls.reload'));
     await waitFor(() => expect(screen.queryByTestId('pulls.error.list')).toBeNull());
-    const next = await screen.findByTestId('pulls.obligations.rows.load-more');
-    await waitFor(() => expect(next).toBeEnabled());
-    fireEvent.click(next);
+    await waitFor(() => expect(screen.getByTestId('pulls.obligations.rows.older')).toBeEmptyDOMElement());
+    readOn('pulls.obligations.rows');
     await waitFor(() => expect(shown()).toHaveLength(3));
     // the level bar of the workgroups the user reads leads to the same list of the other one
     const levels = within(screen.getByTestId('pulls.obligations.intro')).getAllByTestId('pulls.level');
@@ -2133,7 +2131,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(PULLS_MAX_ROWS).toBe(100);
     let moves = 0;
     while (screen.queryByTestId('pulls.all.rows.older') !== null && moves < 10) {
-      fireEvent.click(screen.getByTestId('pulls.all.rows.older'));
+      readOn('pulls.all.rows');
       moves += 1;
       expect(shown().length).toBeLessThanOrEqual(PULLS_MAX_ROWS);
     }
@@ -2479,9 +2477,8 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     });
     mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls/all`);
     await screen.findByTestId('pulls.item');
-    const more = await screen.findByTestId('pulls.all.rows.load-more');
-    await waitFor(() => expect(more).toBeEnabled());
-    fireEvent.click(more);
+    await waitFor(() => expect(screen.getByTestId('pulls.all.rows.older')).toBeEmptyDOMElement());
+    readOn('pulls.all.rows');
     const failed = await screen.findByTestId('pulls.error.list');
     expect(failed).toHaveAttribute('data-code', 'unavailable');
     expect(within(screen.getByTestId('pulls.all.intro')).getByTestId('pulls.error.list')).toBe(failed);
@@ -2490,10 +2487,9 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     fail = false;
     fireEvent.click(screen.getByTestId('pulls.reload'));
     await waitFor(() => expect(screen.queryByTestId('pulls.error.list')).toBeNull());
-    // the first page is read anew; "Load more" is usable once that read is done
-    const next = await screen.findByTestId('pulls.all.rows.load-more');
-    await waitFor(() => expect(next).toBeEnabled());
-    fireEvent.click(next);
+    // the first page is read anew; the list reads on once that read is done
+    await waitFor(() => expect(screen.getByTestId('pulls.all.rows.older')).toBeEmptyDOMElement());
+    readOn('pulls.all.rows');
     await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(2));
   });
 

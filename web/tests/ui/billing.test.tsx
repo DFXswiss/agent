@@ -13,6 +13,7 @@ import { tab } from '../../src/ui/task-tabs/charges';
 import { BILLING, SHOWN, totals } from '../core/billing/world';
 import { credWorld } from '../core/credentials/world';
 import { mount } from './chat-world';
+import { readOn } from './reach';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -414,13 +415,14 @@ describe('task costs', () => {
     });
     mount(t, [{ path: '/', element: <ChargesTab orgId={t.org} taskId="task-1" /> }], '/');
     // an empty newest page with older ones: "Load more" without a row
-    fireEvent.click(await screen.findByTestId('charges.sessions.load-more'));
+    await screen.findByTestId('charges.sessions.older');
+    readOn('charges.sessions');
     expect(await screen.findByTestId('charges.total')).toHaveTextContent('Total $0.0009');
     expect(screen.getByTestId('charges.sessions')).toHaveTextContent('Session s3000000');
     expect(screen.queryByTestId('charges.empty')).toBeNull();
-    fireEvent.click(screen.getByTestId('charges.sessions.load-more'));
+    readOn('charges.sessions');
     expect(await screen.findByText(/Session s1000000/)).toBeVisible();
-    expect(screen.queryByTestId('charges.sessions.load-more')).toBeNull();
+    expect(screen.queryByTestId('charges.sessions.older')).toBeNull();
   });
 
   it('says when a hub without paging cut the list', async () => {

@@ -494,11 +494,14 @@ export function TaskSessionTree({
   orgId,
   taskId,
   current = null,
+  byHand = false,
 }: {
   readonly orgId: string;
   readonly taskId: string;
   /** The session of the page that shows the tree (`aria-current`), null on the task tab. */
   readonly current?: string | null;
+  /** The page shows something below the tree: rows come on request only (`WindowedList`, an open place). */
+  readonly byHand?: boolean;
 }) {
   const { t } = useI18n();
   const items = useTreeItems(orgId, taskId, current);
@@ -517,6 +520,7 @@ export function TaskSessionTree({
         size={WINDOW}
         page={PAGE}
         maxRows={MAX_ROWS}
+        byHand={byHand}
         testId="sessions.tree"
         empty={
           <p className="px-4 py-4 text-sm text-gray-500" data-testid="sessions.empty">

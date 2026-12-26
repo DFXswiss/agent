@@ -689,6 +689,7 @@ function SharedGroup({
         newest="start"
         page={SHARED_PAGE}
         maxRows={SHARED_MAX_ROWS}
+        byHand
         testId="subscriptions.shared.list"
         className="flex flex-col divide-y divide-gray-100"
       />

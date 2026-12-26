@@ -9,6 +9,7 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import { REFRESH_MS } from '../../../src/ui/shell/header/billing';
 import { ADA, ORG, overview, personAnswer, personTask, TASK_A, TASK_B } from '../../core/costs/fixtures';
 import { open, paramsOf, reconnect, showPage } from './world';
+import { readOn } from '../reach';
 
 vi.mock('../../../src/ui/charts/UPlotChart', () => ({ default: () => <p data-testid="uplot" /> }));
 vi.mock('../../../src/ui/pulls/hooks', () => ({ useTaskTitle: () => ({ status: 'missing' }) }));
@@ -114,15 +115,14 @@ describe('the page of one person with a further page', () => {
       return personAnswer(ADA, [personTask(TASK_A, 1, true)], 'c2');
     });
     await waitFor(() => expect(rows('costs.task.row')).toHaveLength(1));
-    fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
-    const more = screen.getByTestId('costs.person.page.rows.load-more');
-    expect(more).toHaveAttribute('aria-busy', 'true');
-    expect(more).toBeDisabled();
+    readOn('costs.person.page.rows');
+    const more = screen.getByTestId('costs.person.page.rows.older');
+    expect(more).toHaveTextContent('Loading…');
     expect(rows('costs.task.row')).toHaveLength(1);
     expect(screen.queryByTestId('costs.failed')).toBeNull();
     await act(async () => failMore(new HubError('unavailable', 503)));
     expect(screen.getByTestId('costs.failed')).toHaveAttribute('data-code', 'unavailable');
     expect(rows('costs.task.row')).toHaveLength(1);
-    expect(screen.getByTestId('costs.person.page.rows.load-more')).toHaveAttribute('aria-busy', 'false');
+    expect(screen.getByTestId('costs.person.page.rows.retry')).toBeInTheDocument();
   });
 });

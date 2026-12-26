@@ -239,6 +239,8 @@ describe('the sub-pages of the situation view', () => {
     // (rule E-61)
     const tasks = mount(t, `/o/${t.org}/tasks`);
     const views = await screen.findByTestId('tasks.start-views');
+    // above the tasks, whose list reads on while it is scrolled
+    expect(views.compareDocumentPosition(screen.getByTestId('tasks.dashboard'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(within(views).queryByTestId('tasks.situations')).toBeNull();
     expect(screen.queryAllByTestId('tasks.situation.link')).toHaveLength(0);
     expect(document.querySelector('a[href*="/situation"]')).toBeNull();

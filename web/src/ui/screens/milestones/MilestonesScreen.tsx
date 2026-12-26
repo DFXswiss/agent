@@ -10,7 +10,7 @@
 //   (section 5).
 // - `/o/:org/milestones/all` (`MilestonesAllScreen`), every milestone in the shared sub-page shell: open or ended (the
 //   hub's `state`, each choice with the hub's `counts.live` or `counts.ended`), one workgroup or all (the hub's `wg`)
-//   and one task (`?task=`, the way from a task) as filters, read from the hub page by page ("Load more"), a search
+//   and one task (`?task=`, the way from a task) as filters, read from the hub page by page as it is scrolled, a search
 //   over the opened titles and the order by target or by title.
 // Every value is the hub's; the page reloads it with the data and keeps nothing.
 import '../../../core/i18n/lazy/calm';
@@ -408,7 +408,7 @@ const FILTER_WG = 'wg';
 /** The task whose milestones the list shows (`?task=`, the way from a task's tab "Details"); '' for every milestone. */
 const FILTER_TASK = 'task';
 
-/** Every page of the hub's list for the chosen state, workgroup and task, read again with the data ("Load more" adds
+/** Every page of the hub's list for the chosen state, workgroup and task, read again with the data (reading on adds
  *  the hub's next page). */
 function useAllPages(org: string, state: 'open' | 'ended', wg: string, task: string) {
   const { app } = useAppEnv();
@@ -533,8 +533,8 @@ export function MilestonesAllScreen() {
     ],
     [t, name, locale],
   );
-  // a first page that could not be read is the shared error page (06-web.md section 12.6); a further page ("Load
-  // more", an action of the person) keeps the rows read so far with its failure above them
+  // a first page that could not be read is the shared error page (06-web.md section 12.6); a further page
+  // (asked for by scrolling) keeps the rows read so far with its failure above them
   if (!all.ready && all.code !== null) {
     return <LoadError code={all.code} testId="milestones.all.error" retry={all.reload} />;
   }
@@ -554,6 +554,7 @@ export function MilestonesAllScreen() {
       ready={all.ready}
       hasMore={all.next !== null}
       loading={all.loading}
+      failed={all.code !== null}
       onLoadMore={all.more}
       // the scope of the list (one task's milestones) and a further page that could not be read: the rows read so far
       // stay, the failure stands above them

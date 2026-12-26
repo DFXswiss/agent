@@ -199,6 +199,7 @@ interface ReadControl<T> {
   /** The org and the key of what the page shows now (`scope`), the read of it and the context it goes through. */
   org: string;
   load: ((tasks: TasksContext) => Promise<T>) | null;
+  grows: (answer: T) => boolean;
   tasks: TasksContext;
   /** The number of the newest read started; an answer of an older one is dropped. */
   seq: number;
@@ -229,11 +230,14 @@ export function useOpenCounts(
  *  comment says: again on every live frame `pulls` of the org, on "Reload" and as the visible-only fallback, one read
  *  at a time with at most one follow-up. A new org or key reads at once, and an answer of an older one is dropped, so a
  *  live refresh keeps what the page shows selected. `load` is the read of the current org and key, null while the page
- *  cannot name it yet: then nothing is read, and the first read starts with it. */
+ *  cannot name it yet: then nothing is read, and the first read starts with it. A failed read drops the answer it
+ *  replaced; only while the page asks for more than the answer holds (`grows`: a further page of a list) the answer
+ *  stays beside the error, which goes with the next answer or `reload`. */
 export function useOrgRead<T>(
   org: string,
   key: string,
   load: ((tasks: TasksContext) => Promise<T>) | null,
+  grows: (answer: T) => boolean = () => false,
 ): OrgRead<T> {
   const { app } = useAppEnv();
   const changes = useChanges(org);
@@ -248,6 +252,7 @@ export function useOrgRead<T>(
   const control = useRef<ReadControl<T>>({
     org: scope,
     load,
+    grows,
     tasks: app.tasks,
     seq: 0,
     running: null,
@@ -277,13 +282,12 @@ export function useOrgRead<T>(
           if (current()) setState({ org: target, answer, error: null, readAt: Date.now() });
         },
         (failure: unknown) => {
-          if (current())
-            setState((before) => ({
-              org: target,
-              answer: null,
-              error: sendErrorCode(failure),
-              readAt: before?.org === target ? before.readAt : null,
-            }));
+          if (!current()) return;
+          setState((before) => {
+            const mine = before?.org === target ? before : null;
+            const kept = mine !== null && mine.answer !== null && c.grows(mine.answer) ? mine.answer : null;
+            return { org: target, answer: kept, error: sendErrorCode(failure), readAt: mine?.readAt ?? null };
+          });
         },
       )
       .finally(() => {
@@ -306,6 +310,7 @@ export function useOrgRead<T>(
   // frame of the org
   // the newest `load` of the current org and key, read by the next read that starts
   control.current.load = load;
+  control.current.grows = grows;
   useEffect(() => {
     const c = control.current;
     c.tasks = app.tasks;
@@ -317,8 +322,13 @@ export function useOrgRead<T>(
   }, [app, scope, ready, changes, request]);
   // the fallback (module comment): a read it asks for while one runs is the one follow-up of `request`
   useFreshReload(app.store, request, FALLBACK_MS, { focus: true });
+  const reload = useCallback(() => {
+    // an answer that stayed beside an error: the error goes with the read that is asked for
+    setState((before) => (before !== null && before.answer !== null ? { ...before, error: null } : before));
+    request();
+  }, [request]);
   const mine = state?.org === scope ? state : null;
-  return { answer: mine?.answer ?? null, error: mine?.error ?? null, readAt: mine?.readAt ?? null, reload: request };
+  return { answer: mine?.answer ?? null, error: mine?.error ?? null, readAt: mine?.readAt ?? null, reload };
 }
 
 /** The count of one repository: the number, or a dash where the hub holds none (a zero the hub counts is a zero). */

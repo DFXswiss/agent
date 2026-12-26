@@ -45,6 +45,7 @@ import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { putSealed, sealed, setSwitch } from '../../core/work/fixtures';
 import { taskRow, taskWorld, type TaskWorld } from '../../core/tasks/world';
 import { appStandIn } from '../app-stand-in';
+import { readOn } from '../reach';
 import { WEB_DIR } from '../../helpers';
 
 // a reader of two workgroups: the choice of the runs' workgroup is shown (`readableWorkgroups` of the log otherwise)
@@ -1011,14 +1012,15 @@ describe('the full lists of the rules', () => {
       expect(screen.getByTestId('automation.org.all.page.read')).toHaveAttribute('data-read', 'true'),
     );
     expect(screen.getAllByTestId('automation.org.all.item')).toHaveLength(3);
-    fireEvent.click(await screen.findByRole('button', { name: /load more/i }));
+    await screen.findByTestId('automation.org.all.page.rows.older');
+    readOn('automation.org.all.page.rows');
     await waitFor(() => expect(screen.getAllByTestId('automation.org.all.item')).toHaveLength(5));
     const list = t.client.of(`GET /v1/orgs/${t.org}/rules`);
     expect(list.at(-1)!.target).toContain(`before=${id(101)}`);
     t.client.on(`GET /v1/orgs/${t.org}/rules`, () => {
       throw new HubError('unavailable', 503);
     });
-    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    readOn('automation.org.all.page.rows');
     // the failed next page is said by the shared read state above the rows read before, with "Reload"
     const failed = await screen.findByTestId('automation.org.all.more.failed');
     expect(failed).toHaveTextContent('could not be read');
@@ -2649,11 +2651,11 @@ describe('the prefixes, the read state and "New rule" after a write, a re-read o
     hub(t, { live: [rule(t, id(1))], archived, page: 2 });
     mount(t, `${org(t)}/all`);
     await waitFor(() => expect(screen.getAllByTestId('automation.org.all.item')).toHaveLength(3));
-    expect(screen.getByRole('button', { name: /load more/i })).toBeInTheDocument();
+    expect(screen.getByTestId('automation.org.all.page.rows.older')).toBeInTheDocument();
     act(() => stranger(t));
     expect(await screen.findByTestId('automation.org.all.not-open')).toBeInTheDocument();
     expect(screen.queryAllByTestId('automation.org.all.item')).toHaveLength(0);
-    expect(screen.queryByRole('button', { name: /load more/i })).toBeNull();
+    expect(screen.queryByTestId('automation.org.all.page.rows.older')).toBeNull();
   });
 
   it('keeps no sealed name of a rule in the heading of its page or of its runs once the reader lost the scope', async () => {
@@ -2835,13 +2837,13 @@ describe('the runs of a rule', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Runs of Busy work');
     expect(screen.getAllByTestId('automation.runs.item')).toHaveLength(2);
     expect((screen.getByTestId('automation.runs.page.workgroup') as HTMLSelectElement).value).toBe(OTHER_WG);
-    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    readOn('automation.runs.page.rows');
     await waitFor(() => expect(screen.getAllByTestId('automation.runs.item')).toHaveLength(4));
     expect(t.client.of(`GET /v1/orgs/${t.org}/rules/${RULE}/runs`).at(-1)!.target).toContain(`before=${runId(1)}`);
     t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}/runs`, () => {
       throw new HubError('unavailable', 503);
     });
-    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    readOn('automation.runs.page.rows');
     // the failed next page is said by the shared read state above the runs read before, with "Reload"
     expect(await screen.findByTestId('automation.runs.more.failed')).toHaveAttribute('data-code', 'unavailable');
     expect(screen.getAllByTestId('automation.runs.item')).toHaveLength(4);
@@ -2869,8 +2871,8 @@ describe('the runs of a rule', () => {
     });
     mount(t, `${rulePage(t)}/runs`);
     await waitFor(() => expect(screen.getAllByTestId('automation.runs.item')).toHaveLength(2));
-    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
-    fireEvent.click(screen.getByRole('button', { name: /load more|loading/i }));
+    readOn('automation.runs.page.rows');
+    readOn('automation.runs.page.rows');
     fireEvent.change(screen.getByTestId('automation.runs.page.workgroup'), { target: { value: OTHER_WG } });
     await act(async () => release());
     await waitFor(() => expect(screen.getAllByTestId('automation.runs.item')).toHaveLength(2));
@@ -2916,7 +2918,7 @@ describe('the runs of a rule', () => {
     mount(t, `${rulePage(t)}/runs`);
     await waitFor(() => expect(shown()).toEqual([runId(0), runId(1)]));
     // A's next page is on its way when the reader goes to B and, before B answered, back to A
-    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    readOn('automation.runs.page.rows');
     choose(OTHER_WG);
     await waitFor(() => expect(shown()).toEqual([]));
     await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/rules/${RULE}/runs`)).toHaveLength(3));
@@ -2932,7 +2934,7 @@ describe('the runs of a rule', () => {
     expect(screen.getByTestId('automation.runs.page.read')).toHaveAttribute('data-read', 'false');
     await act(async () => releaseFirst());
     await waitFor(() => expect(shown()).toEqual([runId(9)]));
-    expect(screen.queryByRole('button', { name: /load more/i })).toBeNull();
+    expect(screen.queryByTestId('automation.runs.page.rows.older')).toBeNull();
   });
 
   it('says an empty full list of runs, a failed read and the state of the reader', async () => {

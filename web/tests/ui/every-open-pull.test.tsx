@@ -15,6 +15,7 @@ import { STATES } from '../../src/core/repos/openAll';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { explained } from './explained';
+import { readOn } from './reach';
 
 const ROUTES = [...entryRoutes, ...workgroupRoutes] as never as { path: string; element: never }[];
 const TASK = '0190f000-0000-7000-8000-0000000000a1';
@@ -241,7 +242,7 @@ describe('every open pull request on the one page', () => {
     expect(within(feature).getByTestId('pulls.every.feature.total')).toHaveTextContent('100 open');
     // the empty release list says so
     expect(await screen.findByTestId('pulls.every.release.empty')).toHaveTextContent('No open release pull request');
-    fireEvent.click(within(feature).getByTestId('pulls.every.feature.rows.load-more'));
+    readOn('pulls.every.feature.rows', feature);
     await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(2));
     expect(reads(served).at(-1)!.get('after')).toBe(id(1));
     fireEvent.click(within(feature).getByTestId('pulls.every.feature.all'));
@@ -250,6 +251,30 @@ describe('every open pull request on the one page', () => {
     });
     expect(within(feature).getByTestId('pulls.every.feature.capped')).toHaveTextContent(`first ${MAX_PAGES}`);
     expect(within(feature).queryByTestId('pulls.every.feature.all')).toBeNull();
+  });
+
+  it('keeps the rows when a further page fails, and reads it again with "Try again"', async () => {
+    const t = await taskWorld();
+    switches(t);
+    let fail = true;
+    serve(t, (query) => {
+      if (query.get('kind') === 'release') return { total: 0, uncounted: 0, pulls: [], more: false, next: null };
+      if (query.get('after') === null) return { total: 2, uncounted: 0, pulls: [row(1)], more: true, next: id(1) };
+      if (fail) throw new Error('down');
+      return { total: 2, uncounted: 0, pulls: [row(2)], more: false, next: null };
+    });
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
+    const feature = await screen.findByTestId('pulls.every.feature');
+    await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(1));
+    readOn('pulls.every.feature.rows', feature);
+    const retry = await within(feature).findByTestId('pulls.every.feature.rows.retry');
+    expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(1);
+    expect(within(feature).getByTestId('pulls.every.feature.total')).toHaveTextContent('2 open');
+    expect(within(feature).queryByTestId('pulls.every.feature.failed')).toBeNull();
+    fail = false;
+    fireEvent.click(retry);
+    await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(2));
+    expect(within(feature).queryByTestId('pulls.every.feature.rows.retry')).toBeNull();
   });
 
   it('renders at most ONE_PAGE_MAX_ROWS rows of a list, below the window of a table (KOR-35)', async () => {
@@ -276,7 +301,7 @@ describe('every open pull request on the one page', () => {
     expect(ONE_PAGE_MAX_ROWS).toBe(50);
     let moves = 0;
     while (within(feature).queryByTestId('pulls.every.feature.rows.older') !== null && moves < 10) {
-      fireEvent.click(within(feature).getByTestId('pulls.every.feature.rows.older'));
+      readOn('pulls.every.feature.rows', feature);
       moves += 1;
       expect(shown().length).toBeLessThanOrEqual(ONE_PAGE_MAX_ROWS);
     }

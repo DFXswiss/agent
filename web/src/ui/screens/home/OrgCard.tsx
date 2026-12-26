@@ -155,6 +155,7 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
               taskKeys={false}
               layout="list"
               card={false}
+              byHand
               empty={<p className="px-4 pb-4 text-sm text-gray-600">{t('home.org.empty')}</p>}
             />
           </div>
