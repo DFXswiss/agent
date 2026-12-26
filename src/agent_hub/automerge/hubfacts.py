@@ -736,8 +736,10 @@ def _without_hub_status(
 async def _check_facts(
     read: Any, rules: Mapping[str, Any], repo: str, number: int, *, pull: Mapping[str, Any],
     config: Mapping[str, Any], head: str, base_ref: str, verdicts: frozenset[str], triage: bool = False,
+    files: list[dict[str, Any]] | None,
 ) -> tuple[dict[str, Any], Checked]:  # fmt: skip
-    """`checks`, `light_missing`, `red_checks`, `migrations`, what the lifecycle still waits for by name
+    """`checks`, `light_missing`, `red_checks`, `migrations` (the hub's own judgement of the changed `files`,
+    `rules.migrations.state`), what the lifecycle still waits for by name
     (`checks.LIFECYCLE_OPEN`, only when something is open), the checks the lifecycle ignores (`checks.IGNORED`, only
     when there are some, for the governed release alone) and what the link's named checks need (`Checked`:
     `automerge._check_facts`, `lifecycle_of`, `ignored_suites`), the hub's own `check_details` (the module of that
@@ -753,7 +755,9 @@ async def _check_facts(
         both = (head_lists[0] + merge_lists[0], head_lists[1] + merge_lists[1])
     try:
         migrations = (
-            "failure" if head_lists is None else await rules["migrations"].state(read, repo, base_ref, head_lists[1])
+            "failure"
+            if head_lists is None
+            else await rules["migrations"].state(read, repo, base_ref, head_lists[1], files)
         )
     except GitHubAppError as error:
         _swallow(error)
@@ -1159,7 +1163,7 @@ async def build(
     verdicts = rules["policy"].own_verdicts(base_ref)
     found, checked = await _check_facts(
         read, rules, repo, number, pull=pull, config=config, head=head, base_ref=base_ref, verdicts=verdicts,
-        triage=triage,
+        triage=triage, files=files,
     )  # fmt: skip
     light_missing, red = found.pop("light_missing"), found.pop("red_checks")
     facts.update(found)

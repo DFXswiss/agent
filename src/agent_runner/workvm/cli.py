@@ -75,7 +75,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC
 from pathlib import Path
@@ -495,7 +495,7 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
     _require_slots(config)
     machine = default_machine()
     run, out = machine.run, ctx.out
-    planned = _served(machine, _slot_accounts(config)) if args.keep_running else _slot_accounts(config)
+    planned = _proven(machine, config) if args.keep_running else _slot_accounts(config)
     names = [account for _, account, _ in planned]
     sudoers_text = accounts.sudoers(args.runner_account, names)
     firewall.render([], None, args.bandwidth_mbit)  # validates the bandwidth before anything changes
@@ -542,9 +542,9 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
     # start there), then their processes - their VMs - end, while the old anchor still names them; the new anchor
     # blocks them entirely. The running daemon keeps its slot number until it restarts: starts there fail meanwhile.
     retired = _retired(config, run, len(planned))
-    if args.keep_running:
-        _refuse_running(machine, [account for account, _ in retired])
     wrapped = {slot.account: slot.uid for slot in slots}  # the UIDs written in: no lookup per call
+    if args.keep_running:
+        _refuse_retiring(machine, wrapped, retired)
     machine.write_file(accounts.WRAPPER_PATH, accounts.wrapper_script(wrapped), 0o755)
     out.fact("workvm.install", {"step": "wrapper", "path": accounts.WRAPPER_PATH})
     machine.write_file(accounts.SUDOERS_PATH, sudoers_text, 0o440)
@@ -594,14 +594,15 @@ def _refuse_running(machine: Machine, retired: Sequence[str]) -> None:
 
 def _served(machine: Machine, planned: Sequence[tuple[int, str, int]]) -> Sequence[tuple[int, str, int]]:
     """The slots an installation no person started keeps: those of `planned` a runner counts at its start
-    (`service.installed_slots`: from the first one on, as the installed wrapper names them, or beside a wrapper without
-    a table those whose account exists). A slot more would load an anchor the runner that just started does not know
-    (`anchor_mismatch`), and it would end every work VM; so more slots come only with `agent-runner workvm install`,
-    before a restart. All of `planned` on a device where none is installed yet, which is one without a wrapper; beside
-    a wrapper that names none of them (another `vm_prefix`, or no answer about the accounts) nobody can tell which
-    slots serve: `workvm_slots_busy unknown`."""
+    (`service.installed_slots`: from the first one on, as the installed wrapper names them). A slot more would load an
+    anchor the runner that just started does not know (`anchor_mismatch`), and it would end every work VM; so more slots
+    come only with `agent-runner workvm install`, before a restart. Without a wrapper those whose account exists, or all
+    of `planned` on a device where none is installed yet. Beside a wrapper that names none of them (another `vm_prefix`)
+    or that has no table (an older installation), nobody can tell which slots serve: `workvm_slots_busy unknown`."""
     wrapper = _read_or_none(machine, accounts.WRAPPER_PATH)
     named = accounts.wrapper_accounts(wrapper or "")
+    if wrapper is not None and named is None:
+        raise RunnerError("workvm_slots_busy", "unknown")
     kept: list[tuple[int, str, int]] = []
     for slot in planned:
         if not (slot[1] in named if named is not None else _uid(machine.run, slot[1]) is not None):
@@ -610,6 +611,40 @@ def _served(machine: Machine, planned: Sequence[tuple[int, str, int]]) -> Sequen
     if not kept and wrapper is not None:
         raise RunnerError("workvm_slots_busy", "unknown")
     return kept or planned
+
+
+def _require_known(machine: Machine, found: Mapping[str, int]) -> None:
+    """A lookup without an answer looks like a missing account. `workvm_slots_busy unknown` unless `found` (account:
+    UID) holds every slot the installed wrapper names, with its UID, and every UID the installed anchor blocks: a slot
+    left out would change the boundary without a word."""
+    named = accounts.wrapper_accounts(_read_or_none(machine, accounts.WRAPPER_PATH) or "") or {}
+    blocked = firewall.retired_uids(_read_or_none(machine, firewall.ANCHOR_PATH) or "")
+    if any(found.get(account) != uid for account, uid in named.items()) or not blocked <= set(found.values()):
+        raise RunnerError("workvm_slots_busy", "unknown")
+
+
+def _there(
+    machine: Machine, config: Config, planned: Sequence[tuple[int, str, int]]
+) -> tuple[list[tuple[str, int]], list[tuple[str, int]]]:
+    """The accounts (account, UID) that exist of `planned` and beyond it (`_retired`), proven (`_require_known`)."""
+    slots = [(account, uid) for _, account, _ in planned if (uid := _uid(machine.run, account)) is not None]
+    retired = _retired(config, machine.run, len(planned))
+    _require_known(machine, dict([*slots, *retired]))
+    return slots, retired
+
+
+def _proven(machine: Machine, config: Config) -> Sequence[tuple[int, str, int]]:
+    """The slots of an installation no person started (`_served`), before it changes anything: a slot whose lookup gave
+    no answer would be made anew."""
+    planned = _served(machine, _slot_accounts(config))
+    _there(machine, config, planned)
+    return planned
+
+
+def _refuse_retiring(machine: Machine, slots: Mapping[str, int], retired: Sequence[tuple[str, int]]) -> None:
+    """Right before the boundary changes: the accounts are looked at again, and none that goes runs a VM."""
+    _require_known(machine, {**slots, **dict(retired)})
+    _refuse_running(machine, [account for account, _ in retired])
 
 
 def check_slots(ctx: Any, *, restarts: bool = True) -> int:
@@ -627,9 +662,7 @@ def check_slots(ctx: Any, *, restarts: bool = True) -> int:
     config: Config = ctx.config(require=frozenset())
     _require_slots(config)
     machine = default_machine()
-    planned = _served(machine, _slot_accounts(config))
-    slots = [(account, uid) for _, account, _ in planned if (uid := _uid(machine.run, account)) is not None]
-    retired = _retired(config, machine.run, len(planned))
+    slots, retired = _there(machine, config, _served(machine, _slot_accounts(config)))
     blocked = firewall.retired_uids(_read_or_none(machine, firewall.ANCHOR_PATH) or "")
     leaving = [account for account, uid in retired if uid not in blocked]
     changed = [*leaving, *(account for account, uid in slots if uid in blocked)]

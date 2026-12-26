@@ -1516,11 +1516,15 @@ def logout(account: Account, args: Any, _context: Context) -> dict[str, Any]:
             body.pop(name, None)
 
     revoke_at = [REVOKE_AT]
+    fallback: dict[str, str] = {}
 
     def program_edit(body: dict[str, Any]) -> None:
-        """Only the owner's words and the account's address stay, with why there is no token (`logged_out`)."""
+        """Only the owner's words and the account's address stay, with why there is no token (`logged_out`); the answer
+        names why that address is the stored one (`subaddresses.address_fallback`)."""
         kept = {name: body[name] for name in LIMITS if name in body}
         email = subaddresses.program_address(body)
+        fallback.clear()  # a second attempt opens a newer version
+        fallback.update(subaddresses.fallback_field(subaddresses.address_fallback(body)))
         body.clear()
         body.update(kept, relogin="logged_out")
         if email is not None:
@@ -1528,7 +1532,7 @@ def logout(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         revoke_at[0] = PROGRAM_REVOKE_AT
 
     result = change(account, uuid_argument(args.id), edit, program_edit=program_edit)
-    return {**result, "status": "not_logged_in", "revoke_at": revoke_at[0]}
+    return {**result, "status": "not_logged_in", "revoke_at": revoke_at[0], **fallback}
 
 
 def use(account: Account, args: Any, _context: Context) -> dict[str, Any]:
@@ -1642,7 +1646,7 @@ class OwnNames:
         self.addresses: dict[str, object] = {}
         """The hub's `address` of each subscription of another owner the list holds, by its ID."""
         self.opener = subaddresses.Opener(account)
-        self.program: tuple[str, str | None] | str | None = None
+        self.program: subaddresses.Program | str | None = None
         self.program_read = False
 
     def get(self, record_id: str) -> dict[str, Any]:

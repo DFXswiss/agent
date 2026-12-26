@@ -254,6 +254,9 @@ The read of the commit before it (R-084, R-095 and the first request of R-103) i
 Amended on 2026-12-23 (#2187): S1c asks GitHub to redeliver the missing deliveries of the App's webhooks behind the switch `github_delivery_redelivery`, bounded per App's JWT, the identity GitHub counts them against: 4 a pass and 240 in the estimated rolling hour, which lets a real 60 minutes hold up to 360 at a run every 30 seconds and always fewer than 480, below GitHub's 500 an hour.
 S1c lists and redelivers no organization webhook, since that needs the exception from E-62 and KM-36 that is not granted.
 So the plan's bound of 90 seconds from the listing to the stored redelivery holds for the first 4 of a pass, and a larger burst takes longer ([github-request-inventory.md](../github-request-inventory.md), section 8, S1).
+Amended on 2026-12-26 (#2887): a missing reading of the App's remaining budget no longer slows the ledger to one page and one redelivery a pass, which left missing deliveries of a busy webhook open for hours.
+While GitHub's answers name no budget, the ledger's own bound stands in for the floor: at most 2 040 requests of its own in any 60 minutes per App, the most its design sends, counted in the hub process.
+A missing reading is therefore no reason of an unhealthy webhook any more; a reached bound shows as `throttled` ([github-request-inventory.md](../github-request-inventory.md), section 8, S1).
 
 Amended on 2026-12-24 (#2403): the packages follow [pull-request-records.md](../pull-request-records.md) and are planned for the switch `records_decide` on; while it is off, everything works as today.
 No package adds a mirror, a comparison, a cache or batching for A38 review comments, local CI reports, visual reviews, closing comments or notices; other pull requests (#2345, #2347) convert those places, and no package changes their files.
