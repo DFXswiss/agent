@@ -8,7 +8,8 @@
 //   "Optimize processes" (ADR-097 section 6); a user without write access anywhere sees a short note instead.
 // - The organization card (`OrgCard.tsx`): the five task states as its tiles, the page's one summary (C14: five
 //   figures), each tile the switch of its list in the card.
-// - "Model availability" (`ModelAvailability.tsx`): the compact workspace figure and its trend, a card of its own.
+// - "Model availability" (`ModelAvailability.tsx`): the compact workspace figure and the two charts of "My
+//   subscriptions" one below the other, a card of its own.
 // - The open deploy requests that wait for the reader's approval (`DeployApprovals.tsx`, ADR-849 section 7), shown only
 //   while there is one; the list "Needs a decision" of the sub-page starts with them as well.
 // - "Waiting for you" and "My tasks" (`HomeCards.tsx`).

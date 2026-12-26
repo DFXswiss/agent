@@ -1,6 +1,7 @@
 # ADR-896: Every member of a workspace sees the whole use of the workspace's subscriptions
 
 Status: Accepted (2026-12-10)
+Amended 2026-12-26 by [ADR-1189](1189-start-page-net-free.md) section 11: the chart "Token use per hour" (§6, §8) also stands on the start page, from the same reads and component.
 
 - [KONZEPT](../KONZEPT.md): [E-75](../KONZEPT.md#e-75), [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no
@@ -118,7 +119,7 @@ Asked which way to go, the owner decided on
       A bar has at most four parts, one per series
       colour of the theme: a split with more than four lines comes with the hub's sum of all lines after its first
       three (`people_rest`, `categories_rest`), which the client draws as one part ("n further people").
-      The web client draws it on "My subscriptions" for
+      The web client draws it on "My subscriptions" and on the start page (ADR-1189 §11) for
       the active organization, split per person (the default) or per access kind, with the total and the first people
       above the bars and the link to "Who used how much" (06-web.md §4.0).
    c. **Who sees what.**

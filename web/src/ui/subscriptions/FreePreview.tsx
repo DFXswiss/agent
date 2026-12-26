@@ -54,7 +54,7 @@ export function ChartWithPreview({
   readonly now: number;
   /** The (i) of the chart beside its title. */
   readonly info: ReactNode;
-  /** The time axis the chart below shares while the switch is off (`useCourse`); with the preview, its `span`. */
+  /** The time axis the chart below shares (`useCourse`), with the preview the preview's `span`. */
   readonly axis?: ChartAxis | undefined;
   /** The form of the start page of net free (ADR-1189): no milestones "When free again" (they stay on "My
    *  subscriptions") and the control "Data table" out of sight until it has the keyboard focus (`Chart.quietTable`). */
@@ -71,6 +71,7 @@ export function ChartWithPreview({
         title={title}
         info={info}
         quietTable={compact}
+        fullSpark
         data={data}
         labels={labels}
         format={percent}
@@ -78,7 +79,7 @@ export function ChartWithPreview({
         formatTime={(seconds) => logTime(seconds * 1000, { locale, timeZone: localTimeZone(), now: Date.now() })}
         formatTick={units.tick}
         yMax={TOP}
-        axis={ahead === null ? axis : undefined}
+        axis={axis}
         preview={
           ahead === null
             ? undefined

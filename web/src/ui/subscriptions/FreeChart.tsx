@@ -1,6 +1,6 @@
 // The course of "net x% free" at the top of "My subscriptions", above the categories (ADR-091 section 3c, 2026-12-02):
 // a line per category and provider the page lists – "DFX Workspace · Claude", "View only · Claude" – (y the share left in
-// percent, 0 to 100 %; x the time), the legend and the tooltip with the exact value and time (uPlot, wide screens), a sparkline of every line on a phone, and
+// percent, 0 to 100 %; x the time), the legend and the tooltip with the exact value and time (uPlot, wide screens), a drawing over the full width of the card below 861 px, and
 // the accessible data table; a step without a measurement is a gap. Course and previews are the hub's (`history`,
 // `ahead` and `preview` of the summary, `core/subscriptions/summary.ts`, ADR-091 sections 3c and 3d) in the variant of
 // the switch "Fable" of the page; the page reads the summary with the window of the chosen range and its lead step,
@@ -8,7 +8,7 @@
 // chosen range is there. The hub sends the course in pages of subscriptions (SUB-COURSE-PAGED): until the last one is
 // read, the chart draws the course of the pages so far and says above it how many subscriptions it counts of how many.
 import '../../core/i18n/lazy/monitoring';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { formatNumber } from '../../core/i18n';
 import type { ChartData } from '../../core/monitoring/series';
 import { providerName } from '../../core/subscriptions/subscriptions';
@@ -22,6 +22,7 @@ import {
   withoutLead,
   withPreview,
 } from '../../core/subscriptions/summary';
+import { axisGutter } from '../charts/gutter';
 import { RangeSwitch } from '../charts/RangeSwitch';
 import type { ChartAxis } from '../charts/types';
 import { Explain } from '../responsive/Explain';
@@ -70,13 +71,15 @@ export function useCourse(variant: Variant, ready: boolean, foresee: boolean): C
   const chart = ready ? variant.history : null;
   const ahead = ready && foresee ? variant.ahead : null;
   const now = t('subscriptions.preview.now');
+  // both charts begin their plots at the same x, however wide the labels of their value axes are
+  const [gutter] = useState(axisGutter);
   return useMemo(() => {
     if (chart === null) return { data: null, ahead, axis: undefined };
     if (ahead !== null)
       return {
         data: withPreview(chart, ahead),
         ahead,
-        axis: { span: centred(ahead), ahead: { from: ahead.from / 1000, now } },
+        axis: { span: centred(ahead), ahead: { from: ahead.from / 1000, now }, gutter },
       };
     // the last step of the course holds now: the axis ends where it ends, so the hours of that step stay on it
     const data = withoutLead(chart);
@@ -88,9 +91,9 @@ export function useCourse(variant: Variant, ready: boolean, foresee: boolean): C
       axis:
         lead === undefined || start === undefined || last === undefined
           ? undefined
-          : { span: [start, last + start - lead] },
+          : { span: [start, last + start - lead], gutter },
     };
-  }, [chart, ahead, now]);
+  }, [chart, ahead, now, gutter]);
 }
 
 /** The one row above the charts: the range and the switch "Preview", both for both charts. */

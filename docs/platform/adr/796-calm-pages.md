@@ -5,6 +5,7 @@ the top, the list closed; C6, C2 and the row of section 5)
 Amended 2026-12-14 by [ADR-1189](1189-start-page-net-free.md) (section 9): while the feature `start_net_free` is on, the start page of WP-1 is the start page of net free.
 Amended 2026-12-15 by [ADR-1291](1291-device-capacity-on-the-start-page.md) (section 9): while the feature `start_device_capacity` is on, that start page also shows the device capacity, open (C6), and may be higher (C2).
 The amendment of 2026-12-17 by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) (section 4), which let the page `/o/:org/open-pulls` go without a summary (C14) and without "Show all" (C3) and be higher (C2), is withdrawn by the owner's decision of 2026-12-18: that page keeps every criterion like every other page.
+Amended 2026-12-26 by [ADR-1189](1189-start-page-net-free.md) section 11 (sections 8 and 9): the two charts of the subscriptions stand one below the other at every width, on `/subscriptions` and on the start page, which may be higher for it (C2).
 Amended 2026-12-19 by the owner's order of the open pull requests over time ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 8; section 10): that page shows its chart open at the very top, above its summary (C6, C14); every other criterion stays.
 Amended 2026-12-21 by the owner's order of one complete page ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 9): while the feature `pulls_one_page` is on, `/o/:org/pulls` is the owner's exception to C6 and C14 and to the calm overview, the page that shows everything (`data-calm-page="full-list"`), and the workgroup pages lead there.
 Amended 2026-12-26 by the owner's order of at most ten entries per list ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 12; section 12 here): C3 holds for every page that shows anything else beside the list, C4 loads while scrolling, and `/o/:org/pulls` has no exception to C3 any more.
@@ -525,7 +526,7 @@ For this page only, therefore:
    Directly below them stand the two charts of
    [ADR-091](091-subscriptions-at-a-glance.md) §3c and SUB-HOURS ("net free" over time and the token use per hour)
    with their range switch, open, without a click and without a parameter, one below the other (point 6), on a phone
-   with a sparkline per line, as before.
+   with a drawing over the full width of the card each ([ADR-1189](1189-start-page-net-free.md) section 11).
    This is an exception to C6 for these two charts: on this
    page they are the main content, not a detail.
 2. The list of the ten least free subscriptions is closed behind one line "Show subscriptions (n)" (a disclosure,
@@ -584,6 +585,9 @@ While the switch is off, WP-1 holds as built.
 The owner ordered on 2026-12-15 that the chart "Net free over time" of the devices stand on that start page as well, directly below the chart of the subscriptions, with the hourly charts of the used device capacity below it (quoted in [ADR-1291](1291-device-capacity-on-the-start-page.md)).
 While the feature `start_device_capacity` is on, these charts stand open there between the chart of the subscriptions and the summary of the tasks, each part under its heading: the exception of section 8 point 1 to C6 holds for them as well, and the page may be higher than C2 allows, as "My subscriptions" may (section 8 point 6).
 No figure of their own is added: the page keeps its six figures (C14).
+
+The two charts of the subscriptions never stand side by side, and the second one, "Token use per hour", stands on the start page as well ([ADR-1189](1189-start-page-net-free.md) section 11).
+Both stand open there in the card "Model availability", whatever `start_net_free`: the exception of section 8 point 1 to C6 holds for both, and the page may be higher than C2 allows in both its forms.
 
 ### 10. Amendment 2026-12-19: the open pull requests over time
 
