@@ -8,7 +8,7 @@ allow. No production row was read: the figure is an estimate above production's.
 
 Measured are the reads, the writes and the deletion of the documents, the refusal of a session of a task, the versions
 of the state (`GET /v1/me/audit?credential=`: the newest page, the largest page, a page deep in the history and another
-person's record) and the rotation that seals all four documents again. Each figure is taken twice: from the request to
+person's record), the same list without that filter and the rotation that seals all four documents again. Each figure is taken twice: from the request to
 the last byte at the client, and by the hub itself (`agent_hub.http.timing`, the measure of ADR-1191 section 2) with
 the longest statement; the bound holds for both."""
 
@@ -48,11 +48,11 @@ BODIES: dict[str, Json] = {
 _AUDIT = """
 INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, target_kind, target_id, detail,
   prev_hash, hash)
-SELECT h.seq + i, h.at + i * interval '1 millisecond', %(user)s, 'user',
+SELECT h.seq + i, h.at + i * interval '1 millisecond', %(user)s::uuid, 'user',
   CASE WHEN i %% %(every)s < 6 THEN 'credential.put' ELSE 'read.org.audit' END, 'ok',
   CASE WHEN i %% %(every)s < 6 THEN NULL ELSE %(org)s::uuid END,
   CASE WHEN i %% %(every)s < 6 THEN 'credential' END,
-  CASE WHEN i %% %(every)s = 0 THEN %(record)s WHEN i %% %(every)s < 6 THEN gen_random_uuid()::text END,
+  CASE WHEN i %% %(every)s = 0 THEN %(record)s::text WHEN i %% %(every)s < 6 THEN gen_random_uuid()::text END,
   CASE WHEN i %% %(every)s < 6
     THEN jsonb_build_object('kind', 'orchestrator_state', 'version', 1 + i / %(every)s, 'owner_kind', 'user')
     ELSE '{}'::jsonb END,
@@ -63,9 +63,8 @@ FROM (SELECT seq, hash, at FROM hub.audit ORDER BY seq DESC LIMIT 1) h, generate
 """Stand-in rows after the head, as in `tests/platform/hub/audit_api/test_verify_timing.py`: linked, no audit hashes."""
 _RECORDS = """
 INSERT INTO hub.credential
-SELECT (jsonb_populate_record(c, jsonb_build_object('id', gen_random_uuid(), 'owner_id', gen_random_uuid(),
-  'kind', 'personal_rules'))).*
-FROM hub.credential c, generate_series(1, %(count)s) i WHERE c.id = %(record)s
+SELECT (jsonb_populate_record(c, jsonb_build_object('id', gen_random_uuid(), 'owner_id', gen_random_uuid()))).*
+FROM hub.credential c, generate_series(1, %(count)s) i WHERE c.id = %(record)s::uuid
 """
 
 
@@ -135,6 +134,7 @@ def test_the_calls_of_the_mission_answer_within_100_ms(
     deep = encode_before(int(newest[0]["seq"]) - ROWS // 2)
     figures = {
         f"GET {path}": slowest(lambda: status(writer.browser.get(path), 200)),
+        f"GET {audit} (every row of the account)": slowest(lambda: status(writer.browser.get(audit), 200)),
         f"GET {audit}?credential= (the newest page)": slowest(lambda: versions(writer, 50)),
         f"GET {audit}?credential= (200 versions)": slowest(lambda: versions(writer, 200, limit="200")),
         f"GET {audit}?credential= (deep in the history)": slowest(lambda: versions(writer, 50, before=deep)),
