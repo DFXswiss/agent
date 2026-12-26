@@ -160,6 +160,7 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    Until it restarts it still counts the old slot
    number: its boundary check expects rules for slots the anchor no longer has (`anchor_mismatch`), so it tears
    down its running work VMs at once and starts none (fail-closed; plan the shrink when no work VMs run).
+   An update the device started itself ends no VM: while one runs in a slot beyond the new number it changes nothing there and ends with `workvm_slots_busy` ([platform-release.md §4](platform-release.md#4-faults)).
 
    What an update does to running work VMs (HOT-57):
    - The pf boundary stays closed in every step: the new anchor is loaded fail-closed before the watcher is reloaded

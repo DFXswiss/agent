@@ -43,6 +43,7 @@ import io
 import json
 import os
 import plistlib
+import re
 import runpy
 import shutil
 import signal
@@ -246,6 +247,9 @@ class FakeDevice:
         self.clone_lies = False
         """The runner account changed its clone: it names another version, script and checksum."""
         self.workvm_rc = 0
+        self.workvm_stderr = ""
+        self.pip_takes = 0.0
+        """The clock time the packages of a new release take."""
         self.accounts = {"HOME": "/var/runner-home", "USER": "runner", "LOGNAME": "runner", "SHELL": "/bin/zsh"}
         """What launchd sets for the runner account (`System.account`)."""
         self.looked_up: list[str] = []
@@ -387,12 +391,13 @@ class FakeDevice:
             if ru.GIT in argv:
                 own = argv.index("--git-dir") + 1
                 assert argv[own] == str(self.service / "repo.git")
-                self.asked.append(argv[-1])
+                if ":" in argv[-1]:
+                    self.asked.append(argv[-1])
                 return self.as_user(["git", "-C", *argv[own:]])
             assert f"AGENT_RUNNER_HOME={self.home}" in argv
             own = ru.INSTALL_BOOT in argv
             self.installs.append(argv[argv.index(sys.executable) if own else argv.index("agent_runner") + 1 :])
-            return ru.Done(self.workvm_rc)
+            return ru.Done(self.workvm_rc, "", self.workvm_stderr)
         assert argv[0] == "launchctl"
         return self.launchctl(argv[1:])
 
@@ -515,6 +520,8 @@ class FakeDevice:
         assert word in ("python", "python3.12"), argv
         if argv[1:3] == ["-m", "venv"]:
             (Path(argv[3]) / "bin").mkdir(parents=True)
+        elif argv[1:3] == ["-m", "pip"]:
+            self.now += self.pip_takes
         elif argv[1:3] == ["-c", ru.PLAN_BOOT]:
             return self.components(argv[3:])
         elif argv[1] == "-c" and "write" in argv[2]:  # `record_built`
@@ -798,6 +805,25 @@ def test_an_exact_release_switches_a_runner_it_does_not_change(device: FakeDevic
     assert main(device, "all", "--commit", NEW, "--exact") == 0  # the runner is on it: no second restart
     assert line(device, "release.switch").startswith(f"release.switch commit={NEW[:12]} state=current")
     assert not any(call[:2] == ["launchctl", "bootout"] for call in device.calls)
+
+
+def test_a_run_the_service_would_end_begins_no_switch(device: FakeDevice) -> None:
+    """The service ends a run after two hours: a preparation that took half of it leaves the runner as it is, while a
+    release command, which nothing ends, switches."""
+    device.pip_takes = ru.SWITCH_BY_S + 1
+    assert main(device, "all", "--commit", NEW, "--exact") == 1
+    assert device.lines[-1] == "release.red phase=all reason=switch_too_late exit=1"
+    assert (current(device), device.bootouts) == (OLD, [])
+    assert not any("drain" in call for call in device.calls)
+    assert main(device, "all", "--commit", OTHER) == 0
+    assert current(device) == OTHER
+
+
+def test_a_switch_begun_in_time_ends_before_the_service_would_end_it() -> None:
+    longest = ru.MAX_DRAIN_S + int(ru.DEFAULTS["HEALTH_TIMEOUT_S"]) + ru.STOP_S + ru.PG_STOP_S + ru.MARGIN_S
+    text = (SCRIPT.parent / "self_update.py").read_text(encoding="utf-8")
+    [limit] = re.findall(r"^INSTALL_S = (\d+) \* 60 \* 60$", text, re.MULTILINE)
+    assert ru.SWITCH_BY_S + longest < int(limit) * 3600
 
 
 def with_workvms(device: FakeDevice, quota: str = "400") -> None:
@@ -1270,6 +1296,19 @@ def test_a_device_that_updates_itself_runs_no_file_of_the_runner_account_as_root
     assert not any(str(device.base) in word for word in [*source, *install])
     assert not Path(folder).exists()
     assert "workvm=installed" in line(device, "release.host workvm=")
+
+
+@pytest.mark.parametrize("code", ["workvm_slots_busy name=wvm02", "workvm_sudoers_invalid"])
+def test_an_installation_that_would_end_a_running_vm_names_that(device: FakeDevice, code: str) -> None:
+    """The runner runs the release; the work VM part waits until a person ended the VMs (runbook §4)."""
+    with_workvms(device)
+    device.service.mkdir(exist_ok=True)
+    device.workvm_rc, device.workvm_stderr = 1, f"runner.error code={code}\n"
+    assert main(device, "all", "--commit", NEW, "--exact") == 4
+    reason = "workvm_slots_busy" if "busy" in code else "workvm_install"
+    assert device.lines[-1] == f"release.red phase=all reason={reason} exit=4"
+    assert f"release.host workvm_install_output runner.error code={code}" in device.lines
+    assert current(device) == NEW
 
 
 def test_the_clone_of_the_runner_account_decides_nothing_root_does(mac: FakeDevice) -> None:
@@ -3687,6 +3726,52 @@ def test_a_release_command_notes_the_release_it_starts_to_install(mac: FakeDevic
     mac.healthy[OTHER] = comes_up
     assert main(mac, "all", "--commit", OTHER) == (0 if comes_up else 2)
     assert current(mac) == (OTHER if comes_up else NEW)
+    assert (mac.service / "floor").read_text(encoding="ascii") == OTHER
+
+
+def test_a_release_that_keeps_the_runner_is_noted_too(mac: FakeDevice) -> None:
+    """Its images and host parts are installed; one that waits for its switch is not started yet."""
+    assert main(mac, "all", "--commit", NEW) == 0
+    assert main(mac, "images", "--commit", OTHER) == 1
+    assert "reason=not_switched" in line(mac, "release.red ")
+    assert (mac.service / "floor").read_text(encoding="ascii") == NEW
+    mac.changes = {"runner": False, "golden": True, "workvm": False}
+    assert main(mac, "all", "--commit", OTHER) == 0
+    assert current(mac) == NEW
+    assert (mac.service / "floor").read_text(encoding="ascii") == OTHER
+
+
+def test_the_next_release_command_repairs_a_service_that_cannot_read_its_files(mac: FakeDevice) -> None:
+    assert main(mac, "all", "--commit", NEW) == 0
+    floor, left, result = (mac.service / name for name in ("floor", "not-ready", "result.json"))
+    floor.write_text("damaged", encoding="ascii")
+    result.write_text("{", encoding="utf-8")
+    left.touch()
+    mac.lines.clear()
+    assert main(mac, "plan", "--commit", NEW) == 0
+    assert "host=do" in line(mac, "release.plan ")
+    assert main(mac, "images", "--commit", NEW) == 0
+    assert "release.host update=installed" in mac.lines
+    assert floor.read_text(encoding="ascii") == NEW
+    assert not left.exists()
+    assert not result.exists()
+    mac.lines.clear()
+    assert main(mac, "plan", "--commit", NEW) == 0
+    assert "host=keep" in line(mac, "release.plan ")
+
+
+def test_a_newer_release_started_meanwhile_stops_an_update_the_device_began(mac: FakeDevice) -> None:
+    """A release command noted a newer release after the service's checks and went back; this run asks once more."""
+    assert main(mac, "all", "--commit", NEW) == 0
+    mac.fail["merge-base"] = 1  # what is noted is no part of the release
+    assert main(mac, "all", "--commit", OTHER, "--exact") == 1
+    assert "reason=older_than_installed" in line(mac, "release.red ")
+    assert (mac.service / "floor").read_text(encoding="ascii") == NEW
+    assert current(mac) == NEW
+    [asked] = [call for call in mac.calls if "merge-base" in call]
+    assert asked[-3:] == ["--is-ancestor", NEW, OTHER]
+    assert asked[asked.index("--git-dir") + 1] == str(mac.service / "repo.git")
+    assert main(mac, "all", "--commit", OTHER, "--exact") == 0
     assert (mac.service / "floor").read_text(encoding="ascii") == OTHER
 
 

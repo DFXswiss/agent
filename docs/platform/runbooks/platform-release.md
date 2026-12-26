@@ -589,7 +589,7 @@ An empty `RELEASE_APPROVERS` names no key and changes nothing on a Mac: the serv
 | Reason | What to do |
 |---|---|
 | `service_missing` | set the service up (this section) |
-| `service_not_ready` | its own files are damaged or writable by others: read the service's log, then set it up again |
+| `service_not_ready` | its own files are damaged or writable by others: set it up again, see below |
 | `not_started` | no start within 15 minutes: check the runner's connection, the LaunchDaemon, the service's log and `result.json` |
 | `not_ended` | no end reported within 70 minutes after the start: it may still run, so read `result.json` and the release log first |
 | `key_not_allowed` | the list on this Mac does not hold the approving key: compare the fingerprint, then set the list |
@@ -601,8 +601,12 @@ An empty `RELEASE_APPROVERS` names no key and changes nothing on a Mac: the serv
 | `already_run` | this Mac tried this request before: release again, or use the release command of §1 |
 | `fetch_failed` | the Mac did not reach GitHub: check its network, then use the release command of §1 |
 | `interrupted` | the Mac or the service ended during the update: look at the release log, then use the release command of §1 |
-| `update_timeout` | the update hung for two hours and was ended: look at the release log, then at §4 (`switch_unfinished`) |
+| `update_timeout` | the update hung for two hours and was ended: check that the runner runs, see below |
 | another reason | a line of `runner_update.py`, see §4 (a `+` in it reads `_` here) |
+
+- After `service_not_ready`: read the service's log, then run the release command of this section with the commit production runs and the keys; it writes every file of the service anew.
+- After `update_timeout`: read the last lines of the release log, then `sudo launchctl print system/swiss.dfx.agent-runner`.
+  A runner that is not loaded starts with `sudo launchctl bootstrap system /Library/LaunchDaemons/swiss.dfx.agent-runner.plist`; then see §4 (`switch_unfinished`).
 
 ## 3. The hub's side
 
@@ -673,9 +677,19 @@ The daily backup and the organization exports
 - Line: `reason=update_path` (phase `images`, exit 4)
   - Meaning: root does not look programs up in the daemon's `PATH` for the update service (§2.4): one of its directories, a link to it or a directory above it belongs to someone else than root or the signed-in administrator, or others can write there; a directory that does not exist is fine
   - Action: the new runner runs, the update service stays as it was; correct owner and mode of the directory, or take it out of the daemon's `PATH` (runner-installation.md §1), then release again
-- Line: `reason=update_floor` (phase `switch`, exit 1)
+- Line: `reason=update_floor` (exit 1, or 4 in phase `images` once the runner runs the release)
   - Meaning: the release could not be noted beside the update service's configuration (§2.4)
-  - Action: nothing changed; check the disk and the directory `/Library/Application Support/DFXAgentRunner/update`, then release again
+  - Action: with exit 1 nothing changed, with exit 4 the images and the host parts stay as they were; check the disk and the directory `/Library/Application Support/DFXAgentRunner/update`, then release again
+- Line: `reason=switch_too_late` (phase `all`, exit 1)
+  - Meaning: an update the device started itself needed more than an hour before its switch, so it began none (§2.4)
+  - Action: nothing changed and the release is prepared; find in the release log what took so long, then release again
+- Line: `reason=older_than_installed` (phase `all`, exit 1)
+  - Meaning: a release command started another release on the device after the update service had checked its order (§2.4)
+  - Action: nothing changed; compare the two commits and release the newer one
+- Line: `reason=workvm_slots_busy` (phase `all`, exit 4)
+  - Meaning: the device has fewer work VM slots than before (a larger memory reserve), and a VM still runs in a slot that would go; an update the device started itself ends no VM (§2.4).
+    The line before it names the slot, or `unknown` when the processes could not be read
+  - Action: the new runner runs, the work VM part stays as it was; wait until the VMs of those slots ended, or end them, then run the release command for this device
 - Line: `reason=update_download` (phase `images`, exit 4)
   - Meaning: `self_update.py` of the release did not come from GitHub
   - Action: the new runner runs, the update service stays as it was; check the device's way to `raw.githubusercontent.com`, then release again

@@ -500,11 +500,20 @@ def test_every_try_of_a_fetch_ends_before_the_hub_gives_the_order_up() -> None:
     assert update.SERVE_MAX + su.FRESH < update.START_MAX
 
 
-def test_a_command_that_hangs_ends_with_every_process_it_started(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`git` fetches in processes of its own: none of them goes on after the limit."""
-    monkeypatch.setattr(su, "COMMAND_S", 0.5)
+OWN_SESSION = "import pathlib, subprocess, sys; c = subprocess.Popen(['sleep', '60'], start_new_session=True); "
+OWN_SESSION += "pathlib.Path(sys.argv[1]).write_text(str(c.pid)); c.wait()"
+
+
+@pytest.mark.parametrize("own_session", [False, True])
+def test_a_command_that_hangs_ends_with_every_process_it_started(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, own_session: bool
+) -> None:
+    """`git` fetches in processes of its own, and a health probe of `runner_update.py` leads its own session: none of
+    them goes on after the limit."""
+    monkeypatch.setattr(su, "COMMAND_S", 3)
     child = bench.place.base / "child"
-    done = su.command(bench.place, ["/bin/sh", "-c", f"sleep 60 & echo $! > '{child}'; wait"])
+    shell = ["/bin/sh", "-c", f"sleep 60 & echo $! > '{child}'; wait"]
+    done = su.command(bench.place, [sys.executable, "-c", OWN_SESSION, str(child)] if own_session else shell)
     assert done.returncode == 124
     pid = int(child.read_text())
     for _ in range(100):  # init takes the killed child over and ends it

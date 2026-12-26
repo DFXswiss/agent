@@ -467,6 +467,7 @@ There is no feature switch.
   - the commit GitHub serves is the merge of exactly the approved base and head, with exactly the approved tree;
   - the commit contains the release installed now, and the last one this service or an operator's release command started to install, however that ended: an old approval never brings an older release back.
     The release command notes that commit in a root-owned file beside the service's configuration before it switches; an operator who installs an older release by hand lowers this note.
+    The update reads the note once more under the lock of the release command, right before its switch.
 - **A refusal changes nothing.**
   The first check that fails ends the order with its reason, the hub stores it, the command prints it in one sentence, and the rollout stops at that device.
   The other devices stay as they are.
@@ -478,12 +479,13 @@ There is no feature switch.
   Only files root fetched itself.
   The work VM part of the host (`workvm install`) runs from the service's own clone of the proven commit, in a directory of root's, with the service's Python and without the packages of the release's environment, which belongs to the runner account (`workvm_source` when it cannot be read).
   Every update installs that part, because only the runner account's plan could say that nothing changed.
+  It ends no running VM: when the device has fewer slots than before and a VM still runs in one that would go, the part stays as it was and the rollout stops with `workvm_slots_busy`.
   The version of Claude Code and the checksum of the service's own script come from the same clone.
   The release command, which an operator runs, takes it from the release's directory as before.
 - **The result.**
   The service writes `started`, then `done` or `failed`, bound to the digest of the order and, once it started, to the request; the runner posts it to `POST /v1/device/release-update/report`.
   It does so also when the hub names no order any more, because the service may have started or refused it just before, and after a restart for the request the service names.
-  An order the service cannot read has no digest: the runner reports `order_unreadable` only when the service said so after the runner wrote this order, and never after another result of the same request.
+  An order the service cannot read has no digest: the runner reports `order_unreadable` only when the service said so after the runner wrote this order, and never once the service started the same request.
   `done` is the device's claim: the command answers 0 only when the device is also connected and its runner names exactly the ordered commit.
   What the device reports about its runner is kept, but decides nothing.
   An order the device does not start within 15 minutes fails as `not_started`, and so does the rollout.
@@ -492,6 +494,7 @@ There is no feature switch.
   A report after one of these limits ends the update by the limit, also when the command did not ask since.
   A run that was cut off ends as `interrupted` and is never resumed.
   The service ends an update that still runs after two hours with every process it started (`update_timeout`), so it takes the next order.
+  An update that did not reach its switch within an hour begins none (`switch_too_late`), so that end meets no stopped runner: a switch with its way back takes about half an hour at most.
 - **The first device.**
   The first device of the rollout updates, runs the canary task of section 13 and only then the next device is ordered.
 - **Installed once by an operator.**
@@ -500,7 +503,9 @@ There is no feature switch.
 - **Speed.**
   Both routes read or write rows by their key, wait for no lock of the audit log and answer within 100 ms.
 - **Limits, stated plainly:**
-  - the update runs as root and starts programs of the runner's environment as the runner account, as the operator's command always did; what the runner account says about itself (which Claude Code it finds, whether it has a login browser) still decides whether the approved version is installed there; the service adds no new reach, it only starts the same script without a person;
+  - the update runs as root and starts programs of the runner's environment as the runner account, as the operator's command always did; the service adds no new reach, it only starts the same script without a person;
+  - what the runner account says about itself (which Claude Code it finds, whether it has a login browser) still decides whether the approved version is installed there;
+  - the environment of the runner's release names the Python of the service's LaunchDaemon, which root takes only when nobody but root or the administrator can change it;
   - a changed LaunchDaemon of the service counts from the next start of the Mac, because the service cannot replace the process it runs in;
   - an operator who takes a device over in the minute after it fetched its order may still see that update run;
   - the exception covers the runner's own software alone: no build, test or session runs on macOS because of it, and the CI controller of one device is not part of it.

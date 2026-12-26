@@ -79,8 +79,10 @@ COMMAND_S = 180
 (`agent_hub.release.update.SERVE_MAX`), also when the order lay there two minutes before the service looked."""
 INSTALL_S = 2 * 60 * 60
 """The longest an update may take, well after the hub (`agent_hub.release.update.END_MAX`) and the rollout gave it up:
-it is killed then, so a step that hangs never keeps the service from every later order."""
+it is killed then, so a step that hangs never keeps the service from every later order. `runner_update.py` begins no
+switch in the second half of that time (`SWITCH_BY_S`), so the end meets no stopped runner."""
 KILLED_S = 10
+PS = ("/bin/ps", "-A", "-o", "pid=", "-o", "ppid=")
 FRESH = timedelta(minutes=1)
 """How long ago the runner may have confirmed the order (its file's time); it does so every 15 seconds while the hub
 names the update."""
@@ -459,10 +461,43 @@ def check_signatures(place: Place, config: Config, order: Order) -> None:
 # --- the commit ---------------------------------------------------------------------------------------------------
 
 
+def descendants(root: int) -> list[int]:
+    """Every process `root` started, directly or not, also one in a session of its own (the health probes of
+    `runner_update.py`); none when the list cannot be read."""
+    try:
+        listed = subprocess.run(PS, capture_output=True, text=True, timeout=KILLED_S, check=False).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    children: dict[int, list[int]] = {}
+    for line in listed.splitlines():
+        words = line.split()
+        if len(words) == 2 and all(word.isdigit() for word in words):
+            children.setdefault(int(words[1]), []).append(int(words[0]))
+    found, rest = [], [root]
+    while rest:
+        started = children.pop(rest.pop(), [])
+        found += started
+        rest += started
+    return found
+
+
+def end(root: int) -> None:
+    """Kill the process group `root` leads and every process it started; stopped first, so it starts no other one."""
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(root, signal.SIGSTOP)
+    started = descendants(root)
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(root, signal.SIGKILL)
+    for pid in started:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+
+
 def bounded(
     argv: Sequence[str], env: Mapping[str, str], cwd: Path, seconds: float, stdin: bytes = b""
 ) -> subprocess.CompletedProcess[bytes] | None:
-    """A command that ends within `seconds`; one that does not is killed with every process it started: None."""
+    """A command that ends within `seconds`; one that does not is killed with every process it started (`end`):
+    None."""
     with subprocess.Popen(
         list(argv),
         env=env,
@@ -475,9 +510,8 @@ def bounded(
         try:
             stdout, stderr = process.communicate(stdin, timeout=seconds)
         except subprocess.TimeoutExpired:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
-            with contextlib.suppress(subprocess.TimeoutExpired):  # a process that left the group may hold the output
+            end(process.pid)
+            with contextlib.suppress(subprocess.TimeoutExpired):  # one whose parent ended before may hold the output
                 process.communicate(timeout=KILLED_S)
             return None
     return subprocess.CompletedProcess(list(argv), process.returncode, stdout, stderr)

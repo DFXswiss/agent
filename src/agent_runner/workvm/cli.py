@@ -194,7 +194,7 @@ def register(subparsers: Any) -> None:
     install.add_argument("--quota-gib", type=int, default=None, help=argparse.SUPPRESS)
     install.add_argument("--bandwidth-mbit", type=int, default=BANDWIDTH_MBIT, help="per slot and direction")
     install.add_argument("--plan", action="store_true", help="print what would change, change nothing")
-    install.set_defaults(handler=cmd_install)
+    install.set_defaults(handler=cmd_install, keep_running=False)
     uninstall = actions.add_parser("uninstall", help="remove everything install created and check it is gone (root)")
     uninstall.add_argument("--keep-volume", action="store_true", help="keep the APFS volume of the slot homes")
     uninstall.set_defaults(handler=cmd_uninstall)
@@ -542,6 +542,8 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
     # start there), then their processes - their VMs - end, while the old anchor still names them; the new anchor
     # blocks them entirely. The running daemon keeps its slot number until it restarts: starts there fail meanwhile.
     retired = _retired(config, run, len(planned))
+    if args.keep_running:
+        _refuse_running(machine, [account for account, _ in retired])
     wrapped = {slot.account: slot.uid for slot in slots}  # the UIDs written in: no lookup per call
     machine.write_file(accounts.WRAPPER_PATH, accounts.wrapper_script(wrapped), 0o755)
     out.fact("workvm.install", {"step": "wrapper", "path": accounts.WRAPPER_PATH})
@@ -570,6 +572,26 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
     return EXIT_OK
 
 
+def _unquota_host(machine: Machine) -> unquota.Host:
+    return unquota.Host(
+        run=machine.run,
+        read_file=lambda path: _read_or_none(machine, path),
+        write_file=machine.write_file,
+        repair=lambda: _repaired(machine),
+    )
+
+
+def _refuse_running(machine: Machine, retired: Sequence[str]) -> None:
+    """An installation no person started ends no VM: `workvm_slots_busy` while a retired account runs one (or anything
+    else but macOS's per-user services, `unquota.running`), also when that cannot be told."""
+    try:
+        busy = unquota.running(_unquota_host(machine), retired)
+    except RunnerError:
+        raise RunnerError("workvm_slots_busy", "unknown") from None
+    if busy:
+        raise RunnerError("workvm_slots_busy", busy[0])
+
+
 def _retired(config: Config, run: firewall.Run, count: int) -> list[tuple[str, int]]:
     """The slot accounts beyond the first `count` that exist (account, UID): left by an earlier install with more."""
     found: list[tuple[str, int]] = []
@@ -592,12 +614,7 @@ def cmd_unquota(args: argparse.Namespace, ctx: Any) -> int:
     _require_slots(config)
     machine = default_machine()
     names = [account for _, account, _ in _slot_accounts(config)]
-    host = unquota.Host(
-        run=machine.run,
-        read_file=lambda path: _read_or_none(machine, path),
-        write_file=machine.write_file,
-        repair=lambda: _repaired(machine),
-    )
+    host = _unquota_host(machine)
     out = ctx.out
     if args.rollback:
         uuid = unquota.rollback(host, names)
@@ -838,12 +855,17 @@ def cmd_image_list(_args: argparse.Namespace, ctx: Any) -> int:
 
 def main(argv: Sequence[str]) -> int:
     """`install` alone, without the runner's command line and its packages (module docstring): the facts on stdout, a
-    refusal as `runner.error code=<code> [name=<name>]` on stderr with exit 1."""
+    refusal as `runner.error code=<code> [name=<name>]` on stderr with exit 1. No person started it, so it ends no
+    running VM (`_refuse_running`)."""
     parser = argparse.ArgumentParser(prog="workvm-install")
     parser.add_argument("--runner-account", required=True)
     given = parser.parse_args(argv)
     args = argparse.Namespace(
-        runner_account=given.runner_account, quota_gib=None, bandwidth_mbit=BANDWIDTH_MBIT, plan=False
+        runner_account=given.runner_account,
+        quota_gib=None,
+        bandwidth_mbit=BANDWIDTH_MBIT,
+        plan=False,
+        keep_running=True,
     )
 
     def fact(name: str, fields: dict[str, object]) -> None:

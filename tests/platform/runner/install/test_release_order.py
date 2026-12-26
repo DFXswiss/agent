@@ -266,6 +266,22 @@ def test_an_unreadable_order_does_not_end_an_update_the_hub_heard_of(bench: Benc
     assert [body["state"] for body in bench.hub.posted] == ["started"]
 
 
+def test_a_restarted_runner_does_not_end_the_update_by_an_unreadable_order(bench: Bench) -> None:
+    """The runner restarted since the service started the request, so only the service's own record still names it."""
+    bench.hub.update = UPDATE
+    bench.round()
+    bench.courier = release_order.Courier(service=bench.courier.service)
+    bench.round()
+    bench.says(order=release_order.UNREADABLE, state="failed", reason="order_unreadable")
+    _aged(bench.courier.service / "result.json", 60)
+    bench.round()
+    assert bench.hub.posted == []
+    bench.says(order=release_order.UNREADABLE, ran="1" * 64, state="failed", reason="order_unreadable")
+    _aged(bench.courier.service / "result.json", 60)
+    bench.round()
+    assert [body["reason"] for body in bench.hub.posted] == ["order_unreadable"]
+
+
 def test_a_device_without_the_service_says_so(bench: Bench) -> None:
     (bench.courier.service / "config.json").unlink()
     bench.hub.update = UPDATE

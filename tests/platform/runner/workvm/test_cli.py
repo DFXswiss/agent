@@ -21,7 +21,7 @@ import pytest
 from agent_runner.cli import run_cli
 from agent_runner.errors import RunnerError
 from agent_runner.vm.lima import Lima
-from agent_runner.workvm import accounts, firewall, volume
+from agent_runner.workvm import accounts, firewall, unquota, volume
 from agent_runner.workvm import cli as workvm_cli
 
 SUDO = (firewall.SUDO, "-n")
@@ -495,6 +495,47 @@ def test_install_with_fewer_slots_ends_the_retired_accounts_first(
     assert anchor.index(retired) < anchor.index("user unknown")  # the unattributed guard comes last
     assert "wvm02" not in fake.files[accounts.SUDOERS_PATH][0]
     assert "wvm02" not in fake.files[accounts.WRAPPER_PATH][0]
+
+
+def _pgrep(account: str) -> tuple[str, ...]:
+    return (unquota.SH, "-c", unquota.PROBE_SCRIPT, "sh", unquota.PGREP, "-l", "-u", account)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ((0, f"41 distnoted\n42 limactl\n\n{unquota.EXIT_MARK}0\n"), "wvm02"),
+        ((1, ""), "unknown"),  # no answer is never idle
+        ((0, f"41 distnoted\n\n{unquota.EXIT_MARK}0\n"), None),
+        ((0, f"\n{unquota.EXIT_MARK}1\n"), None),
+    ],
+    ids=["a VM", "no answer", "per-user services", "nothing"],
+)
+def test_an_installation_no_person_started_ends_no_running_vm(
+    fake: FakeMachine,
+    monkeypatch: pytest.MonkeyPatch,
+    runner_home: Path,
+    capsys: pytest.CaptureFixture[str],
+    case: tuple[tuple[int, str], str | None],
+) -> None:
+    """The memory reserve grew, so the device has fewer slots: a VM of a retired slot runs on, and `main` says so."""
+    answer, name = case
+    monkeypatch.setenv("AGENT_RUNNER_HOME", str(runner_home))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    fake.mounted = True
+    fake.uids.update({"wvm00": 602, "wvm01": 603, "wvm02": 604})
+    fake.answers[_pgrep("wvm02")] = answer
+    code = workvm_cli.main(["--runner-account", "runner"])
+    kills = [call for call in fake.calls if call[0] == firewall.PKILL]
+    if name is None:
+        assert (code, kills) == (0, [(firewall.PKILL, "-KILL", "-u", "wvm02")])
+        return
+    assert (code, kills) == (1, [])
+    assert capsys.readouterr().err == f"runner.error code=workvm_slots_busy name={name}\n"
+    # what lets the runner reach that VM stays as it is
+    kept = (accounts.WRAPPER_PATH, accounts.SUDOERS_PATH, firewall.ANCHOR_PATH)
+    assert not any(path in fake.files for path in kept)
 
 
 def test_uninstall_removes_the_retired_accounts_too(

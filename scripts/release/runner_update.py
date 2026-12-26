@@ -178,6 +178,9 @@ WORKVM_IMAGE_EXISTS = "runner.error code=workvm_image_exists"
 tag>`) is already there (`agent_runner.workvm.image.Builder.build`): the release then asks `workvm image list` whether
 the ready image is the one of the release's sources (`work_image_current`). The golden has no such refusal on the
 release's path: a build without `--tag` takes the next free version (`golden.Builder._version`)."""
+WORKVM_SLOTS_BUSY = "runner.error code=workvm_slots_busy"
+"""The line `agent_runner.workvm.cli` `main` prints when the device has fewer slots now and a VM still runs in one that
+would go: nobody asked for its end, so the installation waits for a person (`workvm_install`)."""
 OUTPUT_LINES = 40
 OUTPUT_WIDTH = 400
 """A failed image build prints the last `OUTPUT_LINES` lines of its own output, each cut to `OUTPUT_WIDTH` characters
@@ -217,6 +220,8 @@ MAX_LINKS = 40
 MAX_SCRIPT = 1024 * 1024
 UPDATE_FLOOR = "floor"
 """Below `UPDATE_BASE`: the last release a release command started to install (`self_update.py` `Place.floor`)."""
+UPDATE_NOT_READY, UPDATE_RESULT = "not-ready", "result.json"
+"""Below `UPDATE_BASE`: what the service leaves when it cannot trust or read its own files, and its last result."""
 UPDATE_ORDER = Path("release/order.json")
 """Below the runner home: the order the runner wrote from the hub's answer (`agent_runner.install.release_order`)."""
 APPROVER = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
@@ -319,6 +324,10 @@ HEALTH_POLL_S = 5
 """The pause between two health probes of a switch. The own-device updater waits 30 s (`install/update.py`
 `HEALTH_POLL_S`) in a nightly window when no session works; here the drained operations of every session on the
 device wait for the first good probe, so a shorter pause ends the drain up to 25 s earlier per device."""
+SWITCH_BY_S = 60 * 60
+"""How long after its start a run with `--exact` may still begin a switch. The update service ends such a run after two
+hours (`self_update.py` `INSTALL_S`); a switch with its way back takes at most half an hour (`MAX_DRAIN_S`, then the way
+back's health check), so that end never meets a stopped runner."""
 SHA = re.compile(r"^[0-9a-f]{40}$")
 RUN_DIR = "/"
 """The working directory of every command a step runs (`_run`, `_probe`), as root or as the runner account: never the
@@ -649,6 +658,8 @@ class Device:
     exact: bool = False
     """`--exact`: the runner ends on the release commit itself, also when the release changes nothing it loads. The
     device's own update service asks for it, so the hub proves an update by the commit alone."""
+    began: float = 0.0
+    """The clock time this run started at (`SWITCH_BY_S`)."""
     systemd: bool = False
     """The central executor on the hub host (module docstring): `plist` is its systemd unit (`UNIT`), not a
     LaunchDaemon."""
@@ -1122,14 +1133,14 @@ def fetch(device: Device, sha: str) -> None:
         device.must(device.as_user([*git, "cat-file", "-e", f"{sha}^{{commit}}"]), "commit_unknown")
 
 
-def own_git(device: Device, *args: str, env: Sequence[str] = ()) -> Done:
+def own_git(device: Device, *args: str, env: Sequence[str] = (), tries: int = OWN_TRIES) -> Done:
     """Git as root in the update service's own clone, which holds the commit the service proved. That clone loads a
-    file from GitHub only when it is asked for, so a failed call is tried again (`OWN_TRIES`)."""
+    file from GitHub only when it is asked for, so a failed call is tried again (`tries`)."""
     settings = [word for setting in GIT_SETTINGS for word in ("-c", setting)]
     argv = ["/usr/bin/env", "-i", *GIT_ENV, *env, GIT, *settings]
     argv += ["--git-dir", str(device.system.update_base / "repo.git"), *args]
     done = device.system.run(argv)
-    for _ in range(OWN_TRIES - 1):
+    for _ in range(tries - 1):
         if done.returncode == 0:
             break
         device.system.sleep(OWN_PAUSE_S)
@@ -1562,10 +1573,13 @@ def unchanged(device: Device, sha: str, previous: str, started: float) -> None:
 def checked(device: Device, sha: str) -> bool:
     """What a switch reads before anything changes: on the hub host the login image (`login_image`, red when every
     login would fail after the switch), then whether the release migrates the store (`Plan.store`, read before the
-    switch record exists: `plan` refuses it). Last it notes the release for the update service (`update_floor`)."""
+    switch record exists: `plan` refuses it), and whether this run may still begin one (`switch_too_late`,
+    `SWITCH_BY_S`). Last it notes the release for the update service (`update_floor`)."""
     if device.systemd:
         login_image(device, sha)
     migrates = plan(device, sha).store
+    if device.exact and device.system.clock() > device.began + SWITCH_BY_S:
+        raise Red("switch_too_late")
     update_floor(device, sha)
     return migrates
 
@@ -1804,7 +1818,10 @@ def images_and_host(device: Device, sha: str, *, planned: bool) -> None:
     """`images`, then `host` - also after a failed image build (exit 4): the host parts do not depend on the images,
     so a failed golden never leaves the work VM installation or Claude Code behind the switched runner. The build's
     failure is reported after them. A host part red with exit 4 as well is named on its own line (`release.host
-    state=red reason=<reason>`) and the build's failure stays the red line; a host red with another exit code wins."""
+    state=red reason=<reason>`) and the build's failure stays the red line; a host red with another exit code wins.
+    First the release is noted for the update service (`update_floor`): one that keeps the runner made no switch."""
+    if not plan(device, sha).runner or active(device) == sha:
+        update_floor(device, sha)
     try:
         images(device, sha)
     except Red as failed:
@@ -1885,7 +1902,11 @@ def workvm_install(device: Device, sha: str) -> None:
         if own_git(device, *tree, env=[f"GIT_INDEX_FILE={folder.name}/index"]).returncode != 0:
             raise Red("workvm_source", EXIT_IMAGES)
         argv = [sys.executable, "-I", "-c", INSTALL_BOOT, str(source)]
-        device.must([*env, *assignments, *argv, *account], "workvm_install", EXIT_IMAGES)
+        done = device.system.run([*env, *assignments, *argv, *account])
+        if done.returncode != 0:
+            device.system.out(f"release.host workvm_install_output {plan_cause(done)}")
+            busy = any(line.startswith(WORKVM_SLOTS_BUSY) for line in done.stderr.splitlines())
+            raise Red("workvm_slots_busy" if busy else "workvm_install", EXIT_IMAGES)
 
 
 def host_wanted(device: Device, sha: str, workvm_host: bool) -> bool:
@@ -1966,6 +1987,13 @@ def same(path: Path, content: bytes) -> bool:
         return False
 
 
+def update_damaged(device: Device) -> bool:
+    """Whether the service says that it cannot trust or read its own files (`UPDATE_NOT_READY`): the next release
+    command writes all of them anew. A run the service started itself says nothing of it: the service then works, and
+    takes the mark away when it ends."""
+    return not device.exact and (device.system.update_base / UPDATE_NOT_READY).exists()
+
+
 def update_wanted(device: Device, sha: str) -> bool:
     """Whether `update_service` has something to do. The release command compares the script in the device's clone,
     which the runner account owns: a false answer there only leaves the installed script as it is, and what is
@@ -1985,6 +2013,7 @@ def update_wanted(device: Device, sha: str) -> bool:
     script = not same(base / "self_update.py", shown.stdout.encode("utf-8")) if known else device.exact
     return (
         script
+        or update_damaged(device)
         or not same(base / "config.json", config)
         or not same(device.system.update_plist, update_plist(device))
         or device.system.run(["launchctl", "print", f"system/{UPDATE_LABEL}"]).returncode != 0
@@ -2008,10 +2037,19 @@ def blob_id(content: bytes) -> str:
 def update_floor(device: Device, sha: str) -> None:
     """Note the release this command starts to install where the runner account cannot change it: the update service
     takes no release that does not hold it, whatever becomes of this one (ADR-1821 section 14). A device without the
-    service gets it with the service."""
+    service gets it with the service. A device that updates itself first compares the note once more: a release command
+    may have started a newer release after the service's checks and before this run took the lock."""
     base = device.system.update_base
     if device.systemd or not (base / "config.json").exists():
         return
+    try:
+        noted = (base / UPDATE_FLOOR).read_text(encoding="ascii") if device.exact else sha
+    except FileNotFoundError:
+        noted = sha
+    except (OSError, ValueError):
+        raise Red("update_floor") from None
+    if noted != sha and own_git(device, "merge-base", "--is-ancestor", noted, sha, tries=1).returncode != 0:
+        raise Red("older_than_installed")
     try:
         replace_file(base / UPDATE_FLOOR, sha.encode("ascii"), 0o644)
     except OSError:
@@ -2051,6 +2089,9 @@ def update_service(device: Device, sha: str) -> str:
         replace_file(base / UPDATE_FLOOR, sha.encode("ascii"), 0o644)
         replace_file(base / "config.json", config, 0o644)
         replace_file(plist, update_plist(device), 0o644)
+        if update_damaged(device):  # its last result may be the damaged file; the note above holds what it said
+            (base / UPDATE_RESULT).unlink(missing_ok=True)
+            (base / UPDATE_NOT_READY).unlink()
     except OSError:
         raise Red("update_install", EXIT_IMAGES) from None
     service = f"system/{UPDATE_LABEL}"
@@ -2422,7 +2463,7 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
         systemd = system.system_name() == LINUX  # the central executor on the hub host (module docstring)
         definition = Path(args.unit if systemd else args.plist)
         device = load_device(system, conf, definition, adopting=adopting, systemd=systemd)
-        device.exact = args.exact
+        device.exact, device.began = args.exact, started
         loaded_device.append(device)
         sha = args.commit
         if adopting:

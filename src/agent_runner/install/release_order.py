@@ -102,13 +102,15 @@ def stored(service: Path) -> tuple[dict[str, Any], float] | None:
 
 def said(service: Path, asked: Asked) -> Mapping[str, Any] | None:
     """What the service says of this order, or of its request once it started it (a passkey withdrawn meanwhile changes
-    the order, not the update); None while it says nothing of it."""
+    the order, not the update); None while it says nothing of it. That it could not read an order says nothing of a
+    request it started before (`ran`), also when this runner restarted since and no longer knows that."""
     found = stored(service)
     if found is None:
         return None
     told, written = found
     ours = told.get("order") == asked.digest or told.get("request") == asked.request
-    if ours or (told.get("order") == UNREADABLE and written > asked.since):
+    unread = told.get("order") == UNREADABLE and written > asked.since and told.get("ran") != asked.request
+    if ours or unread:
         return {name: told.get(name) for name in MISSING}
     return None
 

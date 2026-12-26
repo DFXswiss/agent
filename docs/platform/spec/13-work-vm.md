@@ -851,6 +851,7 @@ refused address-independently; private ranges are in the table.
   stay, but `install` first writes the wrapper and sudoers without them (the runner can no longer act as them), then
   kills every process of them before the new anchor loads (while the old anchor still names them); the new anchor ends
   with `# retired slot account` and one `block return out quick user U` per such account.
+  An installation the device started itself (`agent_runner.workvm.cli` `main`, ADR-1821 section 14) refuses instead while such an account runs a VM (`workvm_slots_busy`).
   `check` accepts such
   block-all rules of accounts that are not slots.
   At its start the daemon reads these UIDs from
